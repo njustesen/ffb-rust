@@ -391,6 +391,12 @@ impl Player {
         self.temporary_modifiers_map.retain(|(s, _)| s != source);
     }
 
+    /// Java `addTemporarySkills(source, skills)` with an EMPTY set: the source key alone (a card
+    /// effect without skills, e.g. Poisoned, still shows as `"Poisoned": []`).
+    pub fn add_temporary_skills_source(&mut self, source: &str) {
+        Self::map_entry(&mut self.temporary_skills_map, source);
+    }
+
     /// Java: Player.addTemporarySkills(source, skills) — add a skill grant tagged by source.
     pub fn add_prayer_skill(&mut self, source: &str, skill_id: SkillId, value: Option<String>) {
         // the client's `temporarySkillsMap` (SkillWithValue has no equals: no dedup)
@@ -967,7 +973,27 @@ impl Player {
                 self.temporary_skills_map.push((source.clone(), skills));
             }
         }
-        self.temporary_properties_map = Self::empty_name_sets(o, "temporaryPropertiesMap")?;
+        // JsonSkillPropertiesMapOption: source -> the properties' names (`factory.forName(name)`;
+        // a set, so a repeated name counts once). The names are kept as written: an unknown name
+        // would be a null element in Java, which only fails when the player is written again.
+        self.temporary_properties_map.clear();
+        self.temporary_properties.clear();
+        if let Some(map) = json_map(o, "temporaryPropertiesMap") {
+            for (source, array_value) in map {
+                let Some(array) = array_value.as_array() else { continue };
+                let mut names: Vec<String> = Vec::new();
+                for value in array {
+                    let name = value.as_str().ok_or_else(|| format!("Player temporaryPropertiesMap: asString on {value}"))?;
+                    if !names.iter().any(|n| n == name) {
+                        names.push(name.to_string());
+                        // the engine cache holds the property KEY has_skill_property matches on
+                        let key = crate::model::property::NamedProperties::key_for_java_name(name).unwrap_or(name);
+                        self.temporary_properties.push((source.clone(), key.to_string()));
+                    }
+                }
+                self.temporary_properties_map.push((source.clone(), names));
+            }
+        }
         // Rust-only engine caches of the temporary skills.
         self.temporary_skills.clear();
         self.temporary_skill_sources.clear();

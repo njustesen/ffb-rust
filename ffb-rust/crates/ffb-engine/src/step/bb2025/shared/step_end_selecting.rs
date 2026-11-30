@@ -532,6 +532,10 @@ impl StepEndSelecting {
             | PlayerAction::KickTeamMateMove
             | PlayerAction::HandOverMove
             | PlayerAction::Gaze
+            // GAZE_MOVE has no case of its own in Java: the client's first CLIENT_MOVE after the
+            // declaration dispatches the move. Rust's declare-only `PlayerActionChoice::GazeMove`
+            // folds that step, so the declared action arrives here and opens the same Move sequence.
+            | PlayerAction::GazeMove
             | PlayerAction::PuntMove
             | PlayerAction::SecureTheBall => {
                 let params = if with_param {

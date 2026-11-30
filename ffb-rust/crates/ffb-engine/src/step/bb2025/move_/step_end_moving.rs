@@ -107,6 +107,10 @@ impl Step for StepEndMoving {
         // Java: CLIENT_BLOCK / CLIENT_FOUL / CLIENT_HAND_OVER / CLIENT_PASS /
         //       CLIENT_THROW_TEAM_MATE / CLIENT_KICK_TEAM_MATE → dispatchPlayerAction(dispatchPlayerAction)
         // Java: CLIENT_USE_SKILL (canAddBlockDie + isSkillUsed) → dispatchPlayerAction(dispatchPlayerAction)
+        // a foul's target travels with its command (Java CLIENT_FOUL's defender id)
+        if let Action::Foul { target_id } = action {
+            self.block_defender_id = Some(target_id.clone());
+        }
         match action {
             Action::Block { .. }
             | Action::Foul { .. }
@@ -176,7 +180,9 @@ impl StepEndMoving {
                 let jumping = game.acting_player.jumping;
                 change_player_action(game, pid, dispatch_action, jumping);
             }
-            let defender = game.defender_id.clone();
+            // the defender named when the action was declared, else the one the block command
+            // itself carried (a blitz whose target was chosen after the declaration)
+            let defender = game.defender_id.clone().or_else(|| self.block_defender_id.clone());
             if let Some(seq) = self.push_sequence_for_player_action(dispatch_action, game.rules, defender) {
                 return StepOutcome::next().push_seq(seq);
             }
@@ -399,8 +405,13 @@ impl StepEndMoving {
                 }))
             }
             // Java: FOUL | FOUL_MOVE → Foul
+            // Java's CLIENT_FOUL carries the defender into the Foul sequence. Building with
+            // FoulParams::default() left StepInitFouling without one: it rolled no armour, the
+            // referee read "no injury result" as a spotted foul and the fouler was sent off every
+            // time (found 2026-11-29: every model foul made from the move prompt ended this way).
+            // `rules` as for BlitzBlock above (the edition-gated default).
             PlayerAction::Foul | PlayerAction::FoulMove => {
-                Some(Foul::build_sequence(&FoulParams::default()))
+                Some(Foul::build_sequence(&FoulParams { fouled_defender_id: block_defender_id, rules, ..Default::default() }))
             }
             // Java: HAND_OVER | HAND_OVER_MOVE | PASS | PASS_MOVE | HAIL_MARY_PASS → Pass
             PlayerAction::HandOver
@@ -676,6 +687,22 @@ mod tests {
         let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(!out.pushes.is_empty(), "Foul dispatch should push Foul sequence");
+    }
+
+    /// A foul's target reaches StepInitFouling: Java's CLIENT_FOUL carries it. Without it the
+    /// foul rolled no armour and the referee sent the fouler off every time.
+    #[test]
+    fn foul_command_passes_its_target_to_init_fouling() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::FoulMove);
+        let mut step = StepEndMoving::new();
+        step.dispatch_player_action = Some(PlayerAction::Foul);
+        let action = crate::action::Action::Foul { target_id: "def1".into() };
+        let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        let init = out.pushes.iter().flatten().find(|s| s.step_id == StepId::InitFouling).expect("InitFouling pushed");
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::FoulDefenderId(d) if d == "def1")),
+                "InitFouling must get the foul's target: {:?}", init.params);
     }
 
     #[test]

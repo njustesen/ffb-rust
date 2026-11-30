@@ -151,7 +151,10 @@ impl IXmlReadable for RosterPosition {
             if tag == XML_TAG_SKILLCATEGORY_LIST {
                 self.inside_skill_category_list_tag = true;
             }
-            // Java: `<iconSet size=...>` sets fNrOfIcons — cosmetic, no field here; discarded.
+            // Java: `setNrOfIcons(UtilXml.getIntAttribute(pXmlAttributes, _XML_ATTRIBUTE_SIZE))`.
+            if tag == XML_TAG_ICON_SET {
+                self.nr_of_icons = get_string_attribute(atts, "size").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+            }
             if tag == XML_TAG_SKILL_LIST {
                 self.inside_skill_list_tag = true;
             }
@@ -210,6 +213,14 @@ impl IXmlReadable for RosterPosition {
         } else {
             if tag == XML_TAG_QUANTITY {
                 self.quantity = value.parse().unwrap_or(0);
+            }
+            // Java: `_XML_TAG_PORTRAIT` -> `setUrlPortrait(pValue)`, `_XML_TAG_ICON_SET` ->
+            // `setUrlIconSet(pValue)`: what the client draws the position with.
+            if tag == "portrait" {
+                self.url_portrait = Some(value.to_string());
+            }
+            if tag == XML_TAG_ICON_SET {
+                self.url_icon_set = Some(value.to_string());
             }
             if tag == XML_TAG_NAME {
                 self.name = value.to_string();

@@ -23,7 +23,20 @@ from model import SetupPolicy, set_loss, to_torch
 from rollout import evaluate_rollouts
 
 
+_SPLIT_FILE: dict | None = None
+
+
 def bucket(coach: str) -> str:
+    """The coach's group. With FFB_COACH_SPLIT=<file> (make_split.py: race-balanced held-out sets)
+    the file decides; without it, the hash split every run up to g12 was trained with."""
+    global _SPLIT_FILE
+    path = os.environ.get("FFB_COACH_SPLIT")
+    if path:
+        if _SPLIT_FILE is None:
+            with open(path) as f:
+                d = json.load(f)
+            _SPLIT_FILE = {c: g for g in ("val", "test") for c in d[g]}
+        return _SPLIT_FILE.get(coach, "train")
     h = int(hashlib.sha1(coach.encode()).hexdigest(), 16) % 1000
     return "test" if h < 75 else ("val" if h < 150 else "train")
 

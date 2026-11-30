@@ -322,16 +322,35 @@ pub enum AgentPrompt {
         team_id: String,
         available_gold: i32,
     },
+    /// `star_players` / `mercenaries` / `mercenary_skill_cost`: what the Java buy dialog reads off
+    /// the team's roster (`StarPlayerTableModel` / `MercenaryTableModel.buildRowData`) -- the
+    /// (position id, gold) rows a coach may tick, a mercenary's gold including
+    /// INDUCEMENT_MERCENARIES_EXTRA_COST, and the surcharge for giving one an extra skill
+    /// (INDUCEMENT_MERCENARIES_SKILL_COST). Answered through `Action::BuyInducements`'
+    /// `star_player_position_ids` / `mercenary_position_ids` / `mercenary_skills`.
     BuyInducements {
         team_id: String,
         available: Vec<(String, i32)>,
         budget: i32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        star_players: Vec<(String, i32)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mercenaries: Vec<(String, i32)>,
+        #[serde(default)]
+        mercenary_skill_cost: i32,
     },
+    /// See `BuyInducements` for `star_players` / `mercenaries` / `mercenary_skill_cost`.
     BuyPrayersAndInducements {
         team_id: String,
         available: Vec<(String, i32)>,
         prayers: Vec<(String, i32)>,
         budget: i32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        star_players: Vec<(String, i32)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mercenaries: Vec<(String, i32)>,
+        #[serde(default)]
+        mercenary_skill_cost: i32,
     },
     PettyCash {
         team_id: String,

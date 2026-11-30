@@ -47,6 +47,14 @@ pub fn normalise_id(s: &str) -> String {
     fn side_of(word: &str) -> Option<&'static str> {
         match word { "Home" | "home" => Some("home"), "Away" | "away" => Some("away"), _ => None }
     }
+    // A player HIRED at the buy dialog (§Q2.8 part 7) carries its TEAM's id plus `S<n>` (star) or
+    // `M<n>` (mercenary) in both engines (`teamHumanParity25HomeS1` / `home_human.lrb6S1`): the
+    // team id is normalised, the suffix kept (`homeS1`). Returns (team id, suffix).
+    fn split_hired(id: &str) -> Option<(&str, &str)> {
+        let i = id.rfind(['S', 'M'])?;
+        let digits = &id[i + 1..];
+        (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| (&id[..i], &id[i..]))
+    }
     if let Some(rest) = s.strip_prefix("team") {
         // Java: team<Race>Parity[16|20|25]<Home|Away>[<nr>]
         if let Some(idx) = rest.rfind("Home").or_else(|| rest.rfind("Away")) {
@@ -54,6 +62,7 @@ pub fn normalise_id(s: &str) -> String {
             let side = side_of(&tail[..4]).unwrap();
             let nr = &tail[4..];
             if nr.is_empty() { return side.to_string(); }
+            if let Some(("", hired)) = split_hired(nr) { return format!("{side}{hired}"); }
             let (num, raised) = split_raised(nr);
             if let Ok(n) = num.parse::<u32>() { return format!("{side}_{n:02}{raised}"); }
         }
@@ -69,7 +78,12 @@ pub fn normalise_id(s: &str) -> String {
             if num.len() <= 2 && (raised.is_empty() || raised_ok) {
                 if let Ok(n) = num.parse::<u32>() { return format!("{side}_{n:02}{raised}"); }
             }
-            if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+            let team_id_chars = |t: &str| !t.is_empty()
+                && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+            if let Some((team, hired)) = split_hired(rest) {
+                if team_id_chars(team) { return format!("{side}{hired}"); }
+            }
+            if team_id_chars(rest) {
                 return side.to_string();
             }
         }
@@ -209,6 +223,12 @@ mod tests {
         // A numeric FUMBBL roster id makes a TEAM id, not a player (dark_elf_league_fumbbl).
         assert_eq!(normalise_id("away_4959"), "away");
         assert_eq!(normalise_id("teamDarkElfLeagueFumbblParity16Away"), "away");
+        // §Q2.8 part 7: hired players keep their S<n> / M<n> suffix on the normalised team id.
+        assert_eq!(normalise_id("teamHumanParity25HomeS1"), "homeS1");
+        assert_eq!(normalise_id("home_human.lrb6S1"), "homeS1");
+        assert_eq!(normalise_id("teamOrcParity25AwayM1"), "awayM1");
+        assert_eq!(normalise_id("away_orc.lrb6M1"), "awayM1");
+        assert_eq!(normalise_id("away_4959S2"), "awayS2");
         assert_eq!(normalise_id("Coach_home"), "home");
         assert_eq!(normalise_id("Home"), "home");
         assert_eq!(normalise_id("Bone Head"), "Bone Head");

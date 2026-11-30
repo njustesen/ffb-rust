@@ -67,7 +67,7 @@ pub fn replay_with(path: &Path, keep_texts: bool, mut recorder: Option<&mut Reco
         end_check: "not reached".into(),
         end_score: (0, 0),
     };
-    if let Err(e) = replay_into(path, keep_texts, &mut out, &mut recorder, &mut None) {
+    if let Err(e) = replay_into(path, keep_texts, &mut out, &mut recorder, &mut None, &mut None) {
         out.error = Some(e);
     }
     out
@@ -85,7 +85,36 @@ pub fn replay_observe(path: &Path, observer: &mut dyn FnMut(usize, &Game)) -> Re
         end_check: "not reached".into(),
         end_score: (0, 0),
     };
-    if let Err(e) = replay_into(path, false, &mut out, &mut None, &mut Some(observer)) {
+    if let Err(e) = replay_into(path, false, &mut out, &mut None, &mut Some(observer), &mut None) {
+        out.error = Some(e);
+    }
+    out
+}
+
+/// A consumer that sees every model sync from both sides: the game before the changes with the
+/// sync's reports, then the game after them. The dataset path of ml/game_bc (`decisions.rs`).
+pub trait SyncHook {
+    fn pre(&mut self, command: usize, game: &Game, reports: &[super::replay_report::ReplayReport]);
+    /// The animation a sync carries (a wizard's spell names its square there), before `pre`.
+    fn animation(&mut self, _command: usize, _animation: &Value) {}
+    /// A `serverAddPlayer` command was applied: `player_id` joined (or was sent again). `game` is
+    /// the game after it. A star player or a mercenary a coach hired enters the game this way.
+    fn player_added(&mut self, _command: usize, _game: &Game, _player_id: &str) {}
+    fn post(&mut self, command: usize, game: &Game);
+    fn finish(&mut self, game: &Game);
+}
+
+/// Replays one `.ffbr` through a `SyncHook`. No state hashes are computed.
+pub fn replay_hook(path: &Path, hook: &mut dyn SyncHook) -> ReplayStates {
+    let mut out = ReplayStates {
+        lines: Vec::new(),
+        texts: Vec::new(),
+        unknown: BTreeMap::new(),
+        error: None,
+        end_check: "not reached".into(),
+        end_score: (0, 0),
+    };
+    if let Err(e) = replay_into(path, false, &mut out, &mut None, &mut None, &mut Some(hook)) {
         out.error = Some(e);
     }
     out
@@ -124,6 +153,7 @@ fn replay_into(
     out: &mut ReplayStates,
     recorder: &mut Option<&mut Recorder>,
     observer: &mut Option<&mut dyn FnMut(usize, &Game)>,
+    hook: &mut Option<&mut dyn SyncHook>,
 ) -> Result<(), String> {
     let mut root = ffbr::read_ffbr(path)?;
     let commands = root.get_mut("commandArray").and_then(Value::as_array_mut).ok_or("no commandArray")?;
@@ -152,7 +182,11 @@ fn replay_into(
         let net_command_id = ffbr::net_command_id(cmd).to_string();
         if net_command_id == "serverAddPlayer" {
             let command = super::add_player::ServerCommandAddPlayer::init_from(&game, cmd).map_err(|e| format!("command {i}: {e}"))?;
+            let added = command.player.as_ref().map(|p| p.id.clone());
             super::add_player::handle_add_player(&mut game, command).map_err(|e| format!("command {i}: {e}"))?;
+            if let (Some(h), Some(id)) = (hook.as_deref_mut(), added.as_deref()) {
+                h.player_added(i, &game, id);
+            }
             continue;
         }
         if net_command_id == "serverZapPlayer" || net_command_id == "serverUnzapPlayer" {
@@ -163,6 +197,23 @@ fn replay_into(
                 super::zap_player::handle_unzap_player(&mut game, &command)
             };
             result.map_err(|e| format!("command {i}: {e}"))?;
+            continue;
+        }
+        if net_command_id == "serverRemovePlayer" {
+            // Java `ClientCommandHandlerRemovePlayer.handleNetCommand` (ffb-client-logic): the
+            // player leaves the field model, its team and that team's result. The Java harness
+            // (`FumbblReplayParser`) still counts this command as unhandled, so replays that
+            // contain it have no Java reference states to compare with.
+            let id = ffb_model::util::java_json::get_string(ffb_model::util::java_json::to_json_object(cmd)?, "playerId")?
+                .ok_or_else(|| format!("command {i}: serverRemovePlayer without playerId (Java NPE)"))?;
+            game.field_model.remove_player(&id);
+            for home in [true, false] {
+                let team = if home { &mut game.team_home } else { &mut game.team_away };
+                if team.has_player(&id) {
+                    team.players.retain(|p| p.id != id);
+                    game.game_result.team_result_mut(home).player_results.remove(&id);
+                }
+            }
             continue;
         }
         if net_command_id != "serverModelSync" {
@@ -197,6 +248,13 @@ fn replay_into(
             let reports = decode_report_list(game.rules, cmd.get("reportList")).map_err(|e| format!("command {i}: reports {e}"))?;
             rec.pre_sync(&game, &reports);
         }
+        if let Some(h) = hook.as_deref_mut() {
+            let reports = decode_report_list(game.rules, cmd.get("reportList")).map_err(|e| format!("command {i}: reports {e}"))?;
+            if let Some(a) = cmd.get("animation").filter(|a| !a.is_null()) {
+                h.animation(i, a);
+            }
+            h.pre(i, &game, &reports);
+        }
         // ModelChangeList.applyTo(game, IGNORE_PLAYER_MARKER).
         for change in &decoded {
             if matches!(change.change_id, ModelChangeId::FieldModelAddPlayerMarker | ModelChangeId::FieldModelRemovePlayerMarker) {
@@ -215,6 +273,8 @@ fn replay_into(
         }
         if let Some(obs) = observer.as_deref_mut() {
             obs(i, &game);
+        } else if let Some(h) = hook.as_deref_mut() {
+            h.post(i, &game);
         } else {
             let text = canonical::canonical_game_json(&game.to_json_value().map_err(|e| format!("command {i}: toJsonValue {e}"))?)?;
             out.lines.push(format!("{i} {}", canonical::sha256_hex(text.as_bytes())));
@@ -228,6 +288,9 @@ fn replay_into(
     }
     if let Some(rec) = recorder.as_deref_mut() {
         rec.finish(&game);
+    }
+    if let Some(h) = hook.as_deref_mut() {
+        h.finish(&game);
     }
     let got = end_tuple(&game);
     let text = format!(

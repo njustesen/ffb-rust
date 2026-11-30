@@ -94,7 +94,8 @@ def build_vocab(records) -> dict[str, int]:
 class Proto:
     """The static part of one setup, in canonical coordinates."""
     __slots__ = ("rec_id", "kind", "offense", "feats", "skills", "bench", "classes", "target",
-                 "opp_board", "opp_bench", "globals", "n_field", "ids", "setting_home", "heuristic", "z")
+                 "opp_board", "opp_bench", "globals", "n_field", "ids", "setting_home", "heuristic", "z",
+                 "pstate")
 
 
 def _team_vars(team: dict, players: list[dict]) -> list[float]:
@@ -130,7 +131,10 @@ def build_proto(rec: dict, vocab: dict[str, int], side: str | None = None, check
     pr.ids = [p["id"] for p in table]
     pr.feats = np.zeros((P_MAX, N_FEATS), np.float32)
     pr.skills = np.zeros((P_MAX, K_MAX), np.int64)
+    # where a player is when not on the pitch: 0 = available (bench), 1 = knocked out, 2 = out
+    pr.pstate = np.zeros(P_MAX, np.int64)
     for i, p in enumerate(table):
+        pr.pstate[i] = 0 if p["state"] == "RESERVE" or p["x"] is not None else 1 if p["state"] == "KO" else 2
         pr.feats[i] = player_feats(p, edition)
         for k, s in enumerate(p["skills"][:K_MAX]):
             pr.skills[i, k] = vocab.get(s, 1)
@@ -264,7 +268,7 @@ class Episode:
         return {
             "feats": p.feats, "skills": p.skills, "board": self.board.copy(),
             "cur": np.int64(self.cur_row + 1), "own_bench": own_bench, "opp_bench": opp_bench,
-            "globals": g, "legal": self.legal_mask(), "head": np.int64(p.offense),
+            "globals": g, "legal": self.legal_mask(), "head": np.int64(p.offense), "pstate": p.pstate,
             "z": np.float32(getattr(p, "z", 0.5)),
         }
 

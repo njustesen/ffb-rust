@@ -666,12 +666,14 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     let mut stall_count = 0u32;
     // Why the loop ended, written to the game_end line (§Q1.2): only "finished" is a played game.
     let mut end_reason = "max_iterations";
+    // True once `reset_current_team` ran for the setup attempt now being answered.
+    let mut setup_reset_done = false;
 
     for _ in 0..max_iters {
         if engine.is_finished() { end_reason = "finished"; break; }
         if engine.current_prompt().is_none() { end_reason = "no_prompt"; break; }
 
-        // Mirror of `ParityRunner.resetCurrentTeam`'s non-settable branch (§H.30). Java's
+        // Mirror of `ParityRunner.resetCurrentTeam` (§H.30, both branches). Java's
         // `SetupMechanic.checkSetup` counts `playersOnField` purely by COORDINATE, so an injured
         // player still standing on the pitch counts as fielded and a full 11 makes 12. Java's
         // engine boxes only `canBeSetUpNextDrive()` players at end of drive
@@ -683,28 +685,15 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         // It lives in the HARNESS, not the engine: Java's engine does not do this either, and an
         // engine-side version would be a divergence rather than a 1:1 port. `put_player_into_box`
         // picks the box column FROM the state and leaves the state alone.
+        //
+        // Java runs `resetCurrentTeam` ONCE per `handleStep(SETUP)` call, before it places anyone
+        // and sends the END_TURN; Rust's StepSetup re-prompts after every PlacePlayer, so the reset
+        // runs at the first TeamSetup prompt of each setup attempt only (`setup_reset_done` is
+        // cleared by any action other than PlacePlayer).
         if let Some(AgentPrompt::TeamSetup { team_id, .. }) = engine.current_prompt().cloned() {
-            let stranded: Vec<String> = {
-                let team = if team_id == engine.game.team_home.id {
-                    &engine.game.team_home
-                } else {
-                    &engine.game.team_away
-                };
-                team.players.iter()
-                    .filter(|p| {
-                        let settable = engine.game.field_model.player_state(&p.id)
-                            .map(|st| st.can_be_set_up_next_drive())
-                            .unwrap_or(true);
-                        let on_pitch = engine.game.field_model.player_coordinate(&p.id)
-                            .map(|c| c.is_on_pitch())
-                            .unwrap_or(false);
-                        !settable && on_pitch
-                    })
-                    .map(|p| p.id.clone())
-                    .collect()
-            };
-            for pid in stranded {
-                ffb_model::util::util_box::UtilBox::put_player_into_box(&mut engine.game, &pid);
+            if !setup_reset_done {
+                reset_current_team(&mut engine.game, &team_id);
+                setup_reset_done = true;
             }
         }
 
@@ -795,6 +784,9 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         };
         let chosen = action_label(&action);
         let is_activation = matches!(action, ffb_engine::action::Action::ActivatePlayer { .. });
+        if !matches!(action, ffb_engine::action::Action::PlacePlayer { .. }) {
+            setup_reset_done = false;
+        }
         if ffb_engine::parity_trace_enabled() {
             if let ffb_engine::action::Action::Move { path } = &action {
                 let sq: Vec<String> = path.iter().map(|c| format!("[{}, {}]", c.x, c.y)).collect();
@@ -981,6 +973,11 @@ pub(crate) fn make_team(roster_name: &str, side: &str, edition: &str) -> Team {
             if team.roster.is_none() {
                 team.roster = ffb_model::data::loader::find_roster(&team.roster_id, edition_to_rules(edition))
                     .map(Box::new);
+            }
+            // §Q2.8 part 7: under the hire gate the roster offers the squad's stars at the buy prompt.
+            if crate::stars::hire_gate() {
+                crate::stars::offer_stars(&mut team, edition, roster_name)
+                    .unwrap_or_else(|e| panic!("hire gate: {e}"));
             }
             // Star tier (BACKLOG §L): one hired star on top of the squad, see `stars.rs`.
             if let Some(star) = crate::stars::star_for(side) {
@@ -2051,6 +2048,124 @@ pub fn run_heuristic_game(
     let score_home = engine.game.game_result.home.score;
     let score_away = engine.game.game_result.away.score;
     (all_events, score_home, score_away)
+}
+
+/// 1:1 with Java `ParityRunner.resetCurrentTeam(Game)` (ffb-ai, harness): before a team sets up,
+/// EVERY player of that team is re-boxed in `team.getPlayers()` order --
+///
+/// ```java
+/// for (Player<?> p : team.getPlayers()) {
+///     PlayerState ps = fm.getPlayerState(p);
+///     if (ps.canBeSetUpNextDrive()) {
+///         fm.setPlayerState(p, ps.changeBase(PlayerState.RESERVE));
+///         UtilBox.putPlayerIntoBox(game, p);
+///     } else {
+///         UtilBox.putPlayerIntoBox(game, p);
+///     }
+/// }
+/// ```
+///
+/// `putPlayerIntoBox` removes the player and gives him the FIRST FREE row of his state's column,
+/// so a column with a gap is refilled in TEAM order, not in row order. The gap comes from bb2016
+/// `StepEndTurn.removeUsedSecretWeapons`, which bans a Secret Weapon that is already a casualty
+/// (BH -> BANNED, no `refreshBoxes`): the BH column keeps rows 1,2 and the lower-numbered of the
+/// two then takes row 0. Rust used to box only the non-settable players still ON THE PITCH and
+/// left the rest to `refresh_boxes`, which packs in row order (bb2016 goblin v goblin seed 4,
+/// i=63: client view `playerCoordinate` java=[32, 0] rust=[32, 1]).
+///
+/// A player without a state entry is skipped: Java always has one, and `put_player_into_box`
+/// has no column for it.
+pub(crate) fn reset_current_team(game: &mut ffb_model::model::game::Game, team_id: &str) {
+    use ffb_model::enums::PS_RESERVE;
+    use ffb_model::util::util_box::UtilBox;
+    let player_ids: Vec<String> = {
+        let team = if team_id == game.team_home.id { &game.team_home } else { &game.team_away };
+        team.players.iter().map(|p| p.id.clone()).collect()
+    };
+    for pid in player_ids {
+        let Some(ps) = game.field_model.player_state(&pid) else { continue };
+        if ps.can_be_set_up_next_drive() {
+            game.field_model.set_player_state(&pid, ps.change_base(PS_RESERVE));
+        }
+        UtilBox::put_player_into_box(game, &pid);
+    }
+}
+
+#[cfg(test)]
+mod reset_current_team_tests {
+    use super::*;
+    use ffb_model::enums::{PlayerState, PS_BADLY_HURT, PS_BANNED, PS_RESERVE, PS_STANDING};
+    use ffb_model::model::game::Game;
+    use ffb_model::types::{FieldCoordinate, BAN_AWAY_X, BH_AWAY_X, RSV_AWAY_X, RSV_HOME_X};
+    use ffb_model::util::util_box::UtilBox;
+
+    fn game() -> Game {
+        let home = make_team("lineman", "home", "bb2016");
+        let away = make_team("lineman", "away", "bb2016");
+        assert!(home.players.len() >= 11 && away.players.len() >= 11);
+        Game::new(home, away, Rules::Bb2016)
+    }
+
+    /// Java `ParityRunner.resetCurrentTeam` + `UtilBox.putPlayerIntoBox` ("remove, then the first
+    /// free row"): BH column [nr5, nr11, nr1] loses nr5 to a Secret Weapon ban, leaving rows 1
+    /// (nr11) and 2 (nr1). In team order nr1 is re-boxed first and takes row 0; nr11 is removed
+    /// from row 1 and gets row 1 back. `refresh_boxes` alone would give nr11 row 0.
+    #[test]
+    fn a_gap_in_a_casualty_column_is_refilled_in_team_order() {
+        let mut g = game();
+        let ids: Vec<String> = g.team_away.players.iter().map(|p| p.id.clone()).collect();
+        let (p1, p5, p11) = (ids[0].clone(), ids[4].clone(), ids[10].clone());
+        for pid in &ids {
+            g.field_model.set_player_state(pid, PlayerState::new(PS_RESERVE));
+            UtilBox::put_player_into_box(&mut g, pid);
+        }
+        for pid in [&p5, &p11, &p1] {
+            g.field_model.set_player_state(pid, PlayerState::new(PS_BADLY_HURT));
+            UtilBox::put_player_into_box(&mut g, pid);
+        }
+        assert_eq!(g.field_model.player_coordinate(&p1), Some(FieldCoordinate::new(BH_AWAY_X, 2)));
+        // bb2016 removeUsedSecretWeapons: BANNED + putPlayerIntoBox, no refreshBoxes.
+        g.field_model.set_player_state(&p5, PlayerState::new(PS_BANNED));
+        UtilBox::put_player_into_box(&mut g, &p5);
+
+        let team_id = g.team_away.id.clone();
+        reset_current_team(&mut g, &team_id);
+
+        assert_eq!(g.field_model.player_coordinate(&p1), Some(FieldCoordinate::new(BH_AWAY_X, 0)));
+        assert_eq!(g.field_model.player_coordinate(&p11), Some(FieldCoordinate::new(BH_AWAY_X, 1)));
+        assert_eq!(g.field_model.player_coordinate(&p5), Some(FieldCoordinate::new(BAN_AWAY_X, 0)));
+        // A second pass changes nothing (no gap is left below any player).
+        reset_current_team(&mut g, &team_id);
+        assert_eq!(g.field_model.player_coordinate(&p1), Some(FieldCoordinate::new(BH_AWAY_X, 0)));
+        assert_eq!(g.field_model.player_coordinate(&p11), Some(FieldCoordinate::new(BH_AWAY_X, 1)));
+    }
+
+    /// Java's settable branch: `changeBase(RESERVE)` + `putPlayerIntoBox` for every
+    /// `canBeSetUpNextDrive()` player of the CURRENT team; a casualty still on the pitch is boxed
+    /// by its state; the other team is not touched.
+    #[test]
+    fn settable_players_go_back_to_reserve_and_only_the_named_team_is_touched() {
+        let mut g = game();
+        let h1 = g.team_home.players[0].id.clone();
+        let h2 = g.team_home.players[1].id.clone();
+        let a1 = g.team_away.players[0].id.clone();
+        g.field_model.set_player_state(&h1, PlayerState::new(PS_STANDING));
+        g.field_model.set_player_coordinate(&h1, FieldCoordinate::new(5, 5));
+        g.field_model.set_player_state(&h2, PlayerState::new(PS_BADLY_HURT));
+        g.field_model.set_player_coordinate(&h2, FieldCoordinate::new(6, 6));
+        g.field_model.set_player_state(&a1, PlayerState::new(PS_STANDING));
+        g.field_model.set_player_coordinate(&a1, FieldCoordinate::new(20, 5));
+
+        let team_id = g.team_home.id.clone();
+        reset_current_team(&mut g, &team_id);
+
+        assert_eq!(g.field_model.player_state(&h1).unwrap().base(), PS_RESERVE);
+        assert_eq!(g.field_model.player_coordinate(&h1), Some(FieldCoordinate::new(RSV_HOME_X, 0)));
+        assert_eq!(g.field_model.player_state(&h2).unwrap().base(), PS_BADLY_HURT);
+        assert_eq!(g.field_model.player_coordinate(&h2).unwrap().x, ffb_model::types::BH_HOME_X);
+        assert_eq!(g.field_model.player_coordinate(&a1), Some(FieldCoordinate::new(20, 5)));
+        assert_ne!(g.field_model.player_coordinate(&a1).unwrap().x, RSV_AWAY_X);
+    }
 }
 
 #[cfg(test)]

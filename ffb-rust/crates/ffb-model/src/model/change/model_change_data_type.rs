@@ -52,6 +52,9 @@ pub enum ModelChangeValue {
     Prayer(&'static str),
     /// A trap door = its coordinate (the Rust `FieldModel` keeps trap doors as coordinates).
     TrapDoor(FieldCoordinate),
+    /// The ruleset's card of that name (`CardFactory.forName`).
+    Card(crate::inducement::card::Card),
+    CardEffect(crate::enums::CardEffect),
 }
 
 impl ModelChangeValue {
@@ -155,7 +158,18 @@ impl ModelChangeDataType {
                     .map_or(V::Null, V::TurnMode)
             }
             T::Weather => Weather::for_name_ignore_case(enum_name()?).map_or(V::Null, V::Weather),
-            T::Card | T::CardEffect | T::CardChoices | T::GameOption | T::DialogId | T::SketchState => {
+            // CardFactory.forName (equalsIgnoreCase over the ruleset's cards; no Cards at all -> NPE).
+            T::Card => crate::factory::card_factory::card_in(rules, enum_name()?)?.map_or(V::Null, V::Card),
+            // CardEffectFactory.forName: equalsIgnoreCase over CardEffect.values().
+            T::CardEffect => {
+                use crate::enums::CardEffect as E;
+                let name = enum_name()?;
+                [E::Distracted, E::IllegallySubstituted, E::MadCapMushroomPotion, E::Sedative, E::Poisoned]
+                    .into_iter()
+                    .find(|e| j::java_equals_ignore_case(e.name(), name))
+                    .map_or(V::Null, V::CardEffect)
+            }
+            T::CardChoices | T::GameOption | T::DialogId | T::SketchState => {
                 return Err(format!("ModelChangeDataType {}: decoding not ported yet ({json})", self.name()));
             }
         })

@@ -375,13 +375,13 @@ pub fn prompt_to_wire(prompt: &AgentPrompt) -> Option<WireDialog> {
         // Safe Pair of Hands square: Java publishes MoveSquares under TurnMode SAFE_PAIR_OF_HANDS
         // and waits for CLIENT_FIELD_COORDINATE; no dialog.
         AgentPrompt::PlaceBallSquare { .. } => None,
-        AgentPrompt::BuyInducements { team_id, available, budget } =>
+        AgentPrompt::BuyInducements { team_id, available, budget, .. } =>
             Some(WireDialog::BuyInducements {
                 team_id: team_id.clone(),
                 available: available.iter().map(|(name, cost)| WirePriced { name: name.clone(), cost: *cost }).collect(),
                 budget: *budget,
             }),
-        AgentPrompt::BuyPrayersAndInducements { team_id, available, prayers, budget } =>
+        AgentPrompt::BuyPrayersAndInducements { team_id, available, prayers, budget, .. } =>
             Some(WireDialog::BuyPrayersAndInducements {
                 team_id: team_id.clone(),
                 available: available.iter().map(|(name, cost)| WirePriced { name: name.clone(), cost: *cost }).collect(),
@@ -533,6 +533,7 @@ mod tests {
     fn buy_inducements_prompt_converts() {
         let prompt = AgentPrompt::BuyInducements {
             team_id: "home".into(), available: vec![("bloodweiser_babe".into(), 50000)], budget: 100000,
+            star_players: vec![], mercenaries: vec![], mercenary_skill_cost: 0,
         };
         let json = jsn(&prompt_to_wire(&prompt).unwrap());
         assert!(json.contains("\"dialogId\":\"BUY_INDUCEMENTS\""));

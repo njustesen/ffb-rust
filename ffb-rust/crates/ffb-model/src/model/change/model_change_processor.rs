@@ -410,6 +410,90 @@ fn java_prayer_enhancements(enum_name: &str) -> JavaEnhancements {
     }
 }
 
+const ST_INCREMENTER: &str = "ST-com.fumbbl.ffb.modifiers.TemporaryStatIncrementer";
+const ST_DECREMENTER: &str = "ST-com.fumbbl.ffb.modifiers.TemporaryStatDecrementer";
+
+/// Java `Card.activationEnhancement(mechanic)` / `deactivationEnhancement(mechanic)` of the bb2016
+/// `Cards` (the only ruleset with cards): the overrides in `inducement/bb2016/Cards.java`; every
+/// other card inherits the empty `TemporaryEnhancements`. Properties by `NamedProperty.getName()`.
+fn java_card_enhancements(card_name: &str, activation: bool) -> JavaEnhancements {
+    let skills = |ids: &[SkillId]| ids.iter().map(|id| (*id, None)).collect::<Vec<_>>();
+    if !activation {
+        return match card_name {
+            "Gikta's Strength of da Bear" => JavaEnhancements { modifiers: vec![ST_DECREMENTER], ..Default::default() },
+            _ => JavaEnhancements::default(),
+        };
+    }
+    let mut e = JavaEnhancements::default();
+    match card_name {
+        "Beguiling Bracers" => e.skills = skills(&[SkillId::BoneHead, SkillId::HypnoticGaze, SkillId::SideStep]),
+        "Belt of Invulnerability" => e.properties = vec!["Prevent Armour Modifications"],
+        "Fawndough's Headband" => e.skills = skills(&[SkillId::Pass, SkillId::Accurate]),
+        "Force Shield" => e.skills = skills(&[SkillId::Fend, SkillId::SureHands]),
+        "Gikta's Strength of da Bear" => e.modifiers = vec![ST_INCREMENTER],
+        "Gloves of Holding" => {
+            e.skills = skills(&[SkillId::Catch, SkillId::SureHands]);
+            e.properties = vec!["Prevent Regular Hand Over Action", "Prevent Regular Pass Action"];
+        }
+        "Inertia Damper" => e.properties = vec!["Weaken Opposing Blitzer"],
+        "Lucky Charm" => e.properties = vec!["Ignore First Armour Break"],
+        "Magic Gloves of Jark Longarm" => e.skills = skills(&[SkillId::PassBlock]),
+        "Good Old Magic Codpiece" => e.properties = vec!["Prevent Damaging Injury Modifications", "Prevent Being Fouled"],
+        "Rabbit's Foot" => e.skills = skills(&[SkillId::Pro]),
+        "Wand of Smashing" => {
+            e.skills = skills(&[SkillId::MightyBlow]);
+            e.modifiers = vec![ST_INCREMENTER];
+        }
+        "Distract" => e.skills = skills(&[SkillId::DisturbingPresence]),
+        "Gromskull's Exploding Runes" => e.skills = skills(&[SkillId::NoHands, SkillId::Bombardier, SkillId::SecretWeapon]),
+        "Kicking Boots" => {
+            e.skills = skills(&[SkillId::Kick, SkillId::DirtyPlayer]);
+            e.modifiers = vec![MA_DECREMENTER];
+        }
+        "Stolen Playbook" => e.skills = skills(&[SkillId::PassBlock, SkillId::Shadowing]),
+        _ => {}
+    }
+    e
+}
+
+/// Java `FieldModel.addCard(player, card)`: into the player's card set, then
+/// `player.addActivationEnhancements(card, ..)`. A null player or card is a no-op.
+pub fn java_add_card(game: &mut Game, player_id: Option<&str>, card: Option<&crate::inducement::card::Card>) -> Result<(), String> {
+    let (Some(id), Some(card)) = (player_id, card) else { return Ok(()) };
+    if player_side(game, Some(id)).is_none() {
+        return Ok(());
+    }
+    let cards = game.field_model.player_cards.entry(id.to_string()).or_default();
+    if !cards.iter().any(|c| c.name == card.name) {
+        cards.push(card.clone());
+    }
+    let rules = game.rules;
+    let player = player_mut(game, id).ok_or("addCard: player vanished")?;
+    java_add_enhancement(player, rules, &card.name, &java_card_enhancements(&card.name, true))
+}
+
+/// Java `FieldModel.addCardEffect(player, effect)`: into the player's effect set, then
+/// `player.addTemporarySkills(effect.getName(), <the effect's skills>)` (the source key is
+/// created even for an effect without skills).
+pub fn java_add_card_effect(game: &mut Game, player_id: Option<&str>, effect: Option<crate::enums::CardEffect>) -> Result<(), String> {
+    let (Some(id), Some(effect)) = (player_id, effect) else { return Ok(()) };
+    if player_side(game, Some(id)).is_none() {
+        return Ok(());
+    }
+    game.field_model.card_effects.entry(id.to_string()).or_default().insert(effect);
+    let rules = game.rules;
+    for skill in effect.skills() {
+        crate::factory::skill_factory::SkillFactory::name_in(rules, *skill)
+            .ok_or_else(|| format!("addCardEffect {}: {skill:?} is not a {rules:?} skill", effect.name()))?;
+    }
+    let player = player_mut(game, id).ok_or("addCardEffect: player vanished")?;
+    player.add_temporary_skills_source(effect.name());
+    for skill in effect.skills() {
+        player.add_prayer_skill(effect.name(), *skill, None);
+    }
+    Ok(())
+}
+
 /// Java `Player.getEnhancementSources().contains(name)` (= `hasActiveEnhancement`): the key sets
 /// of the three temporary maps, empty-set sources included.
 fn java_has_active_enhancement(player: &Player, name: &str) -> bool {
@@ -776,17 +860,86 @@ impl ModelChangeProcessor {
             Id::FieldModelAddChomp => java_add_chomp(game, key, opt_string(change)?.as_deref())?,
             Id::FieldModelRemoveChomp => java_remove_chomp(game, key, opt_string(change)?.as_deref())?,
 
-            Id::FieldModelAddCard
-            | Id::FieldModelAddCardEffect
-            | Id::FieldModelKeepDeactivatedCard
-            | Id::FieldModelRemoveCard
-            | Id::FieldModelRemoveCardEffect
-            | Id::GameOptionsAddOption
+            // Cards (bb2016). `(Card) value` / `(CardEffect) value`: any other type is a
+            // ClassCastException; null is the no-op each FieldModel / InducementSet method starts with.
+            Id::FieldModelAddCard => match &change.value {
+                V::Card(card) => java_add_card(game, key, Some(card))?,
+                V::Null => {}
+                _ => return Err(cast_err(change)),
+            },
+            // keepDeactivatedCard: only for a player that holds cards.
+            Id::FieldModelKeepDeactivatedCard => match &change.value {
+                V::Card(card) => {
+                    if let Some(id) = key.filter(|id| player_side(game, Some(id)).is_some() && game.field_model.player_cards.contains_key(*id)) {
+                        let rules = game.rules;
+                        let player = player_mut(game, id).ok_or("keepDeactivatedCard: player vanished")?;
+                        java_add_enhancement(player, rules, &card.name, &java_card_enhancements(&card.name, false))?;
+                    }
+                }
+                V::Null => {}
+                _ => return Err(cast_err(change)),
+            },
+            // removeCard: when the card was in the player's set, player.removeEnhancements(card).
+            Id::FieldModelRemoveCard => match &change.value {
+                V::Card(card) => {
+                    if let Some(id) = key.filter(|id| player_side(game, Some(id)).is_some()) {
+                        let removed = match game.field_model.player_cards.get_mut(id) {
+                            Some(cards) => {
+                                let before = cards.len();
+                                cards.retain(|c| c.name != card.name);
+                                cards.len() != before
+                            }
+                            None => false,
+                        };
+                        if removed {
+                            java_remove_enhancements(player_mut(game, id).ok_or("removeCard: player vanished")?, &card.name);
+                        }
+                    }
+                }
+                V::Null => {}
+                _ => return Err(cast_err(change)),
+            },
+            Id::FieldModelAddCardEffect => match &change.value {
+                V::CardEffect(effect) => java_add_card_effect(game, key, Some(*effect))?,
+                V::Null => {}
+                _ => return Err(cast_err(change)),
+            },
+            // removeCardEffect: when the effect was in the set, player.removeTemporarySkills(name).
+            Id::FieldModelRemoveCardEffect => match &change.value {
+                V::CardEffect(effect) => {
+                    if let Some(id) = key.filter(|id| player_side(game, Some(id)).is_some()) {
+                        let removed = game.field_model.card_effects.get_mut(id).is_some_and(|set| set.remove(effect));
+                        if removed {
+                            player_mut(game, id).ok_or("removeCardEffect: player vanished")?.remove_prayer_skills(effect.name());
+                        }
+                    }
+                }
+                V::Null => {}
+                _ => return Err(cast_err(change)),
+            },
+            Id::InducementSetAddAvailableCard
+            | Id::InducementSetRemoveAvailableCard
             | Id::InducementSetActivateCard
-            | Id::InducementSetAddAvailableCard
-            | Id::InducementSetCardChoices
-            | Id::InducementSetDeactivateCard
-            | Id::InducementSetRemoveAvailableCard => {
+            | Id::InducementSetDeactivateCard => match &change.value {
+                V::Card(card) => {
+                    let set = inducement_set_mut(game, change);
+                    match change.change_id {
+                        Id::InducementSetAddAvailableCard => set.add_available_card(card.name.clone()),
+                        Id::InducementSetRemoveAvailableCard => set.remove_available_card(&card.name),
+                        // activateCard: moved from available to active only if it was available
+                        Id::InducementSetActivateCard => {
+                            if set.is_available(&card.name) {
+                                set.activate_card_full(card.clone());
+                            }
+                        }
+                        _ => set.deactivate_card(&card.name),
+                    }
+                }
+                V::Null => {}
+                _ => return Err(cast_err(change)),
+            },
+
+            Id::GameOptionsAddOption | Id::InducementSetCardChoices => {
                 return Err(format!("{}: model change not ported yet", change.change_id.get_name()));
             }
 

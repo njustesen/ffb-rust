@@ -166,7 +166,7 @@ pub fn encode(action: Action, active_player_id: Option<&str>) -> Option<ClientCo
             Some(ClientCommand::ClientConfirm(ClientConfirm))
         }
 
-        Action::BuyInducements { home: _, purchases } => {
+        Action::BuyInducements { home: _, purchases, .. } => {
             let team_id = String::new(); // filled by caller if needed
             Some(ClientCommand::ClientBuyInducements(ClientBuyInducements {
                 team_id,
@@ -412,6 +412,7 @@ mod tests {
         let action = Action::BuyInducements {
             home: true,
             purchases: vec![InducementPurchase { id: "wizard".into(), count: 1 }],
+            star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
         };
         if let ClientCommand::ClientBuyInducements(b) = enc(action) {
             assert_eq!(b.purchases.len(), 1);
@@ -460,6 +461,14 @@ fn choice_to_player_action(choice: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::HandOff => PlayerAction::HandOver,
         // The real client's own declarations (SelectLogicModule): move first, then give/throw.
         PlayerActionChoice::HandOffMove => PlayerAction::HandOverMove,
+        PlayerActionChoice::FoulMove => PlayerAction::FoulMove,
+        PlayerActionChoice::GazeMove => PlayerAction::GazeMove,
+        PlayerActionChoice::ThrowTeamMateMove => PlayerAction::ThrowTeamMateMove,
+        PlayerActionChoice::KickTeamMateMove => PlayerAction::KickTeamMateMove,
+        PlayerActionChoice::PuntMove => PlayerAction::PuntMove,
+        PlayerActionChoice::RemoveConfusion => PlayerAction::RemoveConfusion,
+        PlayerActionChoice::Forgo => PlayerAction::Forgo,
+        PlayerActionChoice::ThrowBombDeclare => PlayerAction::ThrowBomb,
         PlayerActionChoice::PassMove => PlayerAction::PassMove,
         // A client declares the MOVE form; the throw / give follows as its own command.
         PlayerActionChoice::PassMoveFired => PlayerAction::PassMove,

@@ -561,6 +561,14 @@ fn pac_to_player_action(pac: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::HandOff => PlayerAction::HandOver,
         // The real client's declarations: move first, then give/throw.
         PlayerActionChoice::HandOffMove => PlayerAction::HandOverMove,
+        PlayerActionChoice::FoulMove => PlayerAction::FoulMove,
+        PlayerActionChoice::GazeMove => PlayerAction::GazeMove,
+        PlayerActionChoice::ThrowTeamMateMove => PlayerAction::ThrowTeamMateMove,
+        PlayerActionChoice::KickTeamMateMove => PlayerAction::KickTeamMateMove,
+        PlayerActionChoice::PuntMove => PlayerAction::PuntMove,
+        PlayerActionChoice::RemoveConfusion => PlayerAction::RemoveConfusion,
+        PlayerActionChoice::Forgo => PlayerAction::Forgo,
+        PlayerActionChoice::ThrowBombDeclare => PlayerAction::ThrowBomb,
         PlayerActionChoice::PassMove => PlayerAction::PassMove,
         // Normalised by `split_fired` before this is reached; the immediate form is what acts.
         PlayerActionChoice::PassMoveFired => PlayerAction::Pass,

@@ -1450,15 +1450,20 @@ public class ParityRunner {
                     com.fumbbl.ffb.dialog.DialogBuyInducementsParameter bi =
                         (com.fumbbl.ffb.dialog.DialogBuyInducementsParameter) dialog;
                     Team buyer = game.getTeamById(bi.getTeamId());
-                    com.fumbbl.ffb.model.InducementSet set = coverageInducements(game, buyer, bi.getAvailableGold());
+                    // §Q2.8 part 7: one star and one mercenary first (coverageHires), then the
+                    // inducements with the gold left. The gold sent is what the client has left
+                    // after ALL of it (AbstractBuyInducementsDialog.recalculateGold).
+                    CoverageHires hires = coverageHires(game, buyer, bi.getAvailableGold());
+                    com.fumbbl.ffb.model.InducementSet set = coverageInducements(game, buyer, hires.left);
                     int cost = 0;
                     for (com.fumbbl.ffb.inducement.Inducement ind : set.getInducements()) {
                         cost += ind.getValue() * com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
                             ind.getType().getActualCostId(buyer));
                     }
+                    addSelectedPlayerInducements(game, set, hires);
                     comm.clearCaptured();
-                    comm.sendBuyInducements(bi.getTeamId(), bi.getAvailableGold() - cost, set,
-                        new String[0], new String[0], new com.fumbbl.ffb.model.skill.Skill[0], new String[0]);
+                    comm.sendBuyInducements(bi.getTeamId(), hires.left - cost, set,
+                        hires.starPlayerPositionIds, hires.mercenaryPositionIds, hires.mercenarySkills, new String[0]);
                     injectCaptured(dialog, game, gameState);
                 } else {
                     comm.clearCaptured();
@@ -1472,11 +1477,13 @@ public class ParityRunner {
                         && dialog instanceof com.fumbbl.ffb.dialog.DialogBuyCardsAndInducementsParameter) {
                     com.fumbbl.ffb.dialog.DialogBuyCardsAndInducementsParameter bc =
                         (com.fumbbl.ffb.dialog.DialogBuyCardsAndInducementsParameter) dialog;
-                    com.fumbbl.ffb.model.InducementSet set = coverageInducements(game,
-                        game.getTeamById(bc.getTeamId()), bc.getAvailableGold());
+                    Team buyer = game.getTeamById(bc.getTeamId());
+                    CoverageHires hires = coverageHires(game, buyer, bc.getAvailableGold());
+                    com.fumbbl.ffb.model.InducementSet set = coverageInducements(game, buyer, hires.left);
+                    addSelectedPlayerInducements(game, set, hires);
                     comm.clearCaptured();
                     comm.sendBuyInducements(bc.getTeamId(), bc.getAvailableGold(), set,
-                        new String[0], new String[0], new com.fumbbl.ffb.model.skill.Skill[0], new String[0]);
+                        hires.starPlayerPositionIds, hires.mercenaryPositionIds, hires.mercenarySkills, new String[0]);
                     injectCaptured(dialog, game, gameState);
                 } else {
                     comm.clearCaptured();
@@ -1490,11 +1497,13 @@ public class ParityRunner {
                         && dialog instanceof com.fumbbl.ffb.dialog.DialogBuyPrayersAndInducementsParameter) {
                     com.fumbbl.ffb.dialog.DialogBuyPrayersAndInducementsParameter bp =
                         (com.fumbbl.ffb.dialog.DialogBuyPrayersAndInducementsParameter) dialog;
-                    com.fumbbl.ffb.model.InducementSet set = coverageInducements(game,
-                        game.getTeamById(bp.getTeamId()), bp.getAvailableGold());
+                    Team buyer = game.getTeamById(bp.getTeamId());
+                    CoverageHires hires = coverageHires(game, buyer, bp.getAvailableGold());
+                    com.fumbbl.ffb.model.InducementSet set = coverageInducements(game, buyer, hires.left);
+                    addSelectedPlayerInducements(game, set, hires);
                     comm.clearCaptured();
                     comm.sendBuyInducements(bp.getTeamId(), bp.getAvailableGold(), set,
-                        new String[0], new String[0], new com.fumbbl.ffb.model.skill.Skill[0], new String[0]);
+                        hires.starPlayerPositionIds, hires.mercenaryPositionIds, hires.mercenarySkills, new String[0]);
                     injectCaptured(dialog, game, gameState);
                 } else {
                     comm.clearCaptured();
@@ -5569,9 +5578,9 @@ public class ParityRunner {
 
     /** Inject the command captured by comm into the game state, routing by team if known. */
     /**
-     * §Q2.8 coverage purchase order (Rust: random_agent.rs COVERAGE_INDUCEMENTS, same list). Stars,
-     * mercenaries, staff, prayers and Riotous Rookies are left out: they need position choices or a
-     * shuffle the harnesses do not share yet.
+     * §Q2.8 coverage purchase order (Rust: random_agent.rs COVERAGE_INDUCEMENTS, same list). One
+     * star and one mercenary are hired BEFORE these (coverageHires); infamous staff and Riotous
+     * Rookies are left out.
      */
     static final String[] COVERAGE_INDUCEMENTS = {
         "prayers", "throwARock", "weatherMage", "wizard", "halflingMasterChef", "bribes", "bloodweiserBabes",
@@ -5607,6 +5616,134 @@ public class ParityRunner {
         }
         if (DEBUG) System.err.println("JAVA_BUY team=" + team.getId() + " gold=" + gold + " left=" + left + trace);
         return set;
+    }
+
+    /** What {@link #coverageHires} hires, and the gold it leaves for the inducements. */
+    static final class CoverageHires {
+        String[] starPlayerPositionIds = new String[0];
+        String[] mercenaryPositionIds = new String[0];
+        com.fumbbl.ffb.model.skill.Skill[] mercenarySkills = new com.fumbbl.ffb.model.skill.Skill[0];
+        int left;
+    }
+
+    /**
+     * §Q2.8 part 7 -- the coverage hire rule (Rust: random_agent.rs coverage_hires, same rule). Only
+     * with FFB_INDUCEMENT_CASH set (the purchase gate) and only called under --coverage-bias:
+     * <ol>
+     * <li>one star player: of the roster's STAR positions (the client's StarPlayerTableModel rows,
+     * shown with INDUCEMENT_STARS_MAX &gt; 0), in position-id order (the away team: in reverse
+     * position-id order, unless FFB_HIRE_SAME_STAR is set), the first that is not half of a pair
+     * (teamWithPositionId), costs no more than the gold and finds a free roster slot;</li>
+     * <li>one mercenary without an extra skill: of the client's MercenaryTableModel rows (shown with
+     * INDUCEMENT_MERCENARIES_MAX &gt; 0; gold = position cost + INDUCEMENT_MERCENARIES_EXTRA_COST), in
+     * position-id order, the first that costs no more than the gold left and finds a free roster
+     * slot.</li>
+     * </ol>
+     * Free roster slots are AbstractBuyInducementsDialog.getFreeSlotsInRoster: 16 minus the team's
+     * available players minus the rows ticked so far. The mercenary's skill is null, as the client
+     * sends it for an empty skill cell (getSelectedMercenarySkills: forName("")).
+     */
+    private static CoverageHires coverageHires(Game game, Team team, int gold) {
+        CoverageHires hires = new CoverageHires();
+        hires.left = gold;
+        if (System.getenv("FFB_INDUCEMENT_CASH") == null) {
+            return hires;
+        }
+        com.fumbbl.ffb.model.Roster roster = team.getRoster();
+        int freeSlots = 16 - team.getNrOfAvailablePlayers();
+
+        if (com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
+                com.fumbbl.ffb.option.GameOptionId.INDUCEMENT_STARS_MAX) > 0) {
+            List<com.fumbbl.ffb.model.RosterPosition> stars = new ArrayList<>();
+            for (com.fumbbl.ffb.model.RosterPosition pos : roster.getPositions()) {
+                if (com.fumbbl.ffb.PlayerType.STAR == pos.getType()) {
+                    stars.add(pos);
+                }
+            }
+            stars.sort((a, b) -> a.getId().compareTo(b.getId()));
+            if (team != game.getTeamHome() && System.getenv("FFB_HIRE_SAME_STAR") == null) {
+                java.util.Collections.reverse(stars);
+            }
+            for (com.fumbbl.ffb.model.RosterPosition pos : stars) {
+                boolean pair = com.fumbbl.ffb.util.StringTool.isProvided(pos.getTeamWithPositionId());
+                if (!pair && pos.getCost() <= hires.left && freeSlots > 0) {
+                    hires.starPlayerPositionIds = new String[] { pos.getId() };
+                    hires.left -= pos.getCost();
+                    freeSlots--;
+                    break;
+                }
+            }
+        }
+
+        if (com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
+                com.fumbbl.ffb.option.GameOptionId.INDUCEMENT_MERCENARIES_MAX) > 0) {
+            int mercExtraCost = com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
+                com.fumbbl.ffb.option.GameOptionId.INDUCEMENT_MERCENARIES_EXTRA_COST);
+            // MercenaryTableModel: bigGuysOnTeam and buildRowData.
+            int bigGuysOnTeam = 0;
+            for (Player<?> p : team.getPlayers()) {
+                if (p.getRecoveringInjury() == null && p.getPlayerType() == com.fumbbl.ffb.PlayerType.BIG_GUY) {
+                    bigGuysOnTeam++;
+                }
+            }
+            List<com.fumbbl.ffb.model.RosterPosition> rows = new ArrayList<>();
+            for (com.fumbbl.ffb.model.RosterPosition pos : roster.getPositions()) {
+                if (com.fumbbl.ffb.PlayerType.STAR != pos.getType()
+                        && com.fumbbl.ffb.PlayerType.INFAMOUS_STAFF != pos.getType()
+                        && com.fumbbl.ffb.PlayerType.IRREGULAR != pos.getType()) {
+                    int playerInReplacedPosition = 0;
+                    if (com.fumbbl.ffb.util.StringTool.isProvided(pos.getReplacesPosition())) {
+                        com.fumbbl.ffb.model.RosterPosition replaced = roster.getPositionById(pos.getReplacesPosition());
+                        if (replaced != null) {
+                            playerInReplacedPosition = team.getNrOfAvailablePlayersInPosition(replaced);
+                        }
+                    }
+                    int playerInPosition = team.getNrOfAvailablePlayersInPosition(pos) + playerInReplacedPosition;
+                    if (pos.getQuantity() - playerInPosition > 0
+                            && (pos.getType() != com.fumbbl.ffb.PlayerType.BIG_GUY
+                                || roster.getMaxBigGuys() > bigGuysOnTeam)) {
+                        rows.add(pos);
+                    }
+                }
+            }
+            rows.sort((a, b) -> a.getId().compareTo(b.getId()));
+            for (com.fumbbl.ffb.model.RosterPosition pos : rows) {
+                int rowGold = pos.getCost() + mercExtraCost;
+                if (rowGold <= hires.left && freeSlots > 0) {
+                    hires.mercenaryPositionIds = new String[] { pos.getId() };
+                    hires.mercenarySkills = new com.fumbbl.ffb.model.skill.Skill[] { null };
+                    hires.left -= rowGold;
+                    break;
+                }
+            }
+        }
+        if (DEBUG || System.getenv("FFB_TRACE") != null) {
+            System.err.println("JAVA_HIRE team=" + team.getId() + " gold=" + gold + " left=" + hires.left
+                + " stars=" + java.util.Arrays.toString(hires.starPlayerPositionIds)
+                + " mercs=" + java.util.Arrays.toString(hires.mercenaryPositionIds));
+        }
+        return hires;
+    }
+
+    /**
+     * AbstractBuyInducementsDialog.getSelectedInducements, the hired-player part: the client adds
+     * the STAR-usage type with the number of ticked stars and the LONER-usage type with the number
+     * of ticked mercenaries to the command's InducementSet (Rust: selected_player_inducements).
+     */
+    private static void addSelectedPlayerInducements(Game game, com.fumbbl.ffb.model.InducementSet set,
+            CoverageHires hires) {
+        com.fumbbl.ffb.factory.InducementTypeFactory factory =
+            game.getFactory(com.fumbbl.ffb.FactoryType.Factory.INDUCEMENT_TYPE);
+        if (hires.starPlayerPositionIds.length > 0) {
+            factory.allTypes().stream().filter(type -> type.hasUsage(com.fumbbl.ffb.inducement.Usage.STAR)).findFirst()
+                .ifPresent(type -> set.addInducement(
+                    new com.fumbbl.ffb.inducement.Inducement(type, hires.starPlayerPositionIds.length)));
+        }
+        if (hires.mercenaryPositionIds.length > 0) {
+            factory.allTypes().stream().filter(type -> type.hasUsage(com.fumbbl.ffb.inducement.Usage.LONER)).findFirst()
+                .ifPresent(type -> set.addInducement(
+                    new com.fumbbl.ffb.inducement.Inducement(type, hires.mercenaryPositionIds.length)));
+        }
     }
 
     private void injectCaptured(IDialogParameter dialog, Game game, GameState gameState) {

@@ -320,6 +320,21 @@ impl StepInitSelecting {
                     return self.execute_step(game, rng)
                         .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::MultipleBlock });
                 }
+                // THROW_BOMB declared alone (`PlayerActionChoice::ThrowBombDeclare`): Java's
+                // CLIENT_ACTING_PLAYER(THROW_BOMB) -- `passState.setOriginalBombardier`, the action
+                // change, no dispatch -- after which the step waits for the CLIENT_PASS naming the
+                // square (the `Action::Pass` arm below). The wait is surfaced as the generic "acting
+                // player must throw now" prompt.
+                if *player_action == PlayerActionChoice::ThrowBombDeclare {
+                    game.original_bombardier = Some(player_id.clone());
+                    game.throw_two_bombs = None;
+                    util_server_steps::change_player_action(game, player_id, PlayerAction::ThrowBomb, false);
+                    game.defender_id = None;
+                    Self::check_for_staller(game);
+                    return StepOutcome::cont()
+                        .with_prompt(AgentPrompt::BombRethrow { player_id: player_id.clone() })
+                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::ThrowBomb });
+                }
                 // Rust bridging: BLACK_INK stands for ActingPlayer(MOVE) + UseSkill(blackInk)
                 // — the client offers the ink from the ordinary action modules and the player
                 // CONTINUES the declared move after the gaze (see the Move continuation in
@@ -1007,7 +1022,7 @@ impl StepInitSelecting {
             return;
         }
         // Java: if (actingPlayer.getPlayerAction() != PlayerAction.FORGO)
-        if !game.acting_player.forgone {
+        if !game.acting_player.forgone && game.acting_player.player_action != Some(PlayerAction::Forgo) {
             game.report_list.add(ReportStallerDetected::new(Some(pid)));
         }
         // Java: gameState.stallingDetected()
@@ -1223,7 +1238,13 @@ impl StepInitSelecting {
                 // inside the carve-out returned next(), the ordinary Select sequence carried on
                 // into InitActivation, the chain was never pushed, and that blitz spent no target
                 // draw - the single missing actionRng call behind the 26-red gate.
-                let mut outcome = if standing_up && dispatch != PlayerAction::BlitzSelect {
+                // REMOVE_CONFUSION: Java sets no dispatch for it and its `executeStep` ends in
+                // NEXT_STEP (`:481`), so the Select sequence's activation block runs before
+                // StepEndSelecting ends the activation. Only `PlayerActionChoice::RemoveConfusion`
+                // dispatches it.
+                let mut outcome = if (standing_up && dispatch != PlayerAction::BlitzSelect)
+                    || dispatch == PlayerAction::RemoveConfusion
+                {
                     StepOutcome::next()
                 } else {
                     StepOutcome::goto(label)
@@ -1289,6 +1310,14 @@ fn pac_to_player_action(pac: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::HandOff => PlayerAction::HandOver,
         // The real client's declarations: move first, then give/throw.
         PlayerActionChoice::HandOffMove => PlayerAction::HandOverMove,
+        PlayerActionChoice::FoulMove => PlayerAction::FoulMove,
+        PlayerActionChoice::GazeMove => PlayerAction::GazeMove,
+        PlayerActionChoice::ThrowTeamMateMove => PlayerAction::ThrowTeamMateMove,
+        PlayerActionChoice::KickTeamMateMove => PlayerAction::KickTeamMateMove,
+        PlayerActionChoice::PuntMove => PlayerAction::PuntMove,
+        PlayerActionChoice::RemoveConfusion => PlayerAction::RemoveConfusion,
+        PlayerActionChoice::Forgo => PlayerAction::Forgo,
+        PlayerActionChoice::ThrowBombDeclare => PlayerAction::ThrowBomb,
         PlayerActionChoice::PassMove => PlayerAction::PassMove,
         // Normalised by `split_fired` before this is reached; the immediate form is what acts.
         PlayerActionChoice::PassMoveFired => PlayerAction::Pass,

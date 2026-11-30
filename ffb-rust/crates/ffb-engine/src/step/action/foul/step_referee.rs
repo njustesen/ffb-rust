@@ -153,7 +153,15 @@ impl StepReferee {
             .player_team_id(&player_id)
             .map(|team_id| game.prayer_state.is_under_scrutiny(team_id))
             .unwrap_or(false);
-        referee_spots_foul |= under_scrutiny;
+        // The two editions differ (§Q2.8 part 7, human v human bb2025 seed 5):
+        //   bb2020 SneakyGitBehaviour:104  `refereeSpotsFoul |= underScrutiny;`
+        //   bb2025 SneakyGitBehaviour:104  `refereeSpotsFoul |= (underScrutiny && ...isArmorBroken());`
+        // The report carries `underScrutiny` itself in both.
+        if game.rules == ffb_model::enums::Rules::Bb2025 {
+            referee_spots_foul |= under_scrutiny && ctx.is_armor_broken();
+        } else {
+            referee_spots_foul |= under_scrutiny;
+        }
 
         // Java: addReport(new ReportReferee(refereeSpotsFoul, underScrutiny)) — bb2020/bb2025.
         // bb2016 SneakyGitBehaviour writes the bb2016 class, `new ReportReferee(refereeSpotsFoul)`,
@@ -166,18 +174,33 @@ impl StepReferee {
         }
         let referee_event = GameEvent::RefereeSpotsFoul { referee_spots_foul, under_scrutiny };
 
-        // Java: if (!refereeSpotsFoul) { loop over opponentInducementSet.value(Usage.SPOT_FOUL) }
-        // Stub: InducementSet not yet implemented → 0 biased refs.
-        // biased_ref_count = 0 → loop never runs.
-        let biased_ref_count: u32 = 0;
+        // Java (bb2020 / bb2025 SneakyGitBehaviour:107-119):
+        //     if (!refereeSpotsFoul) {
+        //         InducementSet opponentInducementSet = game.isHomePlaying()
+        //             ? game.getTurnDataAway().getInducementSet() : game.getTurnDataHome().getInducementSet();
+        //         for (int i = 0; i < opponentInducementSet.value(Usage.SPOT_FOUL); i++) {
+        //             int roll = rollSkill(); refereeSpotsFoul = roll > 4;
+        //             addReport(new ReportBiasedRef(roll, refereeSpotsFoul));
+        //             if (refereeSpotsFoul) break;
+        //         }
+        //     }
+        // SPOT_FOUL is the Biased Referee's usage; the bb2016 types have none (value 0).
         let mut biased_ref_events: Vec<GameEvent> = Vec::new();
-        for _ in 0..biased_ref_count {
-            let roll = rng.d6();
-            let spotted = roll > 4;
-            biased_ref_events.push(GameEvent::BiasedRefRoll { roll, referee_spots_foul: spotted });
-            if spotted {
-                referee_spots_foul = true;
-                break;
+        if !referee_spots_foul {
+            let biased_ref_count = if game.home_playing {
+                game.turn_data_away.inducement_set.value(ffb_model::inducement::usage::Usage::SPOT_FOUL)
+            } else {
+                game.turn_data_home.inducement_set.value(ffb_model::inducement::usage::Usage::SPOT_FOUL)
+            };
+            for _ in 0..biased_ref_count {
+                let roll = rng.d6();
+                referee_spots_foul = roll > 4;
+                game.report_list.add(ffb_model::report::mixed::report_biased_ref::ReportBiasedRef::new(
+                    referee_spots_foul, roll));
+                biased_ref_events.push(GameEvent::BiasedRefRoll { roll, referee_spots_foul });
+                if referee_spots_foul {
+                    break;
+                }
             }
         }
 
@@ -261,6 +284,7 @@ mod tests {
     #[test]
     fn under_scrutiny_spots_a_foul_with_no_doubles() {
         let (mut game, _pid) = make_game_with_player(vec![]);
+        game.rules = Rules::Bb2020;
         let team_id = game.team_home.id.clone();
         game.prayer_state.add_under_scrutiny(&team_id);
 
@@ -269,6 +293,65 @@ mod tests {
         step.injury_result_defender = Some(make_injury_result(Some([6, 4]), false, None));
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep, "a spotted foul continues to the ban steps");
+    }
+
+    /// bb2025 `SneakyGitBehaviour`:104 `refereeSpotsFoul |= (underScrutiny && isArmorBroken())`:
+    /// Under Scrutiny spots a foul only when the armour broke; the report still says the team is
+    /// under scrutiny. Rust spotted every such foul (human v human bb2025 seed 5, §Q2.8 part 7).
+    #[test]
+    fn bb2025_under_scrutiny_spots_a_foul_only_when_the_armour_broke() {
+        let (mut game, _pid) = make_game_with_player(vec![]);
+        let team_id = game.team_home.id.clone();
+        game.prayer_state.add_under_scrutiny(&team_id);
+
+        let mut step = StepReferee::new();
+        step.injury_result_defender = Some(make_injury_result(Some([5, 2]), false, None));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel, "armour held: not spotted");
+        assert!(out.events.iter().any(|e| matches!(
+            e, GameEvent::RefereeSpotsFoul { referee_spots_foul: false, under_scrutiny: true })));
+
+        let mut step = StepReferee::new();
+        step.injury_result_defender = Some(make_injury_result(Some([6, 4]), true, Some([3, 4])));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep, "armour broken: spotted without any double");
+    }
+
+    /// Java SneakyGitBehaviour:107-119: an unspotted foul is rolled for once per Biased Referee
+    /// (Usage.SPOT_FOUL) of the OPPONENT, spotted on 5+, one ReportBiasedRef per roll, stopping at
+    /// the first that spots it. No Biased Referee: no roll, no report.
+    #[test]
+    fn opponent_biased_referee_rolls_for_an_unspotted_foul() {
+        use ffb_model::inducement::inducement::Inducement;
+        use ffb_model::inducement::usage::Usage;
+        let run = |seed: u64, own: bool| {
+            let (mut game, _pid) = make_game_with_player(vec![]);
+            let ind = Inducement::new("biasedRef", 1, vec![Usage::ADD_TO_ARGUE_ROLL, Usage::SPOT_FOUL]);
+            // Home is playing: the opponent's set is the away turn data.
+            if own { game.turn_data_home.inducement_set.add_inducement(ind); }
+            else { game.turn_data_away.inducement_set.add_inducement(ind); }
+            let mut step = StepReferee::new();
+            step.injury_result_defender = Some(make_injury_result(Some([6, 4]), false, None));
+            let before = game.report_list.size();
+            let out = step.start(&mut game, &mut GameRng::new(seed));
+            let roll = out.events.iter().find_map(|e| match e {
+                GameEvent::BiasedRefRoll { roll, referee_spots_foul } => Some((*roll, *referee_spots_foul)),
+                _ => None,
+            });
+            (out.action, roll, game.report_list.size() - before)
+        };
+        // The fouling team's own Biased Referee does not roll: only the referee report.
+        assert_eq!(run(0, true), (StepAction::GotoLabel, None, 1));
+        let (mut spotted, mut missed) = (false, false);
+        for seed in 0..40 {
+            let (action, roll, reports) = run(seed, false);
+            let (roll, spots) = roll.expect("the opponent's Biased Referee rolls");
+            assert_eq!(spots, roll > 4);
+            assert_eq!(action, if spots { StepAction::NextStep } else { StepAction::GotoLabel });
+            assert_eq!(reports, 2, "referee + biasedRef");
+            if spots { spotted = true } else { missed = true }
+        }
+        assert!(spotted && missed);
     }
 
     /// Java ORs `underScrutiny` in unconditionally — it is NOT gated on `isArmorBroken()`, which is

@@ -85,6 +85,15 @@ pub struct JavaDefectFixes {
     /// reported stunned and stays standing. `true`: the result is applied as the bb2020 kick-off
     /// sequence's apothecary step would.
     pub pitch_invasion_applies_chain_injury: bool,
+
+    /// **JD-010.** bb2016/bb2020: a successful Getting Even roll survives the missing skill.
+    ///
+    /// Java's `Game.addHatred` records the gained hatred on the player result, then
+    /// `FieldModel.addHatred` looks up the ruleset's skill with `canBeGainedByGettingEven`. Only
+    /// bb2025 has one; elsewhere the lookup is null and `NullPointerException` stops the game.
+    /// `false` (default): Rust stops the same way (the step returns having recorded the hatred, as
+    /// JD-002). `true`: the hatred is recorded and the game goes on without the temporary skill.
+    pub getting_even_survives_missing_skill: bool,
 }
 
 impl JavaDefectFixes {
@@ -101,6 +110,7 @@ impl JavaDefectFixes {
             furious_outburst_survives_missing_target: true,
             modified_injury_interprets_alternate_context: true,
             pitch_invasion_applies_chain_injury: true,
+            getting_even_survives_missing_skill: true,
         }
     }
 }
@@ -122,6 +132,7 @@ mod tests {
         assert!(!d.furious_outburst_survives_missing_target);
         assert!(!d.modified_injury_interprets_alternate_context);
         assert!(!d.pitch_invasion_applies_chain_injury);
+        assert!(!d.getting_even_survives_missing_skill);
     }
 
     #[test]
@@ -134,6 +145,7 @@ mod tests {
         assert!(a.furious_outburst_survives_missing_target);
         assert!(a.modified_injury_interprets_alternate_context);
         assert!(a.pitch_invasion_applies_chain_injury);
+        assert!(a.getting_even_survives_missing_skill);
         assert_ne!(a, JavaDefectFixes::default());
     }
 }

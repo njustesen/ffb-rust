@@ -8,17 +8,45 @@ done-criterion; tick it only when that criterion is met and the change is commit
 `[!]` blocked (reason + what decision is needed).
 
 ## RESUME HERE
-**Q1.7 = cert11** (frozen pair from 50f268a26, `D:/ffb_star/bin/*cert11*`; weekend compute until Mon
-11-30 07:00, 2 workers, 0x7FF). **Game suites done** (`scripts/cert_tally.py cert11`): star 4,012/4,012,
-skill 121/121, mirror 329/330 + goblin bb2025 @1.0 (4 games JD-002 JAVA-CRASH), cross 4,011/4,012 +
-underworld_37844 v dark_elf bb2025 (1 game JD-001 JAVA-CRASH). **Client-view suites RUNNING, sampled**
-(the first full view cert ever; at the cert's seed counts a view game costs ~7 s, ~50 h on 2 workers):
-`scratchpad view11b_chain.cmd` → `scripts/view_suite.py` roots
-`D:/ffb_view_cert11_{mirror1.0,mirror0,mirror1e6,cross,star}` (job files `D:/ffb_view_jobs/cert11/`,
-seeds: mirror 1-10 per cell × 3 scales, cross 1-1, star 1-1 ≈ 11,300 games, ~11 h), log
-`../view11_chain.log`; resumable (re-run the same .cmd; finished jobs are skipped). The aborted
-100-seed mirror1.0 start (6 jobs, all OK) is kept in `D:/ffb_view_cert11_mirror1.0_100seeds`. When done: `cert_tally.py cert11` must print ALL SUITES GREEN
-(the two JAVA-CRASH cells aside), then write `docs/cert_manifest.json`, tick Q1.7, update the README.
+**TOP PRIORITY (user, 2026-11-29: "We need to work on this asap") — hiring star players and
+mercenaries before the game.** **Step (1) engine part DONE 2026-11-29 (see Log), uncommitted:**
+`Action::BuyInducements` now carries `star_player_position_ids`, `mercenary_position_ids` and
+`mercenary_skills` (the Java `ClientCommandBuyInducements` fields), the three live buy steps hire
+and charge them 1:1 (`add_star_players` / `add_mercenaries`), and the buy prompts list the roster's
+stars and mercenary slots with their gold. **Step (1) agents + gate DONE 2026-11-29 (see Log, Q2.8
+part 7, uncommitted):** under `--coverage-bias` + `FFB_INDUCEMENT_CASH` both agents hire one star and
+one mercenary (same rule, `coverage_hires` / ParityRunner `coverageHires`), the rosters of both engines
+offer the squad's stars only under that gate (`stars.rs` `hire_gate`; no data file changed), and the
+hire path is gated against Java in all three editions: 14 gates × 10 seeds = 140/140 states + reports,
+double hire included. **Still open in step (1):** mercenary extra skills, star pairs, infamous staff
+(`addStaff`, no action field); the server crate does not forward the GUI client's position ids (no
+`serverAddPlayer` / `serverRemovePlayer` for hired players); the cert suites do not run the hire gate.
+Steps (2) and (3) below are untouched. Before this: `Action::BuyInducements`
+carried only `InducementPurchase { id, count }` (no star-player / mercenary position ids, no mercenary
+skill), so the engine's `add_star_players` / `add_mercenaries` were never called from a prompt; parity
+fields stars through the team-spec `stars` list instead. Consequences for ml/game_bc: the replay
+labels drop these purchases ("(buy: star players and mercenaries, not modelled)" in
+`replay/decisions.rs`), `decision_record::buy_options` does not list them, and the model has no such
+action. Work, in order: (1) engine, 1:1 from Java `StepBuyInducements.handleBuyInducements` — extend
+the action with star-player position ids and mercenary position ids + skills, offer them in the
+prompt (roster stars the team may hire, ALLOW_STAR_ON_BOTH_TEAMS, costs), both agents mirrored, gate
+with `FFB_INDUCEMENT_CASH`; this is the open part of **Q2.8** (staff too). (2) data — label the
+purchases from the replays (`serverAddPlayer` + the inducements-bought report) as buy decisions.
+(3) model — add the choices to the buy decision (a star or a position is a player sheet, so it can
+be scored like a player) and retrain. Until then the replay-team evaluation takes the coach's stars
+and mercenaries from the replay and lets the model spend only the rest.
+
+**cert13 = Q1.7 DONE 2026-11-30** (frozen pair `D:/ffb_star/bin/*cert13*`, 2026-11-29 12:33; game
+chain `D:/ffb_scratch/cert13/cert13_chain.cmd`, view chain `view13_chain.cmd`). `scripts/cert_tally.py
+cert13`: star 4,012/4,012, skill 121/121, view-cross 4,012/4,012, view-star 4,012/4,012 green; mirror
+329/330, cross 4,011/4,012, view-mirror 329/330, the reds being the documented Java crashes only (JD-002
+bb2025 goblin mirror, JD-001 underworld_37844 v dark_elf bb2025 seed 3), reports identical in them too;
+view coverage OK on all five roots. The cert11 view reds (goblin box slot, Beer Barrel Bash usedSkills)
+are gone. `docs/cert_manifest.json` names cert13. **Open for cert13:** its skill ledger
+(`scripts/skill_ledger.py run --exe D:/ffb_star/bin/ffb-parity-cert13.exe --out D:/ffb_ledger/cert13`,
+then `report`; night) -- until then `skill_parity_check.py` reports the ledger missing. Changed after the
+freeze, so for the next cert: Q6.7 (bb2025 foul target) and Q6.6 (JD-010 step stop). **Next (user
+2026-11-30):** Q6.5 + Q6.8 together, one re-cert (cert14) at night; Q6.6's tests in the day.
 Q1.2c's harness change only touches the classes=none random path no cert suite runs. Day items meanwhile: **Q2.10** rest (Team inducement set for USE_PREDEFINED_INDUCEMENTS; dead-twin edition diffs), **Q4.4** rest (part 1 done: enhancements) (Q4.2 rest waits for the other session's
 declaration work; Q4.3 is [!]; Q3.10 needs suite runs: night). Q3.9 code is done; its
 bb2016 skill sweep joins the night queue. Q3.3a (card play) waits for another session's
@@ -29,7 +57,7 @@ squads, Q1.2b punt stall (two repros).
 Q2.2/Q2.3 inducement parts wait for Q2.8. Q1.7 (cert10) waits for the night and for Q2.x/Q3.x
 that change games; run the Q1 night queue first (mirror 330 + view suites on a frozen exe). Parked with notes: Q1.2b (punt → throw-in
 stall), Q1.2c. Night queue: mirror 330 with the Q1.1–Q1.3 verdict + hash (freeze a q1 exe + jar first).
-Q1.1's mirror 330 run is queued for the night (expect snotling cells red until Q2.5). Last certified build: cert9 (`docs/cert_manifest.json`); last view build: view15.
+Q1.1's mirror 330 run is queued for the night (expect snotling cells red until Q2.5). Last certified build: cert13, game and client-view suites on one build (`docs/cert_manifest.json`).
 
 ## Ground rules (every item)
 - Java (`ffb-java/ffb/`) is the oracle. Fix Rust only. The harness (`ParityRunner.java`, `ffb-ai`) may be
@@ -131,6 +159,15 @@ Q1.1's mirror 330 run is queued for the night (expect snotling cells red until Q
   `scripts/` (job lists → `FFB_CLIENT_VIEW_DIR` dumps → `client_view_check.py`), add a dump after game end
   (SPP, MVP, winnings, fan factor), compare ordered lists in order where Java's order is meaningful, and
   make `cert_tally.py` require `CLIENT VIEW n steps, n identical`. Done: one suite cell end-to-end.
+  **Q1.4b probe (2026-11-28, 9,033 kept games, not yet applied — `client_view_check.py` is frozen while
+  the cert11 view chain runs):** scalar lists that differ in order only = `team*.specialRules`,
+  `team*.playerArray.<p>.temporaryModifiersMap.Dodgy Snack`, `team*.roster.positionArray.<n>.skillCategoriesDouble`
+  (confirm each is a set in the Java source, then exempt); 291 other multi-element paths are always in
+  the same order, so compare in order by default. The set compare also passed 54 TRANSPOSED
+  `fieldModel.playerDataArray.<p>.playerCoordinate` ([5,2] v [2,5]; 18 consecutive steps in each of
+  `D:/ffb_viewsweep3/bb2020_amazon_sk` seed 4, `ffb_viewsweep4/bb2016_chaos_sk` seed 1,
+  `ffb_viewsweep4/bb2020_amazon_sk` — old sweeps only, none in later dumps): re-run those three gates
+  on the current build with the ordered compare before ticking Q1.4b.
 - [x] **Q1.5 Enforce coverage.** (see Log) Each gate writes `FFB_COVERAGE_JSON`; `ffb-parity
   --coverage-merge <root>` sums them and applies the tier-3 checklist with no small-run exemption
   (exit 1 on MISSING); view_suite.py writes `<root>/coverage.txt` at DONE and cert_tally.py requires it.
@@ -145,9 +182,10 @@ Q1.1's mirror 330 run is queued for the night (expect snotling cells red until Q
   (`field_model.rs` is being edited by another session — do it when that lands). Original: Run Rust twice on the same seeds (fresh process each) and diff the
   JSONL; replace hash-ordered iteration on RNG/report paths with ordered maps (`player_at` tie,
   `util_server_cards.rs:245`). Done: 100 seeds × 3 editions identical across two runs.
-- [ ] **Q1.7 Re-certify (cert10).** Freeze one exe + jar; mirror 330, cross 4,012, star 4,012, skill
-  sweep with the strict verdict, wider hash, client view, aborts as reds. Fix every red 1:1. Done:
-  `docs/cert_manifest.json` updated to cert10, all suites green on one build.
+- [x] **Q1.7 Re-certify.** (see Log; reached at cert13 after cert10-cert12) Freeze one exe + jar; mirror
+  330, cross 4,012, star 4,012, skill sweep with the strict verdict, wider hash, client view, aborts as
+  reds. Fix every red 1:1. Done: `docs/cert_manifest.json` names cert13, every suite green on one build
+  but for the two documented Java-crash cells. Left: cert13's skill ledger (night).
 
 ## Q2 — Exercise the branches the agents never take (both agents, mirrored)
 
@@ -211,7 +249,15 @@ coverage suite (`--coverage-bias`, mirror 330) at night.
   **Part 5 done** (see Log): bought bb2025 prayers 1:1 — `prayers` is now FIRST in
   COVERAGE_INDUCEMENTS (both harnesses); human-halfling / undead-nurgle / dark_elf-wood_elf / human-orc
   seeds 1-10 = 40/40 states + reports, biased bb2020 orc-skaven + bb2016 goblin-dwarf 10/10.
-  Still open: stars / mercenaries / staff (position choices) and cards (Q3.3).
+  **Part 6 engine done 2026-11-29** (see Log, uncommitted): star players and mercenaries can be hired
+  through the buy action in all three editions (Java addStarPlayers / addMercenaries 1:1, unit-tested).
+  **Part 7 done 2026-11-29** (see Log, uncommitted): both agents hire one star + one mercenary under
+  `--coverage-bias` + `FFB_INDUCEMENT_CASH`; 14 biased gates × 10 seeds (bb2025 6, bb2020 4, bb2016 4,
+  one double-hire game per edition) = 140/140 states + reports. Gate shape:
+  `FFB_INDUCEMENT_CASH=600000 --coverage-bias 1` (+ `FFB_HIRE_SAME_STAR=1` for the double hire).
+  Still open: mercenary extra skills, star pairs, more than one star / mercenary per team, infamous
+  staff (position choice, no action field), the server crate forwarding the client's position ids,
+  cards (Q3.3), and adding the hire gate to a cert suite.
 - [~] **Q2.9 Remaining fixed answers:** part 1 (see Log): under `--coverage-bias` both agents take the
   other branch of PUNT_TO_CROWD (punt), PICK_UP_CHOICE (pick up) and KICK_SKILL (use Kick), zero draws.
   None of the three fired in 60 biased games (dark_elf vs wood_elf_sk, human vs orc bb2025) — needs a
@@ -407,11 +453,143 @@ coverage suite (`--coverage-bias`, mirror 330) at night.
   `wire_prompt.rs`; either wire them to the real protocol or delete (ask first).
 - [ ] **Q6.4** Port the missing Java unit tests for steps/generators without tests (38/120 generators,
   ~50 steps).
+- [ ] **Q6.5** (found 2026-11-29 by the game_bc turnover counter) `legal_actions::eligible_players_for_activation`
+  (= ParityRunner.computeEligiblePlayers) offers any player not in `acted_player_ids`, while Java's
+  client (`SelectLogicModule`) selects only players whose state is active. A player knocked prone
+  after the turn-start refresh (at the kick-off) is inactive all turn, yet the arena's agents may
+  activate it: a move no FUMBBL coach can make. Decide with the harness owner whether the agent list
+  should follow the client (it changes both agents' pick lists, so it is a mirrored change + re-cert).
+- [~] **Q6.6** (found 2026-11-29) `StepGettingEven` panicked in a bb2020 arena game on FUMBBL replay
+  1832851's teams ("addHatred: no canBeGainedByGettingEven skill in Bb2020 (NPE)"). Java NPEs the
+  same way (`Game.addHatred` -> `FieldModel.addHatred`, only bb2025 has the skill): listed as JD-010
+  in docs/JAVA_DEFECTS.md, flag `getting_even_survives_missing_skill`; the step now stops the game as
+  Java does instead of panicking. Open: the Java test in JavaDefectsTest.java and a Rust flag-off /
+  flag-on step test.
+- [x] **Q6.7** (found 2026-11-29 by the game_bc turnover counter) bb2025/bb2020 `StepInitMoving` /
+  `StepEndMoving`: a foul sent from the move prompt (FOUL_MOVE declared, then `Action::Foul{target}`)
+  started the Foul sequence without its target (`FoulParams::default()`), so StepInitFouling rolled no
+  armour and StepReferee read "no injury result" as a spotted foul: the fouler was sent off every
+  time. Only the model agent sends fouls this way (the parity agents declare the target up front),
+  so no gate saw it. Fixed: the target travels as the block's does; test
+  `foul_command_passes_its_target_to_init_fouling`. bb2016 re-delivers the command
+  (`next_and_repeat`) and was right. Needs the next cert to confirm parity is untouched.
+- [ ] **Q6.8** (found 2026-11-29) Most re-roll offers reach agents as `AgentPrompt::ReRollOffer`
+  without Java's `DialogReRollPropertiesParameter` (only `util_server_re_roll`'s helper shows it;
+  ~40 steps emit the prompt directly, e.g. bb2025 dodge, block roll, pass). The model agent rebuilt
+  the question from the roll's report (model_agent.rs) as a workaround; the engine should show the
+  dialog wherever Java does, which the GUI server needs too. Mirrored change: re-cert after.
 
 ---
 
 ## Log
 (newest first: date · item · commit · one line)
+
+- 2026-11-30 · Q1.7 · (this commit) · cert13 tallied: all game and client-view suites green on one
+  frozen build but for the JD-001 / JD-002 Java-crash cells; manifest, README, RESUME HERE updated.
+  This commit also brings in the uncommitted work since 05296c8da (star/mercenary hires, cert11 view
+  fixes, Q6.6, Q6.7, ml/game_bc engine tooling); Q6.6 and Q6.7 postdate the freeze.
+
+- 2026-11-29 · TOP PRIORITY steps 2 + 3 (data, model: hiring star players and mercenaries) ·
+  uncommitted · done except the retrain. **Representation:** a player for hire is a PLAYER of the
+  buy decision, not an action: the decision has its own roster line (the team + one sheet per
+  candidate, the sheet the hired player will have) and its state one more row per candidate, in
+  reserve on a square of its own; the policy picks it as `choose_player` picks a player
+  (`SPECIAL_TARGET` on that square). No new action, no new parameter, no change to gmodel / gtrain /
+  build / serve; `gfeatures.encode` reads two new optional record fields (`hire`, `y = {"hire": i}`).
+  **Shared code** (`decision_record.rs`): `hire_options` (the engine's `offered_players`, cut down
+  as the Java dialog does: gold, a star once, INDUCEMENT_STARS_MAX / MERCENARIES_MAX, a free place
+  among the sixteen, two stars that only come together = ONE hire), `hire` (the hired player on a
+  working copy), `market` (roster line + state), `hire_of_reply`, `buy_action`. **Labels**
+  (`decisions.rs` `buy_done`, new `SyncHook::player_added`): the players `serverAddPlayer` added
+  between the dialog and the report, stars first, then the types; the buy state no longer shows the
+  stars and Riotous Rookies a replay's end-of-game team already holds. **Play** (`model_agent.rs`):
+  only with `FFB_MODEL_HIRE` set; without it requests and action are what they were.
+  **Measured** (D:/ffb_game_bc/decisions12, 2,224 replays, vs decisions11): 436 star players
+  reported = 436 labelled (433 decisions, 3 pairs), 27 mercenaries = 27 labelled (1 had an extra
+  skill, labelled without it), 0 dropped by the extractor; buy 7,039 -> 7,662 (+460 hires, +163
+  types: prayers are now told apart in buys with hires), 3,700 buy decisions offer players; every
+  other kind identical record for record. At encoding 458 of 460 hire labels survive (2 lost, and
+  21 records lose candidates, to the 32 table rows of a team); 7 star-only skills are not in the
+  shards12 vocabulary. Tests: 14 Rust (7 extractor, 7 play side incl. the engine applying the
+  action), 8 Python (`ml/game_bc/test_hire.py`). **Open:** the retrain (new shards + run; a new
+  vocabulary changes the skill embeddings' size, so no warm start from g13 unless `--vocab` reuses
+  the old one); `--replay-game` evaluation still fields the coach's own hires (strip them and zero
+  `buy_spent` once a hiring checkpoint exists); a pair's second star is not shown as a player;
+  mercenary extra skills; infamous staff; bb2016 / bb2020 buy dialogs are not extracted;
+  the capability is an env flag, not stored in the checkpoint; `test_game.py` has two stale tests
+  (`pstate` missing in the setup fixture, `len(KINDS) == 9`) that failed before this change.
+
+- 2026-11-29 · Q2.8 part 7 (TOP PRIORITY step 1, agents + gate) · uncommitted · the hire path of
+  part 6 run against Java. **Rule** (Rust `random_agent.rs` `coverage_hires`, Java `ParityRunner`
+  `coverageHires`; only under `--coverage-bias` AND `FFB_INDUCEMENT_CASH`): (1) one star -- of the
+  roster's STAR positions in position-id order (the away team in REVERSE order, so two squads with
+  the same stars hire different ones; `FFB_HIRE_SAME_STAR=1` makes both read from the start = the
+  double hire), the first that is not half of a pair (`teamWithPositionId`), costs no more than the
+  gold and finds a free roster slot (16 − available players − rows ticked, the client's
+  `getFreeSlotsInRoster`); (2) one mercenary without extra skill -- of the client's MercenaryTableModel
+  rows in position-id order, the first whose position cost + INDUCEMENT_MERCENARIES_EXTRA_COST fits
+  the gold left and finds a free slot; (3) COVERAGE_INDUCEMENTS as before with the gold left. Java
+  sends what the client sends: `ClientCommandBuyInducements` with the star ids, the mercenary ids,
+  `Skill[]{null}`, and the STAR / LONER usage types with their counts in the InducementSet (bb2016:
+  available gold = gold left after everything). **Roster data:** no data file and no stock XML
+  changed, `gen_java_parity_data.py` not run. Under the hire gate only (`stars.rs` `hire_gate`),
+  Rust appends the squad's eligible single-player catalogue stars (`data/star_players/<ed>.json`) to
+  the roster the team carries (`offer_stars`), and the runner writes the star-suite's private Java
+  server dir (`<matchup>/java_server`) with the same `position_xml` spliced into the squads' roster
+  XML; star pairs are not offered. **Harness:** `report_compare::normalise_id` maps hired ids
+  (`teamXParity25HomeS1` / `home_<roster>S1` → `homeS1`; before, the Rust id collapsed to `home`).
+  **Rust bugs found (none in the hire code itself; both reached through the new games):**
+  (a) `step/action/foul/step_referee.rs` -- bb2025 Under Scrutiny spotted every foul; Java bb2025
+  `SneakyGitBehaviour`:104 is `refereeSpotsFoul |= (underScrutiny && isArmorBroken())` (bb2020 :104
+  is unconditional) -- now per edition (human v human bb2025 seed 5, i=45). Same file: the Biased
+  Referee loop (:107-119, `opponentInducementSet.value(Usage.SPOT_FOUL)` × rollSkill, 5+ spots,
+  ReportBiasedRef) was a stub with 0 referees -- ported (not hit by a gate: no game bought one and
+  fouled unspotted; unit-tested). (b) `step/mixed/step_end_then_i_started_blastin.rs` -- Java :82
+  `UtilServerPlayerMove.updateMoveSquares` was treated as view-only, so Zzharg Madeye rolled a Dodge
+  to leave the player he had just stunned (KO + apothecary under the bias) off stale move squares
+  (human v orc bb2020 seed 2, i=3) -- ported. **Gates** (`--tier 3 --seeds 1-10 --no-abort --agent
+  heuristic --heur-classes all --coverage-bias 1`, cash 600000, all on the final exe, states +
+  reports): bb2025 human-orc, dark_elf-wood_elf, undead-nurgle, human-human, chaos-amazon (cash
+  1000000), human-human SAME_STAR; bb2020 (`--heur-scale 1.0`) orc-skaven, human-orc, dwarf-goblin,
+  elf-elf SAME_STAR; bb2016 (`--heur-scale 1.0`) dwarf-elf, goblin-orc, human-skaven, undead-undead
+  SAME_STAR = 14 gates, 140/140 + 140/140. Hires seen in both report streams (`nrOfStars:1,
+  nrOfMercenaries:1`, gold 540-605k), hired players activate in both engines (`...HomeS1`, `...AwayM1`)
+  and are in the state hash. Double hire: bb2025 / bb2020 `doubleHiredStarPlayer` + `nrOfStars:0`
+  for both teams; bb2016 the first buyer keeps the star (`nrOfStars:1`), the second gets none (the
+  Java quirk of part 6) -- identical in both engines. Default path: human bb2025, orc-skaven bb2020
+  @1.0, dwarf-elf bb2016 @1.0, seeds 1-20, 20/20 + 20/20 each. Tests: 6 `coverage_hires`, 2
+  referee + 1 rewritten, 1 blastin move squares, 1 `offer_stars`, `normalise_id` cases. **Not
+  covered:** mercenary extra skills (skill cost, the skill on the player), more than one star or
+  mercenary, star pairs, BIG_GUY mercenary cap in play, infamous staff, a full roster (no free
+  slot) in a game, the overspend exception, non-parallel bb2020/bb2025 buying only where the drafts'
+  TV differs (it does in the cross gates), the GUI server path, ALLOW_STAR_ON_BOTH_TEAMS on.
+  Java's parallel mode buffers the buy commands until leaveStep while Rust applies them at once;
+  no hash is taken in between and the gates agree, but the intermediate state differs.
+
+- 2026-11-29 · Q2.8 part 6 (TOP PRIORITY step 1, engine) · uncommitted · hiring star players and
+  mercenaries at the buy prompt, 1:1 from Java. `Action::BuyInducements` gains
+  `star_player_position_ids`, `mercenary_position_ids`, `mercenary_skills` (Java
+  `ClientCommandBuyInducements`; empty = nobody hired, serialised form unchanged when empty);
+  `AgentPrompt::BuyInducements` / `BuyPrayersAndInducements` gain `star_players`, `mercenaries`
+  ((position id, gold) rows as the client's StarPlayerTableModel / MercenaryTableModel build them off
+  the roster) and `mercenary_skill_cost`. Live steps: bb2016 StepBuyInducements, bb2020
+  StepBuyCardsAndInducements, bb2025 StepBuyInducements. Rules ported: a star costs its position cost,
+  a mercenary position cost + INDUCEMENT_MERCENARIES_EXTRA_COST (30k) + INDUCEMENT_MERCENARIES_SKILL_COST
+  (50k) with an extra skill; ids `<team>S<n>` / `<team>M<n>`, "Merc <position> <k>", Loner, type
+  MERCENARY (a star takes the position's type), RESERVE + boxed; team value and treasury untouched
+  (the report's team value = team value + gold used); a star the other team has, with
+  ALLOW_STAR_ON_BOTH_TEAMS off, is hired by NEITHER (removed from the other team, one off both STAR
+  inducements, ReportDoubleHiredStarPlayer, cost still charged); bb2020/bb2025 throw on gold used >
+  gold available (Rust: panic with Java's message when players were hired). Java quirks ported as
+  found: bb2016 prices nothing and checks nothing server-side (gold = the client's), and on a double
+  hire it only tells the CLIENTS to remove the other star -- the server game keeps him (bb2016 :364-373;
+  a JAVA_DEFECTS candidate, not yet listed). The hire methods now build the player with
+  `Player::from_position` off `team.roster` (else the roster cache). Not done: any agent hiring, the
+  ParityRunner mirror and a gate (step 5 of the task -- no harness change was made); staff; the server
+  crate passes empty lists (no serverAddPlayer for hired players). Tests: 24 new unit tests (9 bb2025,
+  7 bb2020, 7 bb2016, 1 action round-trip) + 2 rewritten; the two old bb2016 duplicate-star tests,
+  which asserted the bb2020 removal, are replaced. No parity run: by construction an action with
+  empty lists takes the old path, but that was not measured against Java here.
 
 - 2026-11-28 · Q6.1 · (this commit) · TRANSLATION_TRACKER regenerated from the Java sources + Rust tree:
   2,100 ✓ / 12 ~ with a Rust file, 379 no Rust file, 458 excluded layers; step files 228 live / 122 dead

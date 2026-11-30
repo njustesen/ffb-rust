@@ -23,13 +23,21 @@
 //!                                      in the Java formats and diffed with the Java run (actions_gate.rs)
 //!   setups <out.jsonl> <dir|file>...   the human kick-off formations of every replay, one JSON
 //!                                      record per finished setup (see setups.rs; ml/setup_bc)
+//!   decisions <out_dir> <dir|file>...  the human in-game decisions of every replay, one gzip'd
+//!                                      JSON-lines file per replay (see decisions.rs; ml/game_bc)
 //!   double-check <java_dir>            every number text in the "scores" arrays of the Java
 //!                                      <id>.actions.jsonl files == java_double::json_double(parse(text))
 
 mod actions;
 mod actions_gate;
 mod add_player;
+#[path = "../behaviour.rs"]
+mod behaviour;
+mod behaviour_cmd;
 mod canonical;
+#[path = "../decision_record.rs"]
+mod decision_record;
+mod decisions;
 mod dialog_check;
 mod drop_rules;
 mod ffbr;
@@ -61,6 +69,8 @@ fn usage() -> ! {
     eprintln!("       ffb-replay double-check <java_dir>");
     eprintln!("       ffb-replay setups <out.jsonl> <dir|file>...");
     eprintln!("       ffb-replay sync-check <dir|file>...");
+    eprintln!("       ffb-replay decisions <out_dir> <dir|file>...");
+    eprintln!("       ffb-replay behaviour <out.jsonl> <games_dir> <dir|file>...");
     std::process::exit(2);
 }
 
@@ -89,6 +99,14 @@ fn main() {
         "setups" if args.len() >= 3 => {
             setups::setups(Path::new(&args[1]), &args[2..].iter().map(PathBuf::from).collect::<Vec<_>>())
         }
+        "decisions" if args.len() >= 3 => {
+            decisions::decisions(Path::new(&args[1]), &args[2..].iter().map(PathBuf::from).collect::<Vec<_>>())
+        }
+        "behaviour" if args.len() >= 4 => behaviour_cmd::behaviour(
+            Path::new(&args[1]),
+            Path::new(&args[2]),
+            &args[3..].iter().map(PathBuf::from).collect::<Vec<_>>(),
+        ),
         "sync-check" if args.len() >= 2 => sync_check::sync_check(&args[1..].iter().map(PathBuf::from).collect::<Vec<_>>()),
         "dialog-check" if args.len() >= 2 => dialog_check::dialog_check(Path::new(&args[1]), &args[2..]),
         _ => usage(),

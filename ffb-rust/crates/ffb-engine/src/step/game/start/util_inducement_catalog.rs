@@ -122,6 +122,133 @@ pub fn apply_purchases(
     (spent, applied)
 }
 
+/// Java `team.getRoster()`: the roster the team carries (`Team.fRoster`, set on the replay and
+/// GUI paths), else the roster cache entry for its roster id (the engine's own games).
+pub fn roster_of(game: &ffb_model::model::game::Game, team: &Team) -> Option<ffb_model::model::roster::Roster> {
+    match team.roster.as_deref() {
+        Some(roster) => Some(roster.clone()),
+        None => ffb_model::data::loader::find_roster(&team.roster_id, game.rules),
+    }
+}
+
+/// What the Java buy dialog offers for hire, read off the team's roster as the client does:
+/// `(star players, mercenaries, mercenary skill cost)`, each list as `(position id, gold)`.
+///
+/// Stars -- `StarPlayerTableModel.buildRowData`: every roster position of type STAR, sorted by
+/// cost; the table is only shown with INDUCEMENT_STARS_MAX > 0 (`buildRightPanel`).
+///
+/// Mercenaries -- `MercenaryTableModel.buildRowData`: for every position that is not STAR,
+/// INFAMOUS_STAFF or IRREGULAR, one row per free slot (`quantity` minus the available players in
+/// the position and in the position it replaces), a BIG_GUY only while the roster's `maxBigGuys`
+/// exceeds the big guys on the team; sorted by position cost; shown gold = position cost +
+/// INDUCEMENT_MERCENARIES_EXTRA_COST; the table is only shown with INDUCEMENT_MERCENARIES_MAX > 0.
+pub fn offered_players(game: &ffb_model::model::game::Game, team: &Team)
+    -> (Vec<(String, i32)>, Vec<(String, i32)>, i32)
+{
+    use ffb_model::enums::PlayerType;
+    use ffb_model::option::game_option_id::{
+        INDUCEMENT_STARS_MAX, INDUCEMENT_MERCENARIES_MAX, INDUCEMENT_MERCENARIES_EXTRA_COST,
+        INDUCEMENT_MERCENARIES_SKILL_COST,
+    };
+    use ffb_model::option::util_game_option::get_int_option;
+    let merc_skill_cost = get_int_option(game, INDUCEMENT_MERCENARIES_SKILL_COST);
+    let Some(roster) = roster_of(game, team) else { return (Vec::new(), Vec::new(), merc_skill_cost) };
+
+    let mut star_players: Vec<(String, i32)> = Vec::new();
+    if get_int_option(game, INDUCEMENT_STARS_MAX) > 0 {
+        star_players = roster.positions.iter()
+            .filter(|pos| pos.player_type == PlayerType::Star)
+            .map(|pos| (pos.id.clone(), pos.cost))
+            .collect();
+        star_players.sort_by_key(|(_, cost)| *cost);
+    }
+
+    let mut mercenaries: Vec<(String, i32)> = Vec::new();
+    if get_int_option(game, INDUCEMENT_MERCENARIES_MAX) > 0 {
+        let merc_extra_cost = get_int_option(game, INDUCEMENT_MERCENARIES_EXTRA_COST);
+        // Java `Team.getNrOfAvailablePlayersInPosition(pos)`.
+        let nr_of_available_players_in_position = |position_id: &str| team.players.iter()
+            .filter(|p| p.position_id == position_id && p.recovering_injury.is_none())
+            .count() as i32;
+        let big_guys_on_team = team.players.iter()
+            .filter(|p| p.recovering_injury.is_none() && p.player_type == PlayerType::BigGuy)
+            .count() as i32;
+        let mut rows: Vec<(String, i32)> = Vec::new();
+        for pos in &roster.positions {
+            if matches!(pos.player_type, PlayerType::Star | PlayerType::InfamousStaff | PlayerType::Irregular) {
+                continue;
+            }
+            let mut player_in_replaced_position = 0;
+            if let Some(replaces) = pos.replaces_position.as_deref().filter(|s| !s.is_empty()) {
+                if roster.position(replaces).is_some() {
+                    player_in_replaced_position = nr_of_available_players_in_position(replaces);
+                }
+            }
+            let player_in_position = nr_of_available_players_in_position(&pos.id) + player_in_replaced_position;
+            for _ in 0..(pos.quantity - player_in_position).max(0) {
+                if pos.player_type != PlayerType::BigGuy || roster.max_big_guys > big_guys_on_team {
+                    rows.push((pos.id.clone(), pos.cost));
+                }
+            }
+        }
+        rows.sort_by_key(|(_, cost)| *cost);
+        mercenaries = rows.into_iter().map(|(id, cost)| (id, cost + merc_extra_cost)).collect();
+    }
+    (star_players, mercenaries, merc_skill_cost)
+}
+
+/// Java `AbstractBuyInducementsDialog.getSelectedInducements`, the hired-player part: the client
+/// adds the STAR-usage type with the number of ticked stars and the LONER-usage type with the
+/// number of ticked mercenaries to the command's InducementSet (the server never does; the buy
+/// report's star and mercenary counts are read from these). An agent that hires appends these to
+/// its `Action::BuyInducements` purchases.
+pub fn selected_player_inducements(rules: ffb_model::enums::Rules, nr_of_stars: usize, nr_of_mercenaries: usize)
+    -> Vec<InducementPurchase>
+{
+    let types = ffb_model::factory::inducement_type_factory::all_types_in(rules);
+    let mut purchases = Vec::new();
+    if nr_of_stars > 0 {
+        if let Some(t) = types.iter().find(|t| t.usages.contains(&Usage::STAR)) {
+            purchases.push(InducementPurchase { id: t.id.clone(), count: nr_of_stars as u32 });
+        }
+    }
+    if nr_of_mercenaries > 0 {
+        if let Some(t) = types.iter().find(|t| t.usages.contains(&Usage::LONER)) {
+            purchases.push(InducementPurchase { id: t.id.clone(), count: nr_of_mercenaries as u32 });
+        }
+    }
+    purchases
+}
+
+/// Test roster for the buy steps' hire tests: "lineman" (Human Lineman, 50k, 2 allowed),
+/// "blitzer" (Human Blitzer, 90k, 1 allowed, Block), "ogre" (BIG_GUY, 140k; `maxBigGuys` is 0) and
+/// the STAR position "griff" (Griff Oberwald, 280k, Block + Dodge).
+#[cfg(test)]
+pub fn test_hire_roster() -> ffb_model::model::roster::Roster {
+    use ffb_model::enums::{PlayerType, SkillId};
+    use ffb_model::model::roster_position::RosterPosition;
+    use ffb_model::model::skill_def::SkillWithValue;
+    let position = |id: &str, name: &str, player_type: PlayerType, quantity: i32, cost: i32, skills: &[SkillId]| {
+        RosterPosition {
+            id: id.into(), name: name.into(), player_type, quantity, cost,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            skills: skills.iter().map(|s| SkillWithValue { skill_id: *s, value: None }).collect(),
+            ..Default::default()
+        }
+    };
+    ffb_model::model::roster::Roster {
+        id: "human".into(),
+        name: "Human".into(),
+        positions: vec![
+            position("griff", "Griff Oberwald", PlayerType::Star, 1, 280_000, &[SkillId::Block, SkillId::Dodge]),
+            position("ogre", "Ogre", PlayerType::BigGuy, 1, 140_000, &[]),
+            position("blitzer", "Human Blitzer", PlayerType::Regular, 1, 90_000, &[SkillId::Block]),
+            position("lineman", "Human Lineman", PlayerType::Regular, 2, 50_000, &[]),
+        ],
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

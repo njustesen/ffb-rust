@@ -136,7 +136,7 @@ fn add_team(game: &mut Game, team: Team, old_team_result: &TeamResult, home: boo
 /// `player.getEnhancementSources().forEach(player::removeEnhancements)` on a `RosterPlayer`: every
 /// source key of the three temporary maps is removed from all three (empty-set sources included),
 /// together with the engine caches the Rust loader fills from them.
-fn remove_all_enhancements(player: &mut ffb_model::model::player::Player) {
+pub(super) fn remove_all_enhancements(player: &mut ffb_model::model::player::Player) {
     let mut sources: Vec<String> = Vec::new();
     sources.extend(player.temporary_modifiers_map.iter().map(|(s, _)| s.clone()));
     sources.extend(player.temporary_skills_map.iter().map(|(s, _)| s.clone()));

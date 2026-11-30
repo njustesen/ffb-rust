@@ -10,6 +10,13 @@ mod coverage_report;
 mod t3_checklist;
 mod visual;
 mod setup_record;
+mod decision_record;
+#[allow(dead_code, unused_mut)]
+#[path = "replay/mde.rs"]
+mod mde;
+mod model_agent;
+mod behaviour;
+mod replay_record;
 
 #[allow(dead_code)] mod debug_rng;
 
@@ -277,9 +284,17 @@ fn main() {
     // Fail fast on a malformed table, before any JVM starts.
     let _ = ffb_engine::agent::SkillPolicy::get();
 
+    // ml/game_bc: one game between two agents (learned policy, scripted, uniform), score and
+    // behaviour probes as one JSON line. Rust only, no JVM.
+    if std::env::args().any(|a| a == "--arena") {
+        model_agent::arena();
+        return;
+    }
+
     // Star tier: give Java a private server dir holding the two squads with their stars, so the
     // shared ffb-server/teams tree never grows a variant per (squad, star).
-    if stars::star_for("home").is_some() || stars::star_for("away").is_some() {
+    // §Q2.8 part 7: the same private dir under the hire gate, its rosters offering the stars.
+    if stars::star_for("home").is_some() || stars::star_for("away").is_some() || stars::hire_gate() {
         let base = std::env::var("FFB_SERVER_DIR").ok().map(std::path::PathBuf::from)
             .or_else(|| ["../ffb-java/ffb/ffb-server", "ffb-java/ffb/ffb-server"].iter()
                 .map(std::path::PathBuf::from).find(|p| p.exists()))

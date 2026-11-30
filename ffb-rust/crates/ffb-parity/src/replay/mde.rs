@@ -273,6 +273,161 @@ pub fn find_all_paths(game: &Game, acting: &ActingPlayer, player: &Player) -> Ve
     result
 }
 
+// ── Routes: the pathfinder of the full-game policy (not part of the Java port) ──────────────
+
+/// One way to reach a square: squares used and the probability that every roll on the way succeeds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Route {
+    pub steps: i32,
+    pub prob: f64,
+}
+
+/// Every worthwhile way to reach every square: per square the routes no other route beats on both
+/// squares used and success probability. `layers[k]` holds the squares with such a route of
+/// exactly k steps (probability, previous square). Unlike `find_all_paths`, which keeps one
+/// route per square by probability alone and so wanders across open pitch, this knows the
+/// shortest route, the safest route, and what each costs.
+pub struct Routes {
+    start: FieldCoordinate,
+    layers: Vec<HashMap<FieldCoordinate, (f64, FieldCoordinate)>>,
+}
+
+impl Routes {
+    /// Fewest squares; the most probable route of that length.
+    pub fn shortest(&self, c: FieldCoordinate) -> Option<Route> {
+        self.options(c).first().copied()
+    }
+
+    /// Highest probability; the shortest route that has it.
+    pub fn safest(&self, c: FieldCoordinate) -> Option<Route> {
+        self.options(c).last().copied()
+    }
+
+    /// Shortest first; each next one is longer and strictly safer.
+    pub fn options(&self, c: FieldCoordinate) -> Vec<Route> {
+        if c == self.start {
+            return Vec::new();
+        }
+        (1..self.layers.len()).filter_map(|k| self.layers[k].get(&c).map(|(p, _)| Route { steps: k as i32, prob: *p })).collect()
+    }
+
+    /// The squares of the route with `steps` steps to `c`, start excluded.
+    pub fn path(&self, c: FieldCoordinate, steps: i32) -> Option<Vec<FieldCoordinate>> {
+        let mut path = Vec::new();
+        let mut at = c;
+        for k in (1..=steps as usize).rev() {
+            path.push(at);
+            at = self.layers.get(k)?.get(&at)?.1;
+        }
+        path.reverse();
+        (at == self.start && !path.is_empty()).then_some(path)
+    }
+
+    /// Reachable squares in (x, y) order.
+    pub fn squares(&self) -> Vec<FieldCoordinate> {
+        let mut all: Vec<FieldCoordinate> = self.layers.iter().skip(1).flat_map(|l| l.keys().copied()).collect();
+        all.sort_by_key(|c| (c.x, c.y));
+        all.dedup();
+        all
+    }
+}
+
+/// A square a move decision may pick, with its safest route and, when a shorter one exists, that.
+#[derive(Clone, Copy, Debug)]
+pub struct Reach {
+    pub at: FieldCoordinate,
+    pub safe: Route,
+    pub short: Option<Route>,
+}
+
+/// The move options of the acting player: the legal set of a move decision.
+pub fn reach_of(game: &Game, acting: &ActingPlayer, player: &Player) -> Vec<Reach> {
+    let routes = find_routes(game, acting, player);
+    routes
+        .squares()
+        .into_iter()
+        .filter_map(|at| {
+            let (safe, short) = (routes.safest(at)?, routes.shortest(at)?);
+            Some(Reach { at, safe, short: (short.steps < safe.steps).then_some(short) })
+        })
+        .collect()
+}
+
+/// Routes of the acting player from where it stands, with the step probabilities of
+/// `find_all_paths` (dodge and rush rolls). A square with the loose ball ends a route: picking
+/// it up is a roll, and what the player does next is a new decision.
+pub fn find_routes(game: &Game, acting: &ActingPlayer, player: &Player) -> Routes {
+    let fm = &game.field_model;
+    let Some(start) = fm.player_coordinate(&player.id) else {
+        return Routes { start: FieldCoordinate::new(-1, -1), layers: Vec::new() };
+    };
+    let opposing_team = UtilPlayer::find_other_team(game, &player.id);
+    let movement_allowance = player.movement_with_modifiers();
+    let current_move = acting.current_move;
+    let max_steps = (movement_allowance - current_move + MAX_GFI).max(0);
+    let dodge_factory = DodgeModifierFactory::for_rules(game.rules);
+    let gfi_factory = GoForItModifierFactory::for_rules(game.rules);
+    let ignores_tz = has_prop(game, player, NamedProperties::IGNORE_TACKLEZONES_WHEN_MOVING);
+    let gfi_ctx = GoForItContext::new(game, player);
+    let gfi_applicable = gfi_factory.find_applicable(&gfi_ctx);
+    let gfi_cards = gfi_factory.find_card_modifiers(&gfi_ctx);
+    let gfi_skills = gfi_factory.find_skill_modifiers(&gfi_ctx);
+    let mut gfi_mod_total = 0;
+    for m in gfi_applicable.iter().copied().chain(gfi_cards.iter()).chain(gfi_skills.iter()) {
+        gfi_mod_total += m.get_modifier();
+    }
+    let gfi_min_roll = 2.max(2 + gfi_mod_total);
+    let gfi_prob = java_max(1.0 / 6.0, (7.0 - gfi_min_roll as f64) / 6.0);
+    let loose_ball = (fm.ball_in_play && fm.ball_moving).then_some(fm.ball_coordinate).flatten();
+
+    let mut layers: Vec<HashMap<FieldCoordinate, (f64, FieldCoordinate)>> = vec![HashMap::from([(start, (1.0, start))])];
+    // the best probability any route of at most the current length has to a square
+    let mut best: HashMap<FieldCoordinate, f64> = HashMap::from([(start, 1.0)]);
+    for k in 0..max_steps {
+        let mut from: Vec<(FieldCoordinate, f64)> = layers[k as usize].iter().map(|(c, (p, _))| (*c, *p)).collect();
+        from.sort_by_key(|(c, _)| (c.x, c.y));
+        let mut next: HashMap<FieldCoordinate, (f64, FieldCoordinate)> = HashMap::new();
+        for (at, prob) in from {
+            if k > 0 && loose_ball == Some(at) {
+                continue;
+            }
+            let needs_dodge =
+                !ignores_tz && !UtilPlayer::find_adjacent_players_with_tacklezones(game, opposing_team, at, false).is_empty();
+            for (dx, dy) in DIRS {
+                let to = FieldCoordinate::new(at.x + dx, at.y + dy);
+                if !to.is_on_pitch() || fm.player_at(to).is_some() {
+                    continue;
+                }
+                let mut step_prob = 1.0;
+                if needs_dodge {
+                    let ctx = DodgeContext::new(game, acting, at, to);
+                    let applicable = dodge_factory.find_applicable(&ctx);
+                    let skill_mods = dodge_factory.find_skill_modifiers(&ctx);
+                    let all: Vec<&DodgeModifier> = applicable.iter().copied().chain(skill_mods.iter()).collect();
+                    let dodge_min_roll = minimum_roll_dodge(game.rules, player, &all);
+                    step_prob *= java_max(1.0 / 6.0, (7.0 - dodge_min_roll as f64) / 6.0);
+                }
+                if current_move + k + 1 > movement_allowance {
+                    step_prob *= gfi_prob;
+                }
+                let p = prob * step_prob;
+                // a shorter or equally long route that is at least as safe makes this one pointless
+                if best.get(&to).is_some_and(|b| p <= *b + 1e-12) {
+                    continue;
+                }
+                if next.get(&to).is_none_or(|(q, _)| p > *q + 1e-12) {
+                    next.insert(to, (p, at));
+                }
+            }
+        }
+        for (c, (p, _)) in &next {
+            best.insert(*c, *p);
+        }
+        layers.push(next);
+    }
+    Routes { start, layers }
+}
+
 /// `findAllPaths(game, player, action)`: a mock ActingPlayer (currentMove 0) for an unactivated player.
 fn find_all_paths_for(game: &Game, player: &Player, action: PlayerAction) -> Vec<(FieldCoordinate, f64)> {
     let mock = ActingPlayer {

@@ -462,7 +462,8 @@ impl Agent for UniformAgent {
                 Action::UseSkill { skill_id: ffb_model::enums::SkillId::Kick, use_skill: false },
             Some(AgentPrompt::BuyCards { team_id, .. }) =>
                 Action::BuyCard { home: *team_id == gs.game.team_home.id, card_type: None },
-            Some(AgentPrompt::BuyInducements { team_id, available, budget }) => {
+            // No star player or mercenary is hired (empty position lists).
+            Some(AgentPrompt::BuyInducements { team_id, available, budget, .. }) => {
                 let subsets = legal_inducement_purchases(available, *budget);
                 let idx = self.pick(subsets.len().max(1));
                 let purchases = subsets.get(idx).cloned().unwrap_or_default();
@@ -471,9 +472,10 @@ impl Agent for UniformAgent {
                     purchases: purchases.into_iter()
                         .map(|(id, _cost)| InducementPurchase { id, count: 1 })
                         .collect(),
+                    star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
                 }
             }
-            Some(AgentPrompt::BuyPrayersAndInducements { team_id, available, prayers, budget }) => {
+            Some(AgentPrompt::BuyPrayersAndInducements { team_id, available, prayers, budget, .. }) => {
                 let mut catalog = available.clone();
                 catalog.extend(prayers.clone());
                 let subsets = legal_inducement_purchases(&catalog, *budget);
@@ -484,6 +486,7 @@ impl Agent for UniformAgent {
                     purchases: purchases.into_iter()
                         .map(|(id, _cost)| InducementPurchase { id, count: 1 })
                         .collect(),
+                    star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
                 }
             }
             // BloodlustAction: a genuine binary choice (switch action after failed blood lust,

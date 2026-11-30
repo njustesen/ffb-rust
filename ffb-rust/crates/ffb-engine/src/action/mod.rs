@@ -174,7 +174,23 @@ pub enum Action {
     /// `home` identifies which team's coach sent it (needed since both coaches may be
     /// prompted for `AgentPrompt::BuyInducements`/`BuyPrayersAndInducements` before either
     /// responds) — mirrors `Action::PettyCash`'s `home` field for the same reason.
-    BuyInducements { home: bool, purchases: Vec<InducementPurchase> },
+    ///
+    /// The Java `ClientCommandBuyInducements` fields: `purchases` is its `InducementSet` (which
+    /// the client fills with the `starPlayers` / `mercenaries` counts too, see
+    /// `util_inducement_catalog::selected_player_inducements`), `star_player_position_ids` its
+    /// `fStarPlayerPositionIds`, and `mercenary_position_ids` / `mercenary_skills` its parallel
+    /// `fMercenaryPositionIds` / `fMercenarySkills` (`None` = no extra skill for that mercenary).
+    /// Empty lists hire nobody.
+    BuyInducements {
+        home: bool,
+        purchases: Vec<InducementPurchase>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        star_player_position_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mercenary_position_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mercenary_skills: Vec<Option<SkillId>>,
+    },
     /// Java: CLIENT_BUY_CARD (bb2016 `StepBuyCards`). `card_type` None = the team is done buying;
     /// `home` names the sending coach (StepBuyCards keys the team on the session).
     BuyCard { home: bool, card_type: Option<String> },
@@ -263,6 +279,10 @@ pub enum PlayerActionChoice {
     /// `SelectLogicModule` sends ActingPlayer(CHAINSAW), then a CLIENT_BLOCK with usingChainsaw.
     Chainsaw,
     Foul,
+    /// Move first, THEN foul — Java `PlayerAction.FOUL_MOVE`, which is what the real client sends
+    /// for a Foul (`SelectLogicModule`): the declaration alone, with the CLIENT_FOUL following
+    /// during the move (`StepInitMoving`). `Foul` above folds both and fouls from where it stands.
+    FoulMove,
     Pass,
     HandOff,
     /// Move first, THEN hand the ball over — Java `PlayerAction.HAND_OVER_MOVE`, which is what the
@@ -281,6 +301,28 @@ pub enum PlayerActionChoice {
     HandOffMoveFired,
     StandUp,
     StandUpBlitz,
+    /// Move first, THEN gaze -- Java `PlayerAction.GAZE_MOVE` declared alone, the CLIENT_GAZE
+    /// following during the move (`StepInitMoving`). `HypnoticGaze` folds the victim in.
+    GazeMove,
+    /// Move first, THEN throw / kick a team-mate -- Java `THROW_TEAM_MATE_MOVE` /
+    /// `KICK_TEAM_MATE_MOVE` declared alone (what the client sends), the CLIENT_THROW_TEAM_MATE
+    /// following during the move (`StepInitMoving`). `ThrowTeamMate` / `KickTeamMate` fold the
+    /// team-mate in and throw from where the player stands.
+    ThrowTeamMateMove,
+    KickTeamMateMove,
+    /// Move first, THEN punt -- Java `PlayerAction.PUNT_MOVE` declared alone (what the client
+    /// sends); the punt itself follows during the move as `Action::Punt` (`StepInitMoving`,
+    /// Java's CLIENT_ACTING_PLAYER(PUNT) arm). `Punt` below punts from where the player stands.
+    PuntMove,
+    /// Java `PlayerAction.REMOVE_CONFUSION` (the client's "Recover"): the activation alone, which
+    /// runs the Select sequence's activation block and ends (`StepEndSelecting`).
+    RemoveConfusion,
+    /// Java `PlayerAction.FORGO` (bb2025): the player forgoes its activation.
+    Forgo,
+    /// The THROW_BOMB declaration alone -- Java CLIENT_ACTING_PLAYER(THROW_BOMB), after which
+    /// `StepInitSelecting` waits for the CLIENT_PASS that names the square (`Action::Pass`).
+    /// `ThrowBomb` below folds a target PLAYER into the declaration.
+    ThrowBombDeclare,
     ThrowTeamMate,
     KickTeamMate,
     HypnoticGaze,
@@ -497,6 +539,33 @@ mod tests {
         rt(Action::BuyInducements {
             home: true,
             purchases: vec![InducementPurchase { id: "bribes".into(), count: 2 }],
+            star_player_position_ids: vec![],
+            mercenary_position_ids: vec![],
+            mercenary_skills: vec![],
         });
+    }
+
+    /// The hire lists (Java `fStarPlayerPositionIds` / `fMercenaryPositionIds` /
+    /// `fMercenarySkills`) round-trip, and an action without them serialises exactly as before
+    /// they existed.
+    #[test]
+    fn buy_inducements_hire_lists_round_trip_and_are_absent_when_empty() {
+        rt(Action::BuyInducements {
+            home: false,
+            purchases: vec![InducementPurchase { id: "starPlayers".into(), count: 1 }],
+            star_player_position_ids: vec!["griff".into()],
+            mercenary_position_ids: vec!["lineman".into(), "blitzer".into()],
+            mercenary_skills: vec![None, Some(SkillId::Block)],
+        });
+        let json = serde_json::to_string(&Action::BuyInducements {
+            home: true,
+            purchases: vec![],
+            star_player_position_ids: vec![],
+            mercenary_position_ids: vec![],
+            mercenary_skills: vec![],
+        }).unwrap();
+        assert_eq!(json, r#"{"type":"buyInducements","home":true,"purchases":[]}"#);
+        let old: Action = serde_json::from_str(&json).unwrap();
+        assert!(matches!(old, Action::BuyInducements { star_player_position_ids, .. } if star_player_position_ids.is_empty()));
     }
 }

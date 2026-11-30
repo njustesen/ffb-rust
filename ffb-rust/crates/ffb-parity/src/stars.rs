@@ -94,6 +94,41 @@ pub fn hiring_squad(squad: &str) -> &str {
     squad.strip_suffix("_sk").or_else(|| squad.strip_suffix("_st")).unwrap_or(squad)
 }
 
+/// §Q2.8 part 7 -- the hire gate: `--coverage-bias` > 0 together with `FFB_INDUCEMENT_CASH`. Only
+/// then do the rosters of BOTH engines offer star players at the buy dialog ([`offer_stars`] here,
+/// the same positions spliced into Java's roster XML by [`prepare_java_server_dir`]) and do the
+/// agents hire. Every other game keeps the stock rosters.
+pub fn hire_gate() -> bool {
+    std::env::var("FFB_INDUCEMENT_CASH").is_ok_and(|s| !s.is_empty())
+        && std::env::var("FFB_COVERAGE_BIAS").ok()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .is_some_and(|b| b > 0.0)
+}
+
+/// The star positions squad `squad` is offered under the hire gate: every catalogue star the squad
+/// may hire that is ONE player (a pair must be hired together, which the agents' rule does not do),
+/// in catalogue order.
+pub fn offered_stars<'a>(cat: &'a StarCatalog, squad: &str) -> Vec<&'a StarPlayer> {
+    cat.stars.iter()
+        .filter(|s| s.players.len() == 1 && s.eligible.iter().any(|e| e == hiring_squad(squad)))
+        .map(|s| &s.players[0])
+        .collect()
+}
+
+/// Under the hire gate: append the offered star positions to the roster the team carries (Java
+/// `team.getRoster()`), where the buy prompt reads them. The squad itself is untouched.
+pub fn offer_stars(team: &mut Team, edition: &str, squad: &str) -> Result<(), String> {
+    let cat = load_catalog(edition)?;
+    let Some(roster) = team.roster.as_mut() else { return Ok(()) };
+    for sp in offered_stars(&cat, squad) {
+        if roster.positions.iter().all(|p| p.id != sp.position.id) {
+            let rp = position_json_to_roster_position(&sp.position, &team.roster_id, false, rules_of(edition));
+            roster.positions.push(rp);
+        }
+    }
+    Ok(())
+}
+
 /// Append `star_id` to `team` (built from squad `squad`). Errors when the star is unknown or not
 /// hireable by the squad -- a star schedule must never field an illegal hire.
 pub fn apply_star(team: &mut Team, side: &str, edition: &str, squad: &str, star_id: &str) -> Result<(), String> {
@@ -166,6 +201,16 @@ pub fn prepare_java_server_dir(
     for (side, (squad, team_id, star)) in [("home", home), ("away", away)] {
         let src = base.join("teams").join(format!("team_{squad}_parity{suffix}_{side}.xml"));
         let mut text = std::fs::read_to_string(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+        // §Q2.8 part 7: under the hire gate the squad's roster offers its stars (no player added).
+        if hire_gate() {
+            let roster_id = xml_text(&text, "rosterId").ok_or("team XML without rosterId")?.to_string();
+            for sp in offered_stars(&cat, squad) {
+                let list = splice.entry(roster_id.clone()).or_default();
+                if !list.iter().any(|(id, _)| id == &sp.position.id) {
+                    list.push((sp.position.id.clone(), sp.position_xml.clone()));
+                }
+            }
+        }
         if let Some(star_id) = star {
             let entry = cat.stars.iter().find(|s| s.id == star_id)
                 .ok_or_else(|| format!("{edition}: unknown star '{star_id}'"))?;
@@ -274,6 +319,37 @@ mod tests {
         let mut orc = crate::runner::make_team_from_file("undead", "home", "bb2025").unwrap();
         assert!(apply_star(&mut orc, "home", "bb2025", "undead", "star.griff_oberwald").is_err(),
             "Griff does not play for Shambling Undead");
+    }
+
+    /// §Q2.8 part 7: under the hire gate the roster the team carries gains the squad's single
+    /// stars as STAR positions; the squad, its value and the pairs are left alone.
+    #[test]
+    fn offer_stars_adds_the_single_stars_to_the_roster_only() {
+        use ffb_model::enums::PlayerType;
+        for ed in ["bb2016", "bb2020", "bb2025"] {
+            let mut team = crate::runner::make_team_from_file("human", "home", ed).unwrap();
+            team.roster = ffb_model::data::loader::find_roster(&team.roster_id, rules_of(ed)).map(Box::new);
+            let stock = team.roster.as_ref().unwrap().positions.len();
+            assert!(team.roster.as_ref().unwrap().positions.iter().all(|p| p.player_type != PlayerType::Star),
+                "{ed}: the stock roster carries no star");
+            let (players, tv) = (team.players.len(), team.team_value);
+            let cat = load_catalog(ed).unwrap();
+            let offered = offered_stars(&cat, "human").len();
+            assert!(offered > 0, "{ed}");
+            offer_stars(&mut team, ed, "human").unwrap();
+            offer_stars(&mut team, ed, "human").unwrap(); // no duplicates on a second call
+            let roster = team.roster.as_ref().unwrap();
+            let stars: Vec<_> = roster.positions.iter().filter(|p| p.player_type == PlayerType::Star).collect();
+            assert_eq!(stars.len(), offered, "{ed}");
+            assert_eq!(roster.positions.len(), stock + offered, "{ed}");
+            assert!(stars.iter().all(|p| p.cost > 0 && p.team_with_position_id.is_none()), "{ed}");
+            assert_eq!((team.players.len(), team.team_value), (players, tv), "{ed}");
+        }
+        let cat = load_catalog("bb2025").unwrap();
+        assert!(offered_stars(&cat, "human").iter().any(|p| p.position.id == "star.griff_oberwald"));
+        assert!(offered_stars(&cat, "undead").iter().all(|p| p.position.id != "star.griff_oberwald"));
+        let pairs = cat.stars.iter().filter(|s| s.players.len() > 1).count();
+        assert!(pairs > 0, "the bb2025 catalogue has pairs, none of which is offered");
     }
 
     /// §M 2b(p): a skill-suite variant hires its base squad's stars, and every entry of the

@@ -64,7 +64,14 @@ impl StepEndThenIStartedBlastin {
             });
             StepOutcome::next().with_clear_stack().push_seq(seq)
         } else {
-            // Java: updateMoveSquares + updateDiceDecorations (view-only; no-op in headless)
+            // Java :82 `UtilServerPlayerMove.updateMoveSquares(getGameState(), actingPlayer.isJumping())`.
+            // NOT view-only: StepInitMoving reads the move square's `isDodging` for the star's
+            // move after the shot. Without the refresh the squares dated from before the shot, so
+            // a star standing next to the player he had just stunned (KO + apothecary) still
+            // rolled a Dodge to walk away (§Q2.8 part 7: Zzharg Madeye, human v orc bb2020 seed 2).
+            // `ServerUtilBlock.updateDiceDecorations` is the view part.
+            let jumping = game.acting_player.jumping;
+            crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(game, jumping);
             StepOutcome::next()
         }
     }
@@ -139,6 +146,37 @@ mod tests {
         // No end_player_action published (no flags set, standing player)
         let has_epa_true = out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true)));
         assert!(!has_epa_true);
+    }
+
+    /// Java :82 `UtilServerPlayerMove.updateMoveSquares`: the star's move squares are recomputed
+    /// after the shot. An opponent next to him who was standing before the shot (a Dodge to leave)
+    /// and is Stunned after it (no tackle zone) must no longer mark the squares as dodging.
+    #[test]
+    fn standing_player_gets_fresh_move_squares_after_the_shot() {
+        use crate::util::util_server_player_move::UtilServerPlayerMove;
+        let mut step = StepEndThenIStartedBlastin::new();
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        game.home_playing = true;
+        add_player(&mut game, "att", PS_STANDING);
+        game.field_model.set_player_state("att", ffb_model::enums::PlayerState::new(PS_STANDING).change_active(true));
+        game.acting_player.set_player("att".into(), PlayerAction::Move);
+        game.team_away.players.push(Player {
+            id: "def".into(), name: "def".into(), nr: 1, position_id: "lineman".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(4, 5));
+        game.field_model.set_player_state("def", ffb_model::enums::PlayerState::new(PS_STANDING));
+        UtilServerPlayerMove::update_move_squares(&mut game, false);
+        assert!(!game.field_model.move_squares.is_empty());
+        assert!(game.field_model.move_squares.iter().all(|(_, ms)| ms.is_dodging()), "before the shot: a Dodge to leave");
+
+        game.field_model.set_player_state("def", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STUNNED));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(!game.field_model.move_squares.is_empty());
+        assert!(game.field_model.move_squares.iter().all(|(_, ms)| !ms.is_dodging()), "after the shot: no tackle zone left");
     }
 
     #[test]

@@ -317,6 +317,26 @@ JD-009 was withdrawn: see [Checked: not defects](#checked-not-defects).
 
 ---
 
+## JD-010 — bb2016/bb2020: a successful Getting Even roll stops the game
+
+| | |
+|---|---|
+| **Where** | `ffb-common/.../model/Game.java` `addHatred` (~:616) records the gained hatred, then `FieldModel.addHatred` looks up the ruleset's skill with `canBeGainedByGettingEven`. Only bb2025 defines one. |
+| **Surfaces as** | `NullPointerException` out of `StepGettingEven`; the game stops. |
+| **Effect** | A bb2016/bb2020 game with a Getting Even player cannot go on after a successful roll. |
+| **Found on** | arena game on FUMBBL replay 1832851's teams (bb2020), 2026-11-29 (HARDENING_BACKLOG Q6.6) |
+| **Rust flag** | `defect_fixes.getting_even_survives_missing_skill` (default `false` = defect) |
+| **Test** | Java test not written yet (Q6.6) |
+
+### What Rust does
+
+`model_change_processor::add_hatred` records the hatred, then fails as Java does. Default: the step
+returns without going on (`StepOutcome::cont()`), so the driver's no-progress guard ends the game
+where Java's exception does (it used to `panic!`, which killed the whole arena process). Flag `true`:
+the hatred stays recorded and the game goes on without the temporary skill.
+
+---
+
 # Parity quirks
 
 Not defects: Java does something the rules allow, but in a way that makes it hard to compare against.

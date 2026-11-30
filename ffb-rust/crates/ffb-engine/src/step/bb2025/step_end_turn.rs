@@ -1128,16 +1128,7 @@ impl StepEndTurn {
                 // Stub: kickoffGenerator / endGenerator pushes → skip
                 // Stub: ball clear, sound → skip (the setup/kickoff path already re-places the
                 // ball; greens prove the equivalence)
-                // Java StepEndTurn (bb2025:394, in the fTouchdown branch):
-                // `stateMechanic.resetSpecialSkillAtEndOfDrive(game)` — ONCE_PER_DRIVE skills
-                // (Beer Barrel Bash!) come back after a touchdown drive. Rust only ran this
-                // reset from the HALF-TIME path, so Thorsson's keg stayed marked used across
-                // TD drives: Java re-offers THROW_KEG, Rust's candidate list is one row short
-                // and every later same-draw pick shifts (dwarf bb2025 seed 22 k=50).
-                {
-                    let sm = crate::mechanic::state_mechanic_for(game.rules);
-                    sm.reset_special_skill_at_end_of_drive(game);
-                }
+                // `resetSpecialSkillAtEndOfDrive` → below, in Java's `else if (fTouchdown)` arm.
             } else {
                 match game.turn_mode {
                     TurnMode::Kickoff => {
@@ -1190,6 +1181,17 @@ impl StepEndTurn {
             if !self.new_half && self.touchdown == Some(true) {
                 game.field_model.ball_coordinate = None;
                 game.field_model.ball_in_play = false;
+                // Java StepEndTurn (bb2020:390, bb2025:394), same `else if (fTouchdown)` arm:
+                // `stateMechanic.resetSpecialSkillAtEndOfDrive(game)` — ONCE_PER_DRIVE skills
+                // (Beer Barrel Bash!) come back after a touchdown drive (dwarf bb2025 seed 22
+                // k=50). The arm is the ELSE of `if (fNewHalf)`: a touchdown that also ends the
+                // half does not reset here. Half 1 still resets through startHalf
+                // (resetSpecialSkillsAtHalfTime); a touchdown on the game's last turn goes to
+                // fEndGame with no startHalf, so the marks stay. Rust reset on every touchdown
+                // and the client view after the game lost Thorsson's used keg (bb2025 orc v
+                // old_world_alliance_ogre, fungus_the_loon + thorsson_stoutmead, seed 1 i=133).
+                let sm = crate::mechanic::state_mechanic_for(game.rules);
+                sm.reset_special_skill_at_end_of_drive(game);
             }
             // Java: reportSecretWeaponsUsed → below, once (`secret_weapons_reported`)
         }
@@ -2014,6 +2016,60 @@ mod tests {
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.player("kegger").unwrap().used_skills.contains(&SkillId::BeerBarrelBash),
             "ONCE_PER_DRIVE marks must reset at a touchdown drive end");
+    }
+
+    #[test]
+    fn touchdown_on_the_last_turn_of_the_game_keeps_once_per_drive_marks() {
+        use ffb_model::enums::SkillId;
+        // Java StepEndTurn (bb2025:369-394): `if (fNewHalf) { ... half > 1, no overtime ->
+        // fEndGame = true ... } else if (fTouchdown) { ... resetSpecialSkillAtEndOfDrive(game) }`.
+        // A touchdown that also ends half 2 takes the fNewHalf arm, and line 519 calls startHalf
+        // only for `half == 1 || (half == 2 && drawWithOvertime)`: nothing resets ONCE_PER_DRIVE,
+        // so the game ends with "Beer Barrel Bash!" still in the player's usedSkills.
+        let mut game = make_game();
+        game.half = 2;
+        game.turn_data_home.turn_nr = 8;
+        game.turn_data_away.turn_nr = 8;
+        game.team_home.players.push(make_player("kegger"));
+        game.team_home.players.push(make_player("scorer"));
+        game.field_model.set_player_coordinate("kegger", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("kegger", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_coordinate("scorer", FieldCoordinate::new(25, 7));
+        game.field_model.set_player_state("scorer", PlayerState::new(PS_STANDING));
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(25, 7));
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = false;
+        game.player_mut("kegger").unwrap().used_skills.insert(SkillId::BeerBarrelBash);
+        let mut step = StepEndTurn::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.game_result.home.score, 1, "the touchdown itself must still count");
+        assert!(game.player("kegger").unwrap().used_skills.contains(&SkillId::BeerBarrelBash),
+            "a touchdown that ends the game is Java's fNewHalf arm: no ONCE_PER_DRIVE reset");
+    }
+
+    #[test]
+    fn touchdown_on_the_last_turn_of_half_one_resets_once_per_drive_through_start_half() {
+        use ffb_model::enums::SkillId;
+        // Java StepEndTurn bb2025:519-520 `if (game.getHalf() == 1 || ...) startHalf(half + 1)`
+        // -> StateMechanic.resetSpecialSkillsAtHalfTime -> resetSpecialSkillAtEndOfDrive.
+        let mut game = make_game();
+        game.half = 1;
+        game.turn_data_home.turn_nr = 8;
+        game.turn_data_away.turn_nr = 8;
+        game.team_home.players.push(make_player("kegger"));
+        game.team_home.players.push(make_player("scorer"));
+        game.field_model.set_player_coordinate("kegger", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("kegger", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_coordinate("scorer", FieldCoordinate::new(25, 7));
+        game.field_model.set_player_state("scorer", PlayerState::new(PS_STANDING));
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(25, 7));
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = false;
+        game.player_mut("kegger").unwrap().used_skills.insert(SkillId::BeerBarrelBash);
+        let mut step = StepEndTurn::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(!game.player("kegger").unwrap().used_skills.contains(&SkillId::BeerBarrelBash),
+            "half time resets ONCE_PER_DRIVE marks");
     }
 
     #[test]

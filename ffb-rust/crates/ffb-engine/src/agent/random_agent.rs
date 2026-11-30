@@ -1732,27 +1732,54 @@ impl Agent for RandomAgent {
                 Action::BuyCard { home: *team_id == gs.game.team_home.id, card_type: None },
             // §Q2.8 (bb2020 BUY_CARDS_AND_INDUCEMENTS, bb2016 BUY_INDUCEMENTS): the same coverage
             // purchase rule as the bb2025 dialog under --coverage-bias; otherwise nothing.
-            Some(AgentPrompt::BuyInducements { team_id, available, budget }) => {
-                let purchases = if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
-                    coverage_inducements(available, *budget)
+            // §Q2.8 part 7: with FFB_INDUCEMENT_CASH on top, one star and one mercenary are hired
+            // first (`coverage_hires`, ParityRunner.coverageHires); the inducements get the gold left.
+            Some(AgentPrompt::BuyInducements { team_id, available, budget, star_players, mercenaries, .. }) => {
+                let hires = if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
+                    coverage_hires(&gs.game, team_id, star_players, mercenaries, *budget)
+                } else {
+                    CoverageHires { left: *budget, ..Default::default() }
+                };
+                let mut purchases = if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
+                    coverage_inducements(available, hires.left)
                 } else {
                     vec![]
                 };
-                Action::BuyInducements { home: *team_id == gs.game.team_home.id, purchases }
+                purchases.extend(crate::step::game::start::util_inducement_catalog::selected_player_inducements(
+                    gs.game.rules, hires.star_player_position_ids.len(), hires.mercenary_position_ids.len()));
+                Action::BuyInducements {
+                    home: *team_id == gs.game.team_home.id, purchases,
+                    star_player_position_ids: hires.star_player_position_ids,
+                    mercenary_position_ids: hires.mercenary_position_ids,
+                    mercenary_skills: hires.mercenary_skills,
+                }
             }
             // §Q2.8: under --coverage-bias buy one of each COVERAGE_INDUCEMENTS entry the dialog
             // offers, in list order, while its cost fits the gold left (ParityRunner
             // coverageInducements, same list). Otherwise the empty purchase.
-            Some(AgentPrompt::BuyPrayersAndInducements { team_id, available, prayers, budget }) => {
-                let purchases = if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
+            Some(AgentPrompt::BuyPrayersAndInducements { team_id, available, prayers, budget, star_players,
+                                                         mercenaries, .. }) => {
+                let hires = if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
+                    coverage_hires(&gs.game, team_id, star_players, mercenaries, *budget)
+                } else {
+                    CoverageHires { left: *budget, ..Default::default() }
+                };
+                let mut purchases = if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
                     // The Java dialog offers prayers next to the other types; this prompt lists
                     // them apart.
                     let offered: Vec<(String, i32)> = available.iter().chain(prayers.iter()).cloned().collect();
-                    coverage_inducements(&offered, *budget)
+                    coverage_inducements(&offered, hires.left)
                 } else {
                     vec![]
                 };
-                Action::BuyInducements { home: *team_id == gs.game.team_home.id, purchases }
+                purchases.extend(crate::step::game::start::util_inducement_catalog::selected_player_inducements(
+                    gs.game.rules, hires.star_player_position_ids.len(), hires.mercenary_position_ids.len()));
+                Action::BuyInducements {
+                    home: *team_id == gs.game.team_home.id, purchases,
+                    star_player_position_ids: hires.star_player_position_ids,
+                    mercenary_position_ids: hires.mercenary_position_ids,
+                    mercenary_skills: hires.mercenary_skills,
+                }
             }
             // Java ParityRunner PETTY_CASH case: `new ClientCommandPettyCash(0)` for the dialog's
             // team. No RNG consumed. (Raised by the bb2016 StepPettyCash for a team with at least
@@ -1973,6 +2000,79 @@ pub const COVERAGE_INDUCEMENTS: &[&str] = &[
     "biasedRef", "bugmansXXXXXX", "mortuaryAssistant", "plagueDoctor",
 ];
 
+/// What [`coverage_hires`] hires, and the gold it leaves for the inducements.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct CoverageHires {
+    pub star_player_position_ids: Vec<String>,
+    pub mercenary_position_ids: Vec<String>,
+    pub mercenary_skills: Vec<Option<SkillId>>,
+    pub left: i32,
+}
+
+/// §Q2.8 part 7 -- the coverage hire rule, the same in ParityRunner.coverageHires. Only with
+/// `FFB_INDUCEMENT_CASH` set (the purchase gate; a star-suite game under the bias alone must not
+/// hire) and only called under `--coverage-bias`:
+///
+/// 1. one star player: of the stars the dialog offers (`star_players`, the roster's STAR
+///    positions), in position-id order (the away team: in reverse position-id order, unless
+///    `FFB_HIRE_SAME_STAR` is set), the first that is not half of a pair
+///    (`teamWithPositionId`), costs no more than the gold and finds a free roster slot;
+/// 2. one mercenary without an extra skill: of the dialog's mercenary rows (`mercenaries`, gold =
+///    position cost + INDUCEMENT_MERCENARIES_EXTRA_COST), in position-id order, the first that
+///    costs no more than the gold left and finds a free roster slot.
+///
+/// Free roster slots are the client's `getFreeSlotsInRoster`: 16 minus the team's available
+/// players minus the rows ticked so far. `left` is the gold after both hires.
+pub fn coverage_hires(game: &Game, team_id: &str, star_players: &[(String, i32)],
+                      mercenaries: &[(String, i32)], budget: i32) -> CoverageHires {
+    let mut hires = CoverageHires { left: budget, ..Default::default() };
+    if std::env::var_os("FFB_INDUCEMENT_CASH").is_none() {
+        return hires;
+    }
+    coverage_hires_ungated(game, team_id, star_players, mercenaries, &mut hires);
+    if std::env::var_os("FFB_TRACE").is_some() {
+        eprintln!("RUST_HIRE team={team_id} gold={budget} left={} stars={:?} mercs={:?}",
+            hires.left, hires.star_player_position_ids, hires.mercenary_position_ids);
+    }
+    hires
+}
+
+fn coverage_hires_ungated(game: &Game, team_id: &str, star_players: &[(String, i32)],
+                          mercenaries: &[(String, i32)], hires: &mut CoverageHires) {
+    let team = if game.team_home.id == team_id { &game.team_home } else { &game.team_away };
+    let roster = crate::step::game::start::util_inducement_catalog::roster_of(game, team);
+    let mut free_slots = 16 - team.players.iter().filter(|p| p.recovering_injury.is_none()).count() as i32;
+
+    let mut stars: Vec<&(String, i32)> = star_players.iter().collect();
+    stars.sort_by(|a, b| a.0.cmp(&b.0));
+    // The away coach reads the star list from its END, so two squads with the same stars hire
+    // different ones; `FFB_HIRE_SAME_STAR` makes both read it from the start (the double hire).
+    if game.team_home.id != team_id && std::env::var_os("FFB_HIRE_SAME_STAR").is_none() {
+        stars.reverse();
+    }
+    for (id, cost) in stars {
+        let pair = roster.as_ref().and_then(|r| r.position(id))
+            .is_some_and(|p| p.team_with_position_id.as_deref().is_some_and(|s| !s.is_empty()));
+        if !pair && *cost <= hires.left && free_slots > 0 {
+            hires.star_player_position_ids.push(id.clone());
+            hires.left -= cost;
+            free_slots -= 1;
+            break;
+        }
+    }
+
+    let mut mercs: Vec<&(String, i32)> = mercenaries.iter().collect();
+    mercs.sort_by(|a, b| a.0.cmp(&b.0));
+    for (id, gold) in mercs {
+        if *gold <= hires.left && free_slots > 0 {
+            hires.mercenary_position_ids.push(id.clone());
+            hires.mercenary_skills.push(None);
+            hires.left -= gold;
+            break;
+        }
+    }
+}
+
 /// §Q2.8: one of each [`COVERAGE_INDUCEMENTS`] entry the buy dialog offers (`available` = the
 /// team's buyable (id, cost) list), in list order, while its cost fits the gold left.
 fn coverage_inducements(available: &[(String, i32)], budget: i32) -> Vec<crate::action::InducementPurchase> {
@@ -1991,6 +2091,101 @@ fn coverage_inducements(available: &[(String, i32)], budget: i32) -> Vec<crate::
             out.iter().map(|p| &p.id).collect::<Vec<_>>());
     }
     out
+}
+
+#[cfg(test)]
+mod coverage_hires_tests {
+    use super::*;
+    use crate::step::framework::test_team;
+    use crate::step::game::start::util_inducement_catalog::test_hire_roster;
+    use ffb_model::enums::Rules;
+    use ffb_model::model::player::Player;
+
+    /// Home and away both carry the test roster (griff 280k STAR; blitzer 90k, lineman 50k).
+    fn game() -> Game {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.team_home.roster = Some(Box::new(test_hire_roster()));
+        game.team_away.roster = Some(Box::new(test_hire_roster()));
+        game
+    }
+
+    fn rows(r: &[(&str, i32)]) -> Vec<(String, i32)> {
+        r.iter().map(|(id, gold)| (id.to_string(), *gold)).collect()
+    }
+
+    fn hire(game: &Game, team: &str, stars: &[(&str, i32)], mercs: &[(&str, i32)], budget: i32) -> CoverageHires {
+        let mut hires = CoverageHires { left: budget, ..Default::default() };
+        coverage_hires_ungated(game, team, &rows(stars), &rows(mercs), &mut hires);
+        hires
+    }
+
+    /// The rows arrive sorted by cost (the client's tables); the rule reads them by position id.
+    const MERCS: &[(&str, i32)] = &[("lineman", 80_000), ("lineman", 80_000), ("blitzer", 120_000)];
+
+    #[test]
+    fn hires_one_star_then_one_mercenary_by_position_id() {
+        let h = hire(&game(), "home", &[("zara", 270_000), ("griff", 280_000)], MERCS, 600_000);
+        assert_eq!(h.star_player_position_ids, vec!["griff".to_string()]);
+        assert_eq!(h.mercenary_position_ids, vec!["blitzer".to_string()]);
+        assert_eq!(h.mercenary_skills, vec![None]);
+        assert_eq!(h.left, 600_000 - 280_000 - 120_000);
+    }
+
+    #[test]
+    fn skips_what_the_gold_does_not_afford() {
+        // 279k: griff is out of reach, zara (270k) is hired, 9k is left: no mercenary.
+        let h = hire(&game(), "home", &[("zara", 270_000), ("griff", 280_000)], MERCS, 279_000);
+        assert_eq!(h.star_player_position_ids, vec!["zara".to_string()]);
+        assert!(h.mercenary_position_ids.is_empty() && h.mercenary_skills.is_empty());
+        assert_eq!(h.left, 9_000);
+        // 100k: no star; the blitzer row (120k) is too dear, the lineman row (80k) is hired.
+        let h = hire(&game(), "home", &[("griff", 280_000)], MERCS, 100_000);
+        assert!(h.star_player_position_ids.is_empty());
+        assert_eq!(h.mercenary_position_ids, vec!["lineman".to_string()]);
+        assert_eq!(h.left, 20_000);
+    }
+
+    #[test]
+    fn away_reads_the_star_list_from_its_end() {
+        if std::env::var_os("FFB_HIRE_SAME_STAR").is_some() { return; }
+        let h = hire(&game(), "away", &[("zara", 270_000), ("griff", 280_000)], MERCS, 600_000);
+        assert_eq!(h.star_player_position_ids, vec!["zara".to_string()]);
+    }
+
+    #[test]
+    fn half_of_a_pair_is_never_hired() {
+        let mut g = game();
+        let roster = g.team_home.roster.as_mut().unwrap();
+        roster.positions.iter_mut().find(|p| p.id == "griff").unwrap().team_with_position_id = Some("other".into());
+        let h = hire(&g, "home", &[("griff", 280_000)], &[], 600_000);
+        assert!(h.star_player_position_ids.is_empty());
+        assert_eq!(h.left, 600_000);
+    }
+
+    #[test]
+    fn free_roster_slots_bound_the_hires() {
+        let lineman = test_hire_roster().positions.into_iter().find(|p| p.id == "lineman").unwrap();
+        // 15 players: one slot, taken by the star; the mercenary finds none.
+        let mut g = game();
+        for nr in 1..=15 {
+            g.team_home.players.push(Player::from_position(format!("home_{nr:02}"), format!("p{nr}"), nr, &lineman));
+        }
+        let h = hire(&g, "home", &[("griff", 280_000)], MERCS, 600_000);
+        assert_eq!(h.star_player_position_ids, vec!["griff".to_string()]);
+        assert!(h.mercenary_position_ids.is_empty());
+        // 16 players: nobody is hired.
+        g.team_home.players.push(Player::from_position(String::from("home_16"), String::from("p16"), 16, &lineman));
+        let h = hire(&g, "home", &[("griff", 280_000)], MERCS, 600_000);
+        assert!(h.star_player_position_ids.is_empty() && h.mercenary_position_ids.is_empty());
+        assert_eq!(h.left, 600_000);
+    }
+
+    #[test]
+    fn nothing_is_hired_without_the_cash_gate() {
+        if std::env::var_os("FFB_INDUCEMENT_CASH").is_some() { return; }
+        let h = coverage_hires(&game(), "home", &rows(&[("griff", 280_000)]), &rows(MERCS), 600_000);
+        assert_eq!(h, CoverageHires { left: 600_000, ..Default::default() });
+    }
 }
 
 /// §Q2.6: index of the LAST die rolled for `target` in the shown multi-block dialog (attacker's

@@ -197,6 +197,13 @@ impl IXmlReadable for Roster {
             if tag == XML_TAG_NAME {
                 self.name = value.to_string();
             }
+            // Java: `_XML_TAG_BASE_ICON_PATH` -> `setBaseIconPath`, `_XML_TAG_LOGO_URL` -> `setLogoUrl`.
+            if tag == "baseIconPath" {
+                self.base_icon_path = Some(value.to_string());
+            }
+            if tag == "logo" {
+                self.logo_url = Some(value.to_string());
+            }
             if tag == XML_TAG_RE_ROLL_COST {
                 self.reroll_cost = value.parse().unwrap_or(0);
             }

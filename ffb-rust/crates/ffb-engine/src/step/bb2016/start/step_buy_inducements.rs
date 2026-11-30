@@ -15,19 +15,24 @@
 /// `util_inducement_catalog`) rather than a ported `InducementTypeFactory`. Dialogs are shown
 /// sequentially (home first, then away) via `AgentPrompt::BuyInducements`; `USE_PREDEFINED_INDUCEMENTS`
 /// still auto-skips (predefined-set application is out of scope for this pass).
-/// headless: BuyInducements action lacks star_player_position_ids / mercenary_position_ids —
-///   add_star_players / add_mercenaries are implemented but require extended action fields to call.
+/// Star players and mercenaries: `Action::BuyInducements` carries the command's star-player and
+///   mercenary position ids (+ mercenary skills); they are hired with `add_star_players` /
+///   `add_mercenaries` as Java's `handleCommand` does.
 use std::collections::HashMap;
-use ffb_model::data::loader::find_position;
 use ffb_model::enums::{InducementPhase, PlayerType, PlayerState, PS_RESERVE};
 use ffb_model::events::GameEvent;
 use ffb_model::inducement::usage::Usage;
 use ffb_model::model::game::Game;
 use ffb_model::model::player::Player;
-use ffb_model::model::skill_def::{SkillId, SkillWithValue};
+use ffb_model::model::skill_def::SkillId;
 use ffb_model::model::turn_data::TurnData;
-use ffb_model::option::game_option_id::{INDUCEMENTS, USE_PREDEFINED_INDUCEMENTS, ALLOW_STAR_ON_BOTH_TEAMS};
-use ffb_model::option::util_game_option::is_option_enabled;
+use ffb_model::option::game_option_id::{
+    INDUCEMENTS, USE_PREDEFINED_INDUCEMENTS, ALLOW_STAR_ON_BOTH_TEAMS,
+    INDUCEMENT_MERCENARIES_EXTRA_COST, INDUCEMENT_MERCENARIES_SKILL_COST,
+};
+use ffb_model::option::util_game_option::{is_option_enabled, get_int_option};
+use ffb_model::report::report_double_hired_star_player::ReportDoubleHiredStarPlayer;
+use crate::step::game::start::util_inducement_catalog::{offered_players, roster_of};
 use ffb_model::prompts::AgentPrompt;
 use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_box::UtilBox;
@@ -131,19 +136,21 @@ impl StepBuyInducements {
         } else {
             !self.inducements_selected_home
         };
-        if home_first {
-            let available = offered_inducements(game, &game.team_home);
-            return StepOutcome::cont().with_prompt(AgentPrompt::BuyInducements {
-                team_id: game.team_home.id.clone(),
-                available,
-                budget: self.inducement_gold_home,
-            });
-        }
-        let available = offered_inducements(game, &game.team_away);
+        // The dialog's star-player and mercenary tables are read off the roster, as the client does.
+        let (team, budget) = if home_first {
+            (&game.team_home, self.inducement_gold_home)
+        } else {
+            (&game.team_away, self.inducement_gold_away)
+        };
+        let available = offered_inducements(game, team);
+        let (star_players, mercenaries, mercenary_skill_cost) = offered_players(game, team);
         StepOutcome::cont().with_prompt(AgentPrompt::BuyInducements {
-            team_id: game.team_away.id.clone(),
+            team_id: team.id.clone(),
             available,
-            budget: self.inducement_gold_away,
+            budget,
+            star_players,
+            mercenaries,
+            mercenary_skill_cost,
         })
     }
 
@@ -198,158 +205,102 @@ impl StepBuyInducements {
         StepOutcome::next().push_seq(seq1).push_seq(seq2).push_seq(seq_rr)
     }
 
-    /// Java: `addStarPlayers(Team, String[] positionIds)` — creates new Star players from roster
-    /// positions and adds them to the team. If ALLOW_STAR_ON_BOTH_TEAMS is disabled, removes any
-    /// duplicate star player from the opposing team.
+    /// Java: `addStarPlayers(Team, String[] positionIds)` -- hires the roster's star positions:
+    /// a new player per position (id `<teamId>S<n>`, the position's name, the next shirt number,
+    /// type from the position), put into the reserve box. A star the other team already fields
+    /// (matched by name) is, unless ALLOW_STAR_ON_BOTH_TEAMS, not hired: one star is taken off
+    /// both teams' STAR inducement and `ReportDoubleHiredStarPlayer` is added.
     ///
-    /// engine: GameEvent::PlayerAdded emitted (Phase ZT — requires method to propagate events).
-    /// headless: DB update — persistence layer out of scope.
-    /// no-op: ReportDoubleHiredStarPlayer — reports deferred.
+    /// Unlike bb2020 / bb2025, the bb2016 step does NOT take the star off the other team's server
+    /// model: it only sends the clients `sendRemovePlayer` (Java :364-373 has no
+    /// `otherTeam.removePlayer` / `getFieldModel().remove`). The server game keeps him.
+    ///
+    /// Java `sendRemovePlayer` / `UtilServerSteps.sendAddedPlayers` are client commands; the engine
+    /// has no server communication layer (as `StepRiotousRookies`). The DbTransaction is empty.
     fn add_star_players(&self, game: &mut Game, home: bool, position_ids: &[String]) {
+        if position_ids.is_empty() {
+            return;
+        }
+        let Some(roster) = roster_of(game, if home { &game.team_home } else { &game.team_away }) else { return };
         let team_id = if home { game.team_home.id.clone() } else { game.team_away.id.clone() };
-        let roster_id = if home { game.team_home.roster_id.clone() } else { game.team_away.roster_id.clone() };
-        let allow_both = is_option_enabled(game, ALLOW_STAR_ON_BOTH_TEAMS);
 
-        // Collect other team's star players by name for duplicate detection.
-        let other_star_by_name: HashMap<String, String> = {
-            let other = if home { &game.team_away } else { &game.team_home };
-            other.players.iter()
+        let other_team_star_player_by_name: HashMap<String, String> = {
+            let other_team = if home { &game.team_away } else { &game.team_home };
+            other_team.players.iter()
                 .filter(|p| p.player_type == PlayerType::Star)
                 .map(|p| (p.name.clone(), p.id.clone()))
                 .collect()
         };
 
-        let mut to_add: Vec<Player> = Vec::new();
-        let mut removed_ids: Vec<String> = Vec::new();
-        let mut current_max_nr = {
-            let team = if home { &game.team_home } else { &game.team_away };
-            team.players.iter().map(|p| p.nr).max().unwrap_or(0)
-        };
-
+        let mut added_players = 0;
+        let mut removed_player_list: Vec<String> = Vec::new();
         for position_id in position_ids {
-            let position = match find_position(&roster_id, position_id, game.rules) {
-                Some(p) => p,
-                None => continue,
-            };
-            if !allow_both {
-                if let Some(other_id) = other_star_by_name.get(&position.name) {
-                    removed_ids.push(other_id.clone());
-                    continue;
-                }
-            }
-            current_max_nr += 1;
-            let idx = to_add.len() + 1;
-            let mut player = Player::default();
-            player.id = format!("{}S{}", team_id, idx);
-            player.name = position.name.clone();
-            player.nr = current_max_nr;
-            player.position_id = position.id.clone();
-            player.player_type = PlayerType::Star;
-            player.movement = position.ma;
-            player.strength = position.st;
-            player.agility = position.ag;
-            player.passing = position.pa;
-            player.armour = position.av;
-            player.position_movement = position.ma;
-            player.position_strength = position.st;
-            player.position_agility = position.ag;
-            player.position_passing = position.pa;
-            player.position_armour = position.av;
-            player.starting_skills = position.skills.iter()
-                .filter_map(|e| SkillId::from_class_name(e.name()).map(|skill_id| SkillWithValue { skill_id, value: None }))
-                .collect();
-            to_add.push(player);
-        }
-
-        // Apply removals from the other team.
-        let removed_count = removed_ids.len() as i32;
-        for id in &removed_ids {
-            if home {
-                game.team_away.players.retain(|p| &p.id != id);
+            // Java: `roster.getPositionById(id)` (an unknown id is a NullPointerException there).
+            let Some(position) = roster.position(position_id) else { continue };
+            let other_team_star_player = other_team_star_player_by_name.get(&position.name);
+            if !is_option_enabled(game, ALLOW_STAR_ON_BOTH_TEAMS) && other_team_star_player.is_some() {
+                removed_player_list.push(position.name.clone());
             } else {
-                game.team_home.players.retain(|p| &p.id != id);
+                added_players += 1;
+                let team = if home { &mut game.team_home } else { &mut game.team_away };
+                // Java: `pTeam.getMaxPlayerNr() + 1`.
+                let nr = team.players.iter().map(|p| p.nr).fold(0, i32::max) + 1;
+                let star_player = Player::from_position(
+                    format!("{team_id}S{added_players}"), position.name.clone(), nr, position);
+                let player_id = star_player.id.clone();
+                team.players.push(star_player);
+                game.field_model.set_player_state(&player_id, PlayerState::new(PS_RESERVE));
+                UtilBox::put_player_into_box(game, &player_id);
             }
-            game.field_model.remove_player(id);
-            // no-op: server.getCommunication().sendRemovePlayer() — headless engine
-            // no-op: getResult().addReport(new ReportDoubleHiredStarPlayer(...)) — headless engine
-        }
-        if removed_count > 0 {
-            Self::remove_star_player_inducements(&mut game.turn_data_home, removed_count);
-            Self::remove_star_player_inducements(&mut game.turn_data_away, removed_count);
         }
 
-        // Apply additions.
-        for player in to_add {
-            let player_id = player.id.clone();
-            if home { game.team_home.players.push(player); } else { game.team_away.players.push(player); }
-            game.field_model.set_player_state(&player_id, PlayerState::new(PS_RESERVE));
-            UtilBox::put_player_into_box(game, &player_id);
+        if !removed_player_list.is_empty() {
+            let removed = removed_player_list.len() as i32;
+            Self::remove_star_player_inducements(&mut game.turn_data_home, removed);
+            Self::remove_star_player_inducements(&mut game.turn_data_away, removed);
+            for player_name in &removed_player_list {
+                game.report_list.add(ReportDoubleHiredStarPlayer::new(player_name.clone()));
+            }
         }
-        // engine: emit GameEvent::PlayerAdded per player (Phase ZT — requires method to propagate events)
     }
 
-    /// Java: `addMercenaries(Team, String[] positionIds, Skill[] skills)` — creates MERCENARY
-    /// players with the Loner skill (and optional extra skill per slot) from roster positions.
-    ///
-    fn add_mercenaries(&self, game: &mut Game, home: bool, position_ids: &[String], extra_skills: &[Option<SkillId>]) {
-        if position_ids.is_empty() || extra_skills.is_empty() {
+    /// Java: `addMercenaries(Team, String[] positionIds, Skill[] skills)` -- nothing unless both
+    /// arrays are provided. Per position: a new player (id `<teamId>M<n>`, name
+    /// `Merc <position name> <k>` with k counting per position, the next shirt number, type
+    /// MERCENARY, Loner, plus `skills[i]` when not null), put into the reserve box. The bb2016
+    /// step does not price them: the gold is the client's (see `handle_command`).
+    fn add_mercenaries(&self, game: &mut Game, home: bool, position_ids: &[String], skills: &[Option<SkillId>]) {
+        if position_ids.is_empty() || skills.is_empty() {
             return;
         }
+        let Some(roster) = roster_of(game, if home { &game.team_home } else { &game.team_away }) else { return };
         let team_id = if home { game.team_home.id.clone() } else { game.team_away.id.clone() };
-        let roster_id = if home { game.team_home.roster_id.clone() } else { game.team_away.roster_id.clone() };
-
-        let mut to_add: Vec<Player> = Vec::new();
-        let mut nr_by_pos: HashMap<String, i32> = HashMap::new();
-        let mut current_max_nr = {
-            let team = if home { &game.team_home } else { &game.team_away };
-            team.players.iter().map(|p| p.nr).max().unwrap_or(0)
-        };
+        let mut added_players = 0;
+        let mut nr_by_position: HashMap<String, i32> = HashMap::new();
 
         for (i, position_id) in position_ids.iter().enumerate() {
-            let position = match find_position(&roster_id, position_id, game.rules) {
-                Some(p) => p,
-                None => continue,
-            };
-            current_max_nr += 1;
+            // Java: `roster.getPositionById(id)` (an unknown id is a NullPointerException there).
+            let Some(position) = roster.position(position_id) else { continue };
+            added_players += 1;
             let merc_nr = {
-                let entry = nr_by_pos.entry(position.id.clone()).or_insert(0);
+                let entry = nr_by_position.entry(position.id.clone()).or_insert(0);
                 *entry += 1;
                 *entry
             };
-            let idx = to_add.len() + 1;
-            let mut player = Player::default();
-            player.id = format!("{}M{}", team_id, idx);
-            player.name = format!("Merc {} {}", position.name, merc_nr);
-            player.nr = current_max_nr;
-            player.position_id = position.id.clone();
-            player.player_type = PlayerType::Mercenary;
-            player.movement = position.ma;
-            player.strength = position.st;
-            player.agility = position.ag;
-            player.passing = position.pa;
-            player.armour = position.av;
-            player.position_movement = position.ma;
-            player.position_strength = position.st;
-            player.position_agility = position.ag;
-            player.position_passing = position.pa;
-            player.position_armour = position.av;
-            player.starting_skills = position.skills.iter()
-                .filter_map(|e| SkillId::from_class_name(e.name()).map(|skill_id| SkillWithValue { skill_id, value: None }))
-                .collect();
-            player.add_skill(SkillId::Loner);
-            if let Some(Some(skill)) = extra_skills.get(i) {
-                player.add_skill(*skill);
+            let team = if home { &mut game.team_home } else { &mut game.team_away };
+            let nr = team.players.iter().map(|p| p.nr).fold(0, i32::max) + 1;
+            let mut mercenary = Player::from_position(
+                format!("{team_id}M{added_players}"), format!("Merc {} {}", position.name, merc_nr), nr, position);
+            mercenary.player_type = PlayerType::Mercenary;
+            mercenary.add_skill(SkillId::Loner);
+            if let Some(Some(skill)) = skills.get(i) {
+                mercenary.add_skill(*skill);
             }
-            to_add.push(player);
-        }
-
-        for player in to_add {
-            let player_id = player.id.clone();
-            if home { game.team_home.players.push(player); } else { game.team_away.players.push(player); }
+            let player_id = mercenary.id.clone();
+            team.players.push(mercenary);
             game.field_model.set_player_state(&player_id, PlayerState::new(PS_RESERVE));
             UtilBox::put_player_into_box(game, &player_id);
         }
-        // engine: emit GameEvent::PlayerAdded per player (Phase ZT — requires method to propagate events)
     }
 
     /// Java: `removeStarPlayerInducements(TurnData, int removed)` — reduces the star-player
@@ -380,17 +331,15 @@ impl Step for StepBuyInducements {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        // Java: CLIENT_BUY_INDUCEMENTS → handleBuyInducements → addStarPlayers, addMercenaries.
-        // headless: Action::BuyInducements lacks star_player_position_ids / mercenary_position_ids;
-        //   add_star_players and add_mercenaries are implemented but the call-site requires
-        //   extended action fields not yet present in the Rust action model (star players / staff
-        //   are out of scope for this pass — see module docs).
+        // Java: CLIENT_BUY_INDUCEMENTS → inducement set, addStarPlayers, addMercenaries, fGoldUsed.
         let mut events = Vec::new();
-        if let Action::BuyInducements { home, purchases } = action {
+        if let Action::BuyInducements { home, purchases, star_player_position_ids, mercenary_position_ids,
+                                        mercenary_skills } = action {
             // Java: `turnData.getInducementSet().add(command.getInducementSet())` and
             // `fGoldUsed = fInducementGold - command.getAvailableGold()` -- the client sends the gold
             // it has left, i.e. its gold minus the cost (`getActualCostId(team)` options) of what it
-            // bought, which is what is charged here (§Q2.8).
+            // bought, which is what is charged here (§Q2.8). The bb2016 server neither prices the
+            // purchase itself nor checks it against the team's gold.
             let types = ffb_model::factory::inducement_type_factory::all_types_in(game.rules);
             let mut set = ffb_model::model::inducement_set::InducementSet::new();
             for purchase in purchases {
@@ -401,11 +350,30 @@ impl Step for StepBuyInducements {
             }
             let team = if *home { &game.team_home } else { &game.team_away };
             let team_id = team.id.clone();
-            let cost: i32 = set.get_inducements().iter()
+            let mut cost: i32 = set.get_inducements().iter()
                 .filter_map(|i| types.iter().find(|t| t.id == i.type_id)
                     .and_then(|t| t.actual_cost_id(team))
                     .map(|cost_id| i.get_value() * ffb_model::option::util_game_option::get_int_option(game, cost_id)))
                 .sum();
+            // The client's gold for the hired players (Java AbstractBuyInducementsDialog
+            // .recalculateGold): a ticked star's position cost; a ticked mercenary's position cost
+            // + INDUCEMENT_MERCENARIES_EXTRA_COST, + INDUCEMENT_MERCENARIES_SKILL_COST with a skill.
+            if !star_player_position_ids.is_empty() || !mercenary_position_ids.is_empty() {
+                if let Some(roster) = roster_of(game, team) {
+                    let merc_extra_cost = get_int_option(game, INDUCEMENT_MERCENARIES_EXTRA_COST);
+                    let merc_skill_cost = get_int_option(game, INDUCEMENT_MERCENARIES_SKILL_COST);
+                    for position_id in star_player_position_ids {
+                        cost += roster.position(position_id).map_or(0, |p| p.cost);
+                    }
+                    for (i, position_id) in mercenary_position_ids.iter().enumerate() {
+                        let Some(position) = roster.position(position_id) else { continue };
+                        cost += position.cost + merc_extra_cost;
+                        if matches!(mercenary_skills.get(i), Some(Some(_))) {
+                            cost += merc_skill_cost;
+                        }
+                    }
+                }
+            }
             let mut bought: Vec<GameEvent> = set.get_inducements().iter()
                 .map(|i| GameEvent::BuyInducement {
                     team_id: team_id.clone(), inducement_id: i.type_id.clone(), count: i.get_value() as u32 })
@@ -414,10 +382,15 @@ impl Step for StepBuyInducements {
             events.extend(bought);
             if *home {
                 game.turn_data_home.inducement_set.add(&set);
+            } else {
+                game.turn_data_away.inducement_set.add(&set);
+            }
+            self.add_star_players(game, *home, star_player_position_ids);
+            self.add_mercenaries(game, *home, mercenary_position_ids, mercenary_skills);
+            if *home {
                 self.gold_used_home = cost;
                 self.inducements_selected_home = true;
             } else {
-                game.turn_data_away.inducement_set.add(&set);
                 self.gold_used_away = cost;
                 self.inducements_selected_away = true;
             }
@@ -608,6 +581,7 @@ mod tests {
             &Action::BuyInducements {
                 home: true,
                 purchases: vec![InducementPurchase { id: "bribes".into(), count: 1 }],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -631,6 +605,7 @@ mod tests {
             &Action::BuyInducements {
                 home: true,
                 purchases: vec![InducementPurchase { id: "bribes".into(), count: 1 }],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -651,6 +626,7 @@ mod tests {
             &Action::BuyInducements {
                 home: true,
                 purchases: vec![InducementPurchase { id: "wizard".into(), count: 1 }],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -670,6 +646,7 @@ mod tests {
             &Action::BuyInducements {
                 home: true,
                 purchases: vec![InducementPurchase { id: "bribes".into(), count: 3 }], // 300,000 requested
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -694,6 +671,7 @@ mod tests {
             &Action::BuyInducements {
                 home: true,
                 purchases: vec![InducementPurchase { id: "bribes".into(), count: 1 }],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -702,6 +680,7 @@ mod tests {
             &Action::BuyInducements {
                 home: false,
                 purchases: vec![InducementPurchase { id: "wizard".into(), count: 1 }],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -731,18 +710,189 @@ mod tests {
         assert_eq!(game.team_home.players.len(), before);
     }
 
+    /// Java `updatePosition`: a player without a type takes the position's (`setType(
+    /// fPosition.getType())`) -- STAR for a star position; addStarPlayers sets none itself.
     #[test]
-    fn add_star_players_adds_player_with_star_type() {
+    fn add_star_players_takes_the_player_type_from_the_position() {
         let step = StepBuyInducements::new();
-        let mut game = make_game_with_rosters();
-        // "human_lineman" is a valid position in the bb2016 human roster.
-        // We use it here as a proxy for a star-player position (type irrelevant to the method logic).
-        let positions = bb2016_position_ids_for("human");
-        if let Some(pos_id) = positions.first() {
-            step.add_star_players(&mut game, true, &[pos_id.clone()]);
-            let added = game.team_home.players.last().unwrap();
-            assert_eq!(added.player_type, PlayerType::Star);
+        let mut game = make_game();
+        game.team_home.roster = Some(Box::new(test_hire_roster()));
+        step.add_star_players(&mut game, true, &["griff".to_string(), "lineman".to_string()]);
+        assert_eq!(game.team_home.players.len(), 2);
+        assert_eq!(game.team_home.players[0].player_type, PlayerType::Star);
+        assert_eq!(game.team_home.players[1].player_type, PlayerType::Regular);
+    }
+
+    // ── hiring through the command (Java handleCommand CLIENT_BUY_INDUCEMENTS) ────────────────
+
+    use crate::step::game::start::util_inducement_catalog::{selected_player_inducements, test_hire_roster};
+    use ffb_model::data::loader::find_position;
+
+    /// Both teams carry the hire test roster and have `gold` to spend; home (higher TV) is asked
+    /// first. The step is started and stands at home's dialog.
+    fn hire_game(gold: i32) -> (Game, StepBuyInducements) {
+        let mut game = make_game();
+        game.team_home.roster = Some(Box::new(test_hire_roster()));
+        game.team_away.roster = Some(Box::new(test_hire_roster()));
+        game.team_home.team_value = 1_300_000;
+        game.team_away.team_value = 1_000_000;
+        game.game_result.home.team_value = 1_300_000;
+        game.game_result.away.team_value = 1_000_000;
+        let mut step = StepBuyInducements::new();
+        step.inducement_gold_home = gold;
+        step.inducement_gold_away = gold;
+        step.start(&mut game, &mut GameRng::new(0));
+        (game, step)
+    }
+
+    /// The command a Java client sends for these ticks: the position ids plus the `starPlayers` /
+    /// `mercenaries` counts in the InducementSet (`getSelectedInducements`).
+    fn hire(home: bool, stars: &[&str], mercs: &[(&str, Option<SkillId>)]) -> Action {
+        Action::BuyInducements {
+            home,
+            purchases: selected_player_inducements(Rules::Bb2016, stars.len(), mercs.len()),
+            star_player_position_ids: stars.iter().map(|s| s.to_string()).collect(),
+            mercenary_position_ids: mercs.iter().map(|(id, _)| id.to_string()).collect(),
+            mercenary_skills: mercs.iter().map(|(_, skill)| *skill).collect(),
         }
+    }
+
+    fn bought_reports(game: &Game) -> Vec<serde_json::Value> {
+        use ffb_model::report::report_id::ReportId;
+        game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ReportId::INDUCEMENTS_BOUGHT)
+            .map(|r| r.to_json().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn prompt_offers_the_roster_stars_and_mercenaries() {
+        let mut game = make_game();
+        game.team_away.roster = Some(Box::new(test_hire_roster()));
+        let mut step = StepBuyInducements::new();
+        step.inducement_gold_home = 300_000;
+        step.inducement_gold_away = 300_000;
+        match step.start(&mut game, &mut GameRng::new(0)).prompt {
+            Some(AgentPrompt::BuyInducements { team_id, star_players, mercenaries, mercenary_skill_cost, .. }) => {
+                assert_eq!(team_id, "away");
+                assert_eq!(star_players, vec![("griff".to_string(), 280_000)]);
+                assert_eq!(mercenaries, vec![("lineman".to_string(), 80_000), ("lineman".to_string(), 80_000),
+                    ("blitzer".to_string(), 120_000)]);
+                assert_eq!(mercenary_skill_cost, 50_000);
+            }
+            other => panic!("expected the buy prompt, got {other:?}"),
+        }
+    }
+
+    /// Java handleCommand + addStarPlayers (:325): the star joins as `<teamId>S1`, type STAR, a
+    /// boxed reserve; the gold used is what the client spent (the position's cost); team value and
+    /// treasury are not touched.
+    #[test]
+    fn hiring_one_star_player() {
+        let (mut game, mut step) = hire_game(300_000);
+        step.handle_command(&hire(true, &["griff"], &[]), &mut game, &mut GameRng::new(0));
+        assert!(step.inducements_selected_home);
+        assert_eq!(step.gold_used_home, 280_000);
+        let star = &game.team_home.players[0];
+        assert_eq!((star.id.as_str(), star.name.as_str(), star.nr), ("homeS1", "Griff Oberwald", 1));
+        assert_eq!(star.player_type, PlayerType::Star);
+        assert_eq!(game.field_model.player_state("homeS1").map(|s| s.base()), Some(PS_RESERVE));
+        assert!(game.field_model.player_coordinate("homeS1").is_some(), "boxed as a reserve");
+        assert_eq!(game.team_home.team_value, 1_300_000);
+        assert_eq!(game.game_result.home.team_value, 1_300_000);
+        assert_eq!(game.team_home.treasury, 0);
+        let report = &bought_reports(&game)[0];
+        assert_eq!(report["teamId"], "home");
+        assert_eq!(report["nrOfStars"], 1);
+        assert_eq!(report["gold"], 280_000);
+    }
+
+    /// Java addMercenaries (:268) + the client's gold (`recalculateGold`): position cost +
+    /// INDUCEMENT_MERCENARIES_EXTRA_COST (30k), + INDUCEMENT_MERCENARIES_SKILL_COST (50k) with a
+    /// skill; "Merc <position> <k>", `<teamId>M<n>`, type MERCENARY, Loner.
+    #[test]
+    fn hiring_mercenaries_without_and_with_an_extra_skill() {
+        let (mut game, mut step) = hire_game(300_000);
+        step.handle_command(&hire(true, &[], &[("lineman", None)]), &mut game, &mut GameRng::new(0));
+        assert_eq!(step.gold_used_home, 80_000);
+        let merc = &game.team_home.players[0];
+        assert_eq!((merc.id.as_str(), merc.name.as_str()), ("homeM1", "Merc Human Lineman 1"));
+        assert_eq!(merc.player_type, PlayerType::Mercenary);
+        assert!(merc.has_skill(SkillId::Loner) && !merc.has_skill(SkillId::Block));
+        assert_eq!(bought_reports(&game)[0]["nrOfMercenaries"], 1);
+
+        let (mut game, mut step) = hire_game(300_000);
+        step.handle_command(
+            &hire(true, &[], &[("lineman", Some(SkillId::Block)), ("lineman", None)]),
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(step.gold_used_home, 130_000 + 80_000);
+        assert!(game.team_home.players[0].has_skill(SkillId::Block));
+        assert_eq!(game.team_home.players[1].name, "Merc Human Lineman 2");
+        assert_eq!(game.team_home.players[1].id, "homeM2");
+        assert!(!game.team_home.players[1].has_skill(SkillId::Block));
+    }
+
+    /// The bb2016 step has no gold check at all: `fGoldUsed = fInducementGold -
+    /// command.getAvailableGold()` trusts the client, and leaveStep clamps the rest gold at 0.
+    #[test]
+    fn hiring_beyond_the_gold_is_not_checked_by_the_bb2016_server() {
+        let (mut game, mut step) = hire_game(100_000);
+        step.handle_command(&hire(true, &["griff"], &[]), &mut game, &mut GameRng::new(0));
+        assert_eq!(step.gold_used_home, 280_000);
+        assert_eq!(game.team_home.players.len(), 1);
+    }
+
+    /// Java addStarPlayers with ALLOW_STAR_ON_BOTH_TEAMS off (the default): the second team does
+    /// not get the star, one star comes off both teams' STAR inducement and
+    /// ReportDoubleHiredStarPlayer is added. The bb2016 server only tells the CLIENTS to remove
+    /// the first team's star (`sendRemovePlayer`, :369); its own game keeps him on that team.
+    #[test]
+    fn a_star_both_teams_hire_when_not_allowed_on_both_teams() {
+        use ffb_model::report::report_id::ReportId;
+        let (mut game, mut step) = hire_game(300_000);
+        step.handle_command(&hire(true, &["griff"], &[]), &mut game, &mut GameRng::new(0));
+        assert_eq!(game.turn_data_home.inducement_set.value(Usage::STAR), 1);
+        step.handle_command(&hire(false, &["griff"], &[]), &mut game, &mut GameRng::new(0));
+        assert!(game.team_away.players.is_empty(), "the second team does not get him");
+        assert_eq!(game.team_home.players.len(), 1, "bb2016: the server model keeps the first team's star");
+        assert!(game.field_model.player_state("homeS1").is_some());
+        assert_eq!(game.turn_data_home.inducement_set.value(Usage::STAR), 0);
+        assert_eq!(game.turn_data_away.inducement_set.value(Usage::STAR), 0);
+        assert_eq!((step.gold_used_home, step.gold_used_away), (280_000, 280_000));
+        let double: Vec<_> = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ReportId::DOUBLE_HIRED_STAR_PLAYER).collect();
+        assert_eq!(double.len(), 1);
+        assert_eq!(double[0].to_json().unwrap()["starPlayerName"], "Griff Oberwald");
+        assert_eq!(bought_reports(&game)[1]["nrOfStars"], 0);
+    }
+
+    /// With ALLOW_STAR_ON_BOTH_TEAMS on, both teams field the star.
+    #[test]
+    fn a_star_both_teams_hire_plays_for_both_when_allowed() {
+        use ffb_model::report::report_id::ReportId;
+        let (mut game, mut step) = hire_game(300_000);
+        game.options.set(ALLOW_STAR_ON_BOTH_TEAMS, "true");
+        step.handle_command(&hire(true, &["griff"], &[]), &mut game, &mut GameRng::new(0));
+        step.handle_command(&hire(false, &["griff"], &[]), &mut game, &mut GameRng::new(0));
+        assert_eq!(game.team_home.players[0].id, "homeS1");
+        assert_eq!(game.team_away.players[0].id, "awayS1");
+        assert_eq!(game.turn_data_away.inducement_set.value(Usage::STAR), 1);
+        assert!(!game.report_list.has_report(ReportId::DOUBLE_HIRED_STAR_PLAYER));
+    }
+
+    /// Empty star / mercenary lists: the purchase it always was.
+    #[test]
+    fn empty_hire_lists_behave_as_before() {
+        use crate::action::InducementPurchase;
+        let (mut game, mut step) = hire_game(300_000);
+        step.handle_command(&Action::BuyInducements {
+            home: true,
+            purchases: vec![InducementPurchase { id: "bribes".into(), count: 1 }],
+            star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+        }, &mut game, &mut GameRng::new(0));
+        assert!(game.team_home.players.is_empty() && game.team_away.players.is_empty());
+        assert_eq!(step.gold_used_home, 100_000);
+        assert_eq!(bought_reports(&game)[0]["nrOfStars"], 0);
     }
 
     #[test]
@@ -782,56 +932,6 @@ mod tests {
             let added = game.team_home.players.last().unwrap();
             let state = game.field_model.player_state(&added.id);
             assert!(state.map_or(false, |s| s.base() == PS_RESERVE));
-        }
-    }
-
-    #[test]
-    fn add_star_players_removes_duplicate_from_other_team_when_option_disabled() {
-        let step = StepBuyInducements::new();
-        let mut game = make_game_with_rosters();
-        let positions = bb2016_position_ids_for("human");
-        if let Some(pos_id) = positions.first() {
-            let pos = find_position("human", pos_id, Rules::Bb2016).unwrap();
-            // Place a star player with the same name on the away team.
-            let mut other_star = Player::default();
-            other_star.id = "away_star_1".into();
-            other_star.name = pos.name.clone();
-            other_star.player_type = PlayerType::Star;
-            other_star.nr = 99;
-            game.team_away.players.push(other_star.clone());
-            game.field_model.set_player_state("away_star_1", PlayerState::new(PS_RESERVE));
-
-            // ALLOW_STAR_ON_BOTH_TEAMS not set → duplicate removal active.
-            step.add_star_players(&mut game, true, &[pos_id.clone()]);
-            assert!(!game.team_away.players.iter().any(|p| p.id == "away_star_1"),
-                "duplicate star should be removed from away team");
-            // Home team should NOT gain a new star (it was a duplicate).
-            assert!(!game.team_home.players.iter().any(|p| p.player_type == PlayerType::Star),
-                "no star should be added when duplicate found and option disabled");
-        }
-    }
-
-    #[test]
-    fn add_star_players_keeps_duplicate_when_option_enabled() {
-        use ffb_model::option::game_option_id::ALLOW_STAR_ON_BOTH_TEAMS;
-        let step = StepBuyInducements::new();
-        let mut game = make_game_with_rosters();
-        game.options.set(ALLOW_STAR_ON_BOTH_TEAMS, "true");
-        let positions = bb2016_position_ids_for("human");
-        if let Some(pos_id) = positions.first() {
-            let pos = find_position("human", pos_id, Rules::Bb2016).unwrap();
-            let mut other_star = Player::default();
-            other_star.id = "away_star_1".into();
-            other_star.name = pos.name.clone();
-            other_star.player_type = PlayerType::Star;
-            other_star.nr = 99;
-            game.team_away.players.push(other_star);
-
-            step.add_star_players(&mut game, true, &[pos_id.clone()]);
-            assert!(game.team_away.players.iter().any(|p| p.id == "away_star_1"),
-                "other team's star should be kept when ALLOW_STAR_ON_BOTH_TEAMS enabled");
-            assert!(game.team_home.players.iter().any(|p| p.player_type == PlayerType::Star),
-                "home team should gain the star");
         }
     }
 

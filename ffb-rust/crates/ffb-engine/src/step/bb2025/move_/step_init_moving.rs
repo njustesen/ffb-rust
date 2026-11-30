@@ -149,7 +149,7 @@ impl Step for StepInitMoving {
 
             // Java: CLIENT_BLOCK → dispatchPlayerAction(BLITZ/KICK_EM_BLITZ)
             // Guard: (BLITZ_MOVE || KICK_EM_BLITZ) && !hasBlocked || PUTRID_REGURGITATION_BLITZ
-            Action::Block { .. } => {
+            Action::Block { defender_id } => {
                 let is_blitz_dispatch = matches!(player_action,
                     Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz)
                     | Some(PlayerAction::PutridRegurgitationBlitz))
@@ -160,16 +160,23 @@ impl Step for StepInitMoving {
                     } else {
                         PlayerAction::Blitz
                     };
+                    // Java's StepEndMoving reads the defender from this same CLIENT_BLOCK command
+                    // (fBlockDefenderId = blockCommand.getDefenderId()); Rust's EndMoving is entered
+                    // through `start` and never sees the command, so the id travels as a parameter.
                     return self.dispatch_player_action(dispatch)
-                        .publish(StepParameter::UsingChainsaw(false));
+                        .publish(StepParameter::UsingChainsaw(false))
+                        .publish(StepParameter::BlockDefenderId(defender_id.clone()));
                 }
             }
 
             // Java: CLIENT_FOUL → dispatchPlayerAction(FOUL)
             // Guard: FOUL_MOVE && !hasFouled
-            Action::Foul { .. } => {
+            Action::Foul { target_id } => {
                 if player_action == Some(PlayerAction::FoulMove) && !has_fouled {
-                    return self.dispatch_player_action(PlayerAction::Foul);
+                    // the target travels as the block's does (StepEndMoving hands it to the Foul
+                    // sequence; Java reads it from the CLIENT_FOUL command)
+                    return self.dispatch_player_action(PlayerAction::Foul)
+                        .publish(StepParameter::BlockDefenderId(target_id.clone()));
                 }
             }
 
@@ -231,6 +238,19 @@ impl Step for StepInitMoving {
                     let pid = player_id.clone();
                     return self.dispatch_player_action(PlayerAction::KickTeamMate)
                         .publish(StepParameter::ThrownPlayerId(Some(pid)));
+                }
+            }
+
+            // Java: CLIENT_ACTING_PLAYER re-sent with PlayerAction.PUNT while the PUNT_MOVE player
+            // is moving (`case PUNT: commandStatus = dispatchPlayerAction(PUNT)` after
+            // `changePlayerAction`). The square is asked for afterwards, by StepInitPunt.
+            Action::Punt { .. } => {
+                if player_action == Some(PlayerAction::PuntMove) {
+                    if let Some(pid) = game.acting_player.player_id.clone() {
+                        let jumping = game.acting_player.jumping;
+                        crate::step::util_server_steps::change_player_action(game, &pid, PlayerAction::Punt, jumping);
+                    }
+                    return self.dispatch_player_action(PlayerAction::Punt);
                 }
             }
 

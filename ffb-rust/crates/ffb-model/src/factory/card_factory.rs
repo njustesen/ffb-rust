@@ -56,6 +56,19 @@ pub fn for_name_in(rules: crate::enums::Rules, name: &str) -> Result<Option<Stri
     }
 }
 
+/// As [`for_name_in`], but the card itself (its duration and target travel with an active card).
+pub fn card_in(rules: crate::enums::Rules, name: &str) -> Result<Option<Card>, String> {
+    use crate::enums::Rules;
+    let find = |cards: &dyn Cards| {
+        cards.all_cards().iter().find(|card| crate::util::java_json::java_equals_ignore_case(card.get_name(), name)).cloned()
+    };
+    match rules {
+        Rules::Bb2016 => Ok(find(&crate::inducement::bb2016::cards::Cards::new())),
+        Rules::Bb2020 => Ok(find(&crate::inducement::bb2020::cards::Cards::new())),
+        Rules::Bb2025 | Rules::Common => Err(format!("CardFactory.forName({name}): no Cards for {rules:?} (NullPointerException)")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

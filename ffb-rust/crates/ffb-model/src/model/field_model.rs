@@ -645,15 +645,15 @@ impl FieldModel {
                 // getPlayerState: an absent (or null) state reads as PlayerState.UNKNOWN (0).
                 let state = self.player_state(&player.id).map_or(0, |s| s.0 as i32);
                 data.insert("playerState".into(), Value::from(state));
-                let cards = self.get_cards(&player.id);
-                if !cards.is_empty() {
-                    return Err(format!("FieldModel.toJsonValue: cards of {} not ported yet", player.id));
-                }
-                data.insert("cards".into(), Value::Array(Vec::new()));
-                if self.card_effects.get(&player.id).is_some_and(|e| !e.is_empty()) {
-                    return Err(format!("FieldModel.toJsonValue: card effects of {} not ported yet", player.id));
-                }
-                data.insert("cardEffects".into(), Value::Array(Vec::new()));
+                // card.getName() / cardEffect.getName() of the player's sets (Java HashSet order;
+                // written sorted here, the canonical state form sorts these arrays as well).
+                let mut cards: Vec<&str> = self.get_cards(&player.id).iter().map(|c| c.name.as_str()).collect();
+                cards.sort_unstable();
+                data.insert("cards".into(), Value::Array(cards.into_iter().map(Value::from).collect()));
+                let mut effects: Vec<&str> =
+                    self.card_effects.get(&player.id).map(|set| set.iter().map(|e| e.name()).collect()).unwrap_or_default();
+                effects.sort_unstable();
+                data.insert("cardEffects".into(), Value::Array(effects.into_iter().map(Value::from).collect()));
                 player_data_array.push(Value::Object(data));
             }
         }
@@ -796,11 +796,33 @@ impl FieldModel {
                     self.player_states.insert(id.clone(), state);
                 }
             }
-            if cards.is_some_and(|c| !c.is_empty()) {
-                return Err(format!("FieldModel.initFrom: cards of {id} not ported yet"));
+            // addCard(player, cardFactory.forName(name)): a null card (unknown name) is a no-op.
+            // Java also calls player.addActivationEnhancements here, which does nothing when the
+            // player's own JSON already lists the card as an enhancement source -- always the
+            // case for a state a Java game wrote, and assumed here (this method cannot reach the
+            // players).
+            for name in cards.unwrap_or_default().into_iter().flatten() {
+                if let Some(card) = crate::factory::card_factory::card_in(rules, &name)? {
+                    let held = self.player_cards.entry(id.clone()).or_default();
+                    if !held.iter().any(|c| c.name == card.name) {
+                        held.push(card);
+                    }
+                }
             }
-            if card_effects.is_some_and(|c| !c.is_empty()) {
-                return Err(format!("FieldModel.initFrom: card effects of {id} not ported yet"));
+            // addCardEffect(player, effect): Java ALSO adds the effect's skills to the player's
+            // temporary skills again (SkillWithValue has no equals: duplicates). An effect with
+            // skills therefore cannot be loaded faithfully from here; one without is just the set.
+            for name in card_effects.unwrap_or_default().into_iter().flatten() {
+                use crate::enums::CardEffect as E;
+                let effect = [E::Distracted, E::IllegallySubstituted, E::MadCapMushroomPotion, E::Sedative, E::Poisoned]
+                    .into_iter()
+                    .find(|e| j::java_equals_ignore_case(e.name(), &name));
+                if let Some(effect) = effect {
+                    if !effect.skills().is_empty() {
+                        return Err(format!("FieldModel.initFrom: card effect {name} of {id} re-adds its skills to the player (not ported)"));
+                    }
+                    self.card_effects.entry(id.clone()).or_default().insert(effect);
+                }
             }
         }
 

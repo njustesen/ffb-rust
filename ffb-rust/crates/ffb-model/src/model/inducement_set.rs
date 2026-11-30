@@ -313,10 +313,28 @@ impl InducementSet {
                 self.add_inducement(inducement);
             }
         }
+        // Java: `fCardsX.add(cardFactory.forName(cardName))` for each of the three arrays
+        // (`ArrayTool.isProvided`: non-null and not empty). A name the ruleset's `Cards` does not
+        // know is a null element of the set, on which `toJsonValue` (`card.getName()`) throws.
         for key in ["cardsAvailable", "cardsActive", "cardsDeactivated"] {
-            // ArrayTool.isProvided: non-null and length > 0
-            if get_string_array(obj, key)?.is_some_and(|cards| !cards.is_empty()) {
-                return Err(format!("InducementSet.initFrom: {key} -- CardFactory not ported for replay JSON"));
+            let Some(names) = get_string_array(obj, key)? else { continue };
+            for name in names {
+                let card = match &name {
+                    Some(n) => crate::factory::card_factory::card_in(rules, n)?,
+                    None => None,
+                }
+                .ok_or_else(|| format!("InducementSet.initFrom: {key} holds {name:?}, unknown to the {rules:?} cards (null in the set)"))?;
+                match key {
+                    "cardsAvailable" => {
+                        self.cards_available.insert(card.name.clone());
+                    }
+                    "cardsActive" => {
+                        self.cards_active.insert(card.name.clone(), card);
+                    }
+                    _ => {
+                        self.cards_deactivated.insert(card.name.clone());
+                    }
+                }
             }
         }
         if let Some(ids) = get_string_array(obj, "starPlayerPositionIds")? {

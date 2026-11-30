@@ -108,15 +108,18 @@ The Java engine is the oracle. Each test game is played twice, once by each engi
 
 | Check | Result |
 | --- | --- |
-| Mirror matches: every roster against itself, 3 editions | **330 / 330** identical |
-| Cross matches: roster against roster, 3 editions | **4,012 / 4,012** identical |
+| Mirror matches: every roster against itself, 3 editions | **329 / 330** identical, the other a Java crash (JD-002) |
+| Cross matches: roster against roster, 3 editions | **4,011 / 4,012** identical, the other a Java crash (JD-001) |
 | Star-player matches | **4,012 / 4,012** identical |
-| Skill squads: every skill each edition resolves | **121 / 121** squads, **411 / 411** skills fired |
+| Skill squads: every skill each edition resolves | **121 / 121** squads, **411 / 411** skills fired (ledger of cert9) |
 | Real games: FUMBBL replays re-simulated | **2,224 / 2,224** identical (1.14 M records) |
-| Client view: what the GUI shows, step by step | identical on every suite above |
+| Client view: what the GUI shows, step by step | identical on every suite above, same two Java crashes aside |
 | Java GUI client on the Rust server | plays whole games |
 | Unit tests | 15,000+ passing |
 
+The match and client-view rows are certification cert13 (2026-11-30): every suite on one frozen
+build, recorded in [cert_manifest.json](ffb-rust/docs/cert_manifest.json). In the two cells that are
+not identical, stock Java crashes; up to the crash, both engines' states and reports are identical.
 See [docs/HISTORY.md](ffb-rust/docs/HISTORY.md) for how each number was reached.
 
 ## Java defects

@@ -1149,7 +1149,12 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
                 .map(|i| ffb_engine::action::InducementPurchase { id: i.type_id, count: i.value as u32 })
                 .collect();
             purchases.sort_by(|a, b| a.id.cmp(&b.id));
-            Ok(Action::BuyInducements { home: side == TeamSide::Home, purchases })
+            // The command's star-player / mercenary position ids are not forwarded yet: the server
+            // has no serverAddPlayer for the hired players (HARDENING_BACKLOG §Q2.8), so nobody is hired.
+            Ok(Action::BuyInducements {
+                home: side == TeamSide::Home, purchases,
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+            })
         }
 
         AnyClientCommand::ClientThrowTeamMate(t) => Ok(Action::ThrowTeamMate {

@@ -79,6 +79,115 @@ pub fn encode_text_message(json_text: &str, command_compression: bool) -> Option
     Some(text_message.into_bytes())
 }
 
+/// `FFB_REPLAY_FILE=<file>`: answer a replay client's `clientReplay` from a recorded game
+/// (`ffb-parity --arena --replay-out`, `{"gameState": serverGameState, "commands": [...]}`) the
+/// way Java's `UtilServerReplay.startServerReplay` + `ServerReplayer` do for a stored game: the
+/// `serverGameState`, then `serverReplay` commands of at most
+/// `ServerCommandReplay.MAX_NR_OF_COMMANDS` (100) replayable commands each, the last one flagged.
+/// Not a port of the Java game store (that needs its database); a file stands in for it.
+fn send_replay_file(session_id: SessionId, state: &AppState) {
+    let path = std::env::var("FFB_REPLAY_FILE").unwrap_or_default();
+    let doc: serde_json::Value = match std::fs::read_to_string(&path).map_err(|e| e.to_string())
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+    {
+        Ok(doc) => doc,
+        Err(e) => {
+            log::error!("FFB_REPLAY_FILE {path}: {e}");
+            return;
+        }
+    };
+    let game_state = replay_game_state(&doc);
+    state.session_manager.lock().unwrap().send_to(session_id, &game_state.to_string());
+    // The client decodes a command when it arrives, against the game it holds at that moment
+    // (reports and dialogs are registered per ruleset), but only takes the new game over when its
+    // handler thread gets to the serverGameState. A Java server sends the replay from its
+    // `ServerReplayer` thread, later; here the commands wait a moment.
+    let delay = std::env::var("FFB_REPLAY_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(4000u64);
+    let session_manager = Arc::clone(&state.session_manager);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        let commands = doc["commands"].as_array().cloned().unwrap_or_default();
+        let total = commands.len();
+        let chunks: Vec<&[serde_json::Value]> = commands.chunks(100).collect();
+        let sm = session_manager.lock().unwrap();
+        for (i, chunk) in chunks.iter().enumerate() {
+            let command = serde_json::json!({
+                "netCommandId": "serverReplay",
+                "commandNr": 0,
+                "totalNrOfCommands": total,
+                "commandArray": chunk,
+                "lastCommand": i + 1 == chunks.len(),
+                "markingIntervalIndexes": [],
+            });
+            sm.send_to(session_id, &command.to_string());
+        }
+        log::info!("session {session_id}: replay {path} sent ({total} commands)");
+    });
+}
+
+/// The recorded `serverGameState` with each team's roster added (positions, icons): the arena's
+/// teams are built from `data/teams` and carry none, and the client cannot draw a team without
+/// one. The roster is the Java server's `rosters/roster_<race>_<edition>.xml` (the positions the
+/// arena team was drafted from), with portraits and icon sets taken from the stock
+/// `rosters/roster_<race>.xml` where a position of the same id exists.
+fn replay_game_state(doc: &serde_json::Value) -> serde_json::Value {
+    use ffb_model::model::roster::Roster;
+    use ffb_model::xml::XmlHandler;
+    use ffb_protocol::commands::server_command_game_state::ServerCommandGameState;
+    let edition = doc["edition"].as_str().unwrap_or("bb2025");
+    // The arena's engine takes its ruleset from `Game.rules`; the client reads the `rulesVersion`
+    // option (Java `UtilServerStartGame.addDefaultGameOptions`) and falls back to BB2016 without.
+    let mut recorded = doc["gameState"].clone();
+    if let Some(options) = recorded["game"]["gameOptions"]["gameOptionArray"].as_array_mut() {
+        if !options.iter().any(|o| o["gameOptionId"] == "rulesVersion") {
+            options.push(serde_json::json!({"gameOptionId": "rulesVersion", "gameOptionValue": edition.to_uppercase()}));
+        }
+    }
+    let mut command = ServerCommandGameState::from_json(&recorded);
+    let Some(game) = command.game.as_deref_mut() else { return recorded };
+    let parse = |game: &ffb_model::model::game::Game, file: String| -> Option<Roster> {
+        let text = std::fs::read_to_string(&file).ok()?;
+        XmlHandler::parse(Some(game), &text, Box::new(Roster::default())).into_any().downcast::<Roster>().ok().map(|r| *r)
+    };
+    for home in [true, false] {
+        let race = doc["teams"][usize::from(!home)].as_str().unwrap_or("");
+        let Some(mut roster) = parse(game, format!("rosters/roster_{race}_{edition}.xml")) else {
+            log::warn!("replay: no rosters/roster_{race}_{edition}.xml -- the client will not draw this team");
+            continue;
+        };
+        if let Some(stock) = parse(game, format!("rosters/roster_{race}.xml")) {
+            // The client's own list of bundled icons (URL = file in its resources jar).
+            let bundled = std::fs::read_to_string("../ffb-client/src/main/resources/icons.ini").unwrap_or_default();
+            roster.base_icon_path = stock.base_icon_path.clone();
+            for p in &mut roster.positions {
+                if let Some(s) = stock.positions.iter().find(|s| s.id == p.id) {
+                    p.url_portrait = s.url_portrait.clone();
+                    p.url_icon_set = s.url_icon_set.clone();
+                    p.nr_of_icons = s.nr_of_icons;
+                } else {
+                    // A position newer than the stock roster ("human.halfling_hopeful"): the
+                    // bundled icon of that name, if there is one ("human_halflinghopeful.png").
+                    let name = p.id.replacen('.', "_", 1);
+                    let (prefix, rest) = name.split_once('_').unwrap_or(("", name.as_str()));
+                    let file = format!("{prefix}_{}.png", rest.replace('_', ""));
+                    if bundled.contains(&format!("players/iconsets/{file}=")) {
+                        p.url_icon_set = Some(format!("iconsets/{file}"));
+                        p.nr_of_icons = 1;
+                        if bundled.contains(&format!("players/portraits/{file}=")) {
+                            p.url_portrait = Some(format!("portraits/{file}"));
+                        }
+                    } else {
+                        log::warn!("replay: no icon for position {}", p.id);
+                    }
+                }
+            }
+        }
+        let team = if home { &mut game.team_home } else { &mut game.team_away };
+        team.update_roster_json(Some(Box::new(roster)));
+    }
+    command.to_json_value()
+}
+
 /// Per-connection lifecycle: Java `onConnect` / `onBinaryMessage` / `onTextMessage` / `onClose`.
 async fn handle_connection(mut socket: WebSocket, state: AppState) {
     let session_id = next_session_id();
@@ -103,6 +212,11 @@ async fn handle_connection(mut socket: WebSocket, state: AppState) {
                     _ => continue,
                 };
                 match decode_text_message(&text, state.command_compression) {
+                    Some(AnyNetCommand::Client(ffb_protocol::commands::any_client_command::AnyClientCommand::ClientReplay(_)))
+                        if std::env::var_os("FFB_REPLAY_FILE").is_some() =>
+                    {
+                        send_replay_file(session_id, &state);
+                    }
                     Some(AnyNetCommand::Client(cmd)) => {
                         log::debug!("session {} <- {:?}", session_id, ffb_protocol::net_command::NetCommand::get_id(&cmd));
                         let _ = state.dispatch_tx.send(ReceivedCommand::new(cmd, session_id));
