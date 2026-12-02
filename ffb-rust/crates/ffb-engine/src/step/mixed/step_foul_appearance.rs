@@ -252,11 +252,8 @@ impl StepFoulAppearance {
         // turnData.setTurnStarted(true); GOTO_LABEL goToLabelOnFailure` -- nothing else: no PRONE
         // revert of a stood-up blocker/blitzer, no END_PLAYER_ACTION publish, no target-selection
         // or defender change (§Q3.9: the bb2020/bb2025 extras below ran for bb2016 too).
-        if game.rules == ffb_model::enums::Rules::Bb2016 {
-            game.acting_player.has_blocked = true;
-            game.turn_data_mut().turn_started = true;
-            return StepOutcome::goto(&self.goto_label_on_failure.clone());
-        }
+        // (That bb2016 class is `bb2016/step_foul_appearance.rs`, dispatched since §R4.2; this mixed
+        // class serves bb2020 and bb2025, as Java's does.)
 
         // Java: if (actingPlayer.isStandingUp() && (BLITZ_MOVE || blockAction || GAZE_MOVE || kickingDowned))
         //         setPlayerState(player, state.changeBase(PRONE).changeActive(false))
@@ -475,28 +472,7 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
     }
 
-    /// §Q3.9 Java bb2016 FoulAppearanceBehaviour failure: only hasBlocked + turnStarted and the
-    /// goto -- a stood-up blocker stays Standing, no END_PLAYER_ACTION, the defender is kept.
-    #[test]
-    fn bb2016_failure_only_sets_has_blocked_and_turn_started() {
-        let mut game = make_game();
-        game.rules = Rules::Bb2016;
-        add_player(&mut game, "atk", vec![]);
-        add_player(&mut game, "def", vec![SkillId::FoulAppearance]);
-        game.field_model.set_player_state("atk",
-            PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
-        game.acting_player.player_id = Some("atk".into());
-        game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::Block);
-        game.acting_player.standing_up = true;
-        game.defender_id = Some("def".into());
-        let mut step = StepFoulAppearance::new("fail");
-        let out = step.fail_fa(&mut game);
-        assert_eq!(out.action, StepAction::GotoLabel);
-        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(_))));
-        assert_eq!(game.field_model.player_state("atk").map(|s| s.base()), Some(ffb_model::enums::PS_STANDING));
-        assert_eq!(game.defender_id.as_deref(), Some("def"));
-        assert!(game.acting_player.has_blocked && game.turn_data().turn_started);
-    }
+    // (Java's bb2016 class and its failure path are tested in `bb2016/step_foul_appearance.rs`.)
 
     #[test]
     fn failed_roll_no_reroll_goes_to_label() {

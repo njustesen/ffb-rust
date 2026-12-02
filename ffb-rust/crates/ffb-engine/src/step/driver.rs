@@ -665,6 +665,10 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2016::end::step_player_loss::StepPlayerLoss::new()),
             StepId::Mvp =>
                 return Box::new(crate::step::bb2016::end::step_mvp::StepMvp::new()),
+            StepId::DropDivingTackler =>
+                return Box::new(crate::step::bb2016::step_drop_diving_tackler::StepDropDivingTackler::new()),
+            StepId::FoulAppearance =>
+                return Box::new(crate::step::bb2016::step_foul_appearance::StepFoulAppearance::new(String::new())),
             StepId::InitEndGame =>
                 return Box::new(crate::step::bb2016::end::step_init_end_game::StepInitEndGame::new()),
             // §R4.2: Java's COMMON `action.pass.StepHandOver` serves BB2016 and BB2020.

@@ -29,10 +29,11 @@ impl StepDropDivingTackler {
         if self.using_diving_tackle {
             if let Some(defender_id) = game.defender_id.clone() {
                 if !defender_id.is_empty() {
-                    // Java: updatePlayerAndBallPosition
+                    // Java bb2016: `updatePlayerAndBallPosition(game.getDefender(), fCoordinateFrom)`
+                    // and nothing else. PLAYER_ENTERING_SQUARE is published by the mixed (bb2020 +
+                    // bb2025) class only; this twin published it too until it was routed (§R4.2).
                     if let Some(coord) = self.coordinate_from {
                         game.field_model.update_player_and_ball_position(&defender_id, coord);
-                        outcome = outcome.publish(StepParameter::PlayerEnteringSquare(defender_id.clone()));
                     }
 
                     let params = drop_player_no_sph(game, &defender_id);
@@ -149,8 +150,9 @@ mod tests {
         let outcome = step.start(&mut game, &mut rng);
         let coord = game.field_model.player_coordinate("def").unwrap();
         assert_eq!(coord, new_pos);
+        // Java bb2016 moves the defender and publishes no PLAYER_ENTERING_SQUARE (the mixed class does).
         let has_entering = outcome.published.iter().any(|p| matches!(p, StepParameter::PlayerEnteringSquare(_)));
-        assert!(has_entering);
+        assert!(!has_entering);
     }
 
     /// Regression test: Java's `executeStep()` resets `game.setDefenderId(null)` as a plain

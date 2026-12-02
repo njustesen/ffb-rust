@@ -13,7 +13,6 @@ BREATHE_FIRE	bb2020	java=bb2020/StepBreatheFire	rust=bb2025/StepBreatheFire
 BRIBES	bb2016	java=bb2016/StepBribes	rust=bb2025/StepBribes
 CATCH_SCATTER_THROW_IN	bb2020	java=bb2020/StepCatchScatterThrowIn	rust=bb2025/StepCatchScatterThrowIn
 DISPATCH_SCATTER_PLAYER	bb2020	java=bb2020/StepDispatchScatterPlayer	rust=bb2025/StepDispatchScatterPlayer
-DROP_DIVING_TACKLER	bb2016	java=bb2016/StepDropDivingTackler	rust=mixed/StepDropDivingTackler
 DROP_FALLING_PLAYERS	bb2016	java=action/StepDropFallingPlayers	rust=bb2025/StepDropFallingPlayers
 DROP_FALLING_PLAYERS	bb2020	java=action/StepDropFallingPlayers	rust=bb2025/StepDropFallingPlayers
 END_BLOCKING	bb2020	java=bb2020/StepEndBlocking	rust=bb2025/StepEndBlocking
@@ -31,7 +30,6 @@ END_THROW_TEAM_MATE	bb2020	java=bb2020/StepEndThrowTeamMate	rust=bb2025/StepEndT
 END_TURN	bb2016	java=bb2016/StepEndTurn	rust=bb2025/StepEndTurn
 END_TURN	bb2020	java=bb2020/StepEndTurn	rust=bb2025/StepEndTurn
 FOLLOWUP	bb2020	java=bb2020/StepFollowup	rust=bb2025/StepFollowup
-FOUL_APPEARANCE	bb2016	java=bb2016/StepFoulAppearance	rust=mixed/StepFoulAppearance
 GO_FOR_IT	bb2020	java=bb2020/StepGoForIt	rust=bb2025/StepGoForIt
 HAIL_MARY_PASS	bb2020	java=bb2020/StepHailMaryPass	rust=bb2025/StepHailMaryPass
 INIT_BOMB	bb2016	java=bb2016/StepInitBomb	rust=bb2025/StepInitBomb
