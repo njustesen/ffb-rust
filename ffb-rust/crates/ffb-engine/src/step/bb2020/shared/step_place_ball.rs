@@ -8,8 +8,21 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.shared.StepPlaceBall.
-/// Places the ball at a player/coordinate (BB2020); handles the Safe Pair of Hands skill dialog.
+/// Java `Game.setTurnMode(TurnMode)`: a no-op for the same mode, otherwise the mode being
+/// replaced becomes `lastTurnMode`.
+fn set_turn_mode(game: &mut Game, turn_mode: ffb_model::enums::TurnMode) {
+    if game.turn_mode == turn_mode {
+        return;
+    }
+    let last = game.turn_mode;
+    game.set_turn_mode(turn_mode);
+    game.last_turn_mode = Some(last);
+}
+
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.shared.StepPlaceBall: the bb2025 class
+/// without REVERT_END_TURN and without `clearMoveSquares` in `leave`. Rebuilt from the bb2025 port
+/// plus that Java diff (FINISH_BACKLOG §R4.2).
+/// Places the ball at a player/coordinate; handles the Safe Pair of Hands skill dialog.
 /// The dialog (Phase::Select/Place) is not yet fully ported — skill use auto-declines.
 pub struct StepPlaceBall {
     /// Java: playerId
@@ -24,6 +37,10 @@ pub struct StepPlaceBall {
     pub revert_end_turn: bool,
     /// Java: selectedCoordinate
     pub selected_coordinate: Option<FieldCoordinate>,
+    /// Java: adjacentSquares — the free squares next to the ball (FieldCoordinateBounds.FIELD),
+    /// kept coordinate-sorted (Java's HashSet order never reaches the outcome: the coach names
+    /// one square, and both agents sort before picking).
+    pub adjacent_squares: Vec<FieldCoordinate>,
 }
 
 impl StepPlaceBall {
@@ -32,9 +49,11 @@ impl StepPlaceBall {
             player_id: None,
             catch_scatter_throw_in_mode: None,
             phase_name: "ASK".to_string(),
-            ball_carrier_team_turn: false,
+            // true = no homePlaying flip pending; setup() overwrites when it shows the dialog.
+            ball_carrier_team_turn: true,
             revert_end_turn: false,
             selected_coordinate: None,
+            adjacent_squares: Vec::new(),
         }
     }
 }
@@ -53,59 +72,119 @@ impl Step for StepPlaceBall {
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java CLIENT_USE_SKILL (canPlaceBallWhenKnockedDownOrPlacedProne): used → Phase::SELECT
         // (the coach place dialog — unreachable under the parity contract, both agents decline);
-        // declined → Phase::DONE → leave(), publishing DROPPED_BALL_CARRIER = null. Both report
-        // ReportSkillUse(PLACE_BALL).
-        if let Action::UseSkill { skill_id: ffb_model::enums::SkillId::SafePairOfHands, use_skill } = action {
-            let pid = self.player_id.clone();
-            game.report_list.add(ReportSkillUse::new(
-                pid, ffb_model::enums::SkillId::SafePairOfHands, *use_skill, SkillUse::PLACE_BALL,
-            ));
-            return StepOutcome::next().publish(StepParameter::DroppedBallCarrier(None));
-        }
+        // declined → Phase::DONE → leave(), publishing DROPPED_BALL_CARRIER = null, with a
+        // ReportSkillUse(PLACE_BALL) either way.
         match action {
             Action::UseSkill { skill_id, use_skill } => {
                 let has_prop = skill_id.properties().contains(&NamedProperties::CAN_PLACE_BALL_WHEN_KNOCKED_DOWN_OR_PLACED_PRONE);
                 if has_prop {
-                    if let Some(pid) = self.player_id.clone() {
-                        game.report_list.add(ReportSkillUse::new(
-                            Some(pid),
-                            *skill_id,
-                            *use_skill,
-                            SkillUse::PLACE_BALL,
-                        ));
-                    }
+                    game.report_list.add(ReportSkillUse::new(
+                        self.player_id.clone(), *skill_id, *use_skill, SkillUse::PLACE_BALL,
+                    ));
+                    // Java: phase = used ? SELECT : DONE, then executeStep.
+                    self.phase_name = if *use_skill { "SELECT" } else { "DONE" }.to_string();
                 }
+                self.execute_step(game, rng)
             }
-            _ => {}
+            // Java CLIENT_FIELD_COORDINATE: accepted only when it names one of adjacentSquares
+            // (real board coordinates here; Java un-mirrors the away coach's command).
+            Action::PlaceBallSquare { coord } => {
+                if self.adjacent_squares.contains(coord) {
+                    self.selected_coordinate = Some(*coord);
+                    self.phase_name = "PLACE".to_string();
+                    return self.execute_step(game, rng);
+                }
+                StepOutcome::cont()
+            }
+            _ => self.execute_step(game, rng),
         }
-        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            // Java setParameter: DROPPED_BALL_CARRIER carries the carrier id (no PLAYER_ID arm).
+            // Java setParameter: `case DROPPED_BALL_CARRIER: playerId = (String) value` — the
+            // carrier id ARRIVES in this parameter (published by UtilServerInjury.dropPlayer for
+            // an eligible Safe-Pair-of-Hands carrier). The old arm consumed it and threw it away
+            // while waiting for a PLAYER_ID Java never sends, so player_id stayed None and the
+            // skill dialog never fired (chaos_pact bb2020 seed 8 i=46: the KO'd Renegade Thrower).
             StepParameter::DroppedBallCarrier(v) => { self.player_id = v.clone(); true }
             StepParameter::CatchScatterThrowInMode(v) => { self.catch_scatter_throw_in_mode = Some(*v); true }
+            // Java bb2025 only (bb2020 has no such arm): `case REVERT_END_TURN`.
+            // Java bb2020 has no REVERT_END_TURN case (bb2025 only): `revert_end_turn` stays false.
             _ => false,
         }
     }
 }
 
 impl StepPlaceBall {
-    /// Java: executeStep() with Phase::ASK fast-path.
-    ///
-    /// Java only publishes DROPPED_BALL_CARRIER (always `null`) from `leave()`, which is
-    /// reached at the end of the SELECT/PLACE/DONE phases — NOT from the two early-return
-    /// guards (`playerId == null || mode != SCATTER_BALL` in executeStep(), or
-    /// `skill == null || cannotUseSkill` in setup()), which just set NEXT_STEP and return
-    /// without touching the parameter at all.
-    fn execute_step(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+    /// Java: leave() — (bb2025: clear the move squares,) publish DROPPED_BALL_CARRIER = null
+    /// and, when the dialog ran on the carrier's (non-active) side, flip homePlaying back.
+    fn leave(&self, game: &mut Game) -> StepOutcome {
+        self.leave_with(game, StepOutcome::next())
+    }
+
+    fn leave_with(&self, game: &mut Game, out: StepOutcome) -> StepOutcome {
+        // Java bb2020 `leave` does not clear the move squares (bb2025's does).
+        if !self.ball_carrier_team_turn {
+            game.home_playing = !game.home_playing;
+        }
+        out.publish(StepParameter::DroppedBallCarrier(None))
+    }
+
+    /// Java: executeStep().
+    fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Java: UtilServerDialog.hideDialog(getGameState())
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         // Java: if (playerId == null || catchScatterThrowInMode != SCATTER_BALL) → NEXT_STEP
-        // (no DROPPED_BALL_CARRIER publish)
         let player_id = match self.player_id.as_deref() {
             Some(id) if self.catch_scatter_throw_in_mode == Some(CatchScatterThrowInMode::ScatterBall) => id,
-            _ => return StepOutcome::next(),
+            _ => return StepOutcome::next().publish(StepParameter::DroppedBallCarrier(None)),
         };
+        let player_id = player_id.to_string();
+        match self.phase_name.as_str() {
+            // Java Phase.SELECT: publish adjacentSquares as MoveSquares, TurnMode
+            // SAFE_PAIR_OF_HANDS, and wait for the coach's square.
+            "SELECT" => {
+                game.field_model.clear_move_squares();
+                for c in &self.adjacent_squares {
+                    game.field_model.add_move_square(ffb_model::types::MoveSquare {
+                        coordinate: *c, minimum_roll_dodge: 0, minimum_roll_gfi: 0 });
+                }
+                // Java `game.setTurnMode(SAFE_PAIR_OF_HANDS)`: the setter records the mode it
+                // replaces as `lastTurnMode` -- PLACE restores from exactly that. Assigning the field
+                // directly left `last_turn_mode` stale (None after a Quick Snap kickoff), so PLACE
+                // never left SAFE_PAIR_OF_HANDS, the next EndTurn found no handler and the game ended
+                // at turn 1 (renegades bb2020 @1e6 seed 21).
+                set_turn_mode(game, ffb_model::enums::TurnMode::SafePairOfHands);
+                return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::PlaceBallSquare {
+                    player_id,
+                    squares: self.adjacent_squares.clone(),
+                });
+            }
+            // Java Phase.PLACE.
+            "PLACE" => {
+                if !self.ball_carrier_team_turn {
+                    game.waiting_for_opponent = true;
+                }
+                let selected = self.selected_coordinate.expect("PLACE requires a selected square");
+                let direction = game.field_model.ball_coordinate.and_then(|b| b.direction_to(selected));
+                game.report_list.add(
+                    ffb_model::report::mixed::report_place_ball_direction::ReportPlaceBallDirection::new(
+                        Some(player_id.clone()), direction));
+                game.field_model.ball_coordinate = Some(selected);
+                game.field_model.ball_moving = true;
+                // Java `game.setTurnMode(game.getLastTurnMode())`.
+                if let Some(last) = game.last_turn_mode {
+                    set_turn_mode(game, last);
+                }
+                // Java bb2020: no `if (revertEndTurn) publish(END_TURN, false)` (bb2025 only).
+                let out = StepOutcome::next().publish(StepParameter::CatchScatterThrowInModeCleared);
+                return self.leave_with(game, out);
+            }
+            "DONE" => return self.leave(game),
+            _ => {}
+        }
+        let player_id = player_id.as_str();
 
         // Java Phase::ASK → setup(): check canPlaceBallWhenKnockedDownOrPlacedProne skill.
         let has_skill = game.player(player_id)
@@ -119,33 +198,61 @@ impl StepPlaceBall {
             false
         };
 
-        if std::env::var_os("FFB_TRACE").is_some() {
-            eprintln!("RPLACEBALL pid={player_id:?} mode={:?} has_skill={has_skill} can_use={can_use}",
-                self.catch_scatter_throw_in_mode);
-        }
         if !can_use {
-            // Java: setup() returns early (skill == null || cannotUseSkill) — no publish.
-            return StepOutcome::next();
+            // No skill or state prevents use → skip directly.
+            return StepOutcome::next().publish(StepParameter::DroppedBallCarrier(None));
         }
 
         // Java setup(): the dialog also requires a FREE ball-adjacent square to place into —
         // with none, NEXT_STEP and no dialog.
-        let has_free_adjacent = game.field_model.ball_coordinate.map(|bc| {
+        // Java: adjacentSquares.addAll(findAdjacentCoordinates(ball, FIELD, 1, false) with no
+        // player on them) — kept for the SELECT/PLACE phases.
+        let mut free: Vec<FieldCoordinate> = game.field_model.ball_coordinate.map(|bc| {
             game.field_model.adjacent_on_pitch(bc)
                 .into_iter()
-                .any(|c| game.field_model.player_at(c).is_none())
-        }).unwrap_or(false);
-        if !has_free_adjacent {
+                .filter(|c| game.field_model.player_at(*c).is_none())
+                .collect()
+        }).unwrap_or_default();
+        free.sort_by_key(|c| (c.x, c.y));
+        self.adjacent_squares = free;
+        if self.adjacent_squares.is_empty() {
             return StepOutcome::next();
         }
         // Java: UtilServerDialog.showDialog(DialogSkillUseParameter(playerId, skill, 0)) — the
         // Safe Pair of Hands offer. Auto-declining here spent ZERO agent draws while Java's
         // heuristic driver answers the dialog through its useSkill sampler (TWO draws), splitting
-        // the two agents' streams for the rest of the game (chaos_pact bb2020 seed 8 i=47: the
-        // blocked Renegade Thrower — Rust's next activation answered EndTurn where Java's played
-        // on). The offer is pinned to DECLINE by both agents' contracts (wUse 0.0 — using it
-        // enters a PLACE_BALL coach dialog neither harness can drive), so only the decline path
-        // is reachable in parity games.
+        // the two agents' streams for the rest of the game (chaos_pact bb2020 seed 8 i=47). The
+        // offer is pinned to DECLINE by both agents' contracts (wUse 0.0 — using it enters a
+        // PLACE_BALL coach dialog neither harness can drive), so only the decline path is
+        // reachable in parity games.
+        // Java setup(): `ballCarrierTeamTurn = isHomePlaying() == teamHome.hasPlayer(carrier)`;
+        // a carrier on the NON-active team answers the dialog on their own turn side, so Java
+        // flips homePlaying for the dialog's lifetime and leave() flips it back.
+        let carrier_is_home = game.team_home.players.iter().any(|p| p.id == player_id);
+        self.ball_carrier_team_turn = game.home_playing == carrier_is_home;
+        if !self.ball_carrier_team_turn {
+            game.home_playing = !game.home_playing;
+        }
+        if std::env::var_os("FFB_TRACE").is_some() {
+            eprintln!("RPLACEBALL prompt pid={player_id:?} carrier_team_turn={}", self.ball_carrier_team_turn);
+        }
+        // Java: UtilServerDialog.showDialog(getGameState(), new DialogSkillUseParameter(playerId, skill, 0),
+        //   !game.isHomePlaying()) -- skill = ballCarrier.getSkillWithProperty(canPlaceBallWhenKnockedDownOrPlacedProne)
+        let skill = game.player(player_id).and_then(|p| p.skill_id_with_property_in(
+            game.rules, NamedProperties::CAN_PLACE_BALL_WHEN_KNOCKED_DOWN_OR_PLACED_PRONE));
+        let stop_timer = !game.home_playing;
+        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+            game,
+            ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                    player_id: Some(player_id.to_string()),
+                    skill,
+                    minimum_roll: 0,
+                    ..Default::default()
+                },
+            ),
+            stop_timer,
+        );
         StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::SkillUse {
             player_id: player_id.to_string(),
             skill_id: ffb_model::enums::SkillId::SafePairOfHands as u16,
@@ -167,6 +274,21 @@ mod tests {
         Game::new(home, away, Rules::Bb2020)
     }
 
+    /// Java bb2020 `setParameter` has no REVERT_END_TURN case, and `leave` does not clear the
+    /// move squares; both are bb2025's.
+    #[test]
+    fn revert_end_turn_is_not_a_parameter_and_leave_keeps_the_move_squares() {
+        let mut step = StepPlaceBall::new();
+        assert!(!step.set_parameter(&StepParameter::RevertEndTurn(true)));
+        assert!(!step.revert_end_turn);
+
+        let mut game = make_game();
+        let square = ffb_model::types::FieldCoordinate::new(3, 3);
+        game.field_model.move_squares.insert(square, ffb_model::types::MoveSquare::new(square, 0, 0));
+        step.leave(&mut game);
+        assert_eq!(game.field_model.move_squares.len(), 1);
+    }
+
     #[test]
     fn start_returns_next() {
         let mut game = make_game();
@@ -176,39 +298,31 @@ mod tests {
     }
 
     #[test]
-    fn no_player_id_does_not_publish_dropped_ball_carrier() {
-        // Regression: Java's executeStep() early-return guard (playerId == null ||
-        // mode != SCATTER_BALL) just sets NEXT_STEP and returns — it never touches
-        // DROPPED_BALL_CARRIER. The old Rust code incorrectly published
-        // DroppedBallCarrier(None) unconditionally, even when playerId was never set.
+    fn publishes_dropped_ball_carrier() {
         let mut game = make_game();
         let mut step = StepPlaceBall::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(
-            !out.published.iter().any(|p| matches!(p, StepParameter::DroppedBallCarrier(_))),
-            "must not publish DroppedBallCarrier when playerId was never set"
-        );
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DroppedBallCarrier(None))));
     }
 
+    /// Java setParameter: DROPPED_BALL_CARRIER carries the carrier id (there is NO PLAYER_ID arm).
     #[test]
-    fn no_skill_available_does_not_publish_dropped_ball_carrier() {
-        // Regression: Java's setup() early-return guard (skill == null || cannotUseSkill)
-        // also just sets NEXT_STEP without touching DROPPED_BALL_CARRIER.
-        let mut game = make_game();
+    fn set_parameter_dropped_ball_carrier_sets_player_id() {
         let mut step = StepPlaceBall::new();
-        step.player_id = Some("p1".into());
-        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
-        // "p1" has no skills at all, so canPlaceBallWhenKnockedDownOrPlacedProne is absent.
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(
-            !out.published.iter().any(|p| matches!(p, StepParameter::DroppedBallCarrier(_))),
-            "must not publish DroppedBallCarrier when the placement skill is unavailable"
-        );
+        assert!(step.set_parameter(&StepParameter::DroppedBallCarrier(Some("p1".into()))));
+        assert_eq!(step.player_id.as_deref(), Some("p1"));
+        assert!(!step.set_parameter(&StepParameter::PlayerId("p2".into())), "Java has no PLAYER_ID arm");
+        assert_eq!(step.player_id.as_deref(), Some("p1"));
     }
 
-    fn make_prompt_ready() -> (Game, StepPlaceBall) {
+    /// Java setup(): an opponent (non-active-team) carrier's dialog flips homePlaying; the
+    /// declined answer routes through leave(), which flips it back and publishes
+    /// DROPPED_BALL_CARRIER = null (chaos_pact bb2020 seed 8 i=46).
+    #[test]
+    fn opponent_carrier_dialog_flips_home_playing_and_decline_restores() {
         use ffb_model::model::skill_def::SkillWithValue;
         let mut game = make_game();
+        game.home_playing = false; // away acting; the carrier below is HOME
         game.team_home.players.push(ffb_model::model::player::Player {
             id: "carrier".into(), name: "carrier".into(), nr: 1, position_id: "p".into(),
             movement: 6, strength: 3, agility: 3, passing: 3, armour: 8,
@@ -219,36 +333,79 @@ mod tests {
         game.field_model.set_player_state("carrier", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_PRONE));
         game.field_model.ball_coordinate = Some(ffb_model::types::FieldCoordinate::new(5, 5));
         let mut step = StepPlaceBall::new();
-        step.player_id = Some("carrier".into());
-        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
-        (game, step)
-    }
-
-    #[test]
-    fn skill_available_prompts_and_decline_publishes_dropped_ball_carrier_none() {
-        // Java setup(): with the skill usable and a free ball-adjacent square, the step DIALOGS
-        // (DialogSkillUseParameter) — the agents answer through their samplers (the heuristic
-        // spends two draws; auto-declining spent zero and split the streams, chaos_pact bb2020
-        // seed 8). The decline lands in Phase::DONE → leave() → DROPPED_BALL_CARRIER = null.
-        let (mut game, mut step) = make_prompt_ready();
+        assert!(step.set_parameter(&StepParameter::DroppedBallCarrier(Some("carrier".into()))));
+        assert!(step.set_parameter(&StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::ScatterBall)));
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Continue, "the offer must PROMPT, not auto-resolve");
         assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { .. })));
+        assert!(game.home_playing, "dialog runs on the carrier's side (Java setHomePlaying flip)");
         let out2 = step.handle_command(
             &crate::action::Action::UseSkill {
                 skill_id: ffb_model::enums::SkillId::SafePairOfHands, use_skill: false },
             &mut game, &mut GameRng::new(0));
+        assert!(!game.home_playing, "leave() flips homePlaying back");
         assert!(out2.published.iter().any(|p| matches!(p, StepParameter::DroppedBallCarrier(None))));
     }
 
+    /// Java Phase.SELECT → PLACE: an accepted Safe Pair of Hands publishes the free adjacent
+    /// squares, switches to SAFE_PAIR_OF_HANDS, and the chosen square receives the (still moving)
+    /// ball, restores lastTurnMode, writes ReportPlaceBallDirection and clears the catch mode.
     #[test]
-    fn set_parameter_dropped_ball_carrier_sets_player_id() {
-        // Java setParameter: DROPPED_BALL_CARRIER carries the carrier id (no PLAYER_ID arm).
+    fn accepted_safe_pair_of_hands_places_the_ball_on_the_chosen_square() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate as FC;
+        let mut game = make_game();
+        game.home_playing = true;
+        // SELECT records the mode it replaces (Java `setTurnMode`), PLACE restores exactly that.
+        game.set_turn_mode(ffb_model::enums::TurnMode::Regular);
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "carrier".into(), name: "carrier".into(), nr: 1, position_id: "p".into(),
+            movement: 6, strength: 3, agility: 3, passing: 3, armour: 8,
+            starting_skills: vec![SkillWithValue::new(ffb_model::enums::SkillId::SafePairOfHands)],
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("carrier", FC::new(5, 5));
+        game.field_model.set_player_state("carrier", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_PRONE));
+        game.field_model.ball_coordinate = Some(FC::new(5, 5));
         let mut step = StepPlaceBall::new();
-        assert!(step.set_parameter(&StepParameter::DroppedBallCarrier(Some("p1".into()))));
-        assert_eq!(step.player_id.as_deref(), Some("p1"));
-        assert!(!step.set_parameter(&StepParameter::PlayerId("p2".into())));
-        assert_eq!(step.player_id.as_deref(), Some("p1"));
+        step.set_parameter(&StepParameter::DroppedBallCarrier(Some("carrier".into())));
+        step.set_parameter(&StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::ScatterBall));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { .. })));
+        let out = step.handle_command(
+            &crate::action::Action::UseSkill { skill_id: ffb_model::enums::SkillId::SafePairOfHands, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        let squares = match out.prompt {
+            Some(ffb_model::prompts::AgentPrompt::PlaceBallSquare { squares, .. }) => squares,
+            other => panic!("expected PlaceBallSquare, got {other:?}"),
+        };
+        assert_eq!(squares.len(), 8, "every free neighbour of (5,5); the carrier sits on the ball");
+        assert_eq!(game.turn_mode, ffb_model::enums::TurnMode::SafePairOfHands);
+        let out = step.handle_command(
+            &crate::action::Action::PlaceBallSquare { coord: FC::new(6, 5) }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.field_model.ball_coordinate, Some(FC::new(6, 5)));
+        assert!(game.field_model.ball_moving);
+        assert_eq!(game.turn_mode, ffb_model::enums::TurnMode::Regular);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInModeCleared)));
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::PLACE_BALL_DIRECTION));
+    }
+
+    /// Java `Game.setTurnMode` records the replaced mode, so PLACE restores the mode SELECT
+    /// replaced even when `last_turn_mode` was stale or unset beforehand (renegades bb2020 @1e6
+    /// seed 21: last mode None after a Quick Snap kickoff, the turn stuck in SAFE_PAIR_OF_HANDS).
+    #[test]
+    fn safe_pair_of_hands_restores_the_mode_it_replaced_even_with_no_last_mode() {
+        use ffb_model::enums::TurnMode;
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        game.last_turn_mode = None;
+        set_turn_mode(&mut game, TurnMode::SafePairOfHands);
+        assert_eq!(game.last_turn_mode, Some(TurnMode::Regular));
+        let last = game.last_turn_mode.unwrap();
+        set_turn_mode(&mut game, last);
+        assert_eq!(game.turn_mode, TurnMode::Regular);
+        assert_eq!(game.last_turn_mode, Some(TurnMode::SafePairOfHands));
     }
 
     #[test]

@@ -122,9 +122,8 @@ impl StepPlaceBall {
     }
 
     fn leave_with(&self, game: &mut Game, out: StepOutcome) -> StepOutcome {
-        if game.rules != ffb_model::enums::Rules::Bb2020 {
-            game.field_model.clear_move_squares();
-        }
+        // Java bb2025 `leave`: clearMoveSquares() first (bb2020's class does not; its own file).
+        game.field_model.clear_move_squares();
         if !self.ball_carrier_team_turn {
             game.home_playing = !game.home_playing;
         }
@@ -178,7 +177,7 @@ impl StepPlaceBall {
                     set_turn_mode(game, last);
                 }
                 let mut out = StepOutcome::next().publish(StepParameter::CatchScatterThrowInModeCleared);
-                if self.revert_end_turn && game.rules != ffb_model::enums::Rules::Bb2020 {
+                if self.revert_end_turn {
                     out = out.publish(StepParameter::EndTurn(false));
                 }
                 return self.leave_with(game, out);

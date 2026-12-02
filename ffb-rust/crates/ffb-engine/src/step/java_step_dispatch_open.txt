@@ -64,7 +64,6 @@ PASS	bb2016	java=bb2016/StepPass	rust=bb2025/StepPass
 PASS	bb2020	java=bb2020/StepPass	rust=bb2025/StepPass
 PASS_BLOCK	bb2016	java=bb2016/StepPassBlock	rust=mixed/StepPassBlock
 PICK_UP	bb2020	java=bb2020/StepPickUp	rust=bb2025/StepPickUp
-PLACE_BALL	bb2020	java=bb2020/StepPlaceBall	rust=bb2025/StepPlaceBall
 PRAYERS	bb2020	java=bb2020/StepPrayers	rust=bb2025/StepPrayers
 RESOLVE_PASS	bb2020	java=bb2020/StepResolvePass	rust=bb2025/StepResolvePass
 RIGHT_STUFF	bb2020	java=bb2020/StepRightStuff	rust=bb2025/StepRightStuff
