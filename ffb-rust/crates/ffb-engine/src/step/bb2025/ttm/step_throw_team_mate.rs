@@ -85,7 +85,8 @@ impl StepThrowTeamMate {
         // pass intact. This shared step runs for both, so under BB2020 a team could throw a
         // team-mate AND still pass in the same turn — visible at the very next activation as
         // java `f0001` vs rust `f0000` (ogre bb2020 seed 6).
-        let bb2020 = game.rules == Rules::Bb2020;
+        // (bb2025 class since §R4.2: bb2020's is `bb2020/ttm/step_throw_team_mate.rs`.)
+        let bb2020 = false;
         let turn_data = if game.home_playing {
             &mut game.turn_data_home
         } else {
@@ -230,25 +231,19 @@ impl StepThrowTeamMate {
             // driver spends two draws on DialogReRollProperties that Rust never raised, splitting
             // the agents' streams). bb2020's behaviour offers only when the throw was NOT
             // successful (ACCURATE and INACCURATE both skip) — the shared step splits on edition.
-            let offer_eligible = if game.rules == Rules::Bb2025 {
-                pass_result != PassOutcome::Complete
-            } else {
-                !successful
-            };
+            let offer_eligible = pass_result != PassOutcome::Complete;
             if offer_eligible && self.re_rolled_action.is_none() && player_can_pass {
                 let is_fumble = pass_result == PassOutcome::Fumble;
                 // bb2025 ThrowTeamMateBehaviour passes the thrower PLAYER (no action-keyed skill
                 // source -- Morg 'n' Thorg's The Ballista is not offered on a TTM); bb2020 passes
                 // the ACTING player (action-keyed lookup). Star tier: undead vs halfling bb2025.
-                let ask = if game.rules == Rules::Bb2025 {
+                let ask = {
                     let thrower = game.acting_player.player_id.clone();
                     crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
                         game, thrower.as_deref(), rerolled_action_key, self.minimum_roll, is_fumble)
-                } else {
-                    ask_for_reroll_if_available(game, rerolled_action_key, self.minimum_roll, is_fumble)
                 };
                 if let Some(prompt) = ask {
-                    if game.rules == Rules::Bb2025 {
+                    {
                         // Java bb2025: askForReRollIfAvailable(gameState, thrower, rerolledAction,
                         //   minimumRoll, false, null, null, null, null, messages) with
                         //   superbTarget = thrower.getPassingWithModifiers() + modifierSum and
@@ -577,11 +572,16 @@ mod tests {
     /// successful, so the same INACCURATE roll prompts under bb2025 and passes through under
     /// bb2020 (chaos_pact bb2025 seeds 50/97).
     #[test]
-    fn inaccurate_throw_offer_is_bb2025_only() {
-        // Find a seed whose throw comes up INACCURATE under bb2020 (no offer there).
-        let mut found = None;
+    fn an_inaccurate_throw_is_offered_a_re_roll() {
+        // bb2025: an INACCURATE throw still prompts the re-roll offer. (bb2020's class does not;
+        // tested in `bb2020/ttm/step_throw_team_mate.rs`.) INACCURATE is reported while the offer
+        // is open only after the answer, so look for the offer on a throw that is not a fumble
+        // and not complete: a d6 of 2..=3 for a PA 4+ thrower.
+        let mut seen = false;
         for seed in 0..200u64 {
-            let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
+            let d6 = GameRng::new(seed).d6();
+            if !(2..=3).contains(&d6) { continue; }
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
             game.home_playing = true;
             game.turn_data_home.rerolls = 1;
             add_thrower(&mut game, "thrower", FieldCoordinate::new(10, 7), 4);
@@ -590,25 +590,12 @@ mod tests {
             let mut step = StepThrowTeamMate::new();
             step.thrown_player_id = Some("tp1".into());
             let out = step.start(&mut game, &mut GameRng::new(seed));
-            if out.published.iter().any(|p| matches!(p, StepParameter::PassResultParam(PassOutcome::Inaccurate))) {
-                assert!(out.prompt.is_none(), "bb2020 must NOT offer a re-roll on an INACCURATE throw");
-                found = Some(seed);
-                break;
-            }
+            assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::ReRollOffer { .. })),
+                "bb2025 offers a re-roll on the INACCURATE throw (seed {seed}, d6 {d6})");
+            seen = true;
+            break;
         }
-        let seed = found.expect("no seed in 0..200 produced an INACCURATE bb2020 throw");
-        // The same dice under bb2025 must PROMPT the re-roll offer instead of passing through.
-        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
-        game.home_playing = true;
-        game.turn_data_home.rerolls = 1;
-        add_thrower(&mut game, "thrower", FieldCoordinate::new(10, 7), 4);
-        game.acting_player.player_id = Some("thrower".into());
-        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
-        let mut step = StepThrowTeamMate::new();
-        step.thrown_player_id = Some("tp1".into());
-        let out = step.start(&mut game, &mut GameRng::new(seed));
-        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::ReRollOffer { .. })),
-            "bb2025 offers a re-roll on the INACCURATE throw");
+        assert!(seen, "no seed in 0..200 rolled 2..=3");
     }
 
     #[test]
@@ -640,7 +627,7 @@ mod tests {
     #[test]
     fn bb2020_throw_spends_the_pass_not_the_ttm_flag() {
         for (rules, expect_pass, expect_ttm) in
-            [(Rules::Bb2020, true, false), (Rules::Bb2025, false, true)]
+            [(Rules::Bb2025, false, true)]
         {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
             game.home_playing = true;
