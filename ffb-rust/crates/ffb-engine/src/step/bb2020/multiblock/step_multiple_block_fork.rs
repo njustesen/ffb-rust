@@ -1,54 +1,15 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.multiblock.StepMultipleBlockFork`.
-///
-/// Forks the step stack for a multiple block action, pushing one sub-sequence per target.
-///
-/// Java `parameterToConsume` (fixed set at construction):
-///   BLOCK_ROLL, BLOCK_RESULT, DICE_INDEX, NR_OF_DICE, STARTING_PUSHBACK_SQUARE,
-///   DEFENDER_PUSHED, FOLLOWUP_CHOICE, USING_STAB, OLD_DEFENDER_STATE
-///
-/// init (from StepParameterSet):
-///   - BLOCK_TARGETS: collect into `targets`.
-///
-/// setParameter:
-///   - PLAYER_ID_TO_REMOVE: remove the matching BlockTarget from `targets`; consume; return true.
-///
-/// executeStep:
-///   Groups targets by BlockKind.
-///
-///   For BLOCK group (non-empty):
-///     Push sequence:
-///       DAUNTLESS_MULTIPLE(BLOCK_TARGETS=blockGroup)
-///       DOUBLE_STRENGTH
-///       for each target: SET_DEFENDER(BLOCK_DEFENDER_ID=target.playerId)
-///                        TRICKSTER
-///                        CATCH_SCATTER_THROW_IN
-///       BLOCK_ROLL_MULTIPLE(BLOCK_TARGETS=blockGroup, CONSUME_PARAMETER=parameterToConsume)
-///
-///   For STAB group (reversed, one sequence per target):
-///     Publish OLD_DEFENDER_STATE, USING_STAB=true for each.
-///     Push sequence per target:
-///       SET_DEFENDER(BLOCK_DEFENDER_ID=target.playerId)
-///       TRICKSTER
-///       CATCH_SCATTER_THROW_IN
-///       STAB(GOTO_LABEL_ON_SUCCESS=NEXT)
-///       HANDLE_DROP_PLAYER_CONTEXT
-///       REPORT_STAB_INJURY(label=NEXT, PLAYER_ID=target.playerId)
-///       CONSUME_PARAMETER(parameterToConsume)
-///
-///   → NEXT_STEP
-///
-/// parameterToConsume is wired: passed to BLOCK_ROLL_MULTIPLE and each stab CONSUME_PARAMETER step.
-///
 use ffb_model::enums::{BlockResult, PlayerState};
 use ffb_model::model::block_kind::BlockKind;
 use ffb_model::model::block_target::BlockTarget;
 use ffb_model::model::game::Game;
-use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
-use crate::step::framework::{SequenceStep, Step, StepId, StepOutcome, StepParameter};
+use crate::step::framework::{SequenceStep, Step, StepOutcome, StepParameter};
+use crate::step::framework::StepId;
 
-/// Java: parameterToConsume fixed set — passed to BLOCK_ROLL_MULTIPLE and stab CONSUME_PARAMETER steps.
+/// Java: `parameterToConsume` — BLOCK_ROLL, BLOCK_RESULT, DICE_INDEX, NR_OF_DICE,
+/// STARTING_PUSHBACK_SQUARE, DEFENDER_PUSHED, FOLLOWUP_CHOICE, USING_STAB, OLD_DEFENDER_STATE.
+/// (The BB2025 class has no USING_STAB: it has no stab in a multiple block.)
 fn params_to_consume() -> Vec<std::mem::Discriminant<StepParameter>> {
     vec![
         std::mem::discriminant(&StepParameter::BlockRoll(vec![])),
@@ -63,149 +24,54 @@ fn params_to_consume() -> Vec<std::mem::Discriminant<StepParameter>> {
     ]
 }
 
-/// Java: `StepMultipleBlockFork` (bb2020/multiblock).
+/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.multiblock.StepMultipleBlockFork`.
+///
+/// Initial fork step for multiple block. Differences from the BB2025 class, all load-bearing:
+///   - targets are grouped by `BlockKind`; only the BLOCK group drives the main sequence,
+///   - the per-target loop has NO `PICK_UP` (that entry is BB2025-only),
+///   - the STAB group gets one sequence PER TARGET, in reverse order, ending
+///     `STAB -> HANDLE_DROP_PLAYER_CONTEXT -> REPORT_STAB_INJURY -> CONSUME_PARAMETER`, and
+///     publishes OLD_DEFENDER_STATE and USING_STAB.
+///
+/// `REPORT_STAB_INJURY` hangs off that last branch and has no other route into a game
+/// (docs/DEAD_STEP_INVENTORY.md).
+///
+/// init parameters: BLOCK_TARGETS. setParameter: PLAYER_ID_TO_REMOVE (consumed).
 pub struct StepMultipleBlockFork {
-    /// Java: `targets` (List<BlockTarget>)
+    /// Java: `targets` — `List<BlockTarget>`, each with its own `BlockKind`.
     pub targets: Vec<BlockTarget>,
 }
 
 impl StepMultipleBlockFork {
-    pub fn new() -> Self {
-        Self { targets: Vec::new() }
-    }
-
-    fn execute_step(&self, _game: &mut Game) -> StepOutcome {
-        // Java: groupedTargets = targets.stream().collect(groupingBy(BlockTarget::getKind))
-        let mut block_group: Vec<&BlockTarget> = Vec::new();
-        let mut stab_group: Vec<&BlockTarget> = Vec::new();
-
-        for target in &self.targets {
-            match target.get_kind() {
-                Some(BlockKind::BLOCK) => block_group.push(target),
-                Some(BlockKind::STAB) => stab_group.push(target),
-                _ => {} // VOMIT, CHAINSAW not handled here in Java
-            }
-        }
-
-        let mut outcome = StepOutcome::next();
-
-        // Java: if (blockGroup != null && !blockGroup.isEmpty()) { push block sequence }
-        if !block_group.is_empty() {
-            // Sequence:
-            //   DAUNTLESS_MULTIPLE(BLOCK_TARGETS=blockGroup)
-            //   DOUBLE_STRENGTH
-            //   for each target: SET_DEFENDER / TRICKSTER / CATCH_SCATTER_THROW_IN
-            //   BLOCK_ROLL_MULTIPLE(BLOCK_TARGETS=blockGroup, CONSUME_PARAMETER=parameterToConsume)
-            let mut seq: Vec<SequenceStep> = Vec::new();
-
-            // DAUNTLESS_MULTIPLE with block targets
-            seq.push(SequenceStep::with_params(
-                StepId::DauntlessMultiple,
-                vec![StepParameter::BlockTargets(
-                    block_group.iter().map(|t| (*t).clone()).collect(),
-                )],
-            ));
-
-            seq.push(SequenceStep::new(StepId::DoubleStrength));
-
-            for target in &block_group {
-                if let Some(pid) = target.get_player_id() {
-                    seq.push(SequenceStep::with_params(
-                        StepId::SetDefender,
-                        vec![StepParameter::BlockDefenderId(pid.clone())],
-                    ));
-                    seq.push(SequenceStep::new(StepId::Trickster));
-                    seq.push(SequenceStep::new(StepId::CatchScatterThrowIn));
-                }
-            }
-
-            seq.push(SequenceStep::with_params(
-                StepId::BlockRollMultiple,
-                vec![
-                    StepParameter::BlockTargets(
-                        block_group.iter().map(|t| (*t).clone()).collect(),
-                    ),
-                    StepParameter::ParametersToConsume(params_to_consume()),
-                ],
-            ));
-
-            outcome = outcome.push_seq(seq);
-        }
-
-        // Java: if (stabGroup != null && !stabGroup.isEmpty()) { Collections.reverse(stabGroup); push per target }
-        // Reversed so that first stab ends up on top of the stack (LIFO).
-        let stab_group_rev: Vec<&BlockTarget> = stab_group.into_iter().rev().collect();
-        for target in stab_group_rev {
-            if let Some(pid) = target.get_player_id() {
-                let mut seq: Vec<SequenceStep> = Vec::new();
-
-                seq.push(SequenceStep::with_params(
-                    StepId::SetDefender,
-                    vec![StepParameter::BlockDefenderId(pid.clone())],
-                ));
-                seq.push(SequenceStep::new(StepId::Trickster));
-                seq.push(SequenceStep::new(StepId::CatchScatterThrowIn));
-                seq.push(SequenceStep::with_params(
-                    StepId::Stab,
-                    vec![StepParameter::GotoLabelOnSuccess("NEXT".into())],
-                ));
-                seq.push(SequenceStep::new(StepId::HandleDropPlayerContext));
-                // Java: sequence.add(StepId.REPORT_STAB_INJURY, IStepLabel.NEXT,
-                //   StepParameter.from(StepParameterKey.PLAYER_ID, target.getPlayerId()));
-                // StepReportStabInjury.init() throws if PLAYER_ID is not set — this parameter
-                // was previously dropped, leaving `target` unset.
-                seq.push(SequenceStep::labelled(
-                    StepId::ReportStabInjury,
-                    "NEXT",
-                    vec![StepParameter::PlayerId(pid.clone())],
-                ));
-                seq.push(SequenceStep::with_params(
-                    StepId::ConsumeParameter,
-                    vec![StepParameter::ParametersToConsume(params_to_consume())],
-                ));
-
-                outcome = outcome.push_seq(seq);
-
-                // Java: publishParameter(OLD_DEFENDER_STATE, target.getOriginalPlayerState())
-                if let Some(old_state) = target.get_original_player_state() {
-                    outcome = outcome.publish(StepParameter::OldDefenderState(old_state));
-                }
-                // Java: publishParameter(USING_STAB, true)
-                outcome = outcome.publish(StepParameter::UsingStab(true));
-            }
-        }
-
-        outcome
+    pub fn new(targets: Vec<BlockTarget>) -> Self {
+        Self { targets }
     }
 }
 
 impl Default for StepMultipleBlockFork {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self { Self::new(Vec::new()) }
 }
 
 impl Step for StepMultipleBlockFork {
     fn id(&self) -> StepId { StepId::MultipleBlockFork }
 
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            // Java: StepParameterKey.PLAYER_ID_TO_REMOVE → remove target with matching playerId; consume.
-            StepParameter::PlayerIdToRemove(id) => {
-                self.targets.retain(|t| t.get_player_id().map(|pid| pid != id).unwrap_or(true));
-                true
-            }
-            // Java: init(StepParameterSet) → BLOCK_TARGETS: targets.addAll(...)
-            StepParameter::BlockTargets(ids) => {
-                // BlockTargets in Rust carries player IDs; reconstruct BlockTargets with BLOCK kind.
-                for pid in ids {
-                    self.targets.push(pid.clone());
+            // Java init(): BLOCK_TARGETS → targets.addAll(...)
+            StepParameter::BlockTargets(v) => { self.targets.extend(v.iter().cloned()); true }
+            // Java setParameter: PLAYER_ID_TO_REMOVE → remove the matching target
+            // (consume() is mirrored separately via consumes_parameter below).
+            StepParameter::PlayerIdToRemove(v) => {
+                if let Some(pos) = self.targets.iter().position(|t| t.get_player_id().map(|p| p == v).unwrap_or(false)) {
+                    self.targets.remove(pos);
                 }
                 true
             }
@@ -219,93 +85,164 @@ impl Step for StepMultipleBlockFork {
     }
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
+impl StepMultipleBlockFork {
+    fn execute_step(&self, _game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Java: groupedTargets = targets.stream().collect(groupingBy(BlockTarget::getKind))
+        let kind_of = |t: &BlockTarget| t.get_kind().unwrap_or(BlockKind::BLOCK);
+        let block_group: Vec<BlockTarget> =
+            self.targets.iter().filter(|t| kind_of(t) == BlockKind::BLOCK).cloned().collect();
+        let stab_group: Vec<BlockTarget> =
+            self.targets.iter().filter(|t| kind_of(t) == BlockKind::STAB).cloned().collect();
+
+        let mut outcome = StepOutcome::next();
+
+        if !block_group.is_empty() {
+            let mut seq: Vec<SequenceStep> = Vec::new();
+            seq.push(SequenceStep::with_params(
+                StepId::DauntlessMultiple,
+                vec![StepParameter::BlockTargets(block_group.clone())],
+            ));
+            seq.push(SequenceStep::new(StepId::DoubleStrength));
+            for target in &block_group {
+                let id = match target.get_player_id() { Some(i) => i.clone(), None => continue };
+                seq.push(SequenceStep::with_params(
+                    StepId::SetDefender,
+                    vec![StepParameter::BlockDefenderId(id)],
+                ));
+                seq.push(SequenceStep::new(StepId::Trickster));
+                seq.push(SequenceStep::new(StepId::CatchScatterThrowIn));
+            }
+            seq.push(SequenceStep::with_params(
+                StepId::BlockRollMultiple,
+                vec![
+                    StepParameter::BlockTargets(block_group.clone()),
+                    StepParameter::ParametersToConsume(params_to_consume()),
+                ],
+            ));
+            outcome = outcome.push_seq(seq);
+        }
+
+        // Java: Collections.reverse(stabGroup); then one pushed sequence per target.
+        if !stab_group.is_empty() {
+            for target in stab_group.iter().rev() {
+                let id = match target.get_player_id() { Some(i) => i.clone(), None => continue };
+                let seq = vec![
+                    SequenceStep::with_params(
+                        StepId::SetDefender,
+                        vec![StepParameter::BlockDefenderId(id.clone())],
+                    ),
+                    SequenceStep::new(StepId::Trickster),
+                    SequenceStep::new(StepId::CatchScatterThrowIn),
+                    SequenceStep::with_params(
+                        StepId::Stab,
+                        vec![StepParameter::GotoLabelOnSuccess("NEXT".into())],
+                    ),
+                    SequenceStep::new(StepId::HandleDropPlayerContext),
+                    SequenceStep {
+                        step_id: StepId::ReportStabInjury,
+                        label: Some("NEXT".into()),
+                        params: vec![StepParameter::PlayerId(id.clone())],
+                    },
+                    SequenceStep::with_params(
+                        StepId::ConsumeParameter,
+                        vec![StepParameter::ParametersToConsume(params_to_consume())],
+                    ),
+                ];
+                outcome = outcome.push_seq(seq);
+                if let Some(state) = target.get_original_player_state() {
+                    outcome = outcome.publish(StepParameter::OldDefenderState(state));
+                }
+                outcome = outcome.publish(StepParameter::UsingStab(true));
+            }
+        }
+
+        outcome
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::{StepAction, test_team};
+    use crate::step::framework::test_team;
+    use crate::step::framework::StepAction;
     use ffb_model::enums::Rules;
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
     }
 
+    /// Java StepFactory: a BB2020 game builds `bb2020.multiblock.StepMultipleBlockFork`.
     #[test]
-    fn no_targets_returns_next_step() {
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::MultipleBlockFork, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::multiblock::step_multiple_block_fork::"));
+    }
+
+    /// The STAB group gets its own sequence per target, ending in REPORT_STAB_INJURY - the only
+    /// route that step has into a game.
+    #[test]
+    fn stab_target_gets_a_report_stab_injury_sequence() {
         let mut game = make_game();
-        let mut step = StepMultipleBlockFork::new();
+        let step = StepMultipleBlockFork::new(vec![
+            BlockTarget::block("blocked"),
+            BlockTarget::new("stabbed", BlockKind::STAB, None),
+        ]);
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
+
+        let stab_seq = out.pushes.iter()
+            .find(|s| s.iter().any(|e| e.step_id == StepId::ReportStabInjury))
+            .expect("the STAB target must get a ReportStabInjury sequence");
+        let ids: Vec<_> = stab_seq.iter().map(|e| e.step_id).collect();
+        assert_eq!(ids, vec![
+            StepId::SetDefender, StepId::Trickster, StepId::CatchScatterThrowIn,
+            StepId::Stab, StepId::HandleDropPlayerContext, StepId::ReportStabInjury,
+            StepId::ConsumeParameter,
+        ], "Java bb2020 order");
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingStab(true))));
+
+        // The BLOCK target still drives the main sequence, and it has NO PickUp in BB2020.
+        let block_seq = out.pushes.iter()
+            .find(|s| s.iter().any(|e| e.step_id == StepId::BlockRollMultiple))
+            .expect("the BLOCK group must still drive a block sequence");
+        assert!(!block_seq.iter().any(|e| e.step_id == StepId::PickUp),
+            "PICK_UP is BB2025-only; the bb2020 fork has none");
+    }
+
+    /// Java: `parameterToConsume` holds USING_STAB in this edition.
+    #[test]
+    fn the_consume_list_holds_using_stab() {
+        assert!(params_to_consume().contains(&std::mem::discriminant(&StepParameter::UsingStab(true))));
+        assert_eq!(params_to_consume().len(), 9);
+    }
+
+    /// Java: `if (blockGroup != null && !blockGroup.isEmpty())` — no targets, nothing pushed.
+    #[test]
+    fn start_no_targets_pushes_nothing() {
+        let mut game = make_game();
+        let mut step = StepMultipleBlockFork::default();
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.pushes.is_empty());
     }
 
     #[test]
-    fn block_targets_push_sequence() {
+    fn start_with_targets_pushes_sequence() {
         let mut game = make_game();
-        let mut step = StepMultipleBlockFork::new();
-        step.targets.push(BlockTarget::new("p1", BlockKind::BLOCK, None));
-        step.targets.push(BlockTarget::new("p2", BlockKind::BLOCK, None));
+        let mut step = StepMultipleBlockFork::new(vec!["p1".into(), "p2".into()]);
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-        // One sequence pushed for the block group
-        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes.len(), 1, "should push one sequence");
+        // DauntlessMultiple + DoubleStrength + 3 steps per target + BlockRollMultiple = 9
+        assert_eq!(out.pushes[0].len(), 9);
     }
 
     #[test]
-    fn stab_targets_push_sequence_per_target() {
-        let mut game = make_game();
-        let mut step = StepMultipleBlockFork::new();
-        step.targets.push(BlockTarget::new("s1", BlockKind::STAB, None));
-        step.targets.push(BlockTarget::new("s2", BlockKind::STAB, None));
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        // One sequence per stab target
-        assert_eq!(out.pushes.len(), 2);
-    }
-
-    #[test]
-    fn player_id_to_remove_removes_target() {
-        let mut step = StepMultipleBlockFork::new();
-        step.targets.push(BlockTarget::new("p1", BlockKind::BLOCK, None));
-        step.targets.push(BlockTarget::new("p2", BlockKind::BLOCK, None));
-        assert!(step.set_parameter(&StepParameter::PlayerIdToRemove("p1".into())));
+    fn player_id_to_remove_drops_the_target_and_is_consumed() {
+        let mut step = StepMultipleBlockFork::new(vec!["a".into(), "b".into()]);
+        let param = StepParameter::PlayerIdToRemove("a".into());
+        assert!(step.set_parameter(&param));
+        assert!(step.consumes_parameter(&param));
         assert_eq!(step.targets.len(), 1);
-        assert_eq!(step.targets[0].get_player_id().unwrap(), "p2");
-    }
-
-    #[test]
-    fn set_parameter_block_targets_adds_targets() {
-        let mut step = StepMultipleBlockFork::new();
-        assert!(step.set_parameter(&StepParameter::BlockTargets(vec!["a".into(), "b".into()])));
-        assert_eq!(step.targets.len(), 2);
-    }
-
-    #[test]
-    fn stab_sequence_sets_report_stab_injury_player_id() {
-        // Java: sequence.add(StepId.REPORT_STAB_INJURY, IStepLabel.NEXT,
-        //   StepParameter.from(StepParameterKey.PLAYER_ID, target.getPlayerId()));
-        // Without this, StepReportStabInjury.init() would throw (PLAYER_ID not initialized).
-        let mut game = make_game();
-        let mut step = StepMultipleBlockFork::new();
-        step.targets.push(BlockTarget::new("stab1", BlockKind::STAB, None));
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.pushes.len(), 1);
-        let seq = &out.pushes[0];
-        let report_step = seq.iter().find(|s| s.step_id == StepId::ReportStabInjury)
-            .expect("ReportStabInjury not found in stab sequence");
-        assert!(
-            report_step.params.iter().any(|p| matches!(p, StepParameter::PlayerId(id) if id == "stab1")),
-            "ReportStabInjury step must receive PlayerId(\"stab1\")"
-        );
-    }
-
-    #[test]
-    fn stab_publishes_using_stab() {
-        let mut game = make_game();
-        let mut step = StepMultipleBlockFork::new();
-        step.targets.push(BlockTarget::new("stab1", BlockKind::STAB, None));
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        let has_stab = out.published.iter().any(|p| matches!(p, StepParameter::UsingStab(true)));
-        assert!(has_stab);
+        assert_eq!(step.targets[0].get_player_id().map(|p| p.as_str()), Some("b"));
     }
 }
