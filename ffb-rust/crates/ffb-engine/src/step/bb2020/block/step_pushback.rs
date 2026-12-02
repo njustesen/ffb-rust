@@ -15,23 +15,16 @@ use crate::skill_behaviour::dispatch;
 
 // ── Hook state ─────────────────────────────────────────────────────────────────
 
-/// Java: StepPushback.StepState — mutable state passed through executeStepHooks.
-/// Exported so BB2020's StandFirm/SideStep/Grab step-modifiers can downcast to it.
-/// Kept as its own distinct type from BB2025's `StepPushbackHookState` — BB2020's
-/// `StepPushback` is already a separate struct from BB2025's, so its hook-state
-/// shape stays decoupled too (BB2016 is the special case that re-exports BB2025's
-/// `StepPushback` wholesale, and reuses BB2025's hook-state type accordingly).
-/// The Pushback hook state is SHARED, not per-edition. This file used to define its own
-/// `StepPushbackHookState` with the same name and (nearly) the same fields as the bb2025 one, which
-/// is how a whole class of panics arose: the driver has no `Rules::Bb2020` arm, so BB2020 runs the
-/// shared `bb2025::block::StepPushback`, which publishes the bb2025 struct — while the bb2020 skill
-/// behaviours downcast to THIS struct and aborted the process on the first pushback of every bb2020
-/// game. Two structurally identical types with the same name cannot be told apart by `Any`, so the
-/// duplicate is gone and both editions now use one type.
+/// Java: StepPushback.StepState. Java's two classes each nest their own `StepState` and the
+/// skill behaviours import one of them; in Rust every Stand Firm / Side Step / Grab / Take Root
+/// modifier downcasts to the one struct in the bb2025 file, so this class shares it.
 pub use crate::step::bb2025::block::step_pushback::StepPushbackHookState;
 
+// ── StepPushback ───────────────────────────────────────────────────────────────
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepPushback.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepPushback: the bb2025 class
+/// without its PUSHED_ON_BALL publish. Rebuilt from the bb2025 port plus that Java diff
+/// (FINISH_BACKLOG §R4.2).
 /// Handles player pushback and crowd-push. The Java StepState fields are inlined here.
 ///
 /// Expects stepParameter STARTING_PUSHBACK_SQUARE to be set by a preceding step.
@@ -47,25 +40,38 @@ pub struct StepPushback {
     pub grabbing: Option<bool>,
     /// Java: sideStepping (Map<String, Boolean>)
     pub side_stepping: HashMap<String, bool>,
+    /// The outstanding skill offer, so its answer is filed against the right player.
+    pub pending_skill_use: Option<(String, ffb_model::enums::SkillId)>,
     /// Java: standingFirm (Map<String, Boolean>)
     pub standing_firm: HashMap<String, bool>,
     /// Java: pushbackStack — (playerId, coordinate) pairs (LIFO).
     /// Java Pushback.playerId + Pushback.coordinate.
     pub pushback_stack: Vec<(String, FieldCoordinate)>,
+    /// The player currently being pushed. For a CHAIN pushback (a player pushed into an occupied
+    /// square), this becomes the OCCUPANT so the next `PushTo` moves the occupant — Java's
+    /// `state.defender = fieldModel.getPlayer(defenderCoordinate)`. `None` → the original
+    /// `game.defender_id`. The Rust `Action::PushTo` carries only a coordinate (Java's `Pushback`
+    /// carries the player id), so the step must remember whom it is pushing across chain re-prompts.
+    pub chain_pushed_player: Option<String>,
+    /// Java: state.pushbackMode — REGULAR when the squares are calculated, SIDE_STEP / GRAB once
+    /// those behaviours switch it; what ReportPushback carries.
+    pub pushback_mode: PushbackMode,
 }
 
 impl StepPushback {
     pub fn new() -> Self {
         Self {
+            pushback_mode: PushbackMode::REGULAR,
             old_defender_state: None,
             starting_pushback_square: None,
             grabbing: None,
             side_stepping: HashMap::new(),
+            pending_skill_use: None,
             standing_firm: HashMap::new(),
             pushback_stack: Vec::new(),
+            chain_pushed_player: None,
         }
     }
-
 }
 
 impl Default for StepPushback {
@@ -81,14 +87,40 @@ impl Step for StepPushback {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
+            // Java `SidestepBehaviour.handleCommandHook`:
+            //   state.sideStepping.put(useSkillCommand.getPlayerId(), isSkillUsed());
+            //   return EXECUTE_STEP;
+            // The answer is filed against the player the offer named, then the step re-runs and the
+            // hook takes its other branch.
+            Action::UseSkill { use_skill, .. } => {
+                // Java files the answer into the map the OFFER came from: SidestepBehaviour's
+                // handleCommandHook writes sideStepping, StandFirmBehaviour's writes standingFirm.
+                // Routing everything into side_stepping left a Stand Firm answer unrecorded, so
+                // the hook re-asked forever (dark_elf bb2020: Helmut Wulf).
+                if let Some((pid, skill)) = self.pending_skill_use.take() {
+                    match skill {
+                        ffb_model::enums::SkillId::StandFirm => { self.standing_firm.insert(pid, *use_skill); }
+                        // Java's GrabBehaviour.handleCommandHook writes `state.grabbing`, not one
+                        // of the per-defender maps -- Grab is the ATTACKER's choice, so there is no
+                        // defender key to file it under. Falling through to `side_stepping` left
+                        // `grabbing` None and the hook re-asked forever.
+                        ffb_model::enums::SkillId::Grab => { self.grabbing = Some(*use_skill); }
+                        _ => { self.side_stepping.insert(pid, *use_skill); }
+                    }
+                }
+            }
             Action::PushTo { coord } => {
                 // Java: CLIENT_PUSHBACK —
                 //   if (checkCommandIsFromHomePlayer) pushbackStack.push(pushback)
                 //   else pushbackStack.push(pushback.transform())
-                // We only have coord here; the player being pushed is the current defender.
-                // For chain pushbacks the player pushed might differ — TODO when chain pushback added.
-                if let Some(defender_id) = game.defender_id.clone() {
-                    self.pushback_stack.push((defender_id, *coord));
+                // The player being pushed is the current chain defender (the occupant of the square
+                // a previous push chose), falling back to the original game defender for the first
+                // push. Java's Pushback command carries the player id explicitly; ours carries only
+                // the coord, so `chain_pushed_player` tracks whom we are pushing (chaos seed 51 i=166:
+                // away_01 pushed into home_04's square must chain-push home_04, not re-push away_01).
+                let pushed = self.chain_pushed_player.clone().or_else(|| game.defender_id.clone());
+                if let Some(pushed_id) = pushed {
+                    self.pushback_stack.push((pushed_id, *coord));
                 }
             }
             _ => {}
@@ -111,6 +143,12 @@ impl Step for StepPushback {
 impl StepPushback {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let mut do_push = false;
+        // Java: UtilServerDialog.hideDialog(getGameState())
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
+        // Java: crowd-push params (INJURY_RESULT, THROW_IN mode/coord, END_TURN) that must be
+        // published alongside DEFENDER_PUSHED once execution reaches the unified `if (state.doPush)`
+        // block at the bottom of the method — Java does NOT return early from the crowd-push branch.
+        let mut extra_params: Vec<StepParameter> = Vec::new();
 
         // Java: if (!state.pushbackStack.isEmpty())
         // Player chose a coordinate — select that pushback square from the field model.
@@ -127,6 +165,12 @@ impl StepPushback {
                 }
                 // Java: doPush = (fieldModel.getPlayer(lastPushback.getCoordinate()) == null)
                 do_push = game.field_model.player_at(chosen_coord).is_none();
+                // Chain pushback: the chosen square is occupied → that occupant is pushed next.
+                // Java: state.defender = fieldModel.getPlayer(defenderCoordinate). Remember it so the
+                // occupant's follow-up PushTo moves the occupant (not the original defender again).
+                if !do_push {
+                    self.chain_pushed_player = game.field_model.player_at(chosen_coord).map(|s| s.to_owned());
+                }
             }
         }
 
@@ -152,6 +196,7 @@ impl StepPushback {
                     .map(|s| s.to_owned())
                     .unwrap_or_else(|| game.defender_id.clone().unwrap_or_default());
 
+                // Java: pushbackMode = REGULAR; findPushbackSquares; fieldModel.add
                 let home_choice = game.home_playing;
                 let occupied = |c: FieldCoordinate| game.field_model.player_at(c).is_some();
                 let pushback_squares = UtilServerPushback::find_pushback_squares_standard(
@@ -163,7 +208,7 @@ impl StepPushback {
                 let free_square_around_defender = adjacent_squares.iter()
                     .any(|c| game.field_model.player_at(*c).is_none());
 
-                // ── Skill hooks via dispatch (StandFirm prio 2, SideStep prio 3, Grab prio 4) ──
+                // ── Skill hooks via dispatch (StandFirm prio 2, Grab prio 3, SideStep prio 4) ──
                 // Java: GameState.executeStepHooks(this, state)
                 let mut hook_state = StepPushbackHookState::new(
                     defender_id.clone(),
@@ -185,27 +230,78 @@ impl StepPushback {
                 self.side_stepping = hook_state.side_stepping;
                 self.standing_firm = hook_state.standing_firm;
                 self.grabbing = hook_state.grabbing;
+                // Java `state.pushbackMode`: reset to REGULAR when new squares are calculated (the
+                // fresh hook state starts there) and switched to SIDE_STEP / GRAB by those
+                // behaviours; it is what ReportPushback carries.
+                self.pushback_mode = hook_state.pushback_mode;
                 self.starting_pushback_square = hook_state.starting_pushback_square;
+                // Java shows `DialogSkillUseParameter` from inside the behaviour and returns; the
+                // Rust hook cannot raise a prompt, so it parks the request and the step asks. The
+                // answer comes back as `Action::UseSkill` and re-enters `start`.
+                if let Some((ref pid, skill_id)) = hook_state.pending_skill_use {
+                    self.pending_skill_use = Some((pid.clone(), skill_id));
+                    return StepOutcome::cont().with_prompt(
+                        ffb_model::prompts::AgentPrompt::SkillUse {
+                            player_id: pid.clone(),
+                            skill_id: skill_id as u16,
+                            skill_name: format!("{skill_id:?}"),
+                        },
+                    );
+                }
                 do_push = hook_state.do_push;
-                let pushback_squares = hook_state.pushback_squares;
+                // Java: behaviour hooks may `step.publishParameter(...)` (e.g. Stand Firm publishing
+                // FOLLOWUP_CHOICE=false to suppress the attacker's follow-up when the push is avoided).
+                extra_params.append(&mut hook_state.published);
+                // Java: a hook that CANCELS the push calls `state.pushbackStack.clear()` -- and
+                // `state.pushbackStack` IS this step's stack, not just the candidate squares. The
+                // bb2016 `StepPushback` already honours this flag; the shared bb2025 step declared
+                // `clear_pushback_stack` but never read it, so a Stand Firm / Side Step refusal left
+                // an already-chosen CHAIN push queued on `self.pushback_stack`. Only reachable when
+                // the stack is non-empty at refusal time (a chain push), which is why the matrix
+                // never caught it.
+                if hook_state.clear_pushback_stack {
+                    self.pushback_stack.clear();
+                }
+                let final_pushback_squares = hook_state.pushback_squares;
 
-                let pushback_squares_found = !pushback_squares.is_empty() || stop_processing;
+                let pushback_squares_found = !final_pushback_squares.is_empty() || stop_processing;
+
+                // If StandFirm was used (stop_processing = true), push is cancelled — already handled.
+                // Fall through to the do_push path below.
 
                 // Java: if (!ArrayTool.isProvided(state.pushbackSquares)) → Crowd push
                 if !pushback_squares_found && !stop_processing {
-                    // Java: determine injuryType and attacker based on prayerState
-                    // Stub: prayerState.hasFanInteraction → false → always InjuryTypeCrowdPush, no attacker
+                    // Java: boolean sameTeam = state.defender != null && state.defender.getTeam() == game.getActingTeam();
+                    // Chain-aware, like every other use of `defender_id` in this block: Java
+                    // reassigns `state.defender = fieldModel.getPlayer(defenderCoordinate)` before
+                    // the crowd-push branch, so on a CHAIN push the player shoved into the crowd is
+                    // the OCCUPANT of the starting pushback square, not the block's original
+                    // defender. Reading `game.defender_id` here surfed the wrong player
+                    // (nippon bb2020+bb2025 seed 37 i=167).
+                    let same_team = game.is_active_team_player(&defender_id);
+
+                    // Java: if (hasFanInteraction(actingTeam) && !sameTeam) → CrowdPushForSpp w/ attacker = actingPlayer
+                    //       else → CrowdPush, no attacker
+                    let acting_team_id = game.active_team().id.clone();
+                    let (injury_type_name, attacker_id) =
+                        if game.prayer_state.has_fan_interaction(&acting_team_id) && !same_team {
+                            ("InjuryTypeCrowdPushForSpp", game.acting_player.player_id.clone())
+                        } else {
+                            ("InjuryTypeCrowdPush", None)
+                        };
+
                     let crowd_push_coord = self.starting_pushback_square
                         .as_ref()
                         .map(|sq| sq.coordinate)
                         .unwrap_or(defender_coord);
                     let injury_result = handle_injury_by_name(
-                        game, rng, "InjuryTypeCrowdPush",
-                        None,
-                        game.defender_id.as_deref().unwrap_or(""),
+                        game, rng, injury_type_name,
+                        attacker_id.as_deref(),
+                        &defender_id,
                         crowd_push_coord,
                         None, None, ApothecaryMode::CrowdPush,
                     );
+                    extra_params.push(StepParameter::InjuryResult(Box::new(injury_result)));
 
                     // Java: game.getFieldModel().remove(state.defender)
                     game.field_model.remove_player(&defender_id);
@@ -218,63 +314,91 @@ impl StepPushback {
                     let ball_at_defender = game.field_model.ball_coordinate
                         .map(|bc| bc == defender_coord)
                         .unwrap_or(false);
-                    let mut outcome = StepOutcome::next()
-                        .publish(StepParameter::InjuryResult(Box::new(injury_result)))
-                        .publish(StepParameter::DefenderPushed(true))
-                        // Java: publishParameter(STARTING_PUSHBACK_SQUARE, null)
-                        .publish(StepParameter::StartingPushbackSquare(None));
-
                     if ball_at_defender {
                         game.field_model.ball_coordinate = None;
-                        outcome = outcome
-                            .publish(StepParameter::CatchScatterThrowInMode(
-                                crate::step::CatchScatterThrowInMode::ThrowIn,
-                            ))
-                            .publish(StepParameter::ThrowInCoordinate(defender_coord));
+                        extra_params.push(StepParameter::CatchScatterThrowInMode(
+                            crate::step::CatchScatterThrowInMode::ThrowIn,
+                        ));
+                        extra_params.push(StepParameter::ThrowInCoordinate(defender_coord));
                         // Java: if sameTeam → publish END_TURN(true)
-                        let same_team = game.defender_id.as_deref()
-                            .map(|id| game.is_active_team_player(id))
-                            .unwrap_or(false);
                         if same_team {
-                            outcome = outcome.publish(StepParameter::EndTurn(true));
+                            extra_params.push(StepParameter::EndTurn(true));
                         }
                     }
 
+                    // Java: publishParameter(STARTING_PUSHBACK_SQUARE, null) — this also updates
+                    // state.startingPushbackSquare synchronously (AbstractStep.publishParameter calls
+                    // setParameter on self), so the addReport check below sees it as null.
                     self.starting_pushback_square = None;
-                    return outcome;
+                    // Java: state.doPush = true;
+                    do_push = true;
                 }
 
                 // Java: if (state.startingPushbackSquare == null) addReport(ReportPushback(...))
-                // SideStep hook may have cleared starting_pushback_square → add report now.
+                // Reached unconditionally — including the crowd-push branch above, since it just
+                // cleared starting_pushback_square. SideStep/Grab hooks may also have cleared it.
                 if self.starting_pushback_square.is_none() {
+                    // Java: new ReportPushback(state.defender.getId(), state.pushbackMode)
                     game.report_list.add(ReportPushback::new(
                         defender_id.clone(),
-                        PushbackMode::REGULAR,
+                        self.pushback_mode,
                     ));
                 }
 
-                // Java: fieldModel.add(state.pushbackSquares) — the client then renders the
-                // choice and answers with CLIENT_PUSHBACK. Emit the corresponding prompt so
-                // the agent can reply with Action::PushTo (a bare cont() waits forever).
-                game.field_model.pushback_squares.clear();
-                game.field_model.pushback_squares.extend(pushback_squares);
-                let squares: Vec<FieldCoordinate> = game.field_model.pushback_squares.iter()
-                    .filter(|sq| !sq.locked)
-                    .map(|sq| sq.coordinate)
-                    .collect();
-                return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::Pushback {
-                    attacker_id: game.acting_player.player_id.clone().unwrap_or_default(),
-                    defender_id: defender_id.clone(),
-                    squares,
-                });
+                if !do_push {
+                    // Java: fieldModel.add(state.pushbackSquares) — the client then renders the
+                    // choice and answers with CLIENT_PUSHBACK. Emit the corresponding prompt so
+                    // the agent can reply with Action::PushTo (a bare cont() waits forever).
+                    game.field_model.pushback_squares.clear();
+                    game.field_model.pushback_squares.extend(final_pushback_squares);
+                    let squares: Vec<FieldCoordinate> = game.field_model.pushback_squares.iter()
+                        .filter(|sq| !sq.locked)
+                        .map(|sq| sq.coordinate)
+                        .collect();
+                    return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::Pushback {
+                        attacker_id: game.acting_player.player_id.clone().unwrap_or_default(),
+                        defender_id: defender_id.clone(),
+                        squares,
+                    });
+                }
+                // Java: falls through to the `if (state.doPush)` block below (crowd push sets doPush=true).
             }
         }
 
         // Java: if (state.doPush) { ... }
         if do_push {
+            // Coverage event: capture the candidate squares that were offered before they are
+            // cleared (drives the 1/2/3+ push-destination histogram). Crowd pushes arrive here
+            // with an empty pushback stack and emit no Pushback event (mirrors the monolith,
+            // whose crowd-push path emitted only the Injury event).
+            let candidate_squares: Vec<FieldCoordinate> = game.field_model.pushback_squares.iter()
+                .map(|sq| sq.coordinate)
+                .collect();
             // Java: publishParameter(StepParameterKey.DEFENDER_PUSHED, true)
-            // Java: while (!pushbackStack.isEmpty()) { pop + pushPlayer }
-            let pushes: Vec<(String, FieldCoordinate)> = self.pushback_stack.drain(..).collect();
+            // Java: while (!pushbackStack.isEmpty()) { pop + pushPlayer } — LIFO, so the last push
+            // (the chain occupant vacating its square) is applied FIRST, then the original defender
+            // moves into the freed square. Drain in reverse to match.
+            let pushes: Vec<(String, FieldCoordinate)> = self.pushback_stack.drain(..).rev().collect();
+            let pushback_event = if pushes.is_empty() {
+                None
+            } else {
+                let squares = if candidate_squares.is_empty() {
+                    pushes.iter().map(|(_, c)| *c).collect()
+                } else {
+                    candidate_squares
+                };
+                Some(ffb_model::events::GameEvent::Pushback {
+                    attacker_id: game.acting_player.player_id.clone().unwrap_or_default(),
+                    // The same chain-aware player the prompt names, so the event stream and the
+                    // decision agree about who was pushed.
+                    defender_id: self
+                        .chain_pushed_player
+                        .clone()
+                        .or_else(|| game.defender_id.clone())
+                        .unwrap_or_default(),
+                    squares,
+                })
+            };
             let mut extra: Vec<StepParameter> = Vec::new();
             for (player_id, coord) in pushes {
                 extra.extend(push_player(game, &player_id, coord));
@@ -286,7 +410,12 @@ impl StepPushback {
             // Java: game.setWaitingForOpponent(false)
             // Java: getResult().setNextAction(StepAction.NEXT_STEP)
 
-            let mut outcome = StepOutcome::next()
+            let mut outcome = StepOutcome::next();
+            if let Some(ev) = pushback_event { outcome = outcome.with_event(ev); }
+            // Java: crowd-push params (INJURY_RESULT, THROW_IN mode/coord, END_TURN) were published
+            // earlier in the method, before DEFENDER_PUSHED — publish them here in the same order.
+            for p in extra_params { outcome = outcome.publish(p); }
+            outcome = outcome
                 .publish(StepParameter::DefenderPushed(true))
                 .publish(StepParameter::StartingPushbackSquare(None));
             for p in extra { outcome = outcome.publish(p); }
@@ -302,7 +431,6 @@ impl StepPushback {
 fn push_player(game: &mut Game, player_id: &str, coord: FieldCoordinate) -> Vec<StepParameter> {
     // Java: fieldModel.updatePlayerAndBallPosition(pPlayer, pCoordinate)
     game.field_model.update_player_and_ball_position(player_id, coord);
-    // Java: UtilServerPlayerMove.updateMoveSquares(getGameState(), false)
     UtilServerPlayerMove::update_move_squares(game, false);
 
     let mut params: Vec<StepParameter> = Vec::new();
@@ -340,6 +468,28 @@ mod tests {
         Game::new(home, away, Rules::Bb2020)
     }
 
+    /// Java bb2020 `pushPlayer`: a player pushed onto the square of a moving ball publishes
+    /// CATCH_SCATTER_THROW_IN_MODE = SCATTER_BALL, and no PUSHED_ON_BALL (bb2025 added that for
+    /// Steady Footing; it is the one line the two classes differ in).
+    #[test]
+    fn push_onto_a_moving_ball_publishes_scatter_ball_and_no_pushed_on_ball() {
+        let mut game = make_game();
+        game.team_away.players.push(Player { id: "d".into(), ..Default::default() });
+        game.field_model.set_player_coordinate("d", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("d", PlayerState::new(PS_STANDING));
+        let target = FieldCoordinate::new(6, 5);
+        game.field_model.ball_coordinate = Some(target);
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = true;
+
+        let params = push_player(&mut game, "d", target);
+        assert!(params.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(
+            crate::step::CatchScatterThrowInMode::ScatterBall))), "published: {params:?}");
+        assert!(!params.iter().any(|p| matches!(p, StepParameter::PushedOnBall(_))));
+        assert!(matches!(params[params.len() - 2], StepParameter::PlayerEnteringSquare(ref id) if id == "d"));
+        assert!(matches!(params[params.len() - 1], StepParameter::PlayerWasPushed(true)));
+    }
+
     // ── set_parameter ────────────────────────────────────────────────────────
 
     #[test]
@@ -367,6 +517,54 @@ mod tests {
         let mut step = StepPushback::new();
         let accepted = step.set_parameter(&StepParameter::EndTurn(true));
         assert!(!accepted);
+    }
+
+    /// A CHAIN push must name the player it is actually pushing.
+    ///
+    /// Java's `StepPushback` sets `state.defender = fieldModel.getPlayer(defenderCoordinate)` --
+    /// the OCCUPANT of the starting pushback square. Rust read `game.defender_id`, which stays the
+    /// block's original victim for the whole chain, so the pushback prompt named an opponent while
+    /// the player being shoved was a team-mate. The agent's pushback weights key on whether the
+    /// pushed player is home or away, so the prompt's defender is a decision input, not a label:
+    /// bb2025 seed 25 step 35 pushed to (22,12) where Java pushed to (21,12), from the same three
+    /// squares.
+    #[test]
+    fn chain_pushback_prompt_names_the_occupant_not_the_original_defender() {
+        let mut step = StepPushback::new();
+        let mut game = make_game();
+
+        // The original block: home_01 pushes away_01 out of (7,7).
+        let defender_at = FieldCoordinate::new(7, 7);
+        let occupant_at = FieldCoordinate::new(8, 7);
+        game.acting_player.player_id = Some("home_01".into());
+        game.defender_id = Some("away_01".into());
+        game.home_playing = true;
+        for (id, c) in [
+            ("home_01", FieldCoordinate::new(6, 7)),
+            ("away_01", defender_at),
+            // The chain victim: away_01 is shoved into a square its OWN team-mate occupies.
+            ("away_02", occupant_at),
+        ] {
+            game.field_model.set_player_coordinate(id, c);
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(true));
+        }
+
+        // The chain re-prompt is computed from the starting pushback square, which by then is the
+        // square the player being pushed stands on -- here the OCCUPANT's.
+        step.starting_pushback_square =
+            Some(PushbackSquare::new(occupant_at, Direction::East, true));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        let named = match out.prompt {
+            Some(ffb_model::prompts::AgentPrompt::Pushback { ref defender_id, .. }) => {
+                defender_id.clone()
+            }
+            other => panic!("expected a Pushback prompt, got {other:?}"),
+        };
+        assert_eq!(
+            named, "away_02",
+            "the chain push must name the occupant being shoved, not the original defender"
+        );
     }
 
     // ── start with no state ──────────────────────────────────────────────────
@@ -517,15 +715,20 @@ mod tests {
         assert!(step.starting_pushback_square.is_none());
     }
 
+    /// find_pushback_squares_standard populates field_model.pushback_squares (not just adjacent).
     #[test]
     fn starting_square_populates_field_model_pushback_squares() {
         let mut step = StepPushback::new();
+        // Defender at (10,7) — ample room for all three pushback directions (North push → NW/N/NE)
         let coord = FieldCoordinate::new(10, 7);
         step.starting_pushback_square = Some(PushbackSquare::new(coord, Direction::North, true));
         let mut game = make_game();
         game.defender_id = Some("p1".into());
+        // No players blocking adjacent squares
         let out = step.start(&mut game, &mut GameRng::new(0));
+        // Should wait for client (squares were found)
         assert_eq!(out.action, StepAction::Continue);
+        // Field model should now have 3 pushback squares (NW, N, NE of (10,7))
         assert_eq!(game.field_model.pushback_squares.len(), 3);
     }
 
@@ -544,6 +747,7 @@ mod tests {
             id: "def1".into(), name: "def1".into(), nr: 2, position_id: "lineman".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
             movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+            // bb2020's skill is `SideStep`; bb2025 renamed it `Sidestep` (a different SkillId).
             starting_skills: vec![SkillWithValue { skill_id: SkillId::SideStep, value: None }],
             extra_skills: vec![], temporary_skills: vec![],
             used_skills: HashSet::new(),
@@ -558,7 +762,6 @@ mod tests {
         // Pre-populate side_stepping = true so headless path uses side-step
         step.side_stepping.insert("def1".to_owned(), true);
         // Also need to set old_defender_state to has_tacklezones
-        use ffb_model::enums::PS_STANDING;
         step.old_defender_state = Some(PlayerState::new(PS_STANDING));
 
         step.start(&mut game, &mut GameRng::new(0));
@@ -576,5 +779,150 @@ mod tests {
         game.field_model.set_player_coordinate("p1", coord);
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::PUSHBACK), "ReportPushback should NOT appear when starting square is not cleared");
+    }
+
+    /// Regression test for two bugs found while auditing against StepPushback.java:
+    /// (1) Java's crowd-push branch does NOT return early — it falls through into the
+    ///     unified `if (state.doPush)` block, so a ReportPushback is always added once
+    ///     `startingPushbackSquare` becomes null (crowd push sets it null via publishParameter,
+    ///     which synchronously calls setParameter on self — see AbstractStep.publishParameter).
+    /// (2) That same fall-through means any pending chain/domino pushback entries left on
+    ///     pushbackStack get drained and applied via pushPlayer, even when the *current*
+    ///     defender is crowd-pushed. The old Rust code returned early from the crowd-push
+    ///     branch, silently dropping both the report and any queued chain pushes.
+    #[test]
+    fn crowd_push_drains_chain_pushback_stack_and_adds_report() {
+        let mut step = StepPushback::new();
+        let coord = FieldCoordinate::new(0, 0);
+        step.starting_pushback_square = Some(PushbackSquare::new(coord, Direction::North, true));
+
+        let mut game = make_game();
+        game.defender_id = Some("p1".into());
+        game.field_model.set_player_coordinate("p1", coord);
+
+        // Simulate a still-pending chain push for another player, targeting an occupied square
+        // so the top-of-method stack check leaves do_push = false and execution still reaches
+        // the crowd-push branch for the current defender at (0,0)/North (pushback squares off-pitch).
+        let chain_target = FieldCoordinate::new(5, 5);
+        game.field_model.set_player_coordinate("blocker", chain_target);
+        step.pushback_stack.push(("chain1".to_string(), chain_target));
+
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        assert!(
+            game.report_list.has_report(ReportId::PUSHBACK),
+            "ReportPushback should be added when crowd push clears starting_pushback_square"
+        );
+        assert!(
+            step.pushback_stack.is_empty(),
+            "pending chain pushback must be drained even when the current defender is crowd-pushed"
+        );
+        assert_eq!(
+            game.field_model.player_coordinate("chain1"),
+            Some(chain_target),
+            "chain-pushed player must be moved via pushPlayer"
+        );
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DefenderPushed(true))));
+    }
+
+    /// Regression (nippon bb2020 + bb2025 seed 37, i=167): on a CHAIN push into the crowd, the
+    /// player removed must be the OCCUPANT of the starting pushback square, not the block's
+    /// original defender. Java reassigns `state.defender = fieldModel.getPlayer(defenderCoordinate)`
+    /// (bb2025 StepPushback:154) before the crowd-push branch, so `remove(state.defender)` takes the
+    /// chain occupant. Rust read `game.defender_id` there and surfed the wrong player: Java pushed
+    /// h00 into (0,5) and sent h01 to the crowd, Rust sent h00 to the crowd and left h01 standing —
+    /// with the ball stranded a square away.
+    #[test]
+    fn chain_crowd_push_removes_the_occupant_not_the_original_defender() {
+        let mut step = StepPushback::new();
+        let mut game = make_game();
+
+        // The block's original defender, already shoved along earlier in the chain.
+        game.defender_id = Some("p1".into());
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(1, 5));
+
+        // The chain occupant sits on the starting pushback square, hard against the sideline, so
+        // every pushback square behind it is off-pitch and the crowd-push branch is taken.
+        let edge = FieldCoordinate::new(0, 5);
+        game.field_model.set_player_coordinate("p2", edge);
+        step.starting_pushback_square = Some(PushbackSquare::new(edge, Direction::West, true));
+
+        let _ = step.start(&mut game, &mut GameRng::new(0));
+
+        assert_eq!(
+            game.field_model.player_coordinate("p2"), None,
+            "the chain occupant standing on the starting pushback square is the one pushed into              the crowd"
+        );
+        assert_eq!(
+            game.field_model.player_coordinate("p1"), Some(FieldCoordinate::new(1, 5)),
+            "the block's original defender must NOT be removed by a chain crowd push"
+        );
+    }
+
+    // ── chain pushback moves the occupant, not the original defender ─────────
+
+    #[test]
+    fn chain_pushback_pushes_the_occupant_not_the_original_defender() {
+        // A chain pushback is in progress: the current chain-pushed player is the occupant "p2"
+        // that a previous push displaced, NOT the original defender "p1". The PushTo must move p2
+        // (chaos seed 51 i=166: away_01 pushed into home_04's square must chain-push home_04, not
+        // re-push away_01 — the old code always used game.defender_id and swapped their positions).
+        let mut step = StepPushback::new();
+        let mut game = make_game();
+        game.defender_id = Some("p1".into());
+        step.chain_pushed_player = Some("p2".into());
+        let coord = FieldCoordinate::new(5, 5);
+        game.field_model.pushback_squares.push(PushbackSquare::new(coord, Direction::North, false));
+        step.handle_command(&Action::PushTo { coord }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.field_model.player_coordinate("p2"), Some(coord),
+            "chain push must move the occupant p2 to the chosen square");
+        assert_ne!(game.field_model.player_coordinate("p1"), Some(coord),
+            "the original defender p1 must NOT be moved by the chain push");
+    }
+
+    // ── StepPushbackHookState ────────────────────────────────────────────────
+
+    #[test]
+    fn hook_state_new_has_correct_defaults() {
+        let hs = StepPushbackHookState::new(
+            "def".into(), None, None, 0, true, vec![],
+            HashMap::new(), HashMap::new(), None,
+        );
+        assert!(!hs.do_push);
+        assert_eq!(hs.defender_id, "def");
+        assert!(hs.starting_pushback_square.is_none());
+        assert!(hs.pushback_squares.is_empty());
+    }
+
+    #[test]
+    fn hook_state_carries_side_stepping_map() {
+        let mut side = HashMap::new();
+        side.insert("x".to_string(), true);
+        let hs = StepPushbackHookState::new(
+            "def".into(), None, None, 0, false, vec![],
+            side, HashMap::new(), None,
+        );
+        assert_eq!(hs.side_stepping.get("x"), Some(&true));
+    }
+
+    #[test]
+    fn hook_state_carries_standing_firm_map() {
+        let mut sf = HashMap::new();
+        sf.insert("y".to_string(), false);
+        let hs = StepPushbackHookState::new(
+            "def".into(), None, None, 0, false, vec![],
+            HashMap::new(), sf, None,
+        );
+        assert_eq!(hs.standing_firm.get("y"), Some(&false));
+    }
+
+    #[test]
+    fn hook_state_carries_grabbing() {
+        let hs = StepPushbackHookState::new(
+            "def".into(), None, None, 0, false, vec![],
+            HashMap::new(), HashMap::new(), Some(true),
+        );
+        assert_eq!(hs.grabbing, Some(true));
     }
 }

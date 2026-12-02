@@ -41,8 +41,6 @@ FOLLOWUP	bb2020	java=bb2020/StepFollowup	rust=bb2025/StepFollowup
 FOUL_APPEARANCE	bb2016	java=bb2016/StepFoulAppearance	rust=mixed/StepFoulAppearance
 GO_FOR_IT	bb2020	java=bb2020/StepGoForIt	rust=bb2025/StepGoForIt
 HAIL_MARY_PASS	bb2020	java=bb2020/StepHailMaryPass	rust=bb2025/StepHailMaryPass
-HAND_OVER	bb2016	java=action/StepHandOver	rust=bb2025/StepHandOver
-HAND_OVER	bb2020	java=action/StepHandOver	rust=bb2025/StepHandOver
 HYPNOTIC_GAZE	bb2020	java=bb2020/StepHypnoticGaze	rust=bb2025/StepHypnoticGaze
 INIT_BLOCKING	bb2020	java=bb2020/StepInitBlocking	rust=bb2025/StepInitBlocking
 INIT_BOMB	bb2016	java=bb2016/StepInitBomb	rust=bb2025/StepInitBomb
@@ -79,7 +77,6 @@ PLACE_BALL	bb2020	java=bb2020/StepPlaceBall	rust=bb2025/StepPlaceBall
 PLAYER_LOSS	bb2016	java=bb2016/StepPlayerLoss	rust=bb2025/StepPlayerLoss
 PLAYER_LOSS	bb2020	java=bb2020/StepPlayerLoss	rust=bb2025/StepPlayerLoss
 PRAYERS	bb2020	java=bb2020/StepPrayers	rust=bb2025/StepPrayers
-PUSHBACK	bb2020	java=bb2020/StepPushback	rust=bb2025/StepPushback
 RESOLVE_PASS	bb2020	java=bb2020/StepResolvePass	rust=bb2025/StepResolvePass
 RIGHT_STUFF	bb2020	java=bb2020/StepRightStuff	rust=bb2025/StepRightStuff
 SELECT_BLITZ_TARGET	bb2020	java=bb2020/StepSelectBlitzTarget	rust=bb2025/StepSelectBlitzTarget
@@ -98,10 +95,8 @@ TAKE_ROOT	bb2016	java=bb2016/StepTakeRoot	rust=bb2025/StepTakeRoot
 TAKE_ROOT	bb2020	java=bb2020/StepTakeRoot	rust=bb2025/StepTakeRoot
 THEN_I_STARTED_BLASTIN	bb2020	java=bb2020/StepThenIStartedBlastin	rust=bb2025/StepThenIStartedBlastin
 THROW_TEAM_MATE	bb2020	java=bb2020/StepThrowTeamMate	rust=bb2025/StepThrowTeamMate
-TREACHEROUS	bb2020	java=bb2020/StepTreacherous	rust=bb2025/StepTreacherous
 TRICKSTER	bb2020	java=bb2020/StepTrickster	rust=bb2025/StepTrickster
 WEATHER_MAGE	bb2020	java=mixed/StepWeatherMage	rust=bb2025/StepWeatherMage
 WEATHER_MAGE	bb2025	java=mixed/StepWeatherMage	rust=bb2025/StepWeatherMage
-WINNINGS	bb2020	java=bb2020/StepWinnings	rust=bb2025/StepWinnings
 WISDOM_OF_THE_WHITE_DWARF	bb2020	java=bb2020/StepWisdomOfTheWhiteDwarf	rust=bb2025/StepWisdomOfTheWhiteDwarf
 WIZARD	bb2016	java=bb2016/StepWizard	rust=mixed/StepWizard

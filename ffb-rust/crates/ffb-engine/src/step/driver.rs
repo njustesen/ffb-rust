@@ -437,6 +437,15 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::move_::step_move::StepMove::new()),
             StepId::RaidingParty =>
                 return Box::new(crate::step::bb2020::step_raiding_party::StepRaidingParty::new()),
+            StepId::Treacherous =>
+                return Box::new(crate::step::bb2020::step_treacherous::StepTreacherous::new()),
+            StepId::Pushback =>
+                return Box::new(crate::step::bb2020::block::step_pushback::StepPushback::new()),
+            StepId::Winnings =>
+                return Box::new(crate::step::bb2020::end::step_winnings::StepWinnings),
+            // Java's COMMON `action.pass.StepHandOver` serves BB2016 and BB2020.
+            StepId::HandOver =>
+                return Box::new(crate::step::action::pass::step_hand_over::StepHandOver::new()),
             // BB2020 Throw-Team-Mate step-set. These twins were translated with the rest of the
             // port and then sat dead: the driver had no BB2020 TTM arm, so a BB2020 throw ran the
             // BB2025 chain. Nothing noticed for as long as it didn't because BB2020 never reached a
@@ -613,6 +622,9 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // games (`winnings` showed 32,997 of 33,000 instead).
             StepId::Winnings =>
                 return Box::new(crate::step::bb2016::end::step_winnings::StepWinnings),
+            // §R4.2: Java's COMMON `action.pass.StepHandOver` serves BB2016 and BB2020.
+            StepId::HandOver =>
+                return Box::new(crate::step::action::pass::step_hand_over::StepHandOver::new()),
             // §Q3.1: Java has a @RulesCollection(BB2016) StepPenaltyShootout (one d6 + re-rolls
             // left per team, repeated until unequal, one ReportPenaltyShootout) next to the mixed
             // one (five rolls each, both coaches confirm). The shared table handed bb2016 the mixed

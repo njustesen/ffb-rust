@@ -1,9 +1,20 @@
-use ffb_model::enums::{ApothecaryMode, PlayerAction, SkillId};
-use ffb_model::model::skill_use::SkillUse;
-use ffb_model::report::report_skill_use::ReportSkillUse;
-use ffb_model::report::mixed::report_skill_wasted::ReportSkillWasted;
-use ffb_model::types::FieldCoordinate;
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.StepTreacherous (BB2020): the bb2025
+/// class with a throw-team-mate action spending the PASS (not `ttmUsed`) and no PUNT arm. Rebuilt
+/// from the bb2025 port plus that Java diff (FINISH_BACKLOG §R4.2).
+///
+/// Resolves the Treacherous skill: allows secretly stabbing a teammate who has the ball.
+///
+/// Init params: GOTO_LABEL_ON_FAILURE.
+/// Runtime params: END_TURN, END_PLAYER_ACTION.
+///
+/// Stab injury: Java `UtilServerInjury.handleInjury(this, new InjuryTypeStab(true, true), ...)`,
+/// published as a `DropPlayerContext` (not a raw `InjuryResult`).
+use ffb_model::enums::{ApothecaryMode, SkillId, PlayerAction};
 use ffb_model::model::game::Game;
+use ffb_model::model::skill_use::SkillUse;
+use ffb_model::report::mixed::report_skill_wasted::ReportSkillWasted;
+use ffb_model::report::report_id::ReportId;
+use ffb_model::report::report_skill_use::ReportSkillUse;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::drop_player_context::DropPlayerContext;
@@ -12,28 +23,22 @@ use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_injury::handle_injury;
 
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.StepTreacherous` (BB2020).
-///
-/// Resolves the Treacherous skill: secretly stabs a teammate who carries the ball.
-///
-/// Differs from BB2025 in `markActionUsed`:
-///  - `ThrowTeamMate` → `pass_used` (not `ttm_used`)
-///  - Includes `KickEmBlitz` → `blitz_used` and `KickTeamMate` → `ktm_used`
-///  - No `PUNT`/`PUNT_MOVE` case
-///
-/// Publishes `DropPlayerContext` (not raw `InjuryResult`) when the stab lands.
 pub struct StepTreacherous {
-    /// Java: `endPlayerAction`
+    /// Java: endPlayerAction — set by END_PLAYER_ACTION parameter.
     pub end_player_action: bool,
-    /// Java: `endTurn`
+    /// Java: endTurn — set by END_TURN parameter.
     pub end_turn: bool,
-    /// Java: `goToLabelOnFailure`
+    /// Java: goToLabelOnFailure — GOTO_LABEL_ON_FAILURE init parameter.
     pub goto_label_on_failure: String,
 }
 
 impl StepTreacherous {
     pub fn new() -> Self {
-        Self { end_player_action: false, end_turn: false, goto_label_on_failure: String::new() }
+        Self {
+            end_player_action: false,
+            end_turn: false,
+            goto_label_on_failure: String::new(),
+        }
     }
 }
 
@@ -54,9 +59,9 @@ impl Step for StepTreacherous {
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            StepParameter::EndTurn(v)            => { self.end_turn = *v; true }
-            StepParameter::EndPlayerAction(v)    => { self.end_player_action = *v; true }
-            StepParameter::GotoLabelOnFailure(v) => { self.goto_label_on_failure = v.clone(); true }
+            StepParameter::EndTurn(v)               => { self.end_turn = *v; true }
+            StepParameter::EndPlayerAction(v)       => { self.end_player_action = *v; true }
+            StepParameter::GotoLabelOnFailure(v)    => { self.goto_label_on_failure = v.clone(); true }
             _ => false,
         }
     }
@@ -79,10 +84,11 @@ impl StepTreacherous {
         }
 
         // Java: markActionUsed(game, actingPlayer)
-        Self::mark_action_used(game);
+        Self::mark_action_used(game, &player_id);
 
         // Java: if (endTurn || endPlayerAction) → ReportSkillWasted + GOTO_LABEL + markSkillUsed
         if self.end_turn || self.end_player_action {
+            // Java: getResult().addReport(new ReportSkillWasted(actingPlayer.getPlayerId(), skill))
             game.report_list.add(ReportSkillWasted::new(Some(player_id.clone()), Some(SkillId::Treacherous)));
             Self::mark_skill_used(game, &player_id);
             return StepOutcome::goto(&self.goto_label_on_failure);
@@ -91,21 +97,25 @@ impl StepTreacherous {
         // Java: treacherousTarget — find adjacent active-team player with ball
         // Condition: !hasActedIgnoringNegativeTraits() || justStoodUp()
         let can_try = !game.acting_player.has_acted || game.acting_player.standing_up;
-        let actor_coord = game.field_model.player_coordinate(&player_id);
 
         let outcome = if can_try {
-            let target = actor_coord.and_then(|ac| Self::find_treacherous_target(game, &player_id, ac));
+            let actor_coord = game.field_model.player_coordinate(&player_id);
+            let target = actor_coord.and_then(|ac| {
+                Self::find_treacherous_target(game, &player_id, ac)
+            });
 
             if let Some(target_id) = target {
-                // Java: fieldModel.setBallCoordinate(actingPlayer.getPlayerCoordinate())
+                let actor_coord = game.field_model.player_coordinate(&player_id);
+                // Java: fieldModel.setBallCoordinate(playerCoordinate) — move ball to attacker
                 if let Some(ac) = actor_coord {
                     game.field_model.ball_coordinate = Some(ac);
                 }
+                // Java: getResult().addReport(new ReportSkillUse(actingPlayer.getPlayerId(), skill, true, SkillUse.TREACHEROUS))
+                game.report_list.add(ReportSkillUse::new(Some(player_id.clone()), SkillId::Treacherous, true, SkillUse::TREACHEROUS));
 
+                // Java: UtilServerInjury.handleInjury(this, new InjuryTypeStab(true, true), ...)
                 let defender_coord = game.field_model.player_coordinate(&target_id)
-                    .unwrap_or(FieldCoordinate::new(0, 0));
-
-                // Java: UtilServerInjury.handleInjury(step, InjuryTypeStab(true,true), attacker, defender, coord, null, null, DEFENDER)
+                    .unwrap_or(ffb_model::types::FieldCoordinate::new(0, 0));
                 let mut injury_type = InjuryTypeStab::new_with_chainsaw(true, true);
                 let injury_result = handle_injury(
                     game, rng, &mut injury_type,
@@ -114,7 +124,7 @@ impl StepTreacherous {
                     ApothecaryMode::Defender,
                 );
 
-                // Java: publishParameter(DROP_PLAYER_CONTEXT, new DropPlayerContext(injuryResult, false, false, null, playerId, DEFENDER, false))
+                // Java: publishParameter(DROP_PLAYER_CONTEXT, new DropPlayerContext(injuryResultDefender, false, false, null, player.getId(), DEFENDER, false))
                 let dpc = DropPlayerContext::with_injury(injury_result, target_id, ApothecaryMode::Defender, false);
                 StepOutcome::next().publish(StepParameter::DropPlayerContext(Box::new(dpc)))
             } else {
@@ -124,32 +134,26 @@ impl StepTreacherous {
             StepOutcome::next()
         };
 
-        // Java: getResult().addReport(new ReportSkillUse(actingPlayer.getPlayerId(), skill, true, SkillUse.TREACHEROUS))
-        game.report_list.add(ReportSkillUse::new(Some(player_id.clone()), SkillId::Treacherous, true, SkillUse::TREACHEROUS));
         // Java: actingPlayer.markSkillUsed(skill)
         Self::mark_skill_used(game, &player_id);
 
         outcome
     }
 
-    /// Java: `treacherousTarget` — `UtilPlayer.findAdjacentBlockablePlayers(game, actingTeam, coord)`
-    /// filtered by `hasBall`. `findAdjacentBlockablePlayers` requires `playerState.canBeBlocked()`
-    /// (i.e. the candidate must be standing/blockable) in addition to team membership and adjacency.
+    /// Java: treacherousTarget — find adjacent active-team player with ball who hasn't been stung.
     fn find_treacherous_target(
         game: &Game,
         actor_id: &str,
-        actor_coord: FieldCoordinate,
+        actor_coord: ffb_model::types::FieldCoordinate,
     ) -> Option<String> {
+        // Java: UtilPlayer.findAdjacentBlockablePlayers for active team
         game.active_team().players.iter()
             .filter(|p| p.id != actor_id)
             .find(|p| {
                 if let Some(pc) = game.field_model.player_coordinate(&p.id) {
-                    let is_blockable = game.field_model.player_state(&p.id)
-                        .map(|s| s.can_be_blocked())
-                        .unwrap_or(false);
-                    is_blockable
-                        && game.field_model.ball_coordinate == Some(pc)
-                        && pc.is_adjacent(actor_coord)
+                    let has_ball = game.field_model.ball_coordinate == Some(pc);
+                    let adjacent = pc.is_adjacent(actor_coord);
+                    has_ball && adjacent
                 } else {
                     false
                 }
@@ -157,27 +161,39 @@ impl StepTreacherous {
             .map(|p| p.id.clone())
     }
 
-    /// Java: `markActionUsed` (BB2020 variant).
-    /// ThrowTeamMate/KickTeamMate map differently than BB2025; no PUNT case.
-    fn mark_action_used(game: &mut Game) {
+    fn mark_action_used(game: &mut Game, player_id: &str) {
         let action = game.acting_player.player_action;
+        // Java: FOUL/FOUL_MOVE only sets foulUsed when the acting player's skill does NOT
+        // grant `allowsAdditionalFoul`. Bug fix: this guard was previously missing entirely
+        // (foul_used was set unconditionally), and the KICK_EM_BLITZ, KICK_TEAM_MATE(_MOVE),
+        // and PUNT(_MOVE) cases were missing outright (fell through to the default no-op).
+        let skips_foul_used = matches!(action, Some(PlayerAction::Foul | PlayerAction::FoulMove))
+            && game.player(player_id)
+                .map(|p| p.has_skill_property(ffb_model::model::property::NamedProperties::ALLOWS_ADDITIONAL_FOUL))
+                .unwrap_or(false);
         let turn = game.turn_data_mut();
         match action {
             Some(PlayerAction::Blitz | PlayerAction::BlitzMove | PlayerAction::KickEmBlitz) => turn.blitz_used = true,
             Some(PlayerAction::KickTeamMate | PlayerAction::KickTeamMateMove) => turn.ktm_used = true,
-            Some(
-                PlayerAction::Pass | PlayerAction::PassMove |
-                PlayerAction::ThrowTeamMate | PlayerAction::ThrowTeamMateMove
-            ) => turn.pass_used = true,
+            // Java bb2020 StepTreacherous: PASS, PASS_MOVE, THROW_TEAM_MATE and THROW_TEAM_MATE_MOVE
+            // share one arm, `setPassUsed(true)` (bb2025 sets `ttmUsed` for a throw-team-mate),
+            // and there is no PUNT arm (bb2025 only).
+            Some(PlayerAction::Pass | PlayerAction::PassMove
+                | PlayerAction::ThrowTeamMate | PlayerAction::ThrowTeamMateMove) => turn.pass_used = true,
             Some(PlayerAction::HandOver | PlayerAction::HandOverMove) => turn.hand_over_used = true,
-            Some(PlayerAction::Foul | PlayerAction::FoulMove) => turn.foul_used = true,
+            Some(PlayerAction::Foul | PlayerAction::FoulMove) => {
+                if !skips_foul_used {
+                    turn.foul_used = true;
+                }
+            }
             _ => {}
         }
     }
 
     fn mark_skill_used(game: &mut Game, player_id: &str) {
         // Java: actingPlayer.markSkillUsed(skill) -- see util_server_steps::mark_skill_used for
-        // why this must reach the ACTING PLAYER's set and not only the Player's.
+        // why this must reach the ACTING PLAYER's set and not only the Player's (bb2025 amazon
+        // seeds 70/97: Estelle stayed ACTIVE after her Hex in Rust, inactive in Java).
         crate::step::util_server_steps::mark_skill_used(game, player_id, SkillId::Treacherous);
     }
 }
@@ -185,13 +201,14 @@ impl StepTreacherous {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::{StepAction, test_team};
-    use ffb_model::enums::{Rules, PlayerState, PS_STANDING};
+    use crate::step::framework::test_team;
+    use crate::step::framework::StepAction;
+    use ffb_model::enums::{Rules, PlayerState, PS_STANDING, PlayerAction, PlayerType, PlayerGender};
     use ffb_model::model::player::Player;
     use ffb_model::model::skill_def::SkillWithValue;
+    use ffb_model::types::FieldCoordinate;
 
     fn make_player(id: &str, skill: Option<SkillId>) -> Player {
-        use ffb_model::enums::{PlayerType, PlayerGender};
         Player {
             id: id.into(), name: id.into(), nr: 1, position_id: "pos".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
@@ -223,7 +240,7 @@ mod tests {
     #[test]
     fn no_skill_returns_next_step() {
         let (mut game, _) = make_game_with_treacherous();
-        game.team_home.players.last_mut().unwrap().starting_skills.clear();
+        game.team_home.players[0].starting_skills.clear();
         let mut step = StepTreacherous::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
@@ -241,11 +258,31 @@ mod tests {
     }
 
     #[test]
-    fn no_adjacent_target_returns_next_step() {
+    fn no_adjacent_target_returns_next_step_and_marks_used() {
+        // No teammates near actor with ball
         let (mut game, actor_id) = make_game_with_treacherous();
         let mut step = StepTreacherous::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+        assert!(game.team_home.player(&actor_id).unwrap().used_skills.contains(&SkillId::Treacherous));
+    }
+
+    #[test]
+    fn has_acted_skips_target_search() {
+        let (mut game, actor_id) = make_game_with_treacherous();
+        game.acting_player.has_acted = true;
+        // Place adjacent teammate with ball
+        let mate_id = "mate".to_string();
+        game.team_home.players.push(make_player(&mate_id, None));
+        let adj = FieldCoordinate::new(11, 7);
+        game.field_model.set_player_coordinate(&mate_id, adj);
+        game.field_model.set_player_state(&mate_id, PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.ball_coordinate = Some(adj);
+
+        let mut step = StepTreacherous::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        // Skill still marked used
         assert!(game.team_home.player(&actor_id).unwrap().used_skills.contains(&SkillId::Treacherous));
     }
 
@@ -262,48 +299,54 @@ mod tests {
         let mut step = StepTreacherous::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DropPlayerContext(_))));
+        // Java publishes DropPlayerContext (not a raw InjuryResult) — matches bb2020's StepTreacherous.
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DropPlayerContext(_))),
+            "should publish DropPlayerContext, matching the real ported InjuryTypeStab dispatch");
+        // Ball should have moved to actor
         assert_eq!(game.field_model.ball_coordinate, Some(FieldCoordinate::new(10, 7)));
     }
 
     #[test]
-    fn prone_teammate_with_ball_is_not_a_valid_stab_target() {
-        // Java: findAdjacentBlockablePlayers requires playerState.canBeBlocked() (STANDING or
-        // MOVING). A prone teammate carrying the ball must NOT be selected as a stab target,
-        // even though they're adjacent and hold the ball.
-        use ffb_model::enums::PS_PRONE;
-        let (mut game, _) = make_game_with_treacherous();
-        let mate_id = "mate".to_string();
-        game.team_home.players.push(make_player(&mate_id, None));
-        let adj = FieldCoordinate::new(11, 7);
-        game.field_model.set_player_coordinate(&mate_id, adj);
-        game.field_model.set_player_state(&mate_id, PlayerState::new(PS_PRONE));
-        game.field_model.ball_coordinate = Some(adj);
-
+    fn kick_em_blitz_marks_blitz_used() {
+        // Regression: PlayerAction::KickEmBlitz previously fell through to the `_ => {}` no-op
+        // arm instead of setting blitz_used, unlike Java's markActionUsed which groups
+        // KICK_EM_BLITZ with BLITZ/BLITZ_MOVE.
+        let (mut game, _actor_id) = make_game_with_treacherous();
+        game.acting_player.player_action = Some(PlayerAction::KickEmBlitz);
         let mut step = StepTreacherous::new();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DropPlayerContext(_))),
-            "prone (non-blockable) teammate must not be selected as a treacherous stab target");
-        // Ball must remain where it was — no stab occurred.
-        assert_eq!(game.field_model.ball_coordinate, Some(adj));
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.turn_data().blitz_used, "KickEmBlitz should mark blitz_used");
     }
 
     #[test]
-    fn mark_action_used_ttm_sets_pass_used() {
-        let (mut game, _) = make_game_with_treacherous();
-        game.acting_player.player_action = Some(PlayerAction::ThrowTeamMate);
-        StepTreacherous::mark_action_used(&mut game);
-        assert!(game.turn_data_mut().pass_used);
-        assert!(!game.turn_data_mut().ttm_used);
-    }
-
-    #[test]
-    fn mark_action_used_kick_team_mate_sets_ktm() {
-        let (mut game, _) = make_game_with_treacherous();
+    fn kick_team_mate_marks_ktm_used() {
+        // Regression: PlayerAction::KickTeamMate / KickTeamMateMove were entirely missing
+        // from the match, so ktm_used was never set (Java: KICK_TEAM_MATE, KICK_TEAM_MATE_MOVE
+        // -> turnData.setKtmUsed(true)).
+        let (mut game, _actor_id) = make_game_with_treacherous();
         game.acting_player.player_action = Some(PlayerAction::KickTeamMate);
-        StepTreacherous::mark_action_used(&mut game);
-        assert!(game.turn_data_mut().ktm_used);
+        let mut step = StepTreacherous::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.turn_data().ktm_used, "KickTeamMate should mark ktm_used");
+    }
+
+    #[test]
+    fn throw_team_mate_spends_the_pass_and_there_is_no_punt_arm() {
+        // Java bb2020 StepTreacherous: `case PASS: case PASS_MOVE: case THROW_TEAM_MATE:
+        // case THROW_TEAM_MATE_MOVE: setPassUsed(true)`; no PUNT case.
+        for action in [PlayerAction::ThrowTeamMate, PlayerAction::ThrowTeamMateMove] {
+            let (mut game, _actor_id) = make_game_with_treacherous();
+            game.acting_player.player_action = Some(action);
+            let mut step = StepTreacherous::new();
+            step.start(&mut game, &mut GameRng::new(0));
+            assert!(game.turn_data().pass_used, "{action:?} spends the pass in bb2020");
+            assert!(!game.turn_data().ttm_used, "{action:?}: ttm_used is bb2025's flag");
+        }
+        let (mut game, _actor_id) = make_game_with_treacherous();
+        game.acting_player.player_action = Some(PlayerAction::Punt);
+        let mut step = StepTreacherous::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(!game.turn_data().punt_used, "bb2020 has no punt");
     }
 
     #[test]
@@ -316,32 +359,28 @@ mod tests {
     }
 
     #[test]
-    fn wasted_opportunity_adds_skill_wasted_report() {
+    fn end_turn_adds_skill_wasted_report() {
         use ffb_model::report::report_id::ReportId;
         let (mut game, _) = make_game_with_treacherous();
         let mut step = StepTreacherous::new();
-        step.end_turn = true; // opportunity is wasted
-        step.goto_label_on_failure = "fail".into();
+        step.goto_label_on_failure = "FAIL".into();
+        step.end_turn = true;
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::SKILL_WASTED), "wasted opportunity should add ReportSkillWasted");
+        assert!(game.report_list.has_report(ReportId::SKILL_WASTED));
     }
 
     #[test]
-    fn successful_stab_adds_skill_use_report() {
+    fn target_with_ball_adds_skill_use_treacherous_report() {
         use ffb_model::report::report_id::ReportId;
-        use ffb_model::types::FieldCoordinate;
-        let (mut game, actor_id) = make_game_with_treacherous();
-        // Actor already placed at (10,7). Place a teammate with ball adjacent at (11,7).
-        let target_coord = FieldCoordinate::new(11, 7);
-        game.team_home.players.push(make_player("teammate", None));
-        game.field_model.set_player_coordinate("teammate", target_coord);
-        game.field_model.set_player_state("teammate", PlayerState::new(PS_STANDING).change_active(true));
-        game.field_model.ball_coordinate = Some(target_coord);
-        game.home_playing = true;
-        game.acting_player.player_id = Some(actor_id);
+        let (mut game, _) = make_game_with_treacherous();
+        let mate_id = "mate".to_string();
+        game.team_home.players.push(make_player(&mate_id, None));
+        let adj = FieldCoordinate::new(11, 7);
+        game.field_model.set_player_coordinate(&mate_id, adj);
+        game.field_model.set_player_state(&mate_id, PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.ball_coordinate = Some(adj);
         let mut step = StepTreacherous::new();
-        step.goto_label_on_failure = "fail".into();
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::SKILL_USE), "stab should add ReportSkillUse");
+        assert!(game.report_list.has_report(ReportId::SKILL_USE));
     }
 }

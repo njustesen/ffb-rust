@@ -507,6 +507,12 @@ fn push_player(game: &mut Game, player_id: &str, coord: FieldCoordinate) -> Vec<
         params.push(StepParameter::CatchScatterThrowInMode(
             crate::step::CatchScatterThrowInMode::ScatterBall,
         ));
+        // Java bb2025 StepPushback.pushPlayer:234 `publishParameter(PUSHED_ON_BALL, true)`.
+        // StepSteadyFooting reads it (`removeCatchMode = !value`): a player pushed onto the ball
+        // who then keeps their feet must still let the ball scatter. Missing until 2026-12-02
+        // (found by the bb2020/bb2025 Java diff, FINISH_BACKLOG §R4.2); bb2020's class has no
+        // such line.
+        params.push(StepParameter::PushedOnBall(true));
     }
     // Java: publishParameter(PLAYER_ENTERING_SQUARE, pPlayer.getId())
     // Java: publishParameter(PLAYER_WAS_PUSHED, true)
@@ -531,6 +537,34 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java bb2025 `pushPlayer`: a player pushed onto the square of a moving ball publishes
+    /// CATCH_SCATTER_THROW_IN_MODE = SCATTER_BALL and then PUSHED_ON_BALL = true, always followed
+    /// by PLAYER_ENTERING_SQUARE and PLAYER_WAS_PUSHED.
+    #[test]
+    fn push_onto_a_moving_ball_publishes_scatter_ball_and_pushed_on_ball() {
+        let mut game = make_game();
+        game.team_away.players.push(Player { id: "d".into(), ..Default::default() });
+        game.field_model.set_player_coordinate("d", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("d", PlayerState::new(PS_STANDING));
+        let target = FieldCoordinate::new(6, 5);
+        game.field_model.ball_coordinate = Some(target);
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = true;
+
+        let params = push_player(&mut game, "d", target);
+        let scatter = params.iter().position(|p| matches!(p, StepParameter::CatchScatterThrowInMode(
+            crate::step::CatchScatterThrowInMode::ScatterBall)));
+        let pushed = params.iter().position(|p| matches!(p, StepParameter::PushedOnBall(true)));
+        assert!(scatter.is_some() && pushed.is_some(), "published: {params:?}");
+        assert!(scatter < pushed, "Java publishes SCATTER_BALL before PUSHED_ON_BALL");
+        assert!(matches!(params[params.len() - 2], StepParameter::PlayerEnteringSquare(ref id) if id == "d"));
+        assert!(matches!(params[params.len() - 1], StepParameter::PlayerWasPushed(true)));
+
+        // No moving ball on the square: neither parameter.
+        let params = push_player(&mut game, "d", FieldCoordinate::new(7, 5));
+        assert!(!params.iter().any(|p| matches!(p, StepParameter::PushedOnBall(_) | StepParameter::CatchScatterThrowInMode(_))));
     }
 
     // ── set_parameter ────────────────────────────────────────────────────────

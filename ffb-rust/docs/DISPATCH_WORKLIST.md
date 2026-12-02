@@ -7,7 +7,7 @@ Every step and edition where `make_step_for` builds another class than Java's `S
 that edition and the Java class whose port serves it today; `twin` = the Rust file of the edition's
 class with its code lines against the Java class's.
 
-**107 open rows: 0 with identical Java code, 41 that differ by 1-20 lines, 66 larger; 4 have no Rust twin file.**
+**102 open rows: 0 with identical Java code, 36 that differ by 1-20 lines, 66 larger; 4 have no Rust twin file.**
 
 | java diff | step | edition | Java class | served today by the port of | Rust twin | twin / Java lines |
 |---:|---|---|---|---|---|---:|
@@ -16,8 +16,6 @@ class with its code lines against the Java class's.
 | 2 | MVP | bb2020 | `bb2020/end/StepMvp.java` | `bb2025/end/StepMvp.java` | `bb2020/end/step_mvp.rs` | 181 / 188 |
 | 3 | BLOOD_LUST | bb2020 | `bb2020/shared/StepBloodLust.java` | `bb2025/shared/StepBloodLust.java` | `bb2020/shared/step_blood_lust.rs` | 198 / 92 |
 | 3 | BRIBES | bb2020 | `bb2020/foul/StepBribes.java` | `bb2025/foul/StepBribes.java` | `bb2020/foul/step_bribes.rs` | 108 / 204 |
-| 3 | HAND_OVER | bb2016 | `action/pass/StepHandOver.java` | `bb2025/pass/StepHandOver.java` | `action/pass/step_hand_over.rs` | 53 / 65 |
-| 3 | HAND_OVER | bb2020 | `action/pass/StepHandOver.java` | `bb2025/pass/StepHandOver.java` | `action/pass/step_hand_over.rs` | 53 / 65 |
 | 3 | KICKOFF | bb2016 | `mixed/kickoff/StepKickoff.java` | `bb2025/kickoff/StepKickoff.java` | `mixed/kickoff/step_kickoff.rs` | 49 / 64 |
 | 3 | KICKOFF | bb2020 | `mixed/kickoff/StepKickoff.java` | `bb2025/kickoff/StepKickoff.java` | `mixed/kickoff/step_kickoff.rs` | 49 / 64 |
 | 3 | SHADOWING | bb2020 | `bb2020/move/StepShadowing.java` | `bb2025/move/StepShadowing.java` | `bb2020/move_/step_shadowing.rs` | 208 / 93 |
@@ -30,10 +28,7 @@ class with its code lines against the Java class's.
 | 6 | INTERCEPT | bb2020 | `bb2020/pass/StepIntercept.java` | `bb2025/pass/StepIntercept.java` | `bb2020/pass/step_intercept.rs` | 267 / 187 |
 | 6 | PLAYER_LOSS | bb2020 | `bb2020/end/StepPlayerLoss.java` | `bb2025/end/StepPlayerLoss.java` | `bb2020/end/step_player_loss.rs` | 63 / 60 |
 | 7 | HAIL_MARY_PASS | bb2020 | `bb2020/pass/StepHailMaryPass.java` | `bb2025/pass/StepHailMaryPass.java` | `bb2020/pass/step_hail_mary_pass.rs` | 160 / 83 |
-| 7 | PUSHBACK | bb2020 | `bb2020/block/StepPushback.java` | `bb2025/block/StepPushback.java` | `bb2020/block/step_pushback.rs` | 206 / 201 |
 | 8 | CATCH_OF_THE_DAY | bb2020 | `bb2020/StepCatchOfTheDay.java` | `bb2025/StepCatchOfTheDay.java` | `bb2020/step_catch_of_the_day.rs` | 142 / 147 |
-| 8 | TREACHEROUS | bb2020 | `bb2020/StepTreacherous.java` | `bb2025/StepTreacherous.java` | `bb2020/step_treacherous.rs` | 130 / 126 |
-| 8 | WINNINGS | bb2020 | `bb2020/end/StepWinnings.java` | `bb2025/end/StepWinnings.java` | `bb2020/end/step_winnings.rs` | 38 / 42 |
 | 9 | BLACK_INK | bb2020 | `bb2020/StepBlackInk.java` | `bb2025/StepBlackInk.java` | `bb2020/step_black_ink.rs` | 123 / 147 |
 | 10 | BALEFUL_HEX | bb2020 | `bb2020/StepBalefulHex.java` | `bb2025/StepBalefulHex.java` | `bb2020/step_baleful_hex.rs` | 171 / 186 |
 | 10 | END_FURIOUS_OUTBURST | bb2020 | `bb2020/StepEndFuriousOutburst.java` | `bb2025/StepEndFuriousOutburst.java` | `bb2020/step_end_furious_outburst.rs` | 65 / 60 |
