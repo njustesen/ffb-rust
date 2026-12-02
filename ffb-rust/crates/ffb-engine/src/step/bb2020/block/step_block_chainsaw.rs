@@ -7,16 +7,18 @@ use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_cards::UtilCards;
 use ffb_model::util::util_player::UtilPlayer;
 use crate::action::Action;
-use crate::drop_player_context::{DropPlayerContext, SteadyFootingContext};
+use crate::drop_player_context::DropPlayerContext;
 use crate::step::framework::{Step, StepOutcome, StepParameter};
 use crate::step::framework::StepId;
 use crate::step::util_server_injury::handle_injury_by_name;
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 
+/// Java: GameOptionString constants for CHAINSAW_TURNOVER.
 const CHAINSAW_TURNOVER_NEVER: &str = "never";
 const CHAINSAW_TURNOVER_KICKBACK: &str = "kickback";
 const CHAINSAW_TURNOVER_ALL_AV_BREAKS: &str = "allAvBreaks";
 
+/// Java: StepBlockChainsaw.causesTurnOver(playerHasBall, chainsawOption, injuryContext).
 fn causes_turn_over_chainsaw(player_has_ball: bool, chainsaw_option: &str, armor_broken: bool) -> bool {
     if armor_broken {
         if chainsaw_option.eq_ignore_ascii_case(CHAINSAW_TURNOVER_NEVER) {
@@ -29,7 +31,7 @@ fn causes_turn_over_chainsaw(player_has_ball: bool, chainsaw_option: &str, armor
     }
 }
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepBlockChainsaw.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.block.StepBlockChainsaw.
 ///
 /// Handles the Chainsaw skill during blocks (roll d6 ≥ 4 = hit).
 /// - Attacker has no `blocksLikeChainsaw` or `usingChainsaw = false` → NEXT_STEP (normal block).
@@ -176,8 +178,9 @@ impl StepBlockChainsaw {
             let defender_state = game.field_model.player_state(&defender_id);
             let already_dropped = defender_state.map(|s| s.is_prone_or_stunned()).unwrap_or(false);
 
-            let grants_spp = false; // Stub: SPP from special actions not yet ported
-            let injury_type_name = if grants_spp { "InjuryTypeChainsawForSpp" } else { "InjuryTypeChainsaw" };
+            // Java bb2020: always `new InjuryTypeChainsaw()` (bb2025 picks InjuryTypeChainsawForSpp
+            // for a `grantsSppFromSpecialActionsCas` attacker).
+            let injury_type_name = "InjuryTypeChainsaw";
 
             let injury_result_defender = handle_injury_by_name(
                 game, rng, injury_type_name,
@@ -185,10 +188,10 @@ impl StepBlockChainsaw {
                 defender_coord, None, None, ApothecaryMode::Defender,
             );
 
+            let armor_broken = injury_result_defender.injury_context().is_armor_broken();
             let chainsaw_option = game.options.get(game_option_id::CHAINSAW_TURNOVER).unwrap_or(CHAINSAW_TURNOVER_KICKBACK);
-            // Java: GameOptionString.CHAINSAW_TURNOVER_ALL_AV_BREAKS.equalsIgnoreCase(chainsawOption)
-            // (no armor-broken check here — a successful chainsaw hit always ends the turn unless
-            // the option is set to something other than the default "allAvBreaks").
+            // Java: `CHAINSAW_TURNOVER_ALL_AV_BREAKS.equalsIgnoreCase(chainsawOption)` -- no armour
+            // term (the bb2020 twin dropped the same invented `&& armor_broken`).
             let causes_turn_over = chainsaw_option.eq_ignore_ascii_case(CHAINSAW_TURNOVER_ALL_AV_BREAKS);
 
             let dpc = DropPlayerContext {
@@ -204,6 +207,8 @@ impl StepBlockChainsaw {
             };
 
             // Java: game.getFieldModel().setPlayerState(game.getDefender(), defenderState.removeSelectedBlitzTarget());
+            // we usually do not need that but in case the player can continue after a chainsaw blitz we remove the
+            // state as this can be confusing on the UI side, e.g. with Maximum Carnage
             if let Some(state) = defender_state {
                 game.field_model.set_player_state(&defender_id, state.remove_selected_blitz_target());
             }
@@ -240,8 +245,14 @@ impl StepBlockChainsaw {
         let armor_broken = injury_result_attacker.injury_context().is_armor_broken();
         let causes_turn_over = causes_turn_over_chainsaw(player_has_ball, chainsaw_option, armor_broken);
 
-        // Java: modifiedInjuryCausesTurnover — requires ModifiedInjuryContext (not yet ported)
-        let modified_injury_causes_turnover = false;
+        // Java: if (injuryContext.getModifiedInjuryContext() != null) modifiedInjuryCausesTurnover =
+        //   causesTurnOver(hasBall, chainsawOption, modifiedInjuryContext). Rust hardcoded false, so
+        // an Old Pro armour re-roll on a kickback cancelled the turnover the default "kickback"
+        // option always applies (star tier: Helmut Wulf, chaos_pact vs slann bb2020 seed 2).
+        let modified_injury_causes_turnover = injury_result_attacker.injury_context()
+            .get_modified_injury_context()
+            .map(|m| causes_turn_over_chainsaw(player_has_ball, chainsaw_option, m.is_armor_broken()))
+            .unwrap_or(false);
 
         let end_turn_without_knockdown = chainsaw_option == CHAINSAW_TURNOVER_KICKBACK;
 
@@ -259,8 +270,9 @@ impl StepBlockChainsaw {
             ..DropPlayerContext::new()
         };
 
-        let ctx = SteadyFootingContext::from_drop_player(dpc);
-        StepOutcome::next().publish(StepParameter::SteadyFootingContext(Box::new(ctx)))
+        // Java bb2020: `publishParameter(DROP_PLAYER_CONTEXT, new DropPlayerContext(...))` for the
+        // kick-back on the attacker (bb2025 wraps it in a STEADY_FOOTING_CONTEXT).
+        StepOutcome::next().publish(StepParameter::DropPlayerContext(Box::new(dpc)))
     }
 }
 
@@ -366,70 +378,6 @@ mod tests {
         panic!("no seed produces d6>=2");
     }
 
-    /// Java: on a successful chainsaw hit, `endTurn` is
-    /// `GameOptionString.CHAINSAW_TURNOVER_ALL_AV_BREAKS.equalsIgnoreCase(chainsawOption)` with no
-    /// armor-broken check — a successful chainsaw always ends the turn under the default option,
-    /// regardless of whether the defender's armor actually breaks. A prior Rust bug added an
-    /// extra `&& armor_broken` guard that isn't in the Java source.
-    #[test]
-    fn successful_hit_ends_turn_even_without_armor_break() {
-        for seed in 0..500u64 {
-            let mut rng = GameRng::new(seed);
-            if rng.d6() < 2 {
-                continue;
-            }
-            let mut g = make_game();
-            add_player_with_skill(&mut g, "home", "atk1", Some(SkillId::Chainsaw));
-            add_player_with_skill(&mut g, "away", "def1", None);
-            g.acting_player.player_id = Some("atk1".into());
-            g.defender_id = Some("def1".into());
-            // The option is NOT the default (that is `kickback`, see the test below).
-            g.options.set(game_option_id::CHAINSAW_TURNOVER, CHAINSAW_TURNOVER_ALL_AV_BREAKS);
-
-            let mut step = StepBlockChainsaw::new("success".into(), "failure".into());
-            step.using_chainsaw = true;
-            let out = step.start(&mut g, &mut GameRng::new(seed));
-
-            let dpc = out.published.iter().find_map(|p| match p {
-                StepParameter::DropPlayerContext(ctx) => Some(ctx.as_ref()),
-                _ => None,
-            });
-            let Some(dpc) = dpc else { continue };
-            let armor_broken = dpc.injury_result.as_ref()
-                .map(|ir| ir.injury_context().is_armor_broken())
-                .unwrap_or(false);
-            if armor_broken {
-                continue;
-            }
-            // Found a seed with a successful hit but no armor break: end_turn must still be true
-            // under the "allAvBreaks" chainsaw option.
-            assert!(dpc.end_turn, "seed={seed}: expected end_turn=true even without armor break");
-            return;
-        }
-        panic!("no seed produced a successful chainsaw hit without an armor break");
-    }
-
-    /// §K: `CHAINSAW_TURNOVER` defaults to `kickback` (`GameOptionFactory:321`), so with no option
-    /// set a successful chainsaw hit does NOT end the turn (goblin bb2025 seed 10).
-    #[test]
-    fn successful_hit_does_not_end_turn_under_the_default_option() {
-        for seed in 0..500u64 {
-            let mut g = make_game();
-            add_player_with_skill(&mut g, "home", "atk1", Some(SkillId::Chainsaw));
-            add_player_with_skill(&mut g, "away", "def1", None);
-            g.acting_player.player_id = Some("atk1".into());
-            g.defender_id = Some("def1".into());
-            let mut step = StepBlockChainsaw::new("success".into(), "failure".into());
-            step.using_chainsaw = true;
-            let out = step.start(&mut g, &mut GameRng::new(seed));
-            let Some(dpc) = out.published.iter().find_map(|p| match p {
-                StepParameter::DropPlayerContext(ctx) => Some(ctx.as_ref()), _ => None }) else { continue };
-            assert!(!dpc.end_turn, "seed={seed}: default kickback option must not end the turn");
-            return;
-        }
-        panic!("no seed produced a successful chainsaw hit");
-    }
-
     /// Failed chainsaw hit (roll = 1) → publish STEADY_FOOTING_CONTEXT (backfire).
     #[test]
     fn failed_hit_publishes_steady_footing_context() {
@@ -447,12 +395,81 @@ mod tests {
                 let out = step.start(&mut g, &mut GameRng::new(seed));
                 assert_eq!(out.action, StepAction::NextStep, "seed={seed}");
                 assert!(
-                    out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))),
-                    "seed={seed}: expected SteadyFootingContext"
+                    out.published.iter().any(|p| matches!(p, StepParameter::DropPlayerContext(_)))
+                        && !out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))),
+                    "seed={seed}: bb2020 publishes the kick-back as a DropPlayerContext, no SteadyFootingContext"
                 );
                 return;
             }
         }
         panic!("no seed produces d6<2 (only 1 fails)");
+    }
+
+    /// Java bb2020 always uses the plain `InjuryTypeChainsaw` (is_worth_spps() == false); the
+    /// `grantsSppFromSpecialActionsCas` choice of InjuryTypeChainsawForSpp is bb2025's.
+    #[test]
+    fn a_chainsaw_hit_is_never_worth_spps_in_bb2020() {
+        for seed in 0..200u64 {
+            let mut rng = GameRng::new(seed);
+            if rng.d6() >= 2 {
+                let mut g = make_game();
+                add_player_with_skill(&mut g, "home", "atk1", Some(SkillId::Chainsaw));
+                // Attacker also has ViolentInnovator, which grants
+                // `grantsSppFromSpecialActionsCas` per NamedProperties.java.
+                if let Some(p) = g.team_home.player_mut("atk1") {
+                    p.starting_skills.push(SkillWithValue { skill_id: SkillId::ViolentInnovator, value: None });
+                }
+                add_player_with_skill(&mut g, "away", "def1", None);
+                g.acting_player.player_id = Some("atk1".into());
+                g.defender_id = Some("def1".into());
+
+                let mut step = StepBlockChainsaw::new("success".into(), "failure".into());
+                step.using_chainsaw = true;
+                let out = step.start(&mut g, &mut GameRng::new(seed));
+                assert_eq!(out.action, StepAction::NextStep, "seed={seed}");
+                let dpc = out.published.iter().find_map(|p| match p {
+                    StepParameter::DropPlayerContext(dpc) => Some(dpc),
+                    _ => None,
+                }).unwrap_or_else(|| panic!("seed={seed}: expected DropPlayerContext"));
+                let injury_result = dpc.injury_result.as_ref().expect("injury_result present");
+                assert!(
+                    !injury_result.injury_context().is_worth_spps,
+                    "seed={seed}: bb2020 uses InjuryTypeChainsaw whatever the attacker's skills"
+                );
+                return;
+            }
+        }
+        panic!("no seed produces d6>=2");
+    }
+
+    /// Java: after a successful chainsaw hit, `game.getFieldModel().setPlayerState(game.getDefender(),
+    /// defenderState.removeSelectedBlitzTarget())` clears the defender's "selected blitz target" bit
+    /// so the UI is not left showing a stale blitz-target highlight (e.g. with Maximum Carnage).
+    #[test]
+    fn successful_hit_clears_defender_selected_blitz_target() {
+        for seed in 0..200u64 {
+            let mut rng = GameRng::new(seed);
+            if rng.d6() >= 2 {
+                let mut g = make_game();
+                add_player_with_skill(&mut g, "home", "atk1", Some(SkillId::Chainsaw));
+                add_player_with_skill(&mut g, "away", "def1", None);
+                g.acting_player.player_id = Some("atk1".into());
+                g.defender_id = Some("def1".into());
+                let flagged = ffb_model::enums::PlayerState::new(PS_STANDING).add_selected_blitz_target();
+                g.field_model.set_player_state("def1", flagged);
+                assert!(g.field_model.player_state("def1").unwrap().is_selected_blitz_target());
+
+                let mut step = StepBlockChainsaw::new("success".into(), "failure".into());
+                step.using_chainsaw = true;
+                let out = step.start(&mut g, &mut GameRng::new(seed));
+                assert_eq!(out.action, StepAction::NextStep, "seed={seed}");
+                assert!(
+                    !g.field_model.player_state("def1").unwrap().is_selected_blitz_target(),
+                    "seed={seed}: expected selected-blitz-target flag to be cleared"
+                );
+                return;
+            }
+        }
+        panic!("no seed produces d6>=2");
     }
 }

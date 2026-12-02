@@ -557,3 +557,28 @@ unit-tested per edition but still reached by no parity game: R3.6 owns that.
   New item **R4.2g**: the same table + test + worklist for `SequenceGeneratorFactory`.
 - `play_bot.py --human-team <id>` starts a human v agent game with no dialog (server opens the
   game through `FFB_BOT_GAME`, the client joins game 1 with `-auth` and `-teamId`).
+
+**2026-12-02 21:10, batch four gated (24 / 24 cells 20 / 20 steps + reports) and pushed
+`3be7d1c3d`; batch five committed, gate running; batch six in progress.**
+- Batch five: bb2020 HYPNOTIC_GAZE (gaze modifiers, victim hypnotised), END_FOULING (no
+  CHECK_FORGO; `SNEAKY_GIT_CAN_MOVE_AFTER_FOUL` in the condition), SHADOWING (six edition
+  branches moved), KICKOFF_RESULT_ROLL (overtime "blitz" → bb2020 BLITZ; **was bb2025's CHARGE**),
+  THROW_TEAM_MATE (four branches moved; keeps the shared chain's parameters), INIT_BLOCKING
+  (no USING_CHOMP, no CHECK_FORGO; **neither was distinguished before**).
+- **Latent edition bug found in END_FOULING and fixed in the twin:** the shared step built its
+  Move and Select sequences with `MoveParams::default()` / `..Default::default()`, whose `rules`
+  defaults to BB2025, so a BB2020 game got BB2025 sequences from this step. **Rule for twins:
+  every generator params struct gets `rules: game.rules`.** Other shared steps may do the same:
+  `grep -n "Params::default()\|\.\.Default::default()" crates/ffb-engine/src/step/bb2025` is a
+  worklist of its own (R4.2g).
+- Batch six so far: bb2020 BLOCK_CHAINSAW. **Not in Rust before:** bb2020 always uses the plain
+  `InjuryTypeChainsaw` (no `…ForSpp`), and the kick-back on the attacker is published as a
+  DROP_PLAYER_CONTEXT, not wrapped in bb2025's STEADY_FOOTING_CONTEXT. Watch goblin bb2020 in the
+  gate: the kick-back now takes Java's path.
+- Deferred, each needs its tests split across three editions first: TAKE_ROOT (bb2020, bb2016;
+  its `cancel_take_root_player_action` also carries a stale "move squares are not tracked" stub,
+  `UtilServerPlayerMove::update_move_squares` exists), INTERCEPT (bb2020, bb2016), HAIL_MARY_PASS
+  (bb2020), BRIBES bb2016, STAND_UP bb2016, INIT_KICKOFF / KICKOFF (mixed: the bb2025 file
+  serves bb2016 + bb2020 without `updatePlayerStateDependentProperties` in InitKickoff and with
+  the bb2025 `StateMechanic`).
+- Open rows: 118 at the start, **82 now**.
