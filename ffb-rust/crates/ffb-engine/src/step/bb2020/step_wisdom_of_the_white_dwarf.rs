@@ -1,4 +1,7 @@
-//// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.StepWisdomOfTheWhiteDwarf (BB2020): the\n/// ACTING player gains the skill from an adjacent team-mate who has canGrantSkillsToTeamMates\n/// unused (see execute_step_bb2020). The numbered description below is the BB2025 class's, where\n/// the direction is reversed.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.StepWisdomOfTheWhiteDwarf (BB2020): the
+/// ACTING player gains the skill from an adjacent team-mate who has canGrantSkillsToTeamMates
+/// unused (see execute_step_bb2020). The numbered description below is the BB2025 class's, where
+/// the direction is reversed.
 ///
 /// Grants a skill to a teammate within 2 squares (Wisdom of the White Dwarf ability).
 ///

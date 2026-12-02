@@ -25,7 +25,6 @@ END_TURN	bb2020	java=bb2020/StepEndTurn	rust=bb2025/StepEndTurn
 INIT_BOMB	bb2016	java=bb2016/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_FEEDING	bb2016	java=bb2016/StepInitFeeding	rust=bb2025/StepInitFeeding
 INIT_INDUCEMENT	bb2016	java=bb2016/StepInitInducement	rust=bb2025/StepInitInducement
-INIT_INDUCEMENT	bb2020	java=bb2020/StepInitInducement	rust=bb2025/StepInitInducement
 INIT_MOVING	bb2020	java=bb2020/StepInitMoving	rust=bb2025/StepInitMoving
 INIT_SCATTER_PLAYER	bb2020	java=bb2020/StepInitScatterPlayer	rust=bb2025/StepInitScatterPlayer
 INIT_SELECTING	bb2020	java=bb2020/StepInitSelecting	rust=bb2025/StepInitSelecting

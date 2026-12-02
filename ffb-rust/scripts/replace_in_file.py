@@ -22,7 +22,9 @@ def main():
         print("refusing to rewrite an empty file: " + path)
         return 2
     rc = 0
+    nl = "\r\n" if "\r\n" in src else "\n"
     for old, new in zip(pairs[0::2], pairs[1::2]):
+        new = new.replace("\\n", nl)  # `\n` in NEW is a line break (as in cut_between.py)
         n = src.count(old)
         print("%4d x %r" % (n, old[:60]))
         if n == 0:
