@@ -35,7 +35,9 @@ def params_with_rules():
 
 
 def main():
-    names = set(sys.argv[1:]) or params_with_rules()
+    args = sys.argv[1:]
+    only = [a.split("=", 1)[1] for a in args if a.startswith("--only=")]
+    names = set(a for a in args if not a.startswith("--")) or params_with_rules()
     bad = 0
     for dp, _, fs in os.walk(ROOT):
         if os.sep + "generator" in dp or os.sep + "target" in dp:
@@ -44,6 +46,8 @@ def main():
             if not f.endswith(".rs"):
                 continue
             path = os.path.join(dp, f)
+            if only and not any(o in path.replace("\\", "/") for o in only):
+                continue
             s = io.open(path, encoding="utf-8").read()
             tests_at = s.find("#[cfg(test)]")
             for name in sorted(names):
