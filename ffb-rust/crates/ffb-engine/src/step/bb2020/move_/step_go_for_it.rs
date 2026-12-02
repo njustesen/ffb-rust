@@ -658,12 +658,22 @@ mod tests {
         assert_eq!(game.field_model.player_coordinate("p1"), Some(start));
     }
 
-    // NOT DISPATCHED YET (docs/FINISH_BACKLOG.md R4.2g, "Move sequence unit"): this class
-    // publishes INJURY_TYPE and relies on the bb2020 Move sequence, whose GO_FOR_IT failure label
-    // is FALL_DOWN. Rust still builds the bb2025-shaped Move sequence for a BB2020 game (failure
-    // label STEADY_FOOTING, and StepSteadyFooting without a context just continues), so routing
-    // this class alone would walk a fallen player on into TENTACLES. It goes live together with
-    // generator/bb2020/move_.rs and the bb2020 MOVE_DODGE and JUMP classes.
+    /// Java StepFactory: a BB2020 game builds `bb2020.move.StepGoForIt`. It is one unit with the
+    /// bb2020 Move sequence (failure label FALL_DOWN, no STEADY_FOOTING step) and the bb2020
+    /// MOVE_DODGE and JUMP classes: this class publishes INJURY_TYPE, which only StepFallDown
+    /// reads.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::GoForIt, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::move_::step_go_for_it::"));
+        let seq = crate::step::generator::bb2025::Move::build_sequence(
+            &crate::step::generator::bb2025::move_::MoveParams { rules: Rules::Bb2020, ..Default::default() });
+        assert!(!seq.iter().any(|s| s.step_id == StepId::SteadyFooting));
+        for s in seq.iter().filter(|s| matches!(s.step_id, StepId::GoForIt | StepId::Jump | StepId::MoveDodge)) {
+            assert!(s.params.iter().any(|p| matches!(p, StepParameter::GotoLabelOnFailure(l) if l == "FALL_DOWN")),
+                "{:?} must fail to FALL_DOWN", s.step_id);
+        }
+    }
 
     /// Java bb2020 failGfi publishes INJURY_TYPE (InjuryTypeDropGFI), not a
     /// STEADY_FOOTING_CONTEXT.

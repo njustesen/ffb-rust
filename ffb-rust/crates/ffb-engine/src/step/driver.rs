@@ -499,6 +499,16 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::step_breathe_fire::StepBreatheFire::new(String::new(), String::new())),
             StepId::SelectBlitzTarget =>
                 return Box::new(crate::step::bb2020::step_select_blitz_target::StepSelectBlitzTarget::new()),
+            // The Move-sequence unit: these three classes publish INJURY_TYPE and go to the
+            // FALL_DOWN label, which generator/bb2025/move_.rs builds for BB2020 (Java
+            // generator/bb2020/Move.java has no STEADY_FOOTING step). One without the others
+            // walks a fallen player on, so they are routed together.
+            StepId::GoForIt =>
+                return Box::new(crate::step::bb2020::move_::step_go_for_it::StepGoForIt::new(String::new())),
+            StepId::Jump =>
+                return Box::new(crate::step::bb2020::move_::step_jump::StepJump::new(String::new())),
+            StepId::MoveDodge =>
+                return Box::new(crate::step::bb2020::move_::step_move_dodge::StepMoveDodge::new(String::new())),
             // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
             StepId::InitKickoff =>
                 return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),

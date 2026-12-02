@@ -81,38 +81,47 @@ impl Move {
         ]);
         // 20 MOVE
         seq.add(StepId::Move, vec![]);
+        // Java generator/bb2020/Move.java has no STEADY_FOOTING step: GO_FOR_IT, JUMP and both
+        // MOVE_DODGE steps go to FALL_DOWN on failure, and those bb2020 step classes publish
+        // INJURY_TYPE for StepFallDown. bb2025/Move.java routes the three through STEADY_FOOTING.
+        let steady_footing = params.rules != ffb_model::enums::Rules::Bb2020;
+        let fall_label = if steady_footing { labels::STEADY_FOOTING } else { labels::FALL_DOWN };
         // 21 GO_FOR_IT (plain)
         seq.add(StepId::GoForIt, vec![
-            StepParameter::GotoLabelOnFailure(labels::STEADY_FOOTING.into()),
+            StepParameter::GotoLabelOnFailure(fall_label.into()),
         ]);
         // 22 GO_FOR_IT (ball-and-chain variant)
         seq.add(StepId::GoForIt, vec![
-            StepParameter::GotoLabelOnFailure(labels::STEADY_FOOTING.into()),
+            StepParameter::GotoLabelOnFailure(fall_label.into()),
             StepParameter::BallAndChainGfi(true),
         ]);
         // 23 STEADY_FOOTING [STEADY_FOOTING]
-        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-        ]);
+        if steady_footing {
+            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+            ]);
+        }
         // 24 TENTACLES
         seq.add(StepId::Tentacles, vec![
             StepParameter::GotoLabelOnSuccess(fl.into()),
         ]);
         // 25 JUMP (with MOVE_START if set)
         let mut jump_params = vec![
-            StepParameter::GotoLabelOnFailure(labels::STEADY_FOOTING.into()),
+            StepParameter::GotoLabelOnFailure(fall_label.into()),
         ];
         if let Some(coord) = params.move_start {
             jump_params.push(StepParameter::MoveStart(coord));
         }
         seq.add(StepId::Jump, jump_params);
         // 26 STEADY_FOOTING [STEADY_FOOTING]
-        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-        ]);
+        if steady_footing {
+            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+            ]);
+        }
         // 27 MOVE_DODGE
         seq.add(StepId::MoveDodge, vec![
-            StepParameter::GotoLabelOnFailure(labels::STEADY_FOOTING.into()),
+            StepParameter::GotoLabelOnFailure(fall_label.into()),
         ]);
         // 28 DIVING_TACKLE
         seq.add(StepId::DivingTackle, vec![
@@ -122,12 +131,14 @@ impl Move {
         seq.jump(labels::SHADOWING);
         // 30 MOVE_DODGE [RETRY_DODGE]
         seq.add_labelled(StepId::MoveDodge, labels::RETRY_DODGE, vec![
-            StepParameter::GotoLabelOnFailure(labels::STEADY_FOOTING.into()),
+            StepParameter::GotoLabelOnFailure(fall_label.into()),
         ]);
         // 31 STEADY_FOOTING [STEADY_FOOTING]
-        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-        ]);
+        if steady_footing {
+            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+            ]);
+        }
         // 32 DROP_DIVING_TACKLER
         seq.add(StepId::DropDivingTackler, vec![]);
         // 33 SHADOWING [SHADOWING]

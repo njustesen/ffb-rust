@@ -24,7 +24,6 @@ END_SELECTING	bb2020	java=bb2020/StepEndSelecting	rust=bb2025/StepEndSelecting
 END_THROW_TEAM_MATE	bb2020	java=bb2020/StepEndThrowTeamMate	rust=bb2025/StepEndThrowTeamMate
 END_TURN	bb2016	java=bb2016/StepEndTurn	rust=bb2025/StepEndTurn
 END_TURN	bb2020	java=bb2020/StepEndTurn	rust=bb2025/StepEndTurn
-GO_FOR_IT	bb2020	java=bb2020/StepGoForIt	rust=bb2025/StepGoForIt
 INIT_BOMB	bb2016	java=bb2016/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_BOMB	bb2020	java=bb2020/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_FEEDING	bb2016	java=bb2016/StepInitFeeding	rust=bb2025/StepInitFeeding
@@ -35,10 +34,8 @@ INIT_SCATTER_PLAYER	bb2020	java=bb2020/StepInitScatterPlayer	rust=bb2025/StepIni
 INIT_SELECTING	bb2020	java=bb2020/StepInitSelecting	rust=bb2025/StepInitSelecting
 INTERCEPT	bb2016	java=bb2016/StepIntercept	rust=bb2025/StepIntercept
 INTERCEPT	bb2020	java=bb2020/StepIntercept	rust=bb2025/StepIntercept
-JUMP	bb2020	java=bb2020/StepJump	rust=bb2025/StepJump
 MISSED_PASS	bb2020	java=bb2020/StepMissedPass	rust=bb2025/StepMissedPass
 MOVE_BALL_AND_CHAIN	bb2016	java=bb2016/StepMoveBallAndChain	rust=mixed/StepMoveBallAndChain
-MOVE_DODGE	bb2020	java=bb2020/StepMoveDodge	rust=bb2025/StepMoveDodge
 PASS	bb2016	java=bb2016/StepPass	rust=bb2025/StepPass
 PASS	bb2020	java=bb2020/StepPass	rust=bb2025/StepPass
 PASS_BLOCK	bb2016	java=bb2016/StepPassBlock	rust=mixed/StepPassBlock

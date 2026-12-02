@@ -256,6 +256,38 @@ def replace_with_body(src, masked, if_pos, chain_end, open_b, close_b, is_else_a
     return src[:if_pos] + "{" + body + "}" + src[chain_end:]
 
 
+ALIAS = re.compile(r"[ \t]*let\s+(\w+)\s*=\s*(" + re.escape(T) + "|" + re.escape(F) + r")\s*;[ \t]*\n")
+
+
+def propagate_aliases(src):
+    """`let bb2020 = <resolved>;` -> drop the let and substitute the name in its block."""
+    while True:
+        masked = mask(src)
+        m = ALIAS.search(masked)
+        if not m:
+            return src
+        name, tok = m.group(1), m.group(2)
+        # the enclosing block ends where the brace depth drops below the let's
+        depth, end = 0, len(masked)
+        for k in range(m.end(), len(masked)):
+            ch = masked[k]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth < 0:
+                    end = k
+                    break
+        body_m, body = masked[m.end():end], src[m.end():end]
+        out, last = [], 0
+        for u in re.finditer(r"(?<![\w.])" + re.escape(name) + r"(?!\w)", body_m):
+            out.append(body[last:u.start()])
+            out.append(tok)
+            last = u.end()
+        out.append(body[last:])
+        src = src[:m.start()] + "".join(out) + src[end:]
+
+
 def generic(src):
     """Tokens outside `if` conditions: drop neutral operands, else make them literals."""
     for _ in range(4):
@@ -301,7 +333,9 @@ def main():
         last = m.end()
         count += 1
     out.append(src[last:])
-    src = resolve_ifs("".join(out))
+    src = "".join(out)
+    for _ in range(3):
+        src = resolve_ifs(propagate_aliases(src))
     src, left = generic(src)
     if crlf:
         src = src.replace("\n", "\r\n")
