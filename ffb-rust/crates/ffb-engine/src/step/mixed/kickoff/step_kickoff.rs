@@ -66,8 +66,10 @@ impl StepKickoff {
                 .push_seq(inducement_sequence(InducementPhase::BeforeKickoffScatter, home))
                 .push_seq(inducement_sequence(InducementPhase::BeforeKickoffScatter, !home));
         }
-        // No coordinate yet — wait for CLIENT_KICKOFF
-        StepOutcome::cont()
+        // No coordinate yet — wait for CLIENT_KICKOFF. (The mixed class does not set
+        // TurnMode.KICKOFF here; only the bb2025 class has that else-branch.) The agents need an
+        // explicit ask.
+        StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::KickBall)
     }
 }
 
@@ -84,12 +86,48 @@ mod tests {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
     }
 
+    /// Java StepFactory: BB2016 and BB2020 games build `mixed.kickoff.StepKickoff`.
     #[test]
-    fn start_waits_without_coordinate() {
+    fn the_driver_builds_this_class_for_bb2016_and_bb2020() {
+        for rules in [Rules::Bb2016, Rules::Bb2020] {
+            let step = crate::step::driver::make_step_for(StepId::Kickoff, rules);
+            assert!(step.type_name().contains("::mixed::kickoff::step_kickoff::"), "{rules:?}");
+        }
+    }
+
+    /// Java mixed.StepKickoff has no `else { game.setTurnMode(TurnMode.KICKOFF) }` (bb2025 does):
+    /// waiting for the kick leaves the turn mode alone.
+    #[test]
+    fn start_waits_without_coordinate_and_leaves_the_turn_mode() {
         let mut step = StepKickoff::new();
         let mut game = make_game();
+        game.set_turn_mode(ffb_model::enums::TurnMode::Setup);
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::KickBall)));
+        assert_eq!(game.turn_mode, ffb_model::enums::TurnMode::Setup);
+    }
+
+    /// Java mixed.StepKickoff does not call updatePlayerStateDependentProperties (bb2025 does):
+    /// a Leader on the pitch is not announced at the kick-off.
+    #[test]
+    fn the_kick_does_not_announce_a_leader() {
+        use ffb_model::enums::{PlayerState, SkillId, PS_STANDING};
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut step = StepKickoff::new();
+        let mut game = make_game();
+        game.home_playing = true;
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "l".into(), name: "l".into(), nr: 1,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::Leader, value: None }],
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("l", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("l", PlayerState::new(PS_STANDING));
+        let rerolls = game.turn_data_home.rerolls;
+        step.handle_command(&Action::KickBall { coord: FieldCoordinate::new(20, 7) }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.turn_data_home.rerolls, rerolls);
+        assert!(!game.report_list.has_report(ffb_model::report::report_id::ReportId::LEADER));
     }
 
     #[test]

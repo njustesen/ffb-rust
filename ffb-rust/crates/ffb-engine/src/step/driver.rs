@@ -486,6 +486,11 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::multiblock::step_multiple_block_fork::StepMultipleBlockFork::new(vec![])),
             StepId::Followup =>
                 return Box::new(crate::step::bb2020::block::step_followup::StepFollowup::new()),
+            // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
+            StepId::InitKickoff =>
+                return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),
+            StepId::Kickoff =>
+                return Box::new(crate::step::mixed::kickoff::step_kickoff::StepKickoff::new()),
             // The twin keeps the shared chain's parameter interface (PASS_RESULT, USING_BULLSEYE),
             // which the still-shared scatter steps downstream read.
             StepId::ThrowTeamMate =>
@@ -559,6 +564,11 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // then scatterBall d8, vs the bb2025 step's 3-square gust that spuriously touchbacked).
             StepId::KickoffScatterRoll =>
                 return Box::new(crate::step::bb2016::StepKickoffScatterRoll::new()),
+            // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
+            StepId::InitKickoff =>
+                return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),
+            StepId::Kickoff =>
+                return Box::new(crate::step::mixed::kickoff::step_kickoff::StepKickoff::new()),
             StepId::KickoffResultRoll =>
                 return Box::new(crate::step::bb2016::StepKickoffResultRoll::new()),
             StepId::ApplyKickoffResult =>

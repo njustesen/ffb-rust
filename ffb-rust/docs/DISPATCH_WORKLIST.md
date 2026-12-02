@@ -7,24 +7,20 @@ Every step and edition where `make_step_for` builds another class than Java's `S
 that edition and the Java class whose port serves it today; `twin` = the Rust file of the edition's
 class with its code lines against the Java class's.
 
-**77 open rows: 0 with identical Java code, 14 that differ by 1-20 lines, 63 larger; 4 have no Rust twin file.**
+**68 open rows: 0 with identical Java code, 10 that differ by 1-20 lines, 58 larger; 4 have no Rust twin file.**
 
 | java diff | step | edition | Java class | served today by the port of | Rust twin | twin / Java lines |
 |---:|---|---|---|---|---|---:|
 | 1 | INIT_KICKOFF | bb2016 | `mixed/kickoff/StepInitKickoff.java` | `bb2025/kickoff/StepInitKickoff.java` | `mixed/kickoff/step_init_kickoff.rs` | 50 / 46 |
 | 1 | INIT_KICKOFF | bb2020 | `mixed/kickoff/StepInitKickoff.java` | `bb2025/kickoff/StepInitKickoff.java` | `mixed/kickoff/step_init_kickoff.rs` | 50 / 46 |
-| 3 | BLOOD_LUST | bb2020 | `bb2020/shared/StepBloodLust.java` | `bb2025/shared/StepBloodLust.java` | `bb2020/shared/step_blood_lust.rs` | 198 / 92 |
 | 3 | KICKOFF | bb2016 | `mixed/kickoff/StepKickoff.java` | `bb2025/kickoff/StepKickoff.java` | `mixed/kickoff/step_kickoff.rs` | 49 / 64 |
 | 3 | KICKOFF | bb2020 | `mixed/kickoff/StepKickoff.java` | `bb2025/kickoff/StepKickoff.java` | `mixed/kickoff/step_kickoff.rs` | 49 / 64 |
 | 6 | INTERCEPT | bb2020 | `bb2020/pass/StepIntercept.java` | `bb2025/pass/StepIntercept.java` | `bb2020/pass/step_intercept.rs` | 267 / 187 |
 | 7 | HAIL_MARY_PASS | bb2020 | `bb2020/pass/StepHailMaryPass.java` | `bb2025/pass/StepHailMaryPass.java` | `bb2020/pass/step_hail_mary_pass.rs` | 160 / 83 |
-| 12 | BLITZ_TURN | bb2020 | `bb2020/StepBlitzTurn.java` | `bb2025/kickoff/StepBlitzTurn.java` | `bb2020/step_blitz_turn.rs` | 79 / 57 |
 | 15 | END_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepEndScatterPlayer.java` | `bb2025/ttm/StepEndScatterPlayer.java` | `bb2020/ttm/step_end_scatter_player.rs` | 83 / 98 |
-| 16 | INIT_FEEDING | bb2020 | `bb2020/shared/StepInitFeeding.java` | `bb2025/shared/StepInitFeeding.java` | `bb2020/shared/step_init_feeding.rs` | 222 / 193 |
 | 16 | MISSED_PASS | bb2020 | `bb2020/pass/StepMissedPass.java` | `bb2025/pass/StepMissedPass.java` | `bb2020/pass/step_missed_pass.rs` | 208 / 170 |
 | 17 | CATCH_SCATTER_THROW_IN | bb2020 | `bb2020/shared/StepCatchScatterThrowIn.java` | `bb2025/shared/StepCatchScatterThrowIn.java` | `bb2020/shared/step_catch_scatter_throw_in.rs` | 798 / 685 |
 | 19 | BREATHE_FIRE | bb2020 | `bb2020/StepBreatheFire.java` | `bb2025/block/StepBreatheFire.java` | `bb2020/step_breathe_fire.rs` | 204 / 167 |
-| 19 | END_FEEDING | bb2020 | `bb2020/shared/StepEndFeeding.java` | `bb2025/shared/StepEndFeeding.java` | `bb2020/shared/step_end_feeding.rs` | 95 / 89 |
 | 21 | END_INDUCEMENT | bb2020 | `bb2020/inducements/StepEndInducement.java` | `bb2025/inducements/StepEndInducement.java` | `bb2020/inducements/step_end_inducement.rs` | 102 / 100 |
 | 22 | BLOCK_BALL_AND_CHAIN | bb2016 | `bb2016/block/StepBlockBallAndChain.java` | `mixed/block/StepBlockBallAndChain.java` | `bb2016/block/step_block_ball_and_chain.rs` | 55 / 72 |
 | 23 | END_PASSING | bb2020 | `bb2020/pass/StepEndPassing.java` | `bb2025/pass/StepEndPassing.java` | `bb2020/pass/step_end_passing.rs` | 232 / 243 |
@@ -34,11 +30,7 @@ class with its code lines against the Java class's.
 | 27 | GO_FOR_IT | bb2020 | `bb2020/move/StepGoForIt.java` | `bb2025/move/StepGoForIt.java` | `bb2020/move_/step_go_for_it.rs` | 210 / 217 |
 | 27 | SPECIAL_EFFECT | bb2020 | `bb2020/StepSpecialEffect.java` | `bb2025/special/StepSpecialEffect.java` | `bb2020/step_special_effect.rs` | 178 / 143 |
 | 28 | DISPATCH_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepDispatchScatterPlayer.java` | `bb2025/ttm/StepDispatchScatterPlayer.java` | `bb2020/ttm/step_dispatch_scatter_player.rs` | 84 / 113 |
-| 28 | FOLLOWUP | bb2020 | `bb2020/block/StepFollowup.java` | `bb2025/block/StepFollowup.java` | `bb2020/block/step_followup.rs` | 208 / 165 |
-| 28 | TRICKSTER | bb2020 | `bb2020/block/StepTrickster.java` | `bb2025/block/StepTrickster.java` | `bb2020/block/step_trickster.rs` | 193 / 191 |
 | 30 | END_FEEDING | bb2016 | `bb2016/StepEndFeeding.java` | `bb2025/shared/StepEndFeeding.java` | `bb2016/step_end_feeding.rs` | 79 / 76 |
-| 34 | MULTI_BLOCK_FORK | bb2020 | `bb2020/multiblock/StepMultipleBlockFork.java` | `bb2025/mutliblock/StepMultipleBlockFork.java` | `bb2020/multiblock/step_multiple_block_fork.rs` | 133 / 107 |
-| 34 | THEN_I_STARTED_BLASTIN | bb2020 | `bb2020/StepThenIStartedBlastin.java` | `bb2025/StepThenIStartedBlastin.java` | `bb2020/step_then_i_started_blastin.rs` | 249 / 165 |
 | 37 | BLITZ_TURN | bb2016 | `bb2016/StepBlitzTurn.java` | `bb2025/kickoff/StepBlitzTurn.java` | `bb2016/step_blitz_turn.rs` | 63 / 76 |
 | 37 | END_INDUCEMENT | bb2016 | `bb2016/StepEndInducement.java` | `bb2025/inducements/StepEndInducement.java` | `bb2016/step_end_inducement.rs` | 97 / 90 |
 | 38 | WISDOM_OF_THE_WHITE_DWARF | bb2020 | `bb2020/StepWisdomOfTheWhiteDwarf.java` | `bb2025/StepWisdomOfTheWhiteDwarf.java` | `bb2020/step_wisdom_of_the_white_dwarf.rs` | 51 / 106 |
@@ -60,7 +52,6 @@ class with its code lines against the Java class's.
 | 58 | SETUP | bb2016 | `bb2016/StepSetup.java` | `bb2025/kickoff/StepSetup.java` | `bb2016/step_setup.rs` | 133 / 140 |
 | 60 | INIT_INDUCEMENT | bb2016 | `bb2016/StepInitInducement.java` | `bb2025/inducements/StepInitInducement.java` | `bb2016/step_init_inducement.rs` | 103 / 141 |
 | 61 | INIT_SELECTING | bb2020 | `bb2020/shared/StepInitSelecting.java` | `bb2025/shared/StepInitSelecting.java` | `bb2020/shared/step_init_selecting.rs` | 187 / 442 |
-| 62 | KICKOFF_SCATTER_ROLL | bb2020 | `bb2020/StepKickoffScatterRoll.java` | `bb2025/kickoff/StepKickoffScatterRoll.java` | `bb2020/step_kickoff_scatter_roll.rs` | 199 / 169 |
 | 63 | PRAYERS | bb2020 | `bb2020/StepPrayers.java` | `bb2025/start/StepPrayers.java` | `bb2020/step_prayers.rs` | 90 / 76 |
 | 71 | PICK_UP | bb2020 | `bb2020/move/StepPickUp.java` | `bb2025/move/StepPickUp.java` | `bb2020/move_/step_pick_up.rs` | 192 / 168 |
 | 84 | STAND_UP | bb2016 | `bb2016/StepStandUp.java` | `bb2025/move/StepStandUp.java` | `bb2016/step_stand_up.rs` | 161 / 131 |

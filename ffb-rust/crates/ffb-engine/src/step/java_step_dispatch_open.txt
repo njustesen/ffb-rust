@@ -33,16 +33,12 @@ INIT_BOMB	bb2020	java=bb2020/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_FEEDING	bb2016	java=bb2016/StepInitFeeding	rust=bb2025/StepInitFeeding
 INIT_INDUCEMENT	bb2016	java=bb2016/StepInitInducement	rust=bb2025/StepInitInducement
 INIT_INDUCEMENT	bb2020	java=bb2020/StepInitInducement	rust=bb2025/StepInitInducement
-INIT_KICKOFF	bb2016	java=mixed/StepInitKickoff	rust=bb2025/StepInitKickoff
-INIT_KICKOFF	bb2020	java=mixed/StepInitKickoff	rust=bb2025/StepInitKickoff
 INIT_MOVING	bb2020	java=bb2020/StepInitMoving	rust=bb2025/StepInitMoving
 INIT_SCATTER_PLAYER	bb2020	java=bb2020/StepInitScatterPlayer	rust=bb2025/StepInitScatterPlayer
 INIT_SELECTING	bb2020	java=bb2020/StepInitSelecting	rust=bb2025/StepInitSelecting
 INTERCEPT	bb2016	java=bb2016/StepIntercept	rust=bb2025/StepIntercept
 INTERCEPT	bb2020	java=bb2020/StepIntercept	rust=bb2025/StepIntercept
 JUMP	bb2020	java=bb2020/StepJump	rust=bb2025/StepJump
-KICKOFF	bb2016	java=mixed/StepKickoff	rust=bb2025/StepKickoff
-KICKOFF	bb2020	java=mixed/StepKickoff	rust=bb2025/StepKickoff
 MISSED_PASS	bb2020	java=bb2020/StepMissedPass	rust=bb2025/StepMissedPass
 MOVE_BALL_AND_CHAIN	bb2016	java=bb2016/StepMoveBallAndChain	rust=mixed/StepMoveBallAndChain
 MOVE_DODGE	bb2020	java=bb2020/StepMoveDodge	rust=bb2025/StepMoveDodge
