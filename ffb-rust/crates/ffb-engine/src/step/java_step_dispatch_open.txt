@@ -34,7 +34,6 @@ MOVE_BALL_AND_CHAIN	bb2016	java=bb2016/StepMoveBallAndChain	rust=mixed/StepMoveB
 PASS	bb2016	java=bb2016/StepPass	rust=bb2025/StepPass
 PASS	bb2020	java=bb2020/StepPass	rust=bb2025/StepPass
 PASS_BLOCK	bb2016	java=bb2016/StepPassBlock	rust=mixed/StepPassBlock
-PRAYERS	bb2020	java=bb2020/StepPrayers	rust=bb2025/StepPrayers
 RIGHT_STUFF	bb2020	java=bb2020/StepRightStuff	rust=bb2025/StepRightStuff
 SPECIAL_EFFECT	bb2016	java=bb2016/StepSpecialEffect	rust=bb2025/StepSpecialEffect
 SPECIAL_EFFECT	bb2020	java=bb2020/StepSpecialEffect	rust=bb2025/StepSpecialEffect

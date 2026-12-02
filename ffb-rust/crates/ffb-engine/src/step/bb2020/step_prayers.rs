@@ -59,7 +59,7 @@ impl StepPrayers {
     fn execute_step(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let max_prayers = game.options.get_int("inducementPrayersMax").unwrap_or(0);
         let prayer_cost = {
-            let c = game.options.get_int("inducementPrayersCost").unwrap_or(0);
+            let c = game.options.get_int(game_option_id::INDUCEMENT_PRAYERS_COST).unwrap_or(0);
             if c <= 0 { 50_000 } else { c }
         };
 
@@ -102,17 +102,21 @@ impl StepPrayers {
                 game.team_away.id.clone()
             };
 
+            // Java: while (prayerAmount-- > 0) { Collections.shuffle(availablePrayerRolls);
+            //   int roll = availablePrayerRolls.remove(0); sequence.add(StepId.PRAYER, ...); }
+            // `Collections.shuffle` draws from java.util.Collections' own Random, NOT the game
+            // dice (§Q2.8), and the sequence is authored in draw order (the stack reverses it).
+            let _ = rng;
             let mut seq: Vec<SequenceStep> = Vec::new();
             for _ in 0..prayer_amount {
-                let idx = rng.range(available_rolls.len());
-                let roll = available_rolls.remove(idx);
-                let mut step = SequenceStep::new(StepId::Prayer);
-                step.params.push(StepParameter::PrayerRoll(roll));
-                step.params.push(StepParameter::TeamId(praying_team_id.clone()));
-                seq.push(step);
+                ffb_model::util::java_random::collections_shuffle(
+                    &mut available_rolls, &mut game.collections_rng.lock());
+                let roll = available_rolls.remove(0);
+                seq.push(SequenceStep::with_params(StepId::Prayer, vec![
+                    StepParameter::PrayerRoll(roll),
+                    StepParameter::TeamId(praying_team_id.clone()),
+                ]));
             }
-            // Stack is LIFO: reverse so first prayer runs first.
-            seq.reverse();
             // Java: getResult().addReport(new ReportPrayerAmount(tvHome, tvAway, prayerAmount, homeTeamReceivesPrayers))
             game.report_list.add(ReportPrayerAmount::new(self.tv_home, self.tv_away, prayer_amount, home_team_receives));
             return StepOutcome::next().with_event(prayer_amount_event).push_seq(seq);
@@ -133,6 +137,36 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2020)
+    }
+
+    /// Java StepFactory: a BB2020 game builds `bb2020.StepPrayers`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::Prayers, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::step_prayers::"));
+    }
+
+    /// Java draws the prayers with `Collections.shuffle`, which has its own Random: the game
+    /// dice are not touched.
+    #[test]
+    fn drawing_prayers_rolls_no_game_dice() {
+        let mut game = make_game();
+        game.options.set("inducementPrayersCost", "50000");
+        let mut step = StepPrayers::new();
+        step.tv_home = 1_000_000;
+        step.tv_away = 1_150_000; // 3 prayers
+        let mut rng = GameRng::new(5);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.pushes[0].len(), 3);
+        assert_eq!(rng.call_count, 0);
+    }
+
+    /// Java bb2020: only the lower-TV team prays (bb2025 also runs bought prayers for both).
+    #[test]
+    fn the_bb2025_bought_prayer_keys_are_not_parameters() {
+        let mut step = StepPrayers::new();
+        assert!(!step.set_parameter(&StepParameter::PrayersBoughtHome(2)));
+        assert!(!step.set_parameter(&StepParameter::PrayersBoughtAway(2)));
     }
 
     #[test]
