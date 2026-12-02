@@ -52,7 +52,6 @@ INTERCEPT	bb2020	java=bb2020/StepIntercept	rust=bb2025/StepIntercept
 JUMP	bb2020	java=bb2020/StepJump	rust=bb2025/StepJump
 KICKOFF	bb2016	java=mixed/StepKickoff	rust=bb2025/StepKickoff
 KICKOFF	bb2020	java=mixed/StepKickoff	rust=bb2025/StepKickoff
-KICKOFF_RESULT_ROLL	bb2020	java=bb2020/StepKickoffResultRoll	rust=bb2025/StepKickoffResultRoll
 KICKOFF_SCATTER_ROLL	bb2020	java=bb2020/StepKickoffScatterRoll	rust=bb2025/StepKickoffScatterRoll
 MISSED_PASS	bb2020	java=bb2020/StepMissedPass	rust=bb2025/StepMissedPass
 MOVE_BALL_AND_CHAIN	bb2016	java=bb2016/StepMoveBallAndChain	rust=mixed/StepMoveBallAndChain
