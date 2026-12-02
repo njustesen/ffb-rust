@@ -7,7 +7,7 @@ Every step and edition where `make_step_for` builds another class than Java's `S
 that edition and the Java class whose port serves it today; `twin` = the Rust file of the edition's
 class with its code lines against the Java class's.
 
-**82 open rows: 0 with identical Java code, 19 that differ by 1-20 lines, 63 larger; 4 have no Rust twin file.**
+**77 open rows: 0 with identical Java code, 14 that differ by 1-20 lines, 63 larger; 4 have no Rust twin file.**
 
 | java diff | step | edition | Java class | served today by the port of | Rust twin | twin / Java lines |
 |---:|---|---|---|---|---|---:|
@@ -16,17 +16,12 @@ class with its code lines against the Java class's.
 | 3 | BLOOD_LUST | bb2020 | `bb2020/shared/StepBloodLust.java` | `bb2025/shared/StepBloodLust.java` | `bb2020/shared/step_blood_lust.rs` | 198 / 92 |
 | 3 | KICKOFF | bb2016 | `mixed/kickoff/StepKickoff.java` | `bb2025/kickoff/StepKickoff.java` | `mixed/kickoff/step_kickoff.rs` | 49 / 64 |
 | 3 | KICKOFF | bb2020 | `mixed/kickoff/StepKickoff.java` | `bb2025/kickoff/StepKickoff.java` | `mixed/kickoff/step_kickoff.rs` | 49 / 64 |
-| 3 | TAKE_ROOT | bb2020 | `bb2020/shared/StepTakeRoot.java` | `bb2025/shared/StepTakeRoot.java` | `bb2020/shared/step_take_root.rs` | 171 / 86 |
-| 4 | DROP_DIVING_TACKLER | bb2016 | `bb2016/StepDropDivingTackler.java` | `mixed/move/StepDropDivingTackler.java` | `bb2016/step_drop_diving_tackler.rs` | 55 / 64 |
-| 6 | FOUL_APPEARANCE | bb2016 | `bb2016/StepFoulAppearance.java` | `mixed/StepFoulAppearance.java` | `bb2016/step_foul_appearance.rs` | 112 / 59 |
 | 6 | INTERCEPT | bb2020 | `bb2020/pass/StepIntercept.java` | `bb2025/pass/StepIntercept.java` | `bb2020/pass/step_intercept.rs` | 267 / 187 |
 | 7 | HAIL_MARY_PASS | bb2020 | `bb2020/pass/StepHailMaryPass.java` | `bb2025/pass/StepHailMaryPass.java` | `bb2020/pass/step_hail_mary_pass.rs` | 160 / 83 |
 | 12 | BLITZ_TURN | bb2020 | `bb2020/StepBlitzTurn.java` | `bb2025/kickoff/StepBlitzTurn.java` | `bb2020/step_blitz_turn.rs` | 79 / 57 |
-| 14 | RESOLVE_PASS | bb2020 | `bb2020/pass/StepResolvePass.java` | `bb2025/pass/StepResolvePass.java` | `bb2020/pass/step_resolve_pass.rs` | 174 / 108 |
 | 15 | END_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepEndScatterPlayer.java` | `bb2025/ttm/StepEndScatterPlayer.java` | `bb2020/ttm/step_end_scatter_player.rs` | 83 / 98 |
 | 16 | INIT_FEEDING | bb2020 | `bb2020/shared/StepInitFeeding.java` | `bb2025/shared/StepInitFeeding.java` | `bb2020/shared/step_init_feeding.rs` | 222 / 193 |
 | 16 | MISSED_PASS | bb2020 | `bb2020/pass/StepMissedPass.java` | `bb2025/pass/StepMissedPass.java` | `bb2020/pass/step_missed_pass.rs` | 208 / 170 |
-| 16 | TAKE_ROOT | bb2016 | `bb2016/StepTakeRoot.java` | `bb2025/shared/StepTakeRoot.java` | `bb2016/step_take_root.rs` | 122 / 81 |
 | 17 | CATCH_SCATTER_THROW_IN | bb2020 | `bb2020/shared/StepCatchScatterThrowIn.java` | `bb2025/shared/StepCatchScatterThrowIn.java` | `bb2020/shared/step_catch_scatter_throw_in.rs` | 798 / 685 |
 | 19 | BREATHE_FIRE | bb2020 | `bb2020/StepBreatheFire.java` | `bb2025/block/StepBreatheFire.java` | `bb2020/step_breathe_fire.rs` | 204 / 167 |
 | 19 | END_FEEDING | bb2020 | `bb2020/shared/StepEndFeeding.java` | `bb2025/shared/StepEndFeeding.java` | `bb2020/shared/step_end_feeding.rs` | 95 / 89 |

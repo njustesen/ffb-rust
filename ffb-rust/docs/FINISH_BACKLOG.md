@@ -582,3 +582,26 @@ unit-tested per edition but still reached by no parity game: R3.6 owns that.
   serves bb2016 + bb2020 without `updatePlayerStateDependentProperties` in InitKickoff and with
   the bb2025 `StateMechanic`).
 - Open rows: 118 at the start, **82 now**.
+
+**2026-12-02 21:40, batch six (unit-green, engine 7,836 passed; gate after batch five's).**
+- bb2016 DROP_DIVING_TACKLER: the twin was faithful except one publish (PLAYER_ENTERING_SQUARE
+  is the mixed class's); routed. bb2016 FOUL_APPEARANCE: the bb2016 failure path (hasBlocked +
+  turnStarted + goto, nothing else) moved out of the mixed file into its own class, with its own
+  five tests.
+- bb2020 RESOLVE_PASS: deflection branch as Java has it. **New against the shared file:** when a
+  deflection is also an outright catch, bb2020 moves only a bomb in this step, not the ball.
+- TAKE_ROOT for bb2016 and bb2020: three classes now. bb2016: recoverTacklezones, no
+  startedStanding, `setGoingForIt(false)`, no thrower on PASS_MOVE / HAND_OVER_MOVE, no
+  KICK_EM_BLITZ arm. bb2020: no startedStanding, no SECURE_THE_BALL / PUNT_MOVE.
+  **Still a stub in all three:** `cancel_take_root_player_action` does not call
+  `UtilServerPlayerMove.updateMoveSquares` where Java does (MOVE and friends); not changed
+  tonight because the client-view suites are frozen (cert14).
+- Tool for twins whose copied tests are another edition's: `cut_tests.py` (scratchpad; replaces
+  the `#[cfg(test)]` module of a file by another file's contents, read-then-write). Worth moving
+  into `scripts/` if used again.
+- **GUI finding (R5.10):** the generated bb2025 roster XML has no `<baseIconPath>`, `<portrait>`
+  or `<iconSet>`, so a human sees no player icons. `play_bot.py` works around it with a private
+  copy of the server files (`prepare_server_dir`, icons taken from the LRB6 roster of the race).
+  The real fix is in `scripts/gen_java_parity_data.py` (and the Rust roster JSON), after cert14:
+  a roster change is a cert-relevant data change.
+- Open rows now: **77** (`docs/DISPATCH_WORKLIST.md`).
