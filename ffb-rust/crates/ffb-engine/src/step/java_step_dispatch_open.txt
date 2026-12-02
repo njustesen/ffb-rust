@@ -22,7 +22,6 @@ END_BOMB	bb2016	java=bb2016/StepEndBomb	rust=mixed/StepEndBomb
 END_FEEDING	bb2016	java=bb2016/StepEndFeeding	rust=bb2025/StepEndFeeding
 END_FEEDING	bb2020	java=bb2020/StepEndFeeding	rust=bb2025/StepEndFeeding
 END_FOULING	bb2020	java=bb2020/StepEndFouling	rust=bb2025/StepEndFouling
-END_FURIOUS_OUTBURST	bb2020	java=bb2020/StepEndFuriousOutburst	rust=bb2025/StepEndFuriousOutburst
 END_INDUCEMENT	bb2016	java=bb2016/StepEndInducement	rust=bb2025/StepEndInducement
 END_INDUCEMENT	bb2020	java=bb2020/StepEndInducement	rust=bb2025/StepEndInducement
 END_MOVING	bb2020	java=bb2020/StepEndMoving	rust=bb2025/StepEndMoving
