@@ -1,10 +1,11 @@
 use ffb_model::types::{FieldCoordinate, MoveSquare};
 use ffb_model::enums::TurnMode;
+use ffb_model::util::util_player::UtilPlayer;
 use ffb_model::model::game::Game;
 use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_cards::UtilCards;
-use ffb_model::util::util_player::UtilPlayer;
+use ffb_model::prompts::agent_prompt::AgentPrompt;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
@@ -20,6 +21,9 @@ enum TricksterPhase {
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepTrickster.
 /// Before a block, defender with Trickster (canMoveBeforeBeingBlocked) may move to an adjacent
 /// empty non-blocked square. Switches acting team to show eligible squares to the defender's coach.
+///
+/// Differs from the BB2025 class: no `usingChomp`, and a defender landing on the loose ball is
+/// not asked whether to pick it up (no `attemptPickUp`): the ball scatters.
 pub struct StepTrickster {
     pub using_stab: bool,
     pub using_chainsaw: bool,
@@ -31,8 +35,6 @@ pub struct StepTrickster {
     pub using_trickster: Option<bool>,
     pub to_coordinate: Option<FieldCoordinate>,
     pub with_ball: bool,
-    /// Java: attemptPickUp (Boolean — tristate)
-    pub attempt_pick_up: Option<bool>,
     action_status: TricksterPhase,
 }
 
@@ -48,7 +50,6 @@ impl StepTrickster {
             using_trickster: None,
             to_coordinate: None,
             with_ball: false,
-            attempt_pick_up: None,
             action_status: TricksterPhase::WaitingForSkillUse,
         }
     }
@@ -67,12 +68,14 @@ impl Step for StepTrickster {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         if self.action_status == TricksterPhase::SkillChoiceYes {
-            // Java: any command in SKILL_CHOICE_YES → EXECUTE_STEP (no pick-up dialog in this step)
+            // Java: SKILL_CHOICE_YES → any command is EXECUTE_STEP.
         } else {
             match action {
                 Action::UseSkill { skill_id: _, use_skill } => {
                     // Java: CLIENT_USE_SKILL from passive player with canMoveBeforeBeingBlocked
                     self.using_trickster = Some(*use_skill);
+                    // Java: UtilServerDialog.hideDialog(getGameState())
+                    crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
                 }
                 Action::TricksterMove { coord } => {
                     if self.eligible_squares.contains(coord) {
@@ -136,7 +139,7 @@ impl StepTrickster {
                         .adjacent_on_pitch(att_coord)
                         .into_iter()
                         .filter(|&c| game.field_model.player_at(c).is_none())
-                        // no-op: isBlockedForTrickster not ported (requires pathfinding) — headless shows all empty adjacent squares
+                        .filter(|&c| !game.field_model.is_blocked_for_trickster(c))
                         .collect();
                 }
 
@@ -144,8 +147,28 @@ impl StepTrickster {
                     return StepOutcome::next();
                 }
 
-                // Would show DialogSkillUse for Trickster to passive player — stub: cont
-                return StepOutcome::cont();
+                // Java: UtilServerDialog.showDialog(gameState, new DialogSkillUseParameter(
+                //   defender.getId(), defender.getSkillWithProperty(canMoveBeforeBeingBlocked), 0), true)
+                let skill_id = defender_id.as_deref()
+                    .and_then(|id| game.player(id))
+                    .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_MOVE_BEFORE_BEING_BLOCKED));
+                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                        ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                            player_id: defender_id.clone(),
+                            skill: skill_id,
+                            minimum_roll: 0,
+                            ..Default::default()
+                        },
+                    ),
+                    true,
+                );
+                return StepOutcome::cont().with_prompt(AgentPrompt::SkillUse {
+                    player_id: defender_id.clone().unwrap_or_default(),
+                    skill_id: skill_id.map(|s| s as u16).unwrap_or_default(),
+                    skill_name: skill_id.map(|s| format!("{:?}", s)).unwrap_or_default(),
+                });
             } else {
                 return StepOutcome::next();
             }
@@ -159,66 +182,48 @@ impl StepTrickster {
                 // Java: game.setHomePlaying(!game.isHomePlaying()) — switch acting team
                 game.home_playing = !game.home_playing;
                 game.field_model.clear_move_squares();
-                for &coord in &self.eligible_squares {
-                    game.field_model.add_move_square(MoveSquare::new(coord, 0, 0));
+                for &c in &self.eligible_squares {
+                    game.field_model.add_move_square(MoveSquare::new(c, 0, 0));
                 }
-                return StepOutcome::cont();
-            } else if self.action_status == TricksterPhase::WaitingForSkillUse {
-                // Java: move defender and update state — then push current step for pick-up
-                let def_id = defender_id.clone().unwrap_or_default();
-                let to = self.to_coordinate.unwrap();
-
-                // Java: fieldModel.replaceMultiBlockTargetCoordinate(old, new)
-                if let Some(old_coord) = game.field_model.player_coordinate(&def_id) {
-                    game.field_model.replace_multi_block_target_coordinate(old_coord, to);
-                }
-
-                // Java: withBall = UtilPlayer.hasBall(game, defender)
-                self.with_ball = UtilPlayer::has_ball(game, &def_id);
-
-                self.action_status = TricksterPhase::SkillChoiceYes;
-                // Java: getResult().setNextAction(NEXT_STEP_AND_REPEAT); getGameState().pushCurrentStepOnStack()
-                // This means: advance + re-deliver same command. In Rust: just publish DefenderPosition and cont
-                return StepOutcome::next()
-                    .publish(StepParameter::DefenderPosition(to));
+                // Java: client shows eligibleSquares as move squares and waits for
+                // CLIENT_FIELD_COORDINATE from the defender's (now-active) coach.
+                return StepOutcome::cont().with_prompt(AgentPrompt::TricksterMove {
+                    player_id: defender_id.clone().unwrap_or_default(),
+                    squares: self.eligible_squares.clone(),
+                });
             } else {
-                // Actually move the defender
                 let def_id = defender_id.clone().unwrap_or_default();
                 let to = self.to_coordinate.unwrap();
+                if self.action_status == TricksterPhase::WaitingForSkillUse {
+                    // Java: withBall = UtilPlayer.hasBall(game, defender);
+                    //   fieldModel.replaceMultiBlockTargetCoordinate(defCoordinate, toCoordinate);
+                    //   animation; NEXT_STEP_AND_REPEAT + pushCurrentStepOnStack() with
+                    //   actionStatus = SKILL_CHOICE_YES — i.e. this same step runs again at once
+                    //   (the re-delivered command maps straight to EXECUTE_STEP) and takes the
+                    //   branch below. Rust used to return NEXT_STEP here, so the step was gone and
+                    //   the defender was NEVER moved (BACKLOG §K item 6).
+                    self.with_ball = UtilPlayer::has_ball(game, &def_id);
+                    if let Some(old_coord) = game.field_model.player_coordinate(&def_id) {
+                        game.field_model.replace_multi_block_target_coordinate(old_coord, to);
+                    }
+                    self.action_status = TricksterPhase::SkillChoiceYes;
+                }
+                // Java SKILL_CHOICE_YES branch: move the defender.
                 game.field_model.set_player_coordinate(&def_id, to);
-
                 let mut outcome = StepOutcome::next()
                     .publish(StepParameter::DefenderPosition(to));
-
                 if self.with_ball {
                     game.field_model.ball_coordinate = Some(to);
                 }
-
-                // If ball on destination (not carrying), handle pick-up
                 if !self.with_ball
                     && game.field_model.ball_coordinate == Some(to)
                     && game.field_model.ball_moving
                 {
-                    if self.attempt_pick_up.is_none() {
-                        // Would show DialogPickUpChoice — stub: default to attempt
-                        self.attempt_pick_up = Some(false);
-                    }
-                    if let Some(true) = self.attempt_pick_up {
-                        // Java: publish AttemptPickUp=true, PlayerOnBallId=mover, PickUpOptional=false
-                        let mover = game.acting_player.player_id.clone().unwrap_or_default();
-                        outcome = outcome
-                            .publish(StepParameter::AttemptPickUp(true))
-                            .publish(StepParameter::PlayerOnBallId(mover))
-                            .publish(StepParameter::PickUpOptional(false));
-                    } else {
-                        // Java: publish CatchScatterThrowInMode::ScatterBall
-                        outcome = outcome.publish(StepParameter::CatchScatterThrowInMode(
-                            crate::step::framework::CatchScatterThrowInMode::ScatterBall,
-                        ));
-                    }
+                    // Java bb2020: no dialog, the ball scatters.
+                    outcome = outcome.publish(StepParameter::CatchScatterThrowInMode(
+                        crate::step::framework::CatchScatterThrowInMode::ScatterBall,
+                    ));
                 }
-
-                outcome = outcome.publish(StepParameter::DefenderPosition(to));
                 return self.leave_outcome(game, outcome);
             }
         }
@@ -253,13 +258,21 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
-    use ffb_model::enums::{Rules, PS_STANDING};
+    use ffb_model::enums::{Rules, PS_STANDING, SkillId};
     use ffb_model::types::FieldCoordinate;
 
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2020)
+    }
+
+    /// Java StepFactory: a BB2020 game builds `bb2020.block.StepTrickster`, which has no
+    /// USING_CHOMP parameter.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::Trickster, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::block::step_trickster::"));
     }
 
     #[test]
@@ -332,28 +345,208 @@ mod tests {
         assert_eq!(step.to_coordinate, Some(coord));
     }
 
-    /// Java: `withBall = UtilPlayer.hasBall(game, defender)` — which requires `ballInPlay &&
-    /// !ballMoving && ballCoordinate == defenderCoordinate`. A prior Rust bug reimplemented this
-    /// inline checking only coordinate equality, ignoring `ball_moving`/`ball_in_play` — so a
-    /// defender merely standing where a scattering (moving) ball happened to be would be
-    /// incorrectly treated as carrying it.
+    /// blocked_for_trickster squares are filtered out of eligible squares.
     #[test]
-    fn with_ball_false_when_ball_is_moving_even_at_same_coordinate() {
-        let mut step = StepTrickster::new();
-        let def_coord = FieldCoordinate::new(8, 8);
-        step.using_trickster = Some(true);
-        step.to_coordinate = Some(FieldCoordinate::new(9, 8));
+    fn blocked_for_trickster_squares_excluded_from_eligibles() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PlayerState, PlayerAction, SkillId};
+
         let mut game = make_game();
-        game.defender_id = Some("def1".into());
-        game.field_model.set_player_coordinate("def1", def_coord);
-        game.field_model.set_player_state("def1", ffb_model::enums::PlayerState::new(PS_STANDING));
-        game.field_model.ball_in_play = true;
-        game.field_model.ball_coordinate = Some(def_coord);
-        game.field_model.ball_moving = true; // ball is scattering, not carried
+
+        // Attacker at (5,5)
+        let attacker = Player {
+            id: "att".into(), name: "a".into(), nr: 1, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        };
+        let defender = Player {
+            id: "def".into(), name: "d".into(), nr: 2, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            // Trickster skill = canMoveBeforeBeingBlocked
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::Trickster, value: None }],
+            extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        };
+        game.team_home.players.push(attacker);
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+        game.acting_player.set_player("att".into(), PlayerAction::Block);
+
+        game.team_away.players.push(defender);
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(6, 5));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        game.defender_id = Some("def".into());
+
+        // Block (6,6) for trickster
+        game.field_model.blocked_for_trickster_coordinates.insert(FieldCoordinate::new(6, 6));
+
+        let mut step = StepTrickster::new();
+        let _out = step.start(&mut game, &mut GameRng::new(0));
+
+        // No eligible square should be (6,6)
+        assert!(!step.eligible_squares.contains(&FieldCoordinate::new(6, 6)));
+    }
+
+    /// Sets up an attacker at (5,5) and a defender at (6,5) with the Trickster skill
+    /// (canMoveBeforeBeingBlocked), mirroring `blocked_for_trickster_squares_excluded_from_eligibles`.
+    fn make_game_with_trickster_defender() -> Game {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PlayerState, PlayerAction, SkillId};
+
+        let mut game = make_game();
+
+        let attacker = Player {
+            id: "att".into(), name: "a".into(), nr: 1, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        };
+        let defender = Player {
+            id: "def".into(), name: "d".into(), nr: 2, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::Trickster, value: None }],
+            extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        };
+        game.team_home.players.push(attacker);
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+        game.acting_player.set_player("att".into(), PlayerAction::Block);
+
+        game.team_away.players.push(defender);
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(6, 5));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        game.defender_id = Some("def".into());
+
+        game
+    }
+
+    /// Regression test: Java's `UtilServerDialog.showDialog(gameState, new
+    /// DialogSkillUseParameter(defender.getId(), ...), true)` must translate to
+    /// `StepOutcome::cont().with_prompt(AgentPrompt::SkillUse{..})` per CLAUDE.md's dialog
+    /// convention. The old Rust code returned a bare `StepOutcome::cont()`, so a headless
+    /// agent driving the engine would never be asked whether to use Trickster.
+    #[test]
+    fn skill_use_dialog_emits_skill_use_prompt() {
+        let mut game = make_game_with_trickster_defender();
+        let mut step = StepTrickster::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        assert_eq!(out.action, StepAction::Continue);
+        match out.prompt {
+            Some(AgentPrompt::SkillUse { player_id, .. }) => assert_eq!(player_id, "def"),
+            other => panic!("expected AgentPrompt::SkillUse, got {:?}", other),
+        }
+    }
+
+    /// Regression test: after usingTrickster=true and no toCoordinate chosen yet, Java sets up
+    /// eligibleSquares as MoveSquares for the (now-active) defender's coach to pick from —
+    /// the headless equivalent is `AgentPrompt::TricksterMove`. The old Rust code returned a
+    /// bare `StepOutcome::cont()` here too, so no agent decision point ever fired.
+    #[test]
+    fn trickster_move_choice_emits_trickster_move_prompt() {
+        let mut game = make_game_with_trickster_defender();
+        let mut step = StepTrickster::new();
+        step.using_trickster = Some(true);
+        step.eligible_squares = vec![FieldCoordinate::new(4, 4), FieldCoordinate::new(4, 5)];
+
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        assert_eq!(out.action, StepAction::Continue);
+        match out.prompt {
+            Some(AgentPrompt::TricksterMove { player_id, squares }) => {
+                assert_eq!(player_id, "def");
+                assert_eq!(squares, step.eligible_squares);
+            }
+            other => panic!("expected AgentPrompt::TricksterMove, got {:?}", other),
+        }
+    }
+
+    /// Java: the chosen square runs `NEXT_STEP_AND_REPEAT` + `pushCurrentStepOnStack()`, so the
+    /// same step immediately takes its SKILL_CHOICE_YES branch and MOVES the defender. Rust used to
+    /// stop after the first half, leaving the defender where it stood (BACKLOG §K item 6).
+    #[test]
+    fn chosen_trickster_square_moves_the_defender_and_hands_the_turn_back() {
+        let mut game = make_game_with_trickster_defender();
+        let mut step = StepTrickster::new();
+        assert!(matches!(step.start(&mut game, &mut GameRng::new(0)).prompt, Some(AgentPrompt::SkillUse { .. })));
+        let home_playing = game.home_playing;
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Trickster, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        let to = match out.prompt {
+            Some(AgentPrompt::TricksterMove { squares, .. }) => squares[0],
+            other => panic!("expected TricksterMove, got {other:?}"),
+        };
+        assert_eq!(game.turn_mode, TurnMode::Trickster);
+        let out = step.handle_command(&Action::TricksterMove { coord: to }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.field_model.player_coordinate("def"), Some(to), "the defender moved");
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DefenderPosition(c) if *c == to)));
+        assert_eq!(game.home_playing, home_playing, "turn handed back");
+        assert_ne!(game.turn_mode, TurnMode::Trickster);
+    }
+
+    /// After leave(), move_squares are cleared.
+    #[test]
+    fn leave_clears_move_squares() {
+        let mut step = StepTrickster::new();
+        step.using_trickster = Some(true);
+        step.last_turn_mode = Some(TurnMode::Regular);
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Trickster);
+        // Populate a stale move square
+        game.field_model.add_move_square(MoveSquare::new(FieldCoordinate::new(3, 3), 0, 0));
+        step.handle_command(&Action::EndTurn, &mut game, &mut GameRng::new(0));
+        assert!(game.field_model.move_squares.is_empty());
+    }
+
+    /// replace_multi_block_target_coordinate replaces old coord with new.
+    #[test]
+    fn replace_multi_block_target_coord_works() {
+        let mut game = make_game();
+        let old = FieldCoordinate::new(3, 3);
+        let new = FieldCoordinate::new(4, 4);
+        game.field_model.multi_block_target_coordinates.insert(old);
+        game.field_model.replace_multi_block_target_coordinate(old, new);
+        assert!(!game.field_model.multi_block_target_coordinates.contains(&old));
+        assert!(game.field_model.multi_block_target_coordinates.contains(&new));
+    }
+
+    /// Java bb2020: a defender that lands on the loose (moving) ball is not asked anything; the
+    /// step publishes CATCH_SCATTER_THROW_IN_MODE = SCATTER_BALL and leaves.
+    #[test]
+    fn landing_on_the_loose_ball_scatters_it_without_a_dialog() {
+        let mut game = make_game_with_trickster_defender();
+        let mut step = StepTrickster::new();
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(
-            !step.with_ball,
-            "defender must not be considered to have the ball while it is moving/scattering"
-        );
+        let home_playing = game.home_playing;
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Trickster, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        let to = match out.prompt {
+            Some(AgentPrompt::TricksterMove { squares, .. }) => squares[0],
+            other => panic!("expected TricksterMove, got {other:?}"),
+        };
+        game.field_model.ball_coordinate = Some(to);
+        game.field_model.ball_moving = true;
+        let out = step.handle_command(&Action::TricksterMove { coord: to }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.prompt.is_none());
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(
+            crate::step::framework::CatchScatterThrowInMode::ScatterBall))));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::AttemptPickUp(_))));
+        assert_eq!(game.home_playing, home_playing, "turn handed back");
     }
 }

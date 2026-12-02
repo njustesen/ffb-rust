@@ -1,5 +1,5 @@
 use ffb_model::types::{FieldCoordinate, MoveSquare};
-use ffb_model::enums::{Rules, TurnMode};
+use ffb_model::enums::TurnMode;
 use ffb_model::util::util_player::UtilPlayer;
 use ffb_model::model::game::Game;
 use ffb_model::model::property::named_properties::NamedProperties;
@@ -226,35 +226,29 @@ impl StepTrickster {
                     && game.field_model.ball_coordinate == Some(to)
                     && game.field_model.ball_moving
                 {
-                    if game.rules == Rules::Bb2025 {
-                        // Java bb2025: showDialog(new DialogPickUpChoiceParameter(), true); CONTINUE --
-                        // before leave(), so the defender's coach answers. Both harnesses DECLINE
-                        // with no draw (ParityRunner's PICK_UP_CHOICE arm).
-                        if self.attempt_pick_up.is_none() {
-                            crate::util::util_server_dialog::UtilServerDialog::show_dialog(game,
-                                ffb_model::dialog::dialog_parameter_factory::DialogParameter::PickUpChoice(Default::default()),
-                                true);
-                            return StepOutcome::cont().with_prompt(AgentPrompt::PickUpChoice { player_id: def_id });
-                        }
-                        if self.attempt_pick_up == Some(true) {
-                            outcome = outcome.publish(StepParameter::AttemptPickUp(true));
-                        } else {
-                            outcome = outcome
-                                .publish(StepParameter::AttemptPickUp(false))
-                                .publish(StepParameter::CatchScatterThrowInMode(
-                                    crate::step::framework::CatchScatterThrowInMode::ScatterBall,
-                                ));
-                        }
-                        // Java: PLAYER_ON_BALL_ID = the DEFENDER, PICK_UP_OPTIONAL = true.
-                        outcome = outcome
-                            .publish(StepParameter::PlayerOnBallId(def_id.clone()))
-                            .publish(StepParameter::PickUpOptional(true));
-                    } else {
-                        // Java bb2020: no dialog, the ball scatters.
-                        outcome = outcome.publish(StepParameter::CatchScatterThrowInMode(
-                            crate::step::framework::CatchScatterThrowInMode::ScatterBall,
-                        ));
+                    // Java: showDialog(new DialogPickUpChoiceParameter(), true); CONTINUE --
+                    // before leave(), so the defender's coach answers. Both harnesses DECLINE
+                    // with no draw (ParityRunner's PICK_UP_CHOICE arm). (The bb2020 class, built
+                    // by the driver for a BB2020 game, has no dialog: the ball scatters.)
+                    if self.attempt_pick_up.is_none() {
+                        crate::util::util_server_dialog::UtilServerDialog::show_dialog(game,
+                            ffb_model::dialog::dialog_parameter_factory::DialogParameter::PickUpChoice(Default::default()),
+                            true);
+                        return StepOutcome::cont().with_prompt(AgentPrompt::PickUpChoice { player_id: def_id });
                     }
+                    if self.attempt_pick_up == Some(true) {
+                        outcome = outcome.publish(StepParameter::AttemptPickUp(true));
+                    } else {
+                        outcome = outcome
+                            .publish(StepParameter::AttemptPickUp(false))
+                            .publish(StepParameter::CatchScatterThrowInMode(
+                                crate::step::framework::CatchScatterThrowInMode::ScatterBall,
+                            ));
+                    }
+                    // Java: PLAYER_ON_BALL_ID = the DEFENDER, PICK_UP_OPTIONAL = true.
+                    outcome = outcome
+                        .publish(StepParameter::PlayerOnBallId(def_id.clone()))
+                        .publish(StepParameter::PickUpOptional(true));
                 }
                 return self.leave_outcome(game, outcome);
             }

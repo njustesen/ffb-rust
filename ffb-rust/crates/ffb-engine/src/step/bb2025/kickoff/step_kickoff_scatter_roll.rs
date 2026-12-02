@@ -162,14 +162,7 @@ impl StepKickoffScatterRoll {
             let kick_skill = self.kicking_player_id.as_deref()
                 .and_then(|pid| game.player(pid))
                 .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_REDUCE_KICK_DISTANCE));
-            // BB2020 runs this shared file too (driver.rs has no bb2020 KickoffScatterRoll arm), but
-            // Java's bb2020.StepKickoffScatterRoll shows DialogKickSkillParameter: keep the KickSkill
-            // prompt there, unchanged.
-            if kick_skill.is_some() && game.rules != ffb_model::enums::Rules::Bb2025 {
-                return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::KickSkill {
-                    player_id: self.kicking_player_id.clone().unwrap_or_default(),
-                });
-            }
+            // (BB2020 and BB2016 build their own classes, which show DialogKickSkillParameter.)
             if let Some(skill) = kick_skill {
                 // Java (bb2025 :124-126): showDialog(new DialogSkillUseParameter(kicker, skill, 0)) --
                 // a plain SKILL_USE dialog, NOT the DialogKickSkillParameter that bb2016 and this
@@ -285,18 +278,8 @@ impl StepKickoffScatterRoll {
         if let Some(b) = bounds {
             outcome = outcome.publish(StepParameter::KickoffBounds(b));
         }
-        // Java bb2020 StepKickoffScatterRoll:183-187: on the first kick-off of a half (half < 3,
-        // both turn counters 0) `UtilServerGame.handleChefRolls`. bb2025 rolls them in its own
-        // MASTER_CHEF step instead (§Q2.8: a bought chef, human vs halfling bb2020).
-        if game.rules == ffb_model::enums::Rules::Bb2020
-            && game.half < 3
-            && game.turn_data_home.turn_nr == 0
-            && game.turn_data_away.turn_nr == 0
-        {
-            let events = crate::step::bb2025::start::step_master_chef::StepMasterChef::new()
-                .handle_chef_rolls(game, rng);
-            outcome = outcome.with_events(events);
-        }
+        // bb2025 rolls the Master Chefs in its own MASTER_CHEF step (the bb2020 class rolls them
+        // at this point, §Q2.8).
         outcome
     }
 }

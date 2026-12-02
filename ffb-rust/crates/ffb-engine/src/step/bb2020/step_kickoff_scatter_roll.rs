@@ -1,20 +1,25 @@
-use ffb_model::enums::{Direction, SkillId};
+use ffb_model::enums::Direction;
 use ffb_model::events::GameEvent;
 use ffb_model::types::{FieldCoordinate, FieldCoordinateBounds};
 use ffb_model::model::game::Game;
+use ffb_model::model::property::named_properties::NamedProperties;
+use ffb_model::model::skill_use::SkillUse;
 use ffb_model::util::rng::GameRng;
 use ffb_model::report::mixed::report_event::ReportEvent;
+use ffb_model::report::report_kickoff_scatter::ReportKickoffScatter;
+use ffb_model::report::report_skill_use::ReportSkillUse;
 use crate::action::Action;
-use crate::mechanic::mixed::state_mechanic::StateMechanic;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 
 /// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.StepKickoffScatterRoll` (BB2020).
 ///
-/// Differs from BB2025 variant:
-/// - Kick skill halves `fScatterDistance` (integer division) rather than re-rolling as d3.
-/// - `findKickingPlayer` prefers players in CENTER_FIELD bounds, falls back to LOS.
-///   Within each group, prefers a player with `canReduceKickDistance` (Kick skill).
+/// Differs from the BB2025 class:
+/// - the direction (d8) and distance (d6) are rolled and reported BEFORE the Kick question;
+/// - the question is a `DialogKickSkillParameter` (both landing squares), not a skill-use dialog;
+/// - Kick halves the rolled distance (integer division) instead of rolling a d3;
+/// - the skill-use report is written when the scatter is applied, not on the command;
+/// - the Master Chef rolls happen here on the first kick-off of a half.
 ///
 /// Expects stepParameter KICKOFF_START_COORDINATE to be set by a preceding step.
 /// Sets stepParameter KICKING_PLAYER_COORDINATE for all steps on the stack.
@@ -37,8 +42,6 @@ pub struct StepKickoffScatterRoll {
     pub touchback: bool,
     /// Raw D8 roll for direction (for event reporting)
     pub scatter_direction_roll: i32,
-    /// Kicking player id (stored from phase 1 for SkillUse event in phase 2)
-    pub kicking_player_id: Option<String>,
 }
 
 impl StepKickoffScatterRoll {
@@ -52,7 +55,6 @@ impl StepKickoffScatterRoll {
             kickoff_bounds: None,
             touchback: false,
             scatter_direction_roll: 0,
-            kicking_player_id: None,
         }
     }
 }
@@ -69,13 +71,15 @@ impl Step for StepKickoffScatterRoll {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: CLIENT_USE_SKILL with canReduceKickDistance → sets fUseKickChoice
-        if let Action::UseSkill { use_skill, .. } = action {
-            if self.use_kick_choice.is_none() {
+        // Java: CLIENT_USE_SKILL whose skill has canReduceKickDistance → fUseKickChoice, EXECUTE_STEP.
+        // Any other command is UNHANDLED: the step keeps waiting.
+        if let Action::UseSkill { skill_id, use_skill } = action {
+            if skill_id.properties().contains(&NamedProperties::CAN_REDUCE_KICK_DISTANCE) {
                 self.use_kick_choice = Some(*use_skill);
+                return self.execute_step(game, rng);
             }
         }
-        self.execute_step(game, rng)
+        StepOutcome::cont()
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -93,137 +97,140 @@ impl StepKickoffScatterRoll {
             None => return StepOutcome::cont(),
         };
 
-        // Phase 1: roll direction + distance, find kicking player, show dialog or auto-resolve
-        if self.scatter_direction.is_none() {
-            let dir_roll = rng.d8();
-            let direction = Direction::for_roll(dir_roll).unwrap_or(Direction::North);
-            let distance = rng.d6();
+        // Java: Player<?> kickingPlayer = findKickingPlayer();
+        let kicking_player_id = Self::find_kicking_player_id(game);
+        // Java: skillReduceKickDistance = kickingPlayer.getSkillWithProperty(canReduceKickDistance)
+        let skill_reduce_kick_distance = kicking_player_id.as_deref()
+            .and_then(|id| game.player(id))
+            .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_REDUCE_KICK_DISTANCE));
 
+        if self.use_kick_choice.is_none() {
+            let roll_scatter_direction = rng.d8();
+            let direction = Direction::for_roll(roll_scatter_direction).unwrap_or(Direction::North);
             self.scatter_direction = Some(direction);
-            self.scatter_distance = distance;
-            self.scatter_direction_roll = dir_roll;
+            self.scatter_direction_roll = roll_scatter_direction;
+            self.scatter_distance = rng.d6();
 
-            // Find kicking player (prefers CENTER_FIELD, falls back to LOS)
-            let kicking_player_id = Self::find_kicking_player_id(game);
-            self.kicking_player_id = kicking_player_id.clone();
+            let ball_coordinate_end = start.step(direction, self.scatter_distance);
+            game.report_list.add(ReportKickoffScatter::new(
+                ball_coordinate_end,
+                direction,
+                roll_scatter_direction,
+                self.scatter_distance,
+            ));
 
-            self.kicking_player_coordinate = match kicking_player_id.as_deref() {
-                Some(id) => game.field_model.player_coordinate(id),
-                None => None,
-            };
-
-            // Default coordinate when no kicking player found
-            if self.kicking_player_coordinate.is_none() {
+            if let Some(kicker_id) = kicking_player_id.as_deref() {
+                self.kicking_player_coordinate = game.field_model.player_coordinate(kicker_id);
+                if skill_reduce_kick_distance.is_some() {
+                    let ball_coordinate_end_with_kick = start.step(direction, self.scatter_distance / 2);
+                    // Java: showDialog(new DialogKickSkillParameter(kickingPlayer.getId(),
+                    //   ballCoordinateEnd, ballCoordinateEndWithKick), false)
+                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                        game,
+                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::KickSkill(
+                            ffb_model::dialog::dialog_kick_skill_parameter::DialogKickSkillParameter {
+                                player_id: Some(kicker_id.to_string()),
+                                ball_coordinate: Some(ball_coordinate_end),
+                                ball_coordinate_with_kick: Some(ball_coordinate_end_with_kick),
+                            },
+                        ),
+                        false,
+                    );
+                    return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::KickSkill {
+                        player_id: kicker_id.to_string(),
+                    });
+                } else {
+                    self.use_kick_choice = Some(false);
+                }
+            } else {
                 self.kicking_player_coordinate = Some(if game.home_playing {
                     FieldCoordinate::new(0, 7)
                 } else {
                     FieldCoordinate::new(25, 7)
                 });
-            }
-
-            // Check if the kicking player has the Kick skill (canReduceKickDistance)
-            let has_kick_skill = kicking_player_id.as_deref()
-                .and_then(|id| game.player(id))
-                .map(|p| p.all_skill_ids()
-                    .any(|sk| sk == SkillId::Kick))
-                .unwrap_or(false);
-
-            if has_kick_skill {
-                // Java: show DialogKickSkillParameter; wait for client answer.
-                // client-only: DialogKickSkillParameter — headless auto-declines Kick skill
-                self.use_kick_choice = Some(false);
-            } else {
                 self.use_kick_choice = Some(false);
             }
         }
 
-        // Phase 2: apply scatter using (possibly halved) distance
-        if let (Some(direction), Some(use_kick)) = (self.scatter_direction, self.use_kick_choice) {
-            // BB2020: halve scatter distance (integer div) vs BB2025 which re-rolls d3
-            let distance = if use_kick { self.scatter_distance / 2 } else { self.scatter_distance };
+        let use_kick = match self.use_kick_choice {
+            Some(v) => v,
+            None => return StepOutcome::cont(),
+        };
+        let direction = self.scatter_direction.unwrap_or(Direction::North);
 
-            let ball_end = start.step(direction, distance);
-
-            // Walk back along the scatter path until we're on the field
-            let mut d = distance;
-            let mut last_valid = ball_end;
-            while !FieldCoordinateBounds::FIELD.is_in_bounds(last_valid) {
-                d -= 1;
-                if d < 0 {
-                    last_valid = start;
-                    break;
-                }
-                last_valid = start.step(direction, d);
+        // Java: int distance = fUseKickChoice ? fScatterDistance / 2 : fScatterDistance;
+        let mut distance = if use_kick { self.scatter_distance / 2 } else { self.scatter_distance };
+        let ball_coordinate_end = start.step(direction, distance);
+        let mut last_valid_coordinate = ball_coordinate_end;
+        while !FieldCoordinateBounds::FIELD.is_in_bounds(last_valid_coordinate) {
+            distance -= 1;
+            if distance < 0 {
+                // Not reachable from a kick-off square on the pitch; Java would loop here.
+                last_valid_coordinate = start;
+                break;
             }
+            last_valid_coordinate = start.step(direction, distance);
+        }
+        game.field_model.ball_in_play = false;
+        game.field_model.ball_coordinate = Some(last_valid_coordinate);
+        game.field_model.ball_moving = true;
 
-            game.field_model.ball_in_play = false;
-            game.field_model.ball_coordinate = Some(last_valid);
-            game.field_model.ball_moving = true;
+        if game.home_playing && FieldCoordinateBounds::HALF_AWAY.is_in_bounds(ball_coordinate_end) {
+            self.kickoff_bounds = Some(FieldCoordinateBounds::HALF_AWAY);
+        }
+        if !game.home_playing && FieldCoordinateBounds::HALF_HOME.is_in_bounds(ball_coordinate_end) {
+            self.kickoff_bounds = Some(FieldCoordinateBounds::HALF_HOME);
+        }
+        self.touchback = self.kickoff_bounds.is_none();
 
-            // Determine kickoff bounds (the receiving half)
-            let receiving_half = if game.home_playing {
-                FieldCoordinateBounds::HALF_AWAY
-            } else {
-                FieldCoordinateBounds::HALF_HOME
-            };
-
-            self.kickoff_bounds = if receiving_half.is_in_bounds(ball_end) {
-                Some(receiving_half)
-            } else {
-                None
-            };
-            self.touchback = self.kickoff_bounds.is_none();
-
-            if self.touchback {
-                game.field_model.out_of_bounds = true;
-                game.report_list.add(ReportEvent::new(Some("The ball lands out of bounds -> TOUCHBACK!!".into())));
-            }
-
-            // Java: addReport(new ReportSkillUse(kick, true, SkillUse.HALVE_KICKOFF_SCATTER))
-            let kick_event = if use_kick {
-                self.kicking_player_id.as_ref().map(|pid| GameEvent::SkillUse {
+        let mut kick_event = None;
+        if use_kick {
+            if let Some(skill) = skill_reduce_kick_distance {
+                game.report_list.add(ReportSkillUse::new(
+                    kicking_player_id.clone(),
+                    skill,
+                    true,
+                    SkillUse::HALVE_KICKOFF_SCATTER,
+                ));
+                kick_event = kicking_player_id.as_ref().map(|pid| GameEvent::SkillUse {
                     player_id: pid.clone(),
-                    skill_id: SkillId::Kick as u16,
+                    skill_id: skill as u16,
                     used: true,
-                })
-            } else { None };
-
-            // Java: if (game.getHalf() < 3 && turnDataHome.getTurnNr() == 0 && turnDataAway.getTurnNr() == 0)
-            //   → UtilServerGame.handleChefRolls — fires exactly once, at the very first kickoff of the half
-            //   (turnNr is reset to 0 for both teams at the start of each half and only increments on EndTurn).
-            let first_kickoff_of_half = game.turn_data_home.turn_nr == 0 && game.turn_data_away.turn_nr == 0;
-            if game.half < 3 && first_kickoff_of_half {
-                let _chef_events = StateMechanic::new().handle_chef_rolls(game, rng);
-                // Chef GameEvents are handled downstream; no report needed here.
+                });
             }
-
-            let kicking_coord = self.kicking_player_coordinate.unwrap();
-            let touchback = self.touchback;
-
-            // Java: addReport(new ReportKickoffScatter(direction, distance))
-            let mut outcome = StepOutcome::next()
-                .with_event(GameEvent::KickoffScatter {
-                    start: kicking_coord,
-                    direction: self.scatter_direction_roll,
-                    distance,
-                })
-                .publish(StepParameter::KickingPlayerCoordinate(kicking_coord))
-                .publish(StepParameter::Touchback(touchback));
-            if let Some(b) = self.kickoff_bounds {
-                outcome = outcome.publish(StepParameter::KickoffBounds(b));
-            }
-            if let Some(ev) = kick_event {
-                outcome = outcome.with_event(ev);
-            }
-            return outcome;
         }
 
-        // Waiting for skill dialog
-        StepOutcome::cont()
+        if self.touchback {
+            game.field_model.out_of_bounds = true;
+            game.report_list.add(ReportEvent::new(Some("The ball lands out of bounds -> TOUCHBACK!!".into())));
+        }
+
+        let kicking_coord = self.kicking_player_coordinate.unwrap_or(start);
+        let mut outcome = StepOutcome::next()
+            .with_event(GameEvent::KickoffScatter {
+                start: kicking_coord,
+                direction: self.scatter_direction_roll,
+                distance,
+            })
+            .publish(StepParameter::KickingPlayerCoordinate(kicking_coord))
+            .publish(StepParameter::Touchback(self.touchback));
+        if let Some(ev) = kick_event { outcome = outcome.with_event(ev); }
+        if let Some(b) = self.kickoff_bounds {
+            outcome = outcome.publish(StepParameter::KickoffBounds(b));
+        }
+
+        // Java: if (half < 3 && turnDataHome.getTurnNr() == 0 && turnDataAway.getTurnNr() == 0)
+        //   UtilServerGame.handleChefRolls(this, game) — the first kick-off of a half.
+        if game.half < 3 && game.turn_data_home.turn_nr == 0 && game.turn_data_away.turn_nr == 0 {
+            let events = crate::step::bb2025::start::step_master_chef::StepMasterChef::new()
+                .handle_chef_rolls(game, rng);
+            outcome = outcome.with_events(events);
+        }
+        outcome
     }
 
-    /// Java: `findKickingPlayer` — returns the id of the first player in the kicking team's
-    /// CENTER_FIELD bounds (or LOS if none), preferring players with the Kick skill.
+    /// Java: `findKickingPlayer` — the kicking team's players in CENTER_FIELD bounds (LOS bounds if
+    /// there are none); among them the first with `canReduceKickDistance`, else the first.
     fn find_kicking_player_id(game: &Game) -> Option<String> {
         let kicking_team = game.active_team();
         let center_bounds = if game.home_playing {
@@ -259,10 +266,9 @@ impl StepKickoffScatterRoll {
             return None;
         }
 
-        // Prefer player with Kick skill
         for id in &candidates {
             if let Some(p) = game.player(id) {
-                if p.all_skill_ids().any(|sk| sk == SkillId::Kick) {
+                if p.has_skill_property(NamedProperties::CAN_REDUCE_KICK_DISTANCE) {
                     return Some(id.clone());
                 }
             }
@@ -275,12 +281,93 @@ impl StepKickoffScatterRoll {
 mod tests {
     use super::*;
     use crate::step::framework::{StepAction, test_team};
-    use ffb_model::enums::Rules;
+    use ffb_model::enums::{Rules, SkillId};
     use ffb_model::model::game::Game;
     use ffb_model::util::rng::GameRng;
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+    }
+
+    fn add_kicker(game: &mut Game) {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::model::skill_def::SkillWithValue;
+        game.team_home.players.push(Player {
+            id: "kicker".into(), name: "kicker".into(), nr: 1,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::Kick, value: None }],
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("kicker", FieldCoordinate::new(6, 7));
+        game.field_model.set_player_state("kicker", PlayerState::new(PS_STANDING));
+        game.home_playing = true;
+    }
+
+    /// Java StepFactory: a BB2020 game builds `bb2020.StepKickoffScatterRoll`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::KickoffScatterRoll, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::step_kickoff_scatter_roll::"));
+    }
+
+    /// Java bb2020 :117-132: the d8 and the d6 are rolled and ReportKickoffScatter written BEFORE
+    /// the DialogKickSkillParameter is shown.
+    #[test]
+    fn a_kick_player_is_asked_after_the_roll() {
+        use ffb_model::report::report_id::ReportId;
+        let mut game = make_game();
+        add_kicker(&mut game);
+        let mut step = StepKickoffScatterRoll::new();
+        step.kickoff_start_coordinate = Some(FieldCoordinate::new(19, 7));
+        let mut rng = GameRng::new(3);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(&out.prompt, Some(ffb_model::prompts::AgentPrompt::KickSkill { player_id }) if player_id == "kicker"));
+        assert_eq!(rng.call_count, 2, "direction and distance are rolled before the question");
+        assert!(game.report_list.has_report(ReportId::KICKOFF_SCATTER));
+        assert!(game.field_model.ball_coordinate.is_none(), "the ball is placed only after the answer");
+    }
+
+    /// Java bb2020 :148: `distance = fUseKickChoice ? fScatterDistance / 2 : fScatterDistance` — no
+    /// further die — and :168 the skill-use report is written when the scatter is applied.
+    #[test]
+    fn using_kick_halves_the_rolled_distance_without_a_new_die() {
+        use ffb_model::report::report_id::ReportId;
+        for use_skill in [true, false] {
+            let mut game = make_game();
+            add_kicker(&mut game);
+            // No Master Chef rolls in this test: not the first kick-off of the half.
+            game.turn_data_home.turn_nr = 1;
+            let mut step = StepKickoffScatterRoll::new();
+            let start = FieldCoordinate::new(19, 7);
+            step.kickoff_start_coordinate = Some(start);
+            let mut rng = GameRng::new(3);
+            step.start(&mut game, &mut rng);
+            let rolled = step.scatter_distance;
+            let direction = step.scatter_direction.unwrap();
+            let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Kick, use_skill }, &mut game, &mut rng);
+            assert_eq!(out.action, StepAction::NextStep);
+            assert_eq!(rng.call_count, 2, "the answer rolls nothing");
+            let expected = start.step(direction, if use_skill { rolled / 2 } else { rolled });
+            if FieldCoordinateBounds::FIELD.is_in_bounds(expected) {
+                assert_eq!(game.field_model.ball_coordinate, Some(expected));
+            }
+            assert_eq!(game.report_list.has_report(ReportId::SKILL_USE), use_skill);
+        }
+    }
+
+    /// Java: a command that is not CLIENT_USE_SKILL for the Kick skill is unhandled.
+    #[test]
+    fn another_command_keeps_the_step_waiting() {
+        let mut game = make_game();
+        add_kicker(&mut game);
+        let mut step = StepKickoffScatterRoll::new();
+        step.kickoff_start_coordinate = Some(FieldCoordinate::new(19, 7));
+        let mut rng = GameRng::new(3);
+        step.start(&mut game, &mut rng);
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(rng.call_count, 2);
     }
 
     #[test]
@@ -325,20 +412,13 @@ mod tests {
         let mut step = StepKickoffScatterRoll::new();
         step.kickoff_start_coordinate = Some(FieldCoordinate::new(13, 7));
         step.start(&mut game, &mut GameRng::new(0));
-        if let Some(coord) = game.field_model.ball_coordinate {
-            assert!(FieldCoordinateBounds::FIELD.is_in_bounds(coord),
-                "Ball placed off-field at {:?}", coord);
-        }
+        let coord = game.field_model.ball_coordinate.expect("ball placed");
+        assert!(FieldCoordinateBounds::FIELD.is_in_bounds(coord), "Ball placed off-field at {:?}", coord);
     }
 
     #[test]
     fn chef_rolls_fire_on_the_very_first_kickoff_of_the_game() {
         // Java: gate is `game.getHalf() < 3 && turnDataHome.getTurnNr() == 0 && turnDataAway.getTurnNr() == 0`.
-        // On a freshly-started game (half 1, turn_nr 0 for both teams — the actual game state at the
-        // very first kickoff), this must fire. The old Rust code gated on `first_turn_after_kickoff`,
-        // which defaults to `false` on a fresh game and is only set `true` by StepEndTurn's KICKOFF
-        // case *after* the first drive's EndTurn — so it would incorrectly skip chef rolls on the
-        // game's actual first kickoff.
         use ffb_model::inducement::inducement::Inducement;
         use ffb_model::inducement::usage::Usage;
 
@@ -354,19 +434,8 @@ mod tests {
             game.turn_data_away.rerolls
         }
 
-        {
-            let game = make_game();
-            assert_eq!(game.half, 1);
-            assert_eq!(game.turn_data_home.turn_nr, 0);
-            assert_eq!(game.turn_data_away.turn_nr, 0);
-            assert!(!game.turn_data_home.first_turn_after_kickoff, "fresh game has this flag false");
-        }
-
-        // Find a seed where the 2 home chefs steal at least one away re-roll.
         let stolen_seed = (0u64..2000).find(|&s| run(s) < 3);
-        let remaining = stolen_seed.map(run)
-            .expect("expected at least one seed where master chefs steal a re-roll");
-        assert!(remaining < 3,
+        assert!(stolen_seed.is_some(),
             "master chef rolls must fire on the game's first kickoff and steal an away re-roll");
     }
 

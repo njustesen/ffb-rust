@@ -45,7 +45,6 @@ INTERCEPT	bb2020	java=bb2020/StepIntercept	rust=bb2025/StepIntercept
 JUMP	bb2020	java=bb2020/StepJump	rust=bb2025/StepJump
 KICKOFF	bb2016	java=mixed/StepKickoff	rust=bb2025/StepKickoff
 KICKOFF	bb2020	java=mixed/StepKickoff	rust=bb2025/StepKickoff
-KICKOFF_SCATTER_ROLL	bb2020	java=bb2020/StepKickoffScatterRoll	rust=bb2025/StepKickoffScatterRoll
 MISSED_PASS	bb2020	java=bb2020/StepMissedPass	rust=bb2025/StepMissedPass
 MOVE_BALL_AND_CHAIN	bb2016	java=bb2016/StepMoveBallAndChain	rust=mixed/StepMoveBallAndChain
 MOVE_DODGE	bb2020	java=bb2020/StepMoveDodge	rust=bb2025/StepMoveDodge
@@ -67,7 +66,6 @@ SWARMING	bb2020	java=mixed/StepSwarming	rust=bb2025/StepSwarming
 SWOOP	bb2016	java=mixed/StepSwoop	rust=bb2025/StepSwoop
 SWOOP	bb2020	java=mixed/StepSwoop	rust=bb2025/StepSwoop
 THEN_I_STARTED_BLASTIN	bb2020	java=bb2020/StepThenIStartedBlastin	rust=bb2025/StepThenIStartedBlastin
-TRICKSTER	bb2020	java=bb2020/StepTrickster	rust=bb2025/StepTrickster
 WEATHER_MAGE	bb2020	java=mixed/StepWeatherMage	rust=bb2025/StepWeatherMage
 WEATHER_MAGE	bb2025	java=mixed/StepWeatherMage	rust=bb2025/StepWeatherMage
 WISDOM_OF_THE_WHITE_DWARF	bb2020	java=bb2020/StepWisdomOfTheWhiteDwarf	rust=bb2025/StepWisdomOfTheWhiteDwarf
