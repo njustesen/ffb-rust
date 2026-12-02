@@ -1,0 +1,373 @@
+# Finishing backlog (§R): what is left before the port is complete and verified
+
+Source: the port review of 2026-12-02 (three read-only audits: the project ledgers, the Rust code
+against the Java tree, the verification coverage). This file is the ordered work queue for §R. A
+Claude loop works it top to bottom (`/loop /finish-iter`, see `.claude/commands/finish-iter.md`),
+one item per iteration. Each item has a done-criterion; tick it only when that criterion is met and
+the change is committed and pushed.
+
+**Goal of the port:** the Java FFB engine and server in Rust, function by function, with the Java
+Swing GUI kept and run against the Rust server.
+
+**Verdict of the review.** The BB2025 rules engine is ported and verified for what the parity
+agents play. Four things are not finished:
+
+1. BB2020 and BB2016 mostly run BB2025 step code behind edition gates; about 110 translated
+   edition step files are never dispatched.
+2. The server plays games, but most of Java's server features are written and not connected.
+3. Whole mechanics are reached by no cert suite (cards, bought inducements, overtime, kick-off
+   placements, concession, timeouts), and some state is in no comparison.
+4. Replay parity is model-level only; no replay is re-simulated through the rules engine.
+
+**The port is done when R8 is met.**
+
+**Status legend:** `[ ]` open · `[~]` in progress (note what is left below it) · `[x]` done (commit
+hash) · `[!]` blocked (the question for the user).
+
+**Findings marked *(verify)*** came from scans (regex, file names, line counts), not from reading
+the code path. The first step of such an item is to confirm the finding in code against the Java
+class. If the audit was wrong, close the item with the evidence.
+
+## RESUME HERE
+
+2026-12-02: §R written, nothing started. cert14 is running (see `HARDENING_BACKLOG.md` RESUME
+HERE): no Maven and no edits to `scripts/view_suite.py` / `client_view_check.py` until it ends.
+**Next item: R0.1.**
+
+## Decisions (user)
+
+- 2026-12-02 **Edition twins: do what Java does.** Each edition dispatches its own step and
+  skill-behaviour class, as Java's `@RulesCollection` annotations say, and the behaviour of all
+  three rulesets is verified. This replaces the earlier practice of gating editions inside shared
+  BB2025 steps.
+- 2026-12-02 **`ffb-ai` is out of scope** (MCTS, simulation, strategy): experimental and tied to
+  the language. The parity harness in `ffb-ai` stays.
+- 2026-12-02 **Server:** BB2025 only, as Java's standalone server; it gets what the Java server
+  has (persistence and resume, turn timer, DB login, FUMBBL mode, spectators, replays), ported
+  1:1, plus the built-in agents (done, `bot.rs`).
+- Standing: Java is the truth; no exempt list; a Java defect is ported and recorded in
+  `JAVA_DEFECTS.md` with a fix flag; JD-003 (card deck order) is not reproduced.
+
+## Ground rules (every item)
+
+- Java (`ffb-java/ffb/`) is the oracle. Fix Rust only. The harness (`ParityRunner.java`, `ffb-ai`)
+  may be co-edited, always mirrored on both sides in the same commit. Never touch
+  `C:\Users\Admin\niels\ffb`.
+- Port 1:1: open the Java class first. Tests are ported from the Java tests where they exist, and
+  otherwise written from the Java method, branch by branch.
+- Dice order is sacred: no change may add, drop or reorder an RNG call on the default path.
+- **A finding is closed only by** (a) a unit test derived from the Java class and shown to fail
+  without the change, or (b) a parity gate in which the mechanic is shown to fire in both engines
+  with equal counts. Green without a count is not closure.
+- **Every mechanic made reachable joins a permanent cert suite.** No one-off gates.
+- A change that measures worse is not reverted on the number alone: diff the failing seed sets and
+  root-cause. A half-fix has measured worse than no fix.
+- Gate every change: `cargo test --workspace` green, the item's own gate, then the standing smoke
+  gate (`ffb-parity --home human --away human --edition bb2025 --tier 3 --agent heuristic
+  --heur-classes all --seeds 1-20 --no-abort`, plus bb2020 orc-skaven and bb2016 dwarf-elf at
+  `--heur-scale 1.0`), steps and reports identical. Always pass `--heur-classes all`.
+- Freeze the exe (`target/release/deps/ffb_parity.exe` → `D:/ffb_star/bin/`) and the jar for any
+  suite run. Never `mvn package` the in-repo jar during a cert. Never two runs of the same
+  edition + matchup at once. `--reuse-java` is for iteration only, never for a verdict.
+- Heavy work (suites, censuses, release builds, Maven) only 21:00–07:00, pinned to ≤70 % of the
+  cores (`start /AFFINITY 7FF`), in resumable chunks; stop before 08:00. Day work: code, unit
+  tests, docs, single-pair gates of ≤20 seeds from a second target dir.
+- Stage files explicitly, never `git add -u` / `-A`. Push after every green item.
+- A new agent choice changes games: after any agent change, re-run the affected suite.
+
+---
+
+## R0 — Close what is running
+
+- [ ] **R0.1 cert14.** `python -I scripts/cert_tally.py cert14`, `docs/cert_manifest.json`, README
+  results table, skill ledger (`skill_ledger.py run`, default kinds plus `--kinds skill`).
+  Done: every number in the README comes from one frozen exe + jar named in the manifest (today
+  the README says 330 / 4,012 and the manifest 329 / 4,011).
+- [ ] **R0.2 Ledger hygiene, one pass.** Done: no doc contradicts the code or another doc.
+  - `HISTORY.md`: the 411 / 411 skills claim (bb2016 Multiple Block was a lookup, not a use);
+    timeline stops at 2026-11-27; "replays every replay exactly as Java does" → model-change
+    processing.
+  - `README.md`: Java-defects table lacks JD-010; "re-simulated" replays; "latest certification"
+    points at cert9's milestone doc.
+  - `TRANSLATION_TRACKER.md` (generated; fix the generator): four `step/generator/**/Move.java`
+    rows are marked missing though `move_.rs` exists; add `ffb-ai` as "not translated by design";
+    the 36 `ffb-common` factories, `stats/*`, `xml/IXml*`, `ISkillBehaviour`,
+    `NetCommandIdFactory` each get "replaced by <Rust item>" or stay ○.
+  - Delete or regenerate: `DEAD_STEP_INVENTORY.md`, `PARITY_STATE_HASH.md` (omits all of Q1.3),
+    `T3_COVERAGE.md`, `FULL_MECHANIC_COVERAGE.md`, `PROGRESS_REPLAY_PROCESSING.md`,
+    `MILESTONE_FULL_PARITY.md` (11-player hash), `COVERAGE_REPORT.md` ("advisory" reports),
+    `REPLAY_PARITY_PLAN.md` header.
+  - `HARDENING_BACKLOG.md`: Q4.3 / Q4.6 / Q6.3 still ask decided questions; Q6.5 ticked but "not
+    started"; the "waiting on another session's uncommitted work" blockers (Q3.3a, Q4.2, Q4.4,
+    Q2.10, Q1.6b) are stale; Q6.6's tests exist.
+  - `CLAUDE.md`: says `engine.rs` is deleted and the tracker lives at the crate root; check both.
+- [ ] **R0.3 Carry-over table.** Append a table to this file: every open §Q item and every open
+  item of `BACKLOG.md` (lists D / E / F last confirmed open at §H.41, §K, §L, §M, §O, §P) → the R
+  item that owns it, or "closed" with the evidence. A first mapping is in the appendix; complete
+  it. Done: no open item exists outside this file.
+
+## R1 — Measure (night)
+
+- [ ] **R1.1 One census.** On the cert14 build, generate `docs/COVERAGE_CENSUS.md` from the suite
+  logs: report kinds, GameEvent kinds, StepIds, player actions, ModelChange kinds, dialogs, client
+  commands, skills fired; per edition; both engines; with counts. It replaces the stale
+  inventories and Q3.10. Known start (cert13 and older): 33 of 164 report kinds never produced
+  (list in the appendix), 33 of 200 steps (August, random agent), about 25 player actions, about
+  40 of 129 event kinds (November), 31 ModelChange kinds, 7 dialogs.
+  Done: the file is produced by one script from one frozen build.
+- [ ] **R1.2 Unhandled dialogs.** `cert_tally.py` counts `UNHANDLED` dialog lines and fails on any
+  (cert13: `SELECT_KEYWORD` 273 / 164 / 89 in mirror / cross / star, `SELECT_POSITION` about 20
+  per suite, `USE_APOTHECARIES` 2). Both agents get a mirrored rule for each.
+  Done: 0 unhandled in mirror 330.
+- [ ] **R1.3 Classify the never-reached.** Every zero in the census gets one of: the R3 item that
+  will reach it, or "Java cannot reach it" with the Java line that proves it (vestigial steps,
+  rosters that field nothing, client-only kinds).
+  Done: no unclassified zero.
+
+## R2 — Widen the comparison
+
+- [ ] **R2.1 State hash.** Add what it omits, both sides (`crates/ffb-model/src/util/
+  state_hash.rs`, `ParityRunner.java` `recordStep`):
+  - TurnData: ttm / ktm / bomb / punt / secureTheBall / reRoll used, coachBanned, turnStarted,
+    firstTurnAfterKickoff, singleUseReRolls, the one-drive re-roll buckets, wandering
+    apothecaries, plague doctors, leader state.
+  - InducementSet: cards (available / active / deactivated), star-player ids, prayers.
+  - TeamResult, all of it. PlayerResult: SPP, turns played, serious injury and decay, send-to-box
+    fields, defecting, used secret weapon.
+  - Game: pass coordinate, defender and thrower ids and actions, last turn mode, setup offense,
+    conceded, timeout flags.
+  - ActingPlayer: used skills, strength, dodging, hasJumped, wasProne, heldInPlace,
+    mustCompleteAction, fellFromRush, forgone.
+  - FieldModel: move and pushback squares, track numbers, card effects, trap doors, chomped,
+    outOfBounds, ballMoving.
+  - Player: permanent skills, used skills, lasting injuries, enhancements by name.
+  - Carries Q1.4b (order-sensitive scalar lists) and Q1.6b (`player_at` tie, card deactivation
+    order made explicit).
+- [ ] **R2.2 Event stream.** The `GameEvent` stream is compared by the gate, as reports are (a
+  bb2016 `heatExhaustion` event fell from 39,407 to 0 with every gate green). Carries BACKLOG
+  E6, E7, E14.
+- [ ] **R2.3 Step stack.** A digest of the step stack (step ids and labels) is compared at each
+  decision. It is what makes R4's re-routing visible.
+- [ ] **R2.4 Mirror 330 on the wider verdict** (night); every red root-caused and fixed.
+  Done: mirror 330 green with R2.1–R2.3 in the verdict; then cross and star in R8.
+
+## R3 — Reach the unreached
+
+All cert workers run the heuristic agent with no coverage bias and no option switches. Each item
+below ends as part of a new cert suite, **"options"** (coverage bias, inducement cash, overtime,
+cards, option switches), with the mechanic counted in both engines.
+
+- [ ] **R3.1 bb2016 Multiple Block** (Q6.9): the mirrored agent half (offer MULTIPLE_BLOCK on
+  `canBlockMoreThanOnce` in `legal_actions/mod.rs` and ParityRunner `computeEligiblePlayers`),
+  gates bb2016 amazon_sk / dwarf_sk / khemri_sk and a Horkon star job, skill ledger 411 / 411 by
+  use.
+- [ ] **R3.2 The other branch of every fixed answer** (Q2.9, Q2.6, Q4.1): apothecary use and
+  choice; re-roll sources other than the team re-roll (Leader, Mascot, Pro, Consummate, single
+  die, in the multi-block dialogs too); declining argue the call; punt to crowd; pick-up choice;
+  Kick; Blood Lust; Diving Catch; Piling On / Pile Driver; touchback choice; MVP choice; the
+  dump-off with no receiver answered as a real client would (`JAVA_DEFECTS.md:402`).
+- [ ] **R3.3 Kick-off placements and non-regular turns** (Q2.4): Quick Snap, Solid Defence, High
+  Kick, Perfect Defence, Charge, and real movement in Blitz! / Pass Block / Kick-off Return turns
+  (today: one player activated, then deselected). Live stub *(verify)*:
+  `step/bb2025/kickoff/step_apply_kickoff_result.rs:38-64` has no player-choice dialogs. Both
+  harnesses must re-place each selected player before END_TURN (an earlier attempt stalled Rust
+  on a boxed line-of-scrimmage player).
+- [ ] **R3.4 Bought inducements in a suite** (Q2.8, Q2.2, Q2.3, Q2.10): stars, star pairs, more
+  than one hire per team, mercenaries and their extra skills, infamous staff, wizard, bribes,
+  Igor, Mortuary Assistant, Master Chef, Weather Mage, Riotous Rookies, biased ref, mascot,
+  `USE_PREDEFINED_INDUCEMENTS`, BIG_GUY mercenary cap, full roster, overspend,
+  `ALLOW_STAR_ON_BOTH_TEAMS`. Not ported *(verify)*: `step/mixed/StepWeatherMage`,
+  `inducement/InducementDuration`; the bb2016 double-hire quirk is a `JAVA_DEFECTS` candidate.
+- [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
+  Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
+  `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:
+  `step/bb2020/start/step_buy_cards_and_inducements.rs:189,394`,
+  `step/bb2016/step_init_inducement.rs:143`, `step/bb2020/inducements/step_init_inducement.rs:81`.
+- [ ] **R3.6 Game options and endings** (Q3.1, Q3.8): overtime, golden goal, penalty shoot-out,
+  concession, timeout and illegal procedure, `ASK_FOR_KICK_AFTER_ROLL`, `ALLOW_KTM_REROLL`,
+  `EXTRA_MVP`, petty cash that transfers gold, end-game steps (winnings, fan factor, player loss)
+  in the hash via R2.1.
+- [ ] **R3.7 Squads for what nothing fields or fires:** bb2016 Disposable, Fan Favourite, Kick
+  Team-Mate (makes the four KTM steps reachable), Monstrous Mouth, Swarming, Swoop, Timmm-ber,
+  Weeping Dagger; bb2020 Piling On; bb2025 The Ballista, Unsteady, Insignificant; Q3.9's bb2016
+  skill sweep; bb2020 squads that skip positionals (`ROSTER_PROVENANCE_BB2020.md:190`). The ledger
+  counts a skill only when it fired (Q1.5b). Rare star specials reached: Treacherous, Look Into My
+  Eyes, Swoop, Throw a Rock, Quick Bite.
+- [ ] **R3.8 The "options" suite joins `cert_chain`.** Census re-run. Done: every zero left in the
+  census is Java-proved (R1.3).
+
+## R4 — Editions as Java dispatches them
+
+Decision 2026-12-02. Today *(verify counts)*: `step/driver.rs` has 197 arms and 48 edition
+overrides (46 bb2016, 2 bb2020); 77 bb2020, 28 bb2016 and 4 mixed step files and
+`action/pass/step_hand_over.rs` are never built; the tracker counts 122 dead twins. Earlier
+attempts to route twins measured worse and were reverted, because the twins had never been run.
+R2 and R3 come first on purpose: they are what makes a re-routed edition verifiable.
+
+- [ ] **R4.1 Dispatch table.** A script reads `@RulesCollection` from every Java step class and
+  writes the table StepId × edition → class. A Rust test asserts `make_step_for` equals it, with
+  an allow-list of the steps not yet routed. Done: the test exists; the allow-list equals today's
+  dead twins.
+- [ ] **R4.2 Route one step family per item**, bb2020 first, then bb2016. Families: kickoff ·
+  move · block · pass · foul · ttm · multiblock · end (end turn, end game, MVP, player loss) ·
+  shared (apothecary, select, blitz target) · inducement / bomb / feeding / special. Split into
+  R4.2a… when started. Per family:
+  1. Re-port each twin against its Java class, method by method (several are 36–55 % of the Java
+     size: bb2020 `StepEndTurn` 294 / 819, `StepRaidingParty` 70 / 245, bb2016 `StepPassBlock`
+     62 / 231), with unit tests from the Java.
+  2. Route it in `make_step_for`; remove it from the R4.1 allow-list.
+  3. Gate that edition's mirror cells, skill squads and options suite; root-cause every red.
+  4. Remove the edition gate it replaces from the BB2025 step; BB2025 controls unchanged.
+  Done per family: allow-list shorter, gates green, no edition branch for that family left in a
+  BB2025 step that Java's BB2025 class does not have.
+- [ ] **R4.3 Skill behaviours, one file per edition as Java.** Rust has 11 / 12 / 33 / 8 files
+  (bb2016 / bb2020 / bb2025 / mixed) against Java's 34 / 39 / 40 / 14. No file *(verify)*: bb2016
+  Leap, SafeThrow, Swarming, Dodge, AgilityIncrease, StrengthIncrease; bb2020 AbstractPass,
+  BrutalBlock, CloudBurster, DwarfenScourge, GhostlyFlames, MasterAssassin, Slayer, Swarming,
+  ToxinConnoisseur, the stat increases; bb2025 AbstractPass, DwarvenScourge, KrumpAndSmash,
+  LoneFouler, MasterAssassin, Slayer, ToxinConnoisseur, the stat increases; mixed
+  AbstractStepModifierMultipleBlock, BlindRage, CrushingBlow, OldPro, Ram, SavageMauling. Five
+  register an empty container: bb2025 animal_savagery, bullseye, stat_increase,
+  unchannelled_fury, mixed juggernaut. Where the logic is inlined in a step, move it to where
+  Java has it, or record in the tracker which step carries it and test it there.
+- [ ] **R4.4 Live BB2025 stubs** *(verify each; header comments are known to be stale)*:
+  `bb2025/ttm/step_dispatch_scatter_player.rs:36`, `step_end_scatter_player.rs:29`,
+  `step_swoop.rs:59`; `bb2025/shared/step_take_root.rs:32` (no re-roll path);
+  `bb2025/pass/step_missed_pass.rs:20`; `bb2025/shared/step_handle_drop_player_context.rs:19`;
+  `step_blitz_turn.rs:22`; `step_swarming.rs:34`; bb2025 `StepSetup` / `ApplyKickoffResult` /
+  `BlitzTurn` call the mixed `SetupMechanic` where Java uses the bb2025 one (Q2.5b);
+  `factory/step_id_factory.rs:131` maps `"lookintomyeyes"` to `None` before its real arm;
+  `model/player.rs:213,217,891` decoders; `model/skill/skill.rs:12-29` placeholder types;
+  `InjuryTypeServerFactory`; `injury/context/InjuryContext` (72 / 330), `model/ZappedPlayer`
+  (30 / 221), bb2025 `RollMechanic` (53 %); Getting Even ungated in `finish_tail`.
+- [ ] **R4.5 Old open engine findings:** prayer compared by display name
+  (`ffb-model/src/factory/prayer_factory.rs:48`); the XML team loader pushes raw `<rule>` text
+  where Java uses `SpecialRule.from`; usage-type mismatches (Dodge, Pro, Leader, Sure Feet, Swoop
+  in bb2016 / bb2020, Blast It, Two for One); bb2020 Hail Mary saved-fumble cascade; mixed
+  `StepKickoff` turn mode; bb2016 `removeUsedSecretWeapons`; about 20 rng-less `drop_player` sites
+  that skip Ball & Chain; bb2020 `canStillJump`; `ClientActingPlayer` carries `standing_up` for
+  `jumping`; Secure the Ball rework; the dead `apply_to` in bb2020 `step_init_scatter_player.rs`;
+  BACKLOG lists D / E / F (E1 bare `has_acted` readers, E2 Treacherous predicate, E3 raw
+  `player_id = None` sites, E4 `used_skills` inserts, E10, E11 no CLIENT_HAND_OVER arm, E13, E15,
+  F8); the punt → throw-in stall (Q1.2b).
+- [ ] **R4.6 Stub-marker sweep.** Every `todo!()` / `unimplemented!()` and every "not ported",
+  "stub", "placeholder", "simplified", "deferred", "not yet", "headless skip" comment in non-test
+  code is resolved, or deleted where stale. The 20 "Phase ZU" `todo!()` in `ffb-engine`
+  (`db_updater`, `dice_roller`, `game_state`, `team_setup_cache`, `deferred_command_factory`,
+  `util/rng/*`, `util_server_db`) are ported or the file is removed where `ffb-server` holds the
+  real one. 17 "Stub placeholder" step files and 32 re-export model files recorded in the tracker.
+  Done: tracker 0 ○, 0 ~, 0 dead twin outside the GUI; R4.1 allow-list empty.
+
+## R5 — Server: Java's features, BB2025, 1:1
+
+*(verify)* for all "not connected" claims: they come from call-site scans.
+
+- [ ] **R5.1 Protocol fixtures.** Record the JSON the Java server and client produce for every
+  one of the 128 net commands; `ffb-protocol` tests decode and re-encode them byte-equal (today:
+  Rust round-trips only). Decode the client commands BB2025 needs that fall to `NotImplemented`
+  (`server_command_handler_factory.rs:1449`): SetBlockTargetSelection,
+  UnsetBlockTargetSelection, ThrowKeg, UseFumblerooskie, UseTeamMatesWisdom, SkillSelection (Q4.2:
+  two-command declarations). A server test names each decoded command (about 42 have none).
+- [ ] **R5.2 What the GUI is never sent** (Q4.4, Q4.1, Q2.8): live steps that set no dialog
+  (`bb2025/shared/step_init_selecting`, punt direction and distance; `server_game_sync.rs:249`
+  only logs it); dialogs never produced (BlockRollPartialReRoll, BuyInducements, Journeymen,
+  PilingOn, TeamSetup, UseIgors, UseMortuaryAssistant); the 31 ModelChange kinds; Mascot and Pro
+  re-roll sources refused; hired stars and mercenaries not forwarded (`serverAddPlayer` /
+  `serverRemovePlayer`, factory `:1299`); `ServerCommandModelSync.transform(rules)`.
+- [ ] **R5.3 Turn timer.** `util/util_server_timer.rs` is three no-ops: turn timer, timeout
+  possible, illegal procedure, time in the game state.
+- [ ] **R5.4 Persistence and resume.** `GameCache::queue_db_update` is called only from tests and
+  writes an empty blob; `query_from_db` returns undecoded gzip; `GameState::init_from` reads
+  Rust's own format with no step stack; `load_game_state_by_id` reads the cache only. Port the
+  Java game-state JSON with the step stack, DB login, team setups for every team.
+- [ ] **R5.5 Admin.** `/admin`, `/gamestate`, `/backup` servlets mounted (only `/command` and a
+  file route are, `fantasy_football_server.rs:117,131`) and complete (`AdminServlet` 186 / 673,
+  `GameStateServlet` 73 / 224, `AdminConnector` 78 / 222); internal commands `ClearCache`,
+  `FumbblGameCreated`.
+- [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
+  the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
+  `ServerCommunication` (75 / 430).
+- [ ] **R5.7 Replays and spectators.** `ServerReplayer::run` started, `ReplayCache` on socket
+  close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`.
+- [ ] **R5.8 Talk commands.** The 70 `handler/talk/*` sub-handlers dispatched from
+  `server_command_handler_talk.rs`; the `todo!` in `talk_handler_injury_test.rs:56`.
+- [ ] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
+  seed).
+- [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved
+  setups among 541 teams); scenarios for timer, resume, spectator, replay, admin, human v agent;
+  the Rust server's command stream compared with the Java server's for the same seeded game.
+  Then one human two-window game (user).
+
+## R6 — Rules-level replay parity
+
+- [ ] **R6.1** `REPLAY_PARITY_PLAN.md` N1–N5 (Q5.1, Q5.2): Java follower, dice tape and decision
+  tape, `ffb-parity --tape`, 10 of 10, then 100, then every BB2025 replay as a cert suite; then
+  bb2020 (39 replays). Known limits to record: the oracle is 3.2.0 against a live 3.4 / 3.5; six
+  newer-server change kinds are dropped on both sides; 113 files on disk are not in the 2,224 run
+  (find out why).
+
+## R7 — Unit tests
+
+Java has about 140 tests in all, so Rust's 15,000 are written from the port and share its reading
+of the code. They count as verification only where derived from the Java method.
+
+- [ ] **R7.1** Port the Java tests not yet ported (Q6.4: 38 of 120 generators, about 50 steps).
+- [ ] **R7.2** Files with no tests: `ffb-model/src/factory/ruleset_skill_names.rs`,
+  `ffb-engine/src/injury/modification/injury_context_modification.rs`,
+  `ffb-server/src/net/server_communication.rs`, handlers join, fumbbl_team_loaded, close_game,
+  user_settings. Thin: `server_command_handler_join_approved.rs`, `util/server_start_game.rs`,
+  `model_change_processor.rs`, `dialog_parameter_factory.rs`.
+- [ ] **R7.3** For every step whose branches R1's census shows unreached and Java-reachable only
+  by rare dice: a Java-derived unit test per branch.
+
+## R8 — Final certification
+
+- [ ] **R8.1** On one frozen exe + jar: mirror 330, cross 4,012, star 4,012, skill squads,
+  options suite, the view suites, replays at model and rules level, `gui_check` all scenarios, all
+  on the R2 verdict. Census: every zero Java-proved. Tracker: 0 ○, 0 ~, 0 dead twin outside the
+  GUI. R4.1 allow-list empty. Manifest, README, HISTORY written from that run; pushed; merged to
+  main.
+
+---
+
+## Appendix
+
+### Report kinds never produced in cert13 (33)
+apothecaryChoice, biasedRef, bribesRoll, cardDeactivated, cardEffectRoll, defectingPlayers,
+doubleHiredStaff, doubleHiredStarPlayer, fumbblResultUpload, gameOptions, inducement,
+kickTeamMateRoll, kickoffSequenceActivationsCount, kickoffSequenceActivationsExhausted,
+lookIntoMyEyesRoll, mascotUsed, masterChefRoll, nervesOfSteel, noPlayersToField, none,
+penaltyShootout, playCard, prayerAmount, riotousRookies, skillWasted, swoopDistanceRoll,
+teamEvent, throwAtPlayer, timeoutEnforced, weatherMageResult, weatherMageRoll,
+weepingDaggerRoll, wizardUse.
+
+### Carry-over from §Q (first mapping; R0.3 completes it)
+| §Q item | Owner |
+| --- | --- |
+| Q1.4b, Q1.6b | R2.1 |
+| Q1.5b | R3.7 |
+| Q1.2b | R4.5 |
+| Q2.2, Q2.3, Q2.8, Q2.10 | R3.4 |
+| Q2.4 | R3.3 |
+| Q2.5b | R4.4 |
+| Q2.6, Q2.9, Q4.1 | R3.2 |
+| Q3.1, Q3.8 | R3.6 |
+| Q3.3a, Q3.3b | R3.5 |
+| Q3.9 | R3.7 |
+| Q3.10 | R1.1 |
+| Q4.2 | R5.1 |
+| Q4.3 | decided: BB2025 only |
+| Q4.4, Q6.8 (BB2025 part) | R5.2 |
+| Q4.5 | R5.10 |
+| Q4.6 | R5.3–R5.9 |
+| Q5.1, Q5.2 | R6.1 |
+| Q6.3 | R4.6 |
+| Q6.4 | R7.1 |
+| Q6.5, Q6.6, Q6.7 | R0.1 (cert14) |
+| Q6.9 | R3.1 |
+| game_bc items in the §Q log (retrain, buy labels) | not port work; stay with the game_bc campaign |
+
+## Log
+
+(one dated entry per iteration: item, what was verified or changed, gate numbers with counts,
+refuted hypotheses, next concrete step)

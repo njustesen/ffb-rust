@@ -183,7 +183,9 @@ which is legal under the rules but means Java cannot replay its own card draws.
 - [MILESTONE_SKILL_COVERAGE.md](ffb-rust/docs/MILESTONE_SKILL_COVERAGE.md): the latest certification.
 - [JAVA_DEFECTS.md](ffb-rust/docs/JAVA_DEFECTS.md): Java bugs found along the way.
 - [MCTS_SEARCH_SPEC.md](ffb-rust/docs/MCTS_SEARCH_SPEC.md): the plan for tree search on the engine.
-- [BACKLOG.md](ffb-rust/docs/BACKLOG.md): the working log and queue.
+- [FINISH_BACKLOG.md](ffb-rust/docs/FINISH_BACKLOG.md): the live queue, what is left before the
+  port is complete and verified.
+- [BACKLOG.md](ffb-rust/docs/BACKLOG.md): the working log of the earlier campaigns.
 
 ## License
 

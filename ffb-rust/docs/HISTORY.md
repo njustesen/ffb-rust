@@ -9,7 +9,8 @@ Rust also replays every downloaded FUMBBL replay exactly as Java does.
 Finally, the unmodified Java Swing client plays on the Rust server and sees the same client view as on the Java server.
 
 This file replaces about 150 campaign logs, plans and sweep dumps that were kept in `docs/`.
-The live work queue stays in [`BACKLOG.md`](BACKLOG.md).
+The live work queue is [`FINISH_BACKLOG.md`](FINISH_BACKLOG.md); [`BACKLOG.md`](BACKLOG.md) and
+[`HARDENING_BACKLOG.md`](HARDENING_BACKLOG.md) are the logs of the earlier campaigns.
 The certified milestones stay in [`MILESTONE_FULL_PARITY.md`](MILESTONE_FULL_PARITY.md) and [`MILESTONE_SKILL_COVERAGE.md`](MILESTONE_SKILL_COVERAGE.md).
 
 ## Timeline
