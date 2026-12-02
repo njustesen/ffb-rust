@@ -69,8 +69,6 @@ SWARMING	bb2016	java=mixed/StepSwarming	rust=bb2025/StepSwarming
 SWARMING	bb2020	java=mixed/StepSwarming	rust=bb2025/StepSwarming
 SWOOP	bb2016	java=mixed/StepSwoop	rust=bb2025/StepSwoop
 SWOOP	bb2020	java=mixed/StepSwoop	rust=bb2025/StepSwoop
-TAKE_ROOT	bb2016	java=bb2016/StepTakeRoot	rust=bb2025/StepTakeRoot
-TAKE_ROOT	bb2020	java=bb2020/StepTakeRoot	rust=bb2025/StepTakeRoot
 THEN_I_STARTED_BLASTIN	bb2020	java=bb2020/StepThenIStartedBlastin	rust=bb2025/StepThenIStartedBlastin
 TRICKSTER	bb2020	java=bb2020/StepTrickster	rust=bb2025/StepTrickster
 WEATHER_MAGE	bb2020	java=mixed/StepWeatherMage	rust=bb2025/StepWeatherMage

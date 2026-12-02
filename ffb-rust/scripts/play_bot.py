@@ -31,6 +31,75 @@ def newest_checkpoint():
     return max(files, key=os.path.getmtime) if files else None
 
 
+ICON_OVERRIDES = {  # bb2025 positions whose id has no LRB6 twin: (LRB6 roster file, LRB6 position id)
+    'human.halfling_hopeful': ('roster_halfling.xml', 'halfling.halfling'),
+    'orc.big_un_blocker': ('roster_orc.xml', 'orc.blackorc'),
+}
+
+
+def lrb6_icons(roster_path):
+    """position id -> (portrait, icon set, number of icons) of an LRB6 roster file."""
+    import re
+    out, base = {}, None
+    if not os.path.exists(roster_path):
+        return out, base
+    text = open(roster_path, encoding='utf-8').read()
+    m = re.search(r'<baseIconPath>([^<]*)</baseIconPath>', text)
+    base = m.group(1) if m else None
+    for pos in re.finditer(r'<position id="([^"]+)">(.*?)</position>', text, re.S):
+        icon = re.search(r'<iconSet size="(\d+)"[^>]*>([^<]+)</iconSet>', pos.group(2))
+        portrait = re.search(r'<portrait>([^<]+)</portrait>', pos.group(2))
+        if icon:
+            out[pos.group(1)] = (portrait.group(1) if portrait else None, icon.group(2), icon.group(1))
+    return out, base
+
+
+def prepare_server_dir(dest):
+    """A private copy of the server's rosters / teams / setups in which the bb2025 rosters carry
+    player icons. The generated bb2025 roster files have none (the parity suites never draw), and
+    the shared files must not change while a certification reads them. Icons come from the LRB6
+    roster of the same race, by position id, with ICON_OVERRIDES for renamed positions and the
+    race's first icon set as the last resort."""
+    import re
+    import shutil
+    for sub in ('rosters', 'teams', 'setups'):
+        src = os.path.join(JAVA_SERVER, sub)
+        if os.path.isdir(src):
+            shutil.copytree(src, os.path.join(dest, sub), dirs_exist_ok=True)
+    rosters = os.path.join(dest, 'rosters')
+    for name in os.listdir(rosters):
+        m = re.match(r'roster_(.+?)(_sk|_st)?_bb2025\.xml$', name)
+        if not m:
+            continue
+        path = os.path.join(rosters, name)
+        text = open(path, encoding='utf-8').read()
+        if '<iconSet' in text:
+            continue
+        icons, base = lrb6_icons(os.path.join(JAVA_SERVER, 'rosters', f'roster_{m.group(1)}.xml'))
+        fallback = next(iter(icons.values()), None)
+
+        def add_icons(pos):
+            pid, body = pos.group(1), pos.group(2)
+            found = icons.get(pid)
+            if not found and pid in ICON_OVERRIDES:
+                other, other_id = ICON_OVERRIDES[pid]
+                found = lrb6_icons(os.path.join(JAVA_SERVER, 'rosters', other))[0].get(other_id)
+            found = found or fallback
+            if not found:
+                return pos.group(0)
+            portrait, icon, size = found
+            extra = (f'\t\t<portrait>{portrait}</portrait>\n' if portrait else '') + \
+                f'\t\t<iconSet size="{size}">{icon}</iconSet>\n'
+            return f'<position id="{pid}">{body}{extra}\t</position>'
+
+        text = re.sub(r'<position id="([^"]+)">(.*?)</position>', add_icons, text, flags=re.S)
+        if base and '<baseIconPath>' not in text:
+            text = text.replace('</name>', f'</name>\n\t<baseIconPath>{base}</baseIconPath>', 1)
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+    return dest
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--agent', default='heuristic', choices=['heuristic', 'random', 'model'])
@@ -65,8 +134,12 @@ def main():
         env.setdefault('FFB_MODEL_HIRE', '1')
         print('model:', ckpt)
     os.makedirs(os.path.dirname(args.log), exist_ok=True)
+    server_dir = JAVA_SERVER
+    if args.human_team:
+        server_dir = prepare_server_dir(os.path.join(os.path.dirname(args.log), 'play_server'))
+        print('server files (bb2025 rosters with icons):', server_dir)
     with open(args.log, 'w') as server_err:
-        server = subprocess.Popen([args.exe, f'127.0.0.1:{args.port}'], cwd=JAVA_SERVER, stderr=server_err,
+        server = subprocess.Popen([args.exe, f'127.0.0.1:{args.port}'], cwd=server_dir, stderr=server_err,
                                   stdout=subprocess.DEVNULL, env=env)
     deadline = time.time() + 60
     listening = False

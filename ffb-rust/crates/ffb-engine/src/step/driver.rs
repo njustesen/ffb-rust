@@ -461,6 +461,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::block::step_block_chainsaw::StepBlockChainsaw::new(String::new(), String::new())),
             StepId::ResolvePass =>
                 return Box::new(crate::step::bb2020::pass::step_resolve_pass::StepResolvePass::new()),
+            StepId::TakeRoot =>
+                return Box::new(crate::step::bb2020::shared::step_take_root::StepTakeRoot::new()),
             // The twin keeps the shared chain's parameter interface (PASS_RESULT, USING_BULLSEYE),
             // which the still-shared scatter steps downstream read.
             StepId::ThrowTeamMate =>
@@ -671,6 +673,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2016::step_drop_diving_tackler::StepDropDivingTackler::new()),
             StepId::FoulAppearance =>
                 return Box::new(crate::step::bb2016::step_foul_appearance::StepFoulAppearance::new(String::new())),
+            StepId::TakeRoot =>
+                return Box::new(crate::step::bb2016::step_take_root::StepTakeRoot::new()),
             StepId::InitEndGame =>
                 return Box::new(crate::step::bb2016::end::step_init_end_game::StepInitEndGame::new()),
             // §R4.2: Java's COMMON `action.pass.StepHandOver` serves BB2016 and BB2020.

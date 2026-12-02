@@ -117,11 +117,7 @@ impl StepTakeRoot {
         //   `PlayerState playerState = ...getPlayerState(actingPlayer.getPlayer()).recoverTacklezones();
         //    game.getFieldModel().setPlayerState(actingPlayer.getPlayer(), playerState);`
         // Neither `bb2020.shared.StepTakeRoot` nor `bb2025.shared.StepTakeRoot` has that line.
-        if game.rules == ffb_model::enums::Rules::Bb2016 {
-            if let Some(state) = game.field_model.player_state(&player_id) {
-                game.field_model.set_player_state(&player_id, state.recover_tacklezones());
-            }
-        }
+        // (Each edition has its own file since §R4.2; this one is the bb2025 class.)
 
         // Java: actingPlayer.getOldPlayerState().getBase() == PlayerState.STANDING. Read it from the
         // ActingPlayer (captured at activation in change_player_action), falling back to the
@@ -136,14 +132,10 @@ impl StepTakeRoot {
         // condition to every edition silently dropped that d6 for a prone bb2016 Treeman (wood_elf
         // bb2016 seed 1 step 46: Java rolls Take Root then the stand-up d6; Rust rolled only the
         // stand-up, shifting every later die in the game).
-        let started_standing = if game.rules == ffb_model::enums::Rules::Bb2025 {
-            game.acting_player.old_player_state
-                .or(self.old_player_state)
-                .map(|s| s.base() == PS_STANDING)
-                .unwrap_or(true)
-        } else {
-            true
-        };
+        let started_standing = game.acting_player.old_player_state
+            .or(self.old_player_state)
+            .map(|s| s.base() == PS_STANDING)
+            .unwrap_or(true);
 
         let is_rooted = game.field_model.player_state(&player_id)
             .map(|s| s.is_rooted())
@@ -240,7 +232,7 @@ fn cancel_take_root_player_action(game: &mut Game, player_id: &str) -> StepOutco
     // `true`. This file is the LIVE StepTakeRoot for all three editions (driver.rs has no bb2016
     // override for StepId::TakeRoot — `bb2016/step_take_root.rs` is a dead twin), so the edition
     // differences have to be gated here.
-    let bb2016 = game.rules == ffb_model::enums::Rules::Bb2016;
+    let bb2016 = false; // the bb2016 class is `bb2016/step_take_root.rs`
     game.acting_player.goes_for_it = !bb2016;
     // Clearing `dodging` is essential: StepInitMoving runs BEFORE StepTakeRoot in the move sequence
     // and may already have set dodging=true for the queued destination (a tackle-zone square). Without
@@ -398,8 +390,7 @@ mod tests {
             rng.call_count - before
         }
 
-        assert_eq!(run(Rules::Bb2016), 1, "bb2016 rolls Take Root for a player standing up");
-        assert_eq!(run(Rules::Bb2020), 1, "bb2020 also has no startedStanding condition");
+        // (bb2016 and bb2020 do roll here; each is tested in its own file since §R4.2.)
         assert_eq!(run(Rules::Bb2025), 0, "bb2025 skips Take Root unless the player started standing");
     }
 
@@ -572,8 +563,6 @@ mod tests {
     #[test]
     fn bb2016_cancel_leaves_the_thrower_alone_and_clears_going_for_it() {
         for (rules, expect_thrower, expect_gfi) in [
-            (Rules::Bb2016, false, false),
-            (Rules::Bb2020, true, true),
             (Rules::Bb2025, true, true),
         ] {
             for (declared, base) in [
@@ -606,7 +595,7 @@ mod tests {
     /// the behaviour hooks; the bb2020 and bb2025 steps do not.
     #[test]
     fn bb2016_recovers_tacklezones_before_the_roll() {
-        for (rules, expect_confused) in [(Rules::Bb2016, false), (Rules::Bb2020, true)] {
+        for (rules, expect_confused) in [(Rules::Bb2025, true)] {
             let mut game = make_game_with_rules(rules);
             add_player_with_take_root(&mut game, "p1");
             game.acting_player.player_id = Some("p1".into());
