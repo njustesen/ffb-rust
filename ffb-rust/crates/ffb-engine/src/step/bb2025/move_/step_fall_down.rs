@@ -107,7 +107,9 @@ impl StepFallDown {
         // Routing the whole step to the bb2020 twin is NOT the fix — that file is staler
         // (`drop_player` instead of `drop_player_rng`: no Ball & Chain branch, no PlayerFellDown
         // event). Gate the one argument that differs, per the bb2016/bb2020 campaign lesson.
-        let eligible_for_safe_pair_of_hands = game.rules == ffb_model::enums::Rules::Bb2025;
+        // Java bb2025 StepFallDown passes `true`. bb2020's class passes false and is its own file
+        // (`bb2020/move_/step_fall_down.rs`, dispatched since §R4.2); bb2016 has its own too.
+        let eligible_for_safe_pair_of_hands = true;
         let drop_params = drop_player_rng(
             game, rng, &player_id, eligible_for_safe_pair_of_hands, ApothecaryMode::Attacker,
         );
@@ -196,29 +198,8 @@ mod tests {
         );
     }
 
-    /// The BB2020 half of the same Java line. `bb2020/move/StepFallDown:88` calls the THREE-arg
-    /// `dropPlayer(this, player, ATTACKER)`, whose `eligibleForSafePairOfHands` default is FALSE —
-    /// so a BB2020 carrier who falls during a move publishes NO `DROPPED_BALL_CARRIER` and Java
-    /// never raises the Safe Pair of Hands dialog, however many Safe Pair of Hands the roster has.
-    /// (renegades bb2020 seed 38 i=31.)
-    #[test]
-    fn bb2020_falling_carrier_is_not_eligible_for_safe_pair_of_hands() {
-        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
-        add_acting_player(&mut game, "p1");
-        let coord = FieldCoordinate::new(5, 5);
-        game.field_model.ball_coordinate = Some(coord);
-        game.field_model.ball_in_play = true;
-        game.field_model.ball_moving = false;
-
-        let mut step = StepFallDown::new();
-        step.injury_type_name = Some("InjuryTypeDropGFI".into());
-        let out = step.start(&mut game, &mut GameRng::new(0));
-
-        assert!(
-            !out.published.iter().any(|p| matches!(p, StepParameter::DroppedBallCarrier(Some(_)))),
-            "bb2020 uses the 3-arg dropPlayer overload: no Safe Pair of Hands offer"
-        );
-    }
+    // The bb2020 half of that Java line (three-arg `dropPlayer`, no Safe Pair of Hands offer) is
+    // tested in `bb2020/move_/step_fall_down.rs`, the class a BB2020 game builds since §R4.2.
 
     #[test]
     fn start_returns_next_step() {

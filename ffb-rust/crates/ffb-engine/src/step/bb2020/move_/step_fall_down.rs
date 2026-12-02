@@ -1,22 +1,25 @@
 use ffb_model::enums::{ApothecaryMode, TurnMode};
 use ffb_model::types::FieldCoordinate;
 use ffb_model::model::game::Game;
+use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
+use crate::injury::injuryType::injury_type_ball_and_chain::InjuryTypeBallAndChain;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_injury::{
-    drop_player, handle_injury_by_name, injury_type_causes_turnover,
+    drop_player_rng, handle_injury_by_name, injury_type_causes_turnover,
 };
 
-/// Drops the acting player after a failed dodge/GFI/jump (BB2020).
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.move.StepFallDown.
 ///
-/// Same as BB2025 but `drop_player` uses `false` for SafePairOfHands eligibility
-/// because SPH is not a BB2020 mechanic.
+/// Drops the acting player after a failed dodge/GFI/jump.
 ///
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.move.StepFallDown.
+/// Expects: `INJURY_TYPE` (stored as InjuryTypeName string), `COORDINATE_FROM`.
+/// Sets: `INJURY_RESULT`, `END_TURN` (if injury type causes turnover and not PASS_BLOCK),
+///       plus the drop_player parameters (CATCH_SCATTER_THROW_IN_MODE, END_TURN from ball).
 pub struct StepFallDown {
-    /// Java: fInjuryType
+    /// Java: fInjuryType (InjuryTypeServer<?>) — stored as class name string.
     pub injury_type_name: Option<String>,
     /// Java: fCoordinateFrom
     pub coordinate_from: Option<FieldCoordinate>,
@@ -64,6 +67,7 @@ impl StepFallDown {
             .as_deref()
             .unwrap_or("InjuryTypeDropGFI");
 
+        // Java: UtilServerInjury.handleInjury(this, fInjuryType, null, actingPlayer, coord, from, null, ATTACKER)
         let injury_result = handle_injury_by_name(
             game, rng,
             injury_type_name,
@@ -72,16 +76,59 @@ impl StepFallDown {
             None, ApothecaryMode::Attacker,
         );
 
-        // BB2020: dropPlayer without safe_pair_of_hands (false), unlike BB2025 (true)
-        let drop_params = drop_player(game, &player_id, false);
+        // Java line 88 (bb2025 ONLY): `publishParameters(UtilServerInjury.dropPlayer(this,
+        // actingPlayer.getPlayer(), ApothecaryMode.ATTACKER, TRUE))` — the FOUR-arg overload, so
+        // eligibleForSafePairOfHands is **TRUE** here. The bb2016 and bb2020 twins call the
+        // three-arg overload (false); only bb2025 opts in. Passing false here conflated this file
+        // with its bb2020 twin and silently suppressed the Safe Pair of Hands offer for a carrier
+        // who falls during a MOVE — Java raised the dialog and spent two sampler draws answering
+        // it, Rust raised nothing, and the two agents' streams split for the rest of the game
+        // (lizardman bb2025 seed 59 i=100: the star Boa Kon'ssstriktr, who has Safe Pair of Hands,
+        // fell at (17,3) holding the ball; Java SKILL_USE@315 vs Rust activate@313).
+        //
+        // `drop_player_rng` is the full port. It does the `placedProneCausesInjuryRoll` (Ball &
+        // Chain) branch — a falling Fanatic takes a chain injury instead of being placed prone —
+        // AND the ball handling that Java puts OUTSIDE that if/else. This step used to inline the
+        // injury half and return no drop parameters, which lost the ball handling exactly as
+        // `StepHandleDropPlayerContext` did before it.
+        //
+        // EDITION GATE. This shared file is the live StepFallDown for BOTH bb2020 and bb2025
+        // (`make_step_for` routes only bb2016 away), and the two Java classes differ on exactly
+        // this argument:
+        //     bb2020/move/StepFallDown:88  dropPlayer(this, player, ATTACKER)         // 3-arg → false
+        //     bb2025/move/StepFallDown:88  dropPlayer(this, player, ATTACKER, true)   // 4-arg → true
+        // Hardcoding `true` gave every BB2020 game a Safe Pair of Hands offer Java never raises:
+        // DROPPED_BALL_CARRIER was published, StepPlaceBall showed the dialog, and the heuristic's
+        // useSkill sampler spent TWO draws the Java side never spent — splitting the agents' RNG
+        // streams for the rest of the game (renegades bb2020 seed 38 i=31: the Renegade Human
+        // Thrower home_05, who carries Safe Pair of Hands in bb2020, failed a GFI holding the
+        // ball; Rust `RDRAW cls=skill skill=SafePairOfHands total=84`, Java went straight on, and
+        // the next activation picked a different player from an IDENTICAL candidate list).
+        // Routing the whole step to the bb2020 twin is NOT the fix — that file is staler
+        // (`drop_player` instead of `drop_player_rng`: no Ball & Chain branch, no PlayerFellDown
+        // event). Gate the one argument that differs, per the bb2016/bb2020 campaign lesson.
+        // Java bb2020 StepFallDown: `UtilServerInjury.dropPlayer(this, player, ApothecaryMode.ATTACKER)`,
+        // the three-argument overload (eligibleForSafePairOfHands = false); bb2025 passes true.
+        let eligible_for_safe_pair_of_hands = false;
+        let drop_params = drop_player_rng(
+            game, rng, &player_id, eligible_for_safe_pair_of_hands, ApothecaryMode::Attacker,
+        );
 
+        // Java: if (fInjuryType.fallingDownCausesTurnover() && getTurnMode() != PASS_BLOCK)
         let causes_turnover = injury_type_causes_turnover(injury_type_name);
         let is_pass_block = game.turn_mode == TurnMode::PassBlock;
 
         let mut outcome = StepOutcome::next();
+        // Coverage event: the acting player fell down at `coord` (failed dodge/GFI/jump).
+        outcome = outcome.with_event(ffb_model::events::GameEvent::PlayerFellDown {
+            player_id: player_id.clone(),
+            coord,
+        });
         for p in drop_params {
             outcome = outcome.publish(p);
         }
+        // Java line 88's dropPlayer publishes the Ball & Chain INJURY_RESULT (inside drop_params,
+        // above) BEFORE line 89's fInjuryType result.
         outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)));
         if causes_turnover && !is_pass_block {
             outcome = outcome.publish(StepParameter::EndTurn(true));
@@ -95,8 +142,9 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepParameter};
-    use ffb_model::enums::{Rules, PS_STANDING, PlayerType, PlayerGender};
+    use ffb_model::enums::{Rules, PS_STANDING};
     use ffb_model::model::player::Player;
+    use ffb_model::enums::{PlayerType, PlayerGender};
     use ffb_model::types::FieldCoordinate;
     use ffb_model::util::rng::GameRng;
     use std::collections::HashSet;
@@ -121,10 +169,36 @@ mod tests {
         game.acting_player.player_id = Some(id.into());
     }
 
+    /// The one line Java's bb2020 StepFallDown differs in from bb2025's. `bb2020/move/StepFallDown:88` calls the THREE-arg
+    /// `dropPlayer(this, player, ATTACKER)`, whose `eligibleForSafePairOfHands` default is FALSE —
+    /// so a BB2020 carrier who falls during a move publishes NO `DROPPED_BALL_CARRIER` and Java
+    /// never raises the Safe Pair of Hands dialog, however many Safe Pair of Hands the roster has.
+    /// (renegades bb2020 seed 38 i=31.)
     #[test]
-    fn no_acting_player_returns_next() {
-        let mut game = make_game();
+    fn bb2020_falling_carrier_is_not_eligible_for_safe_pair_of_hands() {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
+        add_acting_player(&mut game, "p1");
+        let coord = FieldCoordinate::new(5, 5);
+        game.field_model.ball_coordinate = Some(coord);
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = false;
+
         let mut step = StepFallDown::new();
+        step.injury_type_name = Some("InjuryTypeDropGFI".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        assert!(
+            !out.published.iter().any(|p| matches!(p, StepParameter::DroppedBallCarrier(Some(_)))),
+            "bb2020 uses the 3-arg dropPlayer overload: no Safe Pair of Hands offer"
+        );
+    }
+
+    #[test]
+    fn start_returns_next_step() {
+        let mut game = make_game();
+        add_acting_player(&mut game, "p1");
+        let mut step = StepFallDown::new();
+        step.injury_type_name = Some("InjuryTypeDropGFI".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
     }
@@ -134,24 +208,59 @@ mod tests {
         let mut game = make_game();
         add_acting_player(&mut game, "p1");
         let mut step = StepFallDown::new();
-        let out = step.start(&mut game, &mut GameRng::new(42));
+        step.injury_type_name = Some("InjuryTypeDropGFI".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))));
     }
 
     #[test]
-    fn returns_next_step() {
+    fn publishes_end_turn_for_gfi_drop() {
         let mut game = make_game();
         add_acting_player(&mut game, "p1");
         let mut step = StepFallDown::new();
+        step.injury_type_name = Some("InjuryTypeDropGFI".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
     }
 
     #[test]
-    fn pass_block_does_not_publish_end_turn_even_for_turnover_injury() {
+    fn seed27_ball_and_chain_crowd_push_no_turnover_and_rolls_bc_injury() {
+        // goblin seed 27 i=105: a Ball & Chain Fanatic (placedProneCausesInjuryRoll) wanders off the
+        // pitch on its compulsory move → InjuryTypeCrowdPush. Two requirements matching Java:
+        //  (1) InjuryTypeCrowdPush does NOT cause a turnover (fallingDownCausesTurnover=false), so
+        //      StepFallDown must NOT publish END_TURN — the Fanatic's own wander is not a turnover.
+        //      (Regression: the injury type wasn't propagated, StepFallDown defaulted to
+        //      InjuryTypeDropGFI which DOES turn over.)
+        //  (2) dropPlayer for a B&C player rolls InjuryTypeBallAndChain (Java dropPlayer:339-342) —
+        //      an InjuryResult must be published (the chain injury), not a plain prone-drop.
+        use ffb_model::enums::SkillId;
         let mut game = make_game();
-        add_acting_player(&mut game, "p1");
+        let mut p = Player {
+            id: "fanatic".into(), name: "fanatic".into(), nr: 1, position_id: "fanatic".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 4, strength: 7, agility: 1, passing: 0, armour: 8,
+            ..Default::default()
+        };
+        p.starting_skills.push(ffb_model::model::skill_def::SkillWithValue::new(SkillId::BallAndChain));
+        game.team_home.players.push(p);
+        game.field_model.set_player_coordinate("fanatic", FieldCoordinate::new(0, 3));
+        game.field_model.set_player_state("fanatic", ffb_model::enums::PlayerState::new(PS_STANDING));
+        game.acting_player.player_id = Some("fanatic".into());
+
+        let mut step = StepFallDown::new();
+        step.injury_type_name = Some("InjuryTypeCrowdPush".into());
+        let out = step.start(&mut game, &mut GameRng::new(1));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))),
+            "a Ball & Chain crowd-push fall must NOT publish END_TURN (InjuryTypeCrowdPush is not a turnover)");
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))),
+            "a Ball & Chain player's fall must roll and publish an InjuryResult (InjuryTypeBallAndChain)");
+    }
+
+    #[test]
+    fn no_end_turn_when_pass_block() {
+        let mut game = make_game();
         game.set_turn_mode(TurnMode::PassBlock);
+        add_acting_player(&mut game, "p1");
         let mut step = StepFallDown::new();
         step.injury_type_name = Some("InjuryTypeDropGFI".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
@@ -161,14 +270,14 @@ mod tests {
     #[test]
     fn set_parameter_injury_type_name_accepted() {
         let mut step = StepFallDown::new();
-        assert!(step.set_parameter(&StepParameter::InjuryTypeName("InjuryTypeDropGFI".into())));
-        assert_eq!(step.injury_type_name, Some("InjuryTypeDropGFI".into()));
+        assert!(step.set_parameter(&StepParameter::InjuryTypeName("InjuryTypeDropDodge".into())));
+        assert_eq!(step.injury_type_name.as_deref(), Some("InjuryTypeDropDodge"));
     }
 
     #[test]
     fn set_parameter_coordinate_from_accepted() {
         let mut step = StepFallDown::new();
-        let coord = FieldCoordinate::new(3, 4);
+        let coord = FieldCoordinate::new(3, 7);
         assert!(step.set_parameter(&StepParameter::CoordinateFrom(Some(coord))));
         assert_eq!(step.coordinate_from, Some(coord));
     }

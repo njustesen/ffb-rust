@@ -1,4 +1,3 @@
-ALWAYS_HUNGRY	bb2020	java=bb2020/StepAlwaysHungry	rust=bb2025/StepAlwaysHungry
 APOTHECARY	bb2016	java=bb2016/StepApothecary	rust=bb2025/StepApothecary
 APOTHECARY	bb2020	java=bb2020/StepApothecary	rust=bb2025/StepApothecary
 APOTHECARY_MULTIPLE	bb2020	java=bb2020/StepApothecaryMultiple	rust=bb2025/StepApothecaryMultiple
@@ -9,7 +8,6 @@ BLITZ_TURN	bb2016	java=bb2016/StepBlitzTurn	rust=bb2025/StepBlitzTurn
 BLITZ_TURN	bb2020	java=bb2020/StepBlitzTurn	rust=bb2025/StepBlitzTurn
 BLOCK_BALL_AND_CHAIN	bb2016	java=bb2016/StepBlockBallAndChain	rust=mixed/StepBlockBallAndChain
 BLOCK_CHAINSAW	bb2020	java=bb2020/StepBlockChainsaw	rust=bb2025/StepBlockChainsaw
-BLOCK_CHOICE	bb2020	java=bb2020/StepBlockChoice	rust=bb2025/StepBlockChoice
 BLOCK_ROLL	bb2020	java=bb2020/StepBlockRoll	rust=bb2025/StepBlockRoll
 BLOCK_ROLL_MULTIPLE	bb2020	java=bb2020/StepBlockRollMultiple	rust=bb2025/StepBlockRollMultiple
 BLOOD_LUST	bb2016	java=bb2016/StepBloodLust	rust=bb2025/StepBloodLust
@@ -39,17 +37,13 @@ END_SELECTING	bb2020	java=bb2020/StepEndSelecting	rust=bb2025/StepEndSelecting
 END_THROW_TEAM_MATE	bb2020	java=bb2020/StepEndThrowTeamMate	rust=bb2025/StepEndThrowTeamMate
 END_TURN	bb2016	java=bb2016/StepEndTurn	rust=bb2025/StepEndTurn
 END_TURN	bb2020	java=bb2020/StepEndTurn	rust=bb2025/StepEndTurn
-FALL_DOWN	bb2020	java=bb2020/StepFallDown	rust=bb2025/StepFallDown
 FOLLOWUP	bb2020	java=bb2020/StepFollowup	rust=bb2025/StepFollowup
 FOUL_APPEARANCE	bb2016	java=bb2016/StepFoulAppearance	rust=mixed/StepFoulAppearance
 GO_FOR_IT	bb2020	java=bb2020/StepGoForIt	rust=bb2025/StepGoForIt
 HAIL_MARY_PASS	bb2020	java=bb2020/StepHailMaryPass	rust=bb2025/StepHailMaryPass
-HANDLE_DROP_PLAYER_CONTEXT	bb2020	java=bb2020/StepHandleDropPlayerContext	rust=bb2025/StepHandleDropPlayerContext
 HAND_OVER	bb2016	java=action/StepHandOver	rust=bb2025/StepHandOver
 HAND_OVER	bb2020	java=action/StepHandOver	rust=bb2025/StepHandOver
-HIT_AND_RUN	bb2020	java=bb2020/StepHitAndRun	rust=bb2025/StepHitAndRun
 HYPNOTIC_GAZE	bb2020	java=bb2020/StepHypnoticGaze	rust=bb2025/StepHypnoticGaze
-INIT_ACTIVATION	bb2020	java=bb2020/StepInitActivation	rust=bb2025/StepInitActivation
 INIT_BLOCKING	bb2020	java=bb2020/StepInitBlocking	rust=bb2025/StepInitBlocking
 INIT_BOMB	bb2016	java=bb2016/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_BOMB	bb2020	java=bb2020/StepInitBomb	rust=bb2025/StepInitBomb
@@ -57,7 +51,6 @@ INIT_END_GAME	bb2016	java=bb2016/StepInitEndGame	rust=bb2025/StepInitEndGame
 INIT_END_GAME	bb2020	java=bb2020/StepInitEndGame	rust=bb2025/StepInitEndGame
 INIT_FEEDING	bb2016	java=bb2016/StepInitFeeding	rust=bb2025/StepInitFeeding
 INIT_FEEDING	bb2020	java=bb2020/StepInitFeeding	rust=bb2025/StepInitFeeding
-INIT_FOULING	bb2020	java=bb2020/StepInitFouling	rust=bb2025/StepInitFouling
 INIT_INDUCEMENT	bb2016	java=bb2016/StepInitInducement	rust=bb2025/StepInitInducement
 INIT_INDUCEMENT	bb2020	java=bb2020/StepInitInducement	rust=bb2025/StepInitInducement
 INIT_KICKOFF	bb2016	java=mixed/StepInitKickoff	rust=bb2025/StepInitKickoff
@@ -65,7 +58,6 @@ INIT_KICKOFF	bb2020	java=mixed/StepInitKickoff	rust=bb2025/StepInitKickoff
 INIT_MOVING	bb2020	java=bb2020/StepInitMoving	rust=bb2025/StepInitMoving
 INIT_SCATTER_PLAYER	bb2020	java=bb2020/StepInitScatterPlayer	rust=bb2025/StepInitScatterPlayer
 INIT_SELECTING	bb2020	java=bb2020/StepInitSelecting	rust=bb2025/StepInitSelecting
-INIT_THROW_TEAM_MATE	bb2020	java=bb2020/StepInitThrowTeamMate	rust=bb2025/StepInitThrowTeamMate
 INTERCEPT	bb2016	java=bb2016/StepIntercept	rust=bb2025/StepIntercept
 INTERCEPT	bb2020	java=bb2020/StepIntercept	rust=bb2025/StepIntercept
 JUMP	bb2020	java=bb2020/StepJump	rust=bb2025/StepJump
@@ -73,9 +65,7 @@ KICKOFF	bb2016	java=mixed/StepKickoff	rust=bb2025/StepKickoff
 KICKOFF	bb2020	java=mixed/StepKickoff	rust=bb2025/StepKickoff
 KICKOFF_RESULT_ROLL	bb2020	java=bb2020/StepKickoffResultRoll	rust=bb2025/StepKickoffResultRoll
 KICKOFF_SCATTER_ROLL	bb2020	java=bb2020/StepKickoffScatterRoll	rust=bb2025/StepKickoffScatterRoll
-LOOK_INTO_MY_EYES	bb2020	java=bb2020/StepLookIntoMyEyes	rust=bb2025/StepLookIntoMyEyes
 MISSED_PASS	bb2020	java=bb2020/StepMissedPass	rust=bb2025/StepMissedPass
-MOVE	bb2020	java=bb2020/StepMove	rust=bb2025/StepMove
 MOVE_BALL_AND_CHAIN	bb2016	java=bb2016/StepMoveBallAndChain	rust=mixed/StepMoveBallAndChain
 MOVE_DODGE	bb2020	java=bb2020/StepMoveDodge	rust=bb2025/StepMoveDodge
 MULTI_BLOCK_FORK	bb2020	java=bb2020/StepMultipleBlockFork	rust=bb2025/StepMultipleBlockFork
@@ -90,7 +80,6 @@ PLAYER_LOSS	bb2016	java=bb2016/StepPlayerLoss	rust=bb2025/StepPlayerLoss
 PLAYER_LOSS	bb2020	java=bb2020/StepPlayerLoss	rust=bb2025/StepPlayerLoss
 PRAYERS	bb2020	java=bb2020/StepPrayers	rust=bb2025/StepPrayers
 PUSHBACK	bb2020	java=bb2020/StepPushback	rust=bb2025/StepPushback
-RAIDING_PARTY	bb2020	java=bb2020/StepRaidingParty	rust=bb2025/StepRaidingParty
 RESOLVE_PASS	bb2020	java=bb2020/StepResolvePass	rust=bb2025/StepResolvePass
 RIGHT_STUFF	bb2020	java=bb2020/StepRightStuff	rust=bb2025/StepRightStuff
 SELECT_BLITZ_TARGET	bb2020	java=bb2020/StepSelectBlitzTarget	rust=bb2025/StepSelectBlitzTarget

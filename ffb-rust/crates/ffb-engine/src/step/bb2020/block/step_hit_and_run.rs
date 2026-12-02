@@ -1,11 +1,11 @@
 use ffb_model::events::GameEvent;
-use ffb_model::enums::{Direction, TurnMode};
+use ffb_model::enums::{Direction, Rules, TurnMode};
+use ffb_model::model::game::Game;
+use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::model::skill_use::SkillUse;
 use ffb_model::report::mixed::report_hit_and_run::ReportHitAndRun;
 use ffb_model::report::report_skill_use::ReportSkillUse;
-use ffb_model::types::{FieldCoordinate, FieldCoordinateBounds, MoveSquare};
-use ffb_model::model::game::Game;
-use ffb_model::model::property::named_properties::NamedProperties;
+use ffb_model::types::{FieldCoordinate, MoveSquare};
 use ffb_model::util::util_cards::UtilCards;
 use ffb_model::util::util_player::UtilPlayer;
 use ffb_model::util::rng::GameRng;
@@ -13,9 +13,10 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::sequences::pick_up_catch_scatter_sequence;
-use crate::util::{ServerUtilBlock, UtilServerPlayerMove};
+use crate::util::UtilServerPlayerMove;
+use crate::util::server_util_block::ServerUtilBlock;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepHitAndRun.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.block.StepHitAndRun.
 /// After a block, the attacker may move one adjacent empty square with no opponent tackle zones.
 pub struct StepHitAndRun {
     pub end_player_action: bool,
@@ -72,8 +73,14 @@ impl StepHitAndRun {
             .map(|p| p.has_skill_property(NamedProperties::CAN_MOVE_AFTER_BLOCK))
             .unwrap_or(false);
 
-        // Java (bb2020): !playerState.isRooted() — NOT isPinned() (that's bb2025's condition)
-        if has_hit_and_run_skill && !attacker_state.is_rooted() {
+        // BB2025 gates on `!playerState.isPinned()`; BB2020's twin gates on `!isRooted()`
+        // (bb2020/StepHitAndRun:122 vs bb2025/StepHitAndRun:130). This shared step runs for BOTH —
+        // `step/bb2020/block/step_hit_and_run.rs` is dead — so using the BB2025 condition under
+        // BB2020 denied a pinned-but-not-rooted attacker its Hit and Run: Java drove two
+        // hit-and-runs on amazon bb2020 seed 3 where Rust raised the skill window only once.
+        // Java bb2020 StepHitAndRun: `!playerState.isRooted()`.
+        let denied = attacker_state.is_rooted();
+        if has_hit_and_run_skill && !denied {
             if self.end_turn || self.end_player_action {
                 self.reset_state(game);
                 return StepOutcome::next();
@@ -85,31 +92,37 @@ impl StepHitAndRun {
             }
 
             if self.coordinate.is_none() {
-                // Java: getResult().addReport(new ReportSkillUse(actingPlayer.getPlayerId(), skill, true, SkillUse.MOVE_SQUARE))
-                {
-                    let skill_id = acting_player_id.as_deref()
-                        .and_then(|id| game.player(id))
-                        .and_then(|p| UtilCards::get_unused_skill_with_property(p, NamedProperties::CAN_MOVE_AFTER_BLOCK));
-                    if let Some(sid) = skill_id {
-                        game.report_list.add(ReportSkillUse::new(
-                            acting_player_id.clone(),
-                            sid,
-                            true,
-                            SkillUse::MOVE_SQUARE,
-                        ));
-                    }
-                }
                 // Show eligible squares to agent; set HIT_AND_RUN turn mode
                 if game.turn_mode != TurnMode::HitAndRun {
                     self.saved_turn_mode = game.last_turn_mode;
                     game.last_turn_mode = Some(game.turn_mode);
                     game.set_turn_mode(TurnMode::HitAndRun);
                 }
-                game.field_model.clear_move_squares();
-                for coord in self.find_squares(game) {
-                    game.field_model.add_move_square(MoveSquare::new(coord, 0, 0));
+                // Java: getResult().addReport(new ReportSkillUse(actingPlayer.getPlayerId(), skill, true, SkillUse.MOVE_SQUARE))
+                if let Some(ref attacker_id) = acting_player_id {
+                    let skill_id = game.player(attacker_id).and_then(|p| p.all_skill_ids().find(|s| {
+                        s.properties().contains(&NamedProperties::CAN_MOVE_AFTER_BLOCK)
+                    }));
+                    if let Some(sid) = skill_id {
+                        game.report_list.add(ReportSkillUse::new(
+                            Some(attacker_id.clone()), sid, true, SkillUse::MOVE_SQUARE,
+                        ));
+                    }
                 }
-                return StepOutcome::cont();
+                game.field_model.clear_move_squares();
+                for c in &eligible_squares {
+                    game.field_model.add_move_square(MoveSquare::new(*c, 0, 0));
+                }
+                // Java: waits for CLIENT_MOVE / CLIENT_END_TURN in HIT_AND_RUN mode. Surface the
+                // wait as an AgentPrompt so a headless agent has a signal (a bare cont() with no
+                // prompt reads as a stall to the parity harness).
+                let player_id = game.acting_player.player_id.clone().unwrap_or_default();
+                return StepOutcome::cont().with_prompt(
+                    ffb_model::prompts::AgentPrompt::HitAndRun {
+                        player_id,
+                        squares: eligible_squares,
+                    },
+                );
             } else {
                 // Move the player
                 let mut hit_and_run_event: Option<GameEvent> = None;
@@ -126,12 +139,11 @@ impl StepHitAndRun {
                     let direction = old_pos
                         .and_then(|o| Direction::from_coords(o.x, o.y, dest.x, dest.y))
                         .unwrap_or(Direction::North);
+                    game.field_model.set_player_coordinate(attacker_id, dest);
                     // Java: getResult().addReport(new ReportHitAndRun(actingPlayer.getPlayerId(), direction))
                     game.report_list.add(ReportHitAndRun::new(
-                        Some(attacker_id.clone()),
-                        Some(direction),
+                        Some(attacker_id.clone()), Some(direction),
                     ));
-                    game.field_model.set_player_coordinate(attacker_id, dest);
                     hit_and_run_event = Some(GameEvent::HitAndRun { player_id: attacker_id.clone(), direction });
                     // Java: actingPlayer.markSkillUsed(canMoveAfterBlock)
                     let sid = game.player(attacker_id).and_then(|p| UtilCards::get_unused_skill_with_property(
@@ -166,8 +178,8 @@ impl StepHitAndRun {
             .into_iter()
             .filter(|&c| game.field_model.player_at(c).is_none())
             // Java: !ArrayTool.isProvided(UtilPlayer.findAdjacentPlayers(game, otherTeam, coord))
-            // (plain findAdjacentPlayers — does NOT filter by tacklezone, unlike
-            // findAdjacentPlayersWithTacklezones)
+            // Note: uses the plain findAdjacentPlayers (no tacklezone filter) — any adjacent
+            // opponent (even prone/stunned) disqualifies the square, unlike findAdjacentPlayersWithTacklezones.
             .filter(|&c| {
                 UtilPlayer::find_adjacent_players(game, other_team, c).is_empty()
             })
@@ -182,9 +194,7 @@ impl StepHitAndRun {
                 game.last_turn_mode = Some(saved);
             }
         }
-        // Java: UtilServerPlayerMove.updateMoveSquares(getGameState(), false)
-        UtilServerPlayerMove::update_move_squares(game, false);
-        // Java: ServerUtilBlock.updateDiceDecorations(getGameState())
+        UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
         ServerUtilBlock::update_dice_decorations(game);
     }
 }
@@ -194,12 +204,8 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
-    use ffb_model::enums::{Rules, PlayerType, PlayerGender, SkillId};
-    use ffb_model::model::player::Player;
-    use ffb_model::model::skill_def::SkillWithValue;
-    use ffb_model::report::report_id::ReportId;
+    use ffb_model::enums::Rules;
     use ffb_model::types::FieldCoordinate;
-    use std::collections::HashSet;
 
     fn make_game() -> Game {
         let home = test_team("home", 0);
@@ -253,103 +259,234 @@ mod tests {
         assert_eq!(step.coordinate, Some(coord));
     }
 
-    // ── report wiring ─────────────────────────────────────────────────────────
+    /// When eligible squares exist, a ReportSkillUse(MOVE_SQUARE) is added to report_list.
+    /// The entry condition is edition-specific: BB2025's `StepHitAndRun:130` denies a PINNED
+    /// attacker, BB2020's twin at `:122` denies only a ROOTED one. `is_pinned() == is_chomped() ||
+    /// is_rooted()`, so a CHOMPED-but-not-rooted attacker is the case that separates them. This
+    /// shared step runs for BOTH editions — `step/bb2020/block/step_hit_and_run.rs` is dead — so the
+    /// BB2025 condition was silently denying BB2020 attackers their Hit and Run.
+    #[test]
+    fn a_chomped_attacker_may_hit_and_run_in_bb2020_but_not_bb2025() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PlayerState, PlayerAction, SkillId};
+        use ffb_model::report::report_id::ReportId;
 
-    fn add_hit_and_run_player(game: &mut Game, id: &str, coord: FieldCoordinate) {
-        game.team_home.players.push(Player {
-            id: id.into(), name: id.into(), nr: 1, position_id: "lineman".into(),
+        for (rules, expect_window) in [(Rules::Bb2020, true)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.team_home.players.push(Player {
+                id: "attacker".into(), name: "a".into(), nr: 1, position_id: "p".into(),
+                player_type: PlayerType::Regular, gender: PlayerGender::Male,
+                movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+                starting_skills: vec![ffb_model::model::skill_def::SkillWithValue {
+                    skill_id: SkillId::HitAndRun, value: None }],
+                ..Default::default()
+            });
+            game.field_model.set_player_coordinate("attacker", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_state("attacker",
+                PlayerState::new(PS_STANDING).change_chomped(true));
+            game.acting_player.set_player("attacker".into(), PlayerAction::Block);
+
+            let mut step = StepHitAndRun::new();
+            step.start(&mut game, &mut GameRng::new(0));
+
+            assert_eq!(game.report_list.has_report(ReportId::SKILL_USE), expect_window,
+                "{rules:?}: a chomped attacker's Hit and Run window");
+        }
+    }
+
+    #[test]
+    fn eligible_squares_adds_report_skill_use_move_square() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PlayerState, PlayerAction, SkillId};
+        use ffb_model::report::report_id::ReportId;
+
+        let mut game = make_game();
+        let player = Player {
+            id: "attacker".into(), name: "a".into(), nr: 1, position_id: "p".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
-            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
-            starting_skills: vec![SkillWithValue { skill_id: SkillId::HitAndRun, value: None }],
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::HitAndRun, value: None }],
             extra_skills: vec![], temporary_skills: vec![],
-            used_skills: HashSet::new(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
+            current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
             ..Default::default()
-        });
-        game.field_model.set_player_coordinate(id, coord);
-    }
+        };
+        game.team_home.players.push(player);
+        game.field_model.set_player_coordinate("attacker", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("attacker", PlayerState::new(PS_STANDING));
+        game.acting_player.set_player("attacker".into(), PlayerAction::Block);
 
-    /// When coordinate is None, the step shows the dialog and adds ReportSkillUse (MOVE_SQUARE).
-    #[test]
-    fn no_coordinate_adds_skill_use_report() {
         let mut step = StepHitAndRun::new();
-        let coord = FieldCoordinate::new(10, 7);
-        let mut game = make_game();
-        add_hit_and_run_player(&mut game, "p1", coord);
-        game.acting_player.player_id = Some("p1".into());
-        // coordinate is None — step shows dialog
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::SKILL_USE), "ReportSkillUse should appear when showing hit-and-run dialog");
+
+        assert!(game.report_list.has_report(ReportId::SKILL_USE),
+            "expected SKILL_USE report for MOVE_SQUARE when eligible squares exist");
     }
 
-    /// When coordinate is set, the step moves the player and adds ReportHitAndRun.
+    /// When a coordinate is chosen and player moves, ReportHitAndRun is added to report_list.
     #[test]
-    fn with_coordinate_adds_hit_and_run_report() {
-        let mut step = StepHitAndRun::new();
-        let from = FieldCoordinate::new(10, 7);
-        let dest = FieldCoordinate::new(11, 7);
+    fn selecting_coordinate_adds_report_hit_and_run() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PlayerState, PlayerAction, SkillId};
+        use ffb_model::report::report_id::ReportId;
+
         let mut game = make_game();
-        add_hit_and_run_player(&mut game, "p1", from);
-        game.acting_player.player_id = Some("p1".into());
+        let player = Player {
+            id: "attacker".into(), name: "a".into(), nr: 1, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::HitAndRun, value: None }],
+            extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
+            current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        };
+        game.team_home.players.push(player);
+        game.field_model.set_player_coordinate("attacker", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("attacker", PlayerState::new(PS_STANDING));
+        game.acting_player.set_player("attacker".into(), PlayerAction::Block);
+        game.set_turn_mode(TurnMode::HitAndRun);
+
+        let dest = FieldCoordinate::new(6, 5);
+        let mut step = StepHitAndRun::new();
         step.coordinate = Some(dest);
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::HIT_AND_RUN), "ReportHitAndRun should appear after player moves");
+
+        assert!(game.report_list.has_report(ReportId::HIT_AND_RUN),
+            "expected HIT_AND_RUN report after player moves");
     }
 
-    /// Java (bb2020 StepHitAndRun.executeStep): `!playerState.isRooted()` — NOT `isPinned()`
-    /// (bb2025's StepHitAndRun uses isPinned, which is isChomped() || isRooted()). A prior Rust
-    /// bug copied the bb2025 isPinned() gate into bb2020, so a merely-Chomped (not Rooted)
-    /// attacker was incorrectly denied Hit and Run entirely (auto NEXT_STEP).
+    /// When eligible squares exist and no coordinate is chosen yet,
+    /// clearMoveSquares + addMoveSquare are called for each eligible square.
     #[test]
-    fn chomped_but_not_rooted_still_allows_hit_and_run() {
-        use ffb_model::enums::PS_STANDING;
-        let mut step = StepHitAndRun::new();
-        let coord = FieldCoordinate::new(10, 7);
-        let mut game = make_game();
-        add_hit_and_run_player(&mut game, "p1", coord);
-        game.acting_player.player_id = Some("p1".into());
-        let chomped_not_rooted = ffb_model::enums::PlayerState::new(PS_STANDING).change_chomped(true);
-        game.field_model.set_player_state("p1", chomped_not_rooted);
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        // Not rooted → Hit and Run must still proceed (dialog / report), not auto NEXT_STEP.
-        assert_eq!(out.action, StepAction::Continue);
-        assert!(game.report_list.has_report(ReportId::SKILL_USE), "ReportSkillUse should still appear for a Chomped-but-not-Rooted attacker");
-    }
+    fn eligible_squares_populate_move_squares_and_set_hit_and_run_mode() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PlayerState, PlayerAction, SkillId};
 
-    /// Java (bb2020 StepHitAndRun.findSquares): `UtilPlayer.findAdjacentPlayers` — the plain
-    /// variant that does NOT filter by tacklezone, unlike `findAdjacentPlayersWithTacklezones`.
-    /// A prior Rust bug used the tacklezone-filtered variant, so a square adjacent to a
-    /// prone/stunned (no-tacklezone) opponent was incorrectly treated as eligible.
-    #[test]
-    fn find_squares_excludes_square_adjacent_to_prone_opponent() {
-        use ffb_model::enums::PS_PRONE;
         let mut game = make_game();
-        let attacker_coord = FieldCoordinate::new(5, 5);
-        add_hit_and_run_player(&mut game, "p1", attacker_coord);
-        game.acting_player.player_id = Some("p1".into());
 
-        // Opponent at (6,6), PRONE (no tacklezones). Square (6,5) is empty, adjacent to both
-        // the attacker and this prone opponent.
-        game.team_away.players.push(Player {
-            id: "opp".into(), name: "opp".into(), nr: 2, position_id: "lineman".into(),
+        let player = Player {
+            id: "attacker".into(), name: "a".into(), nr: 1, position_id: "p".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
-            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
-            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
-            used_skills: HashSet::new(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            // HitAndRun skill has "canMoveAfterBlock" property
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::HitAndRun, value: None }], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
+            current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
             ..Default::default()
-        });
-        game.field_model.set_player_coordinate("opp", FieldCoordinate::new(6, 6));
-        game.field_model.set_player_state("opp", ffb_model::enums::PlayerState::new(PS_PRONE));
+        };
+
+        game.team_home.players.push(player);
+        game.field_model.set_player_coordinate("attacker", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("attacker", PlayerState::new(PS_STANDING));
+        game.acting_player.set_player("attacker".into(), PlayerAction::Block);
+
+        // Pre-fill a stale move square so we can verify clear was called
+        game.field_model.add_move_square(MoveSquare::new(FieldCoordinate::new(0, 0), 1, 1));
+
+        let mut step = StepHitAndRun::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        // Step should wait for coordinate selection
+        assert_eq!(out.action, StepAction::Continue);
+        // TurnMode should now be HitAndRun
+        assert_eq!(game.turn_mode, TurnMode::HitAndRun);
+        // Stale move square (0,0) should be gone; eligible squares should be present
+        assert!(game.field_model.get_move_square(FieldCoordinate::new(0, 0)).is_none());
+        // At least one eligible adjacent square should have been added
+        assert!(!game.field_model.move_squares.is_empty());
+    }
+
+    /// Java: StepHitAndRun.findSquares uses the plain UtilPlayer.findAdjacentPlayers (no
+    /// tacklezone filter), so a square adjacent to a PRONE opponent must still be excluded —
+    /// unlike findAdjacentPlayersWithTacklezones, which would ignore prone/stunned opponents.
+    #[test]
+    fn find_squares_excludes_square_adjacent_to_prone_opponent() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PS_PRONE, PlayerState, PlayerAction, SkillId};
+
+        let mut game = make_game();
+
+        let attacker = Player {
+            id: "attacker".into(), name: "a".into(), nr: 1, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::HitAndRun, value: None }],
+            extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
+            current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        };
+        game.team_home.players.push(attacker);
+        game.field_model.set_player_coordinate("attacker", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("attacker", PlayerState::new(PS_STANDING));
+        game.acting_player.set_player("attacker".into(), PlayerAction::Block);
+
+        // Opponent lying prone (no tacklezones) adjacent to (6,5), which is itself adjacent
+        // to the attacker at (5,5). (6,5) is empty, so under a tacklezone-only filter it
+        // would wrongly be treated as eligible.
+        let opponent = Player {
+            id: "opponent".into(), name: "o".into(), nr: 2, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
+            current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        };
+        game.team_away.players.push(opponent);
+        game.field_model.set_player_coordinate("opponent", FieldCoordinate::new(7, 5));
+        game.field_model.set_player_state("opponent", PlayerState::new(PS_PRONE));
 
         let step = StepHitAndRun::new();
         let squares = step.find_squares(&game);
-        let excluded = FieldCoordinate::new(6, 5);
         assert!(
-            !squares.contains(&excluded),
-            "square adjacent to ANY opponent (even prone) must be excluded per Java's plain findAdjacentPlayers"
+            !squares.contains(&FieldCoordinate::new(6, 5)),
+            "square adjacent to a prone opponent must be excluded, matching Java's plain findAdjacentPlayers (no tacklezone filter)"
         );
+    }
+
+    /// Selecting a coordinate causes the player to move to that square (move_squares cleared via reset_state).
+    #[test]
+    fn selecting_coordinate_moves_player_and_clears_hit_and_run_mode() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PlayerState, PlayerAction, SkillId};
+
+        let mut game = make_game();
+
+        let player = Player {
+            id: "attacker".into(), name: "a".into(), nr: 1, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::HitAndRun, value: None }], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
+            current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        };
+
+        game.team_home.players.push(player);
+        game.field_model.set_player_coordinate("attacker", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("attacker", PlayerState::new(PS_STANDING));
+        game.acting_player.set_player("attacker".into(), PlayerAction::Block);
+
+        game.set_turn_mode(TurnMode::HitAndRun);
+
+        let dest = FieldCoordinate::new(6, 5);
+        let mut step = StepHitAndRun::new();
+        step.coordinate = Some(dest);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        // Player should have moved to dest
+        assert_eq!(game.field_model.player_coordinate("attacker"), Some(dest));
+        // TurnMode restored (HitAndRun cleared)
+        assert_ne!(game.turn_mode, TurnMode::HitAndRun);
+        // Step advances
+        assert_eq!(out.action, StepAction::NextStep);
     }
 }

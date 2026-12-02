@@ -78,11 +78,9 @@ impl StepHitAndRun {
         // `step/bb2020/block/step_hit_and_run.rs` is dead — so using the BB2025 condition under
         // BB2020 denied a pinned-but-not-rooted attacker its Hit and Run: Java drove two
         // hit-and-runs on amazon bb2020 seed 3 where Rust raised the skill window only once.
-        let denied = if game.rules == Rules::Bb2025 {
-            attacker_state.is_pinned()
-        } else {
-            attacker_state.is_rooted()
-        };
+        // Java bb2025 StepHitAndRun: `!playerState.isPinned()`. (This file serves BB2025 only
+        // since §R4.2; the bb2020 class is `bb2020/block/step_hit_and_run.rs`.)
+        let denied = attacker_state.is_pinned();
         if has_hit_and_run_skill && !denied {
             if self.end_turn || self.end_player_action {
                 self.reset_state(game);
@@ -274,7 +272,7 @@ mod tests {
         use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PlayerState, PlayerAction, SkillId};
         use ffb_model::report::report_id::ReportId;
 
-        for (rules, expect_window) in [(Rules::Bb2020, true), (Rules::Bb2025, false)] {
+        for (rules, expect_window) in [(Rules::Bb2025, false)] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
             game.team_home.players.push(Player {
                 id: "attacker".into(), name: "a".into(), nr: 1, position_id: "p".into(),

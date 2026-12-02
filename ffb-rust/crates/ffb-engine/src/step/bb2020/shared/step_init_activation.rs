@@ -4,10 +4,10 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 
-/// Records the old acting player state into TargetSelectionState (if present),
-/// then recovers the player's tackle zones.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.shared.StepInitActivation.
 ///
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.shared.StepInitActivation.
+/// Recovers tackle zones and clears eye gouge on the acting player's state at activation start.
+/// If a TargetSelectionState exists on the field model, records the old player state on it.
 pub struct StepInitActivation;
 
 impl StepInitActivation {
@@ -34,24 +34,18 @@ impl Step for StepInitActivation {
 
 impl StepInitActivation {
     fn execute_step(&self, game: &mut Game) -> StepOutcome {
-        let player_id = match game.acting_player.player_id.clone() {
-            Some(id) => id,
-            None => return StepOutcome::next(),
-        };
-
-        let player_state = match game.field_model.player_state(&player_id) {
-            Some(s) => s,
-            None => return StepOutcome::next(),
-        };
-
-        // Java: if (targetSelectionState != null) { targetSelectionState.setOldActingPlayerState(playerState); }
-        if let Some(tss) = game.field_model.target_selection_state.as_mut() {
-            tss.set_old_acting_player_state(Some(player_state));
+        if let Some(pid) = game.acting_player.player_id.clone() {
+            if let Some(player_state) = game.field_model.player_state(&pid) {
+                // Java: if (targetSelectionState != null) targetSelectionState.setOldActingPlayerState(playerState)
+                if let Some(tss) = game.field_model.target_selection_state.as_mut() {
+                    tss.set_old_acting_player_state(Some(player_state));
+                }
+                // Java bb2020: game.getFieldModel().setPlayerState(player, playerState.recoverTacklezones())
+                // (bb2025 adds `.clearEyeGouge()`; the one difference between the two classes).
+                let new_state = player_state.recover_tacklezones();
+                game.field_model.set_player_state(&pid, new_state);
+            }
         }
-
-        // Java: game.getFieldModel().setPlayerState(player, playerState.recoverTacklezones())
-        game.field_model.set_player_state(&player_id, player_state.recover_tacklezones());
-
         StepOutcome::next()
     }
 }
@@ -59,36 +53,20 @@ impl StepInitActivation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::{StepAction, test_team};
-    use ffb_model::enums::{Rules, PS_STANDING, PlayerState};
-    use ffb_model::model::player::Player;
+    use crate::step::framework::test_team;
+    use crate::step::framework::StepAction;
+    use ffb_model::enums::{Rules, PlayerState};
     use ffb_model::model::target_selection_state::TargetSelectionState;
-    use ffb_model::enums::{PlayerType, PlayerGender};
-    use ffb_model::types::FieldCoordinate;
     use ffb_model::util::rng::GameRng;
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
-    }
-
-    fn add_acting_player(game: &mut Game, id: &str) {
-        game.team_home.players.push(Player {
-            id: id.into(), name: id.into(), nr: 1, position_id: "lineman".into(),
-            player_type: PlayerType::Regular, gender: PlayerGender::Male,
-            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
-            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
-            used_skills: Default::default(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
-            is_big_guy: false,
-            ..Default::default()
-        });
-        game.field_model.set_player_coordinate(id, FieldCoordinate::new(5, 5));
-        game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
-        game.acting_player.player_id = Some(id.into());
+        let home = test_team("home", 0);
+        let away = test_team("away", 0);
+        Game::new(home, away, Rules::Bb2020)
     }
 
     #[test]
-    fn no_acting_player_returns_next() {
+    fn start_returns_next() {
         let mut game = make_game();
         let mut step = StepInitActivation::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
@@ -96,49 +74,51 @@ mod tests {
     }
 
     #[test]
-    fn recovers_tacklezones_on_player() {
+    fn no_acting_player_still_returns_next() {
         let mut game = make_game();
-        add_acting_player(&mut game, "p1");
+        game.acting_player.player_id = None;
         let mut step = StepInitActivation::new();
-        step.start(&mut game, &mut GameRng::new(0));
-        let state = game.field_model.player_state("p1").unwrap();
-        assert!(state.has_tacklezones());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
     }
 
     #[test]
-    fn stores_old_state_in_target_selection_state_when_present() {
+    fn set_parameter_returns_false() {
+        let mut step = StepInitActivation::new();
+        assert!(!step.set_parameter(&StepParameter::EndTurn(false)));
+    }
+
+    #[test]
+    fn clears_confused_on_acting_player() {
         let mut game = make_game();
-        add_acting_player(&mut game, "p1");
-        let initial_state = game.field_model.player_state("p1").unwrap();
+        let pid = "player1".to_string();
+        game.acting_player.player_id = Some(pid.clone());
+        // PlayerState(1) = PS_STANDING; BIT_CONFUSED=0x200, BIT_EYE_GOUGED=0x20000
+        let confused = PlayerState(0x00001 | 0x00200 | 0x20000); // standing + confused + eye_gouged
+        game.field_model.set_player_state(&pid, confused);
+
+        let mut step = StepInitActivation::new();
+        step.start(&mut game, &mut GameRng::new(0));
+
+        let result = game.field_model.player_state(&pid).unwrap();
+        assert!(!result.is_confused(), "confused should be cleared");
+        // Java bb2020 StepInitActivation has no `.clearEyeGouge()` (bb2025 added it).
+        assert!(result.is_eye_gouged(), "bb2020 leaves the eye-gouge bit alone");
+    }
+
+    #[test]
+    fn records_old_state_in_target_selection_state() {
+        let mut game = make_game();
+        let pid = "player1".to_string();
+        game.acting_player.player_id = Some(pid.clone());
+        let ps = PlayerState(0x00001 | 0x00800); // standing + hypnotized (BIT_HYPNOTIZED=0x800)
+        game.field_model.set_player_state(&pid, ps);
         game.field_model.target_selection_state = Some(TargetSelectionState::default());
+
         let mut step = StepInitActivation::new();
         step.start(&mut game, &mut GameRng::new(0));
+
         let tss = game.field_model.target_selection_state.as_ref().unwrap();
-        assert_eq!(tss.get_old_acting_player_state(), Some(initial_state));
-    }
-
-    #[test]
-    fn no_target_selection_state_no_panic() {
-        let mut game = make_game();
-        add_acting_player(&mut game, "p1");
-        game.field_model.target_selection_state = None;
-        let mut step = StepInitActivation::new();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-    }
-
-    #[test]
-    fn returns_next_step_action() {
-        let mut game = make_game();
-        add_acting_player(&mut game, "p1");
-        let mut step = StepInitActivation::new();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-    }
-
-    #[test]
-    fn set_parameter_always_returns_false() {
-        let mut step = StepInitActivation::new();
-        assert!(!step.set_parameter(&StepParameter::EndTurn(true)));
+        assert_eq!(tss.get_old_acting_player_state(), Some(ps));
     }
 }

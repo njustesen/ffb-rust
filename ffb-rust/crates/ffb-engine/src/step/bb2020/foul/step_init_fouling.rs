@@ -8,8 +8,9 @@ use crate::step::framework::{StepId, StepParameter};
 
 /// Initializes the foul sequence: validates target, sets defender, increments foul counter.
 /// Handles CLIENT_END_TURN and CLIENT_ACTING_PLAYER before a foul target is selected.
-/// BB2020: on end_turn path publishes EndTurn(true) only — no CheckForgo (not in BB2020).
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.foul.StepInitFouling`.
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.foul.StepInitFouling`: the bb2025 class without
+/// its CHECK_FORGO publish on END_TURN (bb2020 has no forgo). Rebuilt from the bb2025 port plus
+/// that Java diff (FINISH_BACKLOG §R4.2).
 pub struct StepInitFouling {
     pub goto_label_on_end: String,
     pub foul_defender_id: Option<String>,
@@ -54,13 +55,22 @@ impl Step for StepInitFouling {
         }
         self.execute_step(game, rng)
     }
+
+    fn set_parameter(&mut self, param: &StepParameter) -> bool {
+        // Java init(): GOTO_LABEL_ON_END (mandatory), FOUL_DEFENDER_ID, USING_CHAINSAW
+        match param {
+            StepParameter::GotoLabelOnEnd(v) => { self.goto_label_on_end = v.clone(); true }
+            StepParameter::FoulDefenderId(v) => { self.foul_defender_id = Some(v.clone()); true }
+            StepParameter::UsingChainsaw(v) => { self.using_chainsaw = *v; true }
+            _ => false,
+        }
+    }
 }
 
 impl StepInitFouling {
     fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         if self.end_turn {
             let label = self.goto_label_on_end.clone();
-            // BB2020: publish EndTurn only — no CheckForgo
             return StepOutcome::goto(&label)
                 .publish(StepParameter::EndTurn(true));
         }
@@ -84,19 +94,18 @@ impl StepInitFouling {
             .find(|p| p.id == fouler_id)
             .cloned();
 
-        let defender_player = game.team_home.players.iter()
+        let defender_exists = game.team_home.players.iter()
+            .chain(game.team_away.players.iter())
+            .any(|p| p.id == foul_defender_id);
+
+        // Java: !foulDefender.hasSkillProperty(NamedProperties.preventBeingFouled)
+        let defender_prevents_fouling = game.team_home.players.iter()
             .chain(game.team_away.players.iter())
             .find(|p| p.id == foul_defender_id)
-            .cloned();
-
-        // Java: (actingPlayer.getPlayer() != null) && !actingPlayer.hasFouled() && (foulDefender != null)
-        //   && !foulDefender.hasSkillProperty(NamedProperties.preventBeingFouled)
-        let defender_preventable = defender_player
-            .as_ref()
             .map(|p| p.has_skill_property(NamedProperties::PREVENT_BEING_FOULED))
             .unwrap_or(false);
 
-        if game.acting_player.has_fouled || defender_player.is_none() || defender_preventable {
+        if game.acting_player.has_fouled || !defender_exists || defender_prevents_fouling {
             return StepOutcome::next();
         }
 
@@ -162,16 +171,15 @@ mod tests {
         }
     }
 
-    // 1. EndTurn path → GotoLabel with EndTurn published but NOT CheckForgo (BB2020)
+    // 1. EndTurn path → GotoLabel with EndTurn published, and no CheckForgo (that is bb2025's)
     #[test]
-    fn end_turn_goto_label_no_check_forgo() {
+    fn end_turn_goto_label() {
         let mut game = make_game();
         let mut step = StepInitFouling::new("endLabel".into());
         let out = step.handle_command(&Action::EndTurn, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
         assert_eq!(out.goto_label.as_deref(), Some("endLabel"));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
-        // BB2020 does NOT publish CheckForgo
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(_))));
     }
 

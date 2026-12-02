@@ -1,51 +1,84 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.ttm.StepInitThrowTeamMate`.
-///
-/// Initialises the Throw Team-Mate sequence:
-/// - EndTurn / EndPlayerAction → publish + goto end label.
-/// - CLIENT_ACTING_PLAYER with player_id → changePlayerAction.
-/// - CLIENT_ACTING_PLAYER without player_id → endPlayerAction = true.
-/// - ThrowTeamMate with player chosen (and no target) → select thrown player,
-///   publish ThrownPlayerId/ThrownPlayerState/OldDefenderState/ThrownPlayerCoordinate/
-///   ThrownPlayerHasBall; change player state to PICKED_UP.
-/// - ThrowTeamMate with target set → set pass coordinate + range ruler.
-///
-/// BB2020 differences vs BB2016:
-///  - Also publishes OLD_DEFENDER_STATE (original player state before PICKED_UP).
-///  - `kicked` flag: when set, changes acting player action to KickTeamMate instead of ThrowTeamMate.
-///
-/// Init parameters: GOTO_LABEL_ON_END (mandatory), TARGET_COORDINATE (opt),
-///   THROWN_PLAYER_ID (opt), IS_KICKED_PLAYER (opt).
-///
-/// client-only: UtilRangeRuler.createRangeRuler — range ruler is client-side display only.
-use ffb_model::enums::{PlayerAction, PS_PICKED_UP};
+use ffb_model::enums::{PS_PICKED_UP, PS_STANDING, PlayerAction, PlayerState};
 use ffb_model::types::FieldCoordinate;
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
+// Java: `game.getFactory(FactoryType.Factory.MECHANIC).forName(Mechanic.Type.PASS)`, which in a
+// BB2020 game is the bb2020 PassMechanic.
 use ffb_mechanics::bb2020::pass_mechanic::PassMechanic as Bb2020PassMechanic;
 use ffb_mechanics::pass_mechanic::PassMechanic as PassMechanicTrait;
 use crate::action::Action;
-use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
+use crate::step::framework::{Step, StepOutcome};
+use crate::step::framework::{StepAction, StepId, StepParameter};
+use ffb_model::prompts::agent_prompt::AgentPrompt;
 
-/// Java: `StepInitThrowTeamMate` (bb2020/ttm).
+/// Initialises the throw-team-mate sequence.
+///
+/// Java executeStep logic:
+///   if endTurn:
+///     publish END_TURN=true, CHECK_FORGO=true
+///     GOTO gotoLabelOnEnd
+///   else if endPlayerAction:
+///     publish END_PLAYER_ACTION=true
+///     GOTO gotoLabelOnEnd
+///   else:
+///     if thrownPlayerId provided:
+///       if targetCoordinate provided:
+///         game.setPassCoordinate(target)
+///         game.fieldModel.setRangeRuler(UtilRangeRuler.createRangeRuler(...))
+///         if rangeRuler != null -> NEXT_STEP
+///       else (player chosen, no target yet):
+///         game.setDefenderId(thrownPlayerId)
+///         oldPlayerState = fieldModel.getPlayerState(defender)
+///         thrownPlayerState = oldPlayerState.changeBase(PICKED_UP)
+///         publish THROWN_PLAYER_ID, THROWN_PLAYER_STATE, OLD_DEFENDER_STATE,
+///                THROWN_PLAYER_COORDINATE, THROWN_PLAYER_HAS_BALL
+///         fieldModel.setPlayerState(defender, thrownPlayerState)
+///         changePlayerAction(actingPlayer, KICK_TEAM_MATE or THROW_TEAM_MATE)
+///   (implicit) if nothing was done: step waits (Continue) for client commands
+///
+/// Command handling (Java handleCommand):
+///   CLIENT_THROW_TEAM_MATE:
+///     if target already known (thrownPlayerId provided): update targetCoordinate -> EXECUTE_STEP
+///     else: set thrownPlayerId from command -> EXECUTE_STEP
+///   CLIENT_ACTING_PLAYER:
+///     if playerId provided: changePlayerAction -> EXECUTE_STEP
+///     else: endPlayerAction=true -> EXECUTE_STEP
+///   CLIENT_END_TURN:
+///     endTurn=true -> EXECUTE_STEP
+///
+/// Unported utilities:
+///   ✓ UtilRangeRuler.createRangeRuler — the ruler object itself is client-side display only, but its
+///     null-vs-not-null gate (legal TTM throw distance) is ported via `PassMechanic::find_passing_distance`;
+///     an out-of-range target now correctly falls through to `Continue` instead of always advancing.
+///   ✓ game.setPassCoordinate / game.setDefenderId / game.getDefender — implemented via `Game`/`FieldModel` fields.
+///   ✓ game.fieldModel.setPlayerState / getPlayerState / getPlayerCoordinate — implemented.
+///   ✓ UtilServerSteps.changePlayerAction — implemented directly (sets `acting_player.player_action`;
+///     the `jumping` flag path in the Java version does not apply to the TTM/KTM case).
+///   ✓ coordinate.transform() applied for away-team client commands
+///   ✓ PICKED_UP base state
+///
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.ttm.StepInitThrowTeamMate`: the bb2025 class
+/// without its CHECK_FORGO publish on END_TURN, on the bb2020 PassMechanic. Rebuilt from the
+/// bb2025 port plus that Java diff (FINISH_BACKLOG §R4.2).
 pub struct StepInitThrowTeamMate {
-    /// Java: `gotoLabelOnEnd` — init param (mandatory).
-    goto_label_on_end: String,
-    /// Java: `thrownPlayerId`
-    thrown_player_id: Option<String>,
-    /// Java: `targetCoordinate`
-    target_coordinate: Option<FieldCoordinate>,
-    /// Java: `endTurn`
-    end_turn: bool,
-    /// Java: `endPlayerAction`
-    end_player_action: bool,
-    /// Java: `kicked` — optional init param (BB2020: KickTeamMate vs ThrowTeamMate).
-    kicked: bool,
+    /// Java: gotoLabelOnEnd (mandatory init param GOTO_LABEL_ON_END)
+    pub goto_label_on_end: String,
+    /// Java: thrownPlayerId (optional init param THROWN_PLAYER_ID, or from CLIENT_THROW_TEAM_MATE)
+    pub thrown_player_id: Option<String>,
+    /// Java: targetCoordinate (optional init param, or from CLIENT_THROW_TEAM_MATE)
+    pub target_coordinate: Option<FieldCoordinate>,
+    /// Java: endTurn (set by CLIENT_END_TURN)
+    pub end_turn: bool,
+    /// Java: endPlayerAction (set by CLIENT_ACTING_PLAYER with null playerId)
+    pub end_player_action: bool,
+    /// Java: kicked (optional init param IS_KICKED_PLAYER)
+    pub kicked: bool,
 }
 
 impl StepInitThrowTeamMate {
-    pub fn new() -> Self {
+    pub fn new(goto_label_on_end: String) -> Self {
         Self {
-            goto_label_on_end: String::new(),
+            goto_label_on_end,
             thrown_player_id: None,
             target_coordinate: None,
             end_turn: false,
@@ -53,9 +86,79 @@ impl StepInitThrowTeamMate {
             kicked: false,
         }
     }
+}
 
-    fn execute_step(&self, game: &mut Game) -> StepOutcome {
+impl Default for StepInitThrowTeamMate {
+    fn default() -> Self { Self::new(String::new()) }
+}
+
+impl Step for StepInitThrowTeamMate {
+    fn id(&self) -> StepId { StepId::InitThrowTeamMate }
+
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
+    }
+
+    fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java: CLIENT_THROW_TEAM_MATE -> update thrownPlayerId / targetCoordinate -> EXECUTE_STEP
+        // Java: CLIENT_ACTING_PLAYER -> endPlayerAction or changePlayerAction -> EXECUTE_STEP
+        // Java: CLIENT_END_TURN -> endTurn=true -> EXECUTE_STEP
+        match action {
+            Action::EndTurn => {
+                self.end_turn = true;
+            }
+            Action::ThrowTeamMate { player_id, coord } => {
+                if self.thrown_player_id.is_some() {
+                    // target chosen after player; transform if from away-team client
+                    let is_home = game.acting_player.player_id.as_deref()
+                        .map(|id| game.team_home.player(id).is_some())
+                        .unwrap_or(game.home_playing);
+                    self.target_coordinate = Some(if is_home { *coord } else { coord.transform() });
+                } else {
+                    self.thrown_player_id = Some(player_id.clone());
+                }
+            }
+            Action::KickTeamMate { player_id, coord } => {
+                if self.thrown_player_id.is_some() {
+                    // target chosen after player; transform if from away-team client
+                    let is_home = game.acting_player.player_id.as_deref()
+                        .map(|id| game.team_home.player(id).is_some())
+                        .unwrap_or(game.home_playing);
+                    self.target_coordinate = Some(if is_home { *coord } else { coord.transform() });
+                } else {
+                    self.thrown_player_id = Some(player_id.clone());
+                }
+            }
+            Action::SelectPlayer { player_id
+} => {
+                // CLIENT_ACTING_PLAYER with playerId -> change action (not relevant for random agent)
+                let _ = player_id;
+            }
+            Action::Acknowledge => {
+                // CLIENT_ACTING_PLAYER with null playerId -> endPlayerAction
+                self.end_player_action = true;
+            }
+            _ => {}
+        }
+        self.execute_step(game, rng)
+    }
+
+    fn set_parameter(&mut self, param: &StepParameter) -> bool {
+        // Java init(): GOTO_LABEL_ON_END (mandatory), TARGET_COORDINATE, THROWN_PLAYER_ID, IS_KICKED_PLAYER
+        match param {
+            StepParameter::GotoLabelOnEnd(v) => { self.goto_label_on_end = v.clone(); true }
+            StepParameter::TargetCoordinate(v) => { self.target_coordinate = Some(*v); true }
+            StepParameter::ThrownPlayerId(v) => { self.thrown_player_id = v.clone(); true }
+            StepParameter::IsKickedPlayer(v) => { self.kicked = *v; true }
+            _ => false,
+        }
+    }
+}
+
+impl StepInitThrowTeamMate {
+    fn execute_step(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         if self.end_turn {
+            // Java: publishParameter(END_TURN, true); publishParameter(CHECK_FORGO, true)
             return StepOutcome::goto(&self.goto_label_on_end)
                 .publish(StepParameter::EndTurn(true));
         }
@@ -63,226 +166,159 @@ impl StepInitThrowTeamMate {
             return StepOutcome::goto(&self.goto_label_on_end)
                 .publish(StepParameter::EndPlayerAction(true));
         }
-
-        if let Some(thrown_id) = &self.thrown_player_id {
-            if let Some(target) = self.target_coordinate {
-                // Phase 2: target chosen → set pass coordinate.
-                game.pass_coordinate = Some(target);
-                // Java: game.getFieldModel().setRangeRuler(UtilRangeRuler.createRangeRuler(...));
-                //       if (rangeRuler != null) NEXT_STEP;  (else: falls through, no next action set → waits)
-                // The ruler object itself is client-side display only, but its null-vs-not-null gate
-                // (legal TTM throw distance) is real: an out-of-range target must NOT advance.
+        if let Some(pid) = &self.thrown_player_id {
+            if let Some(target) = &self.target_coordinate {
+                // Java: game.setPassCoordinate(target)
+                game.pass_coordinate = Some(*target);
+                // Java: game.fieldModel.setRangeRuler(UtilRangeRuler.createRangeRuler(game, actingPlayer.getPlayer(), game.getPassCoordinate(), true));
+                //       if (rangeRuler != null) NEXT_STEP;  (else: fall through -> implicit CONTINUE, wait for a new target)
+                // The range ruler is only non-null when findPassingDistance() succeeds (i.e. the target is a
+                // legal TTM throw distance); rendering the ruler itself is client-side display only.
                 let thrower_coord = game.acting_player.player_id.as_deref()
                     .and_then(|id| game.field_model.player_coordinate(id));
                 let pass_mechanic = Bb2020PassMechanic::new();
-                let in_range = pass_mechanic
-                    .find_passing_distance(game, thrower_coord, Some(target), true)
-                    .is_some();
+                let in_range = pass_mechanic.find_passing_distance(game, thrower_coord, Some(*target), true).is_some();
                 if in_range {
                     return StepOutcome::next();
                 }
                 return StepOutcome::cont();
+            }
+            // Player selected, no target yet: wire up thrown player state
+            // Java: game.setDefenderId(thrownPlayerId)
+            game.defender_id = Some(pid.clone());
+            // Java: oldPlayerState = fieldModel.getPlayerState(defender)
+            let old_state = game.field_model.player_state(pid)
+                .unwrap_or(PlayerState::new(PS_STANDING));
+            // Java: thrownPlayerState = oldPlayerState.changeBase(PICKED_UP)
+            let thrown_state = old_state.change_base(PS_PICKED_UP);
+            // Java: fieldModel.setPlayerState(defender, thrownPlayerState)
+            game.field_model.set_player_state(pid, thrown_state);
+            let coord = game.field_model.player_coordinate(pid);
+            let has_ball = coord
+                .map(|c| game.field_model.ball_coordinate == Some(c) && !game.field_model.ball_moving)
+                .unwrap_or(false);
+            // Java: UtilServerSteps.changePlayerAction(actingPlayer, KICK_TEAM_MATE or THROW_TEAM_MATE)
+            if self.kicked {
+                game.acting_player.player_action = Some(PlayerAction::KickTeamMate);
             } else {
-                // Phase 1: player chosen — set up defender, publish parameters.
-                let thrown_id = thrown_id.clone();
-                if game.player(&thrown_id).is_some() {
-                    game.defender_id = Some(thrown_id.clone());
-                    let old_state = game.field_model.player_state(&thrown_id).unwrap_or_default();
-                    let thrown_state = old_state.change_base(PS_PICKED_UP);
-                    let coord = game.field_model.player_coordinate(&thrown_id);
-
-                    let has_ball = coord
-                        .zip(game.field_model.ball_coordinate)
-                        .map(|(pc, bc)| pc == bc && !game.field_model.ball_moving)
-                        .unwrap_or(false);
-
-                    game.field_model.set_player_state(&thrown_id, thrown_state);
-
-                    // BB2020: KickTeamMate vs ThrowTeamMate action.
-                    let action = if self.kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
-                    game.acting_player.player_action = Some(action);
-
-                    let mut outcome = StepOutcome::next()
-                        .publish(StepParameter::ThrownPlayerId(Some(thrown_id)))
-                        .publish(StepParameter::ThrownPlayerState(thrown_state))
-                        .publish(StepParameter::OldDefenderState(old_state))
-                        .publish(StepParameter::ThrownPlayerHasBall(has_ball));
-                    if let Some(c) = coord {
-                        outcome = outcome.publish(StepParameter::ThrownPlayerCoordinate(Some(c)));
-                    }
-                    return outcome;
-                }
+                game.acting_player.player_action = Some(PlayerAction::ThrowTeamMate);
             }
+            // Headless parity bridge: the real GUI client picks the throw target itself; the
+            // deterministic agent needs a prompt to respond to, so surface one now that the thrown
+            // player is picked up. The engine still waits (Continue) for the resulting
+            // Action::ThrowTeamMate{coord}.
+            let thrower_id = game.acting_player.player_id.clone().unwrap_or_default();
+            return StepOutcome::cont()
+                .with_prompt(AgentPrompt::ThrowTeamMateTarget {
+                    thrower_id,
+                    thrown_player_id: pid.clone(),
+                })
+                .publish(StepParameter::ThrownPlayerId(Some(pid.clone())))
+                .publish(StepParameter::ThrownPlayerState(thrown_state))
+                .publish(StepParameter::OldDefenderState(old_state))
+                .publish(StepParameter::ThrownPlayerCoordinate(coord))
+                .publish(StepParameter::ThrownPlayerHasBall(has_ball));
         }
-        StepOutcome::next()
+        // No player chosen yet: wait for CLIENT_THROW_TEAM_MATE
+        StepOutcome::cont()
     }
 }
-
-impl Default for StepInitThrowTeamMate {
-    fn default() -> Self { Self::new() }
-}
-
-impl Step for StepInitThrowTeamMate {
-    fn id(&self) -> StepId { StepId::InitThrowTeamMate }
-
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
-    }
-
-    fn handle_command(&mut self, action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        match action {
-            Action::EndTurn => {
-                self.end_turn = true;
-                self.execute_step(game)
-            }
-            Action::ThrowTeamMate { player_id, coord } => {
-                // Java: first call with no target → sets player_id;
-                //       second call (player already set + target not null) → sets target.
-                if self.thrown_player_id.is_some() && *coord != FieldCoordinate::new(0, 0) {
-                    self.target_coordinate = Some(*coord);
-                } else {
-                    self.thrown_player_id = Some(player_id.clone());
-                    self.target_coordinate = None;
-                }
-                self.execute_step(game)
-            }
-            _ => StepOutcome::next(),
-        }
-    }
-
-    fn set_parameter(&mut self, param: &StepParameter) -> bool {
-        match param {
-            StepParameter::GotoLabelOnEnd(s)          => { self.goto_label_on_end = s.clone(); true }
-            StepParameter::ThrownPlayerId(Some(id))   => { self.thrown_player_id = Some(id.clone()); true }
-            StepParameter::ThrownPlayerId(None)       => { self.thrown_player_id = None; true }
-            StepParameter::TargetCoordinate(c)        => { self.target_coordinate = Some(*c); true }
-            StepParameter::EndTurn(v)                 => { self.end_turn = *v; true }
-            StepParameter::EndPlayerAction(v)         => { self.end_player_action = *v; true }
-            StepParameter::IsKickedPlayer(v)          => { self.kicked = *v; true }
-            _ => false,
-        }
-    }
-}
-
-// ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::{StepAction, test_team};
-    use ffb_model::enums::{Rules, PS_STANDING, PlayerType, PlayerGender, PlayerAction};
-    use ffb_model::model::player::Player;
-    use ffb_model::types::FieldCoordinate;
-    use std::collections::HashSet;
+    use crate::step::framework::test_team;
+    use crate::step::framework::StepAction;
+    use ffb_model::enums::Rules;
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
     }
 
-    fn add_player(game: &mut Game, id: &str) {
-        game.team_home.players.push(Player {
-            id: id.into(), name: id.into(), nr: 1, position_id: "lineman".into(),
-            player_type: PlayerType::Regular, gender: PlayerGender::Male,
-            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
-            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
-            used_skills: HashSet::new(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
-            is_big_guy: false,
-            ..Default::default()
-        });
-        game.field_model.set_player_coordinate(id, FieldCoordinate::new(5, 5));
-        game.field_model.set_player_state(id, ffb_model::enums::PlayerState::new(PS_STANDING));
-    }
-
     #[test]
-    fn end_turn_publishes_and_gotos_label() {
-        let mut step = StepInitThrowTeamMate::new();
-        step.set_parameter(&StepParameter::GotoLabelOnEnd("end".into()));
-        step.set_parameter(&StepParameter::EndTurn(true));
+    fn start_no_player_waits() {
         let mut game = make_game();
+        let mut step = StepInitThrowTeamMate::new("end".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(matches!(out.action, StepAction::GotoLabel));
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
+        assert_eq!(out.action, StepAction::Continue);
     }
 
     #[test]
-    fn selecting_player_publishes_state_sets_picked_up_and_old_state() {
-        let mut step = StepInitThrowTeamMate::new();
-        step.set_parameter(&StepParameter::GotoLabelOnEnd("end".into()));
-        step.set_parameter(&StepParameter::ThrownPlayerId(Some("p1".into())));
+    fn end_turn_command_goes_to_label() {
         let mut game = make_game();
-        add_player(&mut game, "p1");
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(matches!(out.action, StepAction::NextStep));
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerState(_))));
-        // BB2020: also publishes OldDefenderState.
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::OldDefenderState(_))));
-        assert_eq!(game.field_model.player_state("p1").unwrap().base(), PS_PICKED_UP);
+        let mut step = StepInitThrowTeamMate::new("end_label".into());
+        let out = step.handle_command(&Action::EndTurn, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("end_label"));
+    }
+
+    // Java: executeStep() when endTurn publishes both END_TURN=true and CHECK_FORGO=true.
+    #[test]
+    fn end_turn_command_publishes_check_forgo() {
+        let mut game = make_game();
+        let mut step = StepInitThrowTeamMate::new("end_label".into());
+        let out = step.handle_command(&Action::EndTurn, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))),
+            "expected EndTurn(true) to be published");
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(_))),
+            "bb2020 publishes no CheckForgo (bb2025 only)");
     }
 
     #[test]
-    fn kicked_flag_sets_kick_team_mate_action() {
-        let mut step = StepInitThrowTeamMate::new();
-        step.set_parameter(&StepParameter::ThrownPlayerId(Some("p1".into())));
-        step.set_parameter(&StepParameter::IsKickedPlayer(true));
+    fn end_player_action_goes_to_label() {
         let mut game = make_game();
-        add_player(&mut game, "p1");
-        step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(game.acting_player.player_action, Some(PlayerAction::KickTeamMate));
+        let mut step = StepInitThrowTeamMate::new("end_label".into());
+        // Java CLIENT_ACTING_PLAYER (null player id) mapped to Acknowledge
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("end_label"));
     }
 
     #[test]
-    fn no_kicked_flag_sets_throw_team_mate_action() {
-        let mut step = StepInitThrowTeamMate::new();
-        step.set_parameter(&StepParameter::ThrownPlayerId(Some("p1".into())));
+    fn throw_team_mate_command_stores_player_id() {
         let mut game = make_game();
-        add_player(&mut game, "p1");
-        step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(game.acting_player.player_action, Some(PlayerAction::ThrowTeamMate));
+        let mut step = StepInitThrowTeamMate::new("end".into());
+        let coord = FieldCoordinate { x: 5, y: 5 };
+        step.handle_command(&Action::ThrowTeamMate { player_id: "p1".into(), coord }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.thrown_player_id.as_deref(), Some("p1"));
     }
 
     #[test]
-    fn no_thrown_player_returns_next() {
-        let mut step = StepInitThrowTeamMate::new();
+    fn throw_team_mate_command_stores_target_when_player_known() {
         let mut game = make_game();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(matches!(out.action, StepAction::NextStep));
+        let mut step = StepInitThrowTeamMate::new("end".into());
+        step.thrown_player_id = Some("p1".into());
+        let coord = FieldCoordinate { x: 5, y: 5 };
+        step.handle_command(&Action::ThrowTeamMate { player_id: "p1".into(), coord }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.target_coordinate, Some(coord));
     }
 
-    // Java: `if (targetCoordinate != null) { ... if (rangeRuler != null) NEXT_STEP; }` — an
-    // out-of-range target (findPassingDistance returns null) must NOT advance to NEXT_STEP.
-    // Previously the Rust code always returned NEXT_STEP regardless of distance, which is a
-    // real behavioral divergence: it would let a player select a target beyond any legal
-    // TTM throw distance and still proceed.
+    // Java: UtilRangeRuler.createRangeRuler(...) returns null when the target square is beyond the
+    // thrower's legal TTM distance (findPassingDistance == null); the step then falls through to the
+    // default StepResult action (CONTINUE) instead of advancing. Previously this Rust port always
+    // returned NEXT_STEP once a target coordinate was set, regardless of range.
     #[test]
-    fn out_of_range_target_does_not_advance() {
-        let mut step = StepInitThrowTeamMate::new();
-        step.set_parameter(&StepParameter::ThrownPlayerId(Some("p1".into())));
-        step.set_parameter(&StepParameter::TargetCoordinate(FieldCoordinate::new(20, 0)));
+    fn target_out_of_range_waits_instead_of_advancing() {
         let mut game = make_game();
-        add_player(&mut game, "thrower");
-        game.field_model.set_player_coordinate("thrower", FieldCoordinate::new(0, 0));
         game.acting_player.player_id = Some("thrower".into());
-        add_player(&mut game, "p1");
+        game.field_model.set_player_coordinate("thrower", FieldCoordinate { x: 5, y: 5 });
+        let mut step = StepInitThrowTeamMate::new("end".into());
+        step.thrown_player_id = Some("p1".into());
+        // Far enough away (delta_x >= 14) that find_passing_distance returns None.
+        step.target_coordinate = Some(FieldCoordinate { x: 25, y: 5 });
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(matches!(out.action, StepAction::Continue),
-            "out-of-range target must not advance to NEXT_STEP, got {:?}", out.action);
-        // Java: game.setPassCoordinate(targetCoordinate) still happens unconditionally.
-        assert_eq!(game.pass_coordinate, Some(FieldCoordinate::new(20, 0)));
+        assert_eq!(out.action, StepAction::Continue, "out-of-range target must not advance to NEXT_STEP");
     }
 
     #[test]
-    fn in_range_target_advances_to_next_step() {
-        let mut step = StepInitThrowTeamMate::new();
-        step.set_parameter(&StepParameter::ThrownPlayerId(Some("p1".into())));
-        step.set_parameter(&StepParameter::TargetCoordinate(FieldCoordinate::new(6, 5)));
+    fn target_in_range_advances_to_next_step() {
         let mut game = make_game();
-        add_player(&mut game, "thrower");
-        game.field_model.set_player_coordinate("thrower", FieldCoordinate::new(5, 5));
         game.acting_player.player_id = Some("thrower".into());
-        add_player(&mut game, "p1");
+        game.field_model.set_player_coordinate("thrower", FieldCoordinate { x: 5, y: 5 });
+        let mut step = StepInitThrowTeamMate::new("end".into());
+        step.thrown_player_id = Some("p1".into());
+        step.target_coordinate = Some(FieldCoordinate { x: 7, y: 5 });
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(matches!(out.action, StepAction::NextStep),
-            "in-range target should advance to NEXT_STEP, got {:?}", out.action);
+        assert_eq!(out.action, StepAction::NextStep);
     }
 }

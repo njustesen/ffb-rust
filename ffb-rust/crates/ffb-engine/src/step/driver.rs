@@ -411,6 +411,32 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // classes share nothing but the StepId.
             StepId::StallingPlayer =>
                 return Box::new(crate::step::bb2020::step_stalling_player::StepStallingPlayer::new()),
+            // ── §R4.2: bb2020 classes dispatched as Java's StepFactory does. Each twin below was
+            // rebuilt from the live port plus the Java-to-Java diff (docs/DISPATCH_WORKLIST.md);
+            // the older comments in this function about twins being staler than the shared step
+            // describe the files before that. ──────────────────────────────────────────────────
+            StepId::HandleDropPlayerContext =>
+                return Box::new(crate::step::bb2020::step_handle_drop_player_context::StepHandleDropPlayerContext::new()),
+            StepId::InitFouling =>
+                return Box::new(crate::step::bb2020::foul::step_init_fouling::StepInitFouling::new(String::new())),
+            StepId::InitThrowTeamMate =>
+                return Box::new(crate::step::bb2020::ttm::step_init_throw_team_mate::StepInitThrowTeamMate::new(String::new())),
+            StepId::AlwaysHungry =>
+                return Box::new(crate::step::bb2020::ttm::step_always_hungry::StepAlwaysHungry::new(String::new(), String::new())),
+            StepId::BlockChoice =>
+                return Box::new(crate::step::bb2020::block::step_block_choice::StepBlockChoice::new(String::new(), String::new(), String::new())),
+            StepId::FallDown =>
+                return Box::new(crate::step::bb2020::move_::step_fall_down::StepFallDown::new()),
+            StepId::HitAndRun =>
+                return Box::new(crate::step::bb2020::block::step_hit_and_run::StepHitAndRun::new()),
+            StepId::InitActivation =>
+                return Box::new(crate::step::bb2020::shared::step_init_activation::StepInitActivation::new()),
+            StepId::LookIntoMyEyes =>
+                return Box::new(crate::step::bb2020::step_look_into_my_eyes::StepLookIntoMyEyes::new()),
+            StepId::Move =>
+                return Box::new(crate::step::bb2020::move_::step_move::StepMove::new()),
+            StepId::RaidingParty =>
+                return Box::new(crate::step::bb2020::step_raiding_party::StepRaidingParty::new()),
             // BB2020 Throw-Team-Mate step-set. These twins were translated with the rest of the
             // port and then sat dead: the driver had no BB2020 TTM arm, so a BB2020 throw ran the
             // BB2025 chain. Nothing noticed for as long as it didn't because BB2020 never reached a

@@ -1,0 +1,88 @@
+"""Run a few parity gates and print one verdict line each (FINISH_BACKLOG day-sized gates).
+
+    python -I scripts/gate.py --exe ../../target-fix/release/ffb-parity.exe --seeds 1-20 \
+        bb2020:ogre bb2020:amazon@1.0 bb2025:human:orc bb2016:dwarf@0
+
+A gate is `<edition>:<home>[:<away>][@<scale>]` (away defaults to home = a mirror cell; scale
+defaults to 1.0). Extra `NAME=VALUE` arguments are set in the harness's environment
+(`FFB_INDUCEMENT_CASH=600000`), and `--extra "<args>"` is appended to the harness command line
+(`--extra "--coverage-bias 1"`).
+
+Each gate gets its own FFB_PARITY_ROOT under --root, a fresh JVM (no --reuse-java), the cert
+suites' agent flags (`--agent heuristic --heur-classes all --tier 3`), and runs pinned to --mask
+(default 0xF800: the five cores a night cert pinned to 0x7FF leaves free). Output per gate:
+the PARITY and REPORTS lines, and for a red gate the first failing lines. Exit code 1 if any gate
+is not `N/N games match` with identical reports.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent  # ffb-rust/ (the harness's working directory)
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--exe", default="target/release/ffb-parity.exe")
+ap.add_argument("--seeds", default="1-20")
+ap.add_argument("--root", default="D:/ffb_scratch/gate")
+ap.add_argument("--mask", default="0xF800")
+ap.add_argument("--extra", default="")
+ap.add_argument("gates", nargs="+")
+a = ap.parse_args()
+
+env = dict(os.environ)
+gates = []
+for g in a.gates:
+    if re.match(r"^[A-Z_][A-Z0-9_]*=", g):
+        k, v = g.split("=", 1)
+        env[k] = v
+    else:
+        gates.append(g)
+exe = (REPO / a.exe).resolve()
+if not exe.exists():
+    sys.exit(f"no harness at {exe}")
+age_min = (time.time() - exe.stat().st_mtime) / 60
+print(f"exe {exe} (built {age_min:.0f} min ago), seeds {a.seeds}")
+mask = int(a.mask, 0)
+bad = 0
+for g in gates:
+    m = re.match(r"^(bb20\d\d):([\w.]+?)(?::([\w.]+))?(?:@([\w.]+))?$", g)
+    if not m:
+        sys.exit(f"bad gate {g!r}")
+    ed, home, away, scale = m.group(1), m.group(2), m.group(3) or m.group(2), m.group(4) or "1.0"
+    tag = f"{home}_vs_{away}_{ed}_{scale}"
+    root = Path(a.root) / tag
+    root.mkdir(parents=True, exist_ok=True)
+    env["FFB_PARITY_ROOT"] = root.as_posix()
+    cmd = [str(exe), "--home", home, "--away", away, "--edition", ed, "--tier", "3", "--seeds", a.seeds,
+           "--no-abort", "--agent", "heuristic", "--heur-scale", scale, "--heur-classes", "all"] + a.extra.split()
+    out = root / "gate.log"
+    t0 = time.time()
+    with out.open("w", encoding="utf-8", errors="replace") as fh:
+        p = subprocess.Popen(cmd, cwd=REPO, env=env, stdout=fh, stderr=subprocess.STDOUT)
+        try:
+            import ctypes
+            h = ctypes.windll.kernel32.OpenProcess(0x0200 | 0x0400, False, p.pid)
+            ctypes.windll.kernel32.SetProcessAffinityMask(h, mask)
+            ctypes.windll.kernel32.CloseHandle(h)
+        except Exception:
+            pass
+        rc = p.wait()
+    lines = out.read_text(encoding="utf-8", errors="replace").splitlines()
+    parity = [l for l in lines if l.startswith("PARITY: ")]
+    reports = [l for l in lines if l.startswith("REPORTS: ")]
+    v = next((l for l in reversed(parity) if "games match" in l), parity[-1] if parity else f"NO VERDICT exit={rc}")
+    r = reports[-1] if reports else "no REPORTS line"
+    mm = re.search(r"PARITY: (\d+)/(\d+) games match", v)
+    rr = re.search(r"REPORTS: (\d+)/(\d+)", r)
+    green = bool(mm and mm.group(1) == mm.group(2) and (not rr or rr.group(1) == rr.group(2)) and "JAVA-CRASH" not in v)
+    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}")
+    if not green:
+        bad += 1
+        for l in [l for l in lines if re.search(r"PARITY FAIL|panicked|JAVA-CRASH|stalled|UNHANDLED", l)][:6]:
+            print("      " + l[:220])
+        print(f"      log: {out}")
+sys.exit(1 if bad else 0)

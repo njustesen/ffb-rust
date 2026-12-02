@@ -237,6 +237,23 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   4. Remove the edition gate it replaces from the BB2025 step; BB2025 controls unchanged.
   Done per family: allow-list shorter, gates green, no edition branch for that family left in a
   BB2025 step that Java's BB2025 class does not have.
+  **Method that works (found 2026-12-02, replaces step 1 above for every row whose Java diff is
+  small).** The stale twin is not repaired; it is rebuilt:
+  1. `python -I scripts/java_twin_diff.py <STEP_ID> <edition>`: the Java-to-Java diff between the
+     edition's class and the class whose port serves it today, plus every line of the serving
+     Rust file that branches on `game.rules`.
+  2. `cp` the serving Rust file over the twin. In the twin: apply the Java diff; resolve each
+     `game.rules` branch to the edition's side; replace any `bb2025::` mechanic / factory import
+     by the edition's (Java gets those through `game.getFactory`, so the Java diff does not show
+     them: `bb2025::pass_mechanic` in `step_init_throw_team_mate.rs` was one); fix the header.
+  3. In the serving file: delete the branches that existed for that edition (check the third
+     edition still has its own route before deleting).
+  4. Tests: a test that looped over editions is split, each file keeping its own edition; the
+     twin gets a test for every line of the Java diff.
+  5. Add the arm to `make_step_for` with the constructor arguments of the `make_step` arm;
+     regenerate the open list; `cargo test -p ffb-engine`; parity gate for the edition.
+  A row whose serving file has **no** `game.rules` branch for a line the Java diff shows is a
+  difference that was never ported; five of the first eleven rows had one (list in the Log).
   - [~] **R4.2a StepPrayer** (2026-12-02, see Log): the one row where a **BB2025** game built
     another edition's class. Each edition has its own class now; gate pending (needs a prayer to
     fire in bb2025: `FFB_INDUCEMENT_CASH` + `--coverage-bias`, and bb2020 Cheering Fans).
@@ -424,7 +441,7 @@ refuted hypotheses, next concrete step)
 - Not built: the deletion of an uncompiled file and doc edits need no gate; the next iteration's
   `cargo test` confirms the workspace still compiles.
 
-**2026-12-02 20:50, R4.1 + R4.2a + one R4.4 finding.** `cargo test --workspace` (debug,
+**2026-12-02 19:50, R4.1 + R4.2a + one R4.4 finding.** `cargo test --workspace` (debug,
 `../target-fix`): all green (engine 7,728, model 2,963, client 1,532, mechanics 1,174, protocol 882,
 server 734, parity 80 + 90, replay 37; 0 failed).
 - **R4.1 done.** How Java dispatches, read from `StepFactory.initialize` + `Scanner`: classes whose
@@ -450,3 +467,31 @@ server 734, parity 80 + 90, replay 37; 0 failed).
   both editions); until then the item stays `[~]`.
 - New tool: `scripts/cargo_quiet.py` (cargo with only errors, failures and totals; the workspace
   prints hundreds of warnings).
+
+**2026-12-02 20:00, R4.2c: eleven bb2020 classes dispatched as Java does** (open rows 118 → 107;
+`cargo test -p ffb-engine` 7,748 passed, 0 failed). Method in R4.2 ("rebuild the twin"); tool
+`scripts/java_twin_diff.py`. Each twin replaced a stale file that had never run.
+
+| Step (bb2020) | What Java's bb2020 class does differently from bb2025's | Was the difference in Rust before? |
+|---|---|---|
+| HANDLE_DROP_PLAYER_CONTEXT | nothing (identical code) | n/a |
+| INIT_FOULING | no `CHECK_FORGO` on END_TURN | **no** (published in bb2020 too; only bb2025's forgo step reads it) |
+| INIT_THROW_TEAM_MATE | no `CHECK_FORGO`; bb2020 `PassMechanic` through the factory | **no** (and the bb2025 mechanic was hard-wired) |
+| ALWAYS_HUNGRY | `setPassUsed` for `setTtmUsed` | yes, as a `game.rules` branch (removed from the bb2025 file) |
+| BLOCK_CHOICE | SKULL: attacker falls first, then the defender's state is restored | **no** (bb2025 order; the order of two model changes) |
+| FALL_DOWN | three-argument `dropPlayer` (no Safe Pair of Hands) | yes, branch (removed) |
+| HIT_AND_RUN | `isRooted` for `isPinned` | yes, branch (removed) |
+| INIT_ACTIVATION | no `clearEyeGouge` | **no** |
+| LOOK_INTO_MY_EYES | cancelled TTM action: `setPassUsed` for `setTtmUsed` | **no**: a hash-visible flag (`pass_used`) was wrong in bb2020 whenever a Look Into My Eyes player cancelled a throw-team-mate action; no suite reached it |
+| MOVE | `isRooted` for `isPinned` | **no** (equal in effect while nothing is chomped in bb2020) |
+| RAIDING_PARTY | `isRooted` for `isPinned` | **no** (same) |
+
+Tests: every split test keeps its own edition in each file; new
+`cancelling_a_throw_team_mate_action_spends_the_pass_in_bb2020`. Still owed per twin: a test for
+the BLOCK_CHOICE order, MOVE and RAIDING_PARTY (need a chomped or rooted fixture).
+Next by the worklist: MVP, BLOOD_LUST, BRIBES, SHADOWING, TAKE_ROOT, THROW_TEAM_MATE,
+KICKOFF_RESULT_ROLL (bb2020), then the shared-class rows (R4.2b). **Found while reading the
+diffs, not yet ported (no `game.rules` branch in the serving file): bb2020 INIT_END_GAME
+(a conceded game is scored `winner + loser + 1` and publishes TOUCHDOWNS / TEAM_ID; bb2025
+`max(winner, 2)`) and bb2020 PLAYER_LOSS (`countAdvancements` without bb2025's
+`canSaveReRolls` offset).** Both sit behind a concession, which no suite plays (R3.6).

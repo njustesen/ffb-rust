@@ -7,24 +7,13 @@ Every step and edition where `make_step_for` builds another class than Java's `S
 that edition and the Java class whose port serves it today; `twin` = the Rust file of the edition's
 class with its code lines against the Java class's.
 
-**118 open rows: 1 with identical Java code, 51 that differ by 1-20 lines, 66 larger; 4 have no Rust twin file.**
+**107 open rows: 0 with identical Java code, 41 that differ by 1-20 lines, 66 larger; 4 have no Rust twin file.**
 
 | java diff | step | edition | Java class | served today by the port of | Rust twin | twin / Java lines |
 |---:|---|---|---|---|---|---:|
-| 0 | HANDLE_DROP_PLAYER_CONTEXT | bb2020 | `bb2020/StepHandleDropPlayerContext.java` | `bb2025/shared/StepHandleDropPlayerContext.java` | `bb2020/step_handle_drop_player_context.rs` | 120 / 138 |
-| 1 | INIT_FOULING | bb2020 | `bb2020/foul/StepInitFouling.java` | `bb2025/foul/StepInitFouling.java` | `bb2020/foul/step_init_fouling.rs` | 105 / 127 |
 | 1 | INIT_KICKOFF | bb2016 | `mixed/kickoff/StepInitKickoff.java` | `bb2025/kickoff/StepInitKickoff.java` | `mixed/kickoff/step_init_kickoff.rs` | 50 / 46 |
 | 1 | INIT_KICKOFF | bb2020 | `mixed/kickoff/StepInitKickoff.java` | `bb2025/kickoff/StepInitKickoff.java` | `mixed/kickoff/step_init_kickoff.rs` | 50 / 46 |
-| 1 | INIT_THROW_TEAM_MATE | bb2020 | `bb2020/ttm/StepInitThrowTeamMate.java` | `bb2025/ttm/StepInitThrowTeamMate.java` | `bb2020/ttm/step_init_throw_team_mate.rs` | 117 / 145 |
-| 2 | ALWAYS_HUNGRY | bb2020 | `bb2020/ttm/StepAlwaysHungry.java` | `bb2025/ttm/StepAlwaysHungry.java` | `bb2020/ttm/step_always_hungry.rs` | 187 / 154 |
-| 2 | BLOCK_CHOICE | bb2020 | `bb2020/block/StepBlockChoice.java` | `bb2025/block/StepBlockChoice.java` | `bb2020/block/step_block_choice.rs` | 241 / 194 |
-| 2 | FALL_DOWN | bb2020 | `bb2020/move/StepFallDown.java` | `bb2025/move/StepFallDown.java` | `bb2020/move_/step_fall_down.rs` | 69 / 67 |
-| 2 | HIT_AND_RUN | bb2020 | `bb2020/block/StepHitAndRun.java` | `bb2025/block/StepHitAndRun.java` | `bb2020/block/step_hit_and_run.rs` | 158 / 155 |
-| 2 | INIT_ACTIVATION | bb2020 | `bb2020/shared/StepInitActivation.java` | `bb2025/shared/StepInitActivation.java` | `bb2020/shared/step_init_activation.rs` | 39 / 22 |
-| 2 | LOOK_INTO_MY_EYES | bb2020 | `bb2020/StepLookIntoMyEyes.java` | `bb2025/StepLookIntoMyEyes.java` | `bb2020/step_look_into_my_eyes.rs` | 79 / 165 |
-| 2 | MOVE | bb2020 | `bb2020/move/StepMove.java` | `bb2025/move/StepMove.java` | `bb2020/move_/step_move.rs` | 114 / 100 |
 | 2 | MVP | bb2020 | `bb2020/end/StepMvp.java` | `bb2025/end/StepMvp.java` | `bb2020/end/step_mvp.rs` | 181 / 188 |
-| 2 | RAIDING_PARTY | bb2020 | `bb2020/StepRaidingParty.java` | `bb2025/StepRaidingParty.java` | `bb2020/step_raiding_party.rs` | 78 / 252 |
 | 3 | BLOOD_LUST | bb2020 | `bb2020/shared/StepBloodLust.java` | `bb2025/shared/StepBloodLust.java` | `bb2020/shared/step_blood_lust.rs` | 198 / 92 |
 | 3 | BRIBES | bb2020 | `bb2020/foul/StepBribes.java` | `bb2025/foul/StepBribes.java` | `bb2020/foul/step_bribes.rs` | 108 / 204 |
 | 3 | HAND_OVER | bb2016 | `action/pass/StepHandOver.java` | `bb2025/pass/StepHandOver.java` | `action/pass/step_hand_over.rs` | 53 / 65 |
