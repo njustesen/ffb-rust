@@ -225,19 +225,10 @@ impl StepSelectBlitzTarget {
                             game.report_list.add(ReportSkillUse::new(
                                 Some(acting_id.clone()), skill, true, use_));
                         };
-                        if game.rules == ffb_model::enums::Rules::Bb2020 {
-                            // bb2020: if frenzy ... else if claws (no avoid-dodging arm)
-                            if frenzy {
-                                report(game, SkillUse::GAIN_FRENZY_FOR_BLITZ);
-                            } else if claws {
-                                report(game, SkillUse::GAIN_CLAWS_FOR_BLITZ);
-                            }
-                        } else {
-                            // bb2025: three independent ifs
-                            if frenzy { report(game, SkillUse::GAIN_FRENZY_FOR_BLITZ); }
-                            if claws { report(game, SkillUse::GAIN_CLAWS_FOR_BLITZ); }
-                            if avoid { report(game, SkillUse::AVOID_DODGING); }
-                        }
+                        // bb2025: three independent ifs
+                        if frenzy { report(game, SkillUse::GAIN_FRENZY_FOR_BLITZ); }
+                        if claws { report(game, SkillUse::GAIN_CLAWS_FOR_BLITZ); }
+                        if avoid { report(game, SkillUse::AVOID_DODGING); }
                     }
                 }
                 game.field_model.target_selection_state = Some(ts);

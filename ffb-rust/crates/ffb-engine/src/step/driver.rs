@@ -497,6 +497,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::inducements::step_end_inducement::StepEndInducement::new()),
             StepId::BreatheFire =>
                 return Box::new(crate::step::bb2020::step_breathe_fire::StepBreatheFire::new(String::new(), String::new())),
+            StepId::SelectBlitzTarget =>
+                return Box::new(crate::step::bb2020::step_select_blitz_target::StepSelectBlitzTarget::new()),
             // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
             StepId::InitKickoff =>
                 return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),
