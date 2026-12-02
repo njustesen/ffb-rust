@@ -36,6 +36,9 @@ def main():
     ap.add_argument('--agent', default='heuristic', choices=['heuristic', 'random', 'model'])
     ap.add_argument('--team', default='teamHumanBattleLore', help="the agent's team id")
     ap.add_argument('--coach', default='Kalimar', help='the human coach (owner of the teams offered in the client)')
+    ap.add_argument('--human-team', default='', help="the human coach's team id (e.g. teamHumanKalimar): with it the "
+                    'client asks for a game name only, no password and no team pick')
+    ap.add_argument('--human-team-name', default='', help='its name, as shown in the client')
     ap.add_argument('--ckpt', default='', help='model checkpoint (default: the newest under ml/game_bc/runs)')
     ap.add_argument('--device', default='cpu', help='where the model runs (serve.py --device)')
     ap.add_argument('--port', type=int, default=22227)
@@ -72,8 +75,14 @@ def main():
         print('the server did not start; see', args.log)
         return 1
     print(f'server on port {args.port}, agent {args.agent} with team {args.team}; log {args.log}')
-    client = subprocess.Popen(['java', '-cp', args.jar, 'com.fumbbl.ffb.client.FantasyFootballClientAwt',
-                               '-player', '-coach', args.coach, '-server', 'localhost', '-port', str(args.port)])
+    client_args = ['java', '-cp', args.jar, 'com.fumbbl.ffb.client.FantasyFootballClientAwt',
+                   '-player', '-coach', args.coach, '-server', 'localhost', '-port', str(args.port)]
+    if args.human_team:
+        # Java ClientStateLogin: with -auth the login dialog has no password field, and with a team id
+        # the join carries the team, so the coach only types a game name and presses Create.
+        client_args += ['-auth', 'local', '-teamId', args.human_team,
+                        '-teamName', args.human_team_name or args.human_team]
+    client = subprocess.Popen(client_args)
     try:
         if args.seconds:
             time.sleep(args.seconds)

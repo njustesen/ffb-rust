@@ -441,6 +441,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::step_treacherous::StepTreacherous::new()),
             StepId::CatchOfTheDay =>
                 return Box::new(crate::step::bb2020::step_catch_of_the_day::StepCatchOfTheDay::new()),
+            StepId::Bribes =>
+                return Box::new(crate::step::bb2020::foul::step_bribes::StepBribes::new(String::new())),
             StepId::BalefulHex =>
                 return Box::new(crate::step::bb2020::step_baleful_hex::StepBalefulHex::new()),
             StepId::BlackInk =>

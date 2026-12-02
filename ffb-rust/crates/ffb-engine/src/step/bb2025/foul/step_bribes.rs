@@ -346,8 +346,9 @@ impl StepBribes {
             if successful {
                 self.bribes_choice = Some(false);
             }
-            // bb2020: `isCoachBanned(modifiedRoll)`; bb2025: `isCoachBanned(roll)`.
-            let coach_banned = DiceInterpreter::is_coach_banned(if game.rules == Rules::Bb2020 { modified } else { roll });
+            // Java bb2025: `isCoachBanned(roll)`, the natural roll (bb2020 uses the modified roll
+            // in its own class, `bb2020/foul/step_bribes.rs`, dispatched since §R4.2).
+            let coach_banned = DiceInterpreter::is_coach_banned(roll);
             game.report_list.add(ReportArgueTheCallRoll::new(
                 Some(fouler_id.to_string()), successful, coach_banned, roll, true, friends, biased_ref_bonus));
             self.events.push(GameEvent::ArgueTheCall { player_id: fouler_id.to_string(), roll, success: successful });
@@ -363,9 +364,6 @@ impl StepBribes {
                 self.prompt = Some(AgentPrompt::BriberyAndCorruption { team_id: team_id.to_string() });
                 return true;
             } else if coach_banned {
-                if game.rules == Rules::Bb2020 {
-                    self.bribes_choice = Some(false);
-                }
                 game.turn_data_mut().coach_banned = true;
             }
             return false;
