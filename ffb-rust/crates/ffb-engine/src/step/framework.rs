@@ -528,6 +528,10 @@ impl StepOutcome {
 /// Steps receive `&mut Game` and `&mut GameRng` only — the driver owns the stack.
 pub trait Step: Send {
     fn id(&self) -> StepId;
+    /// The concrete step type with its module path (Java: `step.getClass().getName()`), e.g.
+    /// `ffb_engine::step::bb2016::move_::step_move::StepMove`. It tells which edition's class the
+    /// driver built; `make_step_for_matches_the_java_dispatch_table` compares it with Java's.
+    fn type_name(&self) -> &'static str { std::any::type_name::<Self>() }
     fn start(&mut self, game: &mut ffb_model::model::game::Game, rng: &mut ffb_model::util::rng::GameRng) -> StepOutcome;
     fn handle_command(&mut self, action: &crate::action::Action, game: &mut ffb_model::model::game::Game, rng: &mut ffb_model::util::rng::GameRng) -> StepOutcome;
     fn set_parameter(&mut self, _param: &StepParameter) -> bool { false }

@@ -213,10 +213,18 @@ overrides (46 bb2016, 2 bb2020); 77 bb2020, 28 bb2016 and 4 mixed step files and
 attempts to route twins measured worse and were reverted, because the twins had never been run.
 R2 and R3 come first on purpose: they are what makes a re-routed edition verifiable.
 
-- [ ] **R4.1 Dispatch table.** A script reads `@RulesCollection` from every Java step class and
-  writes the table StepId × edition → class. A Rust test asserts `make_step_for` equals it, with
-  an allow-list of the steps not yet routed. Done: the test exists; the allow-list equals today's
-  dead twins.
+- [x] **R4.1 Dispatch table.** (2026-12-02, see Log) `scripts/gen_step_dispatch_table.py` reads
+  `@RulesCollection` and `getId()` from every Java step class and writes
+  `crates/ffb-engine/src/step/java_step_dispatch.tsv` (470 rows: 192 step ids × the editions that
+  have a class; Java's rule: the edition's own class beats a COMMON one). Test
+  `make_step_for_matches_the_java_dispatch_table` (driver.rs) builds every row with `make_step_for`
+  and compares the folder under `step/` and the type name (new `Step::type_name`). The rows that
+  differ are `step/java_step_dispatch_open.txt`; the test fails when that file is not exactly
+  today's differences. **118 open rows at the start: 76 bb2020, 28 bb2016 edition classes served
+  by the bb2025 (or mixed) file, and 14 where Java's shared class (`action/`, `mixed/`) is served
+  by a file in `bb2025/`.** After routing a step:
+  `python -I scripts/cargo_quiet.py FFB_WRITE_DISPATCH_OPEN=1 test -p ffb-engine --lib -- make_step_for`
+  and read the diff of the open file.
 - [ ] **R4.2 Route one step family per item**, bb2020 first, then bb2016. Families: kickoff ·
   move · block · pass · foul · ttm · multiblock · end (end turn, end game, MVP, player loss) ·
   shared (apothecary, select, blitz target) · inducement / bomb / feeding / special. Split into
@@ -229,6 +237,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   4. Remove the edition gate it replaces from the BB2025 step; BB2025 controls unchanged.
   Done per family: allow-list shorter, gates green, no edition branch for that family left in a
   BB2025 step that Java's BB2025 class does not have.
+  - [~] **R4.2a StepPrayer** (2026-12-02, see Log): the one row where a **BB2025** game built
+    another edition's class. Each edition has its own class now; gate pending (needs a prayer to
+    fire in bb2025: `FFB_INDUCEMENT_CASH` + `--coverage-bias`, and bb2020 Cheering Fans).
+  - [ ] **R4.2b The 14 shared-class rows** (DROP_FALLING_PLAYERS, HAND_OVER: Java `action/`;
+    INIT_KICKOFF, KICKOFF, SWARMING, SWOOP: Java `mixed/` for bb2016 + bb2020 next to a bb2025
+    class; WEATHER_MAGE: Java `mixed/` for bb2020 + bb2025). For each: is the Rust `bb2025/` file
+    a port of the shared Java class or of the bb2025 one, and does a Rust `action/` or `mixed/`
+    twin exist (`action/pass/step_hand_over.rs` does)? Diff, port, route.
+  - [ ] **R4.2c…** the 104 edition rows, by family, in the order above. Start with the smallest
+    Java-to-Java diffs (classes that, like StepPrayer, differ in a report or a factory): they
+    shrink the list fast and prove the method before the large ones (StepEndTurn, StepMoveDodge,
+    StepInitSelecting, StepApplyKickoffResult).
 - [ ] **R4.3 Skill behaviours, one file per edition as Java.** Rust has 11 / 12 / 33 / 8 files
   (bb2016 / bb2020 / bb2025 / mixed) against Java's 34 / 39 / 40 / 14. No file *(verify)*: bb2016
   Leap, SafeThrow, Swarming, Dodge, AgilityIncrease, StrengthIncrease; bb2020 AbstractPass,
@@ -245,7 +265,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   `bb2025/pass/step_missed_pass.rs:20`; `bb2025/shared/step_handle_drop_player_context.rs:19`;
   `step_blitz_turn.rs:22`; `step_swarming.rs:34`; bb2025 `StepSetup` / `ApplyKickoffResult` /
   `BlitzTurn` call the mixed `SetupMechanic` where Java uses the bb2025 one (Q2.5b);
-  `factory/step_id_factory.rs:131` maps `"lookintomyeyes"` to `None` before its real arm;
+  ~~`factory/step_id_factory.rs:131` maps `"lookintomyeyes"` to `None`~~ (fixed 2026-12-02 with
+  five more names that did not resolve, see Log);
   `model/player.rs:213,217,891` decoders; `model/skill/skill.rs:12-29` placeholder types;
   `InjuryTypeServerFactory`; `injury/context/InjuryContext` (72 / 330), `model/ZappedPlayer`
   (30 / 221), bb2025 `RollMechanic` (53 %); Getting Even ungated in `finish_tail`.
@@ -402,3 +423,30 @@ refuted hypotheses, next concrete step)
   boxes), CLAUDE.md (dead twins, live queue, tracker legend).
 - Not built: the deletion of an uncompiled file and doc edits need no gate; the next iteration's
   `cargo test` confirms the workspace still compiles.
+
+**2026-12-02 20:50, R4.1 + R4.2a + one R4.4 finding.** `cargo test --workspace` (debug,
+`../target-fix`): all green (engine 7,728, model 2,963, client 1,532, mechanics 1,174, protocol 882,
+server 734, parity 80 + 90, replay 37; 0 failed).
+- **R4.1 done.** How Java dispatches, read from `StepFactory.initialize` + `Scanner`: classes whose
+  `@RulesCollection` is the edition or COMMON, and of two with one StepId the edition's own wins.
+  No StepId is ambiguous in any edition; `CLOUD_BURSTER` and `TEST` have no class at all.
+  Table, test, open list and `docs/DISPATCH_WORKLIST.md` (generated by
+  `scripts/dispatch_worklist.py`: the open rows ranked by the Java-to-Java diff, with the size of
+  the Rust twin against its Java class). **118 open: 1 pair of identical Java classes, 51 that
+  differ by 1–20 code lines, 66 larger; DROP_FALLING_PLAYERS (`action/`) and WEATHER_MAGE
+  (`mixed/`) have no Rust twin file.**
+- **R4.4 `step_id_factory` confirmed and fixed.** `for_name` returned `None` for six Java names:
+  `lookIntoMyEyes` (shadowed by a placeholder arm), `dropPileDriverPlayer` (typo with a space),
+  `kickoffAnimation`, `kickoffResultRoll`, `kickoffReturn`, `nextStepAndRepeat` (no arm). Nothing
+  in parity calls `for_name`; a saved game with one of these steps on its stack could not have
+  been loaded (R5.4). Test `for_name_resolves_every_java_step_name_and_name_for_returns_it` runs
+  over every name in the table.
+- **R4.2a StepPrayer.** The table showed the one case where a BB2025 game got another edition's
+  class: `make_step` built `bb2020::StepPrayer` for everything and that file branched on
+  `game.rules`; `bb2025/step_prayer.rs` was a stub that applied no prayer. Java's two classes
+  differ in the report only (and get per-edition factories). Now `bb2025/step_prayer.rs` is the
+  bb2025 class, the bb2020 file has no bb2025 branch, and both call `hideDialog` first as Java
+  does (neither did). Six tests from the Java class. **Gate still owed** (a prayer must fire in
+  both editions); until then the item stays `[~]`.
+- New tool: `scripts/cargo_quiet.py` (cargo with only errors, failures and totals; the workspace
+  prints hundreds of warnings).

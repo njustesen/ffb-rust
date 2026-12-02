@@ -231,9 +231,9 @@ pub fn make_step(id: StepId) -> Box<dyn Step> {
         StepId::BuyInducements         => Box::new(step_buy_inducements::StepBuyInducements::new()),
         StepId::MasterChef             => Box::new(StepMasterChef::new()),
         StepId::Prayers                => Box::new(step_prayers::StepPrayers::new()),
-        // §Q2.8: Java's bb2020 and bb2025 StepPrayer differ only in factories and the report; the
-        // bb2020 Rust step handles both (the bb2025 twin was a no-handler stub).
-        StepId::Prayer                 => Box::new(crate::step::bb2020::StepPrayer::default()),
+        // §R4.2: each edition builds its own StepPrayer, as Java's StepFactory does (bb2020 is
+        // routed in `make_step_for`; bb2016 has no prayers).
+        StepId::Prayer                 => Box::new(StepPrayer::default()),
         // ── TTM ──────────────────────────────────────────────────────────────
         StepId::AlwaysHungry           => Box::new(step_always_hungry::StepAlwaysHungry::new(String::new(), String::new())),
         StepId::DispatchScatterPlayer  => Box::new(step_dispatch_scatter_player::StepDispatchScatterPlayer::new()),
@@ -1815,6 +1815,69 @@ mod tests {
             assert_eq!(make_step_for(id, Rules::Bb2016).id(), id, "bb2016 routing of {id:?}");
             assert_eq!(make_step_for(id, Rules::Bb2025).id(), id, "bb2025 passthrough of {id:?}");
         }
+    }
+
+    /// FINISH_BACKLOG §R4.1. Java builds a step through `StepFactory`: of the step classes whose
+    /// `@RulesCollection` is the game's edition or COMMON, the edition's own class wins. The table
+    /// `java_step_dispatch.tsv` (scripts/gen_step_dispatch_table.py) holds that choice for every
+    /// StepId and edition; `make_step_for` must build the same class: same folder under `step/`
+    /// (bb2016 / bb2020 / bb2025 / mixed / action / game / phase ...) and same type name.
+    ///
+    /// The differences still open are listed in `java_step_dispatch_open.txt`. The test fails when
+    /// the list on disk is not exactly today's differences, so a routed step must be removed from
+    /// it and no new difference can appear unnoticed. The port is done when the file is empty.
+    /// Regenerate it after routing a step: `FFB_WRITE_DISPATCH_OPEN=1 cargo test -p ffb-engine
+    /// make_step_for_matches_the_java_dispatch_table`, then read the diff.
+    #[test]
+    fn make_step_for_matches_the_java_dispatch_table() {
+        use crate::factory::step_id_factory::StepIdFactory;
+        use ffb_model::enums::Rules;
+        let table = include_str!("java_step_dispatch.tsv");
+        let mut open: Vec<String> = Vec::new();
+        let mut rows = 0;
+        for line in table.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+            let f: Vec<&str> = line.split('\t').collect();
+            assert_eq!(f.len(), 4, "malformed row: {line}");
+            let (java_id, java_name, edition, java_path) = (f[0], f[1], f[2], f[3]);
+            rows += 1;
+            let rules = match edition {
+                "bb2016" => Rules::Bb2016,
+                "bb2020" => Rules::Bb2020,
+                "bb2025" => Rules::Bb2025,
+                other => panic!("unknown edition {other}"),
+            };
+            // A class directly under `step/` (StepGotoLabel) has no folder; its Rust twin is a
+            // module directly under `step` (`step::step_goto_label::StepGotoLabel`).
+            let java_parts: Vec<&str> = java_path.split('/').collect();
+            let java_dir = if java_parts.len() > 1 { java_parts[0] } else { "" };
+            let java_class = java_parts[java_parts.len() - 1].trim_end_matches(".java");
+            let id = StepIdFactory::for_name(java_name)
+                .unwrap_or_else(|| panic!("StepIdFactory::for_name(\"{java_name}\") is None"));
+            let step = make_step_for(id, rules);
+            let full = step.type_name();
+            let tail = full.strip_prefix("ffb_engine::step::").unwrap_or(full);
+            let rust_parts: Vec<&str> = tail.split("::").collect();
+            let rust_dir = if rust_parts.len() > 2 { rust_parts[0] } else { "" };
+            let rust_type = rust_parts[rust_parts.len() - 1];
+            if step.id() != id || rust_dir != java_dir || rust_type != java_class {
+                open.push(format!("{java_id}\t{edition}\tjava={java_dir}/{java_class}\trust={rust_dir}/{rust_type}"));
+            }
+        }
+        assert!(rows > 400, "table not read ({rows} rows)");
+        open.sort();
+        let now = open.join("\n") + "\n";
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/step/java_step_dispatch_open.txt");
+        if std::env::var("FFB_WRITE_DISPATCH_OPEN").is_ok() {
+            std::fs::write(path, &now).unwrap();
+        }
+        let on_disk = std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
+        let was: std::collections::BTreeSet<&str> = on_disk.lines().collect();
+        let is: std::collections::BTreeSet<&str> = now.lines().collect();
+        let closed: Vec<&&str> = was.difference(&is).collect();
+        let new: Vec<&&str> = is.difference(&was).collect();
+        assert!(closed.is_empty() && new.is_empty(),
+            "java_step_dispatch_open.txt is out of date ({} open now).\nNo longer different (remove):\n{closed:#?}\nNewly different (a regression, or add):\n{new:#?}",
+            is.len());
     }
 
     #[test]

@@ -58,7 +58,8 @@ impl StepIdFactory {
             "dispatchscatterplayer"     => Some(StepId::DispatchScatterPlayer),
             "divingtackle"              => Some(StepId::DivingTackle),
             "doublestrength"            => Some(StepId::DoubleStrength),
-            "droppiledriver player" | "dropactingplayer" => Some(StepId::DropActingPlayer),
+            // Java: DROP_ACTING_PLAYER("dropPileDriverPlayer").
+            "droppiledriverplayer"      => Some(StepId::DropActingPlayer),
             "dropdivingtackler"         => Some(StepId::DropDivingTackler),
             "dropfallingplayers"        => Some(StepId::DropFallingPlayers),
             "dumpoff"                   => Some(StepId::DumpOff),
@@ -128,8 +129,10 @@ impl StepIdFactory {
             "kickoff"                   => Some(StepId::Kickoff),
             "kickoffscatterroll"        => Some(StepId::KickoffScatterRoll),
             "kickoffscatterrollaskafter" => Some(StepId::KickoffScatterRollAskAfter),
-            "lookintomyeyes" | "lookintomyeyes2" | "lookintomyeyes3" => None, // placeholder
-            _ if name.to_ascii_lowercase() == "lookintomyeyes" => Some(StepId::LookIntoMyEyes),
+            "kickoffanimation"          => Some(StepId::KickoffAnimation),
+            "kickoffresultroll"         => Some(StepId::KickoffResultRoll),
+            "kickoffreturn"             => Some(StepId::KickoffReturn),
+            "lookintomyeyes"            => Some(StepId::LookIntoMyEyes),
             "missedpass"                => Some(StepId::MissedPass),
             "masterchef"                => Some(StepId::MasterChef),
             "move"                      => Some(StepId::Move),
@@ -138,6 +141,7 @@ impl StepIdFactory {
             "multimblockfork" | "multiblockfork" => Some(StepId::MultipleBlockFork),
             "mvp"                       => Some(StepId::Mvp),
             "nextstep"                  => Some(StepId::NextStep),
+            "nextstepandrepeat"         => Some(StepId::NextStepAndRepeat),
             "pass"                      => Some(StepId::Pass),
             "passblock"                 => Some(StepId::PassBlock),
             "penaltyshootout"           => Some(StepId::PenaltyShootout),
@@ -449,6 +453,24 @@ mod tests {
     #[test]
     fn for_name_report_stab_injury_old_name() {
         assert_eq!(StepIdFactory::for_name("reportInjury"), Some(StepId::ReportStabInjury));
+    }
+
+    /// Java `StepIdFactory.forName` finds every `StepId` by its `getName()`. The names come from
+    /// `StepId.java` through `step/java_step_dispatch.tsv` (scripts/gen_step_dispatch_table.py).
+    /// Six names did not resolve before 2026-12-02: dropPileDriverPlayer, kickoffAnimation,
+    /// kickoffResultRoll, kickoffReturn, lookIntoMyEyes, nextStepAndRepeat.
+    #[test]
+    fn for_name_resolves_every_java_step_name_and_name_for_returns_it() {
+        let table = include_str!("../step/java_step_dispatch.tsv");
+        let mut seen = 0;
+        for line in table.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+            let java_name = line.split('\t').nth(1).unwrap();
+            let id = StepIdFactory::for_name(java_name)
+                .unwrap_or_else(|| panic!("for_name(\"{java_name}\") is None"));
+            assert_eq!(StepIdFactory::name_for(id), java_name);
+            seen += 1;
+        }
+        assert!(seen > 400);
     }
 
     #[test]
