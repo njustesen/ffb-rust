@@ -853,6 +853,11 @@ impl ServerCommandHandlerFactory {
             }
             return;
         }
+        // The Java client declares a Blitz with CLIENT_ACTING_PLAYER(BLITZ_MOVE)
+        // (SelectLogicModule: `sendActingPlayer(player, PlayerAction.BLITZ_MOVE, false)`).
+        let acting_player_blitz_move = matches!(&client_command,
+            AnyClientCommand::ClientActingPlayer(a)
+                if a.player_action == Some(ffb_model::enums::PlayerAction::BlitzMove));
         let action = match decode_command(client_command, side) {
             Ok(a) => a,
             Err(e) => {
@@ -866,6 +871,12 @@ impl ServerCommandHandlerFactory {
             log::warn!("session {} sent command but game {} not found", session_id, game_id);
             return;
         };
+        // Java bb2025 StepInitSelecting:114 `if (playerAction == BLITZ_MOVE && targetSelectionState
+        // == null) fDispatchPlayerAction = BLITZ_SELECT` -- the declaration opens the blitz-target
+        // selection. `decode_command` maps BLITZ_MOVE to a plain Move (right once a target is
+        // selected), so a human's Blitz became a Move and no target could ever be picked.
+        let action = blitz_declaration(action, acting_player_blitz_move,
+            gs.get_game().is_some_and(|g| g.field_model.target_selection_state.is_none()));
         if let Some(from) = move_from {
             let valid = gs.get_game().is_some_and(|game| is_valid_move(game, from));
             if !valid {
@@ -1177,6 +1188,18 @@ pub fn is_valid_move(game: &ffb_model::model::game::Game, coordinate_from: Optio
     game.acting_player.player_id.as_deref()
         .and_then(|id| game.field_model.player_coordinate(id))
         .is_some_and(|at| at == from)
+}
+
+/// Java bb2025 `StepInitSelecting` :114-116: CLIENT_ACTING_PLAYER with `BLITZ_MOVE` and no
+/// target selection state dispatches `BLITZ_SELECT` (the blitz-target selection); with a
+/// selection it is the blitz move. `blitz_move` says the wire action was BLITZ_MOVE.
+pub fn blitz_declaration(action: Action, blitz_move: bool, no_target_selected: bool) -> Action {
+    match action {
+        Action::ActivatePlayer { player_id, player_action: PlayerActionChoice::Move, block_defender_id }
+            if blitz_move && no_target_selected =>
+            Action::ActivatePlayer { player_id, player_action: PlayerActionChoice::Blitz, block_defender_id },
+        other => other,
+    }
 }
 
 // ── ClientCommand → Action decoder ───────────────────────────────────────────
@@ -1750,6 +1773,20 @@ mod tests {
     #[test]
     fn player_action_blitz_move_maps_to_move() {
         assert_eq!(player_action_to_choice(PlayerAction::BlitzMove), Some(PlayerActionChoice::Move));
+    }
+
+    /// Java bb2025 StepInitSelecting:114: BLITZ_MOVE without a target selection is the Blitz
+    /// declaration (BLITZ_SELECT); with one it stays the move.
+    #[test]
+    fn acting_player_blitz_move_declares_a_blitz_until_a_target_is_selected() {
+        let mv = || Action::ActivatePlayer {
+            player_id: "p".into(), player_action: PlayerActionChoice::Move, block_defender_id: None };
+        assert!(matches!(blitz_declaration(mv(), true, true),
+            Action::ActivatePlayer { player_action: PlayerActionChoice::Blitz, .. }));
+        assert!(matches!(blitz_declaration(mv(), true, false),
+            Action::ActivatePlayer { player_action: PlayerActionChoice::Move, .. }));
+        assert!(matches!(blitz_declaration(mv(), false, true),
+            Action::ActivatePlayer { player_action: PlayerActionChoice::Move, .. }));
     }
 
     #[test]
