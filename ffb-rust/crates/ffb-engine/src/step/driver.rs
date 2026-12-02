@@ -463,6 +463,10 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::pass::step_resolve_pass::StepResolvePass::new()),
             StepId::TakeRoot =>
                 return Box::new(crate::step::bb2020::shared::step_take_root::StepTakeRoot::new()),
+            // The bb2020 Blitz! turn (d3 + 3 activation limit, BlitzTurnState) was already this
+            // twin: the bb2025 step delegated to it. Now the driver builds it.
+            StepId::BlitzTurn =>
+                return Box::new(crate::step::bb2020::step_blitz_turn::StepBlitzTurn::new()),
             // The twin keeps the shared chain's parameter interface (PASS_RESULT, USING_BULLSEYE),
             // which the still-shared scatter steps downstream read.
             StepId::ThrowTeamMate =>

@@ -62,10 +62,9 @@ impl StepBlitzTurn {
         // solely through the BB2020 path — and taking the BB2025 body there cost the d3
         // (bb2020 human seed 23: Java rng 10 = `StepBlitzTurn.executeStep:87` d3=3; Rust went
         // straight to the d8 ball bounce).
-        if game.rules == ffb_model::enums::Rules::Bb2020 {
-            let mut bb2020 = crate::step::bb2020::step_blitz_turn::StepBlitzTurn::new();
-            return bb2020.start(game, rng);
-        }
+        // Since §R4.2 the driver builds `bb2020::step_blitz_turn::StepBlitzTurn` for a BB2020 game
+        // (this file used to delegate to it from here).
+        let _ = rng;
         if game.turn_mode == TurnMode::Blitz {
             // Second entry: blitz turn is over, return to kickoff.
             game.set_turn_mode(TurnMode::Kickoff);
@@ -124,7 +123,9 @@ mod tests {
         // available players and Java's `availablePlayers == 0` arm skips the roll entirely.
         game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING).change_active(true));
 
-        let mut step = StepBlitzTurn::new();
+        // The class a BB2020 game builds (Java StepFactory): `bb2020/step_blitz_turn.rs`.
+        let mut step = crate::step::driver::make_step_for(StepId::BlitzTurn, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::step_blitz_turn::"));
         let mut rng = GameRng::new(11);
         step.start(&mut game, &mut rng);
 
