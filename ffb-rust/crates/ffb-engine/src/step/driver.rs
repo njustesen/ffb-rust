@@ -451,6 +451,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::move_::step_hypnotic_gaze::StepHypnoticGaze::new(String::new())),
             StepId::EndFouling =>
                 return Box::new(crate::step::bb2020::foul::step_end_fouling::StepEndFouling::new()),
+            StepId::Shadowing =>
+                return Box::new(crate::step::bb2020::move_::step_shadowing::StepShadowing::new()),
             StepId::EndFuriousOutburst =>
                 return Box::new(crate::step::bb2020::step_end_furious_outburst::StepEndFuriousOutburst::new()),
             StepId::BalefulHex =>

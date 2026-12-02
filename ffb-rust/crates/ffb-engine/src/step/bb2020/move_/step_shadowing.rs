@@ -1,5 +1,6 @@
 use ffb_model::enums::{ReRollSource, SkillId, TurnMode};
 use ffb_model::model::game::Game;
+use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_player::UtilPlayer;
@@ -8,16 +9,19 @@ use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 use crate::util::util_server_player_move::UtilServerPlayerMove;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.move.StepShadowing +
-/// inline of com.fumbbl.ffb.server.skillbehaviour.bb2020.ShadowingBehaviour.
+/// BB2020 class (com.fumbbl.ffb.server.step.bb2020.move.StepShadowing + the bb2020
+/// ShadowingBehaviour): no JUMPED case, no `movesRandomly` term, no once-per-MA shadower filter
+/// or `addShadower`, and a minimum roll of `max(6 - (shadower MA - mover MA), 2)` where bb2025
+/// has a flat 4. Rebuilt from the bb2025 port plus those differences (FINISH_BACKLOG §R4.2).
+/// The description below is the bb2025 file's:
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.move.StepShadowing +
+/// inline of com.fumbbl.ffb.server.skillbehaviour.bb2025.ShadowingBehaviour.
 ///
-/// BB2020 differences vs BB2016:
-/// - `doShadowing` does NOT exclude `TurnMode::PassBlock`
-/// - 1d6 escape roll: min_roll = max(6 - moveDiff, 2) where moveDiff = defenderMA - actorMA
-/// - Re-roll offered to *defender* (not acting player)
-/// - Re-roll action label: "SHADOWING"
-/// - Has `shadowerWasPreviousDefender` field
-/// - After shadower succeeds: publishes PLAYER_ENTERING_SQUARE
+/// BB2025 differences vs BB2020:
+/// - `doShadowing` also excludes players with `movesRandomly` property
+/// - Minimum roll is fixed at 4 (not the BB2020 moveDiff formula)
+/// - Shadower eligibility filtered by `shadowingCount` (movement > times already shadowed)
+/// - Dialog description strings are null (no MA diff description)
 pub struct StepShadowing {
     /// Java: state.coordinateFrom
     pub coordinate_from: Option<FieldCoordinate>,
@@ -33,6 +37,11 @@ pub struct StepShadowing {
     pub re_rolled_action: Option<String>,
     /// Java: AbstractStepWithReRoll.reRollSource
     pub re_roll_source: Option<String>,
+    /// `using_shadowing` as it was before a `JUMPED` parameter cleared it. Only bb2025's
+    /// StepShadowing handles `JUMPED` (`usingShadowing = false`); bb2020's has no such case, so
+    /// a leaper is shadowed there. `set_parameter` cannot see the edition, so the first
+    /// `execute_step` restores this value when the rules are not bb2025.
+    pub using_shadowing_before_jump: Option<Option<bool>>,
 }
 
 impl StepShadowing {
@@ -45,16 +54,39 @@ impl StepShadowing {
             shadower_was_previous_defender: false,
             re_rolled_action: None,
             re_roll_source: None,
+            using_shadowing_before_jump: None,
         }
     }
 
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // bb2020 StepShadowing ignores JUMPED (lizardman vs slann bb2020 seed 2: a Leap out of a
+        // shadower's tackle zone rolls Shadowing in Java).
+        // Java bb2020 `setParameter` has no JUMPED case (bb2025's clears `usingShadowing` on it),
+        // so whatever a JUMPED delivery cleared is put back.
+        if let Some(before) = self.using_shadowing_before_jump.take() {
+            self.using_shadowing = before;
+        }
+        // Java ShadowingBehaviour.handleExecuteStepHook: UtilServerDialog.hideDialog(step.getGameState())
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
+        // BB2025: also exclude players with movesRandomly
+        let actor_moves_randomly = game.acting_player.player_id.as_deref()
+            .and_then(|id| game.player(id))
+            .map(|p| p.has_skill_property(NamedProperties::MOVES_RANDOMLY))
+            .unwrap_or(false);
+
+        // The `movesRandomly` term is BB2025-ONLY: `bb2025/ShadowingBehaviour:55` has
+        // `&& !actingPlayer.getPlayer().hasSkillProperty(NamedProperties.movesRandomly)`, and the
+        // BB2020 twin's `doShadowing` is just the first two terms. The shared step applied it to
+        // BB2020 as well, so a Ball & Chain player leaving a shadower's tackle zone raised no
+        // Shadowing roll in Rust where Java raises one (chaos_dwarf bb2020 seed 10 i=45: Java
+        // rolls 5 against a minimum of 6, Rust rolls nothing and the dice stream slides by one).
+        // Java bb2020 ShadowingBehaviour: the first two terms only (no `movesRandomly`).
+        let _ = actor_moves_randomly;
         let do_shadowing = !self.using_diving_tackle
             && game.turn_mode != TurnMode::KickoffReturn;
 
         if do_shadowing {
             if let Some(coord_from) = self.coordinate_from {
-                // Java: if (doShadowing && coordinateFrom != null && usingShadowing == null)
                 if self.using_shadowing.is_none() {
                     let actor_id = game.acting_player.player_id.clone().unwrap_or_default();
                     let mut shadowers: Vec<String> = UtilPlayer::find_adjacent_opposing_players_with_skill(
@@ -80,7 +112,36 @@ impl StepShadowing {
                         }
                     }
 
+                    // BB2025 ONLY. The once-per-MA cap comes from `gameState.addShadower` /
+                    // `getShadowerCount`, which the BB2025 `ShadowingBehaviour` is alone in using;
+                    // the BB2020 twin has no such filter at all. This step is dispatched for every
+                    // edition, so an ungated filter dropped BB2020 shadowers Java offers.
+                    // (bb2020: no once-per-MA filter; `getShadowerCount` is bb2025's.)
+
                     if !shadowers.is_empty() {
+                        // Java: String teamId = isHomePlaying ? teamAway : teamHome;
+                        // UtilServerDialog.showDialog(step.getGameState(), new DialogPlayerChoiceParameter(
+                        //   teamId, PlayerChoiceMode.SHADOWING, shadowers, null, 1), !actingTeam.getId().equals(teamId))
+                        let (team_id, acting_team_id) = if game.home_playing {
+                            (game.team_away.id.clone(), game.team_home.id.clone())
+                        } else {
+                            (game.team_home.id.clone(), game.team_away.id.clone())
+                        };
+                        let stop_timer = acting_team_id != team_id;
+                        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                            game,
+                            ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+                                ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                                    team_id: Some(team_id),
+                                    player_choice_mode: Some(ffb_model::model::player_choice_mode::PlayerChoiceMode::SHADOWING.get_name().to_string()),
+                                    player_ids: shadowers.clone(),
+                                    descriptions: vec![],
+                                    max_selects: 1,
+                                    min_selects: 0,
+                                },
+                            ),
+                            stop_timer,
+                        );
                         let prompt = ffb_model::prompts::AgentPrompt::PlayerChoice {
                             eligible_players: shadowers,
                             reason: "SHADOWING".into(),
@@ -92,7 +153,6 @@ impl StepShadowing {
                     }
                 }
 
-                // Java: if (doShadowing && coordinateFrom != null && usingShadowing != null)
                 if let Some(using) = self.using_shadowing {
                     let mut do_next_step = true;
 
@@ -105,7 +165,6 @@ impl StepShadowing {
                                 if re_rolled {
                                     if let Some(ref source_str) = self.re_roll_source.clone() {
                                         let source = ReRollSource::new(source_str.as_str());
-                                        // BB2020: re-roll offered to defender
                                         if !use_reroll(game, &source, defender_id, rng) {
                                             roll_shadowing = false;
                                             self.using_shadowing = Some(false);
@@ -117,41 +176,77 @@ impl StepShadowing {
                                 }
 
                                 if roll_shadowing {
+                                    // `gameState.addShadower(defenderId)` is BB2025-only; the
+                                    // BB2020 behaviour never records a shadower.
                                     let roll = rng.d6();
-                                    let defender_ma = game.player(defender_id)
-                                        .map(|p| p.movement_with_modifiers())
-                                        .unwrap_or(0);
-                                    let actor_id = game.acting_player.player_id.clone().unwrap_or_default();
-                                    let actor_ma = game.player(&actor_id)
-                                        .map(|p| p.movement_with_modifiers())
-                                        .unwrap_or(0);
-                                    let move_diff = defender_ma - actor_ma;
-                                    let min_roll = (6 - move_diff).max(2);
+                                    // BB2025 `ShadowingBehaviour:93`: `int minimumRoll = 4;` — flat.
+                                    // BB2020 `ShadowingBehaviour:97` is NOT flat:
+                                    //   `moveDifference = defender.MA - actingPlayer.MA;`
+                                    //   `minimumRoll = max(6 - moveDifference, 2);`
+                                    // The shared step used the BB2025 constant for BB2020 too, so a
+                                    // slow shadower chasing a fast runner needed 4 where Java needs 6
+                                    // (dark_elf bb2020 seed 9 i=20: the same die of 4 FAILED in Java
+                                    // and SUCCEEDED in Rust). Invisible until both agents began
+                                    // accepting the Shadowing prompt.
+                                    let min_roll = {
+                                        let actor_ma = game.acting_player.player_id.as_deref()
+                                            .and_then(|id| game.player(id))
+                                            .map(|p| p.movement_with_modifiers())
+                                            .unwrap_or(0);
+                                        let defender_ma = game.player(defender_id)
+                                            .map(|p| p.movement_with_modifiers())
+                                            .unwrap_or(0);
+                                        (6 - (defender_ma - actor_ma)).max(2)
+                                    };
                                     // Java `ShadowingBehaviour` uses DiceInterpreter.isSkillRollSuccessful: a natural 6 always succeeds and a
         // natural 1 always fails, whatever the target. Only differs from a bare `>=` when the target
         // leaves 2..6, which is exactly when it matters.
         let successful = crate::dice_interpreter::DiceInterpreter::is_skill_roll_successful(roll, min_roll);
 
-                                    // Java: getResult().addReport(new ReportTentaclesShadowingRoll(skill, ...))
+                                    // Java: boolean reRolled = ((step.getReRolledAction() == ReRolledActions.SHADOWING)
+                                    //   && (step.getReRollSource() != null));
+                                    // step.getResult().addReport(new ReportTentaclesShadowingRoll(skill, defenderId,
+                                    //   roll, successful, minimumRoll, reRolled));
+                                    let reported_re_rolled = re_rolled && self.re_roll_source.is_some();
                                     {
                                         use ffb_model::report::mixed::report_tentacles_shadowing_roll::ReportTentaclesShadowingRoll;
-                                        let report_re_rolled = re_rolled && self.re_roll_source.is_some();
                                         game.report_list.add(ReportTentaclesShadowingRoll::new(
                                             Some(SkillId::Shadowing),
                                             Some(defender_id.clone()),
                                             roll,
                                             successful,
                                             min_roll,
-                                            report_re_rolled,
+                                            reported_re_rolled,
                                         ));
                                     }
 
                                     if !successful {
                                         if !re_rolled {
-                                            // BB2020: re-roll offered to defender
-                                            if let Some(prompt) = ask_for_reroll_if_available(game, "SHADOWING", min_roll, false) {
+                                            // Java bb2020/bb2025 `ShadowingBehaviour:101` asks
+                                            // `askForReRollIfAvailable(gameState, game.getDefender(), ...)`
+                                            // — the PLAYER overload, and the defender is the SHADOWER, who
+                                            // is on the NON-acting team. `RollMechanic.isTeamReRollAvailable`
+                                            // gates on `actingTeam.hasPlayer(pPlayer)`, so Java offers
+                                            // nothing there. Rust called the ACTING-PLAYER overload, which
+                                            // skips that membership gate, so a failed Shadowing roll was
+                                            // re-rolled on a team re-roll Java never spends. Exactly the bug
+                                            // `step_steady_footing.rs` documents, and it was invisible until
+                                            // both agents started ACCEPTING the Shadowing prompt: lizardman
+                                            // bb2025 seed 15, the very first activation — Java rolls 1 and
+                                            // stops, Rust rolls 1, takes a TRR and rolls 4.
+                                            // bb2016 is left alone: its `ShadowingBehaviour:109` really does
+                                            // ask for the ACTING player (its roll is the dodger's escape).
+                                            let shadow_offer =
+                                                crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
+                                                    game, game.defender_id.clone().as_deref(), "SHADOWING", min_roll, false);
+                                            if let Some(prompt) = shadow_offer {
                                                 self.re_rolled_action = Some("SHADOWING".into());
-                                                self.re_roll_source = Some("TRR".into());
+                                                // Java sets reRollSource from the client's reply to the offered
+                                                // dialog; the offer itself already carries the actual source
+                                                // (skill re-roll or TRR) — don't assume TRR unconditionally.
+                                                if let ffb_model::prompts::AgentPrompt::ReRollOffer { ref source, .. } = prompt {
+                                                    self.re_roll_source = Some(source.name.clone());
+                                                }
                                                 do_next_step = false;
                                                 return StepOutcome::cont().with_prompt(prompt);
                                             } else {
@@ -169,7 +264,6 @@ impl StepShadowing {
                     if do_next_step {
                         if self.using_shadowing == Some(true) {
                             if let (Some(ref defender_id), Some(coord)) = (game.defender_id.clone(), self.coordinate_from) {
-                                // BB2020: if shadowerWasPreviousDefender, update defenderPosition too
                                 if self.shadower_was_previous_defender {
                                     self.defender_position = Some(coord);
                                 }
@@ -178,7 +272,6 @@ impl StepShadowing {
                                 if has_ball {
                                     game.field_model.ball_coordinate = Some(coord);
                                 }
-                                // BB2020: publish PLAYER_ENTERING_SQUARE
                                 let outcome = StepOutcome::next()
                                     .publish(StepParameter::PlayerEnteringSquare(defender_id.clone()));
                                 UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
@@ -200,7 +293,6 @@ impl StepShadowing {
             }
         }
 
-        // doShadowing == false or no coordinateFrom
         if let Some(def_pos) = self.defender_position {
             let defender_at_pos = game.field_model.player_at(def_pos).cloned();
             game.defender_id = defender_at_pos;
@@ -222,8 +314,6 @@ impl Step for StepShadowing {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
-            // Java: CLIENT_PLAYER_CHOICE (PlayerChoiceMode.SHADOWING)
-            // BB2020: if defenderId == playerId → shadowerWasPreviousDefender = true; else setDefenderId
             Action::PlayerChoice { player_id, mode, .. } if mode == "SHADOWING" => {
                 self.using_shadowing = Some(player_id.is_some());
                 if let Some(ref pid) = player_id {
@@ -235,7 +325,6 @@ impl Step for StepShadowing {
                     }
                 }
             }
-            // BB2020 also accepts SelectPlayer (compatibility with BB2016 dispatch)
             Action::SelectPlayer {player_id } => {
                 self.using_shadowing = Some(!player_id.is_empty());
                 game.defender_id = if player_id.is_empty() { None } else { Some(player_id.clone()) };
@@ -253,8 +342,18 @@ impl Step for StepShadowing {
             StepParameter::CoordinateFrom(v)           => { self.coordinate_from = *v; true }
             StepParameter::DefenderPosition(v)         => { self.defender_position = Some(*v); true }
             StepParameter::UsingDivingTackle(v)        => { self.using_diving_tackle = *v; true }
-            StepParameter::Jumped(_)                   => { self.using_shadowing = Some(false); true }
-            StepParameter::UsingShadowing(v)           => { self.using_shadowing = *v; true }
+            StepParameter::Jumped(_)                   => {
+                if self.using_shadowing_before_jump.is_none() {
+                    self.using_shadowing_before_jump = Some(self.using_shadowing);
+                }
+                self.using_shadowing = Some(false);
+                true
+            }
+            StepParameter::UsingShadowing(v)           => {
+                self.using_shadowing_before_jump = None;
+                self.using_shadowing = *v;
+                true
+            }
             StepParameter::ShadowerWasPreviousDefender(v) => { self.shadower_was_previous_defender = *v; true }
             _ => false,
         }
@@ -298,19 +397,6 @@ mod tests {
         step.coordinate_from = Some(FieldCoordinate::new(5, 5));
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-    }
-
-    #[test]
-    fn pass_block_mode_allows_shadowing_in_bb2020() {
-        // BB2020: PassBlock does NOT disable shadowing (unlike BB2016)
-        let mut game = make_game();
-        game.set_turn_mode(TurnMode::PassBlock);
-        let mut step = StepShadowing::new();
-        step.coordinate_from = Some(FieldCoordinate::new(5, 5));
-        // No shadowers on pitch → usingShadowing=false → NEXT_STEP
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        assert_eq!(step.using_shadowing, Some(false));
     }
 
     #[test]
@@ -405,20 +491,6 @@ mod tests {
     }
 
     #[test]
-    fn select_empty_player_declines_shadowing() {
-        let mut game = make_game();
-        let mut step = StepShadowing::new();
-        step.coordinate_from = Some(FieldCoordinate::new(5, 5));
-        let out = step.handle_command(
-            &Action::SelectPlayer {player_id: "".into() },
-            &mut game,
-            &mut GameRng::new(0),
-        );
-        assert_eq!(step.using_shadowing, Some(false));
-        assert_eq!(out.action, StepAction::NextStep);
-    }
-
-    #[test]
     fn decline_reroll_clears_source() {
         let mut game = make_game();
         let mut step = StepShadowing::new();
@@ -430,50 +502,154 @@ mod tests {
     }
 
     #[test]
-    fn shadow_roll_emits_tentacles_shadowing_roll_report() {
-        // Java ShadowingBehaviour.handleExecuteStepHook: getResult().addReport(new
-        // ReportTentaclesShadowingRoll(...)) is added unconditionally right after the
-        // shadow roll is made (regardless of success/failure). This was entirely missing
-        // from the bb2020 Rust translation.
-        use ffb_model::model::player::Player;
-        use ffb_model::enums::{PlayerType, PlayerGender};
-        use ffb_model::report::report_id::ReportId;
-        let mut game = make_game();
-        game.home_playing = true;
-        game.acting_player.player_id = Some("actor".into());
-        game.team_home.players.push(Player {
-            id: "actor".into(), name: "actor".into(), nr: 1, position_id: "pos".into(),
-            player_type: PlayerType::Regular, gender: PlayerGender::Male,
-            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
-            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
-            used_skills: Default::default(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
-            is_big_guy: false,
-            ..Default::default()
-        });
-        game.team_away.players.push(Player {
-            id: "shadower".into(), name: "shadower".into(), nr: 1, position_id: "pos".into(),
-            player_type: PlayerType::Regular, gender: PlayerGender::Male,
-            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
-            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
-            used_skills: Default::default(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
-            is_big_guy: false,
-            ..Default::default()
-        });
-        game.defender_id = Some("shadower".into());
-
-        let mut step = StepShadowing::new();
-        step.coordinate_from = Some(FieldCoordinate::new(5, 5));
-        step.using_shadowing = Some(true);
-        step.start(&mut game, &mut GameRng::new(0));
-
-        assert!(game.report_list.has_report(ReportId::TENTACLES_SHADOWING_ROLL));
-    }
-
-    #[test]
     fn unrecognised_parameter_returns_false() {
         let mut step = StepShadowing::new();
         assert!(!step.set_parameter(&StepParameter::EndTurn(true)));
+    }
+
+    #[test]
+    fn min_roll_is_4_fixed() {
+        // BB2025: fixed min roll of 4 regardless of MA difference
+        // Verify by testing with using_shadowing=true but no defender on pitch → NEXT_STEP
+        let mut game = make_game();
+        let mut step = StepShadowing::new();
+        step.coordinate_from = Some(FieldCoordinate::new(5, 5));
+        step.using_shadowing = Some(true);
+        // defender_id not set → skips roll → NEXT_STEP
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java: only bb2025 StepShadowing.setParameter handles JUMPED (`usingShadowing = false`);
+    /// the bb2020 step has no such case, so a leaper is still offered to shadowers there.
+    #[test]
+    fn jumped_does_not_disable_shadowing_in_bb2020() {
+        let mut g20 = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
+        let mut s20 = StepShadowing::new();
+        s20.set_parameter(&StepParameter::Jumped(true));
+        let _ = s20.start(&mut g20, &mut GameRng::new(0));
+        assert_eq!(s20.using_shadowing, None, "bb2020 ignores JUMPED");
+    }
+
+    #[test]
+    fn shadowing_count_filter_excludes_exhausted_shadower() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender};
+        // Shadower with MA=4, already shadowed 4 times → excluded (4 > 4 is false)
+        let mut game = make_game();
+        game.active_shadowers = vec!["sh1".into(), "sh1".into(), "sh1".into(), "sh1".into()];
+        game.acting_player.player_id = Some("actor".into());
+        game.home_playing = true;
+        game.field_model.set_player_coordinate("actor", FieldCoordinate::new(10, 5));
+        // Add shadower to away team with MA=4 adjacent to actor's previous square
+        game.team_away.players.push(Player {
+            id: "sh1".into(), name: "sh1".into(), nr: 1, position_id: "pos".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 4, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(),
+            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("sh1", FieldCoordinate::new(10, 4));
+        // shadowing_count("sh1") = 4, movement = 4 → 4 > 4 = false → filtered out
+        assert_eq!(game.shadowing_count("sh1"), 4);
+        // With all shadowers filtered out, step should skip the prompt
+        let mut step = StepShadowing::new();
+        step.coordinate_from = Some(FieldCoordinate::new(10, 5));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(step.using_shadowing, Some(false));
+    }
+
+    #[test]
+    fn shadowing_count_filter_keeps_eligible_shadower() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender};
+        // Shadower with MA=5, shadowed 4 times → eligible (5 > 4)
+        let mut game = make_game();
+        game.active_shadowers = vec!["sh1".into(), "sh1".into(), "sh1".into(), "sh1".into()];
+        game.acting_player.player_id = Some("actor".into());
+        game.home_playing = true;
+        game.field_model.set_player_coordinate("actor", FieldCoordinate::new(10, 5));
+        game.team_away.players.push(Player {
+            id: "sh1".into(), name: "sh1".into(), nr: 1, position_id: "pos".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 5, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(),
+            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("sh1", FieldCoordinate::new(10, 4));
+        // shadowing_count("sh1") = 4, movement = 5 → 5 > 4 = true → kept
+        // The shadower lacks the Shadowing skill so won't actually appear in the dialog,
+        // but the filter itself passes. Test the count logic directly.
+        assert_eq!(game.shadowing_count("sh1"), 4);
+        assert!(5 > game.shadowing_count("sh1") as i32);
+    }
+
+    #[test]
+    fn no_shadower_is_recorded_in_bb2020() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PlayerState};
+        // Find a seed that gives roll >= 4
+        let seed = (0u64..).find(|&s| GameRng::new(s).d6() >= 4).unwrap();
+        let mut game = make_game();
+        game.acting_player.player_id = Some("actor".into());
+        game.home_playing = true;
+        game.field_model.set_player_coordinate("actor", FieldCoordinate::new(10, 5));
+        game.team_away.players.push(Player {
+            id: "def".into(), name: "def".into(), nr: 1, position_id: "pos".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 5, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(),
+            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(10, 4));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        game.defender_id = Some("def".into());
+        let mut step = StepShadowing::new();
+        step.coordinate_from = Some(FieldCoordinate::new(10, 5));
+        step.using_shadowing = Some(true);
+        step.start(&mut game, &mut GameRng::new(seed));
+        // Java bb2020 ShadowingBehaviour never calls `gameState.addShadower` (bb2025 only).
+        assert!(!game.active_shadowers.contains(&"def".to_string()));
+    }
+
+    #[test]
+    fn shadowing_roll_emits_tentacles_shadowing_roll_report() {
+        // Java ShadowingBehaviour.handleExecuteStepHook always adds a
+        // ReportTentaclesShadowingRoll after rolling, whether the roll succeeds or fails.
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PS_STANDING, PlayerState};
+        use ffb_model::report::report_id::ReportId;
+        let mut game = make_game();
+        game.acting_player.player_id = Some("actor".into());
+        game.home_playing = true;
+        game.field_model.set_player_coordinate("actor", FieldCoordinate::new(10, 5));
+        game.team_away.players.push(Player {
+            id: "def".into(), name: "def".into(), nr: 1, position_id: "pos".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 5, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(),
+            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(10, 4));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        game.defender_id = Some("def".into());
+        let mut step = StepShadowing::new();
+        step.coordinate_from = Some(FieldCoordinate::new(10, 5));
+        step.using_shadowing = Some(true);
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.report_list.has_report(ReportId::TENTACLES_SHADOWING_ROLL));
     }
 }

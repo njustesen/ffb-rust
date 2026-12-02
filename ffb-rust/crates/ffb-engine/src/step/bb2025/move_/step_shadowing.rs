@@ -56,11 +56,9 @@ impl StepShadowing {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // bb2020 StepShadowing ignores JUMPED (lizardman vs slann bb2020 seed 2: a Leap out of a
         // shadower's tackle zone rolls Shadowing in Java).
-        if let Some(before) = self.using_shadowing_before_jump.take() {
-            if game.rules != ffb_model::enums::Rules::Bb2025 {
-                self.using_shadowing = before;
-            }
-        }
+        // (bb2020's class has no JUMPED case and restores the value; it is its own file,
+        // `bb2020/move_/step_shadowing.rs`, dispatched since §R4.2. bb2025 keeps the clear.)
+        let _ = self.using_shadowing_before_jump.take();
         // Java ShadowingBehaviour.handleExecuteStepHook: UtilServerDialog.hideDialog(step.getGameState())
         crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         // BB2025: also exclude players with movesRandomly
@@ -77,7 +75,7 @@ impl StepShadowing {
         // rolls 5 against a minimum of 6, Rust rolls nothing and the dice stream slides by one).
         let do_shadowing = !self.using_diving_tackle
             && game.turn_mode != TurnMode::KickoffReturn
-            && (game.rules != ffb_model::enums::Rules::Bb2025 || !actor_moves_randomly);
+            && !actor_moves_randomly;
 
         if do_shadowing {
             if let Some(coord_from) = self.coordinate_from {
@@ -110,12 +108,10 @@ impl StepShadowing {
                     // `getShadowerCount`, which the BB2025 `ShadowingBehaviour` is alone in using;
                     // the BB2020 twin has no such filter at all. This step is dispatched for every
                     // edition, so an ungated filter dropped BB2020 shadowers Java offers.
-                    if game.rules == ffb_model::enums::Rules::Bb2025 {
-                        shadowers.retain(|id| {
-                            let movement = game.player(id).map(|p| p.movement_with_modifiers()).unwrap_or(0);
-                            movement > game.shadowing_count(id) as i32
-                        });
-                    }
+                    shadowers.retain(|id| {
+                        let movement = game.player(id).map(|p| p.movement_with_modifiers()).unwrap_or(0);
+                        movement > game.shadowing_count(id) as i32
+                    });
 
                     if !shadowers.is_empty() {
                         // Java: String teamId = isHomePlaying ? teamAway : teamHome;
@@ -177,9 +173,7 @@ impl StepShadowing {
                                 if roll_shadowing {
                                     // `gameState.addShadower(defenderId)` is BB2025-only; the
                                     // BB2020 behaviour never records a shadower.
-                                    if game.rules == ffb_model::enums::Rules::Bb2025 {
-                                        game.add_shadower(defender_id);
-                                    }
+                                    game.add_shadower(defender_id);
                                     let roll = rng.d6();
                                     // BB2025 `ShadowingBehaviour:93`: `int minimumRoll = 4;` — flat.
                                     // BB2020 `ShadowingBehaviour:97` is NOT flat:
@@ -190,18 +184,7 @@ impl StepShadowing {
                                     // (dark_elf bb2020 seed 9 i=20: the same die of 4 FAILED in Java
                                     // and SUCCEEDED in Rust). Invisible until both agents began
                                     // accepting the Shadowing prompt.
-                                    let min_roll = if game.rules == ffb_model::enums::Rules::Bb2025 {
-                                        4
-                                    } else {
-                                        let actor_ma = game.acting_player.player_id.as_deref()
-                                            .and_then(|id| game.player(id))
-                                            .map(|p| p.movement_with_modifiers())
-                                            .unwrap_or(0);
-                                        let defender_ma = game.player(defender_id)
-                                            .map(|p| p.movement_with_modifiers())
-                                            .unwrap_or(0);
-                                        (6 - (defender_ma - actor_ma)).max(2)
-                                    };
+                                    let min_roll = 4;
                                     // Java `ShadowingBehaviour` uses DiceInterpreter.isSkillRollSuccessful: a natural 6 always succeeds and a
         // natural 1 always fails, whatever the target. Only differs from a bare `>=` when the target
         // leaves 2..6, which is exactly when it matters.
@@ -240,12 +223,9 @@ impl StepShadowing {
                                             // stops, Rust rolls 1, takes a TRR and rolls 4.
                                             // bb2016 is left alone: its `ShadowingBehaviour:109` really does
                                             // ask for the ACTING player (its roll is the dodger's escape).
-                                            let shadow_offer = if game.rules == ffb_model::enums::Rules::Bb2016 {
-                                                ask_for_reroll_if_available(game, "SHADOWING", min_roll, false)
-                                            } else {
+                                            let shadow_offer =
                                                 crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
-                                                    game, game.defender_id.clone().as_deref(), "SHADOWING", min_roll, false)
-                                            };
+                                                    game, game.defender_id.clone().as_deref(), "SHADOWING", min_roll, false);
                                             if let Some(prompt) = shadow_offer {
                                                 self.re_rolled_action = Some("SHADOWING".into());
                                                 // Java sets reRollSource from the client's reply to the offered
@@ -530,18 +510,12 @@ mod tests {
     /// Java: only bb2025 StepShadowing.setParameter handles JUMPED (`usingShadowing = false`);
     /// the bb2020 step has no such case, so a leaper is still offered to shadowers there.
     #[test]
-    fn jumped_disables_shadowing_in_bb2025_only() {
+    fn jumped_disables_shadowing() {
         let mut g25 = make_game();
         let mut s25 = StepShadowing::new();
         s25.set_parameter(&StepParameter::Jumped(true));
         let _ = s25.start(&mut g25, &mut GameRng::new(0));
         assert_eq!(s25.using_shadowing, Some(false));
-
-        let mut g20 = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
-        let mut s20 = StepShadowing::new();
-        s20.set_parameter(&StepParameter::Jumped(true));
-        let _ = s20.start(&mut g20, &mut GameRng::new(0));
-        assert_eq!(s20.using_shadowing, None, "bb2020 ignores JUMPED");
     }
 
     #[test]
