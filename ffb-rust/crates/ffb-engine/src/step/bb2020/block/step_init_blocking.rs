@@ -8,7 +8,9 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepInitBlocking.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepInitBlocking: the bb2025 class
+/// without USING_CHOMP (parameter and publish) and without CHECK_FORGO on END_TURN. Rebuilt from
+/// the bb2025 port plus that Java diff (FINISH_BACKLOG §R4.2).
 /// Initializes the block sequence: sets defender, marks skills used, publishes OldDefenderState.
 pub struct StepInitBlocking {
     pub goto_label_on_end: String,
@@ -17,6 +19,7 @@ pub struct StepInitBlocking {
     pub using_chainsaw: bool,
     pub using_vomit: bool,
     pub using_breathe_fire: bool,
+    pub using_chomp: bool,
     pub multi_block_defender_id: Option<String>,
     pub end_turn: bool,
     pub end_player_action: bool,
@@ -33,6 +36,7 @@ impl StepInitBlocking {
             using_chainsaw: false,
             using_vomit: false,
             using_breathe_fire: false,
+            using_chomp: false,
             multi_block_defender_id: None,
             end_turn: false,
             end_player_action: false,
@@ -63,6 +67,7 @@ impl Step for StepInitBlocking {
                     self.using_chainsaw = false;
                     self.using_vomit = false;
                     self.using_breathe_fire = false;
+                    self.using_chomp = false;
                 }
             }
             Action::Stab { defender_id } => {
@@ -71,6 +76,7 @@ impl Step for StepInitBlocking {
                 self.using_chainsaw = false;
                 self.using_vomit = false;
                 self.using_breathe_fire = false;
+                self.using_chomp = false;
             }
             _ => {}
         }
@@ -85,6 +91,11 @@ impl Step for StepInitBlocking {
             StepParameter::UsingChainsaw(v) => { self.using_chainsaw = *v; true }
             StepParameter::UsingVomit(v) => { self.using_vomit = *v; true }
             StepParameter::UsingBreatheFire(v) => { self.using_breathe_fire = *v; true }
+            // Java bb2020 has no USING_CHOMP (bb2025 only): `using_chomp` stays false.
+            // Java init(): MULTI_BLOCK_DEFENDER_ID, ASK_FOR_BLOCK_KIND, PUBLISH_DEFENDER
+            StepParameter::MultiBlockDefenderId(v) => { self.multi_block_defender_id = v.clone(); true }
+            StepParameter::AskForBlockKind(v) => { self.ask_for_block_kind = *v; true }
+            StepParameter::PublishDefender(v) => { self.publish_defender = *v; true }
             StepParameter::EndPlayerAction(v) => { self.end_player_action = *v; true }
             StepParameter::EndTurn(v) => { self.end_turn = *v; true }
             _ => false,
@@ -97,14 +108,20 @@ impl StepInitBlocking {
         let label = self.goto_label_on_end.clone();
 
         // If coming back from SELECT_BLOCK_KIND, restore the last turn mode
+        // Java `game.setTurnMode(game.getLastTurnMode())`: the setter records SELECT_BLOCK_KIND
+        // as the new last mode.
         if game.turn_mode == TurnMode::SelectBlockKind {
-            game.set_turn_mode(game.last_turn_mode.unwrap_or(TurnMode::Regular));
+            let restored = game.last_turn_mode.unwrap_or(TurnMode::Regular);
+            if restored != TurnMode::SelectBlockKind {
+                game.set_turn_mode(restored);
+                game.last_turn_mode = Some(TurnMode::SelectBlockKind);
+            }
         }
 
         if self.end_turn {
+            // Java bb2020: END_TURN only; CHECK_FORGO is bb2025's.
             return StepOutcome::goto(&label)
-                .publish(StepParameter::EndTurn(true))
-                .publish(StepParameter::CheckForgo(true));
+                .publish(StepParameter::EndTurn(true));
         }
         if self.end_player_action {
             return StepOutcome::goto(&label)
@@ -121,48 +138,122 @@ impl StepInitBlocking {
 
         let defender_id = match self.block_defender_id.clone() {
             Some(id) => id,
-            None => return StepOutcome::cont(),
+            None => {
+                // A Blitz declared with no valid block target: the turn-start eligibility snapshot
+                // offered BLITZ, but by activation the only adjacent opponent had been knocked prone
+                // (no standing target left, and the blitzer isn't adjacent to anyone blockable). Java's
+                // SelectBlitzTarget prompts the agent, which returns EndTurn on a null target
+                // (BLITZ_TARGET_NONE); Rust auto-resolves the target and would otherwise wait forever
+                // for a CLIENT_BLOCK that never comes. The player has already stood up via the Select
+                // StandUp, so just end the turn here to match Java. Restricted to blitz actions so the
+                // interactive "wait for the block command" path (plain Block) is unaffected.
+                let is_blitzing = game.acting_player.player_action
+                    .map(|a| a.is_blitzing())
+                    .unwrap_or(false);
+                if is_blitzing {
+                    return StepOutcome::goto(&label)
+                        .publish(StepParameter::EndTurn(true));
+                }
+                // A plain BLOCK with no block_defender_id. Two cases, distinguished by whether any
+                // blockable target actually exists:
+                //   * No adjacent blockable opponent (the turn-start eligibility snapshot offered
+                //     BLOCK, but the only adjacent opponent has since moved/been knocked away): Java's
+                //     ParityRunner.sendBlockAction DESELECTS — ClientCommandActingPlayer(null), which
+                //     StepInitBlocking turns into END_PLAYER_ACTION (NOT EndTurn; that is the separate
+                //     blitz BLITZ_TARGET_NONE path above). Deselect here to match, instead of stalling
+                //     on cont() forever (the headless runner breaks on the promptless wait — seed 30
+                //     i=154).
+                //   * A blockable target does exist but no defender has been chosen yet: this is the
+                //     interactive GUI path — keep waiting for the CLIENT_BLOCK command.
+                let side = if game.home_playing { crate::legal_actions::TeamSide::Home }
+                    else { crate::legal_actions::TeamSide::Away };
+                let has_target = game.acting_player.player_id.as_deref()
+                    .map(|pid| !crate::legal_actions::legal_block_targets(game, pid, side).is_empty())
+                    .unwrap_or(false);
+                if !has_target {
+                    return StepOutcome::goto(&label)
+                        .publish(StepParameter::EndPlayerAction(true));
+                }
+                // A target exists but none was declared: only the re-block chains reach this (a
+                // Putrid Regurgitation block, Maximum Carnage -- the agents always fold a defender
+                // into a plain Block). Java waits for CLIENT_BLOCK, which ParityRunner never sends:
+                // its INIT_BLOCKING arm falls to `UNHANDLED_STEP` + ClientCommandEndTurn. Rust parked
+                // with no prompt -- a stall (star tier: Bilerot Vomitflesh, black_orc vs renegades
+                // bb2025). End the turn the same way -- for those re-block actions only, so the
+                // interactive plain-Block path still waits for CLIENT_BLOCK.
+                // Every StepEndBlocking second-block chain (Fury of the Blood God's
+                // allowSecondBlockAction, ...) pushes its Block sequence with PUBLISH_DEFENDER and
+                // resets hasBlocked; with no defender folded in it is the same unhandled
+                // INIT_BLOCKING → EndTurn in ParityRunner (star tier: Scyla Anfingrimm, bb2020
+                // skaven vs chaos_chaostroll seed 2 — Rust stalled and the game ended at step 52).
+                if matches!(game.acting_player.player_action,
+                    Some(PlayerAction::PutridRegurgitationBlock) | Some(PlayerAction::MaximumCarnage))
+                    || self.publish_defender
+                {
+                    return StepOutcome::goto(&label)
+                        .publish(StepParameter::EndTurn(true));
+                }
+                return StepOutcome::cont();
+            }
         };
 
         // Ask for block kind (Trickster etc.) before proceeding
         if self.ask_for_block_kind {
+            // Java `game.setTurnMode(SELECT_BLOCK_KIND)` records the mode it replaces as
+            // `lastTurnMode`, which the CLIENT_BLOCK arm restores. Assigning the field directly left
+            // a stale `last_turn_mode` (same bug as StepPlaceBall's Safe Pair of Hands, cert5).
+            if game.turn_mode != TurnMode::SelectBlockKind {
+                game.last_turn_mode = Some(game.turn_mode);
+            }
             game.set_turn_mode(TurnMode::SelectBlockKind);
             self.ask_for_block_kind = false;
+            // The wait for CLIENT_BLOCK surfaces as a prompt so the agent has something to answer.
+            if let Some(player_id) = game.acting_player.player_id.clone() {
+                return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::BlockKind {
+                    player_id,
+                    defender_id: defender_id.clone(),
+                });
+            }
             return StepOutcome::cont();
         }
 
         // Java: if (actingPlayer.getPlayerAction() != null) {
-        //         if (isKickingDowned()) markSkillUsed(canUseChainsawOnDownedOpponents);
-        //         if (isPutrid()) markSkillUsed(canUseVomitAfterBlock);
+        //          if (actingPlayer.getPlayerAction().isKickingDowned()) markSkillUsed(canUseChainsawOnDownedOpponents);
+        //          if (actingPlayer.getPlayerAction().isPutrid()) markSkillUsed(canUseVomitAfterBlock);
         //       }
-        if let (Some(player_id), Some(action)) = (
-            game.acting_player.player_id.as_deref(),
-            game.acting_player.player_action,
-        ) {
+        if let Some(player_id) = game.acting_player.player_id.as_deref() {
             let player_id = player_id.to_owned();
-            let chainsaw_sid = if action.is_kicking_downed() {
+            let player_action = game.acting_player.player_action;
+            let is_kicking_downed = player_action.map(|a| a.is_kicking_downed()).unwrap_or(false);
+            let is_putrid = player_action.map(|a| a.is_putrid()).unwrap_or(false);
+            let chainsaw_sid = if is_kicking_downed {
                 game.player(&player_id)
                     .and_then(|p| UtilCards::get_unused_skill_with_property(p, NamedProperties::CAN_USE_CHAINSAW_ON_DOWNED_OPPONENTS))
             } else {
                 None
             };
-            let vomit_sid = if action.is_putrid() {
+            let vomit_sid = if is_putrid {
                 game.player(&player_id)
                     .and_then(|p| UtilCards::get_unused_skill_with_property(p, NamedProperties::CAN_USE_VOMIT_AFTER_BLOCK))
             } else {
                 None
             };
-            let is_home = game.team_home.player(&player_id).is_some();
-            let player_mut = if is_home { game.team_home.player_mut(&player_id) }
-                             else { game.team_away.player_mut(&player_id) };
-            if let Some(p) = player_mut {
-                if let Some(sid) = chainsaw_sid { p.used_skills.insert(sid); }
-                if let Some(sid) = vomit_sid { p.used_skills.insert(sid); }
+            if chainsaw_sid.is_some() || vomit_sid.is_some() {
+                let is_home = game.team_home.player(&player_id).is_some();
+                let player_mut = if is_home { game.team_home.player_mut(&player_id) }
+                                 else { game.team_away.player_mut(&player_id) };
+                if let Some(p) = player_mut {
+                    if let Some(sid) = chainsaw_sid { p.used_skills.insert(sid); }
+                    if let Some(sid) = vomit_sid { p.used_skills.insert(sid); }
+                }
             }
         }
 
-        // Java `StepInitBlocking:214`: game.setDefenderId(defender.getId()). See the BB2025 copy
-        // for the divergence this omission caused.
+        // Java `StepInitBlocking:220`: game.setDefenderId(defender.getId()).
+        // This line was missing: only the Rust-only `actingPlayer.defenderId` mirror was set (Java's
+        // ActingPlayer has no such field), so `game.defenderId` kept whatever the previous step left
+        // there. Every later step that reads the game's defender - notably `StepBlockChoice`, which
+        // restores OLD_DEFENDER_STATE onto `game.getDefender()` - then acted on the wrong player.
         game.defender_id = Some(defender_id.clone());
         game.acting_player.defender_id = Some(defender_id.clone());
 
@@ -217,11 +308,26 @@ mod tests {
     }
 
     #[test]
-    fn no_defender_id_stays_cont() {
+    fn no_defender_id_with_adjacent_target_stays_cont() {
+        use ffb_model::enums::{PlayerState, PlayerAction};
+        use ffb_model::types::FieldCoordinate;
+        // No block_defender_id yet, but an ADJACENT blockable opponent EXISTS → the interactive GUI
+        // path: keep waiting for the CLIENT_BLOCK command (do NOT deselect).
         let mut step = StepInitBlocking::new("end".into());
         let mut game = make_game();
+        game.home_playing = true;
+        game.acting_player.player_id = Some("atk".into());
+        game.acting_player.player_action = Some(PlayerAction::Block);
+        let mut atk = ffb_model::model::player::Player::default();
+        atk.id = "atk".into();
+        game.team_home.players.push(atk);
+        game.field_model.set_player_coordinate("atk", FieldCoordinate::new(5, 5));
+        let mut def = ffb_model::model::player::Player::default();
+        def.id = "def".into();
+        game.team_away.players.push(def);
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(5, 6)); // adjacent
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
         let out = step.start(&mut game, &mut GameRng::new(0));
-        // No block_defender_id → CONTINUE waiting for block command
         assert_eq!(out.action, StepAction::Continue);
     }
 
@@ -259,10 +365,13 @@ mod tests {
         step.set_parameter(&StepParameter::UsingChainsaw(true));
         step.set_parameter(&StepParameter::UsingVomit(true));
         step.set_parameter(&StepParameter::UsingBreatheFire(true));
+        // Java bb2020 has no USING_CHOMP parameter.
+        assert!(!step.set_parameter(&StepParameter::UsingChomp(true)));
         assert!(step.using_stab);
         assert!(step.using_chainsaw);
         assert!(step.using_vomit);
         assert!(step.using_breathe_fire);
+        assert!(!step.using_chomp);
     }
 
     #[test]
@@ -293,6 +402,26 @@ mod tests {
         );
         assert!(step.using_stab);
         assert_eq!(step.block_defender_id.as_deref(), Some("p3"));
+    }
+
+    /// Java `StepInitBlocking:220` calls `game.setDefenderId(defender.getId())`, so every later
+    /// step that reads `game.getDefender()` sees THIS block's defender. Rust only set the
+    /// Rust-only `actingPlayer.defenderId` mirror, leaving `game.defenderId` pointing at whatever
+    /// the previous step had put there - e.g. the victim of an Animal Savagery lash-out earlier in
+    /// the same activation. `StepBlockChoice` then restored OLD_DEFENDER_STATE onto that stale
+    /// player, resurrecting a knocked-out victim to Standing (underworld bb2020 seed 2: Java has
+    /// `h02:-1,-1,Ko` at i=56, Rust had `h02:-1,-1,Standing`).
+    #[test]
+    fn init_blocking_sets_the_game_defender_over_a_stale_one() {
+        let mut step = StepInitBlocking::new("end".into());
+        step.block_defender_id = Some("def1".into());
+        let mut game = make_game();
+        // A previous step in this activation left an unrelated player as the game's defender.
+        game.defender_id = Some("stale_victim".into());
+        game.field_model.set_player_state("def1", ffb_model::enums::PlayerState::new(PS_STANDING));
+        game.field_model.set_player_coordinate("def1", ffb_model::types::FieldCoordinate::new(5, 7));
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.defender_id.as_deref(), Some("def1"));
     }
 
     #[test]
@@ -348,6 +477,37 @@ mod tests {
     }
 
     #[test]
+    fn no_defender_plain_block_deselects_ends_player_action() {
+        use ffb_model::enums::PlayerAction;
+        // A plain Block with no valid target (turn-start eligibility offered Block, the adjacent
+        // opponent then moved away): Java's ParityRunner deselects (ClientCommandActingPlayer null →
+        // END_PLAYER_ACTION). The engine must deselect too, not stall on cont() (seed 30 i=154).
+        let mut step = StepInitBlocking::new("end".into());
+        step.block_defender_id = None;
+        let mut game = make_game();
+        game.acting_player.player_action = Some(PlayerAction::Block);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
+            "no-defender plain block deselects (EndPlayerAction), not EndTurn");
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
+    }
+
+    #[test]
+    fn no_defender_blitz_ends_the_turn() {
+        use ffb_model::enums::PlayerAction;
+        // A no-target BLITZ is the separate path (BLITZ_TARGET_NONE → EndTurn), not a deselect.
+        let mut step = StepInitBlocking::new("end".into());
+        step.block_defender_id = None;
+        let mut game = make_game();
+        game.acting_player.player_action = Some(PlayerAction::Blitz);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))),
+            "no-defender blitz ends the turn");
+    }
+
+    #[test]
     fn blitz_move_transitions_to_blitz() {
         use ffb_model::enums::PlayerAction;
         let mut step = StepInitBlocking::new("end".into());
@@ -373,6 +533,25 @@ mod tests {
         assert_eq!(out.action, StepAction::Continue);
     }
 
+    /// The SELECT_BLOCK_KIND wait is surfaced to the acting coach's agent as `BlockKind`; a plain
+    /// CLIENT_BLOCK answer restores the turn mode (SELECT_BLOCK_KIND becomes the last mode, as
+    /// Java's `setTurnMode(getLastTurnMode())`).
+    #[test]
+    fn ask_for_block_kind_prompts_and_a_plain_block_restores_the_turn_mode() {
+        let mut step = StepInitBlocking::new("end".into());
+        step.block_defender_id = Some("def6".into());
+        step.ask_for_block_kind = true;
+        let mut game = make_game();
+        game.acting_player.player_id = Some("att".into());
+        game.set_turn_mode(ffb_model::enums::TurnMode::Regular);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::BlockKind { ref defender_id, .. })
+            if defender_id == "def6"));
+        let _ = step.handle_command(&Action::Block { defender_id: "def6".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.turn_mode, ffb_model::enums::TurnMode::Regular);
+        assert_eq!(game.last_turn_mode, Some(ffb_model::enums::TurnMode::SelectBlockKind));
+    }
+
     #[test]
     fn select_block_kind_turn_mode_restored_before_execution() {
         let mut step = StepInitBlocking::new("end".into());
@@ -386,6 +565,76 @@ mod tests {
         assert_eq!(game.turn_mode, ffb_model::enums::TurnMode::Regular);
     }
 
+    /// Java: StepInitBlocking only calls actingPlayer.markSkillUsed(canUseVomitAfterBlock) when
+    /// actingPlayer.getPlayerAction().isPutrid() is true (and canUseChainsawOnDownedOpponents only
+    /// when isKickingDowned()). A plain Block action must not consume the PutridRegurgitation skill.
+    #[test]
+    fn vomit_skill_not_marked_used_for_plain_block_action() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PlayerAction, SkillId};
+
+        let mut step = StepInitBlocking::new("end".into());
+        step.block_defender_id = Some("def9".into());
+        let mut game = make_game();
+
+        let attacker = Player {
+            id: "attacker".into(), name: "a".into(), nr: 1, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::PutridRegurgitation, value: None }],
+            extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
+            current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        };
+        game.team_home.players.push(attacker);
+        game.acting_player.set_player("attacker".into(), PlayerAction::Block);
+        game.field_model.set_player_state("def9", ffb_model::enums::PlayerState::new(PS_STANDING));
+
+        step.start(&mut game, &mut GameRng::new(0));
+
+        let player = game.player("attacker").expect("attacker should exist");
+        assert!(
+            !player.used_skills.contains(&SkillId::PutridRegurgitation),
+            "plain Block action must not mark canUseVomitAfterBlock skill used (only isPutrid() actions should)"
+        );
+    }
+
+    /// Same skill IS marked used when the acting player's action is a Putrid Regurgitation block variant.
+    #[test]
+    fn vomit_skill_marked_used_for_putrid_block_action() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, PlayerAction, SkillId};
+
+        let mut step = StepInitBlocking::new("end".into());
+        step.block_defender_id = Some("def10".into());
+        let mut game = make_game();
+
+        let attacker = Player {
+            id: "attacker".into(), name: "a".into(), nr: 1, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::PutridRegurgitation, value: None }],
+            extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
+            current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        };
+        game.team_home.players.push(attacker);
+        game.acting_player.set_player("attacker".into(), PlayerAction::PutridRegurgitationBlock);
+        game.field_model.set_player_state("def10", ffb_model::enums::PlayerState::new(PS_STANDING));
+
+        step.start(&mut game, &mut GameRng::new(0));
+
+        let player = game.player("attacker").expect("attacker should exist");
+        assert!(
+            player.used_skills.contains(&SkillId::PutridRegurgitation),
+            "PutridRegurgitationBlock action should mark canUseVomitAfterBlock skill used"
+        );
+    }
+
     #[test]
     fn using_flags_published_correctly() {
         let mut step = StepInitBlocking::new("end".into());
@@ -394,6 +643,7 @@ mod tests {
         step.using_chainsaw = true;
         step.using_vomit = true;
         step.using_breathe_fire = true;
+        step.using_chomp = true;
         let mut game = make_game();
         game.field_model.set_player_state("def8", ffb_model::enums::PlayerState::new(PS_STANDING));
         let out = step.start(&mut game, &mut GameRng::new(0));
@@ -401,48 +651,6 @@ mod tests {
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingVomit(true))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingBreatheFire(true))));
-    }
-
-    /// Java (bb2020 StepInitBlocking.executeStep):
-    /// `if (actingPlayer.getPlayerAction() != null) { if (isKickingDowned()) markSkillUsed(canUseChainsawOnDownedOpponents);
-    ///   if (isPutrid()) markSkillUsed(canUseVomitAfterBlock); }`
-    /// A prior Rust bug dropped these action-type guards entirely, unconditionally marking the
-    /// Putrid Regurgitation (and Chainsaw-on-downed-opponents) skill "used" on every block,
-    /// regardless of which action the attacker was actually performing.
-    #[test]
-    fn putrid_regurgitation_skill_not_marked_used_on_non_putrid_block() {
-        use std::collections::HashSet;
-        use ffb_model::enums::{PlayerGender, PlayerType, SkillId, PlayerAction};
-        use ffb_model::model::player::Player;
-        use ffb_model::model::skill_def::SkillWithValue;
-
-        let mut step = StepInitBlocking::new("end".into());
-        step.block_defender_id = Some("def9".into());
-        let mut game = make_game();
-        game.field_model.set_player_state("def9", ffb_model::enums::PlayerState::new(PS_STANDING));
-
-        let atk_id = "atk9".to_string();
-        game.team_home.players.push(Player {
-            id: atk_id.clone(), name: atk_id.clone(), nr: 1, position_id: "pos".into(),
-            player_type: PlayerType::Regular, gender: PlayerGender::Male,
-            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
-            starting_skills: vec![SkillWithValue { skill_id: SkillId::PutridRegurgitation, value: None }],
-            extra_skills: vec![], temporary_skills: vec![],
-            used_skills: HashSet::new(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
-            is_big_guy: false,
-            ..Default::default()
-        });
-        game.acting_player.player_id = Some(atk_id.clone());
-        // A regular Blitz is not a "putrid" action — the skill must not be marked used.
-        game.acting_player.player_action = Some(PlayerAction::Blitz);
-
-        step.start(&mut game, &mut GameRng::new(0));
-
-        let attacker = game.team_home.player(&atk_id).unwrap();
-        assert!(
-            !attacker.used_skills.contains(&SkillId::PutridRegurgitation),
-            "Putrid Regurgitation must only be marked used on a Putrid action, not every block"
-        );
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::UsingChomp(_))), "bb2020 publishes no USING_CHOMP");
     }
 }
