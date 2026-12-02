@@ -1,0 +1,68 @@
+# GUI command audit (2026-12-02)
+
+Read-only audit of the bridge that turns a Java client command into an engine `Action`
+(`crates/ffb-server/src/handler/server_command_handler_factory.rs`, `decode_command`) against the
+Java client (`ffb-client-logic`) and the BB2025 steps. Owner: `FINISH_BACKLOG.md` R5.2 / R5.10.
+Nothing below is fixed unless it says so. Each item needs a unit test and a `gui_check.py` scenario.
+
+**Root pattern.** Java parks a declared player in `StepInitSelecting` and takes every follow-up
+command there. Rust dispatches at once, so a human's follow-up lands in `StepInitMoving` (SIM) or
+`StepInitBlocking` (SIB), which lack the arms.
+
+Fixed 2026-12-02: the Blitz declaration (`BLITZ_MOVE` without a target selection) and the
+move-first declarations (`FOUL_MOVE`, `PASS_MOVE`, `HAND_OVER_MOVE`, `GAZE_MOVE`,
+`THROW/KICK_TEAM_MATE_MOVE`, `PUNT_MOVE`) plus the one-to-one menu actions. Not played through
+the GUI yet.
+
+## Open, most damaging first (all CONFIRMED by reading both sides unless marked)
+
+1. **Mid-activation `CLIENT_ACTING_PLAYER` is always `ActivatePlayer`; `jumping` is never read.**
+   SIM has no arm for it. Java `StepInitMoving`:239-258 runs `changePlayerAction(id, action,
+   isJumping())`. Broken for a human: Jump / Leap / Pogo (`Action::DeclareJump` exists, never
+   emitted), Hypnotic Gaze (`ActingPlayer(GAZE)` after `GAZE_MOVE`), Punt (`ActingPlayer(PUNT)`),
+   Pass to an empty square (`ActingPlayer(PASS)`), Hail Mary Pass (mapped to `Pass`), the
+   hand-over / TTM / KTM toggles, back-to-`*_MOVE`, `BLITZ_MOVE` after a blitz block.
+2. **`CLIENT_BLOCK` flags dropped** (`usingStab/Chainsaw/Vomit/BreatheFire/Chomp`): only
+   `defenderId` is kept, so Stab, Chainsaw, Projectile Vomit, Breathe Fire, Chomp, Kick 'em and
+   Flashing Blade resolve as a plain block. `Action::Stab` is never emitted.
+3. **Deselect (`CLIENT_ACTING_PLAYER` with a null id) becomes `EndPlayerAction`**, which SIB,
+   `step_init_throw_team_mate`, `mixed/pass/step_init_passing`, `step_init_punt` and
+   `step_init_fouling` do not take. A declared Block cannot be cancelled.
+4. **`CLIENT_THROW_TEAM_MATE` needs both fields; the client sends player and square separately;
+   `kicked` is ignored.** Throw and Kick Team-Mate unusable.
+5. **`CLIENT_USE_SKILL` for "declare, then use skill" specials** reaches SIM, which knows three
+   skills only. Lost: Treacherous, Raiding Party, Look Into My Eyes, Baleful Hex, Black Ink,
+   Catch of the Day, Zoat auto-gaze, Putrid Regurgitation, Shot to Nothing, the Incorporeal
+   toggle. The engine has a folded `PlayerActionChoice` for each; the bridge emits none.
+   `StepSelectBlitzTarget` lacks the same arms plus `CLIENT_CONFIRM`.
+6. **Dropped although a BB2025 step waits:** `CLIENT_THROW_KEG` (and the `THROW_KEG` declaration
+   deselects at once), `CLIENT_USE_FUMBLEROOSKIE`, `CLIENT_USE_TEAM_MATES_WISDOM`,
+   `CLIENT_SET/UNSET_BLOCK_TARGET_SELECTION`, `CLIENT_WIZARD_SPELL` with a null spell (cancel),
+   `CLIENT_USE_RE_ROLL` with "Bribery and Corruption" and the Mascot / Pro sources.
+7. **Still wrong in `player_action_to_choice`:** `ALL_YOU_CAN_EAT` and `HAIL_MARY_BOMB` end the
+   action instead of waiting for `CLIENT_PASS`; `KICK_EM_BLITZ` starts a normal blitz-target
+   selection; `PUTRID_REGURGITATION_*` do not clear the target selection.
+8. **Skill re-roll button** (`CLIENT_USE_SKILL` with `reRolledAction`) is emitted as `UseSkill`,
+   not `UseSkillReRoll` (effect SUSPECTED: Halfling Luck, Thinking Man's Troll).
+9. **`CLIENT_PLAYER_CHOICE`** for `INDOMITABLE`, `LORD_OF_CHAOS`, `DIVING_CATCH` becomes
+   `SelectPlayer` with the first id; those steps take other actions / all ids.
+10. **No "is this the coach who may act" check** outside setup and Solid Defence.
+11. **Dropped fields, lower impact:** `CLIENT_END_TURN.turnMode`, `CLIENT_FOUL.usingChainsaw`,
+    `CLIENT_MOVE.ballAndChainRrSetting`, `CLIENT_USE_SKILL.neverUse`,
+    `CLIENT_USE_APOTHECARY.apothecaryType`, `CLIENT_APOTHECARY_CHOICE.playerId`,
+    `CLIENT_USE_RE_ROLL.reRolledAction`, bought stars / mercenaries, `CLIENT_CONFIRM` in
+    `StepInitSelecting`.
+
+## Checked and consistent
+
+Coin / receive choice, start, concede; kick-off, touchback, pushback mirroring; `CLIENT_PASS`,
+`CLIENT_HAND_OVER`, `CLIENT_FOUL` targets during a `*_MOVE`; plain block and blitz block; move
+paths; block choice, follow-up, the block re-roll family; interceptor, pick-up, punt-to-crowd,
+swoop, argue the call, use inducement; `CLIENT_FIELD_COORDINATE` routing; `CLIENT_TARGET_SELECTED`;
+synchronous multi-block; the bomb declaration followed by `CLIENT_PASS`.
+
+## Not checked
+
+`step_end_selecting` / `step_end_moving` internals; setup mirroring; Kick-off Return and Pass
+Block activations; bomb re-throw; multiple apothecary, keyword / position selection, cards,
+weather mage; Trickster, Hit and Run, Safe Pair of Hands squares; multi-block re-rolls.
