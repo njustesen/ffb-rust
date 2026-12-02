@@ -1,5 +1,9 @@
 # Dead-step inventory — re-measured 2026-08-25
 
+> **Stale (2026-12-02).** Measured with the random agent before the heuristic agent, coverage bias,
+> inducement purchase and the Punt loops; inducement and Punt steps listed dead here are live now.
+> `FINISH_BACKLOG.md` R1.1 replaces this file with a generated census (`docs/COVERAGE_CENSUS.md`).
+
 Supersedes the 2026-08-19 inventory (136/199), which predated the bomb chain, the star
 batches (§§9-11) and the blitz-select chain (§12).
 

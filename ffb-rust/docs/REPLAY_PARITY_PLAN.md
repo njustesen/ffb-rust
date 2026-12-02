@@ -1,4 +1,7 @@
-# §N — FUMBBL replay parity (PLANNED 2026-11-21; starts after §M's cert8 closes)
+# §N — FUMBBL replay parity (planned 2026-11-21; N0 done, N1–N5 open = FINISH_BACKLOG R6)
+
+Status 2026-12-02: §O (2026-11-24) delivered model-level replay processing for 2,224 replays, which
+is not this plan. The rules-level work below (follower, tapes, `--tape`) has not started.
 
 **Goal (user, 2026-11-21):** download real FUMBBL games (start with 10), drive the Java engine
 and the Rust engine through each one, and compare every per-step state hash. Human coaches field

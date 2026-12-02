@@ -115,7 +115,9 @@ The Java engine is the oracle. Each test game is played twice, once by each engi
 - **Suites.** Mirror (every roster against itself), cross (roster against roster), star players and
   skill squads, in all three editions and at three heuristic-agent scales (0, 1 and 10⁶). A
   certification runs every suite on one frozen Rust binary and Java harness jar.
-- **Real games.** FUMBBL replays are re-simulated, and every recorded state must come out identical.
+- **Real games.** FUMBBL replays are processed as Java's client does (the recorded model changes
+  applied in order), and every state and action record must come out identical. The rules engine
+  is not yet re-run on them.
 - **Fixing a difference.** Rust is changed to match Java line for line, never the reverse. A genuine
   Java bug is still ported as the default, with the fix behind a flag, so the two engines stay
   comparable.
@@ -126,7 +128,7 @@ The Java engine is the oracle. Each test game is played twice, once by each engi
 | Cross matches: roster against roster, 3 editions | **4,012 / 4,012** identical |
 | Star-player matches | **4,012 / 4,012** identical |
 | Skill squads: every skill each edition resolves | **121 / 121** squads, **410 / 411** skills fired (bb2016 Multiple Block is fielded but never used) |
-| Real games: FUMBBL replays re-simulated | **2,224 / 2,224** identical (1.14 M records) |
+| Real games: FUMBBL replays processed from their model changes | **2,224 / 2,224** identical (1.14 M records) |
 | Client view: what the GUI shows, step by step | identical on every suite above |
 | Java GUI client on the Rust server | plays whole games |
 | Unit tests | 15,000+ passing |
@@ -159,6 +161,7 @@ suspects that turned out not to be defects are in [JAVA_DEFECTS.md](ffb-rust/doc
 | JD-006 | 2020, 2025 | A coach who ends the turn while choosing a Furious Outburst target stops the game. (`StepEndFuriousOutburst` reads a target selection that was never made.) | yes |
 | JD-007 | 2020, 2025 | A skill re-rolls a failed armour roll (e.g. Master Assassin on a Stab) and the re-roll breaks the armour, yet the victim is never hurt: the injury dice are rolled but never applied, and an extra casualty roll is made for the original roll, whose armour held. (Eleven injury types finish with the context-less `setInjury`, which works on the original injury context.) | yes |
 | JD-008 | 2025 | When a Pitch Invasion picks a Ball & Chain player, the player is reported stunned and its injury is rolled, but the result is never applied and the player stays standing. (`UtilServerInjury.dropPlayer` only publishes the injury, and the bb2025 kick-off sequence has no step that applies it.) | yes |
+| JD-010 | 2016, 2020 | A player with Getting Even makes the roll, and the game stops: the gained hatred is recorded, but only the 2025 ruleset has the skill it is meant to grant. (`FieldModel.addHatred` looks up a skill with `canBeGainedByGettingEven` and dereferences null.) | yes |
 
 Not every oddity is a defect. The bb2016 card deck is kept in JVM hash order (PQ-001, formerly JD-003),
 which is legal under the rules but means Java cannot replay its own card draws.
@@ -180,7 +183,8 @@ which is legal under the rules but means Java cannot replay its own card draws.
 - [HISTORY.md](ffb-rust/docs/HISTORY.md): the project timeline and what each milestone took.
 - [PARITY_PROCESS.md](ffb-rust/docs/PARITY_PROCESS.md): how parity is measured and debugged.
 - [PARITY_STATE_HASH.md](ffb-rust/docs/PARITY_STATE_HASH.md): what the per-step hash covers.
-- [MILESTONE_SKILL_COVERAGE.md](ffb-rust/docs/MILESTONE_SKILL_COVERAGE.md): the latest certification.
+- [cert_manifest.json](ffb-rust/docs/cert_manifest.json): the latest certification;
+  [MILESTONE_SKILL_COVERAGE.md](ffb-rust/docs/MILESTONE_SKILL_COVERAGE.md) describes cert9.
 - [JAVA_DEFECTS.md](ffb-rust/docs/JAVA_DEFECTS.md): Java bugs found along the way.
 - [MCTS_SEARCH_SPEC.md](ffb-rust/docs/MCTS_SEARCH_SPEC.md): the plan for tree search on the engine.
 - [FINISH_BACKLOG.md](ffb-rust/docs/FINISH_BACKLOG.md): the live queue, what is left before the

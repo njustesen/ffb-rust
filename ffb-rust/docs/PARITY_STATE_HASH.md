@@ -1,5 +1,31 @@
 # Parity state-hash widening
 
+## What the hash covers today (2026-12-02)
+
+Read from `crates/ffb-model/src/util/state_hash.rs` and `ParityRunner.java` (`stateString`). The
+hash is taken at every agent decision, not after every engine step.
+
+**Covered:** half, both turn numbers, active team, score · ball x / y and in-play · per team the
+blitz / foul / hand-over / pass used flags, re-rolls, apothecaries · bomb square and moving flag ·
+each team's inducement set as `type:value:uses` · acting player (index, current move, declared
+action, 10 flags) · weather, turn mode · every rostered player: x / y, state label, MA / ST / AG /
+AV / PA with modifiers, active bit, full PlayerState id, 11 game-result counters, number of
+temporary skills.
+
+**Not covered** (owned by `FINISH_BACKLOG.md` R2.1): the rest of TurnData (ttm / ktm / bomb / punt /
+secure-the-ball / re-roll used, coach banned, single-use and one-drive re-rolls, wandering
+apothecaries, plague doctors, leader state) · cards, star-player ids, prayers · all of TeamResult ·
+PlayerResult SPP, turns played, serious injury, send-to-box fields · pass coordinate, defender and
+thrower, conceded, timeout flags · ActingPlayer used skills, strength, dodging, hasJumped, wasProne
+and others · FieldModel move squares, track numbers, card effects, trap doors · a player's permanent
+and used skills and lasting injuries. The client-view check (`scripts/client_view_check.py`)
+compares most of these through `Game.toJsonValue()`; neither check sees the step stack or
+step-local state.
+
+The rest of this file is the log of the widening up to 2026-08; the §Q1.3 additions (PlayerState
+id, PA, flags, results, apothecaries, bombs, temporary skills, inducement set, weather, turn mode)
+are logged in `HARDENING_BACKLOG.md`.
+
 The parity gate compares a per-step **state hash**. Anything that hash does not encode is a
 divergence both engines can carry forever while every matrix reports 30/30. This log records each
 field added to it and what that field caught.

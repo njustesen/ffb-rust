@@ -1,17 +1,23 @@
 # Project history
 
 FFB-Rust is a 1:1 Rust port of the FUMBBL "FFB" Blood Bowl engine, written in Java.
-Every Java step, generator, mechanic and model class has a Rust twin with the same name and logic.
+Every Java step, generator, mechanic and model class has a Rust file with the same name.
 The port covers all three rule editions: BB2016, BB2020 and BB2025.
-Parity suites prove it identical to the stock Java engine, game for game.
-They compare per-step state hashes and the full report stream, on one frozen Rust build and one frozen Java jar.
-Rust also replays every downloaded FUMBBL replay exactly as Java does.
-Finally, the unmodified Java Swing client plays on the Rust server and sees the same client view as on the Java server.
+Parity suites show it identical to the stock Java engine on every game the parity agents play.
+They compare per-step state hashes, the full report stream and the client view, on one frozen Rust build and one frozen Java jar.
+Rust also processes every downloaded FUMBBL replay as Java's client does: the same states and action records from the recorded model changes (the rules engine is not re-run on them yet).
+The unmodified Java Swing client plays whole BB2025 games on the Rust server.
+
+What that does not yet cover is the subject of [`FINISH_BACKLOG.md`](FINISH_BACKLOG.md), written
+after the port review of 2026-12-02: BB2020 and BB2016 run mostly on BB2025 step code behind edition
+gates (about 110 edition step files are never dispatched), most of Java's server features are not
+connected, several mechanics are reached by no certification suite, and replays are not re-simulated
+through the rules.
 
 This file replaces about 150 campaign logs, plans and sweep dumps that were kept in `docs/`.
 The live work queue is [`FINISH_BACKLOG.md`](FINISH_BACKLOG.md); [`BACKLOG.md`](BACKLOG.md) and
 [`HARDENING_BACKLOG.md`](HARDENING_BACKLOG.md) are the logs of the earlier campaigns.
-The certified milestones stay in [`MILESTONE_FULL_PARITY.md`](MILESTONE_FULL_PARITY.md) and [`MILESTONE_SKILL_COVERAGE.md`](MILESTONE_SKILL_COVERAGE.md).
+The latest certification is recorded in [`cert_manifest.json`](cert_manifest.json); the earlier certified milestones stay in [`MILESTONE_FULL_PARITY.md`](MILESTONE_FULL_PARITY.md) and [`MILESTONE_SKILL_COVERAGE.md`](MILESTONE_SKILL_COVERAGE.md).
 
 ## Timeline
 
@@ -20,12 +26,15 @@ A "cell" is one roster in one edition; the heuristic matrix runs each cell at th
 
 | Date | Milestone | Result | What it took |
 |---|---|---|---|
+| 2026-12-02 | Port review, §R opened | `FINISH_BACKLOG.md`: what is left before the port is complete | Three audits (ledgers, code against the Java tree, verification coverage). Decisions: editions dispatch as Java does; `ffb-ai` is not ported; server is BB2025 with Java's features. |
+| 2026-12-02 | Built-in server agents; Java-defect tests apart | Human v agent and agent v agent on the Rust server | `bot.rs` (`FFB_BOT`), `scripts/play_bot.py`; `ffb-engine/src/java_defects/`; a Java crash that Rust mirrors counts as a match. |
+| 2026-11-30 | §Q hardening, cert13 | Star 4,012, skill squads 121, view-cross and view-star 4,012 green; mirror 329/330 and cross 4,011/4,012, the reds being stock-Java crashes (JD-002, JD-001); 410/411 skills fire | Strict per-step verdict (an aborted game is never a match), wider state hash (every rostered player, PlayerState id, results, inducement set), client-view suites in the cert, coverage bias in both agents, inducement purchase and star / mercenary hire gated, JD-004 to JD-010 found. bb2016 Multiple Block is fielded but never declared. |
 | 2026-11-27 | §P GUI integration: star client view | 4,012/4,012 star gates, client view identical | Four star fixes: bb2020 Wisdom source key, bb2020 Baleful Hex hypnotises, property display names, Old Pro marks Pro used. |
 | 2026-11-26 | §P GUI integration: cross client view | 4,012/4,012 cross gates, client view identical | No fix needed. |
 | 2026-11-25 | §P GUI integration: skill sweep and mirror client view | Skill squads bb2016 31/31, bb2020 42/42, bb2025 43/43; mirror every race x3 | Skills marked used where Java marks them; bb2016 `Select` routed by edition; bb2020 forced second block asks for the block kind. |
-| 2026-11-24 | §O replay processing parity | 2,224/2,224 FUMBBL replays: Java complete, Rust states and actions byte-identical | Java-exact `Game` JSON, `ModelChangeProcessor` port, MDE port, JDK21 `Double.toString`, frozen night run plus manifest. |
+| 2026-11-24 | §O replay processing parity (model changes, not the rules engine) | 2,224/2,224 FUMBBL replays: Java complete, Rust states and actions byte-identical | Java-exact `Game` JSON, `ModelChangeProcessor` port, MDE port, JDK21 `Double.toString`, frozen night run plus manifest. |
 | 2026-11-23 | §P GUI integration started | Unmodified Java Swing client logs in and plays on the Rust `ffb-server` | LZString transport, real Java net commands, `serverGameState` and model sync from §O's Java-JSON model. |
-| 2026-11-22 | §M skill coverage, cert9 | Mirror 330, cross 4,012, star 4,012, skill squads 121, all green; 411/411 skills fire; about 55,000 games, 0 red | Both agents use every skill; skill-advancement squads; Team Captain ported; report-order bug from an un-Java `apply_to`. |
+| 2026-11-22 | §M skill coverage, cert9 | Mirror 330, cross 4,012, star 4,012, skill squads 121, all green; 411/411 skills counted (one of them, bb2016 Multiple Block, by a lookup and not a use: cert13 counts 410); about 55,000 games, 0 red | Both agents use every skill; skill-advancement squads; Team Captain ported; report-order bug from an un-Java `apply_to`. |
 | 2026-11-17 | §L star tier, cert4 | Cross 4,012 + star 4,012 + mirror 330 x 100, steps and reports identical | One hired star per team, every squad pair; full 4,012 sweep reds fixed one by one. |
 | 2026-11-15 | §K coverage reach (folded into §L and §M) | Dead mechanics wired into both agents | Stab, Chainsaw, Projectile Vomit, Breathe Fire, Gaze, Jump Up, Shadowing offered identically in Rust and Java agents. |
 | 2026-11-15 | §J report-stream parity | Mirror 33,000/33,000 + cross 12,036/12,036 games report-identical, one build (`d4513b93e`) | Started at 8/33,000; ranked report diff families, fixed every missing or misordered `addReport` in Rust. |

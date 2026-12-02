@@ -52,8 +52,10 @@ python scripts/sweep_census/report_census.py "parity_rc" docs/report_census.json
 (`scripts/sweep_census/build_report.py`), and it is also what re-classes a fielded skill from
 "no telemetry" to "visible as a modifier".
 
-The report comparison is **advisory**: it prints next to the parity verdict and never changes it.
-A difference there is a Rust fidelity gap in the report layer, not a divergence of the game.
+Inside `ffb-parity` the report comparison prints next to the step verdict and does not change it,
+but a certification requires it: `scripts/cert_tally.py` counts a gate green only when its reports
+are identical too (since §J, 2026-11-15). The `GameEvent` stream is still compared by nothing
+(`FINISH_BACKLOG.md` R2.2).
 
 ## Where the data lives
 

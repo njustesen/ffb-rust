@@ -12,10 +12,10 @@ complete, Rust per-sync states + action records byte-identical, both from manife
 | O1 Java processes every replay completely | ✅ 2,224/2,224 | run5, frozen `ffb-ai-replay-o1.jar`: 0 exceptions, 0 skipped syncs, 0 record errors, end check OK |
 | O2 Rust per-sync states == Java | ✅ 2,224/2,224 | whole-corpus run `rust_states_all2` + `fieldModelAddWisdom` (`0896b494b`) |
 | O3 Rust action records == Java | ✅ on 63/63 checked replays | fumbbl 10/10, partial+window 9/9, 44-replay sample 44/44 (`0d6966c27`) |
-| O4 proof: frozen jar + exe over the whole corpus, manifest | ⏳ scheduled | night chain 2026-11-23 21:00 → 07:00 |
+| O4 proof: frozen jar + exe over the whole corpus, manifest | ✅ 2,224/2,224 (2026-11-24) | night chain run6 + rust6; `docs/replay_manifest.json`; `replay_parity_check.py` prints DONE |
 
-The done-check prints NOT DONE today only because `docs/replay_manifest.json` does not exist yet;
-it is written only after the night run passes.
+This is model-level parity: both sides apply the replay's recorded model changes. Re-running the
+rules engine on a replay (dice tape + decision tape) is `FINISH_BACKLOG.md` R6.
 
 ## What was built (all committed and pushed)
 

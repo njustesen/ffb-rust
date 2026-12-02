@@ -83,7 +83,16 @@ HERE): no Maven and no edits to `scripts/view_suite.py` / `client_view_check.py`
   results table, skill ledger (`skill_ledger.py run`, default kinds plus `--kinds skill`).
   Done: every number in the README comes from one frozen exe + jar named in the manifest (today
   the README says 330 / 4,012 and the manifest 329 / 4,011).
-- [ ] **R0.2 Ledger hygiene, one pass.** Done: no doc contradicts the code or another doc.
+- [~] **R0.2 Ledger hygiene, one pass.** Done: no doc contradicts the code or another doc.
+  **Done 2026-12-02 (see Log), all but:** the README results table and manifest (R0.1, after
+  cert14), and classifying the 86 non-GUI `○` rows of the tracker (owned by R4.3 for the 34 skill
+  behaviours, R4.4 / R3.4 / R5 for the 7 others, R0.2b below for the 45 `ffb-common` rows).
+- [ ] **R0.2b** The 45 `ffb-common` rows with no Rust file (36 `factory/*Factory`, 6 `stats/*`,
+  2 `xml/IXml*`, `ISkillBehaviour`, `InducementDuration`): for each, name the Rust item that does
+  its job (an enum's `for_name`, serde) in a `REPLACED_BY` table in
+  `scripts/gen_translation_tracker.py` so the row reads `—` with the reason, or port it. Also
+  classify the 297 `ffb-client-logic` `○` rows: Swing-bound (GUI, `—`) or logic that `ffb-client`
+  should hold. Done: tracker `○` count is 0 outside R4.3 / R4.4 / R5 items.
   - `HISTORY.md`: the 411 / 411 skills claim (bb2016 Multiple Block was a lookup, not a use);
     timeline stops at 2026-11-27; "replays every replay exactly as Java does" → model-change
     processing.
@@ -371,3 +380,25 @@ weepingDaggerRoll, wizardUse.
 
 (one dated entry per iteration: item, what was verified or changed, gate numbers with counts,
 refuted hypotheses, next concrete step)
+
+**2026-12-02 19:40, R0.2 (docs; cert14 running, so no build).**
+- `scripts/gen_translation_tracker.py`: the server packages (db, handler, net, admin, commandline,
+  request) and `ffb-common` report / stats / xml are tracked now instead of `—` (they are to be
+  ported, R5); only `ffb/json/` stays `—`. Rust keywords get the trailing underscore
+  (`Move.java` → `move_.rs`), which removes the four false `○` generator rows. Header names what is
+  not translated by design (`ffb-ai`, the Swing client). Regenerated: 2,100 ✓, 431 `~`, 383 `○`
+  (86 outside `ffb-client-logic`), 35 `—`, step files 228 live / 122 dead twin. Every db / handler /
+  net / admin / request class has a Rust file by name; whether it is connected is R5.
+- **Audit finding refuted:** `T3_COVERAGE.md` and `FULL_MECHANIC_COVERAGE.md` are not stale docs;
+  they are untracked outputs that every `ffb-parity` run rewrites.
+- **Audit finding confirmed and closed:** `crates/ffb-engine/src/step/engine.rs` (3,583 lines, the
+  pre-driver engine) was still on disk though no `mod` compiled it and `CLAUDE.md` called it
+  deleted. Deleted.
+- HISTORY (intro no longer claims more than is verified; rows for cert13, the 12-02 work and the
+  review; 411 / 411 annotated; §O named model-level), README (replays "processed", JD-010 row,
+  latest-cert pointer), PROGRESS_REPLAY_PROCESSING (O4 done), REPLAY_PARITY_PLAN (status),
+  PARITY_STATE_HASH (a "what it covers today" section), DEAD_STEP_INVENTORY (stale banner),
+  COVERAGE_REPORT (reports are cert-required), HARDENING_BACKLOG (Q4.3, Q4.6, Q6.3, Q6.5, Q6.6
+  boxes), CLAUDE.md (dead twins, live queue, tracker legend).
+- Not built: the deletion of an uncompiled file and doc edits need no gate; the next iteration's
+  `cargo test` confirms the workspace still compiles.

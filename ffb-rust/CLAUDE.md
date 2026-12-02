@@ -17,7 +17,7 @@ The project supports three rule editions (BB2016, BB2020, BB2025).
 - Java enum variants use SCREAMING_SNAKE_CASE with `#[allow(non_camel_case_types)]`
 - Java `getId()` → `get_id()`, `getName()` → `get_name()`, `forName()` → `for_name()`
 
-See `TRANSLATION_TRACKER.md` for per-file status (`○` not started, `~` partial, `✓` done, `—` skip).
+See `TRANSLATION_TRACKER.md` for per-file status (`○` no Rust file, `~` file exists, `✓` marked done by hand, `—` not translated by design). It is generated: `python -I scripts/gen_translation_tracker.py`.
 
 ## Common Commands
 
@@ -55,7 +55,9 @@ ffb-model → ffb-protocol → ffb-client
 
 ## Engine Architecture
 
-**`engine.rs` has been deleted (Phase ZR).** `driver.rs` is the live code path — `Box<dyn Step>` dispatch via `make_step()`, `DriverGameState` game loop, `GameState` type alias for backward compat. All 2,521 step/generator files are translated (100%).
+**`engine.rs` has been deleted (Phase ZR).** `driver.rs` is the live code path — `Box<dyn Step>` dispatch via `make_step()`, `DriverGameState` game loop, `GameState` type alias for backward compat. All 2,521 step/generator files are translated (100%), but not all are live: about 110 bb2020 / bb2016 edition step files are never dispatched, because `make_step_for` serves those editions from the bb2025 step behind edition gates. The 2026-12-02 decision is to dispatch each edition as Java does (`docs/FINISH_BACKLOG.md` §R4). Before reasoning about a step, grep `driver.rs` for the arm that builds it.
+
+**Live work queue:** `docs/FINISH_BACKLOG.md` (§R), worked with `/loop /finish-iter`.
 
 **Java step class → Rust:** `StepBlockRoll.java` → `step/bb2025/step_block_roll.rs` → `struct StepBlockRoll`
 

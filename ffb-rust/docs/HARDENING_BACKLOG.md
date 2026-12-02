@@ -430,7 +430,7 @@ coverage suite (`--coverage-bias`, mirror 330) at night.
   UseProReRollForBlock, UseConsummateReRollForBlock, UseSingleBlockDieReRoll, UseMultiBlockDiceReRoll,
   UseReRollForTarget, SynchronousMultiBlock, Set/UnsetBlockTargetSelection, SkillSelection,
   IllegalProcedure, KickTeamMate, ThrowKeg, PileDriver, FieldCoordinate, …).
-- [!] **Q4.3 Per-edition games on the server** (drop the forced `Bb2025` in `join_approved.rs:415`).
+- [x] **Q4.3 (decided 2026-12-02: BB2025 only, as Java's standalone server; nothing more to do)** Per-edition games on the server (drop the forced `Bb2025` in `join_approved.rs:415`).
   1:1 part done (see Log): the ruleset now comes from the `rulesVersion` option (Java
   `initializeRules`). But Java's standalone `UtilServerStartGame.addDefaultGameOptions` hard-codes
   `rulesVersion = BB2025` too (BB2020 line overwritten, BB2016 commented out), so Java's own
@@ -453,7 +453,7 @@ coverage suite (`--coverage-bias`, mirror 330) at night.
   ignored command now fails the game, except Java's own two (a re-sent CLIENT_START_GAME, anything
   after GAME FINISHED: `java_ignored_commands`); today's 12 gui_check games had 0 others. Open: all
   three editions (blocked on Q4.3 [!]), all teams (setups), the scripted human path.
-- [!] **Q4.6 Optional server features** (ask before starting): persistence/resume, turn timer, DB login,
+- [~] **Q4.6 Server features (decided 2026-12-02: all of them, 1:1 from Java; agents done in `bot.rs`; the rest is FINISH_BACKLOG R5.3–R5.9)** (was: ask before starting): persistence/resume, turn timer, DB login,
   FUMBBL mode, spectators/replays check. **Question for the user:** which of these do you want the
   Rust server to have (the Java server has all of them; the standalone GUI games work without)? The
   turn timer would also make CLIENT_ILLEGAL_PROCEDURE live (Q4.2 part 3 ported it, inert without it).
@@ -478,7 +478,7 @@ coverage suite (`--coverage-bias`, mirror 330) at night.
   (predefined inducements → Q2.10), dead twins marked DEAD TWIN, bb2020 cards documented as empty in
   Java. ~150 other generic "not ported" mentions (mostly ffb-client, ffb-server, dialogs) were not
   part of the review list and are left for Q6.1's tracker regeneration.
-- [ ] **Q6.3** Dead code: `ffb-client` (old protocol, wrong URL), `ffb-server/src/net/wire.rs` and
+- [x] **Q6.3 (2026-12-02: `wire.rs` / `wire_prompt.rs` deleted in `04df4536c`, the uncompiled `step/engine.rs` deleted in §R0.2; `ffb-client` stays; remaining stubs = FINISH_BACKLOG R4.6)** Dead code: `ffb-client` (old protocol, wrong URL), `ffb-server/src/net/wire.rs` and
   `wire_prompt.rs`; either wire them to the real protocol or delete (ask first).
 - [ ] **Q6.4** Port the missing Java unit tests for steps/generators without tests (38/120 generators,
   ~50 steps).
@@ -496,8 +496,9 @@ coverage suite (`--coverage-bias`, mirror 330) at night.
   Rust bb2020 / bb2025 `step_init_selecting.rs` have no such check. Port: in the
   `Action::ActivatePlayer` arm, an inactive or opposing player re-issues the activation prompt and
   changes nothing. Many unit tests activate a `PlayerState::new(PS_STANDING)` player (check
-  whether that state is active before adding the guard). Not started; needs the next cert.
-- [~] **Q6.6** (found 2026-11-29) `StepGettingEven` panicked in a bb2020 arena game on FUMBBL replay
+  whether that state is active before adding the guard). (The "not started" of 2026-11-30 is
+  superseded: ported 2026-12-02, in the cert14 build.)
+- [x] **Q6.6** (both tests exist since `04df4536c`: `jd010_bb2020GettingEvenHatredThrowsNpeAfterRecordingIt`, `java_defects/jd010_getting_even.rs`; in the cert14 build) (found 2026-11-29) `StepGettingEven` panicked in a bb2020 arena game on FUMBBL replay
   1832851's teams ("addHatred: no canBeGainedByGettingEven skill in Bb2020 (NPE)"). Java NPEs the
   same way (`Game.addHatred` -> `FieldModel.addHatred`, only bb2025 has the skill): listed as JD-010
   in docs/JAVA_DEFECTS.md, flag `getting_even_survives_missing_skill`; the step now stops the game as

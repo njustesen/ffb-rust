@@ -45,12 +45,18 @@ def get_ffb_rel(java_rel: str):
     return parts[idx:]
 
 
-EXCLUDED_PREFIXES = [
-    'server/db/', 'server/handler/', 'server/net/',
-    'server/admin/', 'server/commandline/', 'server/request/',
-    'ffb/json/', 'ffb/xml/', 'ffb/stats/', 'ffb/report/',
-]
-EXCLUDED_PACKAGES_COMMON = {'json', 'xml', 'stats', 'report'}
+# Only Java's own JSON plumbing is excluded: serde replaces it. Everything else is tracked since the
+# 2026-12-02 decision that the Rust server gets what the Java server has (FINISH_BACKLOG §R5); before
+# that, db / handler / net / admin / commandline / request and report / stats / xml were all "—".
+EXCLUDED_PREFIXES = ['ffb/json/']
+EXCLUDED_PACKAGES_COMMON = {'json'}
+SERVER_CRATE_PACKAGES = {'db', 'handler', 'net', 'admin', 'commandline', 'request'}
+RUST_KEYWORDS = {'move', 'loop', 'match', 'type', 'mod', 'use', 'impl', 'trait', 'box', 'ref', 'in'}
+
+
+def rust_ident(snake: str) -> str:
+    """A Java name that is a Rust keyword carries a trailing underscore (Move.java -> move_.rs)."""
+    return snake + '_' if snake in RUST_KEYWORDS else snake
 
 
 def get_rust_target(java_rel: str, module_name: str):
@@ -61,8 +67,9 @@ def get_rust_target(java_rel: str, module_name: str):
     rel = get_ffb_rel(java_rel)
     if rel is None:
         return "—", "—"
+    rel = [rust_ident(p) for p in rel[:-1]] + [rel[-1]]
     filename = rel[-1].replace('.java', '')
-    snake = java_to_snake(filename)
+    snake = rust_ident(java_to_snake(filename))
     pkg = rel[0] if rel else 'root'
 
     if module_name == 'ffb-common':
@@ -113,9 +120,11 @@ def get_rust_target(java_rel: str, module_name: str):
         }
         if server_pkg in mapping:
             return mapping[server_pkg]
+        if server_pkg in SERVER_CRATE_PACKAGES:
+            return "ffb-server", f"src/{server_pkg}/{sub}"
         if len(server_parts) == 1:
             return "ffb-engine", f"src/{snake}.rs"
-        return "—", "—"
+        return "ffb-server", f"src/{server_pkg}/{sub}"
 
     if module_name == 'ffb-client-logic':
         return "ffb-client", "src/" + '/'.join(rel[:-1] + [snake + '.rs'])
@@ -235,9 +244,13 @@ lines = [
     "- `○` no Rust file found\n",
     "- `~` Rust file exists (not marked done by hand)\n",
     "- `✓` Rust file exists and was marked 1:1 by hand (kept across regenerations)\n",
-    "- `—` not translated (DB, network handlers, JSON/XML, stats, reports: other layers)\n",
+    "- `—` not translated by design: Java's JSON plumbing (`ffb/json/`, serde replaces it)\n",
     "- **Driver** (step files only): `live` = dispatched by `step/driver.rs`; `dead twin` = an edition copy\n",
     "  the engine never runs (the driver serves that edition from a shared step)\n\n",
+    "Not listed, not translated by design: `ffb-ai` (MCTS, simulation, strategy; user decision 2026-12-02,\n",
+    "its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchanged on the Rust server),\n",
+    "`ffb-tools`, `ffb-resources`. A row says a file exists, not that it is complete or connected: see\n",
+    "`docs/FINISH_BACKLOG.md` §R4 (dead twins, stubs) and §R5 (server features not yet connected).\n\n",
     "## Summary\n\n",
     "| Metric | Count |\n|--------|-------|\n",
     f"| Rust file found, done (✓) | {counts['✓']} |\n",
