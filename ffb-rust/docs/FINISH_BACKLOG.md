@@ -650,3 +650,51 @@ unit-tested per edition but still reached by no parity game: R3.6 owns that.
   (WILDLY_INACCURATE instead of FUMBLE, re-roll source not cleared, no reRolledAction on entry,
   no Safe Pass, no DONT_DROP_FUMBLE).
 - Open rows now: **63** (118 at the start of the night).
+
+**2026-12-02 22:10, batch seven gated after one red; batch eight re-gating after one red.**
+Two reds tonight, both the same kind of mistake, and both worth more than the rows:
+
+1. **A step row can be half of a pair (batch seven, bb2020 2 / 20).** The mixed `StepKickoff`
+   does not set `TurnMode.KICKOFF` while it waits; Java's bb2020 and bb2016 `StepSetup` set it
+   when the second setup ends. KICKOFF was routed, SETUP was still the bb2025 class. Fixed by
+   routing SETUP for both editions (bb2016 also gets `checkNoPlayersInBoxOrField`). Gate at
+   `e802e3cbe`: 39 / 39 cells, pushed.
+2. **A step row can be coupled to the SHAPE OF ITS SEQUENCE (batch eight, bb2020 human
+   15 / 20).** The bb2020 GO_FOR_IT, JUMP and MOVE_DODGE classes publish `INJURY_TYPE` and
+   fail to the label the generator gives them. Rust runs BB2020 through the bb2025 generators
+   with `rules` gates, and those still sent the three steps to a `STEADY_FOOTING` step, which
+   without a `SteadyFootingContext` just continues. The unit is: the three classes + the
+   Move, BlitzMove, BlitzBlock and Block sequences without that step for BB2020 (Java
+   `generator/bb2020/*.java`) + every call site passing `rules` (seven did not:
+   `scripts/generator_rules_audit.py`). Re-gating at `8aadd655a`.
+
+**Consequence for the order of work (R4.2g moves up).** The rows left are not independent.
+Before a row is routed, check (a) which parameters the Java class publishes that another
+step's class reads (`TurnMode`, `INJURY_TYPE` vs `STEADY_FOOTING_CONTEXT`,
+`DROP_PLAYER_CONTEXT`), and (b) which labels its sequence gives it in
+`generator/<edition>/<Sequence>.java` against what `generator/bb2025/*.rs` builds for that
+edition. Steps still publishing a `SteadyFootingContext` for an edition whose Java has no
+STEADY_FOOTING step: DROP_FALLING_PLAYERS (bb2016 + bb2020, Java `action/block`),
+SPECIAL_EFFECT, INIT_SCATTER_PLAYER, RIGHT_STUFF, STALLING / THROW_A_ROCK, ANIMAL_SAVAGERY
+(mixed). bb2016 END_INDUCEMENT is coupled to bb2016 END_FEEDING / INIT_FEEDING (which
+inducement windows are pushed at a turn's end), so those three are one unit as well.
+
+Rows done since the last entry: bb2020 SETUP + bb2016 SETUP, bb2020 END_INDUCEMENT,
+BREATHE_FIRE (linear in its sequence, so safe alone), SELECT_BLITZ_TARGET, GO_FOR_IT + JUMP +
+MOVE_DODGE (JD-004's test moved to the bb2020 Jump class), INTERCEPT, MISSED_PASS.
+**Open rows: 53.**
+
+Tools added tonight (all in `scripts/`): `resolve_edition_gates.py` (now follows
+`let bb2020 = ..` aliases, leaves the test module alone, keeps indentation), `drop_tests.py`,
+`replace_in_file.py`, `cut_between.py` (the last two exist because a `python -c` rewrite
+emptied two files; they read before they write), `gate_fail.py`,
+`generator_rules_audit.py`. Shell arguments must not contain backticks (bash runs them).
+
+Findings not acted on:
+- bb2025 `StepGoForIt.findSkillReRollSource` also allows `TurnMode.BLITZ`; the shared
+  `find_skill_reroll_source` allows REGULAR only (R4.4).
+- `StepSelectBlitzTarget` (all editions): the CLIENT_USE_SKILL arms that push a sequence
+  (BlackInk, BalefulHex, CatchOfTheDay, AutoGazeZoat in bb2020, ...) are not in the step; check
+  where Rust dispatches them (R4.4).
+- BB2020's END_INDUCEMENT twin still builds the bb2025 EndTurn sequence (it starts with
+  FORGONE_STALLING, which Java's bb2020 generator does not have): sequence-shape work.
