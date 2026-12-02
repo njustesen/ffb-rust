@@ -7,16 +7,11 @@ Every step and edition where `make_step_for` builds another class than Java's `S
 that edition and the Java class whose port serves it today; `twin` = the Rust file of the edition's
 class with its code lines against the Java class's.
 
-**68 open rows: 0 with identical Java code, 10 that differ by 1-20 lines, 58 larger; 4 have no Rust twin file.**
+**63 open rows: 0 with identical Java code, 5 that differ by 1-20 lines, 58 larger; 4 have no Rust twin file.**
 
 | java diff | step | edition | Java class | served today by the port of | Rust twin | twin / Java lines |
 |---:|---|---|---|---|---|---:|
-| 1 | INIT_KICKOFF | bb2016 | `mixed/kickoff/StepInitKickoff.java` | `bb2025/kickoff/StepInitKickoff.java` | `mixed/kickoff/step_init_kickoff.rs` | 50 / 46 |
-| 1 | INIT_KICKOFF | bb2020 | `mixed/kickoff/StepInitKickoff.java` | `bb2025/kickoff/StepInitKickoff.java` | `mixed/kickoff/step_init_kickoff.rs` | 50 / 46 |
-| 3 | KICKOFF | bb2016 | `mixed/kickoff/StepKickoff.java` | `bb2025/kickoff/StepKickoff.java` | `mixed/kickoff/step_kickoff.rs` | 49 / 64 |
-| 3 | KICKOFF | bb2020 | `mixed/kickoff/StepKickoff.java` | `bb2025/kickoff/StepKickoff.java` | `mixed/kickoff/step_kickoff.rs` | 49 / 64 |
 | 6 | INTERCEPT | bb2020 | `bb2020/pass/StepIntercept.java` | `bb2025/pass/StepIntercept.java` | `bb2020/pass/step_intercept.rs` | 267 / 187 |
-| 7 | HAIL_MARY_PASS | bb2020 | `bb2020/pass/StepHailMaryPass.java` | `bb2025/pass/StepHailMaryPass.java` | `bb2020/pass/step_hail_mary_pass.rs` | 160 / 83 |
 | 15 | END_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepEndScatterPlayer.java` | `bb2025/ttm/StepEndScatterPlayer.java` | `bb2020/ttm/step_end_scatter_player.rs` | 83 / 98 |
 | 16 | MISSED_PASS | bb2020 | `bb2020/pass/StepMissedPass.java` | `bb2025/pass/StepMissedPass.java` | `bb2020/pass/step_missed_pass.rs` | 208 / 170 |
 | 17 | CATCH_SCATTER_THROW_IN | bb2020 | `bb2020/shared/StepCatchScatterThrowIn.java` | `bb2025/shared/StepCatchScatterThrowIn.java` | `bb2020/shared/step_catch_scatter_throw_in.rs` | 798 / 685 |

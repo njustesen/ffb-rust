@@ -30,9 +30,15 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-2026-12-02: §R written, nothing started. cert14 is running (see `HARDENING_BACKLOG.md` RESUME
-HERE): no Maven and no edits to `scripts/view_suite.py` / `client_view_check.py` until it ends.
-**Next item: R0.1.**
+2026-12-02 night: **R4.2 is the item in work** (edition classes dispatched as Java does), one
+StepId × edition row at a time from `docs/DISPATCH_WORKLIST.md`; the method is under R4.2 and
+in the Log. R0.2 and R4.1 are done. cert14 was still running when this was written (see
+`HARDENING_BACKLOG.md` RESUME HERE): no Maven and no edits to `scripts/view_suite.py` /
+`client_view_check.py` until it ends; **R0.1 (tally cert14) is owed as soon as it does.**
+
+Next concrete step: read the tail of the Log for the last gated commit and the rows left, run
+`python -I scripts/dispatch_worklist.py`, take the top open row, and for a file that serves
+several editions start with `python -I scripts/resolve_edition_gates.py`.
 
 ## Decisions (user)
 
@@ -605,3 +611,42 @@ unit-tested per edition but still reached by no parity game: R3.6 owns that.
   The real fix is in `scripts/gen_java_parity_data.py` (and the Rust roster JSON), after cert14:
   a roster change is a cert-relevant data change.
 - Open rows now: **77** (`docs/DISPATCH_WORKLIST.md`).
+
+**2026-12-02 late evening, batches five and six gated; batch seven committed, gate running.**
+(The clock times in the entries above ran ahead of the wall clock; order is what counts.)
+- **Gates.** Batch five (`cfdcee6b3`): 30 / 30 cells, 20 / 20 steps + reports each. Batch six
+  (`9c6a7d430`): 32 / 32 cells. Both pushed. Batch seven is gated at `c8a5899ca` (39 cells: 22
+  bb2020, 11 bb2016, 6 bb2025 controls); the commits after it wait for the next gate.
+- TAKE_ROOT bb2016 + bb2020 and BLITZ_TURN bb2020 (the bb2025 step used to delegate to the
+  bb2020 class from inside; the driver builds it now).
+- **bb2020 INIT_FEEDING / END_FEEDING.** The live bb2025 file had no BlitzTurnState block, so a
+  bb2020 Blitz! turn never counted activations against its d3 + 3 limit and never wrote
+  `kickoffSequenceActivationsCount` / `...Exhausted`. The existing twin had it; brought up to
+  the live port (hide / show dialog, PlayerChoice prompt) and routed. END_FEEDING rebuilt from
+  the live port without `checkForgo`. No suite reaches a second activation in a Blitz! turn
+  (both agents end it), so this is unit-tested only: it joins R3.3.
+- **bb2020 KICKOFF_SCATTER_ROLL, a real difference the gates never reached.** Java bb2020
+  rolls d8 + d6 and reports BEFORE asking about Kick, shows `DialogKickSkillParameter`, halves
+  the rolled d6 on yes, and writes the skill-use report when the scatter is applied. The shared
+  file asked first and rolled a d3 (the BB2025 rule) for every edition. Ported from the Java
+  class; the Kick answer rolls nothing. Master Chef rolls stay in this class for bb2020.
+- bb2020 TRICKSTER (no pick-up choice, no `usingChomp`), THEN_I_STARTED_BLASTIN (the four
+  bb2020 branches moved out of the bb2025 file), MULTI_BLOCK_FORK (stab group, `USING_STAB`
+  consumed; moved out of the bb2025 file), FOLLOWUP (rooted, not pinned; no Taunt question),
+  HAIL_MARY_PASS (no Safe Pass state; WILDLY_INACCURATE cascade; the bb2025 file is BB2025 only
+  now, its bb2016 branch was dead since bb2016 builds its own class).
+- bb2020 BLOOD_LUST: the Java class is textually the bb2025 one, so the twin wraps the bb2025
+  struct; the edition lists live with the behaviour (`shows_bloodlust_action_dialog`), R4.3.
+- **mixed INIT_KICKOFF and KICKOFF for bb2016 + bb2020.** INIT_KICKOFF now uses the mixed
+  StateMechanic and calls `updatePlayerStateDependentProperties` after `startTurn` as Java
+  does; KICKOFF does not set `TurnMode.KICKOFF` while waiting (only bb2025 has that branch).
+  These touch every bb2016 / bb2020 game, so batch seven's gate is the test.
+- **Tool:** `scripts/resolve_edition_gates.py IN OUT --is Bb2020` (twin) / `--not Bb2020`
+  (serving file) resolves `game.rules ==` gates structurally and marks what it cannot simplify
+  with `/*GATE*/`. It does not replace reading the Java-to-Java diff: KICKOFF_SCATTER_ROLL had
+  two gates and four differences.
+- Lesson kept: a copied test module tells you the edition differences the gates encode. For
+  HAIL_MARY_PASS five copied tests failed under bb2020 and each failure was one Java difference
+  (WILDLY_INACCURATE instead of FUMBLE, re-roll source not cleared, no reRolledAction on entry,
+  no Safe Pass, no DONT_DROP_FUMBLE).
+- Open rows now: **63** (118 at the start of the night).
