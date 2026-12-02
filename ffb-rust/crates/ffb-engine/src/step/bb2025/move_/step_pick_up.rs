@@ -222,28 +222,16 @@ impl StepPickUp {
             let re_rolled = self.re_roll_state.re_rolled_action.as_ref()
                 .map(|a| a.name == "PICKUP").unwrap_or(false)
                 && self.re_roll_state.re_roll_source.is_some();
-            if game.rules == ffb_model::enums::Rules::Bb2025 {
-                use ffb_model::report::bb2025::report_pickup_roll::ReportPickupRoll;
-                game.report_list.add(ReportPickupRoll::new(
-                    player_id.clone(),
-                    successful,
-                    self.roll,
-                    minimum_roll,
-                    re_rolled,
-                    mod_names,
-                    self.secure_the_ball,
-                ));
-            } else {
-                use ffb_model::report::mixed::report_pickup_roll::ReportPickupRoll;
-                game.report_list.add(ReportPickupRoll::new(
-                    player_id.clone(),
-                    successful,
-                    self.roll,
-                    minimum_roll,
-                    re_rolled,
-                    mod_names,
-                ));
-            }
+            use ffb_model::report::bb2025::report_pickup_roll::ReportPickupRoll;
+            game.report_list.add(ReportPickupRoll::new(
+                player_id.clone(),
+                successful,
+                self.roll,
+                minimum_roll,
+                re_rolled,
+                mod_names,
+                self.secure_the_ball,
+            ));
         }
 
         // Emit one GameEvent per resolved roll (monolith parity: initial roll and
