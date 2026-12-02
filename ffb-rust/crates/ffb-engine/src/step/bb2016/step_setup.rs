@@ -60,7 +60,8 @@ impl Step for StepSetup {
             // In Rust: these are no-ops (the engine processes them transparently)
             Action::PlacePlayer { player_id, coord } => {
                 UtilServerSetup::setup_player(game, player_id, *coord);
-                return StepOutcome::cont(); // SKIP_STEP → stay in setup
+                // Java: SKIP_STEP. Fall through so the TeamSetup prompt is emitted again (the
+                // driver needs a pending prompt), as the live port does.
             }
             Action::ConfirmSetup => {
                 // Java: CLIENT_END_TURN from current player → fEndSetup = true → executeStep
@@ -84,10 +85,9 @@ impl Step for StepSetup {
 
 impl StepSetup {
     fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        let goto_label = match &self.goto_label_on_end {
-            Some(l) => l.clone(),
-            None => return StepOutcome::cont(), // misconfigured
-        };
+        // Java init() throws without GOTO_LABEL_ON_END; the label is only read on the
+        // no-players branch.
+        let goto_label = self.goto_label_on_end.clone().unwrap_or_default();
 
         // Java: checkNoPlayersInBoxOrField()
         let (no_players, no_players_events) = self.check_no_players_in_box_or_field(game);
@@ -130,13 +130,18 @@ impl StepSetup {
                 }
                 return StepOutcome::next();
             } else {
+                // Java: fEndSetup = false — back to setup (the prompt below asks again).
                 self.end_setup = false;
-                return StepOutcome::cont(); // back to setup
             }
         }
 
-        // Java: if neither trigger fired → wait for client commands
-        StepOutcome::cont()
+        // Java: neither trigger fired → wait for client commands. The client shows the setup
+        // UI by itself; the agents need an explicit ask (same prompt as the live port).
+        let (team_id, player_ids) = {
+            let team = if game.home_playing { &game.team_home } else { &game.team_away };
+            (team.id.clone(), team.players.iter().map(|p| p.id.clone()).collect::<Vec<String>>())
+        };
+        StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::TeamSetup { team_id, players: player_ids })
     }
 
     /// Java: checkNoPlayersInBoxOrField() — awards TD if one team has no eligible players.
@@ -230,13 +235,37 @@ mod tests {
         assert_eq!(step.goto_label_on_end.as_deref(), Some("end"));
     }
 
+    /// Java StepFactory: a BB2016 game builds `bb2016.StepSetup`.
     #[test]
-    fn start_without_label_returns_cont() {
+    fn the_driver_builds_this_class_for_bb2016() {
+        let step = crate::step::driver::make_step_for(StepId::Setup, Rules::Bb2016);
+        assert!(step.type_name().contains("::bb2016::step_setup::"));
+    }
+
+    /// Java: a waiting setup shows the client its setup UI; the agents get the TeamSetup prompt
+    /// (a bare CONTINUE would leave the driver with nothing to ask).
+    #[test]
+    fn a_waiting_setup_asks_the_team_to_set_up() {
         let mut step = StepSetup::new();
-        let mut game = make_game();
+        step.goto_label_on_end = Some("end".into());
+        let mut game = make_game_with_reserves();
         let out = step.start(&mut game, &mut GameRng::new(0));
-        // No label configured → cont (misconfigured guard)
         assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::TeamSetup { .. })));
+    }
+
+    /// Java bb2016 :96 `if (game.isSetupOffense()) game.setTurnMode(TurnMode.KICKOFF)` — the
+    /// mixed StepKickoff that follows does not set it.
+    #[test]
+    fn the_second_setup_sets_the_kickoff_turn_mode() {
+        let mut step = StepSetup::new();
+        step.goto_label_on_end = Some("end".into());
+        let mut game = make_game_with_reserves();
+        game.setup_offense = true;
+        game.set_turn_mode(TurnMode::Setup);
+        let out = step.handle_command(&Action::ConfirmSetup, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.turn_mode, TurnMode::Kickoff);
     }
 
     #[test]

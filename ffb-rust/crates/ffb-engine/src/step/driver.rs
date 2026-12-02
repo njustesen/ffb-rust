@@ -488,6 +488,11 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::block::step_followup::StepFollowup::new()),
             StepId::HailMaryPass =>
                 return Box::new(crate::step::bb2020::pass::step_hail_mary_pass::StepHailMaryPass::new(String::new())),
+            // One unit with the mixed StepKickoff below: bb2020.kickoff.StepSetup sets
+            // TurnMode.KICKOFF when the second setup ends, and mixed.StepKickoff (unlike the
+            // bb2025 class) does not set it itself.
+            StepId::Setup =>
+                return Box::new(crate::step::bb2020::kickoff::step_setup::StepSetup::new()),
             // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
             StepId::InitKickoff =>
                 return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),
@@ -566,6 +571,10 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // then scatterBall d8, vs the bb2025 step's 3-square gust that spuriously touchbacked).
             StepId::KickoffScatterRoll =>
                 return Box::new(crate::step::bb2016::StepKickoffScatterRoll::new()),
+            // bb2016.StepSetup: TurnMode.KICKOFF at the end of the second setup (the mixed
+            // StepKickoff relies on it) and the no-players-to-field check.
+            StepId::Setup =>
+                return Box::new(crate::step::bb2016::step_setup::StepSetup::new()),
             // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
             StepId::InitKickoff =>
                 return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),
