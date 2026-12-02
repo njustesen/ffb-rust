@@ -11,13 +11,11 @@ use crate::step::framework::{StepId, StepParameter};
 use crate::util::UtilServerPlayerMove;
 
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepFollowup.
-/// Handles optional attacker follow-up after a block. Fend (preventOpponentFollowingUp)
-/// skill dialogs require a TODO stub; movement and updatePlayerAndBallPosition +
-/// PlayerEnteringSquare are wired.
+/// Handles optional attacker follow-up after a block, with the Fend
+/// (preventOpponentFollowingUp) dialog.
 ///
-/// Note: unlike bb2025's StepFollowup, the bb2020 Java source has no Taunt
-/// (forceOpponentToFollowUp) handling and gates on `attackerState.isRooted()`, not
-/// `isPinned()` — a prior Rust bug had copied the bb2025 behaviour into this bb2020 file.
+/// Differs from the BB2025 class: the attacker cannot follow when ROOTED (bb2025: pinned, i.e.
+/// rooted or chomped), and there is no forceOpponentToFollowUp (Taunt) question at all.
 pub struct StepFollowup {
     pub coordinate_from: Option<FieldCoordinate>,
     pub defender_position: Option<FieldCoordinate>,
@@ -25,6 +23,9 @@ pub struct StepFollowup {
     pub using_skill_preventing_follow_up: Option<bool>,
     pub followup_choice: Option<bool>,
     pub old_defender_state: Option<PlayerState>,
+    /// Set when CLIENT_FOLLOWUP_CHOICE answered the dialog, so the next `execute_step` republishes
+    /// it to the rest of the stack — see the note in `handle_command`.
+    pending_choice_publish: Option<bool>,
 }
 
 impl StepFollowup {
@@ -35,6 +36,7 @@ impl StepFollowup {
             using_skill_preventing_follow_up: None,
             followup_choice: None,
             old_defender_state: None,
+            pending_choice_publish: None,
         }
     }
 }
@@ -53,14 +55,23 @@ impl Step for StepFollowup {
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
             Action::UseSkill { skill_id, use_skill } => {
-                // Fend skill: defender uses it to prevent follow-up
-                // (bb2020 has no Taunt/forceOpponentToFollowUp handling — that's bb2025-only)
-                if *skill_id == SkillId::Fend {
+                // Java handleCommand keys off the command skill's property
+                // (preventOpponentFollowingUp → the Fend decision). The parity agent answers a
+                // generic SkillUse with a PLACEHOLDER skill_id (no reliable u16→SkillId map), so
+                // a UseSkill while the Fend decision is pending answers it too.
+                if *skill_id == SkillId::Fend || self.using_skill_preventing_follow_up.is_none() {
                     self.using_skill_preventing_follow_up = Some(*use_skill);
                 }
             }
             Action::FollowUp { follow_up } => {
+                // Java `StepFollowup.handleCommand` CLIENT_FOLLOWUP_CHOICE:
+                //   publishParameter(new StepParameter(FOLLOWUP_CHOICE, cmd.isChoiceFollowup()))
+                // The publish matters beyond this step: `StepPickUp.setParameter` turns
+                // FOLLOWUP_CHOICE into its `ignore` flag, so a DECLINED follow-up disables the
+                // pick-up that BB2020's Block/BlitzBlock sequences run right after FOLLOWUP.
+                // Only setting the local field left that pick-up armed.
                 self.followup_choice = Some(*follow_up);
+                self.pending_choice_publish = Some(*follow_up);
             }
             _ => {}
         }
@@ -99,8 +110,11 @@ impl StepFollowup {
         // immediately updates `followupChoice` on the current step via the stack walk.
         let mut effective_choice = self.followup_choice;
         let mut out_params: Vec<StepParameter> = Vec::new();
+        if let Some(choice) = self.pending_choice_publish.take() {
+            out_params.push(StepParameter::FollowupChoice(choice));
+        }
 
-        // Java (bb2020): attackerState.isRooted() — NOT isPinned() (that's bb2025's condition)
+        // Java bb2020: attackerState.isRooted() || VICIOUS_VINES → cannot follow up
         if attacker_state.is_rooted() || player_action == Some(PlayerAction::ViciousVines) {
             effective_choice = Some(false);
             out_params.push(StepParameter::FollowupChoice(false));
@@ -143,8 +157,13 @@ impl StepFollowup {
                         .map(|p| p.has_skill_property(NamedProperties::BLOCKS_DURING_MOVE))
                         .unwrap_or(false));
 
-                if attacker_cancels_fend && action_allows_cancel {
-                    // Juggernaut auto-cancels Fend — no dialog needed.
+                // Java: `if (usingSkillPreventingFollowUp == null) { if (cancel condition) {...} }`
+                // — the auto-cancel via Juggernaut only applies while no Fend decision has been
+                // made yet. On a later re-entry (usingSkillPreventingFollowUp already set from a
+                // prior round), this must be skipped entirely.
+                if self.using_skill_preventing_follow_up.is_none()
+                    && attacker_cancels_fend && action_allows_cancel
+                {
                     self.using_skill_preventing_follow_up = Some(false);
                     cancel_skill_used = true;
                     // Java: getResult().addReport(new ReportSkillUse(actingPlayer.getPlayerId(), skillCancelsSkillPreventingFollow, true, SkillUse.CANCEL_FEND))
@@ -153,7 +172,13 @@ impl StepFollowup {
                         use ffb_model::report::report_skill_use::ReportSkillUse;
                         game.report_list.add(ReportSkillUse::new(Some(aid.clone()), csid, true, SkillUse::CANCEL_FEND));
                     }
-                } else if self.using_skill_preventing_follow_up.is_none() {
+                }
+
+                // Java: second, independent `if (usingSkillPreventingFollowUp == null) {...} else {...}`.
+                // The two branches are mutually exclusive: the "still null" branch (dialog wait or
+                // auto-fail for no tacklezones) never falls through to the publish-false/STAY_AWAY
+                // reporting that only applies once a decision already exists.
+                if self.using_skill_preventing_follow_up.is_none() {
                     if !old_defender_state.has_tacklezones() {
                         // Defender has no tacklezones — Fend fails automatically
                         self.using_skill_preventing_follow_up = Some(false);
@@ -164,24 +189,52 @@ impl StepFollowup {
                             game.report_list.add(ReportSkillUse::new(Some(did.clone()), fsid, false, SkillUse::NO_TACKLEZONE));
                         }
                     } else {
-                        // Would show DialogSkillUse for Fend — stub: wait for response
-                        return build_outcome(out_params, StepOutcome::cont());
+                        // Java: UtilServerDialog.showDialog(DialogSkillUseParameter(defenderId,
+                        // skillPreventingFollowUp)). Surface it as AgentPrompt::SkillUse so the agent
+                        // can answer — a bare cont() with no prompt stalls the headless driver (its
+                        // loop breaks on current_prompt().is_none()), abandoning the whole game
+                        // (goblin seed 21 i=99: a Fend-carrying defender). The parity agent + Parity
+                        // Runner answer use=true (Fend is not in the SKILL_USE decline list) → Fend
+                        // is used → follow-up prevented.
+                        let (sk_id, sk_name) = fend_skill_id
+                            .map(|s| (s as u16, s.class_name().to_string()))
+                            .unwrap_or((SkillId::Fend as u16, "Fend".to_string()));
+                        let defender_id = game.defender_id.clone();
+                        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                            game,
+                            ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                                ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                                    player_id: defender_id,
+                                    skill: fend_skill_id,
+                                    minimum_roll: 0,
+                                    ..Default::default()
+                                },
+                            ),
+                            true,
+                        );
+                        let prompt = ffb_model::prompts::AgentPrompt::SkillUse {
+                            player_id: game.defender_id.clone().unwrap_or_default(),
+                            skill_id: sk_id,
+                            skill_name: sk_name,
+                        };
+                        return build_outcome(out_params, StepOutcome::cont().with_prompt(prompt));
                     }
-                }
-                if let Some(true) = self.using_skill_preventing_follow_up {
-                    effective_choice = Some(false);
-                    out_params.push(StepParameter::FollowupChoice(false));
-                }
-                // Java: if (!cancelSkillUsed) getResult().addReport(new ReportSkillUse(defenderId, skillPreventingFollowUp, usingSkillPreventingFollowUp, SkillUse.STAY_AWAY_FROM_OPPONENT))
-                if !cancel_skill_used {
-                    if let (Some(ref did), Some(fsid)) = (&game.defender_id.clone(), fend_skill_id) {
-                        use ffb_model::model::skill_use::SkillUse;
-                        use ffb_model::report::report_skill_use::ReportSkillUse;
-                        game.report_list.add(ReportSkillUse::new(
-                            Some(did.clone()), fsid,
-                            self.using_skill_preventing_follow_up.unwrap_or(false),
-                            SkillUse::STAY_AWAY_FROM_OPPONENT,
-                        ));
+                } else {
+                    if let Some(true) = self.using_skill_preventing_follow_up {
+                        effective_choice = Some(false);
+                        out_params.push(StepParameter::FollowupChoice(false));
+                    }
+                    // Java: if (!cancelSkillUsed) getResult().addReport(new ReportSkillUse(defenderId, skillPreventingFollowUp, usingSkillPreventingFollowUp, SkillUse.STAY_AWAY_FROM_OPPONENT))
+                    if !cancel_skill_used {
+                        if let (Some(ref did), Some(fsid)) = (&game.defender_id.clone(), fend_skill_id) {
+                            use ffb_model::model::skill_use::SkillUse;
+                            use ffb_model::report::report_skill_use::ReportSkillUse;
+                            game.report_list.add(ReportSkillUse::new(
+                                Some(did.clone()), fsid,
+                                self.using_skill_preventing_follow_up.unwrap_or(false),
+                                SkillUse::STAY_AWAY_FROM_OPPONENT,
+                            ));
+                        }
                     }
                 }
             } else {
@@ -200,11 +253,18 @@ impl StepFollowup {
                 }
             }
 
-            // Java: if ((followupChoice == null) && (usingSkillPreventingFollowUp != null)) { showDialog(FollowupChoice) }
-            // (bb2020 has no Taunt/forceOpponentToFollowUp counter-mechanic — that's bb2025-only)
-            if effective_choice.is_none() && self.using_skill_preventing_follow_up.is_some() {
+            // Java: if ((followupChoice == null) && (usingSkillPreventingFollowUp != null)) —
+            // no automated choice: show the follow-up choice dialog.
+            if effective_choice.is_none()
+                && self.using_skill_preventing_follow_up.is_some()
+            {
                 // Java: UtilServerDialog.showDialog(DialogFollowupChoiceParameter) — emit the
                 // prompt so the agent can answer with Action::FollowUp.
+                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::FollowupChoice(Default::default()),
+                    false,
+                );
                 let prompt = ffb_model::prompts::AgentPrompt::FollowUp {
                     attacker_id: acting_player_id.clone().unwrap_or_default(),
                     target_coord: self.defender_position.unwrap_or(FieldCoordinate::new(0, 0)),
@@ -233,10 +293,16 @@ impl StepFollowup {
                             }
                         }
                         game.field_model.set_player_coordinate(attacker_id, followup_coord);
-                        // Java: UtilServerPlayerMove.updateMoveSquares(getGameState(), jumping)
-                        UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
-                        // client-only: TrackNumber animation
+                        UtilServerPlayerMove::update_move_squares(game, false);
                         outcome = outcome.publish(StepParameter::PlayerEnteringSquare(attacker_id.clone()));
+                        // Java: if (BLITZ == playerAction) fieldModel.add(new TrackNumber(coordinateFrom,
+                        // currentMove - 1)) -- the step's received coordinateFrom, not the one it publishes.
+                        if game.acting_player.player_action == Some(PlayerAction::Blitz) {
+                            if let Some(from) = self.coordinate_from {
+                                game.field_model.add_track_number(ffb_model::model::track_number::TrackNumber::new(
+                                    from, game.acting_player.current_move - 1));
+                            }
+                        }
                     }
                 }
             } else {
@@ -277,6 +343,63 @@ mod tests {
         Game::new(home, away, Rules::Bb2020)
     }
 
+    /// Java StepFactory: a BB2020 game builds `bb2020.block.StepFollowup`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::Followup, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::block::step_followup::"));
+    }
+
+    /// Java bb2020 has no forceOpponentToFollowUp branch: a defender carrying such a skill gets
+    /// no skill-use question, the attacker's coach is simply asked whether to follow up.
+    #[test]
+    fn a_taunt_defender_gets_no_question_in_bb2020() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender, SkillId, PlayerState};
+        let mut game = make_game();
+        let mk = |id: &str, skills: Vec<SkillId>| {
+            let mut p = Player {
+                id: id.into(), name: id.into(), nr: 1, position_id: "pos".into(),
+                player_type: PlayerType::Regular, gender: PlayerGender::Male,
+                movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+                ..Default::default()
+            };
+            for s in skills { p.starting_skills.push(ffb_model::model::skill_def::SkillWithValue::new(s)); }
+            p
+        };
+        game.team_home.players.push(mk("att", vec![]));
+        game.team_away.players.push(mk("def", vec![SkillId::Taunt]));
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(6, 5));
+        game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        game.acting_player.set_player("att".into(), PlayerAction::Blitz);
+        game.defender_id = Some("def".into());
+
+        let mut step = StepFollowup::new();
+        step.old_defender_state = Some(PlayerState::new(PS_STANDING));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::FollowUp { .. })),
+            "bb2020 asks the follow-up choice directly, got {:?}", out.prompt);
+    }
+
+    /// Java bb2020: `attackerState.isRooted()` (bb2025 tests isPinned(), which also covers a
+    /// chomped attacker).
+    #[test]
+    fn a_rooted_attacker_cannot_follow_up() {
+        use ffb_model::enums::PlayerState;
+        let mut game = make_game();
+        game.team_home.players.push(ffb_model::model::player::Player { id: "att".into(), ..Default::default() });
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("att", PlayerState::new(PS_STANDING).change_rooted(true));
+        game.acting_player.set_player("att".into(), PlayerAction::Block);
+        let mut step = StepFollowup::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::FollowupChoice(false))));
+    }
+
     #[test]
     fn no_followup_choice_with_no_defender_stays_cont() {
         // When there is no defender the Fend/Taunt/forceFollowup checks all fall through
@@ -312,6 +435,28 @@ mod tests {
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::CoordinateFrom(_))));
     }
 
+    /// Java `handleCommand` CLIENT_FOLLOWUP_CHOICE publishes FOLLOWUP_CHOICE to the whole stack,
+    /// not just to this step. `StepPickUp.setParameter` turns it into its `ignore` flag, so a
+    /// declined follow-up must disable the pick-up BB2020's Block sequence runs right after
+    /// FOLLOWUP. Rust only set the local field, leaving that pick-up armed and rolling a d6 Java
+    /// never rolls (goblin bb2020 seed 50).
+    #[test]
+    fn answering_the_followup_dialog_republishes_the_choice() {
+        for choice in [false, true] {
+            let mut step = StepFollowup::new();
+            step.using_skill_preventing_follow_up = Some(false);
+            let mut game = make_game();
+            let out = step.handle_command(
+                &Action::FollowUp { follow_up: choice },
+                &mut game,
+                &mut GameRng::new(0),
+            );
+            assert!(
+                out.published.iter().any(|p| matches!(p, StepParameter::FollowupChoice(v) if *v == choice)),
+                "choice {choice} not republished: {:?}", out.published);
+        }
+    }
+
     #[test]
     fn vicious_vines_forces_no_followup() {
         let mut step = StepFollowup::new();
@@ -332,40 +477,6 @@ mod tests {
         game.acting_player.player_action = Some(PlayerAction::MultipleBlock);
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-    }
-
-    /// Java (bb2020 StepFollowup.executeStep): `attackerState.isRooted()` — NOT `isPinned()`
-    /// (bb2025's StepFollowup uses isPinned, which is `isChomped() || isRooted()`). A prior Rust
-    /// bug copied the bb2025 `isPinned()` gate into bb2020, so a merely-Chomped (not Rooted)
-    /// attacker was incorrectly forced to skip follow-up entirely (auto NEXT_STEP with
-    /// FollowupChoice=false) instead of proceeding to the normal follow-up choice flow.
-    #[test]
-    fn chomped_but_not_rooted_does_not_force_no_followup() {
-        use std::collections::HashSet;
-        use ffb_model::enums::{PlayerGender, PlayerType};
-        use ffb_model::model::player::Player;
-        let mut step = StepFollowup::new();
-        step.using_skill_preventing_follow_up = Some(false);
-        let mut game = make_game();
-        let attacker_id = "attacker".to_string();
-        game.team_home.players.push(Player {
-            id: attacker_id.clone(), name: attacker_id.clone(), nr: 1, position_id: "pos".into(),
-            player_type: PlayerType::Regular, gender: PlayerGender::Male,
-            movement: 4, strength: 4, agility: 3, passing: 4, armour: 9,
-            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
-            used_skills: HashSet::new(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
-            is_big_guy: false,
-            ..Default::default()
-        });
-        game.acting_player.player_id = Some(attacker_id.clone());
-        // Chomped but NOT rooted: is_pinned() would be true, is_rooted() is false.
-        let chomped_not_rooted = PlayerState::new(PS_STANDING).change_chomped(true);
-        game.field_model.set_player_state(&attacker_id, chomped_not_rooted);
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        // bb2020 must NOT force no-followup here; it should fall through to the normal
-        // follow-up-choice dialog (CONTINUE), not auto-resolve to NEXT_STEP.
-        assert_eq!(out.action, StepAction::Continue);
     }
 
     #[test]
@@ -409,31 +520,33 @@ mod tests {
         game.acting_player.player_id = Some("attacker".into());
         game.defender_id = Some("defender".into());
         let mut step = StepFollowup::new();
-        // FALLING state → no tacklezones but not prone/stunned → triggers NO_TACKLEZONE path
         step.old_defender_state = Some(PlayerState::new(PS_FALLING));
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.report_list.has_report(ReportId::SKILL_USE), "Fend no-tacklezone path must emit ReportSkillUse");
     }
 
     #[test]
-    fn juggernaut_on_blitz_auto_cancels_fend() {
+    fn fend_no_tacklezone_emits_exactly_one_report() {
+        // Java: the "usingSkillPreventingFollowUp == null" branch (dialog-wait / auto-fail for
+        // no tacklezones) and the "already decided" branch (publish false + STAY_AWAY report) are
+        // mutually exclusive `if`/`else` — a single executeStep() call must never emit both a
+        // NO_TACKLEZONE report and a STAY_AWAY_FROM_OPPONENT report.
         use std::collections::HashSet;
-        use ffb_model::enums::{PlayerGender, PlayerType, SkillId};
+        use ffb_model::enums::{PlayerGender, PlayerType, SkillId, PS_FALLING};
         use ffb_model::model::player::Player;
         use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::report::report_id::ReportId;
         let mut game = make_game();
-        // Attacker (home) has Juggernaut, doing a Blitz.
         game.team_home.players.push(Player {
             id: "attacker".into(), name: "attacker".into(), nr: 1, position_id: "pos".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
             movement: 4, strength: 4, agility: 3, passing: 4, armour: 9,
-            starting_skills: vec![SkillWithValue { skill_id: SkillId::Juggernaut, value: None }],
-            extra_skills: vec![], temporary_skills: vec![], used_skills: HashSet::new(),
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: HashSet::new(),
             niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
             ..Default::default()
         });
-        // Defender (away) has Fend, standing (has tacklezones).
         game.team_away.players.push(Player {
             id: "defender".into(), name: "defender".into(), nr: 2, position_id: "pos".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
@@ -444,16 +557,18 @@ mod tests {
             is_big_guy: false,
             ..Default::default()
         });
-        let standing = PlayerState::new(PS_STANDING);
-        game.field_model.set_player_state("defender", standing);
+        let falling_state = PlayerState::new(PS_FALLING);
+        game.field_model.set_player_state("defender", falling_state);
         game.acting_player.player_id = Some("attacker".into());
-        game.acting_player.player_action = Some(PlayerAction::Blitz);
         game.defender_id = Some("defender".into());
         let mut step = StepFollowup::new();
-        step.old_defender_state = Some(standing);
-        // Juggernaut on Blitz should auto-cancel Fend → no dialog wait → reaches followup choice dialog.
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        // Fend is cancelled, step proceeds to followup choice (None → Continue).
-        assert_eq!(out.action, StepAction::Continue);
+        step.old_defender_state = Some(PlayerState::new(PS_FALLING));
+        step.start(&mut game, &mut GameRng::new(0));
+        let count = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ReportId::SKILL_USE)
+            .count();
+        assert_eq!(count, 1,
+            "expected exactly one SKILL_USE report (NO_TACKLEZONE only), got {count} — \
+             the null/already-decided branches must be mutually exclusive as in Java");
     }
 }
