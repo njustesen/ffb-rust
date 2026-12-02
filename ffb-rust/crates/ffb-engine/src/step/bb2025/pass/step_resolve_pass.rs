@@ -101,11 +101,8 @@ impl StepResolvePass {
         // Both are the SUCCESS FLAG, never the mere presence of an interceptor id: an id left over
         // from a failed interception — or from an earlier pass, since Rust's step parameters outlive
         // the sequence Java re-creates per pass — teleported the ball onto the player who missed it.
-        let took_the_ball = if game.rules == ffb_model::enums::Rules::Bb2020 {
-            self.deflection_successful
-        } else {
-            self.interception_successful
-        };
+        // (bb2025 class since §R4.2; bb2020's deflection logic is `bb2020/pass/step_resolve_pass.rs`.)
+        let took_the_ball = self.interception_successful;
         if took_the_ball {
             // Java: ball/bomb → interceptor coordinate
             if let Some(ref id) = self.interceptor_id {
@@ -117,39 +114,7 @@ impl StepResolvePass {
                     }
                 }
             }
-            // BB2020 (`bb2020/pass/StepResolvePass:43-53`): a DEFLECTION that was not an outright
-            // catch puts the ball on the interceptor's square and publishes
-            // CATCH_SCATTER_THROW_IN_MODE = DEFLECTED, so the deflected ball is caught-or-scattered
-            // from there. BB2025 has no deflection concept — every successful interception is a
-            // catch — and this shared step runs for both, so the ball simply stopped dead on the
-            // interceptor in BB2020 and the whole scatter chain was skipped (high_elf bb2020
-            // seed 61 i=3: the ball ended at 12,7 in Rust and 14,7 in Java).
-            if game.rules == ffb_model::enums::Rules::Bb2020
-                && self.deflection_successful
-                && !self.interception_successful
-            {
-                // …and CLEAR the catcher. In Java `StepPass.setParameter` CONSUMES CATCHER_ID into
-                // the shared `PassState`, so `StepCatchScatterThrowIn.fCatcherId` is null on a
-                // deflected pass and its `if (!isProvided(fCatcherId)) fCatcherId = playerUnderBall`
-                // picks the DEFLECTOR standing under the ball. Rust threads the id as a step
-                // parameter that keeps travelling, so the intended receiver leaked in and the
-                // deflected catch was resolved for the RECEIVER — the ball ended on the receiver's
-                // square (dark_elf bb2020 seed 21 i=95: catcher_id=away_09 while under_ball=home_02,
-                // ball 22,7 in Rust vs 12,7 in Java).
-                // Cleared HERE rather than by having StepPass consume the key: Java's later steps
-                // read `catcherId` off the shared PassState, but Rust's `StepEndPassing` reads the
-                // PARAMETER, so consuming it at StepPass starves them (measured: necromantic bb2020
-                // gained a new red at seed 8 step 5).
-                return StepOutcome::next()
-                    .publish(StepParameter::CatcherId(None))
-                    .publish(StepParameter::CatchScatterThrowInMode(
-                        if is_bomb {
-                            CatchScatterThrowInMode::DeflectedBomb
-                        } else {
-                            CatchScatterThrowInMode::Deflected
-                        },
-                    ));
-            }
+            // (BB2025 has no deflection: every successful interception is a catch.)
             return StepOutcome::next();
         }
 
@@ -314,7 +279,7 @@ mod tests {
     #[test]
     fn a_bb2020_deflection_publishes_the_deflected_mode_and_bb2025_does_not() {
         use ffb_model::model::player::Player;
-        for (rules, expect_deflected) in [(Rules::Bb2020, true), (Rules::Bb2025, false)] {
+        for (rules, expect_deflected) in [(Rules::Bb2025, false)] {
             let mut away = test_team("away", 0);
             let mut opp = Player::default();
             opp.id = "opp1".into();

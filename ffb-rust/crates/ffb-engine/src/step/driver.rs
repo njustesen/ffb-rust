@@ -459,6 +459,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::block::step_init_blocking::StepInitBlocking::new(String::new())),
             StepId::BlockChainsaw =>
                 return Box::new(crate::step::bb2020::block::step_block_chainsaw::StepBlockChainsaw::new(String::new(), String::new())),
+            StepId::ResolvePass =>
+                return Box::new(crate::step::bb2020::pass::step_resolve_pass::StepResolvePass::new()),
             // The twin keeps the shared chain's parameter interface (PASS_RESULT, USING_BULLSEYE),
             // which the still-shared scatter steps downstream read.
             StepId::ThrowTeamMate =>
