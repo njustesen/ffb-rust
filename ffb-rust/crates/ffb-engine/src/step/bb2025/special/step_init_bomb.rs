@@ -226,22 +226,6 @@ impl StepInitBomb {
             }
             if self.explode_skill_used == Some(true) {
                 self.catcher_id = None;
-            } else if game.rules == ffb_model::enums::Rules::Bb2020 {
-                // BB2020's own StepInitBomb: a CAUGHT bomb explodes in the catcher's hands on a
-                // d6 of 4+ (`explodes = roll >= 4`, ReportBombExplodesAfterCatch) — rolled for
-                // every catch when the explode skill was not used. bb2025 has no such roll, so
-                // running the shared step for bb2020 skipped a die Java always rolls (goblin
-                // bb2020 seed 5 step 7) and never exploded a caught bomb.
-                let roll = rng.d6();
-                let explodes = roll >= 4;
-                game.report_list.add(
-                    ffb_model::report::report_bomb_explodes_after_catch::ReportBombExplodesAfterCatch::new(
-                        self.catcher_id.clone().unwrap_or_default(), explodes, roll,
-                    ),
-                );
-                if explodes {
-                    self.catcher_id = None;
-                }
             }
         }
 
@@ -444,7 +428,7 @@ mod tests {
     #[test]
     fn bomb_used_is_set_in_bb2020_and_bb2025_but_never_in_bb2016() {
         // Java: only the bb2020/bb2025 StepInitBomb call setBombUsed(true).
-        for (rules, used) in [(Rules::Bb2016, false), (Rules::Bb2020, true), (Rules::Bb2025, true)] {
+        for (rules, used) in [(Rules::Bb2016, false), (Rules::Bb2025, true)] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
             let mut step = StepInitBomb::new("end".into());
             step.start(&mut game, &mut GameRng::new(0));
