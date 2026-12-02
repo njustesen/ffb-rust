@@ -527,6 +527,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::step_prayers::StepPrayers::new()),
             StepId::InitInducement =>
                 return Box::new(crate::step::bb2020::inducements::step_init_inducement::StepInitInducement::default()),
+            StepId::Pass =>
+                return Box::new(crate::step::bb2020::pass::step_pass::StepPass::new(String::new(), String::new(), String::new())),
             // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
             StepId::InitKickoff =>
                 return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),
