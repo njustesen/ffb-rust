@@ -7,7 +7,6 @@ BLOCK_BALL_AND_CHAIN	bb2016	java=bb2016/StepBlockBallAndChain	rust=mixed/StepBlo
 BLOCK_ROLL	bb2020	java=bb2020/StepBlockRoll	rust=bb2025/StepBlockRoll
 BLOCK_ROLL_MULTIPLE	bb2020	java=bb2020/StepBlockRollMultiple	rust=bb2025/StepBlockRollMultiple
 BLOOD_LUST	bb2016	java=bb2016/StepBloodLust	rust=bb2025/StepBloodLust
-BLOOD_LUST	bb2020	java=bb2020/StepBloodLust	rust=bb2025/StepBloodLust
 BREATHE_FIRE	bb2020	java=bb2020/StepBreatheFire	rust=bb2025/StepBreatheFire
 BRIBES	bb2016	java=bb2016/StepBribes	rust=bb2025/StepBribes
 CATCH_SCATTER_THROW_IN	bb2020	java=bb2020/StepCatchScatterThrowIn	rust=bb2025/StepCatchScatterThrowIn
