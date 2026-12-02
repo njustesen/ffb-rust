@@ -289,6 +289,7 @@ impl StepEndMoving {
                 BlitzMove::build_sequence(&BlitzMoveParams {
                     move_stack: self.move_stack.clone(),
                     move_start: self.move_start,
+                    rules: game.rules,
                     ..Default::default()
                 })
             } else {
@@ -337,7 +338,7 @@ impl StepEndMoving {
             let seq = if is_blitz_move {
                 // Java: ServerUtilBlock.updateDiceDecorations(gameState) — only for blitz move
                 ServerUtilBlock::update_dice_decorations(game);
-                BlitzMove::build_sequence(&BlitzMoveParams::default())
+                BlitzMove::build_sequence(&BlitzMoveParams { rules: game.rules, ..Default::default() })
             } else {
                 Move::build_sequence(&MoveParams {
                     bloodlust_action: self.bloodlust_action,

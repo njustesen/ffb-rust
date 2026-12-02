@@ -548,7 +548,7 @@ impl StepEndSelecting {
                                             rules: game.rules,
                     }
                 } else {
-                    MoveParams::default()
+                    MoveParams { rules: game.rules, ..Default::default() }
                 };
                 let seq = Move::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)
@@ -561,9 +561,10 @@ impl StepEndSelecting {
                         move_stack: self.move_stack.clone(),
                         gaze_victim_id: self.gaze_victim_id.clone(),
                         move_start: self.move_start,
+                        rules: game.rules,
                     }
                 } else {
-                    BlitzMoveParams::default()
+                    BlitzMoveParams { rules: game.rules, ..Default::default() }
                 };
                 let seq = BlitzMove::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)

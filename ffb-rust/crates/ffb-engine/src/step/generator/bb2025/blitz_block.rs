@@ -82,13 +82,20 @@ impl BlitzBlock {
         seq.add(StepId::InitBlocking, init_params);
 
         // 2 GO_FOR_IT (blitz move GFI — goto STEADY_FOOTING on failure)
+        // Java generator/bb2020/BlitzBlock.java:30 fails this GO_FOR_IT straight to FALL_DOWN and
+        // has no STEADY_FOOTING step (the bb2020 StepGoForIt publishes INJURY_TYPE, not a
+        // SteadyFootingContext); bb2025/BlitzBlock.java goes through STEADY_FOOTING.
+        let steady_footing = params.rules != Rules::Bb2020;
         seq.add(StepId::GoForIt, vec![
-            StepParameter::GotoLabelOnFailure(labels::STEADY_FOOTING.into()),
+            StepParameter::GotoLabelOnFailure(
+                if steady_footing { labels::STEADY_FOOTING } else { labels::FALL_DOWN }.into()),
         ]);
         // 3 STEADY_FOOTING [STEADY_FOOTING] (goto FALL_DOWN on failure)
-        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-        ]);
+        if steady_footing {
+            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+            ]);
+        }
         // 4 FOUL_APPEARANCE — BB2025 only on the primary blitz; see `BlitzBlockParams::rules`.
         //
         // `bb2020/BlitzBlock.java:31-33` adds it here ONLY for a frenzy follow-up block; the
@@ -461,10 +468,22 @@ mod tests {
             vec![StepId::Tentacles, StepId::Shadowing, StepId::PickUp]);
         let bb2025 = BlitzBlock::build_sequence(&BlitzBlockParams::default());
         let bb2020 = BlitzBlock::build_sequence(&BlitzBlockParams { rules: Rules::Bb2020, ..Default::default() });
-        // Six entries are edition-gated: this PICK_UP, the FOUL_APPEARANCE below and DUMP_OFF are
-        // BB2025 only; the ball-and-chain GO_FOR_IT (`bb2020/BlitzBlock.java:89-90`) and the
-        // TENTACLES + SHADOWING pair after FOLLOWUP are BB2020 only.
-        assert_eq!(bb2020.len(), bb2025.len() - 3 + 3);
+        // Seven entries are edition-gated: this PICK_UP, the FOUL_APPEARANCE below, DUMP_OFF and
+        // the STEADY_FOOTING step after the first GO_FOR_IT are BB2025 only; the ball-and-chain
+        // GO_FOR_IT (`bb2020/BlitzBlock.java:89-90`) and the TENTACLES + SHADOWING pair after
+        // FOLLOWUP are BB2020 only.
+        assert_eq!(bb2020.len(), bb2025.len() - 4 + 3);
+    }
+
+    /// Java `generator/bb2020/BlitzBlock.java:30`: GO_FOR_IT fails straight to FALL_DOWN, with no
+    /// STEADY_FOOTING step labelled STEADY_FOOTING in between (bb2025 has one).
+    #[test]
+    fn bb2020_first_go_for_it_fails_to_fall_down() {
+        let bb2020 = BlitzBlock::build_sequence(&BlitzBlockParams { rules: Rules::Bb2020, ..Default::default() });
+        let gfi = bb2020.iter().find(|s| s.step_id == StepId::GoForIt).unwrap();
+        assert!(gfi.params.iter().any(|p| matches!(p, StepParameter::GotoLabelOnFailure(l) if l == labels::FALL_DOWN)));
+        assert!(!bb2020.iter().any(|s| s.label.as_deref() == Some(labels::STEADY_FOOTING)));
+        assert!(bb2020.iter().any(|s| s.label.as_deref() == Some(labels::FALL_DOWN)));
     }
 
     /// `bb2020/BlitzBlock.java:34-36`: HORNS, BLOCK_STATISTICS, DAUNTLESS and no DUMP_OFF (bb2020

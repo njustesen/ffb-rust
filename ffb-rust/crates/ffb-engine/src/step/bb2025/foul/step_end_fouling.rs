@@ -84,7 +84,7 @@ impl StepEndFouling {
                     util_server_steps::change_player_action(game, pid, action, false);
                 }
                 // Java: push Move sequence (bb2025)
-                let seq = Move::build_sequence(&MoveParams::default());
+                let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
                 // Java: actingPlayer.setHasFouled(false)
                 game.acting_player.has_fouled = false;
                 return StepOutcome::next().push_seq(seq);

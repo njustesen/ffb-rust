@@ -724,7 +724,7 @@ impl StepEndBlocking {
             UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
             ServerUtilBlock::update_dice_decorations(game);
             game.field_model.target_selection_state = None;
-            let seq = Move::build_sequence(&MoveParams::default());
+            let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 
@@ -732,7 +732,7 @@ impl StepEndBlocking {
         if player_action == Some(PlayerAction::Move) && next_move_possible {
             UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
             ServerUtilBlock::update_dice_decorations(game);
-            let seq = Move::build_sequence(&MoveParams::default());
+            let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 

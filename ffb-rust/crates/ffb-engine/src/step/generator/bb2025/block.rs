@@ -147,14 +147,21 @@ impl Block {
             StepParameter::GotoLabelOnEnd(fl.into()),
         ]);
         // 21 GO_FOR_IT (ball-and-chain GFI)
+        // Java generator/bb2020/Block.java:63 fails this GO_FOR_IT straight to NEXT and has no
+        // STEADY_FOOTING step (the bb2020 StepGoForIt publishes INJURY_TYPE, not a
+        // SteadyFootingContext); bb2025/Block.java goes through STEADY_FOOTING.
+        let steady_footing = params.rules != Rules::Bb2020;
         seq.add(StepId::GoForIt, vec![
-            StepParameter::GotoLabelOnFailure(labels::STEADY_FOOTING.into()),
+            StepParameter::GotoLabelOnFailure(
+                if steady_footing { labels::STEADY_FOOTING } else { labels::NEXT }.into()),
             StepParameter::BallAndChainGfi(true),
         ]);
         // 22 STEADY_FOOTING [STEADY_FOOTING] (goto NEXT label on failure)
-        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-            StepParameter::GotoLabelOnFailure(labels::NEXT.into()),
-        ]);
+        if steady_footing {
+            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+                StepParameter::GotoLabelOnFailure(labels::NEXT.into()),
+            ]);
+        }
         // 23 BLOCK_BALL_AND_CHAIN [NEXT]
         seq.add_labelled(StepId::BlockBallAndChain, labels::NEXT, vec![
             StepParameter::GotoLabelOnPushback(labels::PUSHBACK.into()),
@@ -335,12 +342,21 @@ mod tests {
             vec![StepId::Tentacles, StepId::Shadowing, StepId::PickUp]);
     }
 
-    /// Exactly two entries are edition-gated, in opposite directions: bb2020 loses the
-    /// TRICKSTER pick-up and gains the three follow-up steps.
+    /// Three places are edition-gated: bb2020 loses the TRICKSTER pick-up and the STEADY_FOOTING
+    /// step after the ball-and-chain GO_FOR_IT, and gains the three follow-up steps.
     #[test]
-    fn bb2020_block_gates_are_exactly_two() {
+    fn bb2020_block_gates_are_exactly_three() {
         let bb2025 = Block::build_sequence(&BlockParams::default());
         let bb2020 = Block::build_sequence(&BlockParams { rules: Rules::Bb2020, ..Default::default() });
-        assert_eq!(bb2020.len(), bb2025.len() - 1 + 3);
+        assert_eq!(bb2020.len(), bb2025.len() - 2 + 3);
+    }
+
+    /// Java `generator/bb2020/Block.java:63`: the ball-and-chain GO_FOR_IT fails straight to NEXT.
+    #[test]
+    fn bb2020_ball_and_chain_go_for_it_fails_to_next() {
+        let bb2020 = Block::build_sequence(&BlockParams { rules: Rules::Bb2020, ..Default::default() });
+        let gfi = bb2020.iter().find(|s| s.step_id == StepId::GoForIt).unwrap();
+        assert!(gfi.params.iter().any(|p| matches!(p, StepParameter::GotoLabelOnFailure(l) if l == labels::NEXT)));
+        assert!(!bb2020.iter().any(|s| s.label.as_deref() == Some(labels::STEADY_FOOTING)));
     }
 }
