@@ -7,7 +7,7 @@ Every step and edition where `make_step_for` builds another class than Java's `S
 that edition and the Java class whose port serves it today; `twin` = the Rust file of the edition's
 class with its code lines against the Java class's.
 
-**63 open rows: 0 with identical Java code, 5 that differ by 1-20 lines, 58 larger; 4 have no Rust twin file.**
+**55 open rows: 0 with identical Java code, 4 that differ by 1-20 lines, 51 larger; 4 have no Rust twin file.**
 
 | java diff | step | edition | Java class | served today by the port of | Rust twin | twin / Java lines |
 |---:|---|---|---|---|---|---:|
@@ -15,14 +15,9 @@ class with its code lines against the Java class's.
 | 15 | END_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepEndScatterPlayer.java` | `bb2025/ttm/StepEndScatterPlayer.java` | `bb2020/ttm/step_end_scatter_player.rs` | 83 / 98 |
 | 16 | MISSED_PASS | bb2020 | `bb2020/pass/StepMissedPass.java` | `bb2025/pass/StepMissedPass.java` | `bb2020/pass/step_missed_pass.rs` | 208 / 170 |
 | 17 | CATCH_SCATTER_THROW_IN | bb2020 | `bb2020/shared/StepCatchScatterThrowIn.java` | `bb2025/shared/StepCatchScatterThrowIn.java` | `bb2020/shared/step_catch_scatter_throw_in.rs` | 798 / 685 |
-| 19 | BREATHE_FIRE | bb2020 | `bb2020/StepBreatheFire.java` | `bb2025/block/StepBreatheFire.java` | `bb2020/step_breathe_fire.rs` | 204 / 167 |
-| 21 | END_INDUCEMENT | bb2020 | `bb2020/inducements/StepEndInducement.java` | `bb2025/inducements/StepEndInducement.java` | `bb2020/inducements/step_end_inducement.rs` | 102 / 100 |
 | 22 | BLOCK_BALL_AND_CHAIN | bb2016 | `bb2016/block/StepBlockBallAndChain.java` | `mixed/block/StepBlockBallAndChain.java` | `bb2016/block/step_block_ball_and_chain.rs` | 55 / 72 |
 | 23 | END_PASSING | bb2020 | `bb2020/pass/StepEndPassing.java` | `bb2025/pass/StepEndPassing.java` | `bb2020/pass/step_end_passing.rs` | 232 / 243 |
-| 23 | SELECT_BLITZ_TARGET | bb2020 | `bb2020/StepSelectBlitzTarget.java` | `bb2025/StepSelectBlitzTarget.java` | `bb2020/step_select_blitz_target.rs` | 156 / 233 |
 | 23 | WIZARD | bb2016 | `bb2016/StepWizard.java` | `mixed/StepWizard.java` | `bb2016/step_wizard.rs` | 148 / 146 |
-| 24 | SETUP | bb2020 | `bb2020/kickoff/StepSetup.java` | `bb2025/kickoff/StepSetup.java` | `bb2020/kickoff/step_setup.rs` | 104 / 116 |
-| 27 | GO_FOR_IT | bb2020 | `bb2020/move/StepGoForIt.java` | `bb2025/move/StepGoForIt.java` | `bb2020/move_/step_go_for_it.rs` | 210 / 217 |
 | 27 | SPECIAL_EFFECT | bb2020 | `bb2020/StepSpecialEffect.java` | `bb2025/special/StepSpecialEffect.java` | `bb2020/step_special_effect.rs` | 178 / 143 |
 | 28 | DISPATCH_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepDispatchScatterPlayer.java` | `bb2025/ttm/StepDispatchScatterPlayer.java` | `bb2020/ttm/step_dispatch_scatter_player.rs` | 84 / 113 |
 | 30 | END_FEEDING | bb2016 | `bb2016/StepEndFeeding.java` | `bb2025/shared/StepEndFeeding.java` | `bb2016/step_end_feeding.rs` | 79 / 76 |
@@ -44,7 +39,6 @@ class with its code lines against the Java class's.
 | 53 | INIT_MOVING | bb2020 | `bb2020/move/StepInitMoving.java` | `bb2025/move/StepInitMoving.java` | `bb2020/move_/step_init_moving.rs` | 265 / 306 |
 | 54 | BLOOD_LUST | bb2016 | `bb2016/StepBloodLust.java` | `bb2025/shared/StepBloodLust.java` | `bb2016/step_blood_lust.rs` | 126 / 57 |
 | 54 | RIGHT_STUFF | bb2020 | `bb2020/ttm/StepRightStuff.java` | `bb2025/ttm/StepRightStuff.java` | `bb2020/ttm/step_right_stuff.rs` | 243 / 182 |
-| 58 | SETUP | bb2016 | `bb2016/StepSetup.java` | `bb2025/kickoff/StepSetup.java` | `bb2016/step_setup.rs` | 133 / 140 |
 | 60 | INIT_INDUCEMENT | bb2016 | `bb2016/StepInitInducement.java` | `bb2025/inducements/StepInitInducement.java` | `bb2016/step_init_inducement.rs` | 103 / 141 |
 | 61 | INIT_SELECTING | bb2020 | `bb2020/shared/StepInitSelecting.java` | `bb2025/shared/StepInitSelecting.java` | `bb2020/shared/step_init_selecting.rs` | 187 / 442 |
 | 63 | PRAYERS | bb2020 | `bb2020/StepPrayers.java` | `bb2025/start/StepPrayers.java` | `bb2020/step_prayers.rs` | 90 / 76 |
@@ -60,10 +54,8 @@ class with its code lines against the Java class's.
 | 110 | DROP_FALLING_PLAYERS | bb2016 | `action/block/StepDropFallingPlayers.java` | `bb2025/shared/StepDropFallingPlayers.java` | **none** | 0 / 67 |
 | 110 | DROP_FALLING_PLAYERS | bb2020 | `action/block/StepDropFallingPlayers.java` | `bb2025/shared/StepDropFallingPlayers.java` | **none** | 0 / 67 |
 | 112 | END_MOVING | bb2020 | `bb2020/move/StepEndMoving.java` | `bb2025/move/StepEndMoving.java` | `bb2020/move_/step_end_moving.rs` | 308 / 252 |
-| 115 | JUMP | bb2020 | `bb2020/move/StepJump.java` | `bb2025/move/StepJump.java` | `bb2020/move_/step_jump.rs` | 177 / 282 |
 | 162 | END_TURN | bb2020 | `bb2020/StepEndTurn.java` | `bb2025/StepEndTurn.java` | `bb2020/step_end_turn.rs` | 312 / 823 |
 | 203 | INIT_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepInitScatterPlayer.java` | `bb2025/ttm/StepInitScatterPlayer.java` | `bb2020/ttm/step_init_scatter_player.rs` | 229 / 232 |
-| 223 | MOVE_DODGE | bb2020 | `bb2020/move/StepMoveDodge.java` | `bb2025/move/StepMoveDodge.java` | `bb2020/move_/step_move_dodge.rs` | 202 / 365 |
 | 266 | PASS | bb2016 | `bb2016/pass/StepPass.java` | `bb2025/pass/StepPass.java` | `bb2016/pass/step_pass.rs` | 251 / 235 |
 | 296 | BLOCK_ROLL_MULTIPLE | bb2020 | `bb2020/multiblock/StepBlockRollMultiple.java` | `bb2025/mutliblock/StepBlockRollMultiple.java` | `bb2020/multiblock/step_block_roll_multiple.rs` | 364 / 380 |
 | 314 | APOTHECARY | bb2020 | `bb2020/StepApothecary.java` | `bb2025/shared/StepApothecary.java` | `bb2020/step_apothecary.rs` | 343 / 312 |

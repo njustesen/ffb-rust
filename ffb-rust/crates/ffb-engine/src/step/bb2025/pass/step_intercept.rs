@@ -526,27 +526,19 @@ impl StepIntercept {
         }
 
         // Java: else if (interceptor != null) → intercept(interceptor, state)
-        // BB2020 splits what BB2025 fuses. `bb2020/pass/StepIntercept:179` sets
-        // `deflectionSuccessful = doIntercept` and stops the ball ONLY inside the `easyIntercept`
-        // branch, whereas `bb2025:179` sets `interceptionSuccessful` and stops the ball for every
-        // success. A BB2020 deflection therefore leaves the ball MOVING on the interceptor's square
-        // and the sequence carries on to StepCloudBurster (which may force a re-roll) and then to
-        // RESOLVE_PASS, which scatters it. This shared step runs for BOTH editions —
-        // `step/bb2020/pass/step_intercept.rs` is dead — so the difference is gated here rather
-        // than routed to the dead twin (see step/driver.rs for why routing does not work).
-        let is_bb2020 = game.rules == ffb_model::enums::Rules::Bb2020;
-        let mut easy = false;
+        // `bb2025:179` sets `interceptionSuccessful` and stops the ball for every success. (BB2020
+        // splits this: `deflectionSuccessful`, and the ball stops only on an easy intercept. That
+        // is `step/bb2020/pass/step_intercept.rs`, which the driver builds for a BB2020 game.)
         let interceptor_for_roll = if rerolled_away { None } else { self.interceptor_id(game) };
         let do_intercept = if let Some(ref interceptor_id) = interceptor_for_roll {
             // Roll the interception
-            let (success, easy_intercept) = self.intercept(interceptor_id, game, rng);
+            let (success, _easy_intercept) = self.intercept(interceptor_id, game, rng);
             // Java: WAITING_FOR_RE_ROLL → doNextStep = false.
             if let Some(prompt) = self.pending_prompt.take() {
                 return StepOutcome::cont().with_prompt(prompt);
             }
-            easy = easy_intercept;
             // Java: game.getFieldModel().setBallMoving(false) / setBombMoving(false)
-            let stops_the_ball = success && (!is_bb2020 || easy_intercept);
+            let stops_the_ball = success;
             if stops_the_ball {
                 let is_bomb = matches!(
                     game.thrower_action,
@@ -578,18 +570,10 @@ impl StepIntercept {
             // Java: getResult().setNextAction(StepAction.NEXT_STEP)
             let mut out = StepOutcome::next()
                 .publish(StepParameter::InterceptorId(interceptor_id));
-            if is_bb2020 {
-                // `PassState.deflectionSuccessful` — read by StepCloudBurster and StepResolvePass.
-                // BB2020 only counts an *easy* intercept as an outright catch.
-                out = out
-                    .publish(StepParameter::DeflectionSuccessful(true))
-                    .publish(StepParameter::InterceptionSuccessful(easy));
-            } else {
-                // `PassState.interceptionSuccessful` — BB2016/BB2025 treat every successful
-                // interception as a catch (`bb2025/StepIntercept:223`). StepResolvePass gates its
-                // ball-to-interceptor branch on THIS flag, not on "an interceptor id exists".
-                out = out.publish(StepParameter::InterceptionSuccessful(true));
-            }
+            // `PassState.interceptionSuccessful` — BB2016/BB2025 treat every successful
+            // interception as a catch (`bb2025/StepIntercept:223`). StepResolvePass gates its
+            // ball-to-interceptor branch on THIS flag, not on "an interceptor id exists".
+            out = out.publish(StepParameter::InterceptionSuccessful(true));
             out
         } else {
             // Java: doIntercept = false → getResult().setNextAction(StepAction.GOTO_LABEL, fGotoLabelOnFailure)
@@ -600,18 +584,7 @@ impl StepIntercept {
             // then teleported that ball onto the old interceptor without any roll (dwarf bb2025 seed
             // 45: the i=16 pass intercepted, and the unrelated i=17 pass put the ball on away_01 at
             // 13,7 while Java bounced it to 12,4). The bb2016 twin already published None here.
-            let mut out = StepOutcome::goto(&label).publish(StepParameter::InterceptorId(None));
-            if is_bb2020 {
-                // Java sets it on EVERY pass through the tail, not only on success:
-                // `bb2020/pass/StepIntercept.java:179` `state.setDeflectionSuccessful(doIntercept)`.
-                // That is what lets the Cloud Burster re-push OVERWRITE the first run's `true` with
-                // `false` when the forced re-roll fails. Publishing only the success case left the
-                // ball flagged as deflected, so the catch that followed carried the +1 "Deflected
-                // Pass" modifier and needed 4 instead of Java's 3 (high_elf bb2020 seed 45: the
-                // re-rolled catch of 3 succeeds in Java and failed here).
-                out = out.publish(StepParameter::DeflectionSuccessful(false));
-            }
-            out
+            StepOutcome::goto(&label).publish(StepParameter::InterceptorId(None))
         }
     }
 }
@@ -703,7 +676,7 @@ mod tests {
     /// pass and took two whole interception decisions where Java took one.
     #[test]
     fn a_re_pushed_step_re_asks_for_the_interceptor_only_in_bb2016() {
-        for rules in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+        for rules in [Rules::Bb2016, Rules::Bb2025] {
             let mut game = game_with_one_interceptor(rules);
 
             // First run: no choice made yet, so the dialog must be shown in EVERY edition.
@@ -750,7 +723,7 @@ mod tests {
     /// BB2016/BB2025 never set the flag in this step at all, so they must publish nothing.
     #[test]
     fn a_failed_interception_clears_deflection_successful_in_bb2020_only() {
-        for rules in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+        for rules in [Rules::Bb2016, Rules::Bb2025] {
             let mut game = game_with_one_interceptor(rules);
             let mut step = StepIntercept::new("fail".into());
             // Decline the interception: the tail takes the failure path with no interceptor.
@@ -846,7 +819,7 @@ mod tests {
         use ffb_model::enums::SkillId;
         use ffb_model::model::skill_def::SkillWithValue;
 
-        for (rules, expect_failure) in [(Rules::Bb2025, true), (Rules::Bb2020, false)] {
+        for (rules, expect_failure) in [(Rules::Bb2025, true)] {
             let mut home = test_team("home", 0);
             let mut away = test_team("away", 0);
 
@@ -895,7 +868,7 @@ mod tests {
         use ffb_model::enums::SkillId;
         use ffb_model::model::skill_def::SkillWithValue;
 
-        for rules in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+        for rules in [Rules::Bb2016, Rules::Bb2025] {
             let mut game = game_with_one_interceptor(rules);
             game.player_mut("opp1").unwrap().starting_skills = vec![SkillWithValue::new(SkillId::Yoink)];
             game.field_model.set_player_state("opp1", PS::new(ffb_model::enums::PS_STANDING));
@@ -1147,7 +1120,7 @@ mod tests {
     #[test]
     fn a_successful_bb2020_interception_deflects_while_bb2025_catches() {
         use ffb_model::enums::PlayerState as PS;
-        for (rules, ball_should_stop) in [(Rules::Bb2020, false), (Rules::Bb2025, true)] {
+        for (rules, ball_should_stop) in [(Rules::Bb2025, true)] {
             // Find a seed whose roll succeeds, then assert what the success DID.
             let mut proved = false;
             for seed in 0u64..40 {

@@ -33,7 +33,6 @@ INIT_MOVING	bb2020	java=bb2020/StepInitMoving	rust=bb2025/StepInitMoving
 INIT_SCATTER_PLAYER	bb2020	java=bb2020/StepInitScatterPlayer	rust=bb2025/StepInitScatterPlayer
 INIT_SELECTING	bb2020	java=bb2020/StepInitSelecting	rust=bb2025/StepInitSelecting
 INTERCEPT	bb2016	java=bb2016/StepIntercept	rust=bb2025/StepIntercept
-INTERCEPT	bb2020	java=bb2020/StepIntercept	rust=bb2025/StepIntercept
 MISSED_PASS	bb2020	java=bb2020/StepMissedPass	rust=bb2025/StepMissedPass
 MOVE_BALL_AND_CHAIN	bb2016	java=bb2016/StepMoveBallAndChain	rust=mixed/StepMoveBallAndChain
 PASS	bb2016	java=bb2016/StepPass	rust=bb2025/StepPass

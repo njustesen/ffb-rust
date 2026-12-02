@@ -317,6 +317,12 @@ def main():
     src = io.open(a.src, encoding="utf-8", newline="").read()
     crlf = "\r\n" in src
     src = src.replace("\r\n", "\n")
+    # Only the code is resolved. In the test module `rules` is usually a loop variable over the
+    # editions, not the game's edition: those tests are split by hand.
+    tests_at = src.find("#[cfg(test)]")
+    tests = "" if tests_at < 0 else src[tests_at:]
+    if tests_at >= 0:
+        src = src[:tests_at]
     masked = mask(src)
     count = 0
     out, last = [], 0
@@ -337,6 +343,7 @@ def main():
     for _ in range(3):
         src = resolve_ifs(propagate_aliases(src))
     src, left = generic(src)
+    src += tests
     if crlf:
         src = src.replace("\n", "\r\n")
     io.open(a.dst, "w", encoding="utf-8", newline="").write(src)
