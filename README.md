@@ -83,6 +83,20 @@ Then start the Swing client (`com.fumbbl.ffb.client.FantasyFootballClientAwt -pl
 -server localhost -port 22227`) or the headless `AiMain` agent, and create a game. No database is
 needed. `python -I scripts/gui_check.py --games 3` plays whole AI-vs-AI games through the server.
 
+### Play against a built-in agent
+
+The server can seat an agent as the second coach, so one Java client is enough:
+
+```bash
+python -I scripts/play_bot.py                  # the scripted agent
+python -I scripts/play_bot.py --agent model    # the learned policy (newest checkpoint in ml/game_bc/runs)
+```
+
+This starts the server with `FFB_BOT=<teamId>:<agent>` and one Swing client. Enter a game name,
+press Create and pick a team; the agent joins with its team and the game starts.
+`python -I scripts/gui_check.py --bot heuristic` plays whole games of the headless Java client
+against it.
+
 ## Parity
 
 The Java engine is the oracle. Each test game is played twice, once by each engine:
@@ -108,18 +122,22 @@ The Java engine is the oracle. Each test game is played twice, once by each engi
 
 | Check | Result |
 | --- | --- |
-| Mirror matches: every roster against itself, 3 editions | **329 / 330** identical, the other a Java crash (JD-002) |
-| Cross matches: roster against roster, 3 editions | **4,011 / 4,012** identical, the other a Java crash (JD-001) |
+| Mirror matches: every roster against itself, 3 editions | **330 / 330** identical |
+| Cross matches: roster against roster, 3 editions | **4,012 / 4,012** identical |
 | Star-player matches | **4,012 / 4,012** identical |
-| Skill squads: every skill each edition resolves | **121 / 121** squads, **411 / 411** skills fired (ledger of cert9) |
+| Skill squads: every skill each edition resolves | **121 / 121** squads, **410 / 411** skills fired (bb2016 Multiple Block is fielded but never used) |
 | Real games: FUMBBL replays re-simulated | **2,224 / 2,224** identical (1.14 M records) |
-| Client view: what the GUI shows, step by step | identical on every suite above, same two Java crashes aside |
+| Client view: what the GUI shows, step by step | identical on every suite above |
 | Java GUI client on the Rust server | plays whole games |
 | Unit tests | 15,000+ passing |
 
 The match and client-view rows are certification cert13 (2026-11-30): every suite on one frozen
-build, recorded in [cert_manifest.json](ffb-rust/docs/cert_manifest.json). In the two cells that are
-not identical, stock Java crashes; up to the crash, both engines' states and reports are identical.
+build, recorded in [cert_manifest.json](ffb-rust/docs/cert_manifest.json). Five of these games (four
+goblin mirror games, one underworld v dark elf game) end where stock Java throws an exception
+(JD-002, JD-001). Rust ports the defect and stops at the same state, and every step up to the stop is
+identical, so they count as matches; cert13 itself counted them as failures (329 / 330 and
+4,011 / 4,012), and those three cells were re-run on 2026-12-02 with the cert13 jar and a harness
+build that carries this verdict. The defects are tested apart from parity, see below.
 See [docs/HISTORY.md](ffb-rust/docs/HISTORY.md) for how each number was reached.
 
 ## Java defects
@@ -127,7 +145,9 @@ See [docs/HISTORY.md](ffb-rust/docs/HISTORY.md) for how each number was reached.
 Parity work turns up bugs in stock Java, where it does something no reading of the rules supports.
 Rust reproduces each one by default so the engines stay comparable, and where a fix exists it sits
 behind a flag on `Game::defect_fixes`. Each one is confirmed by a unit test that drives stock Java
-into it (`ffb-ai/.../defects/JavaDefectsTest.java`) and by a Rust test of the flag off and on. Details, evidence, the Rust side of each and the
+into it (`ffb-ai/.../defects/JavaDefectsTest.java`) and by a Rust test of the flag off and on
+(`ffb-engine/src/java_defects/`, run with `cargo test -p ffb-engine java_defect`). These are
+Java-defect tests, kept apart from the parity tests. Details, evidence, the Rust side of each and the
 suspects that turned out not to be defects are in [JAVA_DEFECTS.md](ffb-rust/docs/JAVA_DEFECTS.md).
 
 | ID | Edition | Defect | Rust fix flag |

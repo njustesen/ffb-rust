@@ -699,6 +699,7 @@ fn main() {
     let mut rust_total = std::time::Duration::ZERO;
     let mut rust_panics = 0usize;
     let mut java_crashes = 0usize;
+    let mut mirrored_crashes = 0usize;       // Java threw, Rust stopped at the same state: a match
     // Report-level verdict (report_compare.rs): advisory, printed next to PARITY, never folded in.
     let mut reports_identical = 0usize;
     let mut reports_differ = 0usize;
@@ -761,6 +762,10 @@ fn main() {
         }
 
         if result.matches {
+            if result.is_java_crash() {
+                mirrored_crashes += 1;
+                println!("  JAVA-CRASH seed={seed}: stock Java threw and Rust stopped at the same state (docs/JAVA_DEFECTS.md)");
+            }
             passed += 1;
             println!("✓ seed {seed} ({} vs {}) — {passed}/{total}", args.home, args.away);
         } else {
@@ -828,7 +833,10 @@ fn main() {
         String::new()
     };
     if java_crashes > 0 {
-        panic_note.push_str(&format!(" [{java_crashes} JAVA-CRASH(ES) — stock Java defects, counted as failures]"));
+        panic_note.push_str(&format!(" [{java_crashes} JAVA-CRASH(ES) that Rust did not mirror — counted as failures]"));
+    }
+    if mirrored_crashes > 0 {
+        panic_note.push_str(&format!(" [{mirrored_crashes} game(s) end at a stock-Java exception that Rust mirrors — identical up to the stop]"));
     }
 
     // The verdict ALWAYS goes to stdout, whatever it says. It used to go to stdout when green and

@@ -2,8 +2,6 @@ pub mod session_manager;
 pub mod server_communication;
 pub mod command_socket;
 pub mod commands;
-pub mod wire;
-pub mod wire_prompt;
 pub mod replay_session_manager;
 pub mod command_servlet;
 pub mod file_servlet;

@@ -267,7 +267,9 @@ impl StepEndSelecting {
                 };
                 StepOutcome::next().push_seq(seq)
             }
-            PlayerAction::Block => {
+            // Java: `case BLOCK: case MULTIPLE_BLOCK:` -- a bb2016 Multiple Block is an ordinary
+            // Block sequence; StepEndBlocking pushes the second one (MULTI_BLOCK_DEFENDER_ID).
+            PlayerAction::Block | PlayerAction::MultipleBlock => {
                 let seq = if with_parameter {
                     Block::build_sequence(&BlockParams {
                         block_defender_id: self.block_defender_id.clone(),
@@ -476,6 +478,23 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(!out.pushes.is_empty(), "BLOCK should push Block sequence");
+    }
+
+    /// Java bb2016 StepEndSelecting: `case BLOCK: case MULTIPLE_BLOCK:` push the same Block
+    /// sequence (Q6.9: Rust ended the action instead, so a declared Multiple Block did nothing).
+    #[test]
+    fn dispatch_multiple_block_pushes_the_block_sequence() {
+        let ids = |action: PlayerAction| {
+            let mut game = make_game();
+            let mut step = StepEndSelecting::new();
+            step.dispatch_player_action = Some(action);
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep);
+            out.pushes.iter().flatten().map(|s| format!("{:?}", s.step_id)).collect::<Vec<_>>()
+        };
+        let block = ids(PlayerAction::Block);
+        assert!(!block.is_empty());
+        assert_eq!(ids(PlayerAction::MultipleBlock), block);
     }
 
     #[test]

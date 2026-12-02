@@ -14,8 +14,25 @@ configuration flag on `Game::defect_fixes` (`ffb-model/src/model/java_defect_fix
 it on is not a parity measurement.
 
 **Every entry has a Rust flag and is confirmed by unit tests on both sides.** Each Rust test
-(`jd00N_*` in `ffb-engine`) runs the defect with the flag off (Java's behaviour) and on (the rules'),
-and `JavaDefectFixes::all_fixed()` turns every flag on. **On the Java side:**
+(`jd00N_*`) runs the defect with the flag off (Java's behaviour) and on (the rules'),
+and `JavaDefectFixes::all_fixed()` turns every flag on.
+
+**Java-defect tests are not parity tests and live apart from them.** The Rust ones are one file per
+defect in `ffb-rust/crates/ffb-engine/src/java_defects/` (`jd001_punt_distance.rs` …
+`jd010_getting_even.rs`). Each file is included by the test module of the step it exercises, as a
+module named `java_defect`, so it can use that step's private items:
+
+```bash
+cargo test -p ffb-engine java_defect              # only the Java-defect tests
+cargo test --workspace -- --skip java_defect      # everything else
+```
+
+**In the parity suites a defect is not a failure.** When stock Java throws and Rust, which ports the
+defect, stops at the same state, the game counts as a match if every step up to the stop agrees
+(`comparator.rs`, `MIRRORED_JAVA_CRASH`); the gate's verdict line names how many such games it held.
+A Java exception that Rust does not mirror (Rust plays on, or stops elsewhere) is still a failure.
+
+**On the Java side:**
 `ffb-java/ffb/ffb-ai/src/test/java/com/fumbbl/ffb/ai/defects/JavaDefectsTest.java` builds a headless
 game (`DefectFixture`: parity teams, scripted dice through the `Fortuna` delegate, the real step
 sequence driven with the client commands a coach sends) and asserts what the unmodified engine does.
@@ -326,14 +343,15 @@ JD-009 was withdrawn: see [Checked: not defects](#checked-not-defects).
 | **Effect** | A bb2016/bb2020 game with a Getting Even player cannot go on after a successful roll. |
 | **Found on** | arena game on FUMBBL replay 1832851's teams (bb2020), 2026-11-29 (HARDENING_BACKLOG Q6.6) |
 | **Rust flag** | `defect_fixes.getting_even_survives_missing_skill` (default `false` = defect) |
-| **Test** | Java test not written yet (Q6.6) |
+| **Test** | `jd010_bb2020GettingEvenHatredThrowsNpeAfterRecordingIt`: `Game.addHatred` on a bb2020 game throws the NPE, with the gained hatred already on the player's result |
 
 ### What Rust does
 
 `model_change_processor::add_hatred` records the hatred, then fails as Java does. Default: the step
 returns without going on (`StepOutcome::cont()`), so the driver's no-progress guard ends the game
 where Java's exception does (it used to `panic!`, which killed the whole arena process). Flag `true`:
-the hatred stays recorded and the game goes on without the temporary skill.
+the hatred stays recorded and the game goes on without the temporary skill. Rust test
+`jd010_bb2020_successful_getting_even_roll_stops_unless_fixed`.
 
 ---
 

@@ -153,6 +153,23 @@ impl StepInitSelecting {
                 .publish(StepParameter::UseAlternateLabel(true))
     }
 
+    /// Java's SKIP_STEP for a CLIENT_ACTING_PLAYER naming a player that cannot be selected (not on
+    /// the acting team, or not active): the game is untouched and the step waits again, which
+    /// here means showing the prompt it was waiting on once more.
+    fn skip_inactive_selection(&mut self, game: &mut Game) -> StepOutcome {
+        if let (Some(pid), Some(action)) =
+            (game.acting_player.player_id.clone(), game.acting_player.player_action)
+        {
+            match action {
+                PlayerAction::PassMove | PlayerAction::ThrowBomb =>
+                    return StepOutcome::cont().with_prompt(AgentPrompt::BombRethrow { player_id: pid }),
+                _ => {}
+            }
+        }
+        let eligible = crate::legal_actions::eligible_players_for_activation(game);
+        StepOutcome::cont().with_prompt(AgentPrompt::ActivatePlayer { eligible_players: eligible })
+    }
+
     /// The rest of `start` once the post-BLITZ_SELECT continuation does not apply.
     fn start_after_blitz_continuation(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         let acted = game.acting_player.has_moved
@@ -288,6 +305,17 @@ impl StepInitSelecting {
                 util_server_steps::change_player_action_to_none(game);
             }
             Action::ActivatePlayer { player_id, player_action, block_defender_id } => {
+                // Java StepInitSelecting (bb2020 / bb2025) CLIENT_ACTING_PLAYER: the command only
+                // selects a player when
+                //   game.getActingTeam() == selectedPlayer.getTeam()
+                //     && playerState != null && playerState.isActive()
+                // and is otherwise SKIP_STEP: nothing changes and the step keeps waiting. A player
+                // knocked down at the kick-off, after the turn-start refresh, is inactive all turn.
+                let selectable = game.is_active_team_player(player_id)
+                    && game.field_model.player_state(player_id).map_or(false, |ps| ps.is_active());
+                if !selectable {
+                    return self.skip_inactive_selection(game);
+                }
                 // A fired MOVE-form ball declaration acts as the immediate Pass / HandOff; only the
                 // declaration report below differs (see `PlayerActionChoice::split_fired`).
                 // Shot to Nothing rides on a plain PASS_MOVE declaration; its UseSkill is
@@ -1368,7 +1396,47 @@ mod tests {
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        let mut game = Game::new(home, away, Rules::Bb2025);
+        // "p1": an active player of the acting (home) team, the only kind CLIENT_ACTING_PLAYER
+        // selects (Java StepInitSelecting: acting team && playerState.isActive()).
+        game.home_playing = true;
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "p1".into(), name: "p1".into(), nr: 99, position_id: "pos".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            ..Default::default()
+        });
+        game.field_model.set_player_state("p1",
+            ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
+        game
+    }
+
+    /// Q6.5: Java (bb2020 / bb2025) answers a CLIENT_ACTING_PLAYER for a player that is not
+    /// active, or not on the acting team, with SKIP_STEP. The game is untouched and the step
+    /// asks again.
+    #[test]
+    fn an_inactive_or_opposing_player_cannot_be_activated() {
+        use ffb_model::enums::{PlayerState, PS_PRONE, PS_STANDING};
+        let mut game = make_game();
+        game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE));
+        game.team_away.players.push(ffb_model::model::player::Player {
+            id: "a1".into(), name: "a1".into(), nr: 1, position_id: "pos".into(),
+            ..Default::default()
+        });
+        game.field_model.set_player_state("a1", PlayerState::new(PS_STANDING).change_active(true));
+        for pid in ["p1", "a1", "nobody"] {
+            let mut step = StepInitSelecting::new("end_label".into());
+            let out = step.handle_command(&Action::ActivatePlayer {
+                player_id: pid.into(),
+                player_action: PlayerActionChoice::Move,
+                block_defender_id: None,
+            }, &mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::Continue, "{pid}: the step keeps waiting");
+            assert!(matches!(out.prompt, Some(AgentPrompt::ActivatePlayer { .. })), "{pid}: asks again");
+            assert!(out.published.is_empty(), "{pid}: nothing is published");
+            assert_eq!(game.acting_player.player_id, None, "{pid}: no acting player");
+            assert_eq!(step.dispatch_player_action, None);
+        }
+        assert_eq!(game.field_model.player_state("p1").unwrap(), PlayerState::new(PS_PRONE));
     }
 
     /// Java `StepInitSelecting.executeStep` sets NO next action for a plain MOVE declaration (only
@@ -1397,7 +1465,7 @@ mod tests {
             };
             if home { g.team_home.players.push(p); } else { g.team_away.players.push(p); }
             g.field_model.set_player_coordinate(id, FieldCoordinate::new(x, y));
-            g.field_model.set_player_state(id, PSt::new(if prone { PS_PRONE } else { PS_STANDING }));
+            g.field_model.set_player_state(id, PSt::new(if prone { PS_PRONE } else { PS_STANDING }).change_active(true));
         };
         mk("mover", 1, true, 13, 7, true, &mut game);
         let mut nr = 2;
@@ -1469,7 +1537,7 @@ mod tests {
             ..Default::default()
         });
         game.field_model.set_player_coordinate("h1", FieldCoordinate::new(12, 7));
-        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING).change_active(true));
 
         // Route A: the bridged declaration.
         let mut step = StepInitSelecting::new("end".into());
@@ -1519,7 +1587,7 @@ mod tests {
             ..Default::default()
         });
         game.field_model.set_player_coordinate("h1", FieldCoordinate::new(12, 7));
-        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING).change_active(true));
         crate::step::util_server_steps::change_player_action(
             &mut game, "h1", PlayerAction::PassMove, false);
 
@@ -1559,7 +1627,7 @@ mod tests {
             ..Default::default()
         });
         game.field_model.set_player_coordinate("h1", FieldCoordinate::new(12, 7));
-        game.field_model.set_player_state("h1", PlayerState::new(PS_PRONE));
+        game.field_model.set_player_state("h1", PlayerState::new(PS_PRONE).change_active(true));
 
         let mut step = StepInitSelecting::new("end".into());
         let out = step.handle_command(&Action::ActivatePlayer {
@@ -1601,7 +1669,7 @@ mod tests {
             ..Default::default()
         });
         game.field_model.set_player_coordinate("h1", FieldCoordinate::new(12, 7));
-        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING).change_active(true));
 
         let mut step = StepInitSelecting::new("end".into());
         let action = Action::ActivatePlayer {
@@ -1630,7 +1698,7 @@ mod tests {
             ..Default::default()
         });
         game2.field_model.set_player_coordinate("h1", FieldCoordinate::new(12, 7));
-        game2.field_model.set_player_state("h1", PlayerState::new(PS_PRONE));
+        game2.field_model.set_player_state("h1", PlayerState::new(PS_PRONE).change_active(true));
         let mut step2 = StepInitSelecting::new("end".into());
         let out2 = step2.handle_command(&Action::ActivatePlayer {
             player_id: "h1".into(), player_action: PlayerActionChoice::Blitz, block_defender_id: None,
@@ -1804,7 +1872,7 @@ mod tests {
     fn activate_prone_player_blitz_dispatches_blitz_select_and_gotos() {
         use ffb_model::enums::{PS_PRONE, PlayerState};
         let mut game = make_game();
-        game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE).change_active(true));
         // NOTE: the acting player must NOT already be "p1" — Java sets standingUp only inside
         // `if (newPlayer != oldPlayer)`, so pre-assigning the same id would make this a re-dispatch.
         game.acting_player.player_id = None;
@@ -1846,7 +1914,7 @@ mod tests {
         game.field_model.set_player_coordinate("atk", FieldCoordinate::new(5, 5));
         game.field_model.set_player_coordinate("def", FieldCoordinate::new(6, 5));
         game.field_model.set_player_state("atk", PlayerState::new(PS_STANDING).change_active(true));
-        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING).change_active(true));
         game.acting_player.player_id = Some("atk".into());
         game.acting_player.player_action = Some(PlayerAction::BlitzMove);
         game.defender_id = Some("def".into());
@@ -1927,7 +1995,7 @@ mod tests {
         // A prone Blitz with NO target must NOT stand up: Java resolves the blitz target before the
         // stand-up, so a null-target blitz (BLITZ_TARGET_NONE) ends the turn with the player prone.
         let mut game = make_game();
-        game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE).change_active(true));
         game.acting_player.player_id = Some("p1".into());
         let mut step = StepInitSelecting::new("end_label".into());
         let action = Action::ActivatePlayer {
@@ -1957,7 +2025,7 @@ mod tests {
             ..Default::default()
         });
         game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
-        game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_PRONE).change_active(true));
         // NOTE: the acting player must NOT already be "p1" — Java sets standingUp only inside
         // `if (newPlayer != oldPlayer)`, so pre-assigning the same id would make this a re-dispatch.
         game.acting_player.player_id = None;
@@ -1977,7 +2045,7 @@ mod tests {
         use ffb_model::enums::{PS_STANDING, PlayerState};
         // A standing player's Blitz still force-gotos (skips StandUp) — the fix only changes prone.
         let mut game = make_game();
-        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING).change_active(true));
         game.acting_player.player_id = Some("p1".into());
         let mut step = StepInitSelecting::new("end_label".into());
         let action = Action::ActivatePlayer {
@@ -2070,7 +2138,7 @@ mod tests {
         game.field_model.set_player_coordinate("n1", FieldCoordinate::new(10, 7));
         game.field_model.set_player_state("n1", PlayerState::new(PS_STANDING).change_active(true));
         game.field_model.set_player_coordinate("a1", FieldCoordinate::new(11, 7));
-        game.field_model.set_player_state("a1", PlayerState::new(PS_PRONE));
+        game.field_model.set_player_state("a1", PlayerState::new(PS_PRONE).change_active(true));
         game.home_playing = true;
         let mut step = StepInitSelecting::new("end".into());
         let out = step.handle_command(&Action::ActivatePlayer {
@@ -2103,7 +2171,7 @@ mod tests {
             ..Default::default()
         });
         game.field_model.set_player_coordinate("g1", FieldCoordinate::new(10, 7));
-        game.field_model.set_player_state("g1", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_state("g1", PlayerState::new(PS_STANDING).change_active(true));
         game.home_playing = true;
         let mut step = StepInitSelecting::new("end".into());
         step.handle_command(&Action::ActivatePlayer {

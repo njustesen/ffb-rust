@@ -53,7 +53,7 @@ fn model_sync_json(command_nr: i64, changes: &ModelChangeList, reports: &[serde_
 /// Prompts that Java answers without a dialog: the client acts from the turn mode, acting player
 /// or the field's move/pushback squares. Every other prompt corresponds to a Java
 /// `UtilServerDialog.showDialog`.
-fn prompt_without_dialog(prompt: &ffb_model::prompts::AgentPrompt) -> bool {
+pub fn prompt_without_dialog(prompt: &ffb_model::prompts::AgentPrompt) -> bool {
     use ffb_model::prompts::AgentPrompt as P;
     matches!(
         prompt,

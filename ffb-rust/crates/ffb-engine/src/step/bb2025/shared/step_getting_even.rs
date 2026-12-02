@@ -205,6 +205,12 @@ mod tests {
         panic!("no seed for d6={}", target);
     }
 
+    /// The Java-defect test of this step lives in `src/java_defects/` (docs/JAVA_DEFECTS.md).
+    mod java_defect {
+        use super::*;
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/java_defects/jd010_getting_even.rs"));
+    }
+
     /// Java: on a failed roll (roll < MINIMUM_ROLL), StepGettingEven.executeStep offers a
     /// re-roll via UtilServerReRoll.askForReRollIfAvailable and sets nextAction=CONTINUE
     /// when one is available, instead of unconditionally proceeding to NEXT_STEP.

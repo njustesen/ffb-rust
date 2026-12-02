@@ -871,10 +871,12 @@ pub fn dialog_question(game: &Game, d: &Value) -> Option<(&'static str, Option<b
             // "own" false: the defender's coach will pick the die; the attacker's coach (the team the
             // dialog names) may still re-roll first
             let own = d["nrOfDice"].as_i64().unwrap_or(0) >= 0;
-            if src.is_empty() {
+            let (team, alt) = ways(&src);
+            // (a skill that re-rolls block dice -- Pro, Brawler -- is offered in
+            // `reRollActionToSourceMap` alone when the team has no re-roll to use)
+            if !team && !alt {
                 return None; // nothing to re-roll
             }
-            let (team, alt) = ways(&src);
             ("reroll", team_home(d["choosingTeamId"].as_str()), json!({"action": "Block", "min": 0, "fumble": false, "sources": src, "team": team, "alt": alt, "dice": d["blockRoll"], "own": own}))
         }
         // the same two questions as older rule sets ask them: the ways to re-roll are flags

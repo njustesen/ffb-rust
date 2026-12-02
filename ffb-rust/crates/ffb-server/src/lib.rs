@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod bot;
 pub mod commandline;
 pub mod db;
 pub mod fantasy_football_server;

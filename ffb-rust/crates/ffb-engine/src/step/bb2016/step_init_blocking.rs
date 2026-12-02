@@ -121,6 +121,15 @@ impl StepInitBlocking {
     }
 }
 
+impl StepInitBlocking {
+    /// Java: a CLIENT_BLOCK naming the first target of a Multiple Block (MULTI_BLOCK_DEFENDER_ID)
+    /// is not taken -- the command stays unhandled and the step keeps waiting for another one.
+    fn wait_for_another_target(&self, game: &Game) -> StepOutcome {
+        let attacker_id = game.acting_player.player_id.clone().unwrap_or_default();
+        StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::BlockTarget { attacker_id })
+    }
+}
+
 impl Default for StepInitBlocking {
     fn default() -> Self { Self::new() }
 }
@@ -146,7 +155,7 @@ impl Step for StepInitBlocking {
                     self.using_stab = false;
                     self.execute_step(game)
                 } else {
-                    StepOutcome::next()
+                    self.wait_for_another_target(game)
                 }
             }
             Action::Stab { defender_id } => {
@@ -156,7 +165,7 @@ impl Step for StepInitBlocking {
                     self.using_stab = true;
                     self.execute_step(game)
                 } else {
-                    StepOutcome::next()
+                    self.wait_for_another_target(game)
                 }
             }
             _ => StepOutcome::next(),
@@ -229,6 +238,31 @@ mod tests {
         assert!(matches!(outcome.action, StepAction::NextStep));
         assert_eq!(game.field_model.player_state("def").unwrap().base(), PS_BLOCKED);
         assert_eq!(game.defender_id.as_deref(), Some("def"));
+    }
+
+    /// Java bb2016 StepInitBlocking CLIENT_BLOCK: `fMultiBlockDefenderId == null ||
+    /// !fMultiBlockDefenderId.equals(defenderId)` -- the first target of a Multiple Block cannot be
+    /// the second; the command is not taken and the step waits on (Q6.9).
+    #[test]
+    fn the_second_block_of_a_multiple_block_refuses_the_first_target() {
+        use crate::action::Action;
+        let mut step = StepInitBlocking::new();
+        step.set_parameter(&StepParameter::GotoLabelOnEnd("end".into()));
+        step.set_parameter(&StepParameter::MultiBlockDefenderId(Some("def".into())));
+        let mut game = make_game();
+        add_player(&mut game, "def");
+        add_player(&mut game, "other");
+        game.acting_player.player_id = Some("att".into());
+        let mut rng = GameRng::new(0);
+        let waiting = step.start(&mut game, &mut rng);
+        assert!(matches!(waiting.action, StepAction::Continue));
+        let refused = step.handle_command(&Action::Block { defender_id: "def".into() }, &mut game, &mut rng);
+        assert!(matches!(refused.action, StepAction::Continue), "the step keeps waiting");
+        assert!(matches!(refused.prompt, Some(ffb_model::prompts::AgentPrompt::BlockTarget { .. })));
+        assert_eq!(game.defender_id, None);
+        let taken = step.handle_command(&Action::Block { defender_id: "other".into() }, &mut game, &mut rng);
+        assert!(matches!(taken.action, StepAction::NextStep));
+        assert_eq!(game.defender_id.as_deref(), Some("other"));
     }
 
     #[test]

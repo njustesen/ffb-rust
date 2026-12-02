@@ -13,9 +13,16 @@ pub struct CompareResult {
     pub java_hash: String,
     pub rust_hash: String,
     /// Set when either game did not end normally (§Q1.2): e.g. "java java_crash", "rust stalled",
-    /// "java cleared 2 dialog loop(s)". An aborted game never counts as a match.
+    /// "java cleared 2 dialog loop(s)". An aborted game never counts as a match, with one
+    /// exception: a Java exception that Rust mirrors by stopping (`MIRRORED_JAVA_CRASH`), where
+    /// both logs agree step for step up to the stop.
     pub abort: Option<String>,
 }
+
+/// The aborts of a game in which stock Java threw (a documented defect, `docs/JAVA_DEFECTS.md`) and
+/// Rust, which ports the defect, stopped: by the harness's no-progress guard ("stalled", JD-002) or
+/// with the step left waiting and nothing to ask ("no_prompt", JD-001).
+pub const MIRRORED_JAVA_CRASH: [&str; 2] = ["java java_crash, rust stalled", "java java_crash, rust no_prompt"];
 
 impl CompareResult {
     /// The abort was a Java engine exception (a stock-Java defect, `docs/JAVA_DEFECTS.md`).
@@ -95,13 +102,17 @@ pub fn compare_lines(java_lines: &[LogLine], rust_lines: &[LogLine]) -> CompareR
     });
     let starts_agree = start_hash(java_lines) == start_hash(rust_lines);
     let abort = abort_reason(java_lines, rust_lines);
+    // A stock-Java exception (docs/JAVA_DEFECTS.md) that Rust mirrors by stopping is parity: the
+    // defect is ported, and every step up to the stop is compared below like any other game. The
+    // defect itself is asserted by the Java-defect tests (JavaDefectsTest, `java_defects/`), not here.
+    let mirrored_crash = abort.as_deref().map_or(false, |a| MIRRORED_JAVA_CRASH.contains(&a));
 
     if first_step_diff.is_none()
         && java_steps.len() == rust_steps.len()
         && starts_agree
         && !java_hash.is_empty()
         && java_hash == rust_hash
-        && abort.is_none()
+        && (abort.is_none() || mirrored_crash)
     {
         let n = java_lines.len();
         return CompareResult {
@@ -113,7 +124,7 @@ pub fn compare_lines(java_lines: &[LogLine], rust_lines: &[LogLine]) -> CompareR
             rust_event_count: rust_lines.len(),
             java_hash,
             rust_hash,
-            abort: None,
+            abort,
         };
     }
 
@@ -226,6 +237,27 @@ mod tests {
         let java = vec![start("s"), step(1, "a", "b"), end_with("b", Some("java_crash"), Some(0))];
         let rust = vec![start("s"), step(1, "a", "b"), end_with("b", Some("stalled"), None)];
         assert!(compare_lines(&java, &rust).is_java_crash());
+    }
+
+    /// A Java exception that Rust mirrors by stopping is a match when every step agrees; it is not
+    /// one when Rust played on, when the states differ, or when Java also cleared a dialog loop.
+    #[test]
+    fn a_mirrored_java_crash_matches_only_when_every_step_agrees() {
+        let java = vec![start("s"), step(1, "a", "b"), end_with("b", Some("java_crash"), Some(0))];
+        let rust = vec![start("s"), step(1, "a", "b"), end_with("b", Some("stalled"), None)];
+        let r = compare_lines(&java, &rust);
+        assert!(r.matches && r.is_java_crash());
+        let waiting = vec![start("s"), step(1, "a", "b"), end_with("b", Some("no_prompt"), None)];
+        assert!(compare_lines(&java, &waiting).matches);
+
+        let played_on = vec![start("s"), step(1, "a", "b"), end("b")];
+        assert!(!compare_lines(&java, &played_on).matches, "Rust finished a game Java could not");
+        let other_state = vec![start("s"), step(1, "a", "X"), end_with("X", Some("stalled"), None)];
+        assert!(!compare_lines(&java, &other_state).matches);
+        let extra_step = vec![start("s"), step(1, "a", "b"), step(2, "b", "b"), end_with("b", Some("stalled"), None)];
+        assert!(!compare_lines(&java, &extra_step).matches);
+        let looped = vec![start("s"), step(1, "a", "b"), end_with("b", Some("java_crash"), Some(1))];
+        assert!(!compare_lines(&looped, &rust).matches);
     }
 
     #[test]

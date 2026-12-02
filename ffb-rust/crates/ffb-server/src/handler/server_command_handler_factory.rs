@@ -171,6 +171,10 @@ pub struct ServerCommandHandlerFactory {
     communication_handle: ServerCommunication,
     upload_game_handler: ServerCommandHandlerUploadGame,
     user_settings_handler: ServerCommandHandlerUserSettings,
+    /// `FFB_BOT`: the built-in agent that takes the second coach's seat (see `bot.rs`).
+    pub bot_configs: Vec<crate::bot::BotConfig>,
+    /// The bots seated, by game id.
+    bots: Arc<Mutex<crate::bot::BotTable>>,
 }
 
 impl ServerCommandHandlerFactory {
@@ -242,6 +246,21 @@ impl ServerCommandHandlerFactory {
         }
         let team_setup_cache = Arc::new(team_setup_cache);
         let client_properties: Arc<Vec<(String, String)>> = Arc::new(Vec::new());
+        // `FFB_BOT_GAME`: the agents' own game, opened through the ordinary dispatch queue.
+        if let Ok(name) = std::env::var("FFB_BOT_GAME") {
+            if !name.trim().is_empty() {
+                let command = crate::net::commands::internal_server_command_join_approved::InternalServerCommandJoinApproved {
+                    game_id: 0,
+                    game_name: name.trim().to_string(),
+                    coach: String::new(),
+                    team_id: String::new(),
+                    client_mode: "SPECTATOR".to_string(),
+                    account_properties: Vec::new(),
+                };
+                let _ = dispatch_tx.send(ReceivedCommand::new_internal(
+                    AnyInternalServerCommand::JoinApproved(command), crate::bot::HOST_SESSION));
+            }
+        }
         let join_handler = ServerCommandHandlerJoin::new(
             Arc::clone(&game_cache),
             Arc::clone(&session_manager),
@@ -473,7 +492,129 @@ impl ServerCommandHandlerFactory {
             communication_handle,
             upload_game_handler,
             user_settings_handler,
+            bot_configs: crate::bot::BotConfig::from_env(),
+            bots: Arc::new(Mutex::new(crate::bot::BotTable::default())),
         }
+    }
+
+    /// `FFB_BOT` (see `bot.rs`). One agent configured: once the first coach has joined a new game
+    /// with a team, the agent joins it with its own team. Two agents configured: they take both
+    /// seats of a game nobody has brought a team to (a spectator's game, or `FFB_BOT_GAME`). An
+    /// agent joins through the same `JoinApproved` handler, on a session nobody listens to.
+    async fn seat_bots(&self, joined: &crate::net::commands::internal_server_command_join_approved::InternalServerCommandJoinApproved) {
+        if self.bot_configs.is_empty() {
+            return;
+        }
+        let game_id = {
+            let gc = self.game_cache.lock().unwrap();
+            if joined.game_id > 0 {
+                joined.game_id
+            } else {
+                match gc.get_game_state_by_name(joined.get_game_name()) {
+                    Some(gs) => gs.get_id(),
+                    None => return,
+                }
+            }
+        };
+        if self.bots.lock().unwrap().seats.contains_key(&game_id) {
+            return;
+        }
+        let teams_present = {
+            let gc = self.game_cache.lock().unwrap();
+            let Some(gs) = gc.get_game_state_by_id(game_id) else { return };
+            let Some(game) = gs.get_game() else { return };
+            if gs.is_started() {
+                return;
+            }
+            let ids = [game.team_home.id.clone(), game.team_away.id.clone()];
+            if ids.iter().any(|id| self.bot_configs.iter().any(|c| &c.team_id == id)) {
+                return;
+            }
+            ids.iter().filter(|id| !id.is_empty()).count()
+        };
+        // one agent waits for a coach's team, two agents for a game without teams
+        if teams_present + self.bot_configs.len() != 2 {
+            return;
+        }
+        let mut seats = Vec::new();
+        for (index, config) in self.bot_configs.iter().enumerate() {
+            let team = match GameCache::get_team_by_id(&config.team_id, &self.team_cache, &self.roster_cache) {
+                Ok(team) => team,
+                Err(e) => {
+                    log::error!("FFB_BOT: team {} cannot be loaded: {e:?}", config.team_id);
+                    return;
+                }
+            };
+            let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+            tokio::spawn(async move { while rx.recv().await.is_some() {} });
+            let command = crate::net::commands::internal_server_command_join_approved::InternalServerCommandJoinApproved {
+                game_id,
+                game_name: joined.get_game_name().to_string(),
+                coach: team.coach.clone(),
+                team_id: config.team_id.clone(),
+                client_mode: "PLAYER".to_string(),
+                account_properties: Vec::new(),
+            };
+            log::info!("game {game_id}: bot {} ({}) joins with team {}", team.coach, config.agent, config.team_id);
+            self.join_approved_handler.handle_command(&command, crate::bot::session_id(game_id, index), tx).await;
+            let side = {
+                let gc = self.game_cache.lock().unwrap();
+                match gc.get_game_state_by_id(game_id).and_then(|gs| gs.get_game()) {
+                    Some(game) if game.team_home.id == config.team_id => TeamSide::Home,
+                    Some(game) if game.team_away.id == config.team_id => TeamSide::Away,
+                    _ => {
+                        log::error!("game {game_id}: the bot's team {} was not attached", config.team_id);
+                        return;
+                    }
+                }
+            };
+            let seed = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1)
+                .wrapping_add(index as u64);
+            match crate::bot::BotSeat::new(side, &config.agent, seed) {
+                Ok(seat) => seats.push(seat),
+                Err(e) => {
+                    log::error!("FFB_BOT: {e}");
+                    return;
+                }
+            }
+        }
+        self.bots.lock().unwrap().seats.insert(game_id, seats);
+        self.kick_bots(game_id);
+    }
+
+    /// `FFB_BOT_GAME=<name>` with two agents configured: a game of that name is created at start-up
+    /// and the agents play it (spectators may join it by name).
+    async fn start_bot_game(&self, command: &crate::net::commands::internal_server_command_join_approved::InternalServerCommandJoinApproved) {
+        {
+            let mut gc = self.game_cache.lock().unwrap();
+            if gc.get_game_state_by_name(command.get_game_name()).is_none() {
+                let id = gc.create_game_state();
+                gc.map_game_name_to_id(command.get_game_name().to_string(), id);
+            }
+        }
+        self.seat_bots(command).await;
+    }
+
+    /// Lets the agents seated in this game answer for as long as the engine waits for one of them
+    /// (a background task, one command per `FFB_BOT_DELAY_MS`); every answer is synced to the
+    /// clients like a coach's command.
+    fn kick_bots(&self, game_id: i64) {
+        {
+            let mut table = self.bots.lock().unwrap();
+            if !table.seats.contains_key(&game_id) || !table.running.insert(game_id) {
+                return;
+            }
+        }
+        tokio::spawn(crate::bot::play(
+            Arc::clone(&self.game_cache),
+            Arc::clone(&self.session_manager),
+            Arc::clone(&self.bots),
+            game_id,
+            crate::bot::delay(),
+        ));
     }
 
     /// Java: `handleCommand(ReceivedCommand)` — the main dispatch entry point.
@@ -812,6 +953,7 @@ impl ServerCommandHandlerFactory {
         );
         // Java: the step's model changes reach the clients via `UtilServerGame.syncGameModel`.
         crate::util::server_game_sync::sync_game(gs, &self.session_manager);
+        self.kick_bots(game_id);
         if gs.is_finished() {
             if let Some(g) = gs.get_game() {
                 log::info!(
@@ -870,10 +1012,15 @@ impl ServerCommandHandlerFactory {
                 // is fetched back out of `SessionManager` by id (Phase ZZ's `sender_for`
                 // accessor) — this only succeeds for a session that's already registered
                 // (e.g. one `ServerCommandHandlerJoin` redispatched this command for).
+                if session_id == crate::bot::HOST_SESSION {
+                    self.start_bot_game(&cmd).await;
+                    return;
+                }
                 let sender = { self.session_manager.lock().unwrap().sender_for(session_id) };
                 match sender {
                     Some(sender) => {
                         self.join_approved_handler.handle_command(&cmd, session_id, sender).await;
+                        self.seat_bots(&cmd).await;
                     }
                     None => {
                         log::warn!(

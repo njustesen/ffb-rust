@@ -713,6 +713,7 @@ dependencies = [
  "env_logger",
  "ffb-engine",
  "ffb-model",
+ "ffb-parity",
  "ffb-protocol",
  "log",
  "mysql_async",

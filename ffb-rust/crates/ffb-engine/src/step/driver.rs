@@ -1621,12 +1621,28 @@ impl DriverGameState {
         );
     }
 
+    /// Q6.8 audit (FFB_REROLL_AUDIT): a bb2025 re-roll offer and the dialog shown with it. Java
+    /// shows DialogReRollPropertiesParameter (or the block-roll dialog) wherever it offers one.
+    fn audit_re_roll_dialog(&self, step: StepId, prompt: Option<&ffb_model::prompts::AgentPrompt>) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var_os("FFB_REROLL_AUDIT").is_some()) {
+            return;
+        }
+        if let Some(ffb_model::prompts::AgentPrompt::ReRollOffer { action, .. }) = prompt {
+            let dialog = self.game.dialog_parameter.as_ref()
+                .map(|d| { let t = format!("{d:?}"); t.split(|c| c == '(' || c == ' ' || c == '{').next().unwrap_or("").to_string() })
+                .unwrap_or_else(|| "none".into());
+            eprintln!("RRAUDIT rules={:?} step={step:?} action={action} dialog={dialog}", self.game.rules);
+        }
+    }
+
     fn dispatch(&mut self, entry: DriverStepEntry, action: Action, outcome: StepOutcome) {
         self.waiting_for_command = matches!(outcome.action, StepAction::Continue);
         match outcome.action {
             StepAction::NextStep => {}
             StepAction::Continue | StepAction::Repeat => {
                 self.probe_state(entry.step.id(), outcome.prompt.as_ref());
+                self.audit_re_roll_dialog(entry.step.id(), outcome.prompt.as_ref());
                 self.pending_prompt = outcome.prompt;
                 self.current = Some(entry);
             }
@@ -1649,6 +1665,7 @@ impl DriverGameState {
             StepAction::NextStep => {}
             StepAction::Continue | StepAction::Repeat => {
                 self.probe_state(entry.step.id(), outcome.prompt.as_ref());
+                self.audit_re_roll_dialog(entry.step.id(), outcome.prompt.as_ref());
                 self.pending_prompt = outcome.prompt;
                 self.current = Some(entry);
             }

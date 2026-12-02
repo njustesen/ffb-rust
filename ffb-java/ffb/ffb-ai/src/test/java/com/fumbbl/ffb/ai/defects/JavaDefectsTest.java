@@ -303,6 +303,24 @@ class JavaDefectsTest {
 
 	// ── Suspect: bb2020 kicked player landing in the crowd (not a defect) ────────────────────────
 
+	// ── JD-010 ──────────────────────────────────────────────────────────────────────────────────
+
+	/**
+	 * JD-010: bb2020 (and bb2016). A successful Getting Even roll calls Game.addHatred, which records
+	 * the gained hatred and then asks the ruleset for the skill with canBeGainedByGettingEven. Only
+	 * bb2025 defines one, so FieldModel.addHatred dereferences null.
+	 */
+	@Test
+	void jd010_bb2020GettingEvenHatredThrowsNpeAfterRecordingIt() throws Exception {
+		DefectFixture f = DefectFixture.create("BB2020", "human");
+		Player<?> player = f.home(1);
+		com.fumbbl.ffb.model.Keyword keyword = com.fumbbl.ffb.model.Keyword.BEASTMAN;
+
+		assertThrows(NullPointerException.class, () -> f.game.addHatred(player, keyword));
+		assertTrue(f.game.getGameResult().getPlayerResult(player).getGainedHatred().contains(keyword),
+			"DEFECT: the hatred is recorded before the exception");
+	}
+
 	/**
 	 * bb2020 StepDispatchScatterPlayer consumes IS_KICKED_PLAYER and does not hand it on, so
 	 * INIT_SCATTER_PLAYER's kicked-player crowd arm (InjuryTypeKTMCrowd) never runs and a kicked

@@ -8,6 +8,30 @@ done-criterion; tick it only when that criterion is met and the change is commit
 `[!]` blocked (reason + what decision is needed).
 
 ## RESUME HERE
+**User decisions 2026-12-02.** (1) Q4.3: the server hosts BB2025 only, as Java's standalone server
+does -- no ruleset setting; the bb2020 / bb2016 re-roll dialogs (Q6.8 rest), UseIgors,
+SelectCardToBuy and the bb2016 KICK_TEAM_MATE decode are therefore not needed on the server.
+(2) Q4.6: the Rust server gets what the Java server has (persistence / resume, turn timer, DB
+login, FUMBBL mode, spectators / replays) plus human v agent and agent v agent. The last two are
+done (`bot.rs`: `FFB_BOT=<team>[:agent][,<team>[:agent]]`, `FFB_BOT_GAME`, `FFB_BOT_DELAY_MS`;
+`gui_check.py --bot` / `--bots`); the Java features are the open part of Q4.6, port 1:1. (3) Q6.3:
+dead code may go where parity with Java does not need it: `net/wire.rs` and `net/wire_prompt.rs`
+are deleted (hand-rolled, unused); `ffb-client` stays (it is the port of Java's client logic and
+`ffb-parity --network` uses it).
+
+**2026-12-02 16:37: cert14 RUNNING** on the frozen pair `D:/ffb_star/bin/*cert14*` (chains
+`D:/ffb_scratch/cert14/cert14_chain.cmd` + `view14_chain.cmd`, logs `../cert14_chain.log` and
+`../view14_chain.log`, resumable by re-running the .cmd; about 15 hours). It holds Q6.5, Q6.6, Q6.7,
+the mirrored-Java-crash verdict and the AiMain dialog-owner fix. **Until it ends: no Maven, no edits
+to `scripts/view_suite.py` / `client_view_check.py`.** Then `python -I scripts/cert_tally.py cert14`,
+manifest, README, skill ledger. **Next item: Q6.9** -- engine half done after the freeze (inert until
+an agent declares it: bb2016 `StepEndSelecting` MULTIPLE_BLOCK arm, `StepInitBlocking` keeps waiting
+on a repeated first target); open = the mirrored agent half (offer MULTIPLE_BLOCK in bb2016 on
+`canBlockMoreThanOnce` in `legal_actions/mod.rs` and ParityRunner `computeEligiblePlayers`; first
+target as an ordinary block, second target at the second InitBlocking wait excluding the first, no
+synchronous multi-block command), gates bb2016 amazon_sk / dwarf_sk / khemri_sk + a Horkon star job,
+`skill_ledger.py run --kinds skill`, then cert15.
+
 **TOP PRIORITY (user, 2026-11-29: "We need to work on this asap") — hiring star players and
 mercenaries before the game.** **Step (1) engine part DONE 2026-11-29 (see Log), uncommitted:**
 `Action::BuyInducements` now carries `star_player_position_ids`, `mercenary_position_ids` and
@@ -42,9 +66,9 @@ cert13`: star 4,012/4,012, skill 121/121, view-cross 4,012/4,012, view-star 4,01
 329/330, cross 4,011/4,012, view-mirror 329/330, the reds being the documented Java crashes only (JD-002
 bb2025 goblin mirror, JD-001 underworld_37844 v dark_elf bb2025 seed 3), reports identical in them too;
 view coverage OK on all five roots. The cert11 view reds (goblin box slot, Beer Barrel Bash usedSkills)
-are gone. `docs/cert_manifest.json` names cert13. **Open for cert13:** its skill ledger
-(`scripts/skill_ledger.py run --exe D:/ffb_star/bin/ffb-parity-cert13.exe --out D:/ffb_ledger/cert13`,
-then `report`; night) -- until then `skill_parity_check.py` reports the ledger missing. Changed after the
+are gone. `docs/cert_manifest.json` names cert13. **cert13 skill ledger, run 2026-11-30 evening** (`D:/ffb_ledger/cert13`, default kinds plus `--kinds skill`):
+`skill_parity_check.py` = 410/411 skills fire; the one missing is bb2016 Multiple Block (Q6.9); its
+other open items are the two Java-crash cells. Changed after the
 freeze, so for the next cert: Q6.7 (bb2025 foul target) and Q6.6 (JD-010 step stop). **Next (user
 2026-11-30):** Q6.5 + Q6.8 together, one re-cert (cert14) at night; Q6.6's tests in the day.
 Q1.2c's harness change only touches the classes=none random path no cert suite runs. Day items meanwhile: **Q2.10** rest (Team inducement set for USE_PREDEFINED_INDUCEMENTS; dead-twin edition diffs), **Q4.4** rest (part 1 done: enhancements) (Q4.2 rest waits for the other session's
@@ -453,12 +477,21 @@ coverage suite (`--coverage-bias`, mirror 330) at night.
   `wire_prompt.rs`; either wire them to the real protocol or delete (ask first).
 - [ ] **Q6.4** Port the missing Java unit tests for steps/generators without tests (38/120 generators,
   ~50 steps).
-- [ ] **Q6.5** (found 2026-11-29 by the game_bc turnover counter) `legal_actions::eligible_players_for_activation`
+- [x] **Q6.5** (done 2026-12-02, see Log; needs cert14) (found 2026-11-29 by the game_bc turnover counter) `legal_actions::eligible_players_for_activation`
   (= ParityRunner.computeEligiblePlayers) offers any player not in `acted_player_ids`, while Java's
   client (`SelectLogicModule`) selects only players whose state is active. A player knocked prone
   after the turn-start refresh (at the kick-off) is inactive all turn, yet the arena's agents may
   activate it: a move no FUMBBL coach can make. Decide with the harness owner whether the agent list
   should follow the client (it changes both agents' pick lists, so it is a mirrored change + re-cert).
+  **Re-read 2026-11-30:** no agent change is needed. Both parity agents already skip inactive
+  players (random: SKIP_INACTIVE; heuristic: `handle_activate*`), and the model agent's
+  `decision_record::turn_options` filters `is_active()`. The gap is in the ENGINE: Java bb2020 /
+  bb2025 `StepInitSelecting` runs CLIENT_ACTING_PLAYER only if the player is on the acting team AND
+  `playerState.isActive()`, else SKIP_STEP (bb2016 checks the team only, and ends the action);
+  Rust bb2020 / bb2025 `step_init_selecting.rs` have no such check. Port: in the
+  `Action::ActivatePlayer` arm, an inactive or opposing player re-issues the activation prompt and
+  changes nothing. Many unit tests activate a `PlayerState::new(PS_STANDING)` player (check
+  whether that state is active before adding the guard). Not started; needs the next cert.
 - [~] **Q6.6** (found 2026-11-29) `StepGettingEven` panicked in a bb2020 arena game on FUMBBL replay
   1832851's teams ("addHatred: no canBeGainedByGettingEven skill in Bb2020 (NPE)"). Java NPEs the
   same way (`Game.addHatred` -> `FieldModel.addHatred`, only bb2025 has the skill): listed as JD-010
@@ -473,7 +506,15 @@ coverage suite (`--coverage-bias`, mirror 330) at night.
   so no gate saw it. Fixed: the target travels as the block's does; test
   `foul_command_passes_its_target_to_init_fouling`. bb2016 re-delivers the command
   (`next_and_repeat`) and was right. Needs the next cert to confirm parity is untouched.
-- [ ] **Q6.8** (found 2026-11-29) Most re-roll offers reach agents as `AgentPrompt::ReRollOffer`
+- [ ] **Q6.9** (found 2026-11-30 by the cert13 skill ledger, `D:/ffb_ledger/cert13`) bb2016
+  Multiple Block is fielded (star Horkon Heartripper, skill squads) but never used in any cert13
+  game: `skill_parity_check.py` reports 410/411 where cert9 had 411/411. Find what changed between
+  cert9 and cert13 in the agents' bb2016 Multiple Block declaration (both agents, mirrored) or in
+  the squads / seed hunts (`data/teams_skills/seed_hunts.json`), fix, confirm with a ledger run of
+  the skill kind (`skill_ledger.py run --kinds skill`, 121 jobs, minutes). Note: the ledger's
+  default kinds leave out `skill`; the check needs it.
+- [~] **Q6.8** (re-measured 2026-12-02, see Log: bb2025 shows the dialog on every offer the suites
+  reach; bb2020 / bb2016 `DialogReRollParameter` open, waits for Q4.3) (found 2026-11-29) Most re-roll offers reach agents as `AgentPrompt::ReRollOffer`
   without Java's `DialogReRollPropertiesParameter` (only `util_server_re_roll`'s helper shows it;
   ~40 steps emit the prompt directly, e.g. bb2025 dodge, block roll, pass). The model agent rebuilt
   the question from the roll's report (model_agent.rs) as a workaround; the engine should show the
@@ -483,6 +524,51 @@ coverage suite (`--coverage-bias`, mirror 330) at night.
 
 ## Log
 (newest first: date · item · commit · one line)
+
+- 2026-12-02 · §P P6 built-in agent · uncommitted · `ffb-server` seats an agent as the second coach
+  (`crates/ffb-server/src/bot.rs`, `FFB_BOT=<teamId>[:heuristic|random|model]`, model command in
+  `FFB_BOT_MODEL_CMD`): it joins through the ordinary JoinApproved path on a session nobody listens
+  to and answers every prompt addressed to its side. `bot::addressee` is the Java client's rule per
+  dialog (all 64 `Dialog*Handler.showDialog()` conditions read: owner of the player, the team, the
+  choosing team, acting / non-acting coach, both). `ffb-parity` now also builds as a library
+  (`src/lib.rs`) so the server can use `model_agent::ModelAgent`. Harness fix found by it: AiMain's
+  `isOurDialog` answered INTERCEPTION, TOUCHBACK, USE_INDUCEMENT and RE_ROLL_REGENERATION_MULTIPLE
+  for the wrong coach (the two-client check passed only because the other AiMain answered and the
+  server does not check the sender). Gates: `gui_check.py --bot heuristic` 6/6, `--bot model`
+  (g17_seed2 epoch 117) 2/2, two-client check 3/3. `scripts/play_bot.py` starts the server with the
+  agent and one Java client for a human.
+- 2026-12-02 · Q6.5 · uncommitted · bb2020 / bb2025 `StepInitSelecting`: CLIENT_ACTING_PLAYER for a
+  player that is not active or not on the acting team is Java's SKIP_STEP (nothing changes, the
+  activation prompt is shown again); test `an_inactive_or_opposing_player_cannot_be_activated`.
+  Workspace tests green. Gates on `ffb-parity-q65.exe` + the cert13 jar, 10 seeds each, steps +
+  reports identical: all 31 bb2025 mirrors, bb2020 orc-skaven / goblin / vampire / human /
+  underworld / nurgle, bb2016 dwarf-elf (38 gates, `D:/ffb_scratch/q65_m25`).
+- 2026-12-02 · Q6.8 re-measured · uncommitted · `FFB_REROLL_AUDIT=1` (driver) prints every re-roll
+  offer with the dialog shown. In the 31 bb2025 mirror gates every offer carries
+  `DialogReRollPropertiesParameter` or the block-roll dialog (BlockRoll, BoneHead,
+  CatchScatterThrowIn, GoForIt, MoveDodge, Pass, PickUp, RightStuff, ThrowTeamMate ...): nothing to
+  port for bb2025 on the paths the suites reach. bb2020 and bb2016 offers show no dialog (Java's
+  `DialogReRollParameter`; 14 steps listed by the audit): needed only once the server hosts those
+  editions (Q4.3, blocked on a user decision).
+- 2026-12-02 · Q6.9 diagnosed · — · the cert9 "411/411" was vacuous for bb2016 Multiple Block: its
+  130 touches were `StepEndBlocking` looking the unused skill up after an ordinary block, and
+  `1ea6d0f07` swapped that lookup for an uninstrumented helper, so cert13 shows 0. No bb2016 game in
+  either cert has a `playerAction:multipleBlock` report: neither agent offers the declaration in
+  bb2016 (`legal_actions/mod.rs` and ParityRunner both gate on `!bb2016`), and Rust bb2016
+  `StepEndSelecting` has no MULTIPLE_BLOCK arm (Java: `case BLOCK: case MULTIPLE_BLOCK:`). Fix =
+  port the arm, offer the declaration on `canBlockMoreThanOnce` in both agents, second target
+  through the second InitBlocking wait.
+
+- 2026-12-02 · Q1.2 / JD tests · uncommitted · user: Java-defect tests are not parity tests, and
+  parity must be all green. (1) The Rust `jd00N_*` tests moved to `ffb-engine/src/java_defects/`
+  (one file per defect, included by the step's test module as `mod java_defect`; `cargo test -p
+  ffb-engine java_defect`); JD-010 got its Rust test. (2) `comparator.rs`: a game where stock Java
+  throws and Rust stops at the same state (`java java_crash` with `rust stalled` or `rust
+  no_prompt`) is a match when every step agrees; an unmirrored Java crash still fails. Workspace
+  tests green. The three cert13 Java-crash cells re-run with `ffb-parity-jdgreen2.exe` + the cert13
+  jar: goblin bb2025 @1.0 100/100 (4 mirrored), underworld_37844 v dark_elf bb2025 3/3 (1 mirrored),
+  view goblin 10/10 + 1301/1301 steps (logs `D:/ffb_scratch/jdgreen2_*`). cert14 must run on a build
+  with this verdict; Q6.6's test half is done by the JD-010 test (Java test still missing).
 
 - 2026-11-30 · Q1.7 · (this commit) · cert13 tallied: all game and client-view suites green on one
   frozen build but for the JD-001 / JD-002 Java-crash cells; manifest, README, RESUME HERE updated.

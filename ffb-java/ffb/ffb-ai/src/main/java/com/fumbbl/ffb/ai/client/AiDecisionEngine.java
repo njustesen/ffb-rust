@@ -267,6 +267,28 @@ public class AiDecisionEngine implements Runnable {
         if (param != null && param.getId() == DialogId.GAME_STATISTICS) {
             return true;
         }
+        // The four dialogs whose client handler does not follow the generic rule below.
+        if (param instanceof com.fumbbl.ffb.dialog.DialogInterceptionParameter) {
+            // DialogInterceptionHandler: the coach who does NOT own the thrower answers.
+            Player<?> thrower = game.getPlayerById(
+                ((com.fumbbl.ffb.dialog.DialogInterceptionParameter) param).getThrowerId());
+            return !game.getTeamHome().hasPlayer(thrower);
+        }
+        if (param != null && param.getId() == DialogId.TOUCHBACK) {
+            // DialogTouchbackHandler: !game.isHomePlaying() (the receiving coach).
+            return !game.isHomePlaying();
+        }
+        if (param instanceof com.fumbbl.ffb.dialog.DialogUseInducementParameter) {
+            // DialogUseInducementHandler reads the team, not the player the parameter also carries.
+            return game.getTeamHome().getId().equals(
+                ((com.fumbbl.ffb.dialog.DialogUseInducementParameter) param).getTeamId());
+        }
+        if (param instanceof com.fumbbl.ffb.dialog.DialogReRollRegenerationMultipleParameter) {
+            // DialogReRollRegenerationMultipleHandler: the owner of the first player listed.
+            java.util.List<String> ids =
+                ((com.fumbbl.ffb.dialog.DialogReRollRegenerationMultipleParameter) param).getPlayerIds();
+            return !ids.isEmpty() && game.getTeamHome().hasPlayer(game.getPlayerById(ids.get(0)));
+        }
         String playerId = extractPlayerId(param);
         if (playerId != null) {
             Player<?> player = game.getPlayerById(playerId);

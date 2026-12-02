@@ -18,5 +18,5 @@
   "frozen": "2026-11-29 12:33",
   "tally": "scripts/cert_tally.py cert13, 2026-11-30: star 4012/4012, skill 121/121, view-cross 4012/4012, view-star 4012/4012 green; mirror 329/330, cross 4011/4012, view-mirror 329/330, the reds being Java crashes only (JD-002 bb2025 goblin mirror, JD-001 underworld_37844 v dark_elf bb2025 seed 3), reports identical in all of them",
   "source": "the commit that adds this file, minus changes made after the freeze: Q6.7 foul target (bb2025 step_init_moving.rs / step_end_moving.rs) and Q6.6 JD-010 (step_getting_even.rs, java_defect_fixes.rs); the next cert covers those",
-  "pending": "skill ledger D:/ffb_ledger/cert13 not yet run (scripts/skill_ledger.py run --exe <exe> --out D:/ffb_ledger/cert13, night)"
+  "ledger_result": "2026-11-30: 8,354 mirror/cross/star jobs + 121 skill-squad jobs (run with --kinds skill as well), all ok; skill_parity_check.py: 410/411 ruleset skills fire. Missing: bb2016 MultipleBlock (SILENT: fielded, never used; it fired in cert9)"
 }

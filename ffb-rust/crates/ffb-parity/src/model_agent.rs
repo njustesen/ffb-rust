@@ -899,7 +899,11 @@ impl ModelAgent {
                 let alt = !team || re_roll_skill.is_some();
                 let mut x = json!({"action": action, "min": 0, "fumble": false});
                 let subject = game.acting_player.player_id.clone();
-                let answer = if game.dialog_parameter.is_some() {
+                // (a dialog that is no re-roll question -- the block dice with the defender's coach
+                // choosing, a skill's own dialog -- is treated as no dialog: the question is rebuilt)
+                let shown = game.dialog_parameter.as_ref().and_then(|p| p.to_json_value(game.rules).ok())
+                    .and_then(|d| crate::decision_record::dialog_question(game, &d)).is_some_and(|q| q.0 == "reroll");
+                let answer = if shown {
                     self.question(game, "reroll", home, &mut x, subject.as_deref(), &[("team", json!(team)), ("alt", json!(alt))])?
                 } else {
                     // Most steps raise the offer as a prompt without Java's re-roll dialog (only
@@ -1203,8 +1207,22 @@ impl ModelAgent {
             }
             // the square of a Trickster step: chosen with the skill question
             AgentPrompt::TricksterMove { player_id, squares } if self.joint => {
-                let (p, c) = self.pending_hit.take()?;
-                (p == *player_id && squares.contains(&c)).then_some(Action::TricksterMove { coord: c })
+                if let Some((p, c)) = self.pending_hit.take() {
+                    if p == *player_id && squares.contains(&c) {
+                        return Some(Action::TricksterMove { coord: c });
+                    }
+                }
+                // asked without the skill question before it: the same decision ("tr"), a square
+                // being due now
+                let home = game.team_home.has_player(player_id);
+                let i = self.index(player_id)?;
+                let legal = Value::Array(squares.iter().map(|c| json!([c.x, c.y, 1.0])).collect());
+                let r = self.decide(game, "move", home, legal, &[("tr", json!(true))], Some((i, "Move")))?;
+                let c = match (r["x"].as_i64(), r["y"].as_i64()) {
+                    (Some(x), Some(y)) => FieldCoordinate::new(x as i32, y as i32),
+                    _ => *squares.first()?,
+                };
+                Some(Action::TricksterMove { coord: if squares.contains(&c) { c } else { *squares.first()? } })
             }
             // the quick pass of a player being blitzed (Dump-Off): to which team-mate
             AgentPrompt::DumpOffTarget { thrower_id } if self.joint => {

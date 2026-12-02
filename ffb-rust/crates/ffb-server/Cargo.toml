@@ -11,6 +11,8 @@ path = "src/main.rs"
 ffb-model = { path = "../ffb-model" }
 ffb-engine = { path = "../ffb-engine" }
 ffb-protocol = { path = "../ffb-protocol" }
+# the learned policy as a built-in coach (bot.rs); the harness crate holds its agent
+ffb-parity = { path = "../ffb-parity" }
 axum = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }

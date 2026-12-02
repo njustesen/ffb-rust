@@ -96,6 +96,16 @@ def play(n, home, away, args):
     tag = f'game{n:02d}'
     log = os.path.join(args.out, f'{tag}_server.log')
     env = dict(os.environ, RUST_LOG='info,ffb_server=debug')
+    if args.bot:
+        # the away coach is the server's built-in agent (ffb-server `bot.rs`): one Java client only
+        env['FFB_BOT'] = f'{away[0]}:{args.bot}'
+        env.setdefault('FFB_BOT_DELAY_MS', '0')
+    if args.bots:
+        # both coaches are built-in agents playing their own game: no Java client at all
+        first, second = (args.bots.split(',') + [args.bots])[:2]
+        env['FFB_BOT'] = f'{home[0]}:{first},{away[0]}:{second}'
+        env['FFB_BOT_GAME'] = 'BotGame'
+        env.setdefault('FFB_BOT_DELAY_MS', '0')
     with open(log, 'w') as server_err:
         server = subprocess.Popen([args.exe, f'127.0.0.1:{PORT}'], cwd=JAVA_SERVER, stderr=server_err,
                                   stdout=subprocess.DEVNULL, env=env)
@@ -103,7 +113,8 @@ def play(n, home, away, args):
     while time.time() < deadline and count(log, 'listening') == 0:
         time.sleep(0.5)
     clients = []
-    for coach, (team_id, team_name), extra in (('Kalimar', home, ['-home']), ('BattleLore', away, [])):
+    coaches = (('Kalimar', home, ['-home']), ('BattleLore', away, []))
+    for coach, (team_id, team_name), extra in () if args.bots else coaches[:1] if args.bot else coaches:
         out = open(os.path.join(args.out, f'{tag}_{coach}.log'), 'w')
         err = open(os.path.join(args.out, f'{tag}_{coach}.err'), 'w')
         cmd = ['java', '-cp', args.jar, 'com.fumbbl.ffb.ai.AiMain', '-coach', coach, '-password', 'test',
@@ -157,6 +168,10 @@ def main():
     ap.add_argument('--out', default=os.path.join('D:' + os.sep, 'ffb_gui_check', time.strftime('%Y%m%d_%H%M%S')))
     ap.add_argument('--jar', default=DEFAULT_JAR)
     ap.add_argument('--exe', default=DEFAULT_EXE)
+    ap.add_argument('--bots', default='', help="both coaches are built-in agents, 'home,away' or one name "
+                                               "for both (heuristic, random, model); no Java client")
+    ap.add_argument('--bot', default='', help="seat the server's built-in agent as the away coach "
+                                              "(heuristic, random); only the home Java client is started")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     homes, aways = teams_of('Kalimar'), teams_of('BattleLore')
