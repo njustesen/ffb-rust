@@ -6,7 +6,7 @@ use ffb_model::model::re_rolled_action::ReRolledAction;
 use ffb_model::prompts::AgentPrompt;
 use ffb_model::types::{FieldCoordinate, FieldCoordinateBounds};
 use ffb_model::util::rng::GameRng;
-use ffb_mechanics::bb2020::throw_in_mechanic::ThrowInMechanic;
+use ffb_mechanics::bb2025::throw_in_mechanic::ThrowInMechanic;
 use ffb_mechanics::throw_in_mechanic::ThrowInMechanic as ThrowInMechanicTrait;
 use ffb_mechanics::modifiers::catch_context::CatchContext;
 use ffb_mechanics::modifiers::catch_modifier_factory::CatchModifierFactory;
@@ -18,7 +18,7 @@ use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter, Seq
 use crate::step::generator::common::SpikedBallApo;
 use ffb_model::option::game_option_id;
 use crate::step::util_server_catch_scatter_throw_in::UtilServerCatchScatterThrowIn;
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_reroll};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available, ask_for_reroll_if_available_for, use_reroll};
 use ffb_model::report::report_catch_roll::ReportCatchRoll;
 use ffb_model::report::report_scatter_ball::ReportScatterBall;
 use ffb_model::report::report_throw_in::ReportThrowIn;
@@ -27,33 +27,24 @@ use ffb_model::model::skill_use::SkillUse;
 use ffb_model::enums::ReRollSource;
 use crate::skill_behaviour::dispatch;
 
+// Model's CatchScatterThrowInMode (SCREAMING_SNAKE_CASE) needed for CatchContext.
+
 // ── Hook state ─────────────────────────────────────────────────────────────────
 
 /// Java: StepCatchScatterThrowIn.StepState (the subset needed by the Catch/MonstrousMouth
 /// skill-modifier hooks) — mutable state passed through executeStepHooks.
 /// Exported so Catch/MonstrousMouth step-modifiers can downcast to it.
-#[derive(Debug)]
-pub struct StepCatchHookState {
-    /// Java: state.catcher.getId() — carried as a player id for headless
-    pub catcher_id: String,
-    /// Java: state.rerollCatch — out-param, true when a skill grants an automatic catch reroll
-    pub reroll_catch: bool,
-    /// Java: step.setReRolledAction(...) — out-param
-    pub re_rolled_action: Option<ReRolledAction>,
-    /// Java: step.setReRollSource(...) — out-param
-    pub re_roll_source: Option<ReRollSource>,
-}
+/// (One struct for every edition's class: the skill behaviours downcast to it.)
+pub use crate::step::bb2025::shared::step_catch_scatter_throw_in::StepCatchHookState;
 
-impl StepCatchHookState {
-    pub fn new(catcher_id: String) -> Self {
-        Self { catcher_id, reroll_catch: false, re_rolled_action: None, re_roll_source: None }
-    }
-}
-
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.shared.StepCatchScatterThrowIn.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.shared.StepCatchScatterThrowIn (BB2020).
+/// Differs from the BB2025 class in three places: CATCH_KICKOFF shares the CATCH_THROW_IN arm
+/// (a player under the kick-off catches it as CATCH_SCATTER); there is no CATCH_PUNT; and a
+/// throw-in always rolls the d6 direction (no corner d3). The description below is the shared
+/// one.
 ///
 /// Dispatches on CatchScatterThrowInMode to handle:
-///   - Catch ball (regular, hand-off, accurate pass, kickoff, scatter, throw-in)
+///   - Catch ball (regular, hand-off, accurate pass, kickoff, scatter, punt)
 ///   - Bomb catch variants (CATCH_BOMB, DEFLECTED_BOMB, …)
 ///   - Ball scatter (one bounce or 3-square scatter)
 ///   - Throw-in
@@ -62,12 +53,6 @@ impl StepCatchHookState {
 ///
 /// Uses StepAction::Repeat to loop: Java pushCurrentStepOnStack+NEXT_STEP
 /// and Java REPEAT both map to Rust Repeat (driver re-calls start() on same instance).
-///
-/// BB2020 vs BB2025 differences:
-///   - No CATCH_PUNT case in regular catch fallthrough
-///   - CATCH_KICKOFF goes directly to divingCatch (not a separate path for empty square)
-///   - No Blast-it (grantsCatchBonusToReceiver) dialog in catchBall
-///   - handle_command uses multi-select player list for diving catch
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DivingCatchPhase {
     AskHome,
@@ -90,7 +75,7 @@ pub struct StepCatchScatterThrowIn {
     pub throw_in_coordinate: Option<FieldCoordinate>,
     /// Java: fBombMode
     pub bomb_mode: bool,
-    /// Java: evaluate
+    /// Java: evaluate (blast-it flag for catch re-evaluation)
     pub evaluate: bool,
     /// Java: phase (DivingCatchPhase) — default ASK_HOME
     pub phase: DivingCatchPhase,
@@ -108,6 +93,9 @@ pub struct StepCatchScatterThrowIn {
     pub re_roll_state: ReRollState,
     /// Java: transient boolean repeat
     pub repeat: bool,
+    /// Java `getGameState().getPassState().isDeflectionSuccessful()` -- Rust carries the pass
+    /// state as published parameters (bb2020 StepIntercept / StepCloudBurster).
+    pub deflection_successful: bool,
     /// Pending prompt (mirrors Java's game.dialogParameter). Set by catch_ball/diving_catch.
     pending_prompt: Option<AgentPrompt>,
     /// Events accumulated during this invocation of execute_step.
@@ -135,6 +123,7 @@ impl StepCatchScatterThrowIn {
             reroll_catch: false,
             re_roll_state: ReRollState::new(),
             repeat: false,
+            deflection_successful: false,
             pending_prompt: None,
             pending_events: Vec::new(),
             pending_published: Vec::new(),
@@ -157,8 +146,6 @@ impl Step for StepCatchScatterThrowIn {
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
             Action::SelectPlayer {player_id } => {
-                // Java BB2020: CLIENT_PLAYER_CHOICE delivers List<String> selected.
-                // In single-player-selection form (one ID or empty string):
                 match self.phase {
                     DivingCatchPhase::AskHome => {
                         if !player_id.is_empty() {
@@ -171,10 +158,8 @@ impl Step for StepCatchScatterThrowIn {
                         if !player_id.is_empty() {
                             self.diving_catchers.push(player_id.clone());
                             if self.diving_catch_control_team.is_none() {
-                                // Java: divingCatchControlTeam == null → getTeamAway, else getActingTeam
                                 self.diving_catch_control_team = Some(game.team_away.id.clone());
                             }
-                            // Java: divingCatchControlTeam != null → keep acting team id (already set)
                         }
                         self.phase = DivingCatchPhase::Process;
                     }
@@ -184,23 +169,27 @@ impl Step for StepCatchScatterThrowIn {
                 }
             }
             Action::UseSkill { skill_id: _, use_skill } => {
-                // Java BB2020: only handles rerollSource != null path here.
-                // No Blast-it (grantsCatchBonusToReceiver) path in BB2020.
-                // If a skill provides a reroll source, set it (used=true) or clear it (used=false).
-                if *use_skill {
-                    // use_skill accepted — evaluate stays false in BB2020
-                } else {
-                    self.re_roll_state.re_roll_source = None;
-                }
+                // Java: if skill hasProperty grantsCatchBonusToReceiver → evaluate=true
+                // Java: else if rerollSource != null → use re-roll
+                self.evaluate = *use_skill;
             }
             Action::UseReRoll { use_reroll: true } => {
-                if let Some(source) = self.re_roll_state.re_roll_source.clone() {
-                    let pid = self.catcher_id.clone().unwrap_or_default();
-                    use_reroll(game, &source, &pid, rng);
+                // Player accepted the re-roll offer. Record it and let `catch_ball` do the
+                // CONSUMING -- Java has exactly ONE `useReRoll` in this step
+                // (`bb2025/shared/StepCatchScatterThrowIn:517`, inside the catch path); its
+                // `handleCommand` only records the source via AbstractStepWithReRoll.
+                //
+                // Rust consumed here AS WELL, so one accepted catch re-roll spent TWO from the
+                // bank: `RRCMD step=CatchScatterThrowIn home 2->0` in a single command
+                // (lineman bb2025 seed 45). Invisible while the parity contract declined every
+                // offer, and invisible to `FFB_RR_STEPS` until that trace was taught to bracket
+                // `handle_command` as well as step execution.
+                if self.re_roll_state.re_roll_source.is_some() {
                     self.roll = 0; // fresh roll
                 }
             }
             Action::UseReRoll { use_reroll: false } => {
+                // Player declined the re-roll
                 self.re_roll_state.re_roll_source = None;
             }
             _ => {}
@@ -210,19 +199,31 @@ impl Step for StepCatchScatterThrowIn {
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            StepParameter::CatcherId(v) => { self.catcher_id = v.clone(); true }
+            // NO CatcherId arm: Java's setParameter accepts only CATCH_SCATTER_THROW_IN_MODE and
+            // THROW_IN_COORDINATE — fCatcherId comes from its own dialogs or playerUnderBall
+            // (:299). Accepting the published CATCHER_ID (bug shape #5, extra clause) kept the
+            // PASS's intended receiver as a stale catcher: an inaccurate Hail Mary scattered to
+            // (11,7) was then "caught" by the original target standing at (10,7) — the ball
+            // teleported into a square it never visited (elf bb2025 seed 34 i=26).
             StepParameter::KickoffBounds(v) => { self.scatter_bounds = *v; true }
+            // Java: CATCH_SCATTER_THROW_IN_MODE published as null.
+            StepParameter::CatchScatterThrowInModeCleared => {
+                self.catch_scatter_throw_in_mode = None;
+                true
+            }
             StepParameter::CatchScatterThrowInMode(v) => {
                 self.catch_scatter_throw_in_mode = Some(*v);
                 true
             }
             StepParameter::ThrowInCoordinate(v) => { self.throw_in_coordinate = Some(*v); true }
             StepParameter::UsingModifyingSkill(v) => { self.using_modifying_skill = Some(*v); true }
+            // The PassState flag (not a Java step parameter): observed, never consumed.
+            StepParameter::DeflectionSuccessful(v) => { self.deflection_successful = *v; true }
             _ => false,
         }
     }
 
-    // Java: setParameter consume()s these keys.
+    // Java: setParameter consume()s CATCH_SCATTER_THROW_IN_MODE and THROW_IN_COORDINATE.
     fn consumes_parameter(&self, param: &StepParameter) -> bool {
         matches!(param,
             StepParameter::CatchScatterThrowInMode(_) | StepParameter::ThrowInCoordinate(_))
@@ -233,6 +234,7 @@ impl StepCatchScatterThrowIn {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: getResult().reset(); replay pending reports
         // Java: UtilServerDialog.hideDialog(getGameState())
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         self.pending_events.clear();
         self.pending_published.clear();
         self.pending_prompt = None;
@@ -256,7 +258,6 @@ impl StepCatchScatterThrowIn {
         let mut deflected_bomb = false;
         let mut deflected_pass = false;
 
-        // Java BB2020 switch statement (with fallthrough):
         match self.catch_scatter_throw_in_mode {
             Some(CatchScatterThrowInMode::DeflectedBomb) => {
                 deflected_bomb = true;
@@ -273,14 +274,20 @@ impl StepCatchScatterThrowIn {
                 // fall through to regular catch
                 self.handle_regular_catch(game, rng, deflected_pass, &player_under_ball);
             }
-            // Java BB2020: CATCH_ACCURATE_PASS, CATCH_HAND_OFF, CATCH_SCATTER — no CATCH_PUNT
             Some(CatchScatterThrowInMode::CatchAccuratePass)
             | Some(CatchScatterThrowInMode::CatchHandOff)
             | Some(CatchScatterThrowInMode::CatchScatter) => {
                 self.handle_regular_catch(game, rng, deflected_pass, &player_under_ball);
             }
-            // Java BB2020: CATCH_KICKOFF, CATCH_THROW_IN, CATCH_ACCURATE_PASS_EMPTY_SQUARE, CATCH_MISSED_PASS
-            // all share the same case (no CATCH_PUNT here)
+            // Java bb2020 has no `case CATCH_PUNT` (the punt is BB2025's, nothing in a BB2020 game
+            // publishes this mode). Java's switch would fall out with the mode unchanged and
+            // push the step again for ever; the mode is dropped here instead of spinning.
+            Some(CatchScatterThrowInMode::CatchPunt) => {
+                self.catch_scatter_throw_in_mode = None;
+            }
+            // Java bb2020: CATCH_KICKOFF shares the CATCH_THROW_IN arm — a player under the
+            // kick-off catches it as CATCH_SCATTER, an empty square gets the diving-catch check.
+            // (bb2025 moved CATCH_KICKOFF into the regular-catch arm.)
             Some(CatchScatterThrowInMode::CatchKickoff)
             | Some(CatchScatterThrowInMode::CatchThrowIn)
             | Some(CatchScatterThrowInMode::CatchAccuratePassEmptySquare)
@@ -288,13 +295,37 @@ impl StepCatchScatterThrowIn {
                 self.bomb_mode = false;
                 if player_under_ball.is_some() {
                     self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchScatter);
-} else if let Some(coord) = game.field_model.ball_coordinate {
+                } else if let Some(coord) = game.field_model.ball_coordinate {
                     let new_mode = self.diving_catch(game, rng, coord);
                     self.catch_scatter_throw_in_mode = new_mode;
                 }
             }
             Some(CatchScatterThrowInMode::ThrowIn) => {
                 self.bomb_mode = false;
+                // JD-001 (docs/JAVA_DEFECTS.md): a throw-in whose coordinate is not on the pitch
+                // EDGE has no direction. Java reaches this with an interior square after a
+                // re-rolled punt distance, and `interpretThrowInDirectionRoll` throws
+                // `IllegalStateException: Unable to determine throwInDirection`. The exception is
+                // swallowed upstream, so the step sets no next action, publishes nothing and adds
+                // no report; the game then makes no progress and the harness gives up.
+                //
+                // Mirror that OBSERVABLE behaviour rather than the exception: return without
+                // touching anything, so the driver's no-progress guard ends the game exactly as
+                // Java's `STUCK_STEP` does. Rust's `interpret_throw_in_direction_roll` panics on
+                // this input, and a panic would abort the whole run rather than the one game.
+                //
+                // This guard is unreachable once `defect_fixes.punt_distance_clears_out_of_bounds`
+                // is on, which is the point of that flag.
+                if let Some(c) = self.throw_in_coordinate {
+                    if !is_throw_in_edge(c) {
+                        // Java `throwInBall` rolls the direction (`rollThrowInDirection`, or the
+                        // corner d3) BEFORE `interpretThrowInDirectionRoll` throws, so the die is
+                        // spent (underworld_37844 v dark_elf bb2025 @1.0 s3: Java rng 105, Rust
+                        // stopped at 104).
+                        let _ = rng.d6();
+                        return StepOutcome::cont();
+                    }
+                }
                 if self.throw_in_coordinate.is_some() {
                     let new_mode = self.throw_in_ball(game, rng);
                     self.catch_scatter_throw_in_mode = new_mode;
@@ -304,7 +335,7 @@ impl StepCatchScatterThrowIn {
             }
             Some(CatchScatterThrowInMode::FailedDeflectionConversion) => {
                 deflected_pass = true;
-                // fall through to FAILED_CATCH handling
+                // fall through to failed catch
                 self.handle_failed_catch(game, deflected_pass, &player_under_ball);
             }
             Some(CatchScatterThrowInMode::FailedCatch)
@@ -328,10 +359,6 @@ impl StepCatchScatterThrowIn {
                 } else {
                     self.catch_scatter_throw_in_mode = None;
                 }
-            }
-            // Java BB2020 has no explicit CATCH_PUNT case — treat as ScatterBall like default
-            Some(CatchScatterThrowInMode::CatchPunt) => {
-                self.handle_regular_catch(game, rng, deflected_pass, &player_under_ball);
             }
             None => {}
         }
@@ -409,13 +436,18 @@ impl StepCatchScatterThrowIn {
             let catcher_at_ball = ball_coord
                 .and_then(|c| game.field_model.player_at(c))
                 .map(|id| id.clone());
-            // Java: check QuickBite adjacents
+            // Java: check QuickBite adjacents -- findAdjacentOpposingPlayersWithProperty(game,
+            // catcher, ballCoordinate, canAttackOpponentForBallAfterCatch, false, true): the last
+            // argument is requireUnusedSkill, so a Guffle who already bit this game (Quick Bite is
+            // ONCE_PER_GAME) pushes no QuickBite sequence. Rust used the 5-arg overload (any
+            // skill, used or not) and pushed a sequence that then found no one (§M 2b(y)).
             if let (Some(ref catcher), Some(ball)) = (&catcher_at_ball, ball_coord) {
                 use ffb_model::util::util_player::UtilPlayer;
-                let qb_opponents = UtilPlayer::find_adjacent_opposing_players_with_property(
+                let qb_opponents = UtilPlayer::find_adjacent_opposing_players_with_property_ext(
                     game, catcher, ball,
                     NamedProperties::CAN_ATTACK_OPPONENT_FOR_BALL_AFTER_CATCH,
                     false,
+                    true,
                 );
                 if !qb_opponents.is_empty() {
                     use crate::step::generator::mixed::quick_bite::QuickBite;
@@ -450,7 +482,7 @@ impl StepCatchScatterThrowIn {
         out
     }
 
-    /// Java BB2020: handle CATCH_BOMB / CATCH_ACCURATE_BOMB / CATCH_ACCURATE_BOMB_EMPTY_SQUARE / DEFLECTED_BOMB
+    /// Java: handle CATCH_BOMB / CATCH_ACCURATE_BOMB / CATCH_ACCURATE_BOMB_EMPTY_SQUARE / DEFLECTED_BOMB
     fn handle_bomb(&mut self, game: &mut Game, rng: &mut GameRng, deflected_bomb: bool) {
         self.bomb_mode = true;
         if self.catcher_id.is_none() {
@@ -489,8 +521,7 @@ impl StepCatchScatterThrowIn {
         }
     }
 
-    /// Java BB2020: handle DEFLECTED / CATCH_ACCURATE_PASS / CATCH_HAND_OFF / CATCH_SCATTER
-    /// (no CATCH_PUNT in BB2020)
+    /// Java: handle CATCH_ACCURATE_PASS / CATCH_HAND_OFF / CATCH_KICKOFF / CATCH_SCATTER / CATCH_PUNT / DEFLECTED
     fn handle_regular_catch(&mut self, game: &mut Game, rng: &mut GameRng, deflected_pass: bool, player_under_ball: &Option<String>) {
         self.bomb_mode = false;
         if self.catcher_id.is_none() {
@@ -498,14 +529,20 @@ impl StepCatchScatterThrowIn {
         }
         if let Some(ref cid) = self.catcher_id.clone() {
             let catcher_state = game.field_model.player_state(cid);
-            if catcher_state.is_some() && game.field_model.ball_in_play && game.field_model.ball_moving {
-                let has_tz = catcher_state.map(|s| s.has_tacklezones()).unwrap_or(false);
+            let has_tz = catcher_state.map(|s| s.has_tacklezones()).unwrap_or(false);
+            if game.field_model.ball_in_play && game.field_model.ball_moving {
                 if has_tz {
                     let new_mode = self.catch_ball(game, rng);
-                    // Java BB2020: if null && deflectedPass && passState.isDeflectionSuccessful()
-                    //   → passState.setInterceptionSuccessful(true)
-                    // Java BB2020: if FAILED_CATCH && deflectedPass → FAILED_DEFLECTION_CONVERSION
-                    if new_mode == Some(CatchScatterThrowInMode::FailedCatch) && deflected_pass {
+                    // Java has two branches:
+                    //   1. result==null && deflectedPass && passState.isDeflectionSuccessful() → setInterceptionSuccessful(true)
+                    //      bb2025's StepIntercept never sets the deflection flag (dead there); in bb2020 a
+                    //      deflector who then CATCHES the ball has intercepted it -- StepEndPassing counts
+                    //      the interception (PlayerResult.interceptions) and settles the ball on him.
+                    //   2. result==FAILED_CATCH && deflectedPass → FAILED_DEFLECTION_CONVERSION  [implemented below]
+                    if new_mode.is_none() && self.pending_prompt.is_none() && deflected_pass && self.deflection_successful {
+                        self.pending_published.push(StepParameter::InterceptionSuccessful(true));
+                        self.catch_scatter_throw_in_mode = new_mode;
+                    } else if new_mode == Some(CatchScatterThrowInMode::FailedCatch) && deflected_pass {
                         self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::FailedDeflectionConversion);
                     } else {
                         self.catch_scatter_throw_in_mode = new_mode;
@@ -517,13 +554,13 @@ impl StepCatchScatterThrowIn {
                 self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
             }
         } else {
+            // Java bb2020: no catcher → SCATTER_BALL (the CATCH_KICKOFF diving-catch arm here is
+            // bb2025's; in bb2020 a kick-off never reaches this method).
             self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
         }
     }
 
-    /// Java BB2020: handle FAILED_CATCH / FAILED_PICK_UP / FAILED_DEFLECTION_CONVERSION
-    ///
-    /// BB2020 includes spiked-ball check (SPIKED_BALL option or droppedBallCausesArmourRoll skill).
+    /// Java: handle FAILED_CATCH / FAILED_PICK_UP / FAILED_DEFLECTION_CONVERSION
     fn handle_failed_catch(&mut self, game: &mut Game, deflected_pass: bool, player_under_ball: &Option<String>) {
         self.bomb_mode = false;
         let ball_in_play = game.field_model.ball_in_play;
@@ -554,9 +591,6 @@ impl StepCatchScatterThrowIn {
 
     /// Java: bounceBall() — roll 1×d8, advance ball 1 square, check player/bounds.
     fn bounce_ball(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
-        if std::env::var_os("FFB_TRACE").is_some() {
-            eprintln!("RBOUNCE from={:?}", game.field_model.ball_coordinate);
-        }
         self.re_roll_state = ReRollState::new();
         self.catcher_id = None;
 
@@ -701,19 +735,21 @@ impl StepCatchScatterThrowIn {
         }
     }
 
-    /// Java BB2020: throwInBall() — uses BB2020 ThrowInMechanic (d6 direction, 2d6+1 distance).
+    /// Java: throwInBall() — corner/sideline roll, 2d6 distance, advance step-by-step.
     fn throw_in_ball(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
-        let mechanic = ThrowInMechanic::new();
+        // Java: `game.getMechanic(Mechanic.Type.THROW_IN)` — per-edition. BB2020 adds +1 to the
+        // distance and has no corner throw-in; hard-coding the BB2025 mechanic put every BB2020
+        // throw-in one square short.
+        let mechanic = crate::mechanic::throw_in_mechanic_for(game.rules);
         let start = self.throw_in_coordinate.unwrap_or(FieldCoordinate::new(0, 0));
         self.catcher_id = None;
 
-        // BB2020: isCornerThrowIn always returns false, so always d6 direction roll
-        let is_corner = mechanic.is_corner_throw_in(start);
-        let direction_roll = if is_corner { rng.d3() } else { rng.d6() };
+        // Java bb2020: `int directionRoll = diceRoller.rollThrowInDirection();` — always the d6
+        // (the corner d3 is bb2025's).
+        let direction_roll = rng.d6();
         let direction = mechanic.interpret_throw_in_direction_roll(start, direction_roll);
         let d1 = rng.d6();
         let d2 = rng.d6();
-        // BB2020: distance = d1 + d2 + 1
         let distance = mechanic.distance(&[d1, d2]);
 
         let mut ball_coord_end = start;
@@ -761,9 +797,19 @@ impl StepCatchScatterThrowIn {
             let home_team = game.team_home.clone();
             let home_catchers = UtilServerCatchScatterThrowIn::find_diving_catchers(game, &home_team, coord);
             if !home_catchers.is_empty() {
+                // Java: DialogParameterDivingCatch (declare home-team diving catchers)
+                // Java: UtilServerDialog.showDialog(getGameState(), new DialogPlayerChoiceParameter(
+                //   game.getTeamHome().getId(), DECLARE_DIVING_CATCH, divingCatchers, null,
+                //   divingCatchers.length), !game.isHomePlaying())
+                let stop_timer = !game.home_playing;
+                let home_catcher_ids: Vec<String> = home_catchers.iter().map(|p| p.id.clone()).collect();
+                let max_selects = home_catcher_ids.len() as i32;
+                show_player_choice_dialog(game, &home_team.id,
+                    ffb_model::model::player_choice_mode::PlayerChoiceMode::DECLARE_DIVING_CATCH,
+                    home_catcher_ids.clone(), max_selects, 0, stop_timer);
                 self.pending_prompt = Some(AgentPrompt::SwarmingPlayers {
                     team_id: home_team.id.clone(),
-                    eligible_players: home_catchers.iter().map(|p| p.id.clone()).collect(),
+                    eligible_players: home_catcher_ids,
                 });
                 return self.catch_scatter_throw_in_mode;
             } else {
@@ -774,9 +820,19 @@ impl StepCatchScatterThrowIn {
             let away_team = game.team_away.clone();
             let away_catchers = UtilServerCatchScatterThrowIn::find_diving_catchers(game, &away_team, coord);
             if !away_catchers.is_empty() {
+                // Java: DialogParameterDivingCatch (declare away-team diving catchers)
+                // Java: UtilServerDialog.showDialog(getGameState(), new DialogPlayerChoiceParameter(
+                //   game.getTeamAway().getId(), DECLARE_DIVING_CATCH, divingCatchers, null,
+                //   divingCatchers.length), game.isHomePlaying())
+                let stop_timer = game.home_playing;
+                let away_catcher_ids: Vec<String> = away_catchers.iter().map(|p| p.id.clone()).collect();
+                let max_selects = away_catcher_ids.len() as i32;
+                show_player_choice_dialog(game, &away_team.id,
+                    ffb_model::model::player_choice_mode::PlayerChoiceMode::DECLARE_DIVING_CATCH,
+                    away_catcher_ids.clone(), max_selects, 0, stop_timer);
                 self.pending_prompt = Some(AgentPrompt::SwarmingPlayers {
                     team_id: away_team.id.clone(),
-                    eligible_players: away_catchers.iter().map(|p| p.id.clone()).collect(),
+                    eligible_players: away_catcher_ids,
                 });
                 return self.catch_scatter_throw_in_mode;
             } else {
@@ -826,6 +882,17 @@ impl StepCatchScatterThrowIn {
                 // Multiple diving catchers — ask coach to pick one
                 let ctrl_team = self.diving_catch_control_team.clone()
                     .unwrap_or_else(|| game.team_home.id.clone());
+                // Java: DialogParameterDivingCatch (coach picks which declared diver attempts)
+                // Java: UtilServerDialog.showDialog(getGameState(), new DialogPlayerChoiceParameter(
+                //   divingCatchControlTeam, DIVING_CATCH, divingCatchers, null, 1, 1),
+                //   !game.getActingTeam().getId().equals(divingCatchControlTeam))
+                // DEVIATION: Java passes divingCatchControlTeam as is (may be null); Rust uses the
+                // same fallback (home team id) as the prompt below.
+                let acting_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+                let stop_timer = acting_team_id != ctrl_team;
+                show_player_choice_dialog(game, &ctrl_team,
+                    ffb_model::model::player_choice_mode::PlayerChoiceMode::DIVING_CATCH,
+                    self.diving_catchers.clone(), 1, 1, stop_timer);
                 self.pending_prompt = Some(AgentPrompt::PlayerChoice {
                     eligible_players: self.diving_catchers.clone(),
                     reason: ctrl_team,
@@ -836,12 +903,7 @@ impl StepCatchScatterThrowIn {
         self.catch_scatter_throw_in_mode
     }
 
-    /// Java BB2020: catchBall() — AG roll, modifier lookup, success/fail/reroll paths.
-    ///
-    /// BB2020 differences vs BB2025:
-    ///   - No Blast-it (grantsCatchBonusToReceiver) dialog
-    ///   - No successfulWithBlastIt path
-    ///   - No CATCH_PUNT in wrong-team check for END_TURN
+    /// Java: catchBall() — AG roll, modifier lookup, success/fail/reroll paths.
     ///
     /// Returns None on success (ball placed), SCATTER_BALL on preventCatch,
     /// current mode (loop) when re-roll offered, or FAILED_CATCH on final failure.
@@ -871,21 +933,36 @@ impl StepCatchScatterThrowIn {
                 .unwrap_or(false);
             if !consumed {
                 do_roll = false;
+            } else {
+                // Java re-rolls the catch with a FRESH die whenever the re-roll is consumed
+                // (doRoll → rollSkill()). A skill auto-re-roll (Catch, via the CatchBehaviour hook
+                // recursion) reaches here with self.roll still holding the FAILED first roll; the
+                // team-re-roll path resets self.roll=0 before re-entry, so mirror that here — clear
+                // it so the guarded `self.roll == 0` roll below actually draws a new catch die.
+                // Without this the "re-roll" reused the failed roll, so a Catcher's failed catch was
+                // never really re-rolled and the ball scattered/turned over (human seed 7 i=81).
+                self.roll = 0;
             }
         }
 
         if do_roll || self.evaluate {
             let factory = CatchModifierFactory::for_rules(game.rules);
+            let model_mode = to_model_mode(mode);
             let catcher = game.player(&cid).map(|p| p as *const _);
-            let min_roll = if let Some(ptr) = catcher {
+            // Java: `getResult().addReport(new ReportCatchRoll(..., catchModifiers, ...))` — the
+            // report carries the modifier NAMES ("1 Tacklezone", "Inaccurate Pass or Scatter"),
+            // which is where a passive skill becomes visible at all. Rust passed an empty list
+            // (H.50), so the census could not see them.
+            let (min_roll, mod_names) = if let Some(ptr) = catcher {
                 let player = unsafe { &*ptr };
-                let ctx = CatchContext::new(game, Some(player), mode, None);
+                let ctx = CatchContext::new(game, Some(player), model_mode, None);
                 let mods = factory.find_applicable(&ctx);
                 let skill_mods = factory.find_skill_modifiers(&ctx);
                 let all: Vec<&ffb_mechanics::modifiers::catch_modifier::CatchModifier> = mods.iter().copied().chain(skill_mods.iter()).collect();
-                CatchModifierFactory::minimum_roll_catch(player, &all)
+                let names: Vec<String> = all.iter().map(|m| m.get_name().to_string()).collect();
+                (CatchModifierFactory::minimum_roll_catch(player, &all), names)
             } else {
-                2
+                (2, Vec::new())
             };
 
             if do_roll && self.roll == 0 {
@@ -907,7 +984,7 @@ impl StepCatchScatterThrowIn {
                 self.roll,
                 min_roll,
                 rerolled || self.evaluate,
-                vec![],
+                mod_names,
                 mode.is_bomb(),
             ));
             self.evaluate = false;
@@ -921,8 +998,7 @@ impl StepCatchScatterThrowIn {
                     game.field_model.ball_moving = false;
                 }
                 self.re_roll_state.re_rolled_action = None;
-                // Java BB2020: if hand-off/accurate-pass caught by wrong team → END_TURN
-                // (no CATCH_PUNT in BB2020)
+                // Java bb2020: if hand-off/accurate-pass and wrong team → publish EndTurn(true)
                 let wrong_team = match mode {
                     CatchScatterThrowInMode::CatchHandOff
                     | CatchScatterThrowInMode::CatchAccuratePass => {
@@ -941,15 +1017,22 @@ impl StepCatchScatterThrowIn {
             }
 
             // Failure path
-            // Java BB2020: no Blast-it (grantsCatchBonusToReceiver) check here
-            // Java BB2020: state.rerollCatch check via executeStepHooks (if not already rerolled)
             if !already_rerolled {
+                // Java: boolean stopProcessing = getGameState().executeStepHooks(this, state);
+                //       if (state.rerollCatch && (!mode.isBomb() || catchForBombs.isEnabled())) {
+                //         ...successfulWithBlastIt branch is client-only, skipped here...
+                //         return catchBall();
+                //       }
                 let mut hook_state = StepCatchHookState::new(cid.clone());
                 // Java: `boolean stopProcessing = getGameState().executeStepHooks(this, state);`
-                // — the returned bool gates the subsequent askForReRollIfAvailable call below
-                // (`if (!stopProcessing) { ... }`). A hook that fully handles the step (returns
-                // true) but whose reroll doesn't end up applying (e.g. Catch's automatic bomb
-                // exclusion below) must NOT fall through to a team-reroll offer.
+                // and the team-re-roll offer below is wrapped in `if (!stopProcessing) { ... }`.
+                // bb2025's CatchBehaviour hook returns TRUE whenever the catcher has Catch, so a
+                // Catch-carrying player who fails a BOMB catch is handled entirely by the hook —
+                // and because `catchWorksForBombs` is off the skill re-roll does NOT apply either.
+                // Java therefore offers NO re-roll at all; dropping the returned flag let Rust fall
+                // through to the team-re-roll offer (halfling bb2025 seed 92 step 24: the Halfling
+                // Catcher home_04 fluffed the bomb catch, Rust spent a TRR, caught it and re-threw
+                // while Java exploded the bomb on his square). The bb2020 twin already gates on it.
                 let stop_processing = dispatch::execute_step_hooks(game, rng, StepId::CatchScatterThrowIn, &mut hook_state);
                 self.re_roll_state.re_rolled_action = hook_state.re_rolled_action.or(self.re_roll_state.re_rolled_action.clone());
                 self.re_roll_state.re_roll_source = hook_state.re_roll_source.or(self.re_roll_state.re_roll_source.clone());
@@ -958,18 +1041,12 @@ impl StepCatchScatterThrowIn {
                     .get_option_with_default(game_option_id::GameOptionId::CATCH_WORKS_FOR_BOMBS)
                     .get_value_as_string() == "true";
                 if hook_state.reroll_catch && (!mode.is_bomb() || catch_works_for_bombs) {
+                    // client-only: blast-it dialog (grantsCatchBonusToReceiver + Hail Mary pass) skipped in headless mode
                     return self.catch_ball(game, rng);
                 }
 
-                // Java passes the CATCHER (`bb2020/shared/StepCatchScatterThrowIn:583-585`:
-                // `askForReRollIfAvailable(getGameState(), state.catcher, ReRolledActions.CATCH,
-                // minimumRoll, false)`), NOT the acting player. Two things ride on that: the
-                // team-re-roll gate is `actingTeam.hasPlayer(catcher)`, and the skill re-roll
-                // source is looked up on the CATCHER. Rust passed the acting player, so a THROWER
-                // holding Catch made the engine offer a `Catch` re-roll for a team-mate's failed
-                // catch — an offer Java never raises (the catcher's own Catch is consumed by
-                // `CatchBehaviour`'s hook above, which is why `stop_processing` exists).
-                // bb2025 already passed the catcher; bb2020/bb2016 were the drifted copies.
+                // Java passes the CATCHER (`bb2025/shared/StepCatchScatterThrowIn:590-592`), so a
+                // catch by a player on the non-acting team gets no team re-roll.
                 if !stop_processing {
                     if let Some(prompt) = ask_for_reroll_if_available_for(
                         game, Some(cid.as_str()), "CATCH", min_roll, false)
@@ -994,13 +1071,73 @@ impl StepCatchScatterThrowIn {
                 } else {
                     game.field_model.ball_coordinate = Some(coord);
                     game.field_model.ball_moving = true;
-                    // Java BB2020: passState.setUsingBlastIt(false) — skipped (no passState in model)
                 }
             }
         }
         self.roll = 0;
         Some(CatchScatterThrowInMode::FailedCatch)
     }
+}
+
+/// Convert framework's CatchScatterThrowInMode (PascalCase) to model's (SCREAMING_SNAKE_CASE).
+/// Java: `UtilServerDialog.showDialog(getGameState(), new DialogPlayerChoiceParameter(teamId, mode,
+/// playerIds, null, maxSelects, minSelects), stopTurnTimer)`.
+fn show_player_choice_dialog(
+    game: &mut Game,
+    team_id: &str,
+    mode: ffb_model::model::player_choice_mode::PlayerChoiceMode,
+    player_ids: Vec<String>,
+    max_selects: i32,
+    min_selects: i32,
+    stop_turn_timer: bool,
+) {
+    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+        game,
+        ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+            ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                team_id: Some(team_id.to_string()),
+                player_choice_mode: Some(mode.get_name().to_string()),
+                player_ids,
+                descriptions: vec![],
+                max_selects,
+                min_selects,
+            },
+        ),
+        stop_turn_timer,
+    );
+}
+
+fn to_model_mode(m: CatchScatterThrowInMode) -> CatchScatterThrowInMode {
+    match m {
+        CatchScatterThrowInMode::CatchAccurateBomb => CatchScatterThrowInMode::CatchAccurateBomb,
+        CatchScatterThrowInMode::CatchAccurateBombEmptySquare => CatchScatterThrowInMode::CatchAccurateBombEmptySquare,
+        CatchScatterThrowInMode::CatchAccuratePass => CatchScatterThrowInMode::CatchAccuratePass,
+        CatchScatterThrowInMode::CatchAccuratePassEmptySquare => CatchScatterThrowInMode::CatchAccuratePassEmptySquare,
+        CatchScatterThrowInMode::CatchBomb => CatchScatterThrowInMode::CatchBomb,
+        CatchScatterThrowInMode::CatchHandOff => CatchScatterThrowInMode::CatchHandOff,
+        CatchScatterThrowInMode::CatchKickoff => CatchScatterThrowInMode::CatchKickoff,
+        CatchScatterThrowInMode::CatchMissedPass => CatchScatterThrowInMode::CatchMissedPass,
+        CatchScatterThrowInMode::CatchPunt => CatchScatterThrowInMode::CatchPunt,
+        CatchScatterThrowInMode::CatchScatter => CatchScatterThrowInMode::CatchScatter,
+        CatchScatterThrowInMode::CatchThrowIn => CatchScatterThrowInMode::CatchThrowIn,
+        CatchScatterThrowInMode::Deflected => CatchScatterThrowInMode::Deflected,
+        CatchScatterThrowInMode::DeflectedBomb => CatchScatterThrowInMode::DeflectedBomb,
+        CatchScatterThrowInMode::FailedCatch => CatchScatterThrowInMode::FailedCatch,
+        CatchScatterThrowInMode::FailedPickUp => CatchScatterThrowInMode::FailedPickUp,
+        CatchScatterThrowInMode::FailedDeflectionConversion => CatchScatterThrowInMode::FailedDeflectionConversion,
+        CatchScatterThrowInMode::ScatterBall => CatchScatterThrowInMode::ScatterBall,
+        CatchScatterThrowInMode::ThreeSquareScatter => CatchScatterThrowInMode::ThreeSquareScatter,
+        CatchScatterThrowInMode::ThrowIn => CatchScatterThrowInMode::ThrowIn,
+    }
+}
+
+/// Does `c` sit on the pitch edge, i.e. can a throw-in direction be determined from it?
+///
+/// Mirrors the branch coverage of Java's `ThrowInMechanic.interpretThrowInDirectionRoll`, which
+/// tests exactly `x < 1`, `x > 24`, `y < 1` and `y > 13` and throws when none match. Used only to
+/// detect JD-001's impossible throw-in; see `docs/JAVA_DEFECTS.md`.
+fn is_throw_in_edge(c: FieldCoordinate) -> bool {
+    c.x < 1 || c.x > 24 || c.y < 1 || c.y > 13
 }
 
 #[cfg(test)]
@@ -1011,12 +1148,93 @@ mod tests {
     use ffb_model::enums::{Rules, PS_STANDING, PlayerState};
     use ffb_model::model::{Game, Player};
     use ffb_model::enums::{PlayerType, PlayerGender};
+    use ffb_model::model::skill_def::SkillWithValue;
     use ffb_model::types::FieldCoordinate;
 
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2020)
+    }
+
+    /// Java StepFactory: a BB2020 game builds `bb2020.shared.StepCatchScatterThrowIn`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::CatchScatterThrowIn, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::shared::step_catch_scatter_throw_in::"));
+    }
+
+    /// Java bb2020 :320-330: CATCH_KICKOFF with a player under the ball only switches the mode to
+    /// CATCH_SCATTER (the catch is rolled on the next pass of the step). bb2025 rolls the catch
+    /// in this pass, as a CATCH_KICKOFF.
+    #[test]
+    fn a_kick_off_onto_a_player_becomes_a_catch_scatter_first() {
+        let mut game = make_game();
+        game.team_home.players.push(Player { id: "c".into(), agility: 3, ..Default::default() });
+        let at = FieldCoordinate::new(8, 7);
+        game.field_model.set_player_coordinate("c", at);
+        game.field_model.set_player_state("c", PlayerState::new(PS_STANDING));
+        game.field_model.ball_coordinate = Some(at);
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = true;
+        let mut step = StepCatchScatterThrowIn::new();
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchKickoff);
+        let mut rng = ffb_model::util::rng::GameRng::new(1);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(rng.call_count, 0, "no catch roll in this pass");
+        assert_eq!(out.action, StepAction::Repeat);
+        assert_eq!(step.catch_scatter_throw_in_mode, Some(CatchScatterThrowInMode::CatchScatter));
+    }
+
+    /// Java bb2020 throwInBall: `rollThrowInDirection()` — a d6 — whatever the square; the corner
+    /// d3 is bb2025's. Three dice in all (direction + 2d6 distance).
+    #[test]
+    fn a_throw_in_from_a_corner_rolls_the_d6_direction() {
+        let mut game = make_game();
+        game.field_model.ball_in_play = true;
+        let mut step = StepCatchScatterThrowIn::new();
+        step.throw_in_coordinate = Some(FieldCoordinate::new(0, 0));
+        let mut rng = ffb_model::util::rng::GameRng::new(1);
+        let _ = step.throw_in_ball(&mut game, &mut rng);
+        assert_eq!(rng.call_count, 3);
+        // The same seed, drawn as d6 + 2d6 by hand, must leave the stream where the step left it.
+        let mut by_hand = ffb_model::util::rng::GameRng::new(1);
+        let direction = by_hand.d6();
+        let (_d1, _d2) = (by_hand.d6(), by_hand.d6());
+        assert!((1..=6).contains(&direction));
+        assert_eq!(by_hand.d6(), rng.d6(), "both streams are in step after three d6");
+    }
+
+    /// Java has exactly ONE `useReRoll` in this step (`:517`, inside the catch path); its
+    /// `handleCommand` for the re-roll answer only records the source. Rust consumed the re-roll in
+    /// `handle_command` TOO, so one accepted catch re-roll spent TWO from the bank
+    /// (`RRCMD step=CatchScatterThrowIn home 2->0`, lineman bb2025 seed 45).
+    ///
+    /// Accepting must therefore leave the bank untouched — `catch_ball` does the spending.
+    #[test]
+    fn accepting_a_catch_reroll_does_not_itself_spend_from_the_bank() {
+        let mut game = make_game();
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 2;
+
+        let mut step = StepCatchScatterThrowIn::new();
+        step.catcher_id = Some("home_01".into());
+        step.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
+        step.re_roll_state.re_rolled_action = Some(ReRolledAction::new("CATCH"));
+        step.roll = 1;
+
+        step.set_parameter(&StepParameter::CatcherId(Some("home_01".into())));
+        let _ = step.handle_command(
+            &Action::UseReRoll { use_reroll: true },
+            &mut game,
+            &mut GameRng::new(0),
+        );
+
+        assert_eq!(
+            game.turn_data_home.rerolls, 2,
+            "handle_command must NOT spend the re-roll; catch_ball is the single consumer"
+        );
+        assert_eq!(step.roll, 0, "accepting still forces a fresh die");
     }
 
     fn make_player(id: &str, agility: i32) -> Player {
@@ -1033,6 +1251,38 @@ mod tests {
             is_big_guy: false,
             ..Default::default()
         }
+    }
+
+    /// bb2020 `StepCatchScatterThrowIn`: a deflector who CATCHES the deflected pass
+    /// (`passState.isDeflectionSuccessful()`) has intercepted it -- `setInterceptionSuccessful(true)`,
+    /// and the step is done (mode null, NEXT_STEP). Rust first published the flag but left the
+    /// DEFLECTED mode set, so the step repeated and scattered the caught ball (dark_elf bb2020 seed 4).
+    #[test]
+    fn a_caught_deflection_is_an_interception_and_ends_the_step() {
+        let mut checked = false;
+        for seed in 0..60u64 {
+            let mut game = make_game();
+            game.rules = Rules::Bb2020;
+            let coord = FieldCoordinate::new(12, 7);
+            game.field_model.ball_coordinate = Some(coord);
+            game.field_model.ball_in_play = true;
+            game.field_model.ball_moving = true;
+            game.team_away.players.push(make_player("d1", 2));
+            game.field_model.set_player_coordinate("d1", coord);
+            game.field_model.set_player_state("d1", PlayerState::new(PS_STANDING));
+            let mut step = StepCatchScatterThrowIn::new();
+            step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::Deflected);
+            step.set_parameter(&StepParameter::DeflectionSuccessful(true));
+            let out = step.start(&mut game, &mut GameRng::new(seed));
+            if game.field_model.ball_moving || out.prompt.is_some() {
+                continue; // the catch failed or asks for a re-roll -- not this case
+            }
+            assert_eq!(out.action, StepAction::NextStep, "seed {seed}: a caught ball ends the step");
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::InterceptionSuccessful(true))));
+            checked = true;
+            break;
+        }
+        assert!(checked, "no seed produced a successful catch");
     }
 
     // ── basic parameter/mode tests ────────────────────────────────────────────────
@@ -1064,6 +1314,21 @@ mod tests {
         assert_eq!(step.throw_in_coordinate, Some(coord));
     }
 
+    #[test]
+    fn diving_catch_phase_progression_via_select_player() {
+        let mut game = make_game();
+        let mut step = StepCatchScatterThrowIn::new();
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchKickoff);
+        assert_eq!(step.phase, DivingCatchPhase::AskHome);
+
+        step.handle_command(&Action::SelectPlayer {player_id: "p1".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.phase, DivingCatchPhase::AskAway);
+        assert!(step.diving_catchers.contains(&"p1".to_string()));
+
+        step.handle_command(&Action::SelectPlayer {player_id: "".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.phase, DivingCatchPhase::Process);
+    }
+
     // ── scatter_ball / bounce_ball tests ─────────────────────────────────────────
 
     #[test]
@@ -1078,17 +1343,19 @@ mod tests {
     }
 
     #[test]
-    fn scatter_ball_in_play_advances_mode() {
+    fn scatter_ball_in_play_loops_until_terminal() {
         let mut game = make_game();
         game.field_model.ball_coordinate = Some(FieldCoordinate::new(12, 7));
         game.field_model.ball_in_play = true;
         game.field_model.ball_moving = true;
         let mut step = StepCatchScatterThrowIn::new();
         step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
+        // One step: bounce ball → some mode (THROW_IN, FAILED_CATCH, or None)
         let out = step.start(&mut game, &mut GameRng::new(42));
-        // Mode should have advanced (no longer ScatterBall — bounce_ball ran once)
+        // Mode should have advanced (no longer ScatterBall — it ran once)
         assert_ne!(step.catch_scatter_throw_in_mode, Some(CatchScatterThrowInMode::ScatterBall),
             "ScatterBall should have been processed (not remain as-is)");
+        // Outcome should be Repeat (if mode still set) or NextStep
         assert!(matches!(out.action, StepAction::Repeat | StepAction::NextStep));
     }
 
@@ -1114,6 +1381,7 @@ mod tests {
         let mut step = StepCatchScatterThrowIn::new();
         step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ThrowIn);
         step.throw_in_coordinate = None;
+        // Should transition to ScatterBall (then Repeat since still set)
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_ne!(step.catch_scatter_throw_in_mode, Some(CatchScatterThrowInMode::ThrowIn));
         assert!(matches!(out.action, StepAction::Repeat | StepAction::NextStep));
@@ -1134,52 +1402,16 @@ mod tests {
     // ── catch_ball tests ─────────────────────────────────────────────────────────
 
     #[test]
-    fn failed_bomb_catch_with_catch_skill_offers_no_reroll_when_bombs_disabled() {
-        // Regression: Java's catchBall() gates the team-reroll offer behind
-        // `if (!stopProcessing)`, where stopProcessing is the return value of
-        // executeStepHooks(). The Catch skill's step-modifier hook returns `true`
-        // (stop processing) whenever the catcher has Catch, even in cases where its
-        // granted reroll doesn't end up being used (a bomb catch when the
-        // catchWorksForBombs game option is disabled — the default). In that specific
-        // combination, Java offers NO reroll at all (neither the automatic Catch retry
-        // nor a team-reroll dialog). The old Rust code ignored the stop_processing
-        // return value entirely and would still show a team-reroll dialog.
+    fn catch_ball_no_catcher_returns_next() {
         let mut game = make_game();
-        let coord = FieldCoordinate::new(12, 7);
-        game.field_model.bomb_coordinate = Some(coord);
-        game.field_model.bomb_moving = true;
-        use ffb_model::model::skill_def::SkillWithValue;
-        let mut player = make_player("h1", 1); // low agility → likely to fail the catch roll
-        player.starting_skills.push(SkillWithValue { skill_id: SkillId::Catch, value: None });
-        game.team_home.players.push(player);
-        game.field_model.set_player_coordinate("h1", coord);
-        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
-        game.turn_data_home.rerolls = 1; // a team reroll IS available, to prove it's not offered
-
-        let mut found_failure_without_reroll_offer = false;
-        for seed in 0u64..30 {
-            let mut game2 = game.clone();
-            let mut step = StepCatchScatterThrowIn::new();
-            step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchBomb);
-            step.catcher_id = Some("h1".into());
-            let out = step.start(&mut game2, &mut GameRng::new(seed));
-            // A reroll dialog would show up as StepAction::Continue with a ReRollOffer prompt.
-            let offered_reroll = out.action == StepAction::Continue
-                && matches!(out.prompt, Some(AgentPrompt::ReRollOffer { .. }));
-            if !offered_reroll {
-                found_failure_without_reroll_offer = true;
-                assert!(
-                    !offered_reroll,
-                    "seed {seed}: must not offer a team re-roll for a failed bomb catch \
-                     when catchWorksForBombs is disabled"
-                );
-                break;
-            }
-        }
-        assert!(
-            found_failure_without_reroll_offer,
-            "expected at least one seed in 0..30 to reach the no-reroll-offered failure path"
-        );
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(12, 7));
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = true;
+        let mut step = StepCatchScatterThrowIn::new();
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchScatter);
+        // No catcher_id and no player under ball → SCATTER_BALL → Repeat
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.action, StepAction::Repeat | StepAction::NextStep));
     }
 
     #[test]
@@ -1189,6 +1421,7 @@ mod tests {
         game.field_model.ball_coordinate = Some(coord);
         game.field_model.ball_in_play = true;
         game.field_model.ball_moving = true;
+        // Add a player at the ball location
         let player = make_player("h1", 4);
         game.team_home.players.push(player);
         game.field_model.set_player_coordinate("h1", coord);
@@ -1203,6 +1436,77 @@ mod tests {
             "expected CatchRoll event, got {:?}", out.events);
     }
 
+    #[test]
+    fn consumed_catch_reroll_rolls_a_fresh_die_not_the_stale_failed_roll() {
+        // Regression (human seed 7 i=81): a Catcher's failed catch auto-re-rolled by the Catch skill
+        // (CatchBehaviour hook → reroll_catch → catch_ball recursion) must draw a FRESH catch die.
+        // The already_rerolled path reached catch_ball with self.roll still holding the FAILED first
+        // roll and a `self.roll == 0` guard that skipped the re-roll, so the "re-roll" reused the
+        // failed value → the catch failed again and the ball scattered / turned over.
+        use ffb_model::enums::{SkillId, PS_STANDING, ReRollSource};
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::model::re_rolled_action::ReRolledAction;
+        let mut game = make_game();
+        let coord = FieldCoordinate::new(12, 7);
+        game.field_model.ball_coordinate = Some(coord);
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = true;
+        let mut catcher = make_player("c1", 3);
+        catcher.starting_skills.push(SkillWithValue { skill_id: SkillId::Catch, value: None });
+        game.team_home.players.push(catcher);
+        game.field_model.set_player_coordinate("c1", coord);
+        game.field_model.set_player_state("c1", PlayerState::new(PS_STANDING));
+
+        let mut step = StepCatchScatterThrowIn::new();
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchScatter);
+        step.catcher_id = Some("c1".into());
+        // Simulate re-entry after the Catch skill granted an auto re-roll, carrying the FAILED roll.
+        step.re_roll_state.re_rolled_action = Some(ReRolledAction::new("CATCH"));
+        step.re_roll_state.re_roll_source = Some(ReRollSource::new("Catch"));
+        step.roll = 1; // the stale, failed first catch roll
+
+        step.start(&mut game, &mut GameRng::new(7));
+
+        // Java useReRoll: an untracked skill of a non-acting catcher is not marked anywhere.
+        assert!(!game.player("c1").unwrap().used_skills.contains(&SkillId::Catch),
+            "an untracked skill is not marked on the player");
+        assert_ne!(step.roll, 1, "the re-roll must draw a FRESH catch die, not reuse the failed roll");
+    }
+
+    #[test]
+    fn failed_bomb_catch_by_a_catch_skill_player_offers_no_team_reroll() {
+        // Java bb2025 StepCatchScatterThrowIn.catchBall(), failure path:
+        //   boolean stopProcessing = getGameState().executeStepHooks(this, state);
+        //   if (state.rerollCatch && (!mode.isBomb() || catchForBombs.isEnabled())) { return catchBall(); }
+        //   if (!stopProcessing) { if (askForReRollIfAvailable(...)) { ... } }
+        // bb2025 CatchBehaviour's hook returns TRUE for any catcher holding Catch, and
+        // CATCH_WORKS_FOR_BOMBS is off by default — so a Catch player who fluffs a BOMB catch is
+        // offered NOTHING: the skill re-roll is excluded for bombs and stopProcessing suppresses
+        // the team re-roll. Rust dropped the returned flag and offered the TRR.
+        use ffb_model::enums::{SkillId, PS_STANDING};
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 4;
+        let coord = FieldCoordinate::new(7, 1);
+        game.field_model.bomb_coordinate = Some(coord);
+        let mut catcher = make_player("c1", 3);
+        catcher.starting_skills.push(SkillWithValue { skill_id: SkillId::Catch, value: None });
+        game.team_home.players.push(catcher);
+        game.field_model.set_player_coordinate("c1", coord);
+        game.field_model.set_player_state("c1", PlayerState::new(PS_STANDING));
+
+        let mut step = StepCatchScatterThrowIn::new();
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchAccurateBomb);
+        step.catcher_id = Some("c1".into());
+        step.roll = 1; // a certain failure against any minimum
+        let _ = step.catch_ball(&mut game, &mut GameRng::new(3));
+
+        assert!(step.pending_prompt.is_none(),
+            "a Catch player's failed BOMB catch must not be offered a team re-roll, got {:?}",
+            step.pending_prompt);
+    }
+
     // ── failed_catch tests ────────────────────────────────────────────────────────
 
     #[test]
@@ -1213,6 +1517,7 @@ mod tests {
         let mut step = StepCatchScatterThrowIn::new();
         step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::FailedCatch);
         let _out = step.start(&mut game, &mut GameRng::new(0));
+        // FailedCatch → ScatterBall (then Repeat)
         assert_ne!(step.catch_scatter_throw_in_mode, Some(CatchScatterThrowInMode::FailedCatch));
     }
 
@@ -1226,6 +1531,50 @@ mod tests {
         let _out = step.start(&mut game, &mut GameRng::new(0));
         assert_ne!(step.catch_scatter_throw_in_mode,
             Some(CatchScatterThrowInMode::FailedDeflectionConversion));
+    }
+
+    // ── spiked ball tests ─────────────────────────────────────────────────────────
+
+    #[test]
+    fn spiked_ball_option_enabled_with_player_pushes_sequences() {
+        let mut game = make_game();
+        let coord = FieldCoordinate::new(12, 7);
+        game.field_model.ball_coordinate = Some(coord);
+        game.field_model.ball_in_play = true;
+        game.options.set(ffb_model::option::game_option_id::SPIKED_BALL, "true");
+        // Add a player at the ball coordinate
+        let p = make_player("p1", 3);
+        game.team_home.players.push(p);
+        game.field_model.set_player_coordinate("p1", coord);
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+
+        let mut step = StepCatchScatterThrowIn::new();
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::FailedCatch);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        // Should push sequences (SpikedBallApo + CatchScatterThrowIn) and return NextStep
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(out.pushes.len(), 2, "expected 2 pushed sequences (scatter + spiked_ball_apo)");
+    }
+
+    #[test]
+    fn spiked_ball_option_disabled_no_push() {
+        let mut game = make_game();
+        let coord = FieldCoordinate::new(12, 7);
+        game.field_model.ball_coordinate = Some(coord);
+        game.field_model.ball_in_play = true;
+        // SPIKED_BALL not set
+        let p = make_player("p1", 3);
+        game.team_home.players.push(p);
+        game.field_model.set_player_coordinate("p1", coord);
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+
+        let mut step = StepCatchScatterThrowIn::new();
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::FailedCatch);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        // No spiked ball → normal Repeat
+        assert_eq!(out.pushes.len(), 0);
     }
 
     #[test]
@@ -1263,91 +1612,18 @@ mod tests {
     #[test]
     fn terminal_publishes_catcher_id() {
         let mut game = make_game();
+        // Ball resting (ball_in_play = true, ball_moving = false, no player)
         game.field_model.ball_coordinate = Some(FieldCoordinate::new(12, 7));
-        game.field_model.ball_in_play = false;
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = false;
         let mut step = StepCatchScatterThrowIn::new();
         step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
+        // Force scatter to bounce OOB via seeded RNG that goes north off the top boundary
+        // But for this test, set ball_in_play = false so ScatterBall clears mode immediately
+        game.field_model.ball_in_play = false;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         let has_catcher_id = out.published.iter().any(|p| matches!(p, StepParameter::CatcherId(_)));
         assert!(has_catcher_id, "expected CatcherId to be published in terminal path");
-    }
-
-    // ── diving catch phase progression ──────────────────────────────────────────
-
-    #[test]
-    fn diving_catch_phase_progression_via_select_player() {
-        let mut game = make_game();
-        let mut step = StepCatchScatterThrowIn::new();
-        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchKickoff);
-        assert_eq!(step.phase, DivingCatchPhase::AskHome);
-
-        step.handle_command(&Action::SelectPlayer {player_id: "p1".into() }, &mut game, &mut GameRng::new(0));
-        assert_eq!(step.phase, DivingCatchPhase::AskAway);
-        assert!(step.diving_catchers.contains(&"p1".to_string()));
-
-        step.handle_command(&Action::SelectPlayer {player_id: "".into() }, &mut game, &mut GameRng::new(0));
-        assert_eq!(step.phase, DivingCatchPhase::Process);
-    }
-
-    // ── BB2020 specific: no CATCH_PUNT in catch_kickoff group ────────────────────
-
-    #[test]
-    fn catch_kickoff_with_player_under_ball_becomes_catch_scatter() {
-        let mut game = make_game();
-        let coord = FieldCoordinate::new(12, 7);
-        game.field_model.ball_coordinate = Some(coord);
-        game.field_model.ball_in_play = true;
-        game.field_model.ball_moving = true;
-        // Put a player under the ball
-        let player = make_player("h1", 4);
-        game.team_home.players.push(player);
-        game.field_model.set_player_coordinate("h1", coord);
-        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
-
-        let mut step = StepCatchScatterThrowIn::new();
-        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchKickoff);
-        // After execute_step, player is under ball → mode becomes CatchScatter
-        step.start(&mut game, &mut GameRng::new(0));
-        // Mode became CatchScatter (the player-under-ball path)
-        assert_eq!(step.catch_scatter_throw_in_mode, Some(CatchScatterThrowInMode::CatchScatter));
-    }
-
-    #[test]
-    fn spiked_ball_option_enabled_with_player_pushes_sequences() {
-        let mut game = make_game();
-        let coord = FieldCoordinate::new(12, 7);
-        game.field_model.ball_coordinate = Some(coord);
-        game.field_model.ball_in_play = true;
-        game.options.set(ffb_model::option::game_option_id::SPIKED_BALL, "true");
-        let p = make_player("p1", 3);
-        game.team_home.players.push(p);
-        game.field_model.set_player_coordinate("p1", coord);
-        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
-
-        let mut step = StepCatchScatterThrowIn::new();
-        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::FailedCatch);
-        let out = step.start(&mut game, &mut GameRng::new(0));
-
-        assert_eq!(out.action, StepAction::NextStep);
-        assert_eq!(out.pushes.len(), 2);
-    }
-
-    #[test]
-    fn spiked_ball_option_disabled_no_push() {
-        let mut game = make_game();
-        let coord = FieldCoordinate::new(12, 7);
-        game.field_model.ball_coordinate = Some(coord);
-        game.field_model.ball_in_play = true;
-        let p = make_player("p1", 3);
-        game.team_home.players.push(p);
-        game.field_model.set_player_coordinate("p1", coord);
-        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
-
-        let mut step = StepCatchScatterThrowIn::new();
-        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::FailedCatch);
-        let out = step.start(&mut game, &mut GameRng::new(0));
-
-        assert_eq!(out.pushes.len(), 0);
     }
 }
