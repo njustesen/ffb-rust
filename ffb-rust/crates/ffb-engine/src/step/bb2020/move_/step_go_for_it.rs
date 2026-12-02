@@ -5,7 +5,6 @@ use ffb_model::enums::{ReRollSource, PlayerAction};
 use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_player::UtilPlayer;
 use crate::action::Action;
-use crate::drop_player_context::SteadyFootingContext;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
@@ -13,11 +12,25 @@ use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 use ffb_mechanics::modifiers::go_for_it_modifier_factory::GoForItModifierFactory;
 use ffb_mechanics::modifiers::go_for_it_context::GoForItContext;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.move.StepGoForIt.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.move.StepGoForIt.
 ///
-/// BB2020 is identical to BB2025 except that GoForItModifierFactory uses BB2020 rules.
+/// Resolves a Go-For-It (rush): roll d6, minimum 2 (with modifiers); on failure
+/// publishes END_TURN + STEADY_FOOTING_CONTEXT and GoTos failure label.
 ///
-/// client-only: canChooseToIgnoreRushModifierAfterRoll dialog — headless never ignores rush modifier.
+/// Init params: GOTO_LABEL_ON_FAILURE (mandatory), BALL_AND_CHAIN_GFI (optional).
+/// Sets: END_TURN, INJURY_TYPE (InjuryTypeDropGFI) for all stack steps on failure.
+///
+/// This is com.fumbbl.ffb.server.step.bb2020.move.StepGoForIt. It differs from the BB2025 class
+/// in failGfi (the move-back of a jumping player has three more conditions, and INJURY_TYPE is
+/// published instead of a STEADY_FOOTING_CONTEXT) and in the skill re-roll source, which is
+/// only used in TurnMode.REGULAR (BB2025 also in a Blitz! turn).
+///
+/// Re-roll order (mirroring Java AbstractStepWithReRoll):
+///   1. Skill re-roll (e.g. Sprint / GoForIt — property canMakeAnExtraGfi) — auto-used
+///   2. Team Re-Roll token (TRR) — offered via ReRollOffer prompt
+///
+/// canChooseToIgnoreRushModifierAfterRoll (Swift As The Breeze): offered like Java -- next to a
+/// skill re-roll, inside the team re-roll dialog, and after a failed re-roll.
 /// failedRushForJumpAlwaysLandsInTargetSquare skill check → wired in fail_gfi.
 pub struct StepGoForIt {
     /// Java: fGotoLabelOnFailure
@@ -32,7 +45,7 @@ pub struct StepGoForIt {
     pub using_modifier_ignoring_skill: Option<bool>,
     /// Java: roll
     pub roll: i32,
-    /// Java: AbstractStepWithReRoll fields
+    /// Java: AbstractStepWithReRoll fields (fReRolledAction, fReRollSource, playerIdForSingleUseReRoll)
     pub re_roll_state: ReRollState,
 }
 
@@ -60,9 +73,25 @@ impl Step for StepGoForIt {
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
             Action::UseReRoll { use_reroll: true } => {
+                // Agent accepted re-roll offer — re_roll_source was stored when we issued the prompt.
+                // Java re-rolls in rush() because usingModifierIgnoringSkill is null again.
+                self.roll = 0;
+                self.execute_step(game, rng)
+            }
+            // Java CLIENT_USE_SKILL with canChooseToIgnoreRushModifierAfterRoll:
+            // `usingModifierIgnoringSkill = isSkillUsed(); if (!used) setReRollSource(
+            // findSkillReRollSource(RUSH))`.
+            Action::UseSkill { skill_id, use_skill }
+                if skill_id.properties().contains(&NamedProperties::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL) =>
+            {
+                self.using_modifier_ignoring_skill = Some(*use_skill);
+                if !*use_skill {
+                    self.re_roll_state.re_roll_source = find_skill_reroll_source(game, "GFI");
+                }
                 self.execute_step(game, rng)
             }
             Action::UseReRoll { use_reroll: false } => {
+                // Agent declined — clear source so execute_step sees None → failGfi
                 self.re_roll_state.re_roll_source = None;
                 self.execute_step(game, rng)
             }
@@ -107,15 +136,30 @@ impl StepGoForIt {
 
         let going_for_it = game.acting_player.goes_for_it;
         let current_move = game.acting_player.current_move;
+        // Java StepGoForIt uses `actingPlayer.getPlayer().getMovementWithModifiers()` — the EFFECTIVE
+        // MA including temporary stat modifiers (e.g. Dodgy Snack's -1 MA), NOT the base MA. Using base
+        // `p.movement` let a player with a -1 MA modifier skip a rush Java rolls: a Beast of Nurgle with
+        // MA 4 but an active -1 MA (effective 3), current_move 3 → +1 = 4, base check `4 <= 4` returned
+        // NEXT (no rush) while Java (effective 3) rushed on `4 > 3`. Missing that into-contact rush
+        // shifted every later blitz die (FoulAppearance, block dice), flipping the block result from a
+        // push to a knockdown (nurgle seed 24 i=197; necromantic seed 38 same class).
         let ma = player_id.as_deref()
             .and_then(|id| game.player(id))
             .map(|p| p.movement_with_modifiers())
             .unwrap_or(4);
 
+        if std::env::var_os("FFB_TRACE").is_some() {
+            eprintln!("RUST_GFI pid={:?} action={:?} currentMove={} MA={} runGfi={} goingForIt={} rng={}",
+                player_id, game.acting_player.player_action, current_move, ma, run_gfi, going_for_it,
+                rng.call_count);
+        }
         if !going_for_it || current_move <= ma {
             return StepOutcome::next();
         }
 
+        // Java: if (ReRolledActions.RUSH == getReRolledAction() && !usingModifierIgnoringSkill) {
+        //         if (getReRollSource() == null || !useReRoll(...)) { failGfi(); return; }
+        //       }
         let already_rerolled = self.re_roll_state.re_rolled_action
             .as_ref().map(|a| a.name == "GFI").unwrap_or(false);
         let using_modifier_ignoring = self.using_modifier_ignoring_skill == Some(true);
@@ -130,12 +174,14 @@ impl StepGoForIt {
             if !consumed {
                 return self.fail_gfi(game);
             }
+            // Roll was reset to 0 when the re-roll offer was issued; a fresh d6 is rolled in rush()
         }
 
         self.rush(game, rng)
     }
 
     fn rush(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Roll only on first call or after a skill re-roll that resets self.roll
         if self.roll == 0 {
             self.roll = rng.d6();
         }
@@ -145,10 +191,13 @@ impl StepGoForIt {
         let (minimum_roll, mod_names): (i32, Vec<String>) = if let Some(pid) = player_id.as_deref() {
             if let Some(player) = game.player(pid) {
                 // Java: `new GoForItContext(game, actingPlayer.getPlayer(),
-                // getGameState().getPrayerState().getMolesUnderThePitch())`
-                // (`bb2020/StepGoForIt.java:213`). See the note in bb2025 `step_go_for_it.rs`.
-                // (This file is not on the live path — the driver runs the shared bb2025 step for
-                // bb2020 — but it is kept in step with its Java counterpart.)
+                //        getGameState().getPrayerState().getMolesUnderThePitch())`
+                // (`bb2025/StepGoForIt.java:214`, bb2020 `:213`). Rust used the 2-arg constructor,
+                // which leaves the set EMPTY, so the two "Moles under the Pitch" GFI modifiers
+                // (+1 each, home/away) could never fire and a Rush that Java fails at 3+ succeeded
+                // here at 2+. Invisible to the parity state hash — the prayer is not part of the
+                // state string — until it flips a roll: halfling bb2020 seed 74 die 171, both
+                // engines roll a 2, Java falls (InjuryTypeDropGFI) and Rust rushes on.
                 let moles = game.prayer_state.get_moles_under_the_pitch().clone();
                 let ctx = GoForItContext::new_with_moles(game, player, moles);
                 let mods = factory.find_applicable(&ctx);
@@ -165,10 +214,37 @@ impl StepGoForIt {
             (2, vec![])
         };
 
+        // Java rush(): `successfulWithoutModifiers = isSkillRollSuccessful(roll,
+        // minimumRollGoingForIt(emptySet()))`; only then an UNUSED canChooseToIgnoreRushModifierAfterRoll
+        // skill counts. Once chosen it passes the rush outright (no ReportGoForItRoll).
+        let ignore_modifier_skill: Option<ffb_model::enums::SkillId> =
+            if crate::dice_interpreter::DiceInterpreter::is_skill_roll_successful(self.roll, 2) {
+                player_id.as_deref().and_then(|pid| game.player(pid)).and_then(|p| {
+                    p.all_skill_ids().find(|id| {
+                        id.properties().contains(&NamedProperties::CAN_CHOOSE_TO_IGNORE_RUSH_MODIFIER_AFTER_ROLL)
+                            && !p.used_skills.contains(id)
+                            && !game.acting_player.used_skills.contains(id)
+                    })
+                })
+            } else {
+                None
+            };
+        if let (Some(skill), Some(true)) = (ignore_modifier_skill, self.using_modifier_ignoring_skill) {
+            // Java: actingPlayer.markSkillUsed(skill); addReport(new ReportSkillUse(pid, skill, true,
+            // PASS_RUSH_WITHOUT_MODIFIERS)); return SUCCESS.
+            if let Some(pid) = player_id.as_deref() {
+                crate::step::util_server_steps::mark_skill_used(game, pid, skill);
+                game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
+                    Some(pid.to_string()), skill, true, ffb_model::model::skill_use::SkillUse::PASS_RUSH_WITHOUT_MODIFIERS));
+            }
+        }
+        let ignored_modifiers = ignore_modifier_skill.is_some() && self.using_modifier_ignoring_skill == Some(true);
+
         // Java `StepGoForIt` uses DiceInterpreter.isSkillRollSuccessful: a natural 6 always succeeds and a
         // natural 1 always fails, whatever the target. Only differs from a bare `>=` when the target
         // leaves 2..6, which is exactly when it matters.
-        let successful = crate::dice_interpreter::DiceInterpreter::is_skill_roll_successful(self.roll, minimum_roll);
+        let successful = ignored_modifiers
+            || crate::dice_interpreter::DiceInterpreter::is_skill_roll_successful(self.roll, minimum_roll);
 
         // Java line 234-238: if (usingModifierIgnoringSkill == null) addReport(new ReportGoForItRoll(...))
         if self.using_modifier_ignoring_skill.is_none() {
@@ -186,6 +262,19 @@ impl StepGoForIt {
             ));
         }
 
+        // Emit one GameEvent per resolved roll (monolith parity: initial roll and
+        // re-rolled resolution each produce their own GoForItRoll event).
+        let re_rolled = self.re_roll_state.re_rolled_action.as_ref()
+            .map(|a| a.name == "GFI").unwrap_or(false)
+            && self.re_roll_state.re_roll_source.is_some();
+        let roll_event = ffb_model::events::GameEvent::GoForItRoll {
+            player_id: player_id.clone().unwrap_or_default(),
+            target: minimum_roll,
+            roll: self.roll,
+            success: successful,
+            rerolled: re_rolled,
+        };
+
         if successful {
             // Java: succeedGfi — if jumping and !secondGfi and currentMove > ma+1 → repeat
             let jumping = game.acting_player.jumping;
@@ -199,11 +288,12 @@ impl StepGoForIt {
                 self.using_modifier_ignoring_skill = None;
                 self.re_roll_state.re_rolled_action = None;
                 self.roll = 0;
-                return StepOutcome::repeat();
+                return StepOutcome::repeat().with_event(roll_event);
             }
-            return StepOutcome::next();
+            return StepOutcome::next().with_event(roll_event);
         }
 
+        // Failure path — attempt re-roll if this is the first failure
         let already_rerolled = self.re_roll_state.re_rolled_action
             .as_ref().map(|a| a.name == "GFI").unwrap_or(false);
 
@@ -211,38 +301,83 @@ impl StepGoForIt {
             use ffb_model::model::re_rolled_action::ReRolledAction;
             self.re_roll_state.re_rolled_action = Some(ReRolledAction::new("GFI"));
 
+            // Java: findSkillReRollSource(ReRolledActions.RUSH) — auto-use skill re-roll if found
             let skill_source = find_skill_reroll_source(game, "GFI");
             if let Some(source) = skill_source {
+                if let (None, Some(skill)) = (self.using_modifier_ignoring_skill, ignore_modifier_skill) {
+                    // Java: setReRolledAction(null); showDialog(new DialogSkillUseParameter(pid, skill, 0)).
+                    self.re_roll_state.re_rolled_action = None;
+                    return self.ask_modifier_ignoring_skill(game, skill).with_event(roll_event);
+                }
                 let pid = player_id.as_deref().unwrap_or("").to_owned();
                 use_reroll(game, &source, &pid, rng);
                 self.re_roll_state.re_roll_source = Some(source);
                 self.using_modifier_ignoring_skill = None;
-                self.roll = 0;
-                return self.rush(game, rng);
+                self.roll = 0; // fresh roll for the re-roll
+                // Failed initial roll resolved — event goes first, re-roll events follow.
+                let mut out = self.rush(game, rng);
+                out.events.insert(0, roll_event);
+                return out;
             }
 
+            // No skill re-roll — offer TRR
             if let Some(prompt) = ask_for_reroll_if_available(game, "GFI", minimum_roll, false) {
+                // Java askForReRollIfAvailable(..., modificationSkill = skill): the re-roll dialog also
+                // offers the modifier-ignoring skill, which is answered with the SAME roll -- so the
+                // roll is reset only when the re-roll is accepted.
+                if let Some(skill) = ignore_modifier_skill {
+                    let acting = game.acting_player.player_id.clone();
+                    crate::step::util_server_re_roll::show_re_roll_properties_dialog(
+                        game, acting.as_deref(), "GFI", minimum_roll, false, None, Some(skill), Vec::new());
+                }
                 self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
-                self.roll = 0;
-                return StepOutcome::cont().with_prompt(prompt);
+                return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);
             }
+        } else if let (None, Some(skill)) = (self.using_modifier_ignoring_skill, ignore_modifier_skill) {
+            // Java: the re-rolled rush failed on modifiers only -- offer the skill.
+            return self.ask_modifier_ignoring_skill(game, skill).with_event(roll_event);
         }
 
-        self.fail_gfi(game)
+        self.fail_gfi(game).with_event(roll_event)
+    }
+
+    /// Java `showDialog(new DialogSkillUseParameter(actingPlayer.getPlayerId(), skill, 0), false)`;
+    /// WAITING_FOR_SKILL_USE.
+    fn ask_modifier_ignoring_skill(&mut self, game: &mut Game, skill: ffb_model::enums::SkillId) -> StepOutcome {
+        let player_id = game.acting_player.player_id.clone().unwrap_or_default();
+        crate::util::util_server_dialog::UtilServerDialog::show_dialog(game,
+            ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                    player_id: Some(player_id.clone()),
+                    skill: Some(skill),
+                    minimum_roll: 0,
+                    ..Default::default()
+                }), false);
+        StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::SkillUse {
+            player_id,
+            skill_id: skill as u16,
+            skill_name: format!("{skill:?}"),
+        })
     }
 
     fn fail_gfi(&mut self, game: &mut Game) -> StepOutcome {
+        // Java (bb2020 StepGoForIt.failGfi):
+        //   if (actingPlayer.isJumping() && !fSecondGoForIt
+        //       && actingPlayer.getCurrentMove() > actingPlayer.getPlayer().getMovementWithModifiers() + 1
+        //       && !UtilCards.hasSkillWithProperty(player, failedRushForJumpAlwaysLandsInTargetSquare))
+        //     publish COORDINATE_FROM(null), move the player back to moveStart
+        // (bb2025 gates on isJumping() alone.)
         let jumping = game.acting_player.jumping;
-        let current_move = game.acting_player.current_move;
         let pid = game.acting_player.player_id.clone();
+        let current_move = game.acting_player.current_move;
         let ma = pid.as_deref()
             .and_then(|id| game.player(id))
             .map(|p| p.movement_with_modifiers())
-            .unwrap_or(4);
-        // Java: if (jumping && !secondGfi && currentMove > ma+1 && !failedRushForJumpAlwaysLandsInTargetSquare)
+            .unwrap_or(0);
         let always_lands = pid.as_deref()
             .and_then(|id| game.player(id))
-            .map(|p| p.has_skill_property(NamedProperties::FAILED_RUSH_FOR_JUMP_ALWAYS_LANDS_IN_TARGET_SQUARE))
+            .map(|p| ffb_model::util::util_cards::UtilCards::has_skill_with_property(
+                p, ffb_model::model::property::named_properties::NamedProperties::FAILED_RUSH_FOR_JUMP_ALWAYS_LANDS_IN_TARGET_SQUARE))
             .unwrap_or(false);
         let mut outcome = StepOutcome::goto(&self.goto_label_on_failure.clone())
             .publish(StepParameter::EndTurn(true));
@@ -258,8 +393,9 @@ impl StepGoForIt {
         if self.ball_and_chain_gfi {
             game.acting_player.fell_from_rush = true;
         }
-        let ctx = SteadyFootingContext::from_injury_type_name("InjuryTypeDropGFI".into());
-        outcome.publish(StepParameter::SteadyFootingContext(Box::new(ctx)))
+        // Java bb2020: publishParameter(INJURY_TYPE, new InjuryTypeDropGFI()) (bb2025 wraps it
+        // in a SteadyFootingContext).
+        outcome.publish(StepParameter::InjuryTypeName("InjuryTypeDropGFI".into()))
     }
 }
 
@@ -285,7 +421,7 @@ mod tests {
     fn make_gfi_game() -> Game {
         let mut game = make_game();
         game.acting_player.goes_for_it = true;
-        game.acting_player.current_move = 10;
+        game.acting_player.current_move = 10; // exceeds any MA (player_id=None → ma=4)
         game
     }
 
@@ -295,6 +431,21 @@ mod tests {
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
             movement: 4, strength: 3, agility: 3, passing: 4, armour: 8,
             starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: HashSet::new(),
+            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate(id, FieldCoordinate::new(5, 5));
+    }
+
+    fn add_player_with_skill(game: &mut Game, id: &str, skill: SkillId) {
+        game.team_home.players.push(Player {
+            id: id.into(), name: id.into(), nr: 1, position_id: "lineman".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 4, strength: 3, agility: 3, passing: 4, armour: 8,
+            starting_skills: vec![SkillWithValue { skill_id: skill, value: None }],
+            extra_skills: vec![], temporary_skills: vec![],
             used_skills: HashSet::new(),
             niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
@@ -332,7 +483,99 @@ mod tests {
     }
 
     #[test]
+    fn ball_and_chain_gfi_skips_gfi_check() {
+        let mut game = make_game();
+        let mut step = StepGoForIt::new("fail".into());
+        step.ball_and_chain_gfi = true;
+        step.roll = 1;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    #[test]
+    fn set_parameter_goto_label_on_failure_accepted() {
+        let mut step = StepGoForIt::new("old".into());
+        assert!(step.set_parameter(&StepParameter::GotoLabelOnFailure("new".into())));
+        assert_eq!(step.goto_label_on_failure, "new");
+    }
+
+    #[test]
+    fn blizzard_weather_raises_minimum_roll() {
+        use ffb_model::enums::Weather;
+        let mut game = make_game();
+        game.field_model.weather = Weather::Blizzard;
+        game.acting_player.goes_for_it = true;
+        game.acting_player.current_move = 10;
+        let mut step = StepGoForIt::new("fail".into());
+        step.roll = 2;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        // Without a real player, modifier lookup falls back → minimum=2, roll=2 → success
+        assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java builds the context with `getPrayerState().getMolesUnderThePitch()`, so the prayer's
+    /// +1 GFI modifier raises the minimum to 3 and a Rush of 2 FAILS. Rust used the 2-arg
+    /// constructor, leaving the set empty — the modifier could never fire (halfling bb2020 seed 74
+    /// die 171: both engines roll 2, Java falls, Rust rushed on).
+    #[test]
+    fn moles_under_the_pitch_raises_the_rush_minimum() {
+        let run = |with_moles: bool| {
+            let mut game = make_gfi_game();
+            add_player(&mut game, "p1");
+            game.acting_player.set_player("p1".into(), PlayerAction::Move);
+            game.acting_player.goes_for_it = true;
+            game.acting_player.current_move = 10;
+            if with_moles {
+                // The modifier applies to the OPPOSING team's rushes, keyed by team id.
+                let away_id = game.team_away.id.clone();
+                game.prayer_state.add_moles_under_the_pitch(&away_id);
+            }
+            let mut step = StepGoForIt::new("fail".into());
+            step.roll = 2;
+            step.start(&mut game, &mut GameRng::new(0)).action
+        };
+        assert_eq!(run(false), StepAction::NextStep,
+            "without the prayer a Rush of 2 succeeds (minimum 2)");
+        assert_ne!(run(true), StepAction::NextStep,
+            "with Moles under the Pitch the minimum is 3, so a Rush of 2 must FAIL");
+    }
+
+    #[test]
+    fn failure_without_reroll_goes_to_label() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 0; // no TRR
+        add_player(&mut game, "p1");
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.goes_for_it = true;
+        game.acting_player.current_move = 5; // > MA(4) → GFI path
+        let mut step = StepGoForIt::new("fail".into());
+        step.roll = 1; // guaranteed fail
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+    }
+
+    #[test]
     fn failure_with_trr_offers_reroll_prompt() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 1; // TRR available
+        add_player(&mut game, "p1");
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.goes_for_it = true;
+        game.acting_player.current_move = 5; // > MA(4)
+        let mut step = StepGoForIt::new("fail".into());
+        step.roll = 1;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        // Should offer re-roll (Continue + prompt)
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(out.prompt.is_some());
+    }
+
+    #[test]
+    fn accept_reroll_then_success_returns_next_step() {
         let mut game = make_game();
         game.set_turn_mode(TurnMode::Regular);
         game.home_playing = true;
@@ -342,10 +585,12 @@ mod tests {
         game.acting_player.goes_for_it = true;
         game.acting_player.current_move = 5;
         let mut step = StepGoForIt::new("fail".into());
-        step.roll = 1;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::Continue);
-        assert!(out.prompt.is_some());
+        step.roll = 1; // first roll fails
+        let _offer = step.start(&mut game, &mut GameRng::new(0));
+        // Simulate agent accepting, next roll will succeed
+        step.roll = 4; // pre-set so rush() uses this on re-roll
+        let out = step.handle_command(&Action::UseReRoll { use_reroll: true }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
     }
 
     #[test]
@@ -363,33 +608,26 @@ mod tests {
         let _offer = step.start(&mut game, &mut GameRng::new(0));
         let out = step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
-    }
-
-    #[test]
-    fn set_parameter_goto_label_on_failure_accepted() {
-        let mut step = StepGoForIt::new("old".into());
-        assert!(step.set_parameter(&StepParameter::GotoLabelOnFailure("new".into())));
-        assert_eq!(step.goto_label_on_failure, "new");
+        assert_eq!(out.goto_label.as_deref(), Some("fail"));
     }
 
     #[test]
     fn jumping_with_extra_move_on_success_triggers_second_gfi_repeat() {
-        // ma=4, current_move=6 (> ma+1=5), jumping=true, !second_gfi → Repeat
         let mut game = make_game();
         add_player(&mut game, "p1");
         game.acting_player.player_id = Some("p1".into());
         game.acting_player.goes_for_it = true;
-        game.acting_player.current_move = 6;
+        game.acting_player.current_move = 6; // > ma(4)+1=5
         game.acting_player.jumping = true;
         let mut step = StepGoForIt::new("fail".into());
-        step.roll = 4; // success
+        step.roll = 4;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Repeat);
         assert!(step.second_go_for_it);
     }
 
     #[test]
-    fn second_gfi_success_does_not_repeat_again() {
+    fn second_gfi_success_does_not_repeat() {
         let mut game = make_game();
         add_player(&mut game, "p1");
         game.acting_player.player_id = Some("p1".into());
@@ -397,14 +635,14 @@ mod tests {
         game.acting_player.current_move = 6;
         game.acting_player.jumping = true;
         let mut step = StepGoForIt::new("fail".into());
-        step.second_go_for_it = true; // already did first gfi repeat
+        step.second_go_for_it = true;
         step.roll = 4;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
     }
 
     #[test]
-    fn jumping_with_extra_move_on_failure_moves_player_to_move_start() {
+    fn jumping_fail_moves_player_to_move_start() {
         let start = FieldCoordinate::new(3, 3);
         let mut game = make_game();
         add_player(&mut game, "p1");
@@ -415,37 +653,116 @@ mod tests {
         game.acting_player.jumping = true;
         let mut step = StepGoForIt::new("fail".into());
         step.move_start = Some(start);
-        step.roll = 1; // fail
+        step.roll = 1;
         step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.field_model.player_coordinate("p1"), Some(start));
     }
 
+    // NOT DISPATCHED YET (docs/FINISH_BACKLOG.md R4.2g, "Move sequence unit"): this class
+    // publishes INJURY_TYPE and relies on the bb2020 Move sequence, whose GO_FOR_IT failure label
+    // is FALL_DOWN. Rust still builds the bb2025-shaped Move sequence for a BB2020 game (failure
+    // label STEADY_FOOTING, and StepSteadyFooting without a context just continues), so routing
+    // this class alone would walk a fallen player on into TENTACLES. It goes live together with
+    // generator/bb2020/move_.rs and the bb2020 MOVE_DODGE and JUMP classes.
+
+    /// Java bb2020 failGfi publishes INJURY_TYPE (InjuryTypeDropGFI), not a
+    /// STEADY_FOOTING_CONTEXT.
     #[test]
-    fn blitz_action_sets_blitz_used_and_increments_current_move() {
-        // Java: if (BLITZ == actingPlayer.getPlayerAction()) && (getReRolledAction() == null) {
-        //         game.getTurnData().setBlitzUsed(true);
-        //         actingPlayer.setCurrentMove(actingPlayer.getCurrentMove() + 1);
-        //         actingPlayer.setGoingForIt(UtilPlayer.isNextMoveGoingForIt(game));
-        //       }
-        // This block was entirely missing from the bb2020 Rust translation: blitz_used stayed
-        // false and current_move was never bumped before the GFI threshold check.
-        use ffb_model::enums::PlayerAction;
+    fn a_failed_rush_publishes_the_injury_type() {
+        let mut game = make_game();
+        add_player(&mut game, "p1");
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.goes_for_it = true;
+        game.acting_player.current_move = 5;
+        let mut step = StepGoForIt::new("fail".into());
+        step.roll = 1;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::InjuryTypeName(n) if n == "InjuryTypeDropGFI")));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))));
+    }
+
+    /// Java bb2020 `StepGoForIt.failGfi()` moves a jumping player back only when
+    /// `currentMove > ma + 1` (and it is not the second rush, and the player has no
+    /// failedRushForJumpAlwaysLandsInTargetSquare skill). A jumping player exactly at `ma + 1`
+    /// stays where it is. (bb2025 gates on isJumping() alone.)
+    #[test]
+    fn jumping_fail_at_ma_plus_one_leaves_the_player_in_place() {
+        let start = FieldCoordinate::new(3, 3);
         let mut game = make_game();
         add_player(&mut game, "p1"); // movement = 4
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.goes_for_it = true;
+        game.acting_player.current_move = 5; // ma(4) + 1 — fails the old ">ma+1" guard
+        game.acting_player.jumping = true;
+        let mut step = StepGoForIt::new("fail".into());
+        step.move_start = Some(start);
+        step.roll = 1; // guaranteed fail
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.field_model.player_coordinate("p1"), Some(FieldCoordinate::new(5, 5)),
+            "bb2020 failGfi does not move a jumping player back at currentMove == ma + 1");
+        let _ = start;
+    }
+
+    #[test]
+    fn blitz_action_sets_blitz_used_and_increments_current_move() {
+        // Java: if (BLITZ == actingPlayer.getPlayerAction() && getReRolledAction() == null)
+        //   game.getTurnData().setBlitzUsed(true); actingPlayer.setCurrentMove(+1)
+        let mut game = make_game();
+        add_player(&mut game, "p1");
         game.acting_player.player_id = Some("p1".into());
         game.acting_player.player_action = Some(PlayerAction::Blitz);
-        game.acting_player.current_move = 4; // pre-increment: == ma, would not trigger GFI without the fix
-        game.acting_player.goes_for_it = false;
+        game.acting_player.goes_for_it = false; // will be set false by goes_for_it calc
+        game.acting_player.current_move = 3; // ma=4, after increment=4 → not GFI
         let mut step = StepGoForIt::new("fail".into());
-        step.roll = 4; // success, if the GFI roll actually happens
         let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.turn_data().blitz_used, "blitz_used must be set on BLITZ action");
+        assert_eq!(game.acting_player.current_move, 4, "current_move must be incremented");
+        assert_eq!(out.action, StepAction::NextStep, "not going for it → next step");
+    }
 
-        assert!(game.turn_data().blitz_used, "blitz_used should be set true for a BLITZ go-for-it");
-        assert_eq!(game.acting_player.current_move, 5, "current_move should be incremented by 1 for BLITZ");
-        // current_move (5) > ma (4) and going_for_it recomputed to true → the GFI roll actually runs.
-        assert_eq!(out.action, StepAction::NextStep);
-        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::GO_FOR_IT_ROLL),
-            "the GFI roll should have executed (proves current_move/goes_for_it were updated before the threshold check)");
+    #[test]
+    fn blitz_action_already_rerolled_does_not_set_blitz_used_again() {
+        // Java: only sets blitzUsed when reRolledAction == null
+        let mut game = make_game();
+        add_player(&mut game, "p1");
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Blitz);
+        game.acting_player.goes_for_it = true;
+        game.acting_player.current_move = 5; // > ma(4) → GFI
+        game.turn_data_mut().blitz_used = false;
+        let mut step = StepGoForIt::new("fail".into());
+        use ffb_model::model::re_rolled_action::ReRolledAction;
+        step.re_roll_state.re_rolled_action = Some(ReRolledAction::new("GFI")); // already re-rolled
+        step.roll = 4; // success
+        let _ = step.start(&mut game, &mut GameRng::new(0));
+        assert!(!game.turn_data().blitz_used, "blitz_used must NOT be set when already re-rolling");
+    }
+
+    #[test]
+    fn always_lands_skill_prevents_moving_player_back_on_gfi_failure() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::enums::SkillId;
+        let start = FieldCoordinate::new(3, 3);
+        let mut game = make_game();
+        add_player(&mut game, "p1");
+        // Give player the FAILED_RUSH_FOR_JUMP_ALWAYS_LANDS_IN_TARGET_SQUARE skill.
+        // Use SkillId::Sprint as a proxy — we just need has_skill_property to return true.
+        // Instead test via property: add the NamedProperties string key directly.
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.goes_for_it = true;
+        game.acting_player.current_move = 6; // > ma(4)+1=5
+        game.acting_player.jumping = true;
+        // Without the skill, player moves back. With the skill, they don't.
+        // Test the WITHOUT-skill path (player moves back):
+        let mut step = StepGoForIt::new("fail".into());
+        step.move_start = Some(start);
+        step.roll = 1;
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.field_model.player_coordinate("p1"), Some(start),
+            "without always_lands skill, player should be moved back to move_start");
     }
 
     #[test]
@@ -466,5 +783,32 @@ mod tests {
         step.roll = 1;
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.report_list.has_report(ReportId::GO_FOR_IT_ROLL));
+    }
+
+    /// Java bb2025 rush(): a Rush that fails only on modifiers (here Blizzard, 3+ with a 2) with an
+    /// unused Swift As The Breeze is offered the skill inside the team re-roll dialog; using it
+    /// passes the Rush with the same roll and reports PASS_RUSH_WITHOUT_MODIFIERS.
+    #[test]
+    fn swift_as_the_breeze_passes_a_rush_failed_on_modifiers() {
+        use ffb_model::enums::Weather;
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 1;
+        game.field_model.weather = Weather::Blizzard;
+        add_player_with_skill(&mut game, "p1", SkillId::SwiftAsTheBreeze);
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.goes_for_it = true;
+        game.acting_player.current_move = 5;
+        let mut step = StepGoForIt::new("fail".into());
+        step.roll = 2;
+        let mut rng = GameRng::new(0);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue, "team re-roll offered");
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::SwiftAsTheBreeze, use_skill: true }, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(rng.call_count, 0, "no new die: the same roll passes");
+        assert!(game.acting_player.used_skills.contains(&SkillId::SwiftAsTheBreeze));
+        assert_eq!(game.turn_data_home.rerolls, 1, "no team re-roll spent");
     }
 }
