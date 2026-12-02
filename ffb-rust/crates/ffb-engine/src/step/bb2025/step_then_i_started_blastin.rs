@@ -21,15 +21,9 @@ use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_injury::handle_injury;
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 
+/// Java bb2025 `ReRolledActions.BLASTIN_SOLVES_EVERYTHING` (the bb2020 class, built by the driver
+/// for a BB2020 game, uses THEN_I_STARTED_BLASTIN).
 const RE_ROLLED_ACTION_NAME: &str = "BlastinSolvesEverything";
-/// Java bb2020 `ReRolledActions.THEN_I_STARTED_BLASTIN`.
-const RE_ROLLED_ACTION_NAME_BB2020: &str = "ThenIStartedBlastin";
-
-/// The edition's re-rolled action name (Java bb2020 uses THEN_I_STARTED_BLASTIN, bb2025
-/// BLASTIN_SOLVES_EVERYTHING).
-fn re_rolled_action_name(game: &Game) -> &'static str {
-    if game.rules == ffb_model::enums::Rules::Bb2020 { RE_ROLLED_ACTION_NAME_BB2020 } else { RE_ROLLED_ACTION_NAME }
-}
 
 /// Java: `UtilCards.getUnusedSkillWithProperty(actingPlayer, canBlastRemotePlayer)` -- bb2020's
 /// "Then I Started Blastin'!" and bb2025's "Blastin' Solves Everything" both register it. This
@@ -116,12 +110,8 @@ impl Step for StepThenIStartedBlastin {
                 });
             }
             // Java: CLIENT_END_TURN → restoreTurnModes(game); publishParameter(END_PLAYER_ACTION, true); SKIP_STEP + NEXT_STEP
-            // (bb2025 only -- bb2020's StepThenIStartedBlastin publishes nothing here).
             Action::EndTurn => {
                 self.restore_turn_modes(game);
-                if game.rules == ffb_model::enums::Rules::Bb2020 {
-                    return StepOutcome::next();
-                }
                 return StepOutcome::next().publish(StepParameter::EndPlayerAction(true));
             }
             // Java: AbstractStepWithReRoll's inherited handleCommand consumes the re-roll
@@ -159,8 +149,7 @@ impl StepThenIStartedBlastin {
             None => return StepOutcome::next(),
         };
 
-        let rr_name = re_rolled_action_name(game);
-        let bb2020 = game.rules == ffb_model::enums::Rules::Bb2020;
+        let rr_name = RE_ROLLED_ACTION_NAME;
         let is_rerolling = self.re_roll_state.re_rolled_action.as_ref()
             .map(|a| a.name == rr_name)
             .unwrap_or(false);
@@ -188,11 +177,6 @@ impl StepThenIStartedBlastin {
         if game.turn_mode != TurnMode::ThenIStartedBlastin {
             self.old_turn_mode = game.last_turn_mode;
             game.set_turn_mode(TurnMode::ThenIStartedBlastin);
-            if bb2020 {
-                // Java bb2020: addReport(new ReportThenIStartedBlastin(actingPlayer, null, 0, false, false)).
-                game.report_list.add(ReportThenIStartedBlastin::new(
-                    Some(acting_id.clone()), None, 0, false, false));
-            }
             // Java shows no dialog here — the client answers the turn-mode wait with
             // CLIENT_TARGET_SELECTED. The agents need an explicit ask.
             return StepOutcome::cont().with_prompt(
@@ -205,22 +189,6 @@ impl StepThenIStartedBlastin {
         // Java: actingPlayer.markSkillUsed(skill)
         if let Some(skill) = blast_skill {
             Self::mark_skill_used(game, &acting_id, skill);
-        }
-        if bb2020 {
-            // Java bb2020 only: the special consumes the team's once-per-turn action it rode on.
-            use ffb_model::enums::PlayerAction as PA;
-            match game.acting_player.player_action {
-                Some(PA::BlitzMove) | Some(PA::KickEmBlitz) => game.turn_data_mut().blitz_used = true,
-                Some(PA::FoulMove) => {
-                    let additional_foul = game.player(&acting_id).map(|p| p.has_skill_property(
-                        ffb_model::model::property::named_properties::NamedProperties::ALLOWS_ADDITIONAL_FOUL)).unwrap_or(false);
-                    if !additional_foul { game.turn_data_mut().foul_used = true; }
-                }
-                Some(PA::HandOverMove) => game.turn_data_mut().hand_over_used = true,
-                Some(PA::PassMove) | Some(PA::ThrowTeamMateMove) => game.turn_data_mut().pass_used = true,
-                Some(PA::KickTeamMateMove) => game.turn_data_mut().ktm_used = true,
-                _ => {}
-            }
         }
 
         // Java: roll = getGameState().getDiceRoller().rollSkill();
@@ -361,12 +329,10 @@ impl StepThenIStartedBlastin {
 
         self.restore_turn_modes(game);
 
-        // Java: publishParameter(END_PLAYER_ACTION, true) at the end of hitPlayer() -- bb2025 only.
-        let out = StepOutcome::next().publish(StepParameter::DropPlayerContext(Box::new(dpc)));
-        if game.rules == ffb_model::enums::Rules::Bb2020 {
-            return out;
-        }
-        out.publish(StepParameter::EndPlayerAction(true))
+        // Java: publishParameter(END_PLAYER_ACTION, true) at the end of hitPlayer().
+        StepOutcome::next()
+            .publish(StepParameter::DropPlayerContext(Box::new(dpc)))
+            .publish(StepParameter::EndPlayerAction(true))
     }
 
     /// Java: `restoreTurnModes(Game game)`.

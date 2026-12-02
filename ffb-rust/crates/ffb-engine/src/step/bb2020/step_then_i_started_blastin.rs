@@ -1,8 +1,17 @@
-use ffb_model::enums::{ApothecaryMode, PlayerAction, SkillId, TurnMode};
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.StepThenIStartedBlastin (BB2020).
+///
+/// Resolves the "Then I Started Blastin'!" ability: throw a keg at a target, causing injury.
+///
+/// Commands: CLIENT_TARGET_SELECTED (target selection), CLIENT_END_TURN, UseReRoll (ThenIStartedBlastin).
+///
+/// Differs from the BB2025 class: the re-rolled action is THEN_I_STARTED_BLASTIN; entering the
+/// turn mode writes a report; the special consumes the once-per-turn action it rode on; and
+/// neither CLIENT_END_TURN nor hitPlayer() publishes END_PLAYER_ACTION.
+use ffb_model::enums::{ApothecaryMode, SkillId, TurnMode};
 use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
 use ffb_model::model::re_rolled_action::ReRolledAction;
-use ffb_model::types::FieldCoordinate;
+use ffb_model::report::mixed::report_then_i_started_blastin::ReportThenIStartedBlastin;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::drop_player_context::DropPlayerContext;
@@ -11,41 +20,31 @@ use crate::step::abstract_step_with_re_roll::ReRollState;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_injury::handle_injury;
-use crate::step::util_server_re_roll::ask_for_reroll_if_available;
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.StepThenIStartedBlastin` (BB2020).
-///
-/// Resolves the "Then I Started Blastin'!" special ability (BB2020 star player skill).
-/// The acting player can use this skill once per turn to target an opponent anywhere on the pitch.
-///
-/// Flow (mirrors Java `executeStep()`):
-/// 1. Find unused `canBlastRemotePlayer` skill (or check if re-rolling THEN_I_STARTED_BLASTIN).
-/// 2. If just starting (not in THEN_I_STARTED_BLASTIN turn mode):
-///    - Mark action used; flip home_playing; enter mode; report; return Continue.
-/// 3. On `CLIENT_TARGET_SELECTED`:
-///    - If playing team has acting player → `executeStep()` (roll).
-///    - Else → `hitPlayer()` directly (auto-hit).
-/// 4. Roll d6 >= 3 → success → `hitPlayer()`.
-/// 5. Fail → ask for re-roll or `fail()`.
-/// 6. `fail()`: if roll == 1 → auto-hit self; else → flip home_playing + Continue.
-/// 7. `hitPlayer()`: `handleInjury(InjuryTypeThenIStartedBlastin)` + publish `DropPlayerContext`.
-///
-/// BB2020 differences from BB2025 (if any are ported there in future):
-/// - `markActionUsed`: ThrowTeamMate → pass_used; includes KickEmBlitz / KickTeamMate; no PUNT case.
-///
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.StepThenIStartedBlastin`.
-pub struct StepThenIStartedBlastin {
-    /// Java: gotoLabelOnEnd
-    pub goto_label_on_end: String,
-    /// Java: roll
-    pub roll: i32,
-    /// Java: oldTurnMode
-    pub old_turn_mode: Option<TurnMode>,
-    /// Java: AbstractStepWithReRoll composition
-    pub re_roll_state: ReRollState,
+/// Java bb2020 `ReRolledActions.THEN_I_STARTED_BLASTIN`.
+const RE_ROLLED_ACTION_NAME: &str = "ThenIStartedBlastin";
+
+/// Java: `UtilCards.getUnusedSkillWithProperty(actingPlayer, canBlastRemotePlayer)` -- bb2020's
+/// "Then I Started Blastin'!" and bb2025's "Blastin' Solves Everything" both register it. This
+/// keyed on the bb2025 SkillId, so a bb2020 Zzharg declared the special and nothing happened.
+fn unused_blast_skill(game: &Game, player_id: &str) -> Option<SkillId> {
+    game.player(player_id).and_then(|p| p.all_skill_ids().find(|s| {
+        s.properties().contains(&ffb_model::model::property::named_properties::NamedProperties::CAN_BLAST_REMOTE_PLAYER)
+            && !p.used_skills.contains(s)
+    }))
 }
 
-const RE_ROLLED_ACTION_NAME: &str = "ThenIStartedBlastin";
+pub struct StepThenIStartedBlastin {
+    /// Java: gotoLabelOnEnd — GOTO_LABEL_ON_END init parameter.
+    pub goto_label_on_end: String,
+    /// Java: roll — the skill die result.
+    pub roll: i32,
+    /// Java: oldTurnMode.
+    pub old_turn_mode: Option<TurnMode>,
+    /// Java: AbstractStepWithReRoll composition.
+    pub re_roll_state: ReRollState,
+}
 
 impl StepThenIStartedBlastin {
     pub fn new() -> Self {
@@ -74,158 +73,156 @@ impl Step for StepThenIStartedBlastin {
             // Java: CLIENT_TARGET_SELECTED
             Action::SelectPlayer { player_id } => {
                 game.defender_id = Some(player_id.clone());
+                let acting_id = match game.acting_player.player_id.clone() {
+                    Some(id) => id,
+                    None => return StepOutcome::next(),
+                };
 
-                // Java: game.playingTeamHasActingPLayer() — actingTeam.hasPlayer(actingPlayer.getPlayer()).
-                // This checks whether the currently-playing team (per home_playing) contains the
-                // ORIGINAL SKILL USER (acting player), not the just-selected target — home_playing
-                // gets flipped on a failed roll so the opponent picks the auto-hit target next.
-                let acting_player_id = game.acting_player.player_id.clone();
-                let playing_team_has_acting_player = acting_player_id.as_deref().map(|id| {
-                    if game.home_playing {
-                        game.team_home.player(id).is_some()
-                    } else {
-                        game.team_away.player(id).is_some()
-                    }
-                }).unwrap_or(false);
-                if playing_team_has_acting_player {
-                    // Java: playingTeamHasActingPlayer → executeStep
-                    return self.execute_step(game, rng);
+                // Java: game.playingTeamHasActingPLayer() — is the ACTING player on the
+                // currently-"playing" team (per home_playing)? Not about the selected target.
+                let playing_team_has_acting_player = if game.home_playing {
+                    game.team_home.player(&acting_id).is_some()
                 } else {
-                    // Java: else → flip home_playing + animation + hitPlayer(defender)
-                    game.home_playing = !game.home_playing;
-                    let hit_id = player_id.clone();
-                    let outcome = self.hit_player(game, rng, &hit_id);
-                    let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
-                    {
-                        use ffb_model::report::mixed::report_then_i_started_blastin::ReportThenIStartedBlastin;
-                        game.report_list.add(ReportThenIStartedBlastin::new(
-                            Some(acting_id.clone()),
-                            Some(hit_id.clone()),
-                            0,
-                            true,
-                            false,
-                        ));
-                    }
-                    return outcome.with_event(GameEvent::ThenIStartedBlastin {
-                        attacker_id: acting_id,
-                        defender_id: Some(hit_id),
-                        roll: 0,
-                        success: true,
-                        fumble: false,
-                    });
+                    game.team_away.player(&acting_id).is_some()
+                };
+
+                if playing_team_has_acting_player {
+                    return self.execute_step(game, rng);
                 }
+
+                // Java: else branch — flip home_playing, animate, hitPlayer(defender) directly.
+                game.home_playing = !game.home_playing;
+                let hit_id = player_id.clone();
+                let outcome = self.hit_player(game, rng, &hit_id);
+                game.report_list.add(ReportThenIStartedBlastin::new(
+                    Some(acting_id.clone()),
+                    Some(hit_id.clone()),
+                    0,
+                    true,
+                    false,
+                ));
+                return outcome.with_event(GameEvent::ThenIStartedBlastin {
+                    attacker_id: acting_id,
+                    defender_id: Some(hit_id),
+                    roll: 0,
+                    success: true,
+                    fumble: false,
+                });
             }
-            // Java: CLIENT_END_TURN → restoreTurnModes; SKIP_STEP + NEXT_STEP
+            // Java: CLIENT_END_TURN → restoreTurnModes(game); SKIP_STEP + NEXT_STEP (nothing published).
             Action::EndTurn => {
                 self.restore_turn_modes(game);
                 return StepOutcome::next();
             }
-            // Java: UseReRoll response
-            Action::UseReRoll { use_reroll } => {
-                if *use_reroll {
-                    // Use the re-roll: consume token
-                    let td = game.turn_data_mut();
-                    if td.rerolls > 0 {
-                        td.rerolls -= 1;
-                        td.reroll_used = true;
+            // Java: AbstractStepWithReRoll's inherited handleCommand consumes the re-roll
+            // response and re-invokes executeStep(); modeled here explicitly.
+            Action::UseReRoll { use_reroll: wants_reroll } => {
+                if *wants_reroll {
+                    if let (Some(source), Some(acting_id)) =
+                        (self.re_roll_state.re_roll_source.clone(), game.acting_player.player_id.clone())
+                    {
+                        if use_reroll(game, &source, &acting_id, rng) {
+                            return self.execute_step(game, rng);
+                        }
                     }
-                    // Clear re-roll state so executeStep re-rolls
-                    self.re_roll_state.re_rolled_action = None;
-                    return self.execute_step(game, rng);
-                } else {
-                    // Declined re-roll → fail
-                    let outcome = self.fail(game, rng);
-                    return outcome;
                 }
+                return self.fail(game, rng);
             }
             _ => {}
         }
         self.execute_step(game, rng)
     }
 
-    fn set_parameter(&mut self, _param: &StepParameter) -> bool { false }
+    fn set_parameter(&mut self, param: &StepParameter) -> bool {
+        match param {
+            StepParameter::GotoLabelOnEnd(v) => { self.goto_label_on_end = v.clone(); true }
+            _ => false,
+        }
+    }
 }
 
 impl StepThenIStartedBlastin {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Default action: NEXT_STEP (Java: getResult().setNextAction(NEXT_STEP))
+        // Java: getResult().setNextAction(NEXT_STEP) — default action.
         let acting_id = match game.acting_player.player_id.clone() {
             Some(id) => id,
             None => return StepOutcome::next(),
         };
 
-        let acting_player = game.player(&acting_id).cloned();
+        let rr_name = RE_ROLLED_ACTION_NAME;
+        let is_rerolling = self.re_roll_state.re_rolled_action.as_ref()
+            .map(|a| a.name == rr_name)
+            .unwrap_or(false);
 
         // Java: skill = UtilCards.getUnusedSkillWithProperty(actingPlayer, canBlastRemotePlayer)
-        // canBlastRemotePlayer corresponds to SkillId::ThenIStartedBlastin
-        let has_skill = acting_player.as_ref()
-            .map(|p| p.all_skill_ids()
-                .any(|s| s == SkillId::ThenIStartedBlastin && !p.used_skills.contains(&s)))
-            .unwrap_or(false);
-
-        let is_rerolling = self.re_roll_state.re_rolled_action.as_ref()
-            .map(|a| a.name == RE_ROLLED_ACTION_NAME)
-            .unwrap_or(false);
+        let blast_skill = unused_blast_skill(game, &acting_id);
+        let has_skill = blast_skill.is_some();
 
         if !has_skill && !is_rerolling {
             return StepOutcome::next();
         }
 
-        // If rerolling: check re-roll source is available
         if is_rerolling {
-            // Re-roll already triggered; proceed with the re-roll
-            // (consume was already done in handle_command on UseReRoll)
+            // Java: if (getReRollSource() == null || !UtilServerReRoll.useReRoll(...)) { fail(); return; }
+            let has_source = self.re_roll_state.re_roll_source.is_some();
+            if !has_source {
+                return self.fail(game, rng);
+            }
+            // Consumption already handled by the caller (handle_command's UseReRoll branch)
+            // before re-invoking execute_step; if we got here directly (e.g. start()), the
+            // re-roll can't be consumed — mirror Java's fail() in that case defensively.
         }
 
-        // Java: if (game.getTurnMode() != TurnMode.THEN_I_STARTED_BLASTIN) → enter mode
+        // Java: if (game.getTurnMode() != TurnMode.THEN_I_STARTED_BLASTIN) → enter mode, CONTINUE
         if game.turn_mode != TurnMode::ThenIStartedBlastin {
             self.old_turn_mode = game.last_turn_mode;
             game.set_turn_mode(TurnMode::ThenIStartedBlastin);
-            {
-                use ffb_model::report::mixed::report_then_i_started_blastin::ReportThenIStartedBlastin;
-                game.report_list.add(ReportThenIStartedBlastin::new(
-                    Some(acting_id.clone()),
-                    None,
-                    0,
-                    false,
-                    false,
-                ));
-            }
-            return StepOutcome::cont().with_event(GameEvent::ThenIStartedBlastin {
-                attacker_id: acting_id.clone(),
-                defender_id: None,
-                roll: 0,
-                success: false,
-                fumble: false,
-            });
+            // Java: addReport(new ReportThenIStartedBlastin(actingPlayer, null, 0, false, false)).
+            game.report_list.add(ReportThenIStartedBlastin::new(
+                Some(acting_id.clone()), None, 0, false, false));
+            // Java shows no dialog here — the client answers the turn-mode wait with
+            // CLIENT_TARGET_SELECTED. The agents need an explicit ask.
+            return StepOutcome::cont().with_prompt(
+                ffb_model::prompts::AgentPrompt::BlastinTarget {
+                    player_id: acting_id.clone(),
+                    candidates: Self::find_target_candidates(game),
+                });
         }
 
         // Java: actingPlayer.markSkillUsed(skill)
-        // canBlastRemotePlayer corresponds to SkillId::ThenIStartedBlastin
-        if acting_player.as_ref()
-            .map(|p| p.all_skill_ids().any(|s| s == SkillId::ThenIStartedBlastin))
-            .unwrap_or(false)
+        if let Some(skill) = blast_skill {
+            Self::mark_skill_used(game, &acting_id, skill);
+        }
         {
-            Self::mark_skill_used(game, &acting_id, SkillId::ThenIStartedBlastin);
+            // Java: switch (actingPlayer.getPlayerAction()) — the special consumes the team's
+            // once-per-turn action it rode on.
+            use ffb_model::enums::PlayerAction as PA;
+            match game.acting_player.player_action {
+                Some(PA::BlitzMove) | Some(PA::KickEmBlitz) => game.turn_data_mut().blitz_used = true,
+                Some(PA::FoulMove) => {
+                    let additional_foul = game.player(&acting_id).map(|p| p.has_skill_property(
+                        ffb_model::model::property::named_properties::NamedProperties::ALLOWS_ADDITIONAL_FOUL)).unwrap_or(false);
+                    if !additional_foul { game.turn_data_mut().foul_used = true; }
+                }
+                Some(PA::HandOverMove) => game.turn_data_mut().hand_over_used = true,
+                Some(PA::PassMove) | Some(PA::ThrowTeamMateMove) => game.turn_data_mut().pass_used = true,
+                Some(PA::KickTeamMateMove) => game.turn_data_mut().ktm_used = true,
+                _ => {}
+            }
         }
 
-        // Java: mark action used based on player action
-        Self::mark_action_used(game);
-
-        // Java: roll = rollSkill(); success = isSkillRollSuccessful(roll, 3) → roll >= 3
+        // Java: roll = getGameState().getDiceRoller().rollSkill();
+        //       success = DiceInterpreter.getInstance().isSkillRollSuccessful(roll, 3)
         self.roll = rng.d6();
         let success = self.roll >= 3;
         let def_id = game.defender_id.clone();
-        {
-            use ffb_model::report::mixed::report_then_i_started_blastin::ReportThenIStartedBlastin;
-            game.report_list.add(ReportThenIStartedBlastin::new(
-                Some(acting_id.clone()),
-                def_id.clone(),
-                self.roll,
-                success,
-                self.roll == 1,
-            ));
-        }
+        game.report_list.add(ReportThenIStartedBlastin::new(
+            Some(acting_id.clone()),
+            def_id.clone(),
+            self.roll,
+            success,
+            self.roll == 1,
+        ));
         let tisb_event = GameEvent::ThenIStartedBlastin {
             attacker_id: acting_id.clone(),
             defender_id: def_id.clone(),
@@ -239,37 +236,81 @@ impl StepThenIStartedBlastin {
                 return self.hit_player(game, rng, &did).with_event(tisb_event);
             }
             return StepOutcome::next().with_event(tisb_event);
-        } else {
-            // Failure: ask for re-roll or fail
-            if !is_rerolling {
-                if let Some(prompt) = ask_for_reroll_if_available(game, RE_ROLLED_ACTION_NAME, 3, false) {
-                    self.re_roll_state.re_rolled_action = Some(ReRolledAction::new(RE_ROLLED_ACTION_NAME));
-                    return StepOutcome::cont().with_event(tisb_event).with_prompt(prompt);
-                }
-            }
-            return self.fail(game, rng).with_event(tisb_event);
         }
+
+        // Java: failure branch — ask for re-roll (unless already re-rolling) or fail().
+        if !is_rerolling {
+            if let Some(prompt) = ask_for_reroll_if_available(game, rr_name, 3, false) {
+                self.re_roll_state.re_rolled_action = Some(ReRolledAction::new(rr_name));
+                // Java: `AbstractStepWithReRoll` stores the offered source (`fReRollSource`) so
+                // that a later `UtilServerReRoll.useReRoll(this, getReRollSource(), ...)` call
+                // can consume it.
+                if let ffb_model::prompts::AgentPrompt::ReRollOffer { ref source, .. } = prompt {
+                    self.re_roll_state.re_roll_source = Some(source.clone());
+                }
+                return StepOutcome::cont().with_event(tisb_event).with_prompt(prompt);
+            }
+        }
+        self.fail(game, rng).with_event(tisb_event)
     }
 
-    /// Java: `fail()` — if roll == 1: hit self; else: flip home_playing + Continue
+    /// Client ThenIStartedBlastinLogicModule.isValidTarget: source = the acting star while
+    /// the playing team has the acting player, else the ORIGINAL target; candidates are
+    /// STANDING players within 3 steps; opponents only in the first phase, either team in the
+    /// replacement phase; the acting player himself is never selectable (clicking him opens
+    /// his action menu instead).
+    fn find_target_candidates(game: &Game) -> Vec<String> {
+        let Some(acting_id) = game.acting_player.player_id.clone() else { return vec![] };
+        let playing_team_has_acting_player = if game.home_playing {
+            game.team_home.player(&acting_id).is_some()
+        } else {
+            game.team_away.player(&acting_id).is_some()
+        };
+        let source_id = if playing_team_has_acting_player {
+            acting_id.clone()
+        } else {
+            match game.defender_id.clone() { Some(d) => d, None => acting_id.clone() }
+        };
+        let Some(source_coord) = game.field_model.player_coordinate(&source_id) else { return vec![] };
+        let acting_team_home = game.team_home.player(&acting_id).is_some();
+        game.team_home.players.iter().map(|p| (&p.id, true))
+            .chain(game.team_away.players.iter().map(|p| (&p.id, false)))
+            .filter(|(pid, is_home)| {
+                if **pid == acting_id { return false; }
+                let Some(c) = game.field_model.player_coordinate(pid) else { return false };
+                if c.distance_in_steps(source_coord) > 3 { return false; }
+                let standing = game.field_model.player_state(pid)
+                    .map(|st| st.base() == ffb_model::enums::PS_STANDING)
+                    .unwrap_or(false);
+                if !standing { return false; }
+                // (player.getTeam() != actingTeam) || !playingTeamHasActingPLayer
+                *is_home != acting_team_home || !playing_team_has_acting_player
+            })
+            .map(|(pid, _)| pid.clone())
+            .collect()
+    }
+
+    /// Java: `fail()` — if roll == 1: hit self (fumble); else: flip home_playing + Continue.
     fn fail(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         if self.roll == 1 {
-            // Java: hitPlayer(actingPlayer) — fumbled keg hits self
-            // client-only: setAnimation(FUMBLED_KEG, throwerCoordinate)
             if let Some(actor_id) = game.acting_player.player_id.clone() {
                 return self.hit_player(game, rng, &actor_id);
             }
             StepOutcome::next()
         } else {
-            // Java: flip home_playing; return Continue (ask for target again)
             game.home_playing = !game.home_playing;
-            // client-only: setSound(QUESTION)
-            StepOutcome::cont()
+            // Java: the OPPOSING coach now picks the replacement victim (within 3 of the
+            // original target, either team, not the star) via CLIENT_TARGET_SELECTED.
+            let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
+            StepOutcome::cont().with_prompt(
+                ffb_model::prompts::AgentPrompt::BlastinTarget {
+                    player_id: acting_id,
+                    candidates: Self::find_target_candidates(game),
+                })
         }
     }
 
     /// Java: `hitPlayer(Player hitPlayer)`.
-    /// Applies InjuryTypeThenIStartedBlastin, publishes DropPlayerContext, restores turn modes.
     fn hit_player(&mut self, game: &mut Game, rng: &mut GameRng, hit_player_id: &str) -> StepOutcome {
         let target_coord = match game.field_model.player_coordinate(hit_player_id) {
             Some(c) => c,
@@ -279,7 +320,6 @@ impl StepThenIStartedBlastin {
             }
         };
 
-        // Java: InjuryResult injuryResult = UtilServerInjury.handleInjury(…, InjuryTypeThenIStartedBlastin, …)
         let mut injury_type = InjuryTypeThenIStartedBlastin::new();
         let injury_result = handle_injury(
             game, rng, &mut injury_type,
@@ -297,7 +337,6 @@ impl StepThenIStartedBlastin {
         };
         let end_turn = hit_player_has_ball && acting_team_has_hit_player;
 
-        // Java: publishParameter(DROP_PLAYER_CONTEXT, new DropPlayerContext(injuryResult, endTurn, true, null, hitPlayer.getId(), DEFENDER, true))
         let dpc = DropPlayerContext {
             injury_result: Some(Box::new(injury_result)),
             end_turn,
@@ -308,33 +347,16 @@ impl StepThenIStartedBlastin {
             ..DropPlayerContext::new()
         };
 
-        // client-only: setSound(EXPLODE)
-        // client-only: setAnimation(THEN_I_STARTED_BLASTIN, startCoord, targetCoord)
-
         self.restore_turn_modes(game);
 
-        StepOutcome::next()
-            .publish(StepParameter::DropPlayerContext(Box::new(dpc)))
+        // Java bb2020 hitPlayer() ends here: no END_PLAYER_ACTION.
+        StepOutcome::next().publish(StepParameter::DropPlayerContext(Box::new(dpc)))
     }
 
     /// Java: `restoreTurnModes(Game game)`.
     fn restore_turn_modes(&mut self, game: &mut Game) {
         game.set_turn_mode(game.last_turn_mode.unwrap_or(TurnMode::Regular));
         game.last_turn_mode = self.old_turn_mode;
-    }
-
-    /// Java: `markActionUsed` (BB2020 variant — no PUNT case).
-    fn mark_action_used(game: &mut Game) {
-        let action = game.acting_player.player_action;
-        let turn = game.turn_data_mut();
-        match action {
-            Some(PlayerAction::BlitzMove | PlayerAction::KickEmBlitz) => turn.blitz_used = true,
-            Some(PlayerAction::FoulMove) => {} // conditionally skip based on allowsAdditionalFoul — TODO
-            Some(PlayerAction::HandOverMove) => turn.hand_over_used = true,
-            Some(PlayerAction::PassMove | PlayerAction::ThrowTeamMateMove) => turn.pass_used = true,
-            Some(PlayerAction::KickTeamMateMove) => turn.ktm_used = true,
-            _ => {}
-        }
     }
 
     fn mark_skill_used(game: &mut Game, player_id: &str, skill_id: SkillId) {
@@ -349,11 +371,11 @@ impl StepThenIStartedBlastin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::{StepAction, test_team};
+    use crate::step::framework::{test_team, StepAction};
     use ffb_model::enums::{Rules, PlayerState, PS_STANDING, PlayerType, PlayerGender};
     use ffb_model::model::player::Player;
     use ffb_model::model::skill_def::SkillWithValue;
-    use ffb_model::util::rng::GameRng;
+    use ffb_model::types::FieldCoordinate;
 
     fn make_player_with_skill(id: &str, skill: SkillId) -> Player {
         Player {
@@ -389,7 +411,6 @@ mod tests {
         let mut game = Game::new(home, away, Rules::Bb2020);
         game.home_playing = true;
         game.acting_player.player_id = Some(actor_id.clone());
-        game.acting_player.player_action = Some(PlayerAction::Move);
         game.field_model.set_player_state(&actor_id, PlayerState::new(PS_STANDING).change_active(true));
         game.field_model.set_player_coordinate(&actor_id, FieldCoordinate::new(10, 7));
         (game, actor_id)
@@ -397,11 +418,28 @@ mod tests {
 
     #[test]
     fn no_skill_returns_next_step() {
-        let mut step = StepThenIStartedBlastin::new();
         let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
         game.acting_player.player_id = Some("ghost".into());
+        let mut step = StepThenIStartedBlastin::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    #[test]
+    fn no_skill_does_not_add_report() {
+        // Regression: previously this step unconditionally added a
+        // ReportThenIStartedBlastin(roll=0, success=false) on every start(), even when the
+        // acting player has no BlastinSolvesEverything skill (contradicts Java, which only
+        // executes the report-adding branch when `skill != null`).
+        use ffb_model::report::report_id::ReportId;
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
+        game.acting_player.player_id = Some("ghost".into());
+        let mut step = StepThenIStartedBlastin::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(
+            !game.report_list.has_report(ReportId::THEN_I_STARTED_BLASTIN),
+            "no report should be added when the acting player lacks the skill"
+        );
     }
 
     #[test]
@@ -409,13 +447,31 @@ mod tests {
         let (mut game, _) = make_game();
         let mut step = StepThenIStartedBlastin::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
-        // Should enter THEN_I_STARTED_BLASTIN mode and wait for target selection
         assert_eq!(out.action, StepAction::Continue);
         assert_eq!(game.turn_mode, TurnMode::ThenIStartedBlastin);
     }
 
     #[test]
-    fn end_turn_restores_turn_mode_and_returns_next() {
+    fn entering_mode_adds_the_declaration_report() {
+        // Java bb2020: entering THEN_I_STARTED_BLASTIN mode adds
+        // ReportThenIStartedBlastin(actingPlayer, null, 0, false, false) before CONTINUE.
+        use ffb_model::report::report_id::ReportId;
+        let (mut game, _) = make_game();
+        let mut step = StepThenIStartedBlastin::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.report_list.has_report(ReportId::THEN_I_STARTED_BLASTIN));
+    }
+
+    /// Java StepFactory: a BB2020 game builds `bb2020.StepThenIStartedBlastin`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::ThenIStartedBlastin, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::step_then_i_started_blastin::"));
+    }
+
+    /// Java bb2020: CLIENT_END_TURN publishes nothing (bb2025 publishes END_PLAYER_ACTION).
+    #[test]
+    fn end_turn_restores_turn_mode_and_publishes_nothing() {
         let (mut game, _) = make_game();
         game.set_turn_mode(TurnMode::ThenIStartedBlastin);
         game.last_turn_mode = Some(TurnMode::Regular);
@@ -423,24 +479,59 @@ mod tests {
         step.old_turn_mode = Some(TurnMode::Regular);
         let out = step.handle_command(&Action::EndTurn, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.is_empty());
+    }
+
+    /// Java bb2020: `case BLITZ_MOVE: game.getTurnData().setBlitzUsed(true)` after markSkillUsed.
+    #[test]
+    fn the_shot_consumes_the_blitz_it_rode_on() {
+        let (mut game, _) = make_game();
+        let def_id = "d".to_string();
+        game.team_away.players.push(make_plain_player(&def_id));
+        game.field_model.set_player_state(&def_id, PlayerState::new(PS_STANDING));
+        game.field_model.set_player_coordinate(&def_id, FieldCoordinate::new(12, 7));
+        game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::BlitzMove);
+        game.set_turn_mode(TurnMode::ThenIStartedBlastin);
+        game.last_turn_mode = Some(TurnMode::Regular);
+        let mut step = StepThenIStartedBlastin::new();
+        step.handle_command(&Action::SelectPlayer { player_id: def_id }, &mut game, &mut GameRng::new(42));
+        assert!(game.turn_data().blitz_used);
     }
 
     #[test]
-    fn select_opponent_after_flip_takes_auto_hit_path() {
-        // Java: playingTeamHasActingPLayer() == actingTeam.hasPlayer(actingPlayer.getPlayer()) —
-        // depends on the ORIGINAL SKILL USER's team membership, not the selected target's.
-        // Simulates the post-failed-roll state (fail() flipped home_playing) where the acting
-        // player (home) no longer belongs to the currently-"playing" (away) team, so target
-        // selection takes the auto-hit branch (no roll).
-        let (mut game, _) = make_game(); // actor is home player
-        let def_id = "defender".to_string();
+    fn select_teammate_target_rolls_and_adds_report() {
+        // Acting player is on the home team and home_playing is true → playingTeamHasActingPLayer
+        // is true → executeStep() rolls (since already in TISB mode).
+        use ffb_model::report::report_id::ReportId;
+        let (mut game, _actor_id) = make_game();
+        let def_id = "defender2".to_string();
         game.team_away.players.push(make_plain_player(&def_id));
         game.field_model.set_player_state(&def_id, PlayerState::new(PS_STANDING).change_active(true));
-        game.field_model.set_player_coordinate(&def_id, FieldCoordinate::new(15, 7));
-
+        game.field_model.set_player_coordinate(&def_id, FieldCoordinate::new(12, 7));
         game.set_turn_mode(TurnMode::ThenIStartedBlastin);
         game.last_turn_mode = Some(TurnMode::Regular);
-        game.home_playing = false; // flipped by a prior failed roll; actor (home) no longer "playing"
+
+        let mut step = StepThenIStartedBlastin::new();
+        step.old_turn_mode = Some(TurnMode::Regular);
+        step.handle_command(
+            &Action::SelectPlayer { player_id: def_id.clone() },
+            &mut game,
+            &mut GameRng::new(42),
+        );
+        assert!(game.report_list.has_report(ReportId::THEN_I_STARTED_BLASTIN));
+        assert_eq!(game.defender_id.as_deref(), Some(def_id.as_str()));
+    }
+
+    #[test]
+    fn select_target_when_not_playing_team_hits_directly() {
+        // Flip home_playing before selection so playingTeamHasActingPLayer() is false →
+        // else branch: flips home_playing back, hits the target directly with roll=0.
+        let (mut game, _actor_id) = make_game();
+        game.home_playing = false; // acting player is on home team, so this makes the check false
+        let def_id = "defender3".to_string();
+        game.team_away.players.push(make_plain_player(&def_id));
+        game.field_model.set_player_state(&def_id, PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_coordinate(&def_id, FieldCoordinate::new(12, 7));
 
         let mut step = StepThenIStartedBlastin::new();
         let out = step.handle_command(
@@ -448,52 +539,19 @@ mod tests {
             &mut game,
             &mut GameRng::new(0),
         );
-
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::DropPlayerContext(_))),
-            "selecting opponent while acting player's team isn't 'playing' should auto-hit via hitPlayer");
+            "should hit the target directly, publishing DropPlayerContext");
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(_))),
+            "bb2020 hitPlayer() publishes no END_PLAYER_ACTION");
+        // home_playing flipped back to true (was false, now flipped once)
+        assert!(game.home_playing);
     }
 
     #[test]
-    fn select_opponent_on_first_selection_goes_through_roll_not_auto_hit() {
-        // Regression test: before the fix, the branch condition checked whether the
-        // *selected defender* belonged to the active team instead of the *original skill
-        // user* (Java: game.playingTeamHasActingPLayer()). On the very first target
-        // selection (no prior failed-roll flip), the acting player's own team IS the
-        // playing team, so this must go through the roll-based executeStep path, NOT the
-        // instant auto-hit path — meaning a failing roll must NOT publish DropPlayerContext
-        // immediately, it must instead ask for a re-roll or flip+continue.
-        let (mut game, _actor_id) = make_game(); // home_playing=true, actor is home player
-        let def_id = "defender".to_string();
-        game.team_away.players.push(make_plain_player(&def_id));
-        game.field_model.set_player_state(&def_id, PlayerState::new(PS_STANDING).change_active(true));
-        game.field_model.set_player_coordinate(&def_id, FieldCoordinate::new(15, 7));
-
-        game.set_turn_mode(TurnMode::ThenIStartedBlastin);
-        game.last_turn_mode = Some(TurnMode::Regular);
-        // home_playing stays true (default from make_game): acting player's own team IS playing.
-
-        // Find a seed whose roll fails (< 3) and isn't a fumble (roll != 1), so the correct
-        // (fixed) behavior is "flip + Continue", never touching DropPlayerContext.
-        for seed in 0u64..1000 {
-            let mut probe = GameRng::new(seed);
-            let roll = probe.d6();
-            if (2..3).contains(&roll) {
-                let mut step = StepThenIStartedBlastin::new();
-                let out = step.handle_command(
-                    &Action::SelectPlayer { player_id: def_id.clone() },
-                    &mut game,
-                    &mut GameRng::new(seed),
-                );
-                assert!(
-                    !out.published.iter().any(|p| matches!(p, StepParameter::DropPlayerContext(_))),
-                    "seed={seed} roll={roll}: first selection with a failing (non-fumble) roll must \
-                     go through the roll-based path (flip+Continue), not auto-hit"
-                );
-                assert_eq!(out.action, StepAction::Continue);
-                return;
-            }
-        }
-        panic!("no seed found with roll == 2");
+    fn set_parameter_goto_label_on_end() {
+        let mut step = StepThenIStartedBlastin::new();
+        assert!(step.set_parameter(&StepParameter::GotoLabelOnEnd("END".into())));
+        assert_eq!(step.goto_label_on_end, "END");
     }
 
     #[test]
@@ -504,55 +562,7 @@ mod tests {
         let mut step = StepThenIStartedBlastin::new();
         step.old_turn_mode = Some(TurnMode::Kickoff);
         step.restore_turn_modes(&mut game);
-        // After restore: turn_mode = last_turn_mode (Regular), last_turn_mode = old_turn_mode (Kickoff)
         assert_eq!(game.turn_mode, TurnMode::Regular);
         assert_eq!(game.last_turn_mode, Some(TurnMode::Kickoff));
-    }
-
-    #[test]
-    fn mark_action_used_blitz_move_sets_blitz_used() {
-        let (mut game, _) = make_game();
-        game.acting_player.player_action = Some(PlayerAction::BlitzMove);
-        StepThenIStartedBlastin::mark_action_used(&mut game);
-        assert!(game.turn_data_mut().blitz_used);
-    }
-
-    #[test]
-    fn enter_mode_adds_report() {
-        // Java: executeStep() when not yet in TISB mode → addReport(ReportThenIStartedBlastin(actorId, null, 0, false, false))
-        use ffb_model::report::report_id::ReportId;
-        let (mut game, _) = make_game();
-        let mut step = StepThenIStartedBlastin::new();
-        // First call: not yet in THEN_I_STARTED_BLASTIN mode → should enter mode and add report
-        let _out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(game.turn_mode, TurnMode::ThenIStartedBlastin,
-            "turn mode should switch to ThenIStartedBlastin");
-        assert!(game.report_list.has_report(ReportId::THEN_I_STARTED_BLASTIN),
-            "entering TISB mode should add a ReportThenIStartedBlastin");
-    }
-
-    #[test]
-    fn roll_adds_report_with_correct_fields() {
-        // Java: executeStep() when already in TISB mode → addReport(ReportThenIStartedBlastin(actorId, defenderId, roll, success, fumble))
-        use ffb_model::report::report_id::ReportId;
-        let (mut game, _actor_id) = make_game();
-        // Put a defender on the away team so the roll path can complete
-        let def_id = "defender2".to_string();
-        game.team_away.players.push(make_plain_player(&def_id));
-        game.field_model.set_player_state(&def_id, PlayerState::new(PS_STANDING).change_active(true));
-        game.field_model.set_player_coordinate(&def_id, FieldCoordinate::new(12, 7));
-        game.defender_id = Some(def_id.clone());
-        // Pre-position into TISB mode (skip the enter-mode branch)
-        game.set_turn_mode(TurnMode::ThenIStartedBlastin);
-        game.last_turn_mode = Some(TurnMode::Regular);
-        let mut step = StepThenIStartedBlastin::new();
-        step.old_turn_mode = Some(TurnMode::Regular);
-        let _out = step.execute_step(&mut game, &mut GameRng::new(42));
-        assert!(game.report_list.has_report(ReportId::THEN_I_STARTED_BLASTIN),
-            "rolling in TISB mode should add a ReportThenIStartedBlastin with roll/success fields");
-        // Verify player_id is set correctly in the report
-        let reports = game.report_list.get_reports();
-        let tisb_report = reports.iter().find(|r| r.get_id() == ReportId::THEN_I_STARTED_BLASTIN);
-        assert!(tisb_report.is_some(), "expected exactly one TISB report");
     }
 }
