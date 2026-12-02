@@ -17,7 +17,6 @@ END_BLOCKING	bb2020	java=bb2020/StepEndBlocking	rust=bb2025/StepEndBlocking
 END_BOMB	bb2016	java=bb2016/StepEndBomb	rust=mixed/StepEndBomb
 END_FEEDING	bb2016	java=bb2016/StepEndFeeding	rust=bb2025/StepEndFeeding
 END_INDUCEMENT	bb2016	java=bb2016/StepEndInducement	rust=bb2025/StepEndInducement
-END_INDUCEMENT	bb2020	java=bb2020/StepEndInducement	rust=bb2025/StepEndInducement
 END_MOVING	bb2020	java=bb2020/StepEndMoving	rust=bb2025/StepEndMoving
 END_PASSING	bb2016	java=bb2016/StepEndPassing	rust=bb2025/StepEndPassing
 END_PASSING	bb2020	java=bb2020/StepEndPassing	rust=bb2025/StepEndPassing

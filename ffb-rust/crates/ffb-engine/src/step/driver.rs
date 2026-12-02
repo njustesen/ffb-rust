@@ -493,6 +493,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // bb2025 class) does not set it itself.
             StepId::Setup =>
                 return Box::new(crate::step::bb2020::kickoff::step_setup::StepSetup::new()),
+            StepId::EndInducement =>
+                return Box::new(crate::step::bb2020::inducements::step_end_inducement::StepEndInducement::new()),
             // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
             StepId::InitKickoff =>
                 return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),

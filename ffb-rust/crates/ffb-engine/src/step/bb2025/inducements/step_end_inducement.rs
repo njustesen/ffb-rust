@@ -14,9 +14,8 @@ use crate::step::generator::common::inducement::InducementParams;
 /// Final step in the inducement sequence. Consumes HomeTeam/InducementPhase/EndInducementPhase/EndTurn.
 /// Routes to EndTurn, Select, or back to Inducement sequence depending on phase and flags.
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.inducements.StepEndInducement, with the
-/// BB2016/BB2020 `StepCheckStalling` push edition-gated in (this one step serves all three
-/// editions; `step/bb2020/inducements/step_end_inducement.rs` is a dead twin the driver never
-/// dispatches).
+/// BB2016 `StepCheckStalling` push edition-gated in (this step still serves BB2016 and BB2025;
+/// a BB2020 game builds `step/bb2020/inducements/step_end_inducement.rs`).
 pub struct StepEndInducement {
     pub end_inducement_phase: bool,
     pub end_turn: bool,
@@ -233,8 +232,8 @@ mod tests {
     #[test]
     fn start_of_own_turn_pushes_check_stalling_before_select_except_in_bb2025() {
         for (rules, expect_stalling) in [
+            // (a BB2020 game builds bb2020/inducements/step_end_inducement.rs)
             (Rules::Bb2016, true),
-            (Rules::Bb2020, true),
             (Rules::Bb2025, false),
         ] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
