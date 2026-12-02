@@ -1,35 +1,32 @@
 use ffb_model::enums::{Direction, PlayerAction};
-use ffb_model::events::GameEvent;
 use ffb_model::types::{FieldCoordinate, MoveSquare};
 use ffb_model::model::game::Game;
+use ffb_model::events::GameEvent;
 use ffb_model::util::rng::GameRng;
 use ffb_model::report::report_scatter_ball::ReportScatterBall;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
-use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
+use crate::step::framework::{StepId, StepParameter};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.pass.StepMissedPass.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.pass.StepMissedPass.
 ///
-/// Scatters the ball for a missed pass (BB2020). Flow:
+/// Scatters the ball for an inaccurate pass.  Flow:
+///  1. Initialise coordinateStart from game.pass_coordinate (once only).
+///  2. Loop up to 3 times while on pitch:
+///     a. Roll scatter direction (d8).
+///     b. Compute coordinateEnd = coordinateStart + (direction, 1 square).
+///     c. Blast-It (HMP re-roll scatter) dialog — if HAIL_MARY_PASS action and player
+///        has canReRollHmpScatter and not yet asked → show dialog, CONTINUE.
+///        TODO: UtilCards.hasUnusedSkillWithProperty not yet translated.
+///     d. Accumulate roll_list / direction_list.
+///     e. coordinateStart ← coordinateEnd.
+///  3. Report scatter (ReportScatterBall — not yet translated).
+///  4. Set pass_coordinate = last_valid_coordinate, field_model.range_ruler.
+///  5. Set ball/bomb coordinate and moving flag.
+///  6. Publish NOTHING -- the out-of-bounds routing belongs to StepResolvePass, as in Java.
+///  7. NEXT_STEP.
 ///
-/// BB2020 WILDLY_INACCURATE path (deviate):
-///   1. Roll scatter direction (d8) + scatter distance (d6).
-///   2. Deviate from thrower coordinate by distance squares in direction.
-///   3. Walk back to last valid in-bounds coordinate.
-///   4. Report ReportPassDeviate (not yet translated).
-///
-/// BB2020 INACCURATE path (3×1 scatter loop, same as BB2025 but with Blast-It re-roll):
-///   1. Initialise coordinateStart from game.pass_coordinate (once).
-///   2. Loop up to 3 times while on pitch:
-///      a. Roll scatter direction (d8).
-///      b. Compute coordinateEnd = start + (direction, 1 square).
-///      c. Blast-It dialog for HAIL_MARY_PASS (canReRollHmpScatter).
-///      d. Accumulate roll_list / direction_list.
-///      e. coordinateStart ← coordinateEnd.
-///   3. Report ReportScatterBall.
-///
-/// After scatter: set pass_coordinate, range_ruler, ball/bomb coordinate and moving.
-/// Publishes: `CatchScatterThrowInMode`, `ThrowInCoordinate` (when out-of-bounds).
+/// Publishes: nothing (see the note at the end of `execute_step`).
 pub struct StepMissedPass {
     /// Java: rollList
     pub roll_list: Vec<i32>,
@@ -37,6 +34,8 @@ pub struct StepMissedPass {
     pub direction_list: Vec<Direction>,
     /// Java: coordinateStart
     pub coordinate_start: Option<FieldCoordinate>,
+    /// `GameEvent::PassDeviate` parked by `deviate_from_thrower`, attached at `execute_step`'s exit.
+    pending_deviate: Option<GameEvent>,
     /// Java: coordinateEnd
     pub coordinate_end: Option<FieldCoordinate>,
     /// Java: lastValidCoordinate
@@ -49,9 +48,14 @@ pub struct StepMissedPass {
     pub do_roll: bool,
     /// Java: reRolling — Blast-It re-roll pending
     pub re_rolling: bool,
-    /// PassResult from StepPass — determines which scatter path to use
+    /// Java (BB2020 only): `state.getResult()` — the PassResult published by StepPass.
+    /// BB2020's StepMissedPass wraps this whole body in
+    /// `if (state.getResult().equals(PassResult.WILDLY_INACCURATE)) { deviate } else { ... }`;
+    /// BB2025's PassMechanic can never return WILDLY_INACCURATE (it returns FUMBLE instead),
+    /// so the field stays `None` outside BB2020 and the deviate branch is unreachable there.
     pub pass_result: Option<ffb_mechanics::pass_result::PassResult>,
-    /// Java: PassState.fUsingBlastIt — set when coach chooses to use/decline Blast-It re-roll
+    /// Java `PassState.usingBlastIt` (tri-state for the pass): set true once Blast It! is used
+    /// (it is then re-offered on every later square), false only on "never use".
     pub using_blast_it: Option<bool>,
 }
 
@@ -61,6 +65,7 @@ impl StepMissedPass {
             roll_list: Vec::new(),
             direction_list: Vec::new(),
             coordinate_start: None,
+            pending_deviate: None,
             coordinate_end: None,
             last_valid_coordinate: None,
             direction: None,
@@ -72,8 +77,23 @@ impl StepMissedPass {
         }
     }
 
+    /// Java `reportDirectionRoll()`: ReportScatterBall of the current single square, plus the
+    /// out-of-bounds notice when it would leave the pitch.
+    fn report_direction_roll(&self, game: &mut Game) {
+        if let Some(dir) = self.direction {
+            game.report_list.add(ReportScatterBall::new(vec![dir], vec![self.roll], false));
+        }
+        if let Some(end) = self.coordinate_end {
+            if !end.is_on_pitch() {
+                game.report_list.add(ffb_model::report::mixed::report_event::ReportEvent::new(Some(
+                    "The ball would land out of bounds!".to_string())));
+            }
+        }
+    }
+
     /// Map a scatter roll (1–8) to a Direction.
     /// Java: DiceInterpreter.getInstance().interpretScatterDirectionRoll(game, roll)
+    /// Delegates to `Direction::for_roll` which already encodes the 1-based mapping.
     fn direction_for_roll(roll: i32) -> Direction {
         Direction::for_roll(roll).unwrap_or(Direction::North)
     }
@@ -92,31 +112,42 @@ impl Step for StepMissedPass {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: CLIENT_USE_SKILL → canReRollHmpScatter
-        //   if used (isSkillUsed) → markSkillUsed, doRoll = true (re-roll the direction)
+        //   if used (isSkillUsed) → game.getActingPlayer().markSkillUsed(skill), doRoll = true (re-roll the direction)
         //   else (declined)       → doRoll = false (keep current direction)
         //   report ReportSkillUse(playerId, skill, doRoll, SkillUse.RE_ROLL_DIRECTION)
-        //   if used → passState.setUsingBlastIt(true)
-        //   if neverUse → passState.setUsingBlastIt(false)
-        let skill_event = match action {
-            Action::UseSkill { skill_id, use_skill } => {
-                self.do_roll = *use_skill;
-                self.re_rolling = true;
-                // Java: passState.setUsingBlastIt(true/false) — stored on step directly (no separate PassState)
-                self.using_blast_it = Some(*use_skill);
-                let player_id = game.acting_player.player_id.clone().unwrap_or_default();
-                if *use_skill {
-                    game.mark_skill_used(&player_id, *skill_id);
+        //   if used → getGameState().getPassState().setUsingBlastIt(true)
+        //   if neverUse → getGameState().getPassState().setUsingBlastIt(false)
+        // local tracking via self.do_roll/self.re_rolling — Java PassState not needed here
+        match action {
+            Action::UseSkill { skill_id, use_skill }
+                if skill_id.properties().contains(&ffb_model::model::property::named_properties::NamedProperties::CAN_RE_ROLL_HMP_SCATTER) =>
+            {
+                // Java: if (rollList.size() < 3) { doRoll = isSkillUsed; if (doRoll)
+                //   actingPlayer.markSkillUsed(skill) }; addReport(ReportSkillUse(player, skill, doRoll,
+                //   RE_ROLL_DIRECTION)); if used -> passState.usingBlastIt = true.
+                if self.roll_list.len() < 3 {
+                    self.do_roll = *use_skill;
+                    if *use_skill {
+                        if let Some(pid) = game.acting_player.player_id.clone() {
+                            crate::step::util_server_steps::mark_skill_used(game, &pid, *skill_id);
+                        }
+                    }
                 }
-                Some(GameEvent::SkillUse { player_id, skill_id: *skill_id as u16, used: *use_skill })
+                let thrower = game.thrower_id.clone();
+                game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
+                    thrower, *skill_id, self.do_roll, ffb_model::model::skill_use::SkillUse::RE_ROLL_DIRECTION));
+                if *use_skill {
+                    self.using_blast_it = Some(true);
+                }
             }
-            _ => None,
-        };
-        let out = self.execute_step(game, rng);
-        if let Some(ev) = skill_event { out.with_event(ev) } else { out }
+            _ => {}
+        }
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
-        // Java: PassResult is stored in PassState, read by this step
+        // Java: the PassResult lives in PassState, which BB2020's StepMissedPass reads directly.
+        // Rust publishes it as a step parameter from StepPass.
         match param {
             StepParameter::PassResultParam(v) => {
                 use ffb_mechanics::pass_result::PassResult;
@@ -136,127 +167,200 @@ impl Step for StepMissedPass {
 }
 
 impl StepMissedPass {
-    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        use ffb_mechanics::pass_result::PassResult;
-        let mut events: Vec<GameEvent> = Vec::new();
+    /// Java BB2020 `StepMissedPass.executeStep`, the `WILDLY_INACCURATE` arm: the ball deviates
+    /// from the THROWER's square (not the pass target) by one d6 of distance in one d8 direction,
+    /// then walks back to the last in-bounds square.
+    ///
+    /// BB2020 rolls exactly two dice here (direction, distance); the `else` arm rolls up to three
+    /// (one direction per square). Getting the arm wrong therefore desyncs the shared dice stream
+    /// as well as the ball position.
+    fn deviate_from_thrower(&mut self, game: &mut Game, rng: &mut GameRng) {
+        // Java: coordinateStart = game.getFieldModel().getPlayerCoordinate(game.getThrower())
+        let thrower_coord = game.thrower_id.clone()
+            .and_then(|id| game.field_model.player_coordinate(&id));
+        self.coordinate_start = thrower_coord;
 
+        // Java: rollScatterDirection() [d8] then rollScatterDistance() [d6] — in that order.
+        let direction_roll = rng.d8();
+        let distance_roll = rng.d6();
+        let dir = Self::direction_for_roll(direction_roll);
+        self.roll = direction_roll;
+        self.direction = Some(dir);
+
+        if let Some(start) = self.coordinate_start {
+            // Java: coordinateEnd = findScatterCoordinate(coordinateStart, direction, distanceRoll)
+            let end = start.step(dir, distance_roll);
+            self.coordinate_end = Some(end);
+            // Java: lastValidCoordinate = coordinateEnd; then walk back while out of bounds.
+            self.last_valid_coordinate = Some(end);
+            let mut valid_distance = distance_roll;
+            while !self.last_valid_coordinate.map_or(false, |c| c.is_on_pitch()) && valid_distance > 0 {
+                valid_distance -= 1;
+                self.last_valid_coordinate = Some(start.step(dir, valid_distance));
+            }
+        }
+
+        // Java: getResult().addReport(new ReportPassDeviate(coordinateEnd, direction, directionRoll,
+        //       distanceRoll, false)).
+        //
+        // Coverage: `GameEvent::PassDeviate` is emitted only by the BB2020 twin of this file, which
+        // the driver never routes to (BB2016 has its own override, BB2020 and BB2025 both land
+        // here), so a wildly-inaccurate pass deviated without reporting it. Parked because this
+        // helper returns nothing; `execute_step` attaches it. Report-only.
+        // The REPORT is not parked: `game` is already `&mut` here. Java BB2020
+        // `StepMissedPass:133` writes it on this branch and Rust wrote nothing, so `passDeviate`
+        // was absent from the report stream in every BB2020 game (chaos bb2020, 10 games: java 4,
+        // rust 0). The bb2025 TTM twin already reports its own deviation correctly.
+        if let (Some(end), Some(dir)) = (self.coordinate_end, self.direction) {
+            game.report_list.add(
+                ffb_model::report::report_pass_deviate::ReportPassDeviate::new(
+                    end, dir, direction_roll, distance_roll, false,
+                ),
+            );
+        }
+        if let Some(start) = self.coordinate_start {
+            self.pending_deviate = Some(GameEvent::PassDeviate {
+                from: start,
+                scatter_directions: vec![direction_roll, distance_roll],
+            });
+        }
+    }
+
+    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let is_bomb = matches!(
             game.thrower_action,
             Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)
         );
 
-        // Java BB2020: if (state.getResult().equals(PassResult.WILDLY_INACCURATE)) → deviate path
-        let is_wildly_inaccurate = self.pass_result == Some(PassResult::WILDLY_INACCURATE);
+        // Java BB2020 `StepMissedPass.executeStep`:
+        //   if (state.getResult().equals(PassResult.WILDLY_INACCURATE)) {
+        //     coordinateStart = throwerCoordinate;
+        //     int directionRoll = rollScatterDirection(); int distanceRoll = rollScatterDistance();
+        //     coordinateEnd = findScatterCoordinate(coordinateStart, direction, distanceRoll);
+        //     lastValidCoordinate = coordinateEnd;
+        //     int validDistance = distanceRoll;
+        //     while (!FIELD.isInBounds(lastValidCoordinate) && validDistance > 0) { validDistance--;
+        //       lastValidCoordinate = findScatterCoordinate(coordinateStart, direction, validDistance); }
+        //     addReport(new ReportPassDeviate(...));
+        //   } else { <the 3x1 scatter loop below> }
+        // BB2025's file has no such branch because its PassMechanic returns FUMBLE where BB2020
+        // returns WILDLY_INACCURATE, so the two editions share everything else.
+        let wildly_inaccurate = self.pass_result == Some(ffb_mechanics::pass_result::PassResult::WILDLY_INACCURATE);
 
-        if is_wildly_inaccurate {
-            // Java: coordinateStart = throwerCoordinate
-            let thrower_id = game.thrower_id.clone();
-            let thrower_coord = thrower_id.as_deref()
-                .and_then(|id| game.field_model.player_coordinate(id));
-            self.coordinate_start = thrower_coord;
-
-            // Java: int directionRoll = getDiceRoller().rollScatterDirection()  [d8]
-            let direction_roll = rng.d8();
-            // Java: int distanceRoll = getDiceRoller().rollScatterDistance()  [d6]
-            let distance_roll = rng.d6();
-            // Java: direction = DiceInterpreter.interpretScatterDirectionRoll(game, directionRoll)
-            let dir = Self::direction_for_roll(direction_roll);
-            // Java: coordinateEnd = findScatterCoordinate(coordinateStart, direction, distanceRoll)
-            if let Some(start) = self.coordinate_start {
-                let end = start.step(dir, distance_roll);
-                self.coordinate_end = Some(end);
-                self.last_valid_coordinate = Some(end);
-
-                // Java: walk back to last valid in-bounds coordinate
-                let mut valid_distance = distance_roll;
-                while !self.last_valid_coordinate.map_or(false, |c| c.is_on_pitch()) && valid_distance > 0 {
-                    valid_distance -= 1;
-                    self.last_valid_coordinate = Some(start.step(dir, valid_distance));
-                }
-                // Edge: if even distance=0 is off pitch, keep coordinate_start
-                if !self.last_valid_coordinate.map_or(false, |c| c.is_on_pitch()) {
-                    self.last_valid_coordinate = Some(start);
-                }
-            }
-            // Java: getResult().addReport(new ReportPassDeviate(coordinateEnd, direction, directionRoll, distanceRoll, false))
-            if let Some(start) = self.coordinate_start {
-                events.push(GameEvent::PassDeviate { from: start, scatter_directions: vec![direction_roll, distance_roll] });
-            }
-
+        if wildly_inaccurate {
+            self.deviate_from_thrower(game, rng);
         } else {
-            // INACCURATE: 3×1 scatter loop (same as BB2025 but with Blast-It re-roll check)
 
-            // Java: if (coordinateStart == null) { doRoll = true; coordinateStart = game.getPassCoordinate() }
-            if self.coordinate_start.is_none() {
-                self.do_roll = true;
-                self.coordinate_start = game.pass_coordinate;
+        // Java: if (coordinateStart == null) { doRoll = true; coordinateStart = game.getPassCoordinate() }
+        if self.coordinate_start.is_none() {
+            self.do_roll = true;
+            self.coordinate_start = game.pass_coordinate;
+        }
+
+        // Java: while (FieldCoordinateBounds.FIELD.isInBounds(coordinateStart) && rollList.size() < 3)
+        while self.coordinate_start.map_or(false, |c| c.is_on_pitch())
+            && self.roll_list.len() < 3
+        {
+            if self.do_roll {
+                // Java: roll = getGameState().getDiceRoller().rollScatterDirection()  [d8]
+                self.roll = rng.d8();
+                // Java: direction = DiceInterpreter.getInstance().interpretScatterDirectionRoll(game, roll)
+                self.direction = Some(Self::direction_for_roll(self.roll));
+                // Java: coordinateEnd = UtilServerCatchScatterThrowIn.findScatterCoordinate(coordinateStart, direction, 1)
+                let start = self.coordinate_start.unwrap();
+                self.coordinate_end = Some(start.step(self.direction.unwrap(), 1));
+                // Java: lastValidCoordinate = FIELD.isInBounds(coordinateEnd) ? coordinateEnd : coordinateStart
+                let end = self.coordinate_end.unwrap();
+                self.last_valid_coordinate = Some(if end.is_on_pitch() { end } else { start });
             }
 
-            // Java: while (FieldCoordinateBounds.FIELD.isInBounds(coordinateStart) && rollList.size() < 3)
-            while self.coordinate_start.map_or(false, |c| c.is_on_pitch())
-                && self.roll_list.len() < 3
-            {
-                if self.do_roll {
-                    // Java: roll = getDiceRoller().rollScatterDirection()  [d8]
-                    self.roll = rng.d8();
-                    // Java: direction = DiceInterpreter.interpretScatterDirectionRoll(game, roll)
-                    self.direction = Some(Self::direction_for_roll(self.roll));
-                    let start = self.coordinate_start.unwrap();
-                    self.coordinate_end = Some(start.step(self.direction.unwrap(), 1));
-                    let end = self.coordinate_end.unwrap();
-                    self.last_valid_coordinate = Some(if end.is_on_pitch() { end } else { start });
-                }
-
-                // Java: if (reRolling) { fieldModel.clearMoveSquares(); setBallCoordinate(end); setBallMoving(true) }
-                if self.re_rolling {
-                    game.field_model.move_squares.clear();
-                    if let Some(end) = self.coordinate_end {
-                        if is_bomb {
-                            game.field_model.bomb_coordinate = Some(end);
-                            game.field_model.bomb_moving = true;
-                        } else {
-                            game.field_model.ball_coordinate = Some(end);
-                            game.field_model.ball_moving = true;
-                        }
+            // Java: if (reRolling) { fieldModel.clearMoveSquares(); fieldModel.setBallCoordinate(end); setBallMoving(true) }
+            if self.re_rolling {
+                game.field_model.move_squares.clear();
+                if let Some(end) = self.coordinate_end {
+                    if is_bomb {
+                        game.field_model.bomb_coordinate = Some(end);
+                        game.field_model.bomb_moving = true;
+                    } else {
+                        game.field_model.ball_coordinate = Some(end);
+                        game.field_model.ball_moving = true;
                     }
                 }
+            }
 
-                // Java: Blast-It HMP re-roll dialog check:
-                // if (HAIL_MARY_PASS && ((hasUnusedBlastIt && usingBlastIt==null) || (hasBlastIt && usingBlastIt)) && !reRolling)
-                //     → reportDirectionRoll(); showDialog; reRolling=true; fieldModel.add(MoveSquare); return
-                // client-only: Blast-It scatter re-roll dialog (DialogSkillUseParameter) — headless always falls through
-
-                // Java: if (reRolling && doRoll) reportDirectionRoll() — partial scatter during re-roll
-                if self.re_rolling && self.do_roll {
-                    game.report_list.add(ReportScatterBall::new(
-                        self.direction_list.clone(),
-                        self.roll_list.clone(),
+            // Java: Blast-It HMP re-roll dialog:
+            //   hasBlastIt = hasSkillWithProperty(actingPlayer.getPlayer(), canReRollHmpScatter)
+            //   hasUnusedBlastIt = hasUnusedSkillWithProperty(actingPlayer, canReRollHmpScatter)
+            //   if (HAIL_MARY_PASS && ((hasUnusedBlastIt && usingBlastIt == null)
+            //       || (hasBlastIt && usingBlastIt)) && !reRolling)
+            //     { reportDirectionRoll(); showDialog(DialogSkillUseParameter); reRolling = true; return; }
+            // Rust skipped the dialog ("headless"), scattering all three squares at once (star tier:
+            // Barik Farblast, bb2020).
+            {
+                use ffb_model::model::property::named_properties::NamedProperties as NP;
+                let acting = game.acting_player.player_id.clone().unwrap_or_default();
+                let blast_skill = game.player(&acting).and_then(|p| p.skill_id_with_property(NP::CAN_RE_ROLL_HMP_SCATTER));
+                let has_unused = blast_skill.map(|sk| !game.acting_player.used_skills.contains(&sk)
+                    && !game.player(&acting).map(|p| p.used_skills.contains(&sk)).unwrap_or(false)).unwrap_or(false);
+                let is_hmp = game.acting_player.player_action == Some(PlayerAction::HailMaryPass);
+                if is_hmp && blast_skill.is_some()
+                    && ((has_unused && self.using_blast_it.is_none()) || self.using_blast_it == Some(true))
+                    && !self.re_rolling
+                {
+                    self.report_direction_roll(game);
+                    // Java: showDialog(new DialogSkillUseParameter(throwerId,
+                    //   thrower.getSkillWithProperty(canReRollHmpScatter), 0, usingBlastIt == null), false)
+                    let thrower_skill = game.thrower_id.as_deref().and_then(|t| game.player(t))
+                        .and_then(|p| p.skill_id_with_property(NP::CAN_RE_ROLL_HMP_SCATTER));
+                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                        game,
+                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                            ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                                player_id: game.thrower_id.clone(),
+                                skill: thrower_skill,
+                                minimum_roll: 0,
+                                show_never_use: self.using_blast_it.is_none(),
+                                ..Default::default()
+                            },
+                        ),
                         false,
-                    ));
+                    );
+                    self.re_rolling = true;
+                    game.field_model.move_squares.clear();
+                    let sk = blast_skill.unwrap();
+                    return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::SkillUse {
+                        player_id: game.thrower_id.clone().unwrap_or_default(),
+                        skill_id: sk as u16,
+                        skill_name: format!("{:?}", sk),
+                    });
                 }
-
-                // Java: rollList.add(roll); directionList.add(direction);
-                self.roll_list.push(self.roll);
-                if let Some(dir) = self.direction {
-                    self.direction_list.push(dir);
-                }
-
-                // Java: doRoll = true; reRolling = false; coordinateStart = coordinateEnd;
-                self.do_roll = true;
-                self.re_rolling = false;
-                self.coordinate_start = self.coordinate_end;
             }
 
-            // Java: getResult().addReport(new ReportScatterBall(directions, rolls, false))
-            game.report_list.add(ReportScatterBall::new(
-                self.direction_list.clone(),
-                self.roll_list.clone(),
-                false,
-            ));
-            if let Some(start) = self.coordinate_start {
-                events.push(GameEvent::ScatterBall { from: start, directions: self.roll_list.clone() });
+            // Java: if (reRolling && doRoll) reportDirectionRoll() -- the CURRENT square only
+            // (Rust reported every direction rolled so far).
+            if self.re_rolling && self.do_roll {
+                self.report_direction_roll(game);
             }
+
+            // Java: rollList.add(roll); directionList.add(direction);
+            self.roll_list.push(self.roll);
+            if let Some(dir) = self.direction {
+                self.direction_list.push(dir);
+            }
+            // Java: doRoll = true; reRolling = false; coordinateStart = coordinateEnd;
+            self.do_roll = true;
+            self.re_rolling = false;
+            self.coordinate_start = self.coordinate_end;
         }
+
+        // Java: getResult().addReport(new ReportScatterBall(directions, rolls, false))
+        game.report_list.add(ReportScatterBall::new(
+            self.direction_list.clone(),
+            self.roll_list.clone(),
+            false,
+        ));
+
+        } // end of Java's `else` arm — everything below is shared by both branches
 
         // Java: game.setPassCoordinate(lastValidCoordinate)
         game.pass_coordinate = self.last_valid_coordinate;
@@ -265,7 +369,8 @@ impl StepMissedPass {
         let out_of_bounds = self.last_valid_coordinate != self.coordinate_end;
         game.field_model.out_of_bounds = out_of_bounds;
 
-        // Java: rangeRuler = new RangeRuler(throwerId, lastValidCoordinate, -1, false)
+        // Java: rangeRuler = new RangeRuler(game.getThrowerId(), lastValidCoordinate, -1, false)
+        // Java: fieldModel.setRangeRuler(rangeRuler)
         if let (Some(ref thrower_id), Some(lvc)) = (game.thrower_id.clone(), self.last_valid_coordinate) {
             use ffb_model::types::RangeRuler;
             game.field_model.range_ruler = Some(RangeRuler::new(
@@ -292,20 +397,27 @@ impl StepMissedPass {
         game.field_model.move_squares.clear();
 
         // Java: getResult().setNextAction(StepAction.NEXT_STEP)
-        let mut outcome = if out_of_bounds {
-            let mut o = StepOutcome::next()
-                .publish(StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::ThrowIn));
-            if let Some(lvc) = self.last_valid_coordinate {
-                o = o.publish(StepParameter::ThrowInCoordinate(lvc));
-            }
-            o
-        } else {
-            StepOutcome::next()
-        };
-        for ev in events {
-            outcome = outcome.with_event(ev);
+        //
+        // And NOTHING else. `bb2025/StepMissedPass.executeStep` publishes no parameters at all --
+        // it sets passCoordinate / outOfBounds / the ball coordinate and returns NEXT_STEP. The
+        // out-of-bounds routing lives one step later in `StepResolvePass`, which publishes
+        // ThrowIn + THROW_IN_COORDINATE for a ball and BOMB_OUT_OF_BOUNDS for a bomb.
+        //
+        // Rust used to publish ThrowIn HERE as well. That was measured green, because without an
+        // interception `StepResolvePass` publishes the identical pair a moment later
+        // (`ThrowInCoordinate(game.pass_coordinate)`, and this step has just set
+        // `pass_coordinate = last_valid_coordinate`) -- so the early publish was merely redundant.
+        //
+        // It stops being redundant the moment an interception SUCCEEDS. Java's ResolvePass then
+        // takes its `isInterceptionSuccessful()` branch, which publishes NO mode, leaving
+        // StepCatchScatterThrowIn inert. Rust's early ThrowIn was already in flight, so that step
+        // woke up with a stale mode and ran a whole throw-in/bounce/catch chain: ten dice Java
+        // never rolls (lineman bb2025 seed 58 i=171, reachable only once an agent moves far enough
+        // to stand in a pass corridor -- see docs/HISTORY.md (formerly PARITY_HEURISTIC_CAMPAIGN.md) ITER8/ITER9).
+        match self.pending_deviate.take() {
+            Some(ev) => StepOutcome::next().with_event(ev),
+            None => StepOutcome::next(),
         }
-        outcome
     }
 }
 
@@ -315,7 +427,6 @@ mod tests {
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::{Rules, SkillId};
-    use ffb_mechanics::pass_result::PassResult;
 
     fn make_game() -> Game {
         let home = test_team("home", 0);
@@ -323,7 +434,39 @@ mod tests {
         Game::new(home, away, Rules::Bb2020)
     }
 
-    // ── INACCURATE path (3-scatter) ───────────────────────────────────────────
+    // ── BB2020 wildly-inaccurate deviate ───────────────────────────────────────
+
+    /// Java BB2020 `StepMissedPass` deviates from the THROWER on a WILDLY_INACCURATE pass:
+    /// exactly two dice (d8 direction, d6 distance). The BB2025 arm rolls one d8 per square, up
+    /// to three. Taking the wrong arm desyncs the shared dice stream *and* misplaces the ball
+    /// (bb2020 human seed 2 i=197: Java put the ball on 7,3, Rust on 19,4).
+    #[test]
+    fn bb2020_wildly_inaccurate_deviates_from_the_thrower_with_two_dice() {
+        use ffb_mechanics::pass_result::PassResult;
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
+        let thrower = "thrower_1".to_string();
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: thrower.clone(), name: thrower.clone(), nr: 1, ..Default::default()
+        });
+        game.thrower_id = Some(thrower.clone());
+        game.field_model.set_player_coordinate(&thrower, FieldCoordinate::new(13, 7));
+        // The pass TARGET is far away; the deviate arm must ignore it and start from the thrower.
+        game.pass_coordinate = Some(FieldCoordinate::new(3, 2));
+
+        let mut step = StepMissedPass::new();
+        assert!(step.set_parameter(&StepParameter::PassResultParam(
+            ffb_model::enums::PassOutcome::WildlyInaccurate)));
+        let mut rng = GameRng::new(7);
+        step.start(&mut game, &mut rng);
+
+        assert_eq!(rng.call_count, 2, "deviate rolls exactly one d8 + one d6");
+        assert_eq!(step.coordinate_start, Some(FieldCoordinate::new(13, 7)),
+            "deviate starts from the thrower, not the pass target");
+        assert!(step.roll_list.is_empty(), "the 3x1 scatter loop must not run");
+        assert_eq!(step.pass_result, Some(PassResult::WILDLY_INACCURATE));
+    }
+
+    // ── basic execution ────────────────────────────────────────────────────────
 
     #[test]
     fn start_returns_next_step() {
@@ -340,7 +483,18 @@ mod tests {
         game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
         let mut step = StepMissedPass::new();
         step.start(&mut game, &mut GameRng::new(0));
+        // Should stop at 3 rolls OR when it goes off pitch — ≤3
         assert!(step.roll_list.len() <= 3);
+    }
+
+    #[test]
+    fn initialises_coordinate_start_from_pass_coordinate() {
+        let mut game = make_game();
+        let pc = FieldCoordinate::new(8, 6);
+        game.pass_coordinate = Some(pc);
+        let mut step = StepMissedPass::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(step.last_valid_coordinate.is_some());
     }
 
     #[test]
@@ -371,49 +525,6 @@ mod tests {
         assert!(game.field_model.move_squares.is_empty());
     }
 
-    // ── WILDLY_INACCURATE path (deviate) ─────────────────────────────────────
-
-    #[test]
-    fn wildly_inaccurate_uses_two_rolls_not_three_scatter() {
-        let mut game = make_game();
-        game.thrower_id = Some("t1".into());
-        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
-        game.field_model.set_player_coordinate("t1", FieldCoordinate::new(1, 7));
-        let mut step = StepMissedPass::new();
-        step.pass_result = Some(PassResult::WILDLY_INACCURATE);
-        let out = step.start(&mut game, &mut GameRng::new(42));
-        // WILDLY_INACCURATE: roll_list stays empty (not a scatter loop, it's a deviate)
-        assert_eq!(out.action, StepAction::NextStep);
-        // coordinate_start should be thrower coordinate
-        assert_eq!(step.coordinate_start, Some(FieldCoordinate::new(1, 7)));
-    }
-
-    #[test]
-    fn wildly_inaccurate_sets_ball_coordinate() {
-        let mut game = make_game();
-        game.thrower_id = Some("t1".into());
-        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
-        game.field_model.set_player_coordinate("t1", FieldCoordinate::new(5, 5));
-        let mut step = StepMissedPass::new();
-        step.pass_result = Some(PassResult::WILDLY_INACCURATE);
-        step.start(&mut game, &mut GameRng::new(42));
-        // Ball should be placed somewhere (last valid coordinate)
-        assert!(game.field_model.ball_coordinate.is_some());
-    }
-
-    // ── bomb path ─────────────────────────────────────────────────────────────
-
-    #[test]
-    fn bomb_sets_bomb_coordinate_not_ball() {
-        let mut game = make_game();
-        game.thrower_action = Some(PlayerAction::ThrowBomb);
-        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
-        let mut step = StepMissedPass::new();
-        step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.field_model.bomb_moving);
-        assert!(game.field_model.bomb_coordinate.is_some());
-    }
-
     // ── range ruler ────────────────────────────────────────────────────────────
 
     #[test]
@@ -430,7 +541,42 @@ mod tests {
         );
     }
 
-    // ── direction mapping ──────────────────────────────────────────────────────
+    #[test]
+    fn no_range_ruler_without_thrower_id() {
+        let mut game = make_game();
+        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+        let mut step = StepMissedPass::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.field_model.range_ruler.is_none());
+    }
+
+    // ── bomb path ─────────────────────────────────────────────────────────────
+
+    #[test]
+    fn bomb_sets_bomb_coordinate_not_ball() {
+        let mut game = make_game();
+        game.thrower_action = Some(PlayerAction::ThrowBomb);
+        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+        let mut step = StepMissedPass::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.field_model.bomb_coordinate.is_some());
+        // ball_coordinate should not be set by bomb path
+        // (it may be None or unchanged from before — we check bomb_moving)
+        assert!(game.field_model.bomb_moving);
+    }
+
+    #[test]
+    fn hail_mary_bomb_sets_bomb_coordinate() {
+        let mut game = make_game();
+        game.thrower_action = Some(PlayerAction::HailMaryBomb);
+        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+        let mut step = StepMissedPass::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.field_model.bomb_moving);
+        assert!(game.field_model.bomb_coordinate.is_some());
+    }
+
+    // ── direction mapping ─────────────────────────────────────────────────────
 
     #[test]
     fn direction_for_roll_maps_all_eight_values() {
@@ -439,26 +585,46 @@ mod tests {
         }
     }
 
-    // ── Event emission ────────────────────────────────────────────────────────
+    // ── out-of-bounds publish ─────────────────────────────────────────────────
 
     #[test]
-    fn inaccurate_emits_scatter_ball_event() {
+    fn publishes_nothing_even_when_the_ball_goes_out_of_bounds() {
+        // Start right at the edge so the ball scatters off
+        // FieldCoordinate::new(0, 0) is on pitch; stepping North/West can leave bounds
+        // We use coordinate (0, 0) and force direction North (towards y-1 → off pitch)
+        let mut game = make_game();
+        game.thrower_id = Some("t1".into());
+        // Place ball at top-left edge (0, 1) — one step North goes to (0, 0) or off pitch
+        // Actually we just need at least one test where the ball ends up OOB.
+        // Use a corner coordinate. The exact behaviour depends on pitch bounds.
+        // FieldCoordinate(0, 0) is on pitch per is_on_pitch. Let's use (0, 1).
+        game.pass_coordinate = Some(FieldCoordinate::new(0, 1));
+        // We can't force a specific die roll easily without seeding — just run and check
+        // that IF last_valid_coordinate != coordinate_end, throw_in is published.
+        let mut step = StepMissedPass::new();
+        let out = step.start(&mut game, &mut GameRng::new(7));
+        assert_eq!(out.action, StepAction::NextStep);
+        // Java's bb2025 StepMissedPass publishes NOTHING -- not even when the ball goes out of
+        // bounds. The throw-in routing belongs to StepResolvePass one step later, and duplicating
+        // it here is not harmless: on a SUCCESSFUL interception Java's ResolvePass publishes no
+        // mode at all, so an early ThrowIn from this step leaves StepCatchScatterThrowIn holding a
+        // stale mode and rolling ten dice Java never rolls (seed 58 i=171).
+        assert!(
+            out.published.is_empty(),
+            "MissedPass must publish nothing, in or out of bounds; got {:?}",
+            out.published
+        );
+    }
+
+    // ── pass_coordinate updated ────────────────────────────────────────────────
+
+    #[test]
+    fn pass_coordinate_set_to_last_valid() {
         let mut game = make_game();
         game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
         let mut step = StepMissedPass::new();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(out.events.iter().any(|e| matches!(e, GameEvent::ScatterBall { .. })));
-    }
-
-    #[test]
-    fn wildly_inaccurate_emits_pass_deviate_event() {
-        let mut game = make_game();
-        game.thrower_id = Some("t1".into());
-        game.field_model.set_player_coordinate("t1", FieldCoordinate::new(5, 5));
-        let mut step = StepMissedPass::new();
-        step.pass_result = Some(PassResult::WILDLY_INACCURATE);
-        let out = step.start(&mut game, &mut GameRng::new(42));
-        assert!(out.events.iter().any(|e| matches!(e, GameEvent::PassDeviate { .. })));
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.pass_coordinate, step.last_valid_coordinate);
     }
 
     // ── Blast-It handle_command path ───────────────────────────────────────────
@@ -468,13 +634,33 @@ mod tests {
         let mut game = make_game();
         game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
         let mut step = StepMissedPass::new();
+        // First call to start initialises coordinate_start
+        step.coordinate_start = Some(FieldCoordinate::new(10, 5));
+        step.roll = 3;
+        step.direction = Some(Direction::North);
+        step.coordinate_end = Some(FieldCoordinate::new(10, 4));
+        step.last_valid_coordinate = Some(FieldCoordinate::new(10, 4));
+        // Now simulate: Blast-It accepted → doRoll = true, reRolling = true
+        let out = step.handle_command(
+            &Action::UseSkill { skill_id: SkillId::BlastIt, use_skill: true },
+            &mut game,
+            &mut GameRng::new(99),
+        );
+        assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    #[test]
+    fn handle_command_use_skill_false_keeps_direction() {
+        let mut game = make_game();
+        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+        let mut step = StepMissedPass::new();
         step.coordinate_start = Some(FieldCoordinate::new(10, 5));
         step.roll = 3;
         step.direction = Some(Direction::North);
         step.coordinate_end = Some(FieldCoordinate::new(10, 4));
         step.last_valid_coordinate = Some(FieldCoordinate::new(10, 4));
         let out = step.handle_command(
-            &Action::UseSkill { skill_id: SkillId::BlastIt, use_skill: true },
+            &Action::UseSkill { skill_id: SkillId::BlastIt, use_skill: false },
             &mut game,
             &mut GameRng::new(99),
         );

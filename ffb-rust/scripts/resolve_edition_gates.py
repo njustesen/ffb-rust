@@ -246,8 +246,10 @@ def replace_with_body(src, masked, if_pos, chain_end, open_b, close_b, is_else_a
     mbody = masked[open_b + 1:close_b].strip()
     is_tail = masked[chain_end:].lstrip().startswith("}")
     if statement and (mbody.endswith(";") or mbody.endswith("}") or stripped == "" or is_tail):
-        inner = dedent(body.strip("\n")).rstrip()
         indent = src[ls:if_pos]
+        lines = [l for l in body.strip("\n").split("\n") if l.strip()]
+        least = min((len(l) - len(l.lstrip(" ")) for l in lines), default=0)
+        inner = dedent(body.strip("\n"), max(0, least - len(indent))).rstrip()
         first = inner.lstrip()
         rest = src[chain_end:]
         return src[:ls] + indent + first + rest
@@ -261,6 +263,15 @@ ALIAS = re.compile(r"[ \t]*let\s+(\w+)\s*=\s*(" + re.escape(T) + "|" + re.escape
 
 def propagate_aliases(src):
     """`let bb2020 = <resolved>;` -> drop the let and substitute the name in its block."""
+    # `let x = F && <anything>;` is F, `let x = T || <anything>;` is T
+    for tok, op in ((F, r"&&"), (T, r"\|\|")):
+        pat = re.compile(r"(let\s+\w+\s*=\s*)" + re.escape(tok) + r"\s*" + op + r"[^;{}]*;")
+        while True:
+            masked = mask(src)
+            m = pat.search(masked)
+            if not m:
+                break
+            src = src[:m.start()] + src[m.start(1):m.end(1)] + tok + ";" + src[m.end():]
     while True:
         masked = mask(src)
         m = ALIAS.search(masked)
