@@ -57,21 +57,11 @@ impl Step for StepHypnoticGaze {
 
 impl StepHypnoticGaze {
     /// Java `AgilityMechanic.minimumRollHypnoticGaze` with `GazeModifierFactory.findModifiers`.
-    fn minimum_roll_and_modifiers(game: &Game, player_id: Option<&str>) -> (i32, Vec<String>) {
-        if game.rules != ffb_model::enums::Rules::Bb2020 {
-            return (MINIMUM_ROLL_HYPNOTIC_GAZE, Vec::new());
-        }
-        let Some(p) = player_id.and_then(|id| game.player(id)) else {
-            return (MINIMUM_ROLL_HYPNOTIC_GAZE, Vec::new());
-        };
-        use ffb_model::model::property::named_properties::NamedProperties;
-        let variable = p.get_skill_int_value(NamedProperties::INFLICTS_CONFUSION);
-        let base = if variable == 0 { p.agility_with_modifiers() } else { variable };
-        let col = ffb_mechanics::modifiers::bb2020::gaze_modifier_collection::GazeModifierCollection::new();
-        let ctx = ffb_mechanics::modifiers::gaze_modifier_context::GazeModifierContext::new(game, p);
-        let found = col.find_applicable(&ctx);
-        let total: i32 = found.iter().map(|m| m.get_modifier()).sum();
-        ((base + total).max(2), found.iter().map(|m| m.get_name().to_string()).collect())
+    /// Java bb2025: `mechanic.minimumRollHypnoticGaze(player, Collections.emptySet())` and an empty
+    /// modifier array in the report. (bb2020 finds gaze modifiers; its class is
+    /// `bb2020/move_/step_hypnotic_gaze.rs`, dispatched since §R4.2.)
+    fn minimum_roll_and_modifiers(_game: &Game, _player_id: Option<&str>) -> (i32, Vec<String>) {
+        (MINIMUM_ROLL_HYPNOTIC_GAZE, Vec::new())
     }
 
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -152,11 +142,7 @@ impl StepHypnoticGaze {
                 // bb2020 StepHypnoticGaze: if (!isConfused() && !isHypnotized()) changeHypnotized(true).
                 if let Some(ref did) = defender_id {
                     if let Some(old_state) = game.field_model.player_state(did) {
-                        if game.rules == ffb_model::enums::Rules::Bb2020 {
-                            if !old_state.is_confused() && !old_state.is_hypnotized() {
-                                game.field_model.set_player_state(did, old_state.change_hypnotized(true));
-                            }
-                        } else if !old_state.is_confused() {
+                        if !old_state.is_confused() {
                             game.field_model.set_player_state(did, old_state.change_confused(true));
                         }
                     }
@@ -209,8 +195,7 @@ mod tests {
     #[test]
     fn bb2020_gaze_minimum_counts_tacklezones() {
         for (rules, opponents, expected) in [
-            (Rules::Bb2020, 1, (2, vec!["1 Tacklezone".to_string()])),
-            (Rules::Bb2020, 2, (3, vec!["2 Tacklezones".to_string()])),
+            (Rules::Bb2025, 1, (3, Vec::new())),
             (Rules::Bb2025, 2, (3, Vec::new())),
         ] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);

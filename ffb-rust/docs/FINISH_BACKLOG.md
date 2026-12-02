@@ -536,3 +536,24 @@ Batch three, unit-green (engine 7,795 passed), gate pending:
 
 Concession-only code (PLAYER_LOSS, INIT_END_GAME, WINNINGS' zeroing, MVP's extra award) is now
 unit-tested per edition but still reached by no parity game: R3.6 owns that.
+
+**2026-12-02 20:40, batch three gated and pushed; batch four committed, gate running.**
+- Batch three (+ MVP per edition: bb2020 gives no extra MVP on an illegal concession, bb2016 has
+  its own eligibility): gate 22 / 22 cells 20 / 20 steps + reports (12 bb2020, 5 bb2016,
+  5 bb2025), pushed `18dc8d30e`.
+- **Gates no longer block the loop** (user, 2026-12-02: "make sure the loop doesn't wait"):
+  `scripts/gate_worktree.py` checks the main HEAD out in the scratch worktree `../ffb-gate-wt`,
+  builds it into `../target-gate` and runs `gate.py` from the main tree; it runs in the
+  background while the next batch is edited. Push a gated batch with
+  `git push origin <gated commit>:cert13`, since HEAD is already ahead.
+- Batch four (open rows 96 → 88; engine tests 7,816 passed): bb2020 BALEFUL_HEX and BLACK_INK
+  (branches moved out of the bb2025 files), BRIBES (`isCoachBanned(modifiedRoll)` and
+  `fBribesChoice = false` on a ban; the bb2025 file still carries the bb2016 path until that row
+  is done), END_FURIOUS_OUTBURST (no CHECK_FORGO), STAND_UP (`isRooted`, throw-team-mate spends
+  the pass, no PUNT), PLACE_BALL (no REVERT_END_TURN, `leave` keeps the move squares).
+- **Not covered by the dispatch table: sequence generators.** Java has per-edition generator
+  classes too (`generator/bb2016|bb2020|bb2025|mixed`), and several rebuilt twins still call
+  `step::generator::bb2025::…` with a `rules` field (EndPlayerAction in END_FURIOUS_OUTBURST).
+  New item **R4.2g**: the same table + test + worklist for `SequenceGeneratorFactory`.
+- `play_bot.py --human-team <id>` starts a human v agent game with no dialog (server opens the
+  game through `FFB_BOT_GAME`, the client joins game 1 with `-auth` and `-teamId`).

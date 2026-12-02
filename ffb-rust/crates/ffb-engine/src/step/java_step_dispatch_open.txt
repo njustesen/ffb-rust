@@ -21,7 +21,6 @@ END_BLOCKING	bb2020	java=bb2020/StepEndBlocking	rust=bb2025/StepEndBlocking
 END_BOMB	bb2016	java=bb2016/StepEndBomb	rust=mixed/StepEndBomb
 END_FEEDING	bb2016	java=bb2016/StepEndFeeding	rust=bb2025/StepEndFeeding
 END_FEEDING	bb2020	java=bb2020/StepEndFeeding	rust=bb2025/StepEndFeeding
-END_FOULING	bb2020	java=bb2020/StepEndFouling	rust=bb2025/StepEndFouling
 END_INDUCEMENT	bb2016	java=bb2016/StepEndInducement	rust=bb2025/StepEndInducement
 END_INDUCEMENT	bb2020	java=bb2020/StepEndInducement	rust=bb2025/StepEndInducement
 END_MOVING	bb2020	java=bb2020/StepEndMoving	rust=bb2025/StepEndMoving
@@ -36,7 +35,6 @@ FOLLOWUP	bb2020	java=bb2020/StepFollowup	rust=bb2025/StepFollowup
 FOUL_APPEARANCE	bb2016	java=bb2016/StepFoulAppearance	rust=mixed/StepFoulAppearance
 GO_FOR_IT	bb2020	java=bb2020/StepGoForIt	rust=bb2025/StepGoForIt
 HAIL_MARY_PASS	bb2020	java=bb2020/StepHailMaryPass	rust=bb2025/StepHailMaryPass
-HYPNOTIC_GAZE	bb2020	java=bb2020/StepHypnoticGaze	rust=bb2025/StepHypnoticGaze
 INIT_BLOCKING	bb2020	java=bb2020/StepInitBlocking	rust=bb2025/StepInitBlocking
 INIT_BOMB	bb2016	java=bb2016/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_BOMB	bb2020	java=bb2020/StepInitBomb	rust=bb2025/StepInitBomb
