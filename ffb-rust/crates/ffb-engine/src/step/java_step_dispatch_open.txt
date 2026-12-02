@@ -27,7 +27,6 @@ END_THROW_TEAM_MATE	bb2020	java=bb2020/StepEndThrowTeamMate	rust=bb2025/StepEndT
 END_TURN	bb2016	java=bb2016/StepEndTurn	rust=bb2025/StepEndTurn
 END_TURN	bb2020	java=bb2020/StepEndTurn	rust=bb2025/StepEndTurn
 GO_FOR_IT	bb2020	java=bb2020/StepGoForIt	rust=bb2025/StepGoForIt
-HAIL_MARY_PASS	bb2020	java=bb2020/StepHailMaryPass	rust=bb2025/StepHailMaryPass
 INIT_BOMB	bb2016	java=bb2016/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_BOMB	bb2020	java=bb2020/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_FEEDING	bb2016	java=bb2016/StepInitFeeding	rust=bb2025/StepInitFeeding

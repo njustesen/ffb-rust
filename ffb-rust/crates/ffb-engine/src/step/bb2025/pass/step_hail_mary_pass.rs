@@ -195,9 +195,7 @@ impl StepHailMaryPass {
                 let thrower_id_for_reroll = game.thrower_id.clone().unwrap_or_default();
                 if use_reroll(game, &ReRollSource::new(source_name), &thrower_id_for_reroll, rng) {
                     self.roll = 0;
-                    if game.rules == ffb_model::enums::Rules::Bb2025 {
-                        self.re_roll_source = None;
-                    }
+                    self.re_roll_source = None;
                 } else {
                     do_roll = false;
                 }
@@ -222,21 +220,7 @@ impl StepHailMaryPass {
         // (a Hail Mary always deviates); the minimum reported/offered to the reroll dialog is
         // Java :148's explicit `max(2, 2 + distance.mod2020 + sum(mods))`.
         let mut report_mods: Vec<String> = Vec::new();
-        let (raw_result, java_min) = if game.rules == ffb_model::enums::Rules::Bb2016 {
-            // Java bb2016 PassBehaviour's StepHailMaryPass hook bypasses the pass mechanic
-            // entirely: `state.result = (roll == 1) ? FUMBLE : INACCURATE` — no distance or
-            // tacklezone modifiers, no SAVED_FUMBLE, and the reroll dialogs are offered with a
-            // fixed minimum of 2 (DialogSkillUseParameter(..., 2) / askForReRollIfAvailable(...,
-            // 2, false)). Routing bb2016 through the bb2025-style mechanic evaluate made a
-            // natural 3 a "modified fumble" (3 + LongBomb -2 = 1) and burned a team reroll Java
-            // never rolled (dwarf bb2016 seed 43 i=2: one extra d6 shifted all three scatter d8s).
-            let raw = if self.roll == 1 {
-                ffb_mechanics::pass_result::PassResult::FUMBLE
-            } else {
-                ffb_mechanics::pass_result::PassResult::INACCURATE
-            };
-            (raw, 2)
-        } else {
+        let (raw_result, java_min) = {
             let thrower = game.thrower_id.clone().and_then(|id| game.player(&id)).cloned();
             match thrower {
                 Some(t) => {
@@ -272,24 +256,15 @@ impl StepHailMaryPass {
             | ffb_mechanics::pass_result::PassResult::SAVED_FUMBLE);
         self.saved_fumble = raw_result == ffb_mechanics::pass_result::PassResult::SAVED_FUMBLE
             || (is_fumble && self.using_safe_pass == Some(true));
-        // bb2020 PassBehaviour: the bb2020 pass mechanic can return WILDLY_INACCURATE, which
-        // takes the same re-roll cascade as a fumble (`FUMBLE || WILDLY_INACCURATE ||
-        // SAVED_FUMBLE`) and reaches StepMissedPass as WILDLY_INACCURATE (deviate from the
-        // thrower). Rust folded it into INACCURATE (star tier: Barik Farblast, bb2020).
-        let wildly = game.rules == ffb_model::enums::Rules::Bb2020
-            && raw_result == ffb_mechanics::pass_result::PassResult::WILDLY_INACCURATE;
+        // (The bb2020 and bb2016 classes are built by the driver for those editions: bb2020 has a
+        // WILDLY_INACCURATE result and no Safe Pass question, bb2016 bypasses the mechanic.)
 
         // Java PassBehaviour(bb2025) :152-157: `passState.setResult(result); addReport(new
         // ReportPassRoll(thrower, roll, minimumRoll, reRolled, modifiers, LONG_BOMB, bombAction,
         // result, true, statBased))` — written under `doRoll`, BEFORE the fumble re-roll
         // cascade, so a fumble that is then re-rolled reports BOTH rolls. Rust wrote one report
         // after the cascade with no distance/result/modifiers (elf bb2025 seed 5).
-        // bb2020's PassBehaviour hook writes the same report (LONG_BOMB, live modifiers, result):
-        // the legacy distance-less report below is bb2016's shape (and bb2016 is routed to its own
-        // StepHailMaryPass), so a bb2020 Cannoneer Hail Mary reported no modifiers (star tier:
-        // Barik Farblast).
-        let bb2025_report = game.rules != ffb_model::enums::Rules::Bb2016;
-        if bb2025_report && do_roll {
+        if do_roll {
             use ffb_mechanics::pass_result::PassResult as PR;
             let state_result = if raw_result == PR::ACCURATE { PR::INACCURATE } else { raw_result };
             let re_rolled = self.re_rolled_action.as_deref() == Some(REROLLED_ACTION_PASS)
@@ -321,12 +296,9 @@ impl StepHailMaryPass {
         // and sets reRolledAction = PASS on entry even when nothing is offered, so the re-entry
         // after the Safe Pass dialog neither re-rolls nor re-reports. Rust skipped it for a saved
         // fumble (BACKLOG §M phase 2: elf_sk bb2025 seed 5, Java re-rolled with Pass).
-        let bb2025 = game.rules == ffb_model::enums::Rules::Bb2025;
         let raw_saved = raw_result == ffb_mechanics::pass_result::PassResult::SAVED_FUMBLE;
-        if (is_fumble || wildly) && (!self.saved_fumble || bb2025) && self.re_rolled_action.is_none() {
-            if bb2025 {
-                self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
-            }
+        if is_fumble && self.re_rolled_action.is_none() {
+            self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
             if !self.pass_skill_used {
                 if let Some(source) = crate::step::abstract_step_with_re_roll::find_skill_reroll_source(game, REROLLED_ACTION_PASS) {
                     // Java: state.passSkillUsed = true; showDialog(DialogSkillUseParameter(
@@ -384,7 +356,7 @@ impl StepHailMaryPass {
         //                            publish DONT_DROP_FUMBLE true.
         // A FUMBLE publishes DONT_DROP_FUMBLE false.
         let mut dont_drop_fumble: Option<bool> = None;
-        if bb2025 && is_fumble {
+        if is_fumble {
             if raw_saved {
                 let thrower_id = game.thrower_id.clone().unwrap_or_default();
                 let safe_pass = game.player(&thrower_id)
@@ -438,26 +410,9 @@ impl StepHailMaryPass {
         // FUMBLE stays FUMBLE; SAVED_FUMBLE stays SAVED_FUMBLE.
         self.result = Some(if is_fumble {
             PassOutcome::Fumble  // Java: FUMBLE or SAVED_FUMBLE; model has no SAVED_FUMBLE variant
-        } else if wildly {
-            PassOutcome::WildlyInaccurate
         } else {
             PassOutcome::Inaccurate  // Java: INACCURATE (includes converted ACCURATE)
         });
-
-        let re_rolled = self.re_rolled_action.is_some() && self.re_roll_source.is_some();
-        if !bb2025_report { game.report_list.add(ReportPassRoll::new(
-            game.thrower_id.clone(),
-            self.roll >= self.minimum_roll,
-            self.roll,
-            self.minimum_roll,
-            re_rolled,
-            vec![],
-            None,      // passing_distance: N/A for hail mary
-            false,     // bomb
-            None,      // result name
-            true,      // hail_mary_pass
-            None,      // stat_based_roll_modifier
-        )); }
 
         // Java PassBehaviour :188-217 — the ball placement follows the result:
         //   SAVED_FUMBLE → ball at the THROWER, not moving, GOTO;
@@ -502,12 +457,7 @@ impl StepHailMaryPass {
             let out = StepOutcome::next()
                 .publish(StepParameter::PassFumble(false));
             // Java bb2020 StepMissedPass reads PassState.result; Rust hands it over as a parameter.
-            if game.rules == ffb_model::enums::Rules::Bb2020 {
-                out.publish(StepParameter::PassResultParam(
-                    if wildly { PassOutcome::WildlyInaccurate } else { PassOutcome::Inaccurate }))
-            } else {
-                out
-            }
+            out
         };
         match dont_drop_fumble {
             Some(d) => out.publish(StepParameter::DontDropFumble(d)),
@@ -564,27 +514,6 @@ mod tests {
         });
         game.thrower_id = Some("thrower".into());
         game
-    }
-
-    #[test]
-    fn bb2016_hmp_fumbles_only_on_a_natural_one() {
-        // Java bb2016 PassBehaviour hook: `result = (roll == 1) ? FUMBLE : INACCURATE` — no
-        // mechanic evaluation. The mechanic path called a natural 3 a modified fumble
-        // (3 + LongBomb -2 = 1) and burned a reroll Java never rolled (dwarf bb2016 seed 43).
-        let mut game = make_game_with_thrower(4);
-        game.rules = Rules::Bb2016;
-        game.home_playing = true;
-        let mut step = StepHailMaryPass::new(String::new());
-        // Pre-set the roll to the dwarf seed-43 value (the step skips rolling when roll != 0):
-        // 3 at LongBomb is a modified fumble under the mechanic but INACCURATE per Java bb2016.
-        step.roll = 3;
-        let mut rng = GameRng::new(7);
-        step.execute_step(&mut game, &mut rng);
-        assert_eq!(step.result, Some(PassOutcome::Inaccurate),
-            "bb2016 HMP roll {} must be INACCURATE, not a modified fumble", step.roll);
-        assert!(step.re_rolled_action.is_none(),
-            "no reroll cascade may trigger for a non-1 bb2016 HMP roll");
-        assert_eq!(step.minimum_roll, 2, "Java offers bb2016 HMP rerolls with minimum 2");
     }
 
     #[test]

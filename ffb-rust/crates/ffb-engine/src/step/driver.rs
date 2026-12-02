@@ -486,6 +486,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::multiblock::step_multiple_block_fork::StepMultipleBlockFork::new(vec![])),
             StepId::Followup =>
                 return Box::new(crate::step::bb2020::block::step_followup::StepFollowup::new()),
+            StepId::HailMaryPass =>
+                return Box::new(crate::step::bb2020::pass::step_hail_mary_pass::StepHailMaryPass::new(String::new())),
             // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
             StepId::InitKickoff =>
                 return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),

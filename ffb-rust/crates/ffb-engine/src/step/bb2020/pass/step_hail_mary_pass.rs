@@ -3,7 +3,7 @@ use ffb_model::model::game::Game;
 use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::util::rng::GameRng;
 use ffb_model::report::mixed::report_pass_roll::ReportPassRoll;
-use ffb_mechanics::bb2020::pass_mechanic::PassMechanic as Bb2020PassMechanic;
+use ffb_mechanics::bb2025::pass_mechanic::PassMechanic as Bb2025PassMechanic;
 use ffb_mechanics::modifiers::pass_context::PassContext;
 use ffb_mechanics::modifiers::pass_modifier_factory::PassModifierFactory;
 use ffb_mechanics::pass_mechanic::PassMechanic as PassMechanicTrait;
@@ -17,20 +17,21 @@ use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 /// Java: `ReRolledActions.PASS` — the re-rolled-action key this step registers itself under.
 const REROLLED_ACTION_PASS: &str = "PASS";
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.pass.StepHailMaryPass.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.pass.StepHailMaryPass, with the
+/// bb2020 PassBehaviour hook inlined as in the serving port. Differs from the BB2025 class: no
+/// `usingSafePass` (no Safe Pass question on a Hail Mary), a WILDLY_INACCURATE result takes
+/// the fumble re-roll cascade, and the result is handed to StepMissedPass.
 ///
-/// Resolves a Hail Mary Pass skill roll (BB2020). Flow:
-///  1. If a reroll was granted for this step's own action key (e.g. TheBallista), consume it and
-///     force a genuine second roll (Phase AAZ); otherwise roll d6 (or re-use cached `roll` if
-///     re-entering after a dialog on the same roll).
-///  2. Offer "use modifying skill" dialog (canAddStrengthToPass).
-///  3. Evaluate pass result via the real `PassMechanic`/`PassModifierFactory` (Phase AAV) —
-///     a Hail Mary Pass is a genuine Passing Ability Test treated as a Long Bomb (per the current
-///     rules text), not a fixed "always need 4+" roll as the pre-AAV stub assumed.
-///  4. On a failed roll not yet using a reroll this step, offer one (team re-roll) before falling
-///     through to the failure branch (Phase AAZ) — mirrors `StepThrowTeamMate`'s offering side.
-///  5. Publish PassFumble.
-///  6. ACCURATE/SAVED_FUMBLE → NEXT_STEP; FUMBLE/INACCURATE → `goto_label_on_failure`.
+/// (Text below is the BB2025 port's, with every edition gate resolved to BB2020.)
+///
+/// Resolves a Hail Mary Pass skill roll.  Flow:
+///  1. Roll d6 (or re-use cached `roll` if re-entering after re-roll).
+///  2. Apply modifiers (PassMechanic -- headless, Phase ZT).
+///  3. Offer "use modifying skill" dialog (canAddStrengthToPass -- headless, Phase ZT).
+///  4. Offer Safe Pass dialog (dontDropFumbles -- headless, Phase ZT).
+///  5. Java line 149: convert ACCURATE -> INACCURATE (Hail Mary always deviates).
+///  6. Publish PassFumble.
+///  7. FUMBLE/SAVED_FUMBLE -> GOTO_LABEL; INACCURATE -> NEXT_STEP.
 ///
 /// Needs init param: `GotoLabelOnFailure`.
 /// Publishes: `PassFumble`.
@@ -39,8 +40,11 @@ pub struct StepHailMaryPass {
     pub goto_label_on_failure: String,
     /// Java: state.result (PassOutcome)
     pub result: Option<PassOutcome>,
-    /// Java: state.passSkillUsed — whether the pass skill re-roll was already consumed
+    /// Java: state.passSkillUsed -- whether the pass skill re-roll was already consumed
     pub pass_skill_used: bool,
+    /// The re-roll source named in the outstanding pass-skill offer, so an ACCEPT can spend
+    /// the right skill (mirrors StepPass.pass_skill_source).
+    pub pass_skill_source: Option<String>,
     /// Java: state.usingModifyingSkill (Boolean tristate)
     pub using_modifying_skill: Option<bool>,
     /// Java: state.minimumRoll
@@ -50,6 +54,8 @@ pub struct StepHailMaryPass {
     // AbstractStepWithReRoll fields
     pub re_rolled_action: Option<String>,
     pub re_roll_source: Option<String>,
+    /// True when the fumble was saved by Safe Pass (SAVED_FUMBLE in Java mechanics PassOutcome).
+    pub saved_fumble: bool,
 }
 
 impl StepHailMaryPass {
@@ -58,11 +64,13 @@ impl StepHailMaryPass {
             goto_label_on_failure,
             result: None,
             pass_skill_used: false,
+            pass_skill_source: None,
             using_modifying_skill: None,
             minimum_roll: 0,
             roll: 0,
             re_rolled_action: None,
             re_roll_source: None,
+            saved_fumble: false,
         }
     }
 }
@@ -75,8 +83,9 @@ impl Step for StepHailMaryPass {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: CLIENT_USE_SKILL → canAddStrengthToPass → usingModifyingSkill = isSkillUsed()
-        // Java: otherwise → handleSkillCommand(cmd, state)  [pass skill re-roll, e.g. TheBallista]
+        // Java: CLIENT_USE_SKILL -> canAddStrengthToPass -> usingModifyingSkill = isSkillUsed()
+        // (bb2020 has no dontDropFumbles arm: the class has no usingSafePass.)
+        // Java: otherwise -> handleSkillCommand(cmd, state)  [pass skill re-roll, e.g. TheBallista]
         match action {
             Action::UseSkill { skill_id, use_skill } if *skill_id == SkillId::TheBallista => {
                 // Java: AbstractStep.handleSkillCommand -> TheBallistaBehaviour's StepHailMaryPass
@@ -95,12 +104,35 @@ impl Step for StepHailMaryPass {
                     self.re_roll_source = hook_state.re_roll_source;
                 }
             }
-            Action::UseSkill { skill_id, use_skill } => {
-                if skill_id.properties().contains(&NamedProperties::CAN_ADD_STRENGTH_TO_PASS) {
-                    self.using_modifying_skill = Some(*use_skill);
-                } else {
-                    // fallback: pass skill re-roll
-                    self.using_modifying_skill = Some(*use_skill);
+            Action::UseSkill { skill_id, use_skill }
+                if !skill_id.properties().contains(&NamedProperties::CAN_ADD_STRENGTH_TO_PASS)
+                    && self.pass_skill_source.is_some() =>
+            {
+                // Java PassBehaviour's StepHailMaryPass handleCommandHook, verbatim:
+                //   step.setReRolledAction(PASS);
+                //   step.setReRollSource(useSkillCommand.isSkillUsed() ? getReRollSource() : null);
+                // A DECLINE does not fall back on the team re-roll: the re-entry sees the
+                // re-rolled action set with a null source and stands on the fumbled roll.
+                // Same contract as StepPass.pass_skill_source (elf bb2025 seed 51).
+                let source = self.pass_skill_source.take();
+                self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
+                self.re_roll_source = if *use_skill { source } else { None };
+            }
+            Action::UseSkill { use_skill, .. } => {
+                // Java: canAddStrengthToPass → usingModifyingSkill; any other skill goes to
+                // handleSkillCommand. The agents answer with a placeholder skill id, so an
+                // unclaimed answer is taken as the modifying-skill answer, as in the serving port.
+                self.using_modifying_skill = Some(*use_skill);
+            }
+            // Java: the declined RE_ROLL dialog clears the re-roll source
+            // (AbstractStepWithReRoll), so the re-entry's `if source == null` path stands on the
+            // original roll. Rust had NO UseReRoll arm — a decline fell through with the source
+            // still set from the offer, so the re-entry SPENT the team re-roll and rolled a fresh
+            // HMP d6 anyway (chaos_dwarf bb2025 seed 99 i=60: Rust r2→r1 + 3 extra dice on a
+            // NoReRoll; Java spends nothing).
+            Action::UseReRoll { use_reroll } => {
+                if !use_reroll {
+                    self.re_roll_source = None;
                 }
             }
             _ => {}
@@ -120,45 +152,52 @@ impl Step for StepHailMaryPass {
 
 impl StepHailMaryPass {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: getGameState().executeStepHooks(this, state) → PassBehaviour's
-        // StepHailMaryPass modifier: a Hail Mary Pass is a real Passing Ability Test treated
-        // as a Long Bomb (current rules text), using the thrower's real Passing stat + modifiers
-        // — not a fixed "always need 4+" roll.
-        let thrower_id = game.thrower_id.clone();
-        let thrower = thrower_id.as_deref().and_then(|id| game.player(id)).cloned();
-
-        // PassModifier isn't Clone (holds a boxed predicate already consumed by find_modifiers'
-        // filtering) — rebuild plain-data copies from the borrowed matches.
-        let modifiers: Vec<ffb_mechanics::modifiers::PassModifier> = thrower.as_ref()
-            .map(|t| {
+        // Java: PassBehaviour.handleExecuteStepHook -- StepHailMaryPass variant.
+        //
+        // Hail Mary Pass rule (Phase AAV): a real Passing Ability Test treated as a Long Bomb,
+        // using the thrower's real Passing stat + modifiers (not a fixed "always 4" stub) — see
+        // step_hail_mary_pass.rs (bb2020) for the same fix. Note this only affects the *reported*
+        // minimum roll here: routing below is fumble (roll==1) vs not, independent of
+        // minimum_roll, and ACCURATE/INACCURATE both route identically (line 149's conversion),
+        // so this doesn't change gameplay outcomes in bb2025 — only report/log fidelity.
+        // Java line 149: raw ACCURATE result -> INACCURATE (Hail Mary always deviates).
+        // Routing: FUMBLE / SAVED_FUMBLE -> GOTO_LABEL; INACCURATE -> NEXT_STEP.
+        // Java PassBehaviour(bb2025) :80: UtilServerDialog.hideDialog(step.getGameState())
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
+        if self.minimum_roll == 0 {
+            let thrower = game.thrower_id.clone().and_then(|id| game.player(&id)).cloned();
+            self.minimum_roll = thrower.as_ref().map(|t| {
                 let factory = PassModifierFactory::for_rules(game.rules);
                 let ctx = PassContext::new(game, t, PassingDistance::LongBomb, false);
-                let mut mods: Vec<ffb_mechanics::modifiers::PassModifier> = factory.find_modifiers(&ctx).into_iter()
+                let mut modifiers: Vec<ffb_mechanics::modifiers::PassModifier> = factory.find_modifiers(&ctx)
+                    .into_iter()
                     .map(|m| ffb_mechanics::modifiers::PassModifier::with_report(
                         m.get_name(), m.get_report_string(), m.get_modifier(), m.get_type(),
                     ))
                     .collect();
-                mods.extend(factory.find_card_modifiers(&ctx));
-                mods
-            })
-            .unwrap_or_default();
-
-        let mechanic = Bb2020PassMechanic;
-        if self.minimum_roll == 0 {
-            self.minimum_roll = thrower.as_ref()
-                .and_then(|t| mechanic.minimum_roll_simple(t, PassingDistance::LongBomb, &modifiers))
-                .unwrap_or(4);
+                // Skill modifiers (Cannoneer on LONG_BOMB) -- StepPass folds them in, this step did not.
+                modifiers.extend(factory.find_skill_modifiers(&ctx));
+                modifiers.extend(factory.find_card_modifiers(&ctx));
+                Bb2025PassMechanic.minimum_roll_simple(t, PassingDistance::LongBomb, &modifiers)
+            }).flatten().unwrap_or(4);
         }
-
         // Java: AbstractStepWithReRoll retry contract — if a reroll was granted for this step's
         // own action key (e.g. TheBallista's handleCommandHook), consuming it successfully forces
         // a genuine second roll instead of reusing the cached one.
+        // Java PassBehaviour(bb2025) :111-127 — `doRoll` is false for a declined (source null) or
+        // unusable re-roll; a spent one rolls fresh and `step.setReRollSource(null)`, so the
+        // second ReportPassRoll carries reRolled=false like the first (elf bb2025 seed 5).
+        let mut do_roll = true;
         if self.re_rolled_action.as_deref() == Some(REROLLED_ACTION_PASS) {
             if let Some(source_name) = self.re_roll_source.clone() {
-                let thrower_id_for_reroll = thrower_id.clone().unwrap_or_default();
+                let thrower_id_for_reroll = game.thrower_id.clone().unwrap_or_default();
                 if use_reroll(game, &ReRollSource::new(source_name), &thrower_id_for_reroll, rng) {
                     self.roll = 0;
+                } else {
+                    do_roll = false;
                 }
+            } else {
+                do_roll = false;
             }
         }
 
@@ -166,68 +205,227 @@ impl StepHailMaryPass {
             self.roll = rng.d6();
         }
 
-        // client-only: DialogSkillUseParameter for canAddStrengthToPass — headless skips
+        // headless: showUseModifyingSkillDialog (canAddStrengthToPass) -- Phase ZT
+        // headless: Safe Pass dialog (dontDropFumbles) -- Phase ZT
+        // When wired, using_safe_pass == Some(true) marks FUMBLE as SAVED_FUMBLE.
 
-        let mechanic_result = thrower.as_ref().map(|t| {
-            mechanic.evaluate_pass_simple(t, self.roll, PassingDistance::LongBomb, &modifiers, false)
-        });
+        // Java PassBehaviour(bb2025) :146-149: the roll is evaluated through the REAL pass
+        // mechanic against LONG_BOMB + the live modifiers — a roll whose modified result is <= 1
+        // is a FUMBLE even when the die is not a 1 (elf bb2025 seed 8 i=243: roll 5 under Very
+        // Sunny fumbled in Java; the old `roll == 1` shortcut called it INACCURATE and
+        // triple-scattered instead of bouncing at the thrower). ACCURATE converts to INACCURATE
+        // (a Hail Mary always deviates); the minimum reported/offered to the reroll dialog is
+        // Java :148's explicit `max(2, 2 + distance.mod2020 + sum(mods))`.
+        let mut report_mods: Vec<String> = Vec::new();
+        let (raw_result, java_min) = {
+            let thrower = game.thrower_id.clone().and_then(|id| game.player(&id)).cloned();
+            match thrower {
+                Some(t) => {
+                    let factory = PassModifierFactory::for_rules(game.rules);
+                    let ctx = PassContext::new(game, &t, PassingDistance::LongBomb, false);
+                    let mut modifiers: Vec<ffb_mechanics::modifiers::PassModifier> = factory.find_modifiers(&ctx)
+                        .into_iter()
+                        .map(|m| ffb_mechanics::modifiers::PassModifier::with_report(
+                            m.get_name(), m.get_report_string(), m.get_modifier(), m.get_type(),
+                        ))
+                        .collect();
+                    // Skill modifiers (Cannoneer on LONG_BOMB): Java's PassModifierFactory includes
+                    // the thrower's skills; Rust keeps them in find_skill_modifiers (star tier:
+                    // Barik Farblast's Hail Mary).
+                    modifiers.extend(factory.find_skill_modifiers(&ctx));
+                    modifiers.extend(factory.find_card_modifiers(&ctx));
+                    let bomb_action = game.thrower_action
+                        == Some(ffb_model::enums::PlayerAction::HailMaryBomb);
+                    let mechanic = crate::mechanic::pass_mechanic_for(game.rules);
+                    let raw = mechanic.evaluate_pass_simple(
+                        &t, self.roll, PassingDistance::LongBomb, &modifiers, bomb_action);
+                    let min = std::cmp::max(2, 2 + PassingDistance::LongBomb.modifier_2020()
+                        + modifiers.iter().map(|m| m.get_modifier()).sum::<i32>());
+                    report_mods = modifiers.iter().map(|m| m.get_name().to_string()).collect();
+                    (raw, min)
+                }
+                None => (ffb_mechanics::pass_result::PassResult::FUMBLE, self.minimum_roll),
+            }
+        };
+        self.minimum_roll = java_min;
+        let is_fumble = matches!(raw_result,
+            ffb_mechanics::pass_result::PassResult::FUMBLE
+            | ffb_mechanics::pass_result::PassResult::SAVED_FUMBLE);
+        self.saved_fumble = raw_result == ffb_mechanics::pass_result::PassResult::SAVED_FUMBLE;
+        // bb2020 PassBehaviour: the bb2020 pass mechanic can return WILDLY_INACCURATE, which
+        // takes the same re-roll cascade as a fumble (`FUMBLE || WILDLY_INACCURATE ||
+        // SAVED_FUMBLE`) and reaches StepMissedPass as WILDLY_INACCURATE (deviate from the
+        // thrower). Rust folded it into INACCURATE (star tier: Barik Farblast, bb2020).
+        let wildly = raw_result == ffb_mechanics::pass_result::PassResult::WILDLY_INACCURATE;
 
-        let is_fumble = matches!(
-            mechanic_result,
-            Some(ffb_mechanics::pass_result::PassResult::FUMBLE) | Some(ffb_mechanics::pass_result::PassResult::SAVED_FUMBLE)
-        ) || (mechanic_result.is_none() && self.roll == 1);
-        let is_accurate = mechanic_result
-            .map(|r| r == ffb_mechanics::pass_result::PassResult::ACCURATE)
-            .unwrap_or(self.roll >= self.minimum_roll);
+        // Java PassBehaviour(bb2025) :152-157: `passState.setResult(result); addReport(new
+        // ReportPassRoll(thrower, roll, minimumRoll, reRolled, modifiers, LONG_BOMB, bombAction,
+        // result, true, statBased))` — written under `doRoll`, BEFORE the fumble re-roll
+        // cascade, so a fumble that is then re-rolled reports BOTH rolls. Rust wrote one report
+        // after the cascade with no distance/result/modifiers (elf bb2025 seed 5).
+        // bb2020's PassBehaviour hook writes this report (LONG_BOMB, live modifiers, result); a
+        // bb2020 Cannoneer Hail Mary once reported no modifiers (star tier: Barik Farblast).
+        if do_roll {
+            use ffb_mechanics::pass_result::PassResult as PR;
+            let state_result = if raw_result == PR::ACCURATE { PR::INACCURATE } else { raw_result };
+            let re_rolled = self.re_rolled_action.as_deref() == Some(REROLLED_ACTION_PASS)
+                && self.re_roll_source.is_some();
+            game.report_list.add(ReportPassRoll::new(
+                game.thrower_id.clone(),
+                state_result == PR::INACCURATE, // Java: ACCURATE || (hailMary && INACCURATE)
+                self.roll,
+                self.minimum_roll,
+                re_rolled,
+                report_mods.clone(),
+                Some(PassingDistance::LongBomb.name().to_string()),
+                game.thrower_action == Some(ffb_model::enums::PlayerAction::HailMaryBomb),
+                Some(state_result.get_name().to_string()),
+                true,
+                None,
+            ));
+        }
 
-        // BB2020 has no Safe Pass (dontDropFumbles) dialog on Hail Mary
-        let pass_fumble = is_fumble;
-        let label = self.goto_label_on_failure.clone();
-
-        // Java: PassBehaviour.handleExecuteStepHook → addReport(new ReportPassRoll(..., true/*hailMary*/))
-        let re_rolled = self.re_rolled_action.is_some() && self.re_roll_source.is_some();
-        game.report_list.add(ReportPassRoll::new(
-            game.thrower_id.clone(),
-            is_accurate,
-            self.roll,
-            self.minimum_roll,
-            re_rolled,
-            vec![],
-            None,  // passing_distance: N/A for hail mary
-            false, // bomb
-            None,  // result name: not yet determined at this point
-            true,  // hail_mary_pass
-            None,  // stat_based_roll_modifier
-        ));
-
-        // Java: AbstractStepWithReRoll — offer a re-roll on a failed roll, but only if this step
-        // hasn't already consumed one this action (mirrors StepThrowTeamMate's own offering side).
-        if !is_accurate && self.re_rolled_action.is_none() {
-            if let Some(prompt) = ask_for_reroll_if_available(game, REROLLED_ACTION_PASS, self.minimum_roll, is_fumble) {
+        // Java PassBehaviour :159-176 — fumble reroll cascade: the pass-skill re-roll is a
+        // DialogSkillUseParameter (the coach may decline!), then the team reroll offer.
+        // The old code auto-used the skill source: correct for the RANDOM contract
+        // (ParityRunner answers every SKILL_USE with USE for free) but the HEURISTIC scores
+        // it (HeuristicDriver.useSkill "Pass" w=0.50, two sampler draws) and can DECLINE —
+        // elf bb2025 seed 51: Java declines the fumbled HMP's Pass re-roll (JSKILL idx=1)
+        // while Rust silently re-rolled. Prompt like StepPass.pass_skill_offer instead.
+        // (BB2025 also runs this cascade for a SAVED_FUMBLE and then asks Safe Pass; this
+        // edition's class has neither.)
+        if (is_fumble || wildly) && !self.saved_fumble && self.re_rolled_action.is_none() {
+            if !self.pass_skill_used {
+                if let Some(source) = crate::step::abstract_step_with_re_roll::find_skill_reroll_source(game, REROLLED_ACTION_PASS) {
+                    // Java: state.passSkillUsed = true; showDialog(DialogSkillUseParameter(
+                    //   throwerId, passingReroll.getSkill(game), state.minimumRoll, modificationSkill))
+                    self.pass_skill_used = true;
+                    self.pass_skill_source = Some(source.name.clone());
+                    let skill_id = ffb_model::enums::SkillId::from_class_name(&source.name)
+                        .unwrap_or(ffb_model::enums::SkillId::Pass);
+                    // Java: showDialog(..., actingTeam.hasPlayer(game.getThrower()))
+                    // DEVIATION: modificationSkill is None -- Java's getModifyingSkill adds a
+                    // ReportModifiedPassResult (a side effect) and this step does not port it.
+                    let thrower = game.thrower_id.clone();
+                    let stop = thrower.as_deref().map(|t| if game.home_playing {
+                        game.team_home.has_player(t)
+                    } else {
+                        game.team_away.has_player(t)
+                    }).unwrap_or(false);
+                    let minimum_roll = self.minimum_roll;
+                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                        game,
+                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                            ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                                player_id: thrower,
+                                skill: Some(skill_id),
+                                minimum_roll,
+                                ..Default::default()
+                            },
+                        ),
+                        stop,
+                    );
+                    return StepOutcome::cont().with_prompt(
+                        ffb_model::prompts::AgentPrompt::SkillUse {
+                            player_id: game.thrower_id.clone().unwrap_or_default(),
+                            skill_id: skill_id as u16,
+                            skill_name: source.name.clone(),
+                        },
+                    );
+                }
+            }
+            // Java bb2025 PassBehaviour: askForReRollIfAvailable(gameState, actingPlayer, PASS,
+            // minimumRoll, false, modificationSkill) -- `fumble` only feeds the dialog.
+            // DEVIATION: modificationSkill not ported here (see the pass-skill dialog above).
+            if let Some(prompt) = ask_for_reroll_if_available(game, REROLLED_ACTION_PASS, self.minimum_roll, false) {
                 self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
                 self.re_roll_source = Some("TRR".into());
                 return StepOutcome::cont().with_prompt(prompt);
             }
         }
 
-        if is_accurate {
-            // ACCURATE
-            StepOutcome::next()
-                .publish(StepParameter::PassFumble(false))
-        } else if pass_fumble {
-            // FUMBLE
-            StepOutcome::goto(&label)
-                .publish(StepParameter::PassFumble(true))
+        // Java line 149: result = (raw == ACCURATE) ? INACCURATE : raw
+        // Both ACCURATE (4+) and raw INACCURATE (2-3) become INACCURATE in state.
+        // FUMBLE stays FUMBLE; SAVED_FUMBLE stays SAVED_FUMBLE.
+        self.result = Some(if is_fumble {
+            PassOutcome::Fumble  // Java: FUMBLE or SAVED_FUMBLE; model has no SAVED_FUMBLE variant
+        } else if wildly {
+            PassOutcome::WildlyInaccurate
         } else {
-            // INACCURATE
+            PassOutcome::Inaccurate  // Java: INACCURATE (includes converted ACCURATE)
+        });
+
+        // Java PassBehaviour :188-217 — the ball placement follows the result:
+        //   SAVED_FUMBLE → ball at the THROWER, not moving, GOTO;
+        //   FUMBLE       → ball at the THROWER (moving), publish SCATTER_BALL mode, GOTO;
+        //   INACCURATE   → ball at the PASS COORDINATE (MissedPass scatters from there), NEXT.
+        // Note the ball is relocated to the thrower even when the thrower did not carry it —
+        // the turn-start snapshot can offer a Hail Mary to a player who has since lost the ball,
+        // and Java still drops THE ball at the thrower (elf bb2025 seed 83 i=75).
+        let thrower_coord = game.thrower_id.as_deref()
+            .and_then(|id| game.field_model.player_coordinate(id));
+        let is_bomb = game.thrower_action == Some(ffb_model::enums::PlayerAction::HailMaryBomb);
+        let label = self.goto_label_on_failure.clone();
+        let out = if is_fumble && self.saved_fumble {
+            if is_bomb {
+                game.field_model.bomb_coordinate = None;
+                game.field_model.bomb_moving = false;
+            } else {
+                game.field_model.ball_coordinate = thrower_coord;
+                game.field_model.ball_moving = false;
+            }
             StepOutcome::goto(&label)
                 .publish(StepParameter::PassFumble(false))
-        }
+        } else if is_fumble {
+            if is_bomb {
+                game.field_model.bomb_coordinate = thrower_coord;
+                StepOutcome::goto(&label)
+                    .publish(StepParameter::PassFumble(true))
+            } else {
+                game.field_model.ball_coordinate = thrower_coord;
+                StepOutcome::goto(&label)
+                    .publish(StepParameter::PassFumble(true))
+                    .publish(StepParameter::CatchScatterThrowInMode(
+                        ffb_model::model::catch_scatter_throw_in_mode::CatchScatterThrowInMode::ScatterBall))
+            }
+        } else {
+            if is_bomb {
+                game.field_model.bomb_coordinate = thrower_coord;
+                game.field_model.bomb_moving = false;
+            } else {
+                game.field_model.ball_coordinate = game.pass_coordinate;
+            }
+            let out = StepOutcome::next()
+                .publish(StepParameter::PassFumble(false));
+            // Java bb2020 StepMissedPass reads PassState.result; Rust hands it over as a parameter.
+            out.publish(StepParameter::PassResultParam(
+                if wildly { PassOutcome::WildlyInaccurate } else { PassOutcome::Inaccurate }))
+        };
+        out
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// Java: declining the HMP re-roll dialog clears the re-roll source — the original roll
+    /// stands, no team re-roll is spent, no fresh die is drawn (chaos_dwarf bb2025 seed 99 i=60).
+    #[test]
+    fn declined_reroll_spends_nothing_and_keeps_the_roll() {
+        let mut game = make_game_with_thrower(3);
+        game.turn_data_mut().rerolls = 2;
+        let mut step = StepHailMaryPass::new("fail".into());
+        step.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
+        step.re_roll_source = Some("TRR".into());
+        step.roll = 1; // the fumbled original roll
+        step.minimum_roll = 4;
+        let mut rng = ffb_model::util::rng::GameRng::new(0);
+        let before = rng.call_count;
+        let _ = step.handle_command(&crate::action::Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
+        assert_eq!(rng.call_count, before, "a declined re-roll draws no dice");
+        assert_eq!(game.turn_data_mut().rerolls, 2, "a declined re-roll spends no team re-roll");
+        assert_eq!(step.roll, 1, "the original roll stands");
+    }
+
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
@@ -237,6 +435,13 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2020)
+    }
+
+    /// Java StepFactory: a BB2020 game builds `bb2020.pass.StepHailMaryPass`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::HailMaryPass, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::pass::step_hail_mary_pass::"));
     }
 
     fn make_game_with_thrower(passing: i32) -> Game {
@@ -258,70 +463,147 @@ mod tests {
     }
 
     #[test]
-    fn minimum_roll_is_computed_from_thrower_passing_stat_as_a_long_bomb() {
-        // Bb2020PassMechanic::minimum_roll = passing + LongBomb's modifier_2020 (+3), floor 2.
-        let mut game = make_game_with_thrower(2);
-        let mut step = StepHailMaryPass::new("fail".into());
-        step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(step.minimum_roll, 5);
+    fn roll_5_or_higher_routes_to_next_step_for_pa2_thrower() {
+        // Java PassBehaviour :146-149 evaluates through the mechanic: PA2+ thrower, Long Bomb
+        // (modifier_2020 = 3): roll r → modified r-3; ACCURATE (→Inaccurate) needs r-3 >= 2 or
+        // a natural 6. Rolls 5 and 6 route to NextStep.
+        for roll in [5, 6] {
+            let mut game = make_game_with_thrower(2);
+            let mut step = StepHailMaryPass::new("fail".into());
+            step.roll = roll;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep, "roll {} should route to NextStep", roll);
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::PassFumble(false))));
+        }
     }
 
     #[test]
-    fn minimum_roll_falls_back_to_four_without_a_thrower() {
-        let mut game = make_game();
-        let mut step = StepHailMaryPass::new("fail".into());
-        step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(step.minimum_roll, 4);
-    }
-
-    #[test]
-    fn roll_meeting_computed_minimum_is_accurate() {
-        let mut game = make_game_with_thrower(2); // minimum_roll = 5
-        let mut step = StepHailMaryPass::new("fail".into());
-        step.roll = 5;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-    }
-
-    #[test]
-    fn roll_below_computed_minimum_is_inaccurate() {
-        let mut game = make_game_with_thrower(2); // minimum_roll = 5
-        let mut step = StepHailMaryPass::new("fail".into());
-        step.roll = 4; // would have been ACCURATE under the old fixed-4 stub
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::GotoLabel, "roll 4 must miss a higher, stat-derived minimum roll");
-    }
-
-    #[test]
-    fn roll_4_accurate_next_step() {
-        let mut game = make_game();
-        let mut step = StepHailMaryPass::new("fail".into());
-        step.roll = 4;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        let fumble = out.published.iter().find(|p| matches!(p, StepParameter::PassFumble(false)));
-        assert!(fumble.is_some());
-    }
-
-    #[test]
-    fn roll_3_inaccurate_goto_failure() {
-        let mut game = make_game();
-        let mut step = StepHailMaryPass::new("fail".into());
-        step.roll = 3;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::GotoLabel);
-        assert_eq!(out.goto_label.as_deref(), Some("fail"));
+    fn modified_result_of_one_or_less_is_wildly_inaccurate() {
+        // Java bb2020 PassMechanic.evaluatePass: a die that is not a 1 with a modified result
+        // <= 1 is WILDLY_INACCURATE (bb2025 calls it a FUMBLE). PA2 Long Bomb: rolls 2-4. The
+        // step goes on to StepMissedPass with that result.
+        for roll in [2, 3, 4] {
+            let mut game = make_game_with_thrower(2);
+            let mut step = StepHailMaryPass::new("fail".into());
+            step.roll = roll;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep, "roll {roll}");
+            assert_eq!(step.result, Some(PassOutcome::WildlyInaccurate), "roll {roll}");
+            assert!(out.published.iter().any(|p| matches!(p,
+                StepParameter::PassResultParam(PassOutcome::WildlyInaccurate))), "roll {roll}");
+        }
     }
 
     #[test]
     fn roll_1_fumble_goto_failure_publishes_pass_fumble_true() {
-        let mut game = make_game();
+        let mut game = make_game_with_thrower(2);
         let mut step = StepHailMaryPass::new("fail".into());
         step.roll = 1;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
-        let fumble = out.published.iter().find(|p| matches!(p, StepParameter::PassFumble(true)));
-        assert!(fumble.is_some(), "expected PassFumble(true) for natural 1");
+        assert_eq!(out.goto_label.as_deref(), Some("fail"));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::PassFumble(true))),
+            "expected PassFumble(true) for natural 1");
+    }
+
+    #[test]
+    fn accurate_roll_result_stored_as_inaccurate() {
+        // Java line 149: ACCURATE -> INACCURATE conversion
+        let mut game = make_game_with_thrower(2);
+        let mut step = StepHailMaryPass::new("fail".into());
+        step.roll = 5;
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(step.result, Some(PassOutcome::Inaccurate),
+            "ACCURATE roll should be stored as Inaccurate per Java line 149");
+    }
+
+    fn fumbled_hmp_with_pass_thrower() -> (Game, StepHailMaryPass) {
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game_with_thrower(2);
+        if let Some(p) = game.team_home.players.iter_mut().find(|p| p.id == "thrower") {
+            p.starting_skills = vec![SkillWithValue::new(SkillId::Pass)];
+        }
+        game.set_turn_mode(ffb_model::enums::TurnMode::Regular);
+        game.acting_player.player_id = Some("thrower".into());
+        game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::HailMaryPass);
+        let mut step = StepHailMaryPass::new("fail".into());
+        step.roll = 2; // modified 2-3 <= 1 → WILDLY_INACCURATE for the PA2 thrower (re-roll cascade)
+        (game, step)
+    }
+
+    /// Java writes the first roll's ReportPassRoll BEFORE the Pass-skill dialog, and the
+    /// re-rolled one after `useReRoll`, each with LONG_BOMB and its result. The bb2020
+    /// behaviour does not clear the re-roll source after using it (bb2025 does), so the second
+    /// report carries reRolled=true.
+    #[test]
+    fn a_rerolled_hmp_fumble_reports_both_rolls() {
+        use ffb_model::report::report_id::ReportId;
+        let (mut game, mut step) = fumbled_hmp_with_pass_thrower();
+        let mut rng = GameRng::new(7);
+        step.start(&mut game, &mut rng);
+        step.handle_command(&crate::action::Action::UseSkill {
+            skill_id: SkillId::Pass, use_skill: true,
+        }, &mut game, &mut rng);
+        let reports: Vec<serde_json::Value> = game.report_list.get_reports().iter()
+            .filter(|r| matches!(r.get_id(), ReportId::PASS_ROLL | ReportId::RE_ROLL))
+            .filter_map(|r| r.to_json()).collect();
+        let ids: Vec<&str> = reports.iter().map(|j| j["reportId"].as_str().unwrap()).collect();
+        assert_eq!(ids, vec!["passRoll", "reRoll", "passRoll"]);
+        for j in [&reports[0], &reports[2]] {
+            assert_eq!(j["passingDistance"], "Long Bomb");
+            assert!(j["passResult"].is_string());
+        }
+        assert_eq!(reports[0]["reRolled"], false);
+        assert_eq!(reports[2]["reRolled"], true);
+    }
+
+    /// Java PassBehaviour shows a DialogSkillUseParameter for the fumbled HMP's Pass-skill
+    /// re-roll — the coach may DECLINE. The old auto-use matched only the RANDOM contract;
+    /// the heuristic scores the dialog (w=0.50, two draws) and Java declined it on elf
+    /// bb2025 seed 51 while Rust silently re-rolled. The step must PROMPT.
+    #[test]
+    fn fumbled_hmp_prompts_for_the_pass_skill_reroll() {
+        let (mut game, mut step) = fumbled_hmp_with_pass_thrower();
+        let out = step.start(&mut game, &mut GameRng::new(7));
+        assert_eq!(out.action, StepAction::Continue, "the step waits on the SkillUse dialog");
+        match out.prompt {
+            Some(ffb_model::prompts::AgentPrompt::SkillUse { ref skill_name, .. }) =>
+                assert_eq!(skill_name, "Pass"),
+            other => panic!("expected a Pass SkillUse prompt, got {other:?}"),
+        }
+        assert!(step.pass_skill_used, "offered once per step");
+        assert_eq!(step.roll, 2, "no re-roll before the coach answers");
+    }
+
+    /// ACCEPT: Java handleCommandHook sets reRolledAction=PASS + the source; the re-entry's
+    /// retry-consumption branch rolls a fresh die.
+    #[test]
+    fn accepted_pass_skill_reroll_rolls_again() {
+        let (mut game, mut step) = fumbled_hmp_with_pass_thrower();
+        let _ = step.start(&mut game, &mut GameRng::new(7));
+        let _ = step.handle_command(
+            &Action::UseSkill { skill_id: SkillId::Pass, use_skill: true },
+            &mut game, &mut GameRng::new(7),
+        );
+        assert_eq!(step.re_rolled_action.as_deref(), Some("PASS"));
+        assert_ne!(step.roll, 2, "the accepted skill reroll must produce a fresh roll");
+    }
+
+    /// DECLINE: reRolledAction=PASS with a null source — the fumble stands, no fresh die,
+    /// and the team re-roll is NOT offered afterwards (Java skips the cascade on re-entry).
+    #[test]
+    fn declined_pass_skill_reroll_stands_on_the_fumble() {
+        let (mut game, mut step) = fumbled_hmp_with_pass_thrower();
+        let _ = step.start(&mut game, &mut GameRng::new(7));
+        let out = step.handle_command(
+            &Action::UseSkill { skill_id: SkillId::Pass, use_skill: false },
+            &mut game, &mut GameRng::new(7),
+        );
+        assert_eq!(step.re_rolled_action.as_deref(), Some("PASS"));
+        assert!(step.re_roll_source.is_none(), "a decline clears the source");
+        assert_eq!(step.roll, 2, "no fresh die on a decline");
+        assert!(out.prompt.is_none(), "no team re-roll offer after the declined skill dialog");
+        assert_eq!(step.result, Some(PassOutcome::WildlyInaccurate));
     }
 
     #[test]
@@ -333,7 +615,7 @@ mod tests {
 
     #[test]
     fn roll_cached_not_re_rolled() {
-        let mut game = make_game();
+        let mut game = make_game_with_thrower(2);
         let mut step = StepHailMaryPass::new("fail".into());
         step.roll = 6;
         let out = step.start(&mut game, &mut GameRng::new(0));
@@ -342,20 +624,40 @@ mod tests {
     }
 
     #[test]
-    fn roll_5_accurate_publishes_pass_fumble_false() {
+    fn minimum_roll_set_to_4_on_first_execute() {
         let mut game = make_game();
         let mut step = StepHailMaryPass::new("fail".into());
-        step.roll = 5;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        let not_fumble = out.published.iter().find(|p| matches!(p, StepParameter::PassFumble(false)));
-        assert!(not_fumble.is_some());
+        step.roll = 4;
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(step.minimum_roll, 4);
+    }
+
+    #[test]
+    fn minimum_roll_is_computed_from_thrower_passing_stat_as_a_long_bomb() {
+        use ffb_model::enums::{PlayerGender, PlayerType};
+        use ffb_model::model::player::Player;
+        // Bb2025PassMechanic::minimum_roll = passing + LongBomb's modifier_2020 (+3), floor 2.
+        let mut game = make_game();
+        game.team_home.players.push(Player {
+            id: "thrower".into(), name: "thrower".into(), nr: 1, position_id: "thrower".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 2, armour: 9,
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(),
+            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        game.thrower_id = Some("thrower".into());
+        let mut step = StepHailMaryPass::new("fail".into());
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(step.minimum_roll, 5);
     }
 
     #[test]
     fn accurate_roll_emits_pass_roll_report() {
         use ffb_model::report::report_id::ReportId;
-        let mut game = make_game();
+        let mut game = make_game_with_thrower(2);
         let mut step = StepHailMaryPass::new("fail".into());
         step.roll = 5;
         step.start(&mut game, &mut GameRng::new(0));
@@ -365,7 +667,7 @@ mod tests {
     #[test]
     fn fumble_roll_emits_pass_roll_report() {
         use ffb_model::report::report_id::ReportId;
-        let mut game = make_game();
+        let mut game = make_game_with_thrower(2);
         let mut step = StepHailMaryPass::new("fail".into());
         step.roll = 1;
         step.start(&mut game, &mut GameRng::new(0));
@@ -373,10 +675,19 @@ mod tests {
     }
 
     #[test]
+    fn pass_fumble_false_for_inaccurate_roll() {
+        let mut game = make_game_with_thrower(2);
+        let mut step = StepHailMaryPass::new("fail".into());
+        step.roll = 5;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::PassFumble(false))));
+    }
+
+    #[test]
     fn the_ballista_use_skill_true_sets_pass_rerolled_action_and_source() {
         let mut game = make_game();
         let mut step = StepHailMaryPass::new("fail".into());
-        step.roll = 3;
+        step.roll = 3; // avoid re-executing into an unrelated branch
         step.handle_command(
             &Action::UseSkill { skill_id: SkillId::TheBallista, use_skill: true },
             &mut game, &mut GameRng::new(0),
@@ -420,13 +731,13 @@ mod tests {
     }
 
     #[test]
-    fn failed_roll_offers_a_team_reroll_when_available() {
-        let mut game = make_game_with_thrower(2); // minimum_roll = 5
+    fn fumbled_roll_offers_a_team_reroll_when_available() {
+        let mut game = make_game_with_thrower(2);
         game.home_playing = true;
         game.turn_data_mut().rerolls = 1;
 
         let mut step = StepHailMaryPass::new("fail".into());
-        step.roll = 1; // fails against minimum_roll 5
+        step.roll = 1; // fumble
 
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Continue, "a reroll should be offered, not an immediate miss");
@@ -437,7 +748,7 @@ mod tests {
 
     #[test]
     fn accepting_the_offered_reroll_consumes_it_and_forces_a_second_roll() {
-        let mut game = make_game_with_thrower(2); // minimum_roll = 5
+        let mut game = make_game_with_thrower(2);
         game.home_playing = true;
         game.turn_data_mut().rerolls = 1;
 
@@ -457,7 +768,7 @@ mod tests {
     #[test]
     fn no_reroll_available_falls_through_to_goto_failure_unchanged() {
         // Regression guard: without an available re-roll, behavior matches the pre-AAZ stub.
-        let mut game = make_game_with_thrower(2); // minimum_roll = 5
+        let mut game = make_game_with_thrower(2);
         game.home_playing = true;
         game.turn_data_mut().rerolls = 0;
 
@@ -465,6 +776,26 @@ mod tests {
         step.roll = 1;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
+        // The bb2020 behaviour sets reRolledAction only when a re-roll is offered (bb2025 sets
+        // it on entering the cascade).
         assert!(step.re_rolled_action.is_none());
+        assert!(step.re_roll_source.is_none());
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DontDropFumble(_))),
+            "this edition's class has no Safe Pass question and publishes no DONT_DROP_FUMBLE");
+    }
+
+    #[test]
+    fn modifying_skill_use_unaffected_by_ballista_wiring() {
+        let mut game = make_game();
+        let mut step = StepHailMaryPass::new("fail".into());
+        step.roll = 3;
+        step.handle_command(
+            &Action::UseSkill { skill_id: SkillId::Dauntless, use_skill: true },
+            &mut game, &mut GameRng::new(0),
+        );
+        assert_eq!(step.using_modifying_skill, Some(true));
+        // A modifying skill must not arm a re-roll (the fumble cascade may still mark the
+        // action PASS, as Java does, but with no source).
+        assert!(step.re_roll_source.is_none());
     }
 }
