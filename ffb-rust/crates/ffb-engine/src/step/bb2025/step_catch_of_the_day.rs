@@ -179,18 +179,30 @@ impl StepCatchOfTheDay {
         StepOutcome::next()
     }
 
+    /// Java bb2025: `markActionUsed(Game, ActingPlayer)`, arm for arm. Until 2026-12-02 the
+    /// KICK_EM_BLITZ, KICK_TEAM_MATE and PUNT arms and the `allowsAdditionalFoul` guard were
+    /// missing (found by the bb2020 / bb2025 Java diff, FINISH_BACKLOG §R4.2).
     fn mark_action_used(game: &mut Game, player_id: &str) {
+        use ffb_model::model::property::named_properties::NamedProperties;
         let action = game.acting_player.player_action;
+        let additional_foul = game.player(player_id)
+            .map(|p| p.has_skill_property(NamedProperties::ALLOWS_ADDITIONAL_FOUL))
+            .unwrap_or(false);
         let turn = game.turn_data_mut();
         match action {
-            Some(PlayerAction::Blitz | PlayerAction::BlitzMove) => turn.blitz_used = true,
+            Some(PlayerAction::Blitz | PlayerAction::BlitzMove | PlayerAction::KickEmBlitz) => turn.blitz_used = true,
+            Some(PlayerAction::KickTeamMate | PlayerAction::KickTeamMateMove) => turn.ktm_used = true,
             Some(PlayerAction::Pass | PlayerAction::PassMove) => turn.pass_used = true,
-            Some(PlayerAction::HandOver | PlayerAction::HandOverMove) => turn.hand_over_used = true,
-            Some(PlayerAction::Foul | PlayerAction::FoulMove) => turn.foul_used = true,
             Some(PlayerAction::ThrowTeamMate | PlayerAction::ThrowTeamMateMove) => turn.ttm_used = true,
+            Some(PlayerAction::HandOver | PlayerAction::HandOverMove) => turn.hand_over_used = true,
+            Some(PlayerAction::Foul | PlayerAction::FoulMove) => {
+                if !additional_foul {
+                    turn.foul_used = true;
+                }
+            }
+            Some(PlayerAction::Punt | PlayerAction::PuntMove) => turn.punt_used = true,
             _ => {}
         }
-        let _ = player_id;
     }
 
     fn mark_skill_used(game: &mut Game, player_id: &str) {
@@ -326,6 +338,30 @@ mod tests {
         let mut step = StepCatchOfTheDay::new();
         let _ = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.field_model.ball_coordinate, Some(ball_coord));
+    }
+
+    /// Java bb2025 `markActionUsed`: one arm per action family.
+    #[test]
+    fn mark_action_used_follows_the_java_switch() {
+        use PlayerAction::*;
+        let cases: [(PlayerAction, fn(&ffb_model::model::turn_data::TurnData) -> bool); 9] = [
+            (Blitz, |t| t.blitz_used), (KickEmBlitz, |t| t.blitz_used),
+            (KickTeamMate, |t| t.ktm_used), (KickTeamMateMove, |t| t.ktm_used),
+            (Pass, |t| t.pass_used), (ThrowTeamMate, |t| t.ttm_used),
+            (HandOverMove, |t| t.hand_over_used), (Foul, |t| t.foul_used),
+            (PuntMove, |t| t.punt_used),
+        ];
+        for (action, flag) in cases {
+            let (mut game, pid) = make_game_cotd();
+            game.acting_player.player_action = Some(action);
+            StepCatchOfTheDay::mark_action_used(&mut game, &pid);
+            assert!(flag(game.turn_data()), "{action:?}");
+        }
+        // A throw-team-mate does not spend the pass in bb2025 (it does in bb2020).
+        let (mut game, pid) = make_game_cotd();
+        game.acting_player.player_action = Some(ThrowTeamMateMove);
+        StepCatchOfTheDay::mark_action_used(&mut game, &pid);
+        assert!(!game.turn_data().pass_used);
     }
 
     #[test]

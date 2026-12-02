@@ -79,7 +79,7 @@ for g in gates:
     mm = re.search(r"PARITY: (\d+)/(\d+) games match", v)
     rr = re.search(r"REPORTS: (\d+)/(\d+)", r)
     green = bool(mm and mm.group(1) == mm.group(2) and (not rr or rr.group(1) == rr.group(2)) and "JAVA-CRASH" not in v)
-    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}")
+    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}", flush=True)
     if not green:
         bad += 1
         for l in [l for l in lines if re.search(r"PARITY FAIL|panicked|JAVA-CRASH|stalled|UNHANDLED", l)][:6]:

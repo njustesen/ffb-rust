@@ -30,6 +30,8 @@ impl StepPlayerLoss {
             return StepOutcome::next();
         }
 
+        // Java: two independent `if`s assign `team`, so the away team wins when both conceded.
+        let conceding_home = !conceding_away;
         let player_ids: Vec<String> = {
             let team = if conceding_home { &game.team_home } else { &game.team_away };
             let results = if conceding_home {

@@ -7,7 +7,7 @@ Every step and edition where `make_step_for` builds another class than Java's `S
 that edition and the Java class whose port serves it today; `twin` = the Rust file of the edition's
 class with its code lines against the Java class's.
 
-**102 open rows: 0 with identical Java code, 36 that differ by 1-20 lines, 66 larger; 4 have no Rust twin file.**
+**97 open rows: 0 with identical Java code, 33 that differ by 1-20 lines, 64 larger; 4 have no Rust twin file.**
 
 | java diff | step | edition | Java class | served today by the port of | Rust twin | twin / Java lines |
 |---:|---|---|---|---|---|---:|
@@ -24,11 +24,8 @@ class with its code lines against the Java class's.
 | 4 | DROP_DIVING_TACKLER | bb2016 | `bb2016/StepDropDivingTackler.java` | `mixed/move/StepDropDivingTackler.java` | `bb2016/step_drop_diving_tackler.rs` | 55 / 64 |
 | 4 | KICKOFF_RESULT_ROLL | bb2020 | `bb2020/kickoff/StepKickoffResultRoll.java` | `bb2025/kickoff/StepKickoffResultRoll.java` | `bb2020/kickoff/step_kickoff_result_roll.rs` | 77 / 68 |
 | 6 | FOUL_APPEARANCE | bb2016 | `bb2016/StepFoulAppearance.java` | `mixed/StepFoulAppearance.java` | `bb2016/step_foul_appearance.rs` | 112 / 59 |
-| 6 | INIT_END_GAME | bb2020 | `bb2020/end/StepInitEndGame.java` | `bb2025/end/StepInitEndGame.java` | `bb2020/end/step_init_end_game.rs` | 62 / 76 |
 | 6 | INTERCEPT | bb2020 | `bb2020/pass/StepIntercept.java` | `bb2025/pass/StepIntercept.java` | `bb2020/pass/step_intercept.rs` | 267 / 187 |
-| 6 | PLAYER_LOSS | bb2020 | `bb2020/end/StepPlayerLoss.java` | `bb2025/end/StepPlayerLoss.java` | `bb2020/end/step_player_loss.rs` | 63 / 60 |
 | 7 | HAIL_MARY_PASS | bb2020 | `bb2020/pass/StepHailMaryPass.java` | `bb2025/pass/StepHailMaryPass.java` | `bb2020/pass/step_hail_mary_pass.rs` | 160 / 83 |
-| 8 | CATCH_OF_THE_DAY | bb2020 | `bb2020/StepCatchOfTheDay.java` | `bb2025/StepCatchOfTheDay.java` | `bb2020/step_catch_of_the_day.rs` | 142 / 147 |
 | 9 | BLACK_INK | bb2020 | `bb2020/StepBlackInk.java` | `bb2025/StepBlackInk.java` | `bb2020/step_black_ink.rs` | 123 / 147 |
 | 10 | BALEFUL_HEX | bb2020 | `bb2020/StepBalefulHex.java` | `bb2025/StepBalefulHex.java` | `bb2020/step_baleful_hex.rs` | 171 / 186 |
 | 10 | END_FURIOUS_OUTBURST | bb2020 | `bb2020/StepEndFuriousOutburst.java` | `bb2025/StepEndFuriousOutburst.java` | `bb2020/step_end_furious_outburst.rs` | 65 / 60 |
@@ -48,7 +45,6 @@ class with its code lines against the Java class's.
 | 19 | BREATHE_FIRE | bb2020 | `bb2020/StepBreatheFire.java` | `bb2025/block/StepBreatheFire.java` | `bb2020/step_breathe_fire.rs` | 204 / 167 |
 | 19 | END_FEEDING | bb2020 | `bb2020/shared/StepEndFeeding.java` | `bb2025/shared/StepEndFeeding.java` | `bb2020/shared/step_end_feeding.rs` | 95 / 89 |
 | 21 | END_INDUCEMENT | bb2020 | `bb2020/inducements/StepEndInducement.java` | `bb2025/inducements/StepEndInducement.java` | `bb2020/inducements/step_end_inducement.rs` | 102 / 100 |
-| 21 | PLAYER_LOSS | bb2016 | `bb2016/end/StepPlayerLoss.java` | `bb2025/end/StepPlayerLoss.java` | `bb2016/end/step_player_loss.rs` | 69 / 57 |
 | 22 | BLOCK_BALL_AND_CHAIN | bb2016 | `bb2016/block/StepBlockBallAndChain.java` | `mixed/block/StepBlockBallAndChain.java` | `bb2016/block/step_block_ball_and_chain.rs` | 55 / 72 |
 | 23 | END_PASSING | bb2020 | `bb2020/pass/StepEndPassing.java` | `bb2025/pass/StepEndPassing.java` | `bb2020/pass/step_end_passing.rs` | 232 / 243 |
 | 23 | SELECT_BLITZ_TARGET | bb2020 | `bb2020/StepSelectBlitzTarget.java` | `bb2025/StepSelectBlitzTarget.java` | `bb2020/step_select_blitz_target.rs` | 156 / 233 |
@@ -60,7 +56,6 @@ class with its code lines against the Java class's.
 | 28 | FOLLOWUP | bb2020 | `bb2020/block/StepFollowup.java` | `bb2025/block/StepFollowup.java` | `bb2020/block/step_followup.rs` | 208 / 165 |
 | 28 | TRICKSTER | bb2020 | `bb2020/block/StepTrickster.java` | `bb2025/block/StepTrickster.java` | `bb2020/block/step_trickster.rs` | 193 / 191 |
 | 30 | END_FEEDING | bb2016 | `bb2016/StepEndFeeding.java` | `bb2025/shared/StepEndFeeding.java` | `bb2016/step_end_feeding.rs` | 79 / 76 |
-| 31 | INIT_END_GAME | bb2016 | `bb2016/end/StepInitEndGame.java` | `bb2025/end/StepInitEndGame.java` | `bb2016/end/step_init_end_game.rs` | 78 / 91 |
 | 31 | MVP | bb2016 | `bb2016/end/StepMvp.java` | `bb2025/end/StepMvp.java` | `bb2016/end/step_mvp.rs` | 121 / 195 |
 | 34 | MULTI_BLOCK_FORK | bb2020 | `bb2020/multiblock/StepMultipleBlockFork.java` | `bb2025/mutliblock/StepMultipleBlockFork.java` | `bb2020/multiblock/step_multiple_block_fork.rs` | 133 / 107 |
 | 34 | THEN_I_STARTED_BLASTIN | bb2020 | `bb2020/StepThenIStartedBlastin.java` | `bb2025/StepThenIStartedBlastin.java` | `bb2020/step_then_i_started_blastin.rs` | 249 / 165 |

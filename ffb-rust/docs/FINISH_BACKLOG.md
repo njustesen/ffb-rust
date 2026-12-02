@@ -486,6 +486,10 @@ server 734, parity 80 + 90, replay 37; 0 failed).
 | MOVE | `isRooted` for `isPinned` | **no** (equal in effect while nothing is chomped in bb2020) |
 | RAIDING_PARTY | `isRooted` for `isPinned` | **no** (same) |
 
+**Gate (`scripts/gate.py`, seeds 1-20, heuristic, fresh JVM, in-repo jar):** bb2020 ogre, amazon,
+goblin, underworld, orc v skaven; bb2025 human, lizardman; bb2016 dwarf v elf: 8 / 8 cells
+20 / 20 steps and reports. Pushed (`3f…`, see `git log`).
+
 Tests: every split test keeps its own edition in each file; new
 `cancelling_a_throw_team_mate_action_spends_the_pass_in_bb2020`. Still owed per twin: a test for
 the BLOCK_CHOICE order, MOVE and RAIDING_PARTY (need a chomped or rooted fixture).
@@ -495,3 +499,40 @@ diffs, not yet ported (no `game.rules` branch in the serving file): bb2020 INIT_
 (a conceded game is scored `winner + loser + 1` and publishes TOUCHDOWNS / TEAM_ID; bb2025
 `max(winner, 2)`) and bb2020 PLAYER_LOSS (`countAdvancements` without bb2025's
 `canSaveReRolls` offset).** Both sit behind a concession, which no suite plays (R3.6).
+
+**2026-12-02 20:20, R4.2c batches two and three** (open rows 107 → 96).
+
+Batch two, gated 17 / 17 cells 20 / 20 steps + reports (bb2020 human, orc, skaven, dwarf,
+wood_elf, dark_elf, chaos, norse, ogre; bb2016 human, orc, wood_elf, skaven; bb2025 human, orc,
+dwarf, amazon) and pushed:
+- bb2020 TREACHEROUS: a throw-team-mate action spends the PASS; no PUNT arm. **Not in Rust before.**
+- HAND_OVER, Java's COMMON `action.pass.StepHandOver` for bb2016 + bb2020: always ends the
+  action; `canMoveAfterHandOff` is bb2025's. **Not in Rust before** (no bb2016 / bb2020 skill has
+  the property, so no behaviour changed).
+- bb2020 PUSHBACK: no PUSHED_ON_BALL. The twin shares `StepPushbackHookState` with the bb2025 file
+  (`pub use`): every Stand Firm / Side Step / Grab / Take Root modifier downcasts to that one
+  struct. **Rule for twins: a hook-state struct is re-exported, never redefined.** Its Side Step
+  test needs `SkillId::SideStep` (bb2025's skill is the distinct `Sidestep`).
+- **Live BB2025 fix:** Java bb2025 `StepPushback.pushPlayer` publishes PUSHED_ON_BALL, which
+  `StepSteadyFooting` reads (`removeCatchMode = !value`); the Rust step never published it, so a
+  Steady Footing player pushed onto the ball and keeping their feet would have swallowed the
+  scatter. Test `push_onto_a_moving_ball_publishes_scatter_ball_and_pushed_on_ball`.
+- bb2020 WINNINGS: branch moved into its own file (the twin was an orphan, not even in `mod.rs`).
+
+Batch three, unit-green (engine 7,795 passed), gate pending:
+- **PLAYER_LOSS, all three editions. The live bb2025 step was wrong against Java's bb2025
+  class:** it defected on 1-2 (Java 1-3, `isPlayerDefecting`), counted `extra_skills.len()`
+  (Java: `countAdvancements(all) - countAdvancements(position) >= 3`, STAT_DECREASE left out,
+  minus 2 for a `canSaveReRolls` skill, dead players skipped) and took the home team when both
+  conceded (Java: away). Ported; bb2020 = same without the offset; the bb2016 twin (current SPP
+  >= 51) was already faithful apart from the team pick. Seven new tests.
+- INIT_END_GAME bb2020 and bb2016: **both twins were already faithful ports** (bb2020
+  `winner + loser + 1` plus TOUCHDOWNS / TEAM_ID; bb2016 "one more than the loser" and
+  `handlePoisonedPlayers`), never dispatched and, for bb2020, not in `mod.rs`. Routed as they
+  were. **Lesson: read the existing twin before rebuilding it; the `end/` twins are good.**
+- CATCH_OF_THE_DAY: **the live bb2025 `mark_action_used` lacked Java's KICK_EM_BLITZ,
+  KICK_TEAM_MATE and PUNT arms and the `allowsAdditionalFoul` guard**; fixed. bb2020 twin: a
+  throw-team-mate spends the PASS, no PUNT.
+
+Concession-only code (PLAYER_LOSS, INIT_END_GAME, WINNINGS' zeroing, MVP's extra award) is now
+unit-tested per edition but still reached by no parity game: R3.6 owns that.

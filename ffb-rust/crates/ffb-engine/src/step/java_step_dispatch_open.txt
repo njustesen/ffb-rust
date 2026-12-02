@@ -15,7 +15,6 @@ BLOOD_LUST	bb2020	java=bb2020/StepBloodLust	rust=bb2025/StepBloodLust
 BREATHE_FIRE	bb2020	java=bb2020/StepBreatheFire	rust=bb2025/StepBreatheFire
 BRIBES	bb2016	java=bb2016/StepBribes	rust=bb2025/StepBribes
 BRIBES	bb2020	java=bb2020/StepBribes	rust=bb2025/StepBribes
-CATCH_OF_THE_DAY	bb2020	java=bb2020/StepCatchOfTheDay	rust=bb2025/StepCatchOfTheDay
 CATCH_SCATTER_THROW_IN	bb2020	java=bb2020/StepCatchScatterThrowIn	rust=bb2025/StepCatchScatterThrowIn
 DISPATCH_SCATTER_PLAYER	bb2020	java=bb2020/StepDispatchScatterPlayer	rust=bb2025/StepDispatchScatterPlayer
 DROP_DIVING_TACKLER	bb2016	java=bb2016/StepDropDivingTackler	rust=mixed/StepDropDivingTackler
@@ -45,8 +44,6 @@ HYPNOTIC_GAZE	bb2020	java=bb2020/StepHypnoticGaze	rust=bb2025/StepHypnoticGaze
 INIT_BLOCKING	bb2020	java=bb2020/StepInitBlocking	rust=bb2025/StepInitBlocking
 INIT_BOMB	bb2016	java=bb2016/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_BOMB	bb2020	java=bb2020/StepInitBomb	rust=bb2025/StepInitBomb
-INIT_END_GAME	bb2016	java=bb2016/StepInitEndGame	rust=bb2025/StepInitEndGame
-INIT_END_GAME	bb2020	java=bb2020/StepInitEndGame	rust=bb2025/StepInitEndGame
 INIT_FEEDING	bb2016	java=bb2016/StepInitFeeding	rust=bb2025/StepInitFeeding
 INIT_FEEDING	bb2020	java=bb2020/StepInitFeeding	rust=bb2025/StepInitFeeding
 INIT_INDUCEMENT	bb2016	java=bb2016/StepInitInducement	rust=bb2025/StepInitInducement
@@ -74,8 +71,6 @@ PASS	bb2020	java=bb2020/StepPass	rust=bb2025/StepPass
 PASS_BLOCK	bb2016	java=bb2016/StepPassBlock	rust=mixed/StepPassBlock
 PICK_UP	bb2020	java=bb2020/StepPickUp	rust=bb2025/StepPickUp
 PLACE_BALL	bb2020	java=bb2020/StepPlaceBall	rust=bb2025/StepPlaceBall
-PLAYER_LOSS	bb2016	java=bb2016/StepPlayerLoss	rust=bb2025/StepPlayerLoss
-PLAYER_LOSS	bb2020	java=bb2020/StepPlayerLoss	rust=bb2025/StepPlayerLoss
 PRAYERS	bb2020	java=bb2020/StepPrayers	rust=bb2025/StepPrayers
 RESOLVE_PASS	bb2020	java=bb2020/StepResolvePass	rust=bb2025/StepResolvePass
 RIGHT_STUFF	bb2020	java=bb2020/StepRightStuff	rust=bb2025/StepRightStuff

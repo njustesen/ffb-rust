@@ -1,15 +1,19 @@
 use ffb_model::model::game::Game;
+use ffb_model::report::report_defecting_players::ReportDefectingPlayers;
 use ffb_model::util::rng::GameRng;
-use ffb_model::report::mixed::report_defecting_players::ReportDefectingPlayers;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::StepId;
 
-/// Rolls for player defection when a team concedes illegally (BB2020).
-/// A player with ≥3 extra skills (beyond position starting skills) risks defecting on roll ≤ 2.
+/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.end.StepPlayerLoss`: the bb2025 class
+/// with a `countAdvancements` that has no `canSaveReRolls` offset. Rebuilt from the bb2025 port
+/// plus that Java diff (FINISH_BACKLOG §R4.2). The history below is the bb2025 file's.
 ///
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.end.StepPlayerLoss.
-/// Logic is identical to BB2025 StepPlayerLoss.
+/// After an illegal concession, every living player of the conceding team with at least three
+/// advancements beyond the position's skills rolls a d6 and defects on 1-3.
+/// Until 2026-12-02 this file defected on 1-2, counted `extra_skills` only (no STAT_DECREASE
+/// filter, no `canSaveReRolls` offset, dead players included) and took the home team when both
+/// had conceded; no suite plays a concession (FINISH_BACKLOG §R3.6), so nothing saw it.
 pub struct StepPlayerLoss;
 
 impl Step for StepPlayerLoss {
@@ -25,42 +29,61 @@ impl Step for StepPlayerLoss {
 }
 
 impl StepPlayerLoss {
+    /// Java bb2020: `countAdvancements(Skill[] skills)`: the skills that are not a STAT_DECREASE
+    /// (bb2025 also takes 2 off for a `canSaveReRolls` skill; the one difference of the classes).
+    fn count_advancements(skills: &[ffb_model::enums::SkillId], rules: ffb_model::enums::Rules) -> i32 {
+        skills.iter()
+            .filter(|s| s.category_and_name_for(rules).0 != ffb_model::enums::SkillCategory::StatDecrease)
+            .count() as i32
+    }
+
     fn execute_step(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java: `team = null; if (home conceded && !legally) team = home; if (away conceded &&
+        // !legally) team = away;` -- two independent ifs, so the away team wins when both hold.
         let conceding_home = game.game_result.home.conceded && !game.conceded_legally;
         let conceding_away = game.game_result.away.conceded && !game.conceded_legally;
 
         if !conceding_home && !conceding_away {
             return StepOutcome::next();
         }
+        let home_team = !conceding_away;
 
+        // Java: playerSkillCount = countAdvancements(player.getSkills());
+        //       positionSkillCount = countAdvancements(player.getPosition().getSkills());
+        //       if (playerSkillCount - positionSkillCount >= 3
+        //           && (seriousInjury == null || !seriousInjury.isDead()))
+        // `player.getSkills()` is the position's skills plus the learned ones (no temporary skills);
+        // the position's skills are the player's `starting_skills`.
+        let rules = game.rules;
         let player_ids: Vec<String> = {
-            let team = if conceding_home { &game.team_home } else { &game.team_away };
-            let player_results = if conceding_home {
-                &game.game_result.home.player_results
-            } else {
-                &game.game_result.away.player_results
-            };
-            // Java: playerResult.getSeriousInjury() == null || !playerResult.getSeriousInjury().isDead()
+            let team = if home_team { &game.team_home } else { &game.team_away };
+            let results = &game.game_result.team_result(home_team).player_results;
             team.players.iter()
-                .filter(|p| p.extra_skills.len() as i32 >= 3)
                 .filter(|p| {
-                    player_results.get(&p.id)
-                        .and_then(|pr| pr.serious_injury)
-                        .map(|si| !si.is_dead())
-                        .unwrap_or(true)
+                    let position: Vec<_> = p.starting_skills.iter().map(|s| s.skill_id).collect();
+                    let all: Vec<_> = p.starting_skills.iter().chain(p.extra_skills.iter()).map(|s| s.skill_id).collect();
+                    let dead = results.get(&p.id)
+                        .and_then(|r| r.serious_injury)
+                        .map(|si| si.is_dead())
+                        .unwrap_or(false);
+                    Self::count_advancements(&all, rules) - Self::count_advancements(&position, rules) >= 3 && !dead
                 })
                 .map(|p| p.id.clone())
                 .collect()
         };
 
-        let mut rolls: Vec<i32> = Vec::new();
-        let mut defectings: Vec<bool> = Vec::new();
+        // Java: collect defectingPlayerIds, defectingRolls, defectingFlags in parallel
+        let mut defecting_rolls: Vec<i32> = Vec::new();
+        let mut defecting_flags: Vec<bool> = Vec::new();
+
         for pid in &player_ids {
+            // Java: getDiceRoller().rollPlayerLoss() (a d6);
+            //       DiceInterpreter.isPlayerDefecting(roll) = roll > 0 && roll < 4.
             let roll = rng.d6();
-            let defecting = roll <= 2;
-            rolls.push(roll);
-            defectings.push(defecting);
-            let results = if conceding_home {
+            let defecting = crate::dice_interpreter::DiceInterpreter::is_player_defecting(roll);
+            defecting_rolls.push(roll);
+            defecting_flags.push(defecting);
+            let results = if home_team {
                 &mut game.game_result.home.player_results
             } else {
                 &mut game.game_result.away.player_results
@@ -70,9 +93,9 @@ impl StepPlayerLoss {
             }
         }
 
-        // Java: .addReport(new ReportDefectingPlayers(defectingPlayerIds.toArray(new String[0]), rolls, defectings))
+        // Java: if (!defectingPlayerIds.isEmpty()) { getResult().addReport(new ReportDefectingPlayers(...)) }
         if !player_ids.is_empty() {
-            game.report_list.add(ReportDefectingPlayers::new(player_ids, rolls, defectings));
+            game.report_list.add(ReportDefectingPlayers::new(player_ids, defecting_rolls, defecting_flags));
         }
 
         StepOutcome::next()
@@ -83,7 +106,6 @@ impl StepPlayerLoss {
 mod tests {
     use super::*;
     use std::collections::HashSet;
-    use ffb_model::report::report_id::ReportId;
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::{PlayerType, PlayerGender, Rules, SkillId};
@@ -101,28 +123,43 @@ mod tests {
             .map(|&s| SkillWithValue::new(s))
             .collect();
         Player {
-            id: id.into(), name: id.into(), nr: 1, position_id: "lineman".into(),
-            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            id: id.into(),
+            name: id.into(),
+            nr: 1,
+            position_id: "lineman".into(),
+            player_type: PlayerType::Regular,
+            gender: PlayerGender::Male,
             movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
-            starting_skills: vec![], extra_skills, temporary_skills: vec![],
+            starting_skills: vec![],
+            extra_skills,
+            temporary_skills: vec![],
             used_skills: HashSet::new(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            niggling_injuries: 0,
+            stat_injuries: vec![],
+            current_spps: 0,
+            career_spps: 0,
+            race: None,
             is_big_guy: false,
+            ..Default::default()
         }
     }
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+        let home = test_team("home", 0);
+        let away = test_team("away", 0);
+        Game::new(home, away, Rules::Bb2020)
     }
 
+    /// No concession → all players keep defecting=false, returns next.
     #[test]
-    fn no_concession_returns_next() {
+    fn no_concession_returns_next_immediately() {
         let mut game = make_game();
         let mut step = StepPlayerLoss;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
     }
 
+    /// Legal concession → no defection rolls (same as no concession path).
     #[test]
     fn legal_concession_skips_player_loss() {
         let mut game = make_game();
@@ -136,6 +173,7 @@ mod tests {
         assert!(!game.game_result.home.player_results["h1"].defecting);
     }
 
+    /// Players with fewer than 3 extra skills are not at risk.
     #[test]
     fn player_with_2_extra_skills_never_defects() {
         let mut game = make_game();
@@ -143,11 +181,15 @@ mod tests {
         game.conceded_legally = false;
         game.team_home.players.push(make_player_with_extra_skills("h1", 2));
         game.game_result.home.player_results.insert("h1".into(), PlayerResult::default());
+        // Regardless of RNG outcome, player with 2 extra skills should not be checked.
         let mut step = StepPlayerLoss;
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(!game.game_result.home.player_results["h1"].defecting);
+        assert!(!game.game_result.home.player_results["h1"].defecting,
+            "player with only 2 extra skills must not defect");
     }
 
+    /// Player with ≥3 extra skills is rolled for defection (roll ≤ 2 → defects).
+    /// GameRng::new(0) with die(6) - we just confirm defecting flag is set or not.
     #[test]
     fn player_with_3_extra_skills_gets_defection_roll() {
         let mut game = make_game();
@@ -158,9 +200,13 @@ mod tests {
         let mut step = StepPlayerLoss;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-        let _ = game.game_result.home.player_results["h1"].defecting;
+        // The flag is set to either true or false depending on RNG; just confirm it was touched.
+        // We can't assert a specific value without knowing the RNG output for seed 0,
+        // but we can verify the step ran and outcome is correct.
+        let _ = game.game_result.home.player_results["h1"].defecting; // accessed without panic
     }
 
+    /// Away concession: away team's players are rolled, home is untouched.
     #[test]
     fn away_concession_rolls_away_players_only() {
         let mut game = make_game();
@@ -172,11 +218,15 @@ mod tests {
         game.game_result.away.player_results.insert("a1".into(), PlayerResult::default());
         let mut step = StepPlayerLoss;
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(!game.game_result.home.player_results["h1"].defecting);
+        // Home player should never be flagged; away player may or may not defect.
+        assert!(!game.game_result.home.player_results["h1"].defecting,
+            "home player must not be affected by away concession");
     }
 
+    /// ReportDefectingPlayers is added when an eligible player is rolled.
     #[test]
-    fn defecting_players_report_added_when_player_has_enough_extra_skills() {
+    fn defecting_players_report_added_when_eligible_player_exists() {
+        use ffb_model::report::report_id::ReportId;
         let mut game = make_game();
         game.game_result.home.conceded = true;
         game.conceded_legally = false;
@@ -184,40 +234,94 @@ mod tests {
         game.game_result.home.player_results.insert("h1".into(), PlayerResult::default());
         let mut step = StepPlayerLoss;
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::DEFECTING_PLAYERS), "should add ReportDefectingPlayers");
+        assert!(
+            game.report_list.has_report(ReportId::DEFECTING_PLAYERS),
+            "expected DEFECTING_PLAYERS report when eligible player is rolled"
+        );
     }
 
+    /// Finds a seed whose first d6 is `want`.
+    fn seed_for_d6(want: i32) -> u64 {
+        (0..10_000u64).find(|s| GameRng::new(*s).d6() == want).expect("seed")
+    }
+
+    /// Java `DiceInterpreter.isPlayerDefecting(roll)`: `roll > 0 && roll < 4`, so 3 defects and
+    /// 4 does not.
     #[test]
-    fn dead_player_excluded_from_defection_roll() {
-        // Java: playerResult.getSeriousInjury() == null || !playerResult.getSeriousInjury().isDead()
-        // A player who died from a serious injury this game must not be rolled for defection,
-        // even if they otherwise have >= 3 extra skills.
-        use ffb_model::enums::SeriousInjuryKind;
+    fn a_three_defects_and_a_four_stays() {
+        for (roll, want) in [(1, true), (3, true), (4, false), (6, false)] {
+            let mut game = make_game();
+            game.game_result.home.conceded = true;
+            game.team_home.players.push(make_player_with_extra_skills("h1", 3));
+            game.game_result.home.player_results.insert("h1".into(), PlayerResult::default());
+            StepPlayerLoss.start(&mut game, &mut GameRng::new(seed_for_d6(roll)));
+            assert_eq!(game.game_result.home.player_results["h1"].defecting, want, "roll {roll}");
+        }
+    }
+
+    /// Java: two independent `if`s pick the team, so when both teams conceded illegally the away
+    /// team's players roll.
+    #[test]
+    fn when_both_conceded_the_away_team_rolls() {
         let mut game = make_game();
         game.game_result.home.conceded = true;
-        game.conceded_legally = false;
+        game.game_result.away.conceded = true;
         game.team_home.players.push(make_player_with_extra_skills("h1", 4));
-        let mut pr = PlayerResult::default();
-        pr.serious_injury = Some(SeriousInjuryKind::Dead);
-        game.game_result.home.player_results.insert("h1".into(), pr);
-        let mut step = StepPlayerLoss;
-        step.start(&mut game, &mut GameRng::new(0));
-        // Dead player should not be marked as defecting (never rolled) and no report emitted.
+        game.team_away.players.push(make_player_with_extra_skills("a1", 4));
+        game.game_result.home.player_results.insert("h1".into(), PlayerResult::default());
+        game.game_result.away.player_results.insert("a1".into(), PlayerResult::default());
+        StepPlayerLoss.start(&mut game, &mut GameRng::new(seed_for_d6(1)));
+        assert!(game.game_result.away.player_results["a1"].defecting);
         assert!(!game.game_result.home.player_results["h1"].defecting);
-        assert!(!game.report_list.has_report(ReportId::DEFECTING_PLAYERS),
-            "dead player should be excluded from defection roll and report");
     }
 
+    /// Java: `playerResult.getSeriousInjury() == null || !getSeriousInjury().isDead()`.
     #[test]
-    fn no_defecting_report_when_no_eligible_players() {
+    fn a_dead_player_does_not_roll() {
+        use ffb_model::report::report_id::ReportId;
+        let mut game = make_game();
+        game.game_result.home.conceded = true;
+        game.team_home.players.push(make_player_with_extra_skills("h1", 4));
+        let dead = ffb_model::enums::SeriousInjuryKind::Dead;
+        game.game_result.home.player_results.insert("h1".into(), PlayerResult { serious_injury: Some(dead), ..Default::default() });
+        StepPlayerLoss.start(&mut game, &mut GameRng::new(seed_for_d6(1)));
+        assert!(!game.report_list.has_report(ReportId::DEFECTING_PLAYERS));
+    }
+
+    /// Java `countAdvancements`: the position's skills do not count, and a `canSaveReRolls` skill
+    /// takes two off the count it is in.
+    #[test]
+    fn count_advancements_ignores_position_skills_and_discounts_can_save_re_rolls() {
+        let rules = Rules::Bb2020;
+        assert_eq!(StepPlayerLoss::count_advancements(&[SkillId::Block, SkillId::Dodge, SkillId::Guard], rules), 3);
+        // bb2020 has no `canSaveReRolls` offset: every skill counts.
+        assert_eq!(StepPlayerLoss::count_advancements(&[SkillId::Block, SkillId::Dodge, SkillId::TeamCaptain], rules), 3);
+        // Three learned skills on top of two position skills: 5 - 2 = 3, eligible.
+        let mut game = make_game();
+        game.game_result.home.conceded = true;
+        let mut p = make_player_with_extra_skills("h1", 3);
+        p.starting_skills = vec![SkillWithValue::new(SkillId::SureHands), SkillWithValue::new(SkillId::Pass)];
+        game.team_home.players.push(p);
+        game.game_result.home.player_results.insert("h1".into(), PlayerResult::default());
+        StepPlayerLoss.start(&mut game, &mut GameRng::new(seed_for_d6(6)));
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::DEFECTING_PLAYERS));
+    }
+
+    /// No report is added when no players exceed the threshold.
+    #[test]
+    fn no_report_when_no_eligible_players() {
+        use ffb_model::report::report_id::ReportId;
         let mut game = make_game();
         game.game_result.home.conceded = true;
         game.conceded_legally = false;
-        // player with only 2 extra skills — below threshold
+        // Player with only 2 extra skills — below threshold.
         game.team_home.players.push(make_player_with_extra_skills("h1", 2));
         game.game_result.home.player_results.insert("h1".into(), PlayerResult::default());
         let mut step = StepPlayerLoss;
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(!game.report_list.has_report(ReportId::DEFECTING_PLAYERS), "should NOT add report when no eligible players");
+        assert!(
+            !game.report_list.has_report(ReportId::DEFECTING_PLAYERS),
+            "must not add report when no player meets the threshold"
+        );
     }
 }

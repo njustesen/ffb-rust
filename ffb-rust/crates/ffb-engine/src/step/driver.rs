@@ -439,10 +439,19 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::step_raiding_party::StepRaidingParty::new()),
             StepId::Treacherous =>
                 return Box::new(crate::step::bb2020::step_treacherous::StepTreacherous::new()),
+            StepId::CatchOfTheDay =>
+                return Box::new(crate::step::bb2020::step_catch_of_the_day::StepCatchOfTheDay::new()),
             StepId::Pushback =>
                 return Box::new(crate::step::bb2020::block::step_pushback::StepPushback::new()),
             StepId::Winnings =>
                 return Box::new(crate::step::bb2020::end::step_winnings::StepWinnings),
+            StepId::PlayerLoss =>
+                return Box::new(crate::step::bb2020::end::step_player_loss::StepPlayerLoss),
+            // The bb2020 and bb2016 InitEndGame twins were faithful ports that had never been
+            // dispatched (a conceded game: bb2020 `winner + loser + 1` and TOUCHDOWNS / TEAM_ID
+            // for StepAssignTouchdowns; bb2016 "one more than the loser" and the poisoned players).
+            StepId::InitEndGame =>
+                return Box::new(crate::step::bb2020::end::step_init_end_game::StepInitEndGame::new(String::new())),
             // Java's COMMON `action.pass.StepHandOver` serves BB2016 and BB2020.
             StepId::HandOver =>
                 return Box::new(crate::step::action::pass::step_hand_over::StepHandOver::new()),
@@ -622,6 +631,10 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // games (`winnings` showed 32,997 of 33,000 instead).
             StepId::Winnings =>
                 return Box::new(crate::step::bb2016::end::step_winnings::StepWinnings),
+            StepId::PlayerLoss =>
+                return Box::new(crate::step::bb2016::end::step_player_loss::StepPlayerLoss::new()),
+            StepId::InitEndGame =>
+                return Box::new(crate::step::bb2016::end::step_init_end_game::StepInitEndGame::new()),
             // §R4.2: Java's COMMON `action.pass.StepHandOver` serves BB2016 and BB2020.
             StepId::HandOver =>
                 return Box::new(crate::step::action::pass::step_hand_over::StepHandOver::new()),
