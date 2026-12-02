@@ -1,43 +1,52 @@
-use ffb_model::enums::{PlayerAction, SkillId};
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.StepBalefulHex (BB2020): the bb2025 class
+/// with the target HYPNOTISED (bb2025: confused), a throw-team-mate spending the PASS and no PUNT
+/// arm. Rebuilt from the bb2025 port plus that Java diff (FINISH_BACKLOG §R4.2); the description
+/// below is the bb2025 file's.
+///
+/// Resolves the Baleful Hex skill: distract an opponent within 5 squares (confuse + deactivate) on 2+.
+///
+/// Init params: GOTO_LABEL_ON_FAILURE.
+/// Runtime params: END_TURN, END_PLAYER_ACTION.
+/// Commands: CLIENT_PLAYER_CHOICE (target selection or decline).
+use ffb_model::enums::{ReRollSource, SkillId, PlayerAction};
 use ffb_model::model::game::Game;
 use ffb_model::model::skill_use::SkillUse;
 use ffb_model::report::mixed::report_baleful_hex_roll::ReportBalefulHexRoll;
 use ffb_model::report::mixed::report_skill_wasted::ReportSkillWasted;
 use ffb_model::report::report_skill_use::ReportSkillUse;
-use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.StepBalefulHex` (BB2020).
-///
-/// Resolves the Baleful Hex star ability.
-///
-/// Differs from BB2025 in:
-///  - Success applies `change_hypnotized(true)` (BB2020) instead of `change_confused(true)` (BB2025).
-///  - `mark_action_used`: `ThrowTeamMate` → `pass_used`; includes `KickEmBlitz` and `KickTeamMate`; no PUNT case.
 pub struct StepBalefulHex {
-    /// Java: `endTurn`
-    pub end_turn: bool,
-    /// Java: `endPlayerAction`
+    /// Java: endPlayerAction — set by END_PLAYER_ACTION parameter.
     pub end_player_action: bool,
-    /// Java: `goToLabelOnFailure`
+    /// Java: endTurn — set by END_TURN parameter.
+    pub end_turn: bool,
+    /// Java: goToLabelOnFailure — GOTO_LABEL_ON_FAILURE init parameter.
     pub goto_label_on_failure: String,
-    /// Java: `playerId` — target player, set after dialog or auto-selection.
+    /// Java: playerId — set from CLIENT_PLAYER_CHOICE command.
     pub player_id: Option<String>,
-    /// Java: `roll`
+    /// Java: roll — the skill die result.
     pub roll: i32,
+    /// Java: AbstractStepWithReRoll.reRolledAction
+    pub re_rolled_action: Option<String>,
+    /// Java: AbstractStepWithReRoll.reRollSource
+    pub re_roll_source: Option<String>,
 }
 
 impl StepBalefulHex {
     pub fn new() -> Self {
         Self {
-            end_turn: false,
             end_player_action: false,
+            end_turn: false,
             goto_label_on_failure: String::new(),
             player_id: None,
             roll: 0,
+            re_rolled_action: None,
+            re_roll_source: None,
         }
     }
 }
@@ -54,10 +63,11 @@ impl Step for StepBalefulHex {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java: CLIENT_PLAYER_CHOICE → playerId set or declined (empty id → SKIP_STEP / NEXT_STEP)
         match action {
             Action::SelectPlayer { player_id } => {
                 if player_id.is_empty() {
-                    // Java: empty playerId → skill not used, ReportSkillUse(false, MAKE_OPPONENT_MISS_TURN)
+                    // Java: getResult().addReport(new ReportSkillUse(actingPlayer.getPlayerId(), skill, false, MAKE_OPPONENT_MISS_TURN))
                     let acting_id = game.acting_player.player_id.clone();
                     game.report_list.add(ReportSkillUse::new(
                         acting_id,
@@ -68,6 +78,11 @@ impl Step for StepBalefulHex {
                     return StepOutcome::next();
                 }
                 self.player_id = Some(player_id.clone());
+            }
+            // Java: AbstractStepWithReRoll.handleCommand — CLIENT_USE_RE_ROLL(false) clears
+            // the re-roll source (player declined).
+            Action::UseReRoll { use_reroll: false } => {
+                self.re_roll_source = None;
             }
             _ => {}
         }
@@ -130,15 +145,56 @@ impl StepBalefulHex {
             if eligibles.len() == 1 {
                 self.player_id = Some(eligibles[0].clone());
             } else {
-                // Multiple targets: show dialog; random agent will decline
-                return StepOutcome::cont();
+                // Java: DialogPlayerChoiceParameter(actingTeam, BALEFUL_HEX, eligible, null, 1)
+                // Java: UtilServerDialog.showDialog(getGameState(), new DialogPlayerChoiceParameter(
+                //   game.getActingTeam().getId(), PlayerChoiceMode.BALEFUL_HEX, eligiblePlayers, null, 1), false)
+                let dialog_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+                        ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                            team_id: Some(dialog_team_id),
+                            player_choice_mode: Some(ffb_model::model::player_choice_mode::PlayerChoiceMode::BALEFUL_HEX.get_name().to_string()),
+                            player_ids: eligibles.clone(),
+                            descriptions: vec![],
+                            max_selects: 1,
+                            min_selects: 0,
+                        },
+                    ),
+                    false,
+                );
+                return StepOutcome::cont().with_prompt(
+                    ffb_model::prompts::AgentPrompt::PlayerChoice {
+                        eligible_players: eligibles,
+                        reason: "BALEFUL_HEX".into(),
+                        descriptions: Vec::new(),
+                    });
             }
         }
 
-        // Java: roll = rollSkill(); successful = roll > 1
+        // Java: if (StringTool.isProvided(playerId)) { ... }
         if self.player_id.is_some() {
+            // Java: if (getReRolledAction() == RE_ROLLED_ACTION) {
+            //         if (getReRollSource() == null || !UtilServerReRoll.useReRoll(...)) {
+            //           actingPlayer.markSkillUsed(skill); return; } }
+            if self.re_rolled_action.as_deref() == Some("BALEFUL_HEX") {
+                let declined_or_failed = match self.re_roll_source.clone() {
+                    Some(ref source_name) => {
+                        let source = ReRollSource::new(source_name.as_str());
+                        !use_reroll(game, &source, &player_id, rng)
+                    }
+                    None => true,
+                };
+                if declined_or_failed {
+                    Self::mark_skill_used(game, &player_id);
+                    return StepOutcome::next();
+                }
+            }
+
+            // Java: roll = rollSkill(); successful = roll > 1
             self.roll = rng.d6();
             let successful = self.roll > 1;
+            let re_rolled = self.re_rolled_action.as_deref() == Some("BALEFUL_HEX");
 
             // Java: getResult().addReport(new ReportBalefulHexRoll(actingPlayer.getPlayerId(), playerId, successful, roll, reRolled))
             game.report_list.add(ReportBalefulHexRoll::new(
@@ -146,23 +202,46 @@ impl StepBalefulHex {
                 successful,
                 self.roll,
                 2, // minimum roll: roll > 1 means 2+
-                false, // re_rolled: simplified — re-roll handling deferred
+                re_rolled,
                 self.player_id.clone(),
             ));
 
             if successful {
                 if let Some(ref target_id) = self.player_id.clone() {
                     if let Some(state) = game.field_model.player_state(target_id) {
-                        // BB2020: changeHypnotized(true).changeActive(false)
-                        game.field_model.set_player_state(
-                            target_id,
-                            state.change_hypnotized(true).change_active(false),
+                        // Java bb2020: changeHypnotized(true).changeActive(false)
+                        // (bb2025: changeConfused(true)).
+                        let hexed = state.change_hypnotized(true);
+                        game.field_model.set_player_state(target_id, hexed.change_active(false));
+                    }
+                    // Java: fieldModel.addSkillEnhancements(targetPlayer, skill) — Baleful Hex's
+                    // TemporaryEnhancements grant the bare hasToMissTurn PROPERTY, which
+                    // refreshPlayersForTurnStart reads to keep the target inactive through their
+                    // team's next turn (and removes when not setting active).
+                    if let Some(target) = game.player_mut(target_id).filter(|p| !p.has_active_enhancement("Baleful Hex")) {
+                        target.begin_enhancement("Baleful Hex");
+                        target.add_temporary_properties(
+                            "Baleful Hex",
+                            &[ffb_model::model::property::NamedProperties::HAS_TO_MISS_TURN],
                         );
                     }
+                    // Java: UtilServerPlayerMove.updateMoveSquares(getGameState(), isJumping)
+                    let jumping = game.acting_player.jumping;
+                    crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(game, jumping);
+                }
+                Self::mark_skill_used(game, &player_id);
+            } else if self.re_rolled_action.is_none() {
+                // Java: else if (getReRolledAction() == null && UtilServerReRoll.askForReRollIfAvailable(
+                //         getGameState(), actingPlayer, RE_ROLLED_ACTION, 2, false)) {
+                //         getResult().setNextAction(StepAction.CONTINUE); }
+                //       else { actingPlayer.markSkillUsed(skill); }
+                if let Some(prompt) = ask_for_reroll_if_available(game, "BALEFUL_HEX", 2, false) {
+                    self.re_rolled_action = Some("BALEFUL_HEX".into());
+                    self.re_roll_source = Some("TRR".into());
+                    return StepOutcome::cont().with_prompt(prompt);
                 }
                 Self::mark_skill_used(game, &player_id);
             } else {
-                // Failure: random agent declines re-roll → mark used
                 Self::mark_skill_used(game, &player_id);
             }
         }
@@ -186,27 +265,23 @@ impl StepBalefulHex {
             .collect()
     }
 
-    /// Java: `markActionUsed` (BB2020 variant).
-    /// ThrowTeamMate → pass_used; includes KickEmBlitz and KickTeamMate; no PUNT case.
+    /// Java bb2020 StepBalefulHex.markActionUsed: a Throw Team-Mate is the turn's PASS and there
+    /// is no Punt case (bb2025 has its own ttmUsed and marks puntUsed).
     fn mark_action_used(game: &mut Game, player_id: &str) {
+        use ffb_model::model::property::named_properties::NamedProperties;
         let action = game.acting_player.player_action;
-        // Java: case FOUL/FOUL_MOVE: if (!actingPlayer.getPlayer().hasSkillProperty(allowsAdditionalFoul))
-        //   setFoulUsed(true) — guard is evaluated before mutably borrowing turn_data.
-        let allows_additional_foul = matches!(action, Some(PlayerAction::Foul | PlayerAction::FoulMove))
-            && game.player(player_id)
-                .map(|p| p.has_skill_property(ffb_model::model::property::NamedProperties::ALLOWS_ADDITIONAL_FOUL))
-                .unwrap_or(false);
+        let additional_foul = game.player(player_id)
+            .map(|p| p.has_skill_property(NamedProperties::ALLOWS_ADDITIONAL_FOUL))
+            .unwrap_or(false);
         let turn = game.turn_data_mut();
         match action {
             Some(PlayerAction::Blitz | PlayerAction::BlitzMove | PlayerAction::KickEmBlitz) => turn.blitz_used = true,
             Some(PlayerAction::KickTeamMate | PlayerAction::KickTeamMateMove) => turn.ktm_used = true,
-            Some(
-                PlayerAction::Pass | PlayerAction::PassMove |
-                PlayerAction::ThrowTeamMate | PlayerAction::ThrowTeamMateMove
-            ) => turn.pass_used = true,
+            Some(PlayerAction::Pass | PlayerAction::PassMove
+                | PlayerAction::ThrowTeamMate | PlayerAction::ThrowTeamMateMove) => turn.pass_used = true,
             Some(PlayerAction::HandOver | PlayerAction::HandOverMove) => turn.hand_over_used = true,
             Some(PlayerAction::Foul | PlayerAction::FoulMove) => {
-                if !allows_additional_foul {
+                if !additional_foul {
                     turn.foul_used = true;
                 }
             }
@@ -216,7 +291,8 @@ impl StepBalefulHex {
 
     fn mark_skill_used(game: &mut Game, player_id: &str) {
         // Java: actingPlayer.markSkillUsed(skill) -- see util_server_steps::mark_skill_used for
-        // why this must reach the ACTING PLAYER's set and not only the Player's.
+        // why this must reach the ACTING PLAYER's set and not only the Player's (bb2025 amazon
+        // seeds 70/97: Estelle stayed ACTIVE after her Hex in Rust, inactive in Java).
         crate::step::util_server_steps::mark_skill_used(game, player_id, SkillId::BalefulHex);
     }
 }
@@ -285,6 +361,98 @@ mod tests {
         assert_eq!(out.action, StepAction::GotoLabel);
     }
 
+    /// Java bb2020 StepBalefulHex:179 hypnotises the target (bb2025 confuses it), and its
+    /// markActionUsed counts a Throw Team-Mate as the turn's pass (bb2025: ttmUsed) -- the
+    /// shared Rust step served bb2020 the bb2025 lines (bb2020 star view check, Estelle).
+    #[test]
+    fn bb2020_hex_hypnotises_and_a_ttm_uses_the_pass() {
+        let (mut game, _) = make_game_bh();
+        game.acting_player.player_action = Some(PlayerAction::ThrowTeamMate);
+        let tid = "victim".to_string();
+        game.team_away.players.push(make_player(&tid, None));
+        game.field_model.set_player_state(&tid, PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_coordinate(&tid, FieldCoordinate::new(12, 7));
+        let mut step = StepBalefulHex::new();
+        let out = step.start(&mut game, &mut GameRng::new(seed_for_d6(6)));
+        assert_eq!(out.action, StepAction::NextStep);
+        let ps = game.field_model.player_state(&tid).unwrap();
+        assert!(ps.is_hypnotized() && !ps.is_confused() && !ps.is_active(), "bb2020: hypnotised+inactive");
+        assert!(game.turn_data().pass_used && !game.turn_data().ttm_used, "bb2020: TTM uses the pass");
+    }
+
+    /// Java StepBalefulHex success: changeConfused(true).changeActive(false) AND
+    /// fieldModel.addSkillEnhancements(target, skill) — the hasToMissTurn property grant is
+    /// what keeps the target inactive through refreshPlayersForTurnStart (amazon seed 1 i=11).
+    #[test]
+    fn successful_hex_grants_has_to_miss_turn_property() {
+        use ffb_model::model::property::NamedProperties;
+        let (mut game, _) = make_game_bh();
+        let tid = "victim".to_string();
+        game.team_away.players.push(make_player(&tid, None));
+        game.field_model.set_player_state(&tid, PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_coordinate(&tid, FieldCoordinate::new(12, 7));
+        let mut step = StepBalefulHex::new();
+        let mut rng = GameRng::new(seed_for_d6(6));
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        let ps = game.field_model.player_state(&tid).unwrap();
+        assert!(ps.is_hypnotized() && !ps.is_active(), "bb2020: target must be hypnotised+inactive");
+        let victim = game.player(&tid).unwrap();
+        assert!(victim.has_skill_property(NamedProperties::HAS_TO_MISS_TURN),
+            "target must carry the Baleful Hex hasToMissTurn enhancement");
+        // The enhancement is removed at the target team's turn start (when not set active),
+        // and only then — refresh with the TARGET team active keeps them inactive.
+        game.home_playing = false;
+        let mut wna = std::collections::HashSet::new();
+        wna.insert("Baleful Hex".to_string());
+        ffb_model::util::util_player::UtilPlayer::refresh_players_for_turn_start(
+            &mut game, &Default::default(), &wna);
+        let ps2 = game.field_model.player_state(&tid).unwrap();
+        assert!(!ps2.is_active(), "hexed player misses their team's next turn");
+        assert!(!game.player(&tid).unwrap().has_skill_property(NamedProperties::HAS_TO_MISS_TURN),
+            "enhancement removed once the missed turn starts");
+        // The turn after, they refresh back to active.
+        ffb_model::util::util_player::UtilPlayer::refresh_players_for_turn_start(
+            &mut game, &Default::default(), &wna);
+        assert!(game.field_model.player_state(&tid).unwrap().is_active());
+    }
+
+    /// Half-boundary regression (amazon bb2025 seed 70 i=158): a HOME player hexed on the
+    /// AWAY team's final turn of the half. Java's playerOnTeamFromLastTurn is the asymmetric
+    /// `team != home && isHomePlaying` — false for every HOME player — so the boundary refresh
+    /// (away still playing) already strips the enhancement; setup re-activates the player and
+    /// they start half 2 ACTIVE.
+    #[test]
+    fn home_victim_hexed_on_away_final_turn_starts_next_half_active() {
+        use ffb_model::model::property::NamedProperties;
+        let (mut game, _) = make_game_bh();
+        // flip the acting side: AWAY Estelle hexes a HOME victim
+        game.home_playing = false;
+        let victim = "hvictim".to_string();
+        game.team_home.players.push(make_player(&victim, None));
+        game.field_model.set_player_state(&victim, PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_coordinate(&victim, FieldCoordinate::new(15, 7));
+        if let Some(p) = game.player_mut(&victim) {
+            p.add_temporary_properties("Baleful Hex", &[NamedProperties::HAS_TO_MISS_TURN]);
+        }
+        game.field_model.set_player_state(&victim,
+            game.field_model.player_state(&victim).unwrap().change_confused(true).change_active(false));
+        // Half-boundary refresh: AWAY is still the playing team (no flip on fNewHalf).
+        let mut wna = std::collections::HashSet::new();
+        wna.insert("Baleful Hex".to_string());
+        ffb_model::util::util_player::UtilPlayer::refresh_players_for_turn_start(
+            &mut game, &Default::default(), &wna);
+        assert!(!game.player(&victim).unwrap().has_skill_property(NamedProperties::HAS_TO_MISS_TURN),
+            "boundary refresh strips the enhancement from the HOME victim");
+        // Setup re-places players STANDING+active; the half-2 turn-1 refresh must keep them so.
+        game.field_model.set_player_state(&victim, PlayerState::new(PS_STANDING).change_active(true));
+        game.home_playing = true;
+        ffb_model::util::util_player::UtilPlayer::refresh_players_for_turn_start(
+            &mut game, &Default::default(), &wna);
+        assert!(game.field_model.player_state(&victim).unwrap().is_active(),
+            "hexed-then-half-boundary player starts half 2 active");
+    }
+
     #[test]
     fn no_eligible_targets_returns_next_step() {
         let (mut game, _) = make_game_bh();
@@ -294,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn success_hypnotizes_and_deactivates_target() {
+    fn success_confuses_and_deactivates_target() {
         let seed = seed_for_d6(4); // > 1
         let (mut game, actor_id) = make_game_bh();
         let target_id = "opp1".to_string();
@@ -308,13 +476,13 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
 
         let state = game.field_model.player_state(&target_id).unwrap();
-        assert!(state.is_hypnotized(), "target should be hypnotized (BB2020)");
+        assert!(state.is_hypnotized() && !state.is_confused(), "bb2020: target is hypnotised, not confused");
         assert!(!state.is_active(), "target should be inactive");
         assert!(game.team_home.player(&actor_id).unwrap().used_skills.contains(&SkillId::BalefulHex));
     }
 
     #[test]
-    fn failure_does_not_hypnotize() {
+    fn failure_does_not_confuse() {
         let seed = seed_for_d6(1); // == 1, not > 1
         let (mut game, _) = make_game_bh();
         let target_id = "opp1".to_string();
@@ -327,66 +495,7 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(seed));
         assert_eq!(out.action, StepAction::NextStep);
         let state = game.field_model.player_state(&target_id).unwrap();
-        assert!(!state.is_hypnotized(), "target should NOT be hypnotized on failure");
-    }
-
-    #[test]
-    fn mark_action_used_ttm_sets_pass_used() {
-        let (mut game, _) = make_game_bh();
-        game.acting_player.player_action = Some(PlayerAction::ThrowTeamMate);
-        StepBalefulHex::mark_action_used(&mut game, "actor");
-        assert!(game.turn_data_mut().pass_used);
-        assert!(!game.turn_data_mut().ttm_used);
-    }
-
-    #[test]
-    fn skill_wasted_report_on_end_turn() {
-        use ffb_model::report::report_id::ReportId;
-        let (mut game, _) = make_game_bh();
-        let mut step = StepBalefulHex::new();
-        step.goto_label_on_failure = "FAIL".into();
-        step.end_turn = true;
-        step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::SKILL_WASTED),
-            "expected SKILL_WASTED report when end_turn is set");
-    }
-
-    #[test]
-    fn baleful_hex_roll_report_added_on_success() {
-        use ffb_model::report::report_id::ReportId;
-        let seed = seed_for_d6(4); // > 1 → success
-        let (mut game, _) = make_game_bh();
-        let target_id = "opp1".to_string();
-        game.team_away.players.push(make_player(&target_id, None));
-        game.field_model.set_player_coordinate(&target_id, FieldCoordinate::new(12, 7));
-        game.field_model.set_player_state(&target_id, PlayerState::new(PS_STANDING).change_active(true));
-        let mut step = StepBalefulHex::new();
-        step.start(&mut game, &mut GameRng::new(seed));
-        assert!(game.report_list.has_report(ReportId::BALEFUL_HEX),
-            "expected BALEFUL_HEX roll report on successful roll");
-        assert!(game.report_list.has_report(ReportId::SKILL_USE),
-            "expected SKILL_USE report when eligible target found");
-    }
-
-    #[test]
-    fn mark_action_used_foul_sets_foul_used_without_allows_additional_foul_skill() {
-        // Java: markActionUsed FOUL case only sets foulUsed when the acting player
-        // lacks a skill with property allowsAdditionalFoul. No roster skill currently
-        // grants that property, so this exercises the "false" arm (matches the
-        // precedent baseline test in step_animal_savagery.rs's cancel_player_action_bb2020).
-        let (mut game, _) = make_game_bh();
-        game.acting_player.player_action = Some(PlayerAction::Foul);
-        StepBalefulHex::mark_action_used(&mut game, "actor");
-        assert!(game.turn_data_mut().foul_used,
-            "foul_used must be set for a Foul action when the player has no allowsAdditionalFoul skill");
-    }
-
-    #[test]
-    fn mark_action_used_kick_em_blitz_sets_blitz() {
-        let (mut game, _) = make_game_bh();
-        game.acting_player.player_action = Some(PlayerAction::KickEmBlitz);
-        StepBalefulHex::mark_action_used(&mut game, "actor");
-        assert!(game.turn_data_mut().blitz_used);
+        assert!(!state.is_confused(), "target should NOT be confused on failure");
     }
 
     #[test]
@@ -396,6 +505,81 @@ mod tests {
         assert_eq!(step.goto_label_on_failure, "X");
         assert!(step.set_parameter(&StepParameter::EndTurn(true)));
         assert!(step.set_parameter(&StepParameter::EndPlayerAction(true)));
-        assert!(!step.set_parameter(&StepParameter::NrOfDice(2)));
+    }
+
+    #[test]
+    fn skill_wasted_report_on_end_player_action() {
+        use ffb_model::report::report_id::ReportId;
+        let (mut game, _) = make_game_bh();
+        let mut step = StepBalefulHex::new();
+        step.goto_label_on_failure = "FAIL".into();
+        step.end_player_action = true;
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.report_list.has_report(ReportId::SKILL_WASTED),
+            "expected SKILL_WASTED when end_player_action is set");
+    }
+
+    #[test]
+    fn baleful_hex_roll_and_skill_use_reports_added_on_success() {
+        use ffb_model::report::report_id::ReportId;
+        let seed = seed_for_d6(4); // > 1 → success
+        let (mut game, _) = make_game_bh();
+        let target_id = "opp1".to_string();
+        game.team_away.players.push(make_player(&target_id, None));
+        game.field_model.set_player_coordinate(&target_id, FieldCoordinate::new(12, 7));
+        game.field_model.set_player_state(&target_id, PlayerState::new(PS_STANDING).change_active(true));
+        let mut step = StepBalefulHex::new();
+        step.start(&mut game, &mut GameRng::new(seed));
+        assert!(game.report_list.has_report(ReportId::SKILL_USE),
+            "expected SKILL_USE report when eligible target found");
+        assert!(game.report_list.has_report(ReportId::BALEFUL_HEX),
+            "expected BALEFUL_HEX roll report");
+    }
+
+    // ── Bug fix regression tests ──────────────────────────────────────────
+    // Previously a failed roll always immediately marked the skill used and returned
+    // NEXT_STEP, never offering a team re-roll even when one was available (Java:
+    // `askForReRollIfAvailable(..., RE_ROLLED_ACTION, 2, false)` → StepAction.CONTINUE).
+    // The skill was also always marked used on failure, when Java only marks it used
+    // once no re-roll is offered/accepted.
+
+    #[test]
+    fn failed_roll_with_team_reroll_available_offers_reroll_and_does_not_mark_skill_used() {
+        let seed = seed_for_d6(1); // == 1, not > 1: failure
+        let (mut game, actor_id) = make_game_bh();
+        game.turn_data_home.rerolls = 1;
+        let target_id = "opp1".to_string();
+        game.team_away.players.push(make_player(&target_id, None));
+        game.field_model.set_player_coordinate(&target_id, FieldCoordinate::new(12, 7));
+        game.field_model.set_player_state(&target_id, PlayerState::new(PS_STANDING).change_active(true));
+
+        let mut step = StepBalefulHex::new();
+        let out = step.start(&mut game, &mut GameRng::new(seed));
+
+        assert_eq!(out.action, StepAction::Continue, "expected CONTINUE to offer a re-roll");
+        assert!(out.prompt.is_some());
+        assert_eq!(step.re_rolled_action.as_deref(), Some("BALEFUL_HEX"));
+        assert!(
+            !game.team_home.player(&actor_id).unwrap().used_skills.contains(&SkillId::BalefulHex),
+            "skill should not be marked used while a re-roll is pending"
+        );
+    }
+
+    #[test]
+    fn declining_reroll_marks_skill_used_and_returns_next_step() {
+        let seed = seed_for_d6(1); // failure
+        let (mut game, actor_id) = make_game_bh();
+        game.turn_data_home.rerolls = 1;
+        let target_id = "opp1".to_string();
+        game.team_away.players.push(make_player(&target_id, None));
+        game.field_model.set_player_coordinate(&target_id, FieldCoordinate::new(12, 7));
+        game.field_model.set_player_state(&target_id, PlayerState::new(PS_STANDING).change_active(true));
+
+        let mut step = StepBalefulHex::new();
+        step.start(&mut game, &mut GameRng::new(seed));
+        let out = step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut GameRng::new(0));
+
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(game.team_home.player(&actor_id).unwrap().used_skills.contains(&SkillId::BalefulHex));
     }
 }

@@ -2,8 +2,6 @@ APOTHECARY	bb2016	java=bb2016/StepApothecary	rust=bb2025/StepApothecary
 APOTHECARY	bb2020	java=bb2020/StepApothecary	rust=bb2025/StepApothecary
 APOTHECARY_MULTIPLE	bb2020	java=bb2020/StepApothecaryMultiple	rust=bb2025/StepApothecaryMultiple
 APPLY_KICKOFF_RESULT	bb2020	java=bb2020/StepApplyKickoffResult	rust=bb2025/StepApplyKickoffResult
-BALEFUL_HEX	bb2020	java=bb2020/StepBalefulHex	rust=bb2025/StepBalefulHex
-BLACK_INK	bb2020	java=bb2020/StepBlackInk	rust=bb2025/StepBlackInk
 BLITZ_TURN	bb2016	java=bb2016/StepBlitzTurn	rust=bb2025/StepBlitzTurn
 BLITZ_TURN	bb2020	java=bb2020/StepBlitzTurn	rust=bb2025/StepBlitzTurn
 BLOCK_BALL_AND_CHAIN	bb2016	java=bb2016/StepBlockBallAndChain	rust=mixed/StepBlockBallAndChain

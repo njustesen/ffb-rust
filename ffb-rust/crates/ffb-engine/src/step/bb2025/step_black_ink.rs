@@ -162,11 +162,7 @@ impl StepBlackInk {
         if let Some(ref target_id) = self.player_id.clone() {
             // Java bb2025: changeConfused(true); bb2020/StepBlackInk: changeHypnotized(true).
             if let Some(state) = game.field_model.player_state(target_id) {
-                let gazed = if game.rules == ffb_model::enums::Rules::Bb2020 {
-                    state.change_hypnotized(true)
-                } else {
-                    state.change_confused(true)
-                };
+                let gazed = state.change_confused(true);
                 game.field_model.set_player_state(target_id, gazed);
             }
             // Java: actingPlayer.markSkillUsed(skill)
@@ -187,12 +183,10 @@ impl StepBlackInk {
 
     /// Java bb2025 reports SkillUse.DISTRACT_OPPONENT; bb2020/StepBlackInk reports
     /// SkillUse.REMOVE_TACKLEZONE (bb2020 is routed to this file by the driver).
-    fn skill_use(game: &Game) -> SkillUse {
-        if game.rules == ffb_model::enums::Rules::Bb2020 {
-            SkillUse::REMOVE_TACKLEZONE
-        } else {
-            SkillUse::DISTRACT_OPPONENT
-        }
+    fn skill_use(_game: &Game) -> SkillUse {
+        // Java bb2025 StepBlackInk: SkillUse.DISTRACT_OPPONENT (bb2020's class is its own file
+        // since §R4.2).
+        SkillUse::DISTRACT_OPPONENT
     }
 
     /// Java: findPlayers — adjacent standing-or-prone opponents; bb2025 also drops distracted
@@ -202,7 +196,8 @@ impl StepBlackInk {
             Some(c) => c,
             None => return vec![],
         };
-        let bb2020 = game.rules == ffb_model::enums::Rules::Bb2020;
+        // Java bb2025 `findPlayers` drops distracted opponents (bb2020's does not).
+        let bb2020 = false;
         game.inactive_team().players.iter()
             .filter(|p| {
                 let state = game.field_model.player_state(&p.id);
@@ -322,24 +317,18 @@ mod tests {
         assert!(game.team_home.player(&actor_id).unwrap().used_skills.contains(&SkillId::BlackInk));
     }
 
-    /// Java bb2020/StepBlackInk: changeHypnotized (not changeConfused), SkillUse.REMOVE_TACKLEZONE,
-    /// and no distracted filter (Kiroth Krakeneye, elf vs chaos_dwarf bb2020 seed 1).
+    /// Java bb2025 StepBlackInk: a distracted (already confused) opponent is not a target, and
+    /// the report says SkillUse.DISTRACT_OPPONENT. (bb2020's class: `bb2020/step_black_ink.rs`.)
     #[test]
-    fn bb2020_hypnotizes_and_reports_remove_tacklezone() {
+    fn a_distracted_opponent_is_not_a_target_and_the_use_is_distract_opponent() {
         let (mut game, _actor_id) = make_game_with_black_ink();
-        game.rules = Rules::Bb2020;
         let target_id = "opp1".to_string();
         game.team_away.players.push(make_player(&target_id, None));
         game.field_model.set_player_coordinate(&target_id, FieldCoordinate::new(11, 7));
         game.field_model.set_player_state(&target_id,
             PlayerState::new(PS_STANDING).change_active(true).change_confused(true));
-        assert_eq!(StepBlackInk::find_adjacent_opponents(&game, "actor"), vec![target_id.clone()]);
-        assert_eq!(StepBlackInk::skill_use(&game), SkillUse::REMOVE_TACKLEZONE);
-
-        let mut step = StepBlackInk::new();
-        step.player_id = Some(target_id.clone());
-        step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.field_model.player_state(&target_id).unwrap().is_hypnotized());
+        assert!(StepBlackInk::find_adjacent_opponents(&game, "actor").is_empty());
+        assert_eq!(StepBlackInk::skill_use(&game), SkillUse::DISTRACT_OPPONENT);
     }
 
     #[test]
