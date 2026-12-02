@@ -49,6 +49,10 @@ def main():
     args = ap.parse_args()
 
     env = dict(os.environ, RUST_LOG='info,ffb_server=debug', FFB_BOT=f'{args.team}:{args.agent}')
+    if args.human_team:
+        # The server opens the game itself (FFB_BOT_GAME); it is the first game, id 1, which the client
+        # joins by id, so no login dialog is shown at all.
+        env['FFB_BOT_GAME'] = 'play'
     if args.agent == 'model':
         ckpt = os.path.abspath(args.ckpt) if args.ckpt else newest_checkpoint()
         if not ckpt or not os.path.exists(ckpt):
@@ -80,7 +84,7 @@ def main():
     if args.human_team:
         # Java ClientStateLogin: with -auth the login dialog has no password field, and with a team id
         # the join carries the team, so the coach only types a game name and presses Create.
-        client_args += ['-auth', 'local', '-teamId', args.human_team,
+        client_args += ['-auth', 'local', '-gameId', '1', '-teamId', args.human_team,
                         '-teamName', args.human_team_name or args.human_team]
     client = subprocess.Popen(client_args)
     try:

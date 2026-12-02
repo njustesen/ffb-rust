@@ -75,7 +75,6 @@ SHADOWING	bb2020	java=bb2020/StepShadowing	rust=bb2025/StepShadowing
 SPECIAL_EFFECT	bb2016	java=bb2016/StepSpecialEffect	rust=bb2025/StepSpecialEffect
 SPECIAL_EFFECT	bb2020	java=bb2020/StepSpecialEffect	rust=bb2025/StepSpecialEffect
 STAND_UP	bb2016	java=bb2016/StepStandUp	rust=bb2025/StepStandUp
-STAND_UP	bb2020	java=bb2020/StepStandUp	rust=bb2025/StepStandUp
 SWARMING	bb2016	java=mixed/StepSwarming	rust=bb2025/StepSwarming
 SWARMING	bb2020	java=mixed/StepSwarming	rust=bb2025/StepSwarming
 SWOOP	bb2016	java=mixed/StepSwoop	rust=bb2025/StepSwoop
