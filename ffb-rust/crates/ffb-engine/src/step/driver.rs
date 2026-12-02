@@ -447,6 +447,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::end::step_winnings::StepWinnings),
             StepId::PlayerLoss =>
                 return Box::new(crate::step::bb2020::end::step_player_loss::StepPlayerLoss),
+            StepId::Mvp =>
+                return Box::new(crate::step::bb2020::end::step_mvp::StepMvp::new()),
             // The bb2020 and bb2016 InitEndGame twins were faithful ports that had never been
             // dispatched (a conceded game: bb2020 `winner + loser + 1` and TOUCHDOWNS / TEAM_ID
             // for StepAssignTouchdowns; bb2016 "one more than the loser" and the poisoned players).
@@ -633,6 +635,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2016::end::step_winnings::StepWinnings),
             StepId::PlayerLoss =>
                 return Box::new(crate::step::bb2016::end::step_player_loss::StepPlayerLoss::new()),
+            StepId::Mvp =>
+                return Box::new(crate::step::bb2016::end::step_mvp::StepMvp::new()),
             StepId::InitEndGame =>
                 return Box::new(crate::step::bb2016::end::step_init_end_game::StepInitEndGame::new()),
             // §R4.2: Java's COMMON `action.pass.StepHandOver` serves BB2016 and BB2020.

@@ -64,8 +64,6 @@ MISSED_PASS	bb2020	java=bb2020/StepMissedPass	rust=bb2025/StepMissedPass
 MOVE_BALL_AND_CHAIN	bb2016	java=bb2016/StepMoveBallAndChain	rust=mixed/StepMoveBallAndChain
 MOVE_DODGE	bb2020	java=bb2020/StepMoveDodge	rust=bb2025/StepMoveDodge
 MULTI_BLOCK_FORK	bb2020	java=bb2020/StepMultipleBlockFork	rust=bb2025/StepMultipleBlockFork
-MVP	bb2016	java=bb2016/StepMvp	rust=bb2025/StepMvp
-MVP	bb2020	java=bb2020/StepMvp	rust=bb2025/StepMvp
 PASS	bb2016	java=bb2016/StepPass	rust=bb2025/StepPass
 PASS	bb2020	java=bb2020/StepPass	rust=bb2025/StepPass
 PASS_BLOCK	bb2016	java=bb2016/StepPassBlock	rust=mixed/StepPassBlock
