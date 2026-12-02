@@ -1478,38 +1478,69 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
 /// This is the inverse of `choice_to_player_action` in `ffb-client/src/network_encoder/mod.rs`.
 fn player_action_to_choice(action: PlayerAction) -> Option<PlayerActionChoice> {
     match action {
-        PlayerAction::Move | PlayerAction::BlitzMove | PlayerAction::PassMove
-        | PlayerAction::FoulMove | PlayerAction::HandOverMove | PlayerAction::GazeMove
-        | PlayerAction::ThrowTeamMateMove | PlayerAction::KickTeamMateMove
+        // BLITZ_MOVE is the blitz move once a target is selected; without one it declares the
+        // Blitz (`blitz_declaration`, Java StepInitSelecting:114).
+        PlayerAction::Move | PlayerAction::BlitzMove
         | PlayerAction::PutridRegurgitationMove => Some(PlayerActionChoice::Move),
 
-        PlayerAction::Block | PlayerAction::MultipleBlock
-        | PlayerAction::PutridRegurgitationBlock | PlayerAction::KickEmBlock => Some(PlayerActionChoice::Block),
+        // The Java client declares "move first, then act" (SelectLogicModule sends FOUL_MOVE,
+        // PASS_MOVE, HAND_OVER_MOVE, GAZE_MOVE, THROW_TEAM_MATE_MOVE, KICK_TEAM_MATE_MOVE,
+        // PUNT_MOVE). These were all decoded as a plain Move, so a human who chose Foul, Pass,
+        // Hand Over, Gaze, Throw / Kick Team-Mate could only ever move -- the Blitz bug, six
+        // more times. The engine has the declaration for each (the ones the replay-trained
+        // agent plays).
+        PlayerAction::PassMove => Some(PlayerActionChoice::PassMove),
+        PlayerAction::FoulMove => Some(PlayerActionChoice::FoulMove),
+        PlayerAction::HandOverMove => Some(PlayerActionChoice::HandOffMove),
+        PlayerAction::GazeMove => Some(PlayerActionChoice::GazeMove),
+        PlayerAction::ThrowTeamMateMove => Some(PlayerActionChoice::ThrowTeamMateMove),
+        PlayerAction::KickTeamMateMove => Some(PlayerActionChoice::KickTeamMateMove),
+        PlayerAction::PuntMove => Some(PlayerActionChoice::PuntMove),
 
-        PlayerAction::Blitz | PlayerAction::BlitzSelect | PlayerAction::StandUpBlitz
+        PlayerAction::Block | PlayerAction::PutridRegurgitationBlock => Some(PlayerActionChoice::Block),
+        PlayerAction::MultipleBlock => Some(PlayerActionChoice::MultipleBlock),
+        PlayerAction::KickEmBlock => Some(PlayerActionChoice::KickEmBlock),
+
+        PlayerAction::Blitz | PlayerAction::BlitzSelect
         | PlayerAction::PutridRegurgitationBlitz | PlayerAction::KickEmBlitz => Some(PlayerActionChoice::Blitz),
+        PlayerAction::StandUpBlitz => Some(PlayerActionChoice::StandUpBlitz),
 
-        PlayerAction::Stab | PlayerAction::Chainsaw => Some(PlayerActionChoice::Stab),
+        PlayerAction::Stab => Some(PlayerActionChoice::Stab),
+        PlayerAction::Chainsaw => Some(PlayerActionChoice::Chainsaw),
 
         PlayerAction::Foul => Some(PlayerActionChoice::Foul),
 
         PlayerAction::Pass | PlayerAction::HailMaryPass | PlayerAction::DumpOff => Some(PlayerActionChoice::Pass),
-        PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb => Some(PlayerActionChoice::ThrowBomb),
+        // The client's menu entry sends THROW_BOMB as the declaration.
+        PlayerAction::ThrowBomb => Some(PlayerActionChoice::ThrowBombDeclare),
+        PlayerAction::HailMaryBomb => Some(PlayerActionChoice::ThrowBomb),
 
         PlayerAction::HandOver => Some(PlayerActionChoice::HandOff),
 
-        PlayerAction::StandUp | PlayerAction::RemoveConfusion => Some(PlayerActionChoice::StandUp),
+        PlayerAction::StandUp => Some(PlayerActionChoice::StandUp),
+        PlayerAction::RemoveConfusion => Some(PlayerActionChoice::RemoveConfusion),
+        PlayerAction::Forgo => Some(PlayerActionChoice::Forgo),
 
         PlayerAction::ThrowTeamMate => Some(PlayerActionChoice::ThrowTeamMate),
         PlayerAction::KickTeamMate => Some(PlayerActionChoice::KickTeamMate),
 
-        PlayerAction::Gaze | PlayerAction::GazeSelect | PlayerAction::AutoGazeZoat => Some(PlayerActionChoice::HypnoticGaze),
+        PlayerAction::Gaze | PlayerAction::GazeSelect => Some(PlayerActionChoice::HypnoticGaze),
+        PlayerAction::AutoGazeZoat => Some(PlayerActionChoice::AutoGazeZoat),
 
         PlayerAction::Swoop => Some(PlayerActionChoice::Swoop),
-        PlayerAction::Punt | PlayerAction::PuntMove => Some(PlayerActionChoice::Punt),
+        PlayerAction::Punt => Some(PlayerActionChoice::Punt),
         PlayerAction::BreatheFire => Some(PlayerActionChoice::BreatheFire),
         PlayerAction::ProjectileVomit => Some(PlayerActionChoice::ProjectileVomit),
         PlayerAction::SecureTheBall => Some(PlayerActionChoice::SecureTheBall),
+
+        // Star and special actions of the client's menu, one engine declaration each.
+        PlayerAction::Chomp => Some(PlayerActionChoice::Chomp),
+        PlayerAction::ThrowKeg => Some(PlayerActionChoice::ThrowKeg),
+        PlayerAction::AllYouCanEat => Some(PlayerActionChoice::AllYouCanEat),
+        PlayerAction::TheFlashingBlade => Some(PlayerActionChoice::TheFlashingBlade),
+        PlayerAction::ViciousVines => Some(PlayerActionChoice::ViciousVines),
+        PlayerAction::FuriousOutburst => Some(PlayerActionChoice::FuriousOutburst),
+        PlayerAction::ThenIStartedBlastin => Some(PlayerActionChoice::ThenIStartedBlastin),
 
         _ => None,
     }
@@ -1819,9 +1850,57 @@ mod tests {
         assert_eq!(player_action_to_choice(PlayerAction::StandUp), Some(PlayerActionChoice::StandUp));
     }
 
+    /// Java CLIENT_ACTING_PLAYER(THROW_BOMB) is the declaration alone; StepInitSelecting then
+    /// waits for the CLIENT_PASS that names the square.
     #[test]
-    fn player_action_throw_bomb_maps_to_throw_bomb() {
-        assert_eq!(player_action_to_choice(PlayerAction::ThrowBomb), Some(PlayerActionChoice::ThrowBomb));
+    fn player_action_throw_bomb_maps_to_the_bomb_declaration() {
+        assert_eq!(player_action_to_choice(PlayerAction::ThrowBomb), Some(PlayerActionChoice::ThrowBombDeclare));
+    }
+
+    /// The Java client's menu (bb2025 SelectLogicModule.performAvailableAction) sends the
+    /// "move first, then act" action for these; each must reach the engine as its own
+    /// declaration, never as a plain Move (that left the coach able to move and nothing else).
+    #[test]
+    fn the_clients_move_first_declarations_keep_their_action() {
+        use PlayerActionChoice as C;
+        for (wire, choice) in [
+            (PlayerAction::FoulMove, C::FoulMove),
+            (PlayerAction::PassMove, C::PassMove),
+            (PlayerAction::HandOverMove, C::HandOffMove),
+            (PlayerAction::GazeMove, C::GazeMove),
+            (PlayerAction::ThrowTeamMateMove, C::ThrowTeamMateMove),
+            (PlayerAction::KickTeamMateMove, C::KickTeamMateMove),
+            (PlayerAction::PuntMove, C::PuntMove),
+        ] {
+            assert_eq!(player_action_to_choice(wire), Some(choice), "{wire:?}");
+            assert_ne!(player_action_to_choice(wire), Some(C::Move), "{wire:?}");
+        }
+    }
+
+    /// Every other entry of the client's action menu has an engine declaration of its own.
+    #[test]
+    fn every_menu_action_of_the_client_decodes() {
+        use PlayerActionChoice as C;
+        for (wire, choice) in [
+            (PlayerAction::Chainsaw, C::Chainsaw),
+            (PlayerAction::MultipleBlock, C::MultipleBlock),
+            (PlayerAction::KickEmBlock, C::KickEmBlock),
+            (PlayerAction::StandUpBlitz, C::StandUpBlitz),
+            (PlayerAction::RemoveConfusion, C::RemoveConfusion),
+            (PlayerAction::Forgo, C::Forgo),
+            (PlayerAction::Chomp, C::Chomp),
+            (PlayerAction::ThrowKeg, C::ThrowKeg),
+            (PlayerAction::AllYouCanEat, C::AllYouCanEat),
+            (PlayerAction::TheFlashingBlade, C::TheFlashingBlade),
+            (PlayerAction::ViciousVines, C::ViciousVines),
+            (PlayerAction::FuriousOutburst, C::FuriousOutburst),
+            (PlayerAction::ThenIStartedBlastin, C::ThenIStartedBlastin),
+            (PlayerAction::Stab, C::Stab),
+            (PlayerAction::ProjectileVomit, C::ProjectileVomit),
+            (PlayerAction::KickEmBlitz, C::Blitz),
+        ] {
+            assert_eq!(player_action_to_choice(wire), Some(choice), "{wire:?}");
+        }
     }
 
     #[test]
@@ -1846,7 +1925,8 @@ mod tests {
 
     #[test]
     fn player_action_unknown_variant_returns_none() {
-        assert_eq!(player_action_to_choice(PlayerAction::Forgo), None);
+        // Not a menu entry of the client: an internal dispatch value.
+        assert_eq!(player_action_to_choice(PlayerAction::Treacherous), None);
     }
 
     // ── to_camel_case ─────────────────────────────────────────────────────────
