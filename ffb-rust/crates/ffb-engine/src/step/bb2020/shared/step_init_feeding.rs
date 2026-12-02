@@ -96,7 +96,8 @@ impl Step for StepInitFeeding {
 
 impl StepInitFeeding {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // client-only: UtilServerDialog.hideDialog
+        // Java: UtilServerDialog.hideDialog(getGameState())
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
 
         let goto_label = match &self.goto_label_on_end {
             Some(l) => l.clone(),
@@ -172,8 +173,27 @@ impl StepInitFeeding {
             }
 
             if !all_victims.is_empty() {
-                // client-only: DialogPlayerChoiceParameter(FEED) — headless skips
-                return StepOutcome::cont();
+                // Java: UtilServerDialog.showDialog(getGameState(), new DialogPlayerChoiceParameter(
+                //   team.getId(), PlayerChoiceMode.FEED, victimIds, null, 1, 0), false)
+                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+                        ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                            team_id: Some(acting_team.id.clone()),
+                            player_choice_mode: Some(ffb_model::model::player_choice_mode::PlayerChoiceMode::FEED.get_name().to_string()),
+                            player_ids: all_victims.clone(),
+                            descriptions: vec![],
+                            max_selects: 1,
+                            min_selects: 0,
+                        },
+                    ),
+                    false,
+                );
+                return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::PlayerChoice {
+                    eligible_players: all_victims,
+                    reason: "FEED".to_string(),
+                    descriptions: vec![],
+                });
             } else {
                 self.feed_on_player_choice = Some(false);
             }
@@ -449,6 +469,46 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
+    }
+
+    /// Java `bb2020.shared.StepInitFeeding`: the activation is counted only in a Blitz! turn with a
+    /// BlitzTurnState; BB2025's class has no such block, so the BB2020 game must build this file.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020_and_it_counts_the_activation() {
+        use ffb_model::model::blitz_turn_state::BlitzTurnState;
+        let mut step = crate::step::driver::make_step_for(StepId::InitFeeding, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::shared::step_init_feeding::"));
+        step.set_parameter(&StepParameter::GotoLabelOnEnd("lbl".into()));
+        step.set_parameter(&StepParameter::FeedingAllowed(true));
+        step.set_parameter(&StepParameter::EndPlayerAction(true));
+        let mut game = make_game();
+        game.blitz_turn_state = Some(BlitzTurnState::new(1, 3));
+        game.set_turn_mode(TurnMode::Blitz);
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.has_acted = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(game.blitz_turn_state.as_ref().unwrap().get_amount(), 1);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))),
+            "limit 1 reached after one activation ends the Blitz! turn");
+        use ffb_model::report::report_id::ReportId;
+        assert!(game.report_list.has_report(ReportId::KICKOFF_SEQUENCE_ACTIVATIONS_EXHAUSTED));
+    }
+
+    /// No count when the player has not acted and no Swoop changed the acting player.
+    #[test]
+    fn a_player_that_did_not_act_is_not_counted() {
+        use ffb_model::model::blitz_turn_state::BlitzTurnState;
+        let mut step = StepInitFeeding::new();
+        step.goto_label_on_end = Some("lbl".into());
+        step.end_player_action = true;
+        let mut game = make_game();
+        game.blitz_turn_state = Some(BlitzTurnState::new(1, 3));
+        game.set_turn_mode(TurnMode::Blitz);
+        game.acting_player.player_id = Some("p1".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.blitz_turn_state.as_ref().unwrap().get_amount(), 0);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(false))));
     }
 
     #[test]

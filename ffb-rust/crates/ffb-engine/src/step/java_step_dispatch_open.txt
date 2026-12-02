@@ -17,7 +17,6 @@ DROP_FALLING_PLAYERS	bb2020	java=action/StepDropFallingPlayers	rust=bb2025/StepD
 END_BLOCKING	bb2020	java=bb2020/StepEndBlocking	rust=bb2025/StepEndBlocking
 END_BOMB	bb2016	java=bb2016/StepEndBomb	rust=mixed/StepEndBomb
 END_FEEDING	bb2016	java=bb2016/StepEndFeeding	rust=bb2025/StepEndFeeding
-END_FEEDING	bb2020	java=bb2020/StepEndFeeding	rust=bb2025/StepEndFeeding
 END_INDUCEMENT	bb2016	java=bb2016/StepEndInducement	rust=bb2025/StepEndInducement
 END_INDUCEMENT	bb2020	java=bb2020/StepEndInducement	rust=bb2025/StepEndInducement
 END_MOVING	bb2020	java=bb2020/StepEndMoving	rust=bb2025/StepEndMoving
@@ -34,7 +33,6 @@ HAIL_MARY_PASS	bb2020	java=bb2020/StepHailMaryPass	rust=bb2025/StepHailMaryPass
 INIT_BOMB	bb2016	java=bb2016/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_BOMB	bb2020	java=bb2020/StepInitBomb	rust=bb2025/StepInitBomb
 INIT_FEEDING	bb2016	java=bb2016/StepInitFeeding	rust=bb2025/StepInitFeeding
-INIT_FEEDING	bb2020	java=bb2020/StepInitFeeding	rust=bb2025/StepInitFeeding
 INIT_INDUCEMENT	bb2016	java=bb2016/StepInitInducement	rust=bb2025/StepInitInducement
 INIT_INDUCEMENT	bb2020	java=bb2020/StepInitInducement	rust=bb2025/StepInitInducement
 INIT_KICKOFF	bb2016	java=mixed/StepInitKickoff	rust=bb2025/StepInitKickoff

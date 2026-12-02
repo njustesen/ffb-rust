@@ -1,21 +1,22 @@
-use ffb_model::enums::{InducementPhase, TurnMode};
+use ffb_model::enums::{TurnMode};
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::generator::bb2020::pass::{Pass, PassParams};
-use crate::step::generator::bb2020::select::{Select, SelectParams};
-use crate::step::generator::common::inducement::{Inducement, InducementParams};
-use crate::step::generator::mixed::end_turn::EndTurn;
-use crate::step::generator::sequence::{Sequence, SequenceStep};
 use crate::step::util_server_steps::check_touchdown;
+use crate::step::generator::bb2025::{EndTurn, Pass, Select};
+use crate::step::generator::bb2025::end_turn::EndTurnParams;
+use crate::step::generator::bb2025::pass::PassParams;
+use crate::step::generator::bb2025::select::SelectParams;
+use crate::step::sequences::inducement_sequence;
+use ffb_model::enums::InducementPhase;
 
 /// Final step of the feed sequence. Consumes EndPlayerAction/EndTurn.
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.shared.StepEndFeeding.
 ///
-/// BB2020 differs from BB2025: no CheckForgo parameter.
-/// Full logic requires sequence generators.
+/// Differs from the BB2025 class only in having no `checkForgo` field or CHECK_FORGO init
+/// parameter: the END_OF_OPPONENT_TURN inducement window is pushed without it.
 pub struct StepEndFeeding {
     pub end_player_action: bool,
     pub end_turn: bool,
@@ -50,74 +51,99 @@ impl Step for StepEndFeeding {
         }
     }
 
-    // Java: setParameter consume()s these keys.
+    // Java: setParameter consume()s END_PLAYER_ACTION and END_TURN.
     fn consumes_parameter(&self, param: &StepParameter) -> bool {
-        matches!(param,
-            StepParameter::EndPlayerAction(_) | StepParameter::EndTurn(_))
+        matches!(param, StepParameter::EndPlayerAction(_) | StepParameter::EndTurn(_))
     }
 }
 
 impl StepEndFeeding {
     fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Java: UtilServerDialog.hideDialog(getGameState())
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
+        // Java: fEndTurn |= UtilServerSteps.checkTouchdown(getGameState())
         self.end_turn |= check_touchdown(game);
+
+        // Java: game.setDefenderId(null)
         game.defender_id = None;
+
         // Java: markSkillsTrackedOutsideOfActivationAndRemoveEffects(game)
         crate::step::util_server_steps::mark_skills_tracked_outside_of_activation_and_remove_effects(game);
 
         if self.end_turn {
-            if game.turn_mode == TurnMode::PassBlock {
-                // Java: EndTurn.pushSequence(getGameState(), false)
-                return StepOutcome::next().push_seq(EndTurn::build_sequence());
-            } else {
-                // Java: UtilServerSteps.changePlayerAction(this, null, null, false) → clear acting player
-                game.acting_player.player_id = None;
-            }
-
-            if game.turn_mode == TurnMode::Regular {
-                // Java: Inducement(END_OF_OPPONENT_TURN, !home_playing) + Inducement(END_OF_OWN_TURN, home_playing) + PickMeUp
-                let seq_opp = Inducement::build_sequence(&InducementParams {
-                    inducement_phase: InducementPhase::EndOfOpponentTurn,
-                    home_team: !game.home_playing,
-                    check_forgo: false,
-                });
-                let seq_own = Inducement::build_sequence(&InducementParams {
-                    inducement_phase: InducementPhase::EndOfOwnTurn,
-                    home_team: game.home_playing,
-                    check_forgo: false,
-                });
-                let mut seq_pick = Sequence::new();
-                seq_pick.add(StepId::PickMeUp, vec![]);
-                return StepOutcome::next()
-                    .push_seq(seq_opp)
-                    .push_seq(seq_own)
-                    .push_seq(seq_pick.build());
-            } else if game.turn_mode == TurnMode::KickoffReturn {
-                return StepOutcome::next().push_seq(EndTurn::build_sequence());
-            }
-        } else if !self.end_player_action {
-            // Check if thrower action is passing — guarded on thrower == acting player, see
-            // the bb2025 StepEndFeeding: thrower_id/thrower_action are only cleared at turn
-            // end, so an earlier pass in the same turn leaves them stale.
-            let is_passing = game.thrower_action.map(|a| a.is_passing()).unwrap_or(false)
-                && game.thrower_id.is_some()
-                && game.thrower_id == game.acting_player.player_id;
-            if is_passing {
-                let coord = game.pass_coordinate;
-                return StepOutcome::next().push_seq(Pass::build_sequence(&PassParams {
-                    target_coordinate: coord,
-                }));
-            } else if game.turn_mode == TurnMode::KickoffReturn || game.turn_mode == TurnMode::PassBlock {
-                // Java: publishParameter(END_PLAYER_ACTION, true)
-                return StepOutcome::next().publish(StepParameter::EndPlayerAction(true));
-            } else {
-                game.pass_coordinate = None;
-                // Java: UtilServerSteps.changePlayerAction(this, null, null, false) → clear acting player
-                game.acting_player.player_id = None;
-                return StepOutcome::next().push_seq(Select::build_sequence(&SelectParams::default()));
+            match game.turn_mode {
+                TurnMode::PassBlock => {
+                    // Java: EndTurn.pushSequence(new EndTurn.SequenceParams(getGameState(), false))
+                    let seq = EndTurn::build_sequence(&EndTurnParams { check_forgo: false });
+                    return StepOutcome::next().push_seq(seq);
+                }
+                TurnMode::Regular => {
+                    // Java: changePlayerAction(null, null, false) → clear acting player,
+                    // restoring its MOVING base (STANDING+inactive when acted, PRONE when
+                    // standing up) — full null-path semantics, not just the id clear.
+                    crate::step::util_server_steps::change_player_action_to_none(game);
+                    // Java: Inducement(EndOfOpponentTurn, !home)
+                    // Java: Inducement(EndOfOwnTurn, home)
+                    // Java: push PickMeUp step
+                    let home = game.home_playing;
+                    let seq_opponent = inducement_sequence(InducementPhase::EndOfOpponentTurn, !home);
+                    let seq_own = inducement_sequence(InducementPhase::EndOfOwnTurn, home);
+                    let pick_me_up = vec![
+                        crate::step::framework::SequenceStep::new(StepId::PickMeUp),
+                    ];
+                    // Java push order (last pushed runs first): opponent window pushed FIRST,
+                    // own window second, PickMeUp last → run order PickMeUp → END_OF_OWN_TURN
+                    // window → END_OF_OPPONENT_TURN window. The opponent window must run LAST:
+                    // its InitInducement hands home_playing to the opposing team and its
+                    // EndInducement chains into the EndTurn sequence.
+                    return StepOutcome::next()
+                        .push_seq(seq_opponent)
+                        .push_seq(seq_own)
+                        .push_seq(pick_me_up);
+                }
+                TurnMode::KickoffReturn => {
+                    let seq = EndTurn::build_sequence(&EndTurnParams { check_forgo: false });
+                    return StepOutcome::next().push_seq(seq);
+                }
+                _ => {
+                    // Other turn modes: just next
+                    return StepOutcome::next();
+                }
             }
         }
 
-        StepOutcome::next()
+        // Java: else if (!fEndPlayerAction && throwerAction != null && throwerAction.isPassing())
+        // — the pass-continuation branch for PASS_MOVE activations (move first, throw later).
+        // Guarded here on thrower == acting player: game.thrower_id/thrower_action are only
+        // cleared at turn end (Java Game.startTurn), so a completed pass earlier in the SAME
+        // turn leaves them stale; without the guard the next player's plain Move activation
+        // pushed a Pass sequence for the old thrower, whose StepEndPassing then ended the
+        // game on an empty stack.
+        let thrower_passing = game.thrower_action
+            .map(|a| a.is_passing())
+            .unwrap_or(false)
+            && game.thrower_id.is_some()
+            && game.thrower_id == game.acting_player.player_id;
+        if !self.end_player_action && thrower_passing {
+            let params = PassParams {
+                target_coordinate: game.pass_coordinate,
+                            rules: game.rules,
+            };
+            let seq = Pass::build_sequence(&params);
+            return StepOutcome::next().push_seq(seq);
+        }
+
+        // Java: else if (KickoffReturn || PassBlock) → publish EndPlayerAction
+        if matches!(game.turn_mode, TurnMode::KickoffReturn | TurnMode::PassBlock) {
+            return StepOutcome::next()
+                .publish(StepParameter::EndPlayerAction(true));
+        }
+
+        // Java: else → setPassCoordinate(null); changePlayerAction(null, null, false); Select.pushSequence(false)
+        game.pass_coordinate = None;
+        crate::step::util_server_steps::change_player_action_to_none(game);
+        let seq = Select::build_sequence(&SelectParams { update_persistence: false, is_blitz_move: false, rules: game.rules, ..Default::default() });
+        StepOutcome::next().push_seq(seq)
     }
 }
 
@@ -125,13 +151,79 @@ impl StepEndFeeding {
 mod tests {
     use super::*;
     use crate::step::framework::test_team;
-    use crate::step::framework::StepAction;
-    use ffb_model::enums::Rules;
+    use crate::step::framework::{StepAction, StepId};
+    use ffb_model::enums::{Rules, TurnMode};
 
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2020)
+    }
+
+    /// Java StepFactory: a BB2020 game builds `bb2020.shared.StepEndFeeding`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::EndFeeding, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::shared::step_end_feeding::"));
+    }
+
+    #[test]
+    fn default_pushes_select_sequence() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        let mut step = StepEndFeeding::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitSelecting);
+    }
+
+    #[test]
+    fn end_turn_regular_pushes_inducement_and_pick_me_up() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        let mut step = StepEndFeeding::new();
+        step.end_turn = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        // Java push order (last pushed runs first): opponent window pushed FIRST, own window
+        // second, PickMeUp last → pushes = [seq_opponent, seq_own, pick_me_up].
+        assert_eq!(out.pushes.len(), 3);
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitInducement);
+        assert_eq!(out.pushes[2][0].step_id, StepId::PickMeUp);
+    }
+
+    // Java bb2020: `new Inducement.SequenceParams(getGameState(),
+    //       InducementPhase.END_OF_OPPONENT_TURN, !game.isHomePlaying())` — no checkForgo.
+    #[test]
+    fn end_turn_regular_pushes_the_opponent_window_without_check_forgo() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        let mut step = StepEndFeeding::new();
+        step.end_turn = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let seq_opponent = &out.pushes[0];
+        assert!(seq_opponent.iter().all(|s| !s.params.iter().any(|p| matches!(p, StepParameter::CheckForgo(true)))));
+    }
+
+    #[test]
+    fn end_turn_pass_block_pushes_end_turn_sequence() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::PassBlock);
+        let mut step = StepEndFeeding::new();
+        step.end_turn = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0].last().unwrap().step_id, StepId::EndTurn);
+    }
+
+    #[test]
+    fn kickoff_return_with_end_player_action_publishes_end_player_action() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::KickoffReturn);
+        let mut step = StepEndFeeding::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
     }
 
     #[test]
@@ -142,21 +234,6 @@ mod tests {
     }
 
     #[test]
-    fn set_parameter_end_player_action_accepted() {
-        let mut step = StepEndFeeding::new();
-        assert!(step.set_parameter(&StepParameter::EndPlayerAction(true)));
-        assert!(step.end_player_action);
-    }
-
-    #[test]
-    fn start_returns_next() {
-        let mut game = make_game();
-        let mut step = StepEndFeeding::new();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-    }
-
-    #[test]
     fn no_check_forgo_parameter() {
         // BB2020 StepEndFeeding does not accept CheckForgo (unlike BB2025).
         let mut step = StepEndFeeding::new();
@@ -164,39 +241,16 @@ mod tests {
     }
 
     #[test]
-    fn end_turn_pass_block_pushes_end_turn_sequence() {
-        let mut game = make_game();
-        game.set_turn_mode(TurnMode::PassBlock);
+    fn set_parameter_end_player_action_accepted() {
         let mut step = StepEndFeeding::new();
-        step.end_turn = true;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(!out.pushes.is_empty());
-    }
-
-    #[test]
-    fn end_turn_regular_pushes_three_sequences() {
-        let mut game = make_game();
-        game.set_turn_mode(TurnMode::Regular);
-        let mut step = StepEndFeeding::new();
-        step.end_turn = true;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.pushes.len(), 3);
-    }
-
-    #[test]
-    fn default_pushes_select_sequence() {
-        let mut game = make_game();
-        game.set_turn_mode(TurnMode::Regular);
-        let mut step = StepEndFeeding::new();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(!out.pushes.is_empty());
+        assert!(step.set_parameter(&StepParameter::EndPlayerAction(true)));
+        assert!(step.end_player_action);
     }
 
     #[test]
     fn clears_defender_id_on_execute() {
         let mut game = make_game();
-        game.defender_id = Some("p1".into());
-        game.set_turn_mode(TurnMode::Regular);
+        game.defender_id = Some("def".into());
         let mut step = StepEndFeeding::new();
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.defender_id.is_none());

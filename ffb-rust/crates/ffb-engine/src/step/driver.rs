@@ -467,6 +467,13 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // twin: the bb2025 step delegated to it. Now the driver builds it.
             StepId::BlitzTurn =>
                 return Box::new(crate::step::bb2020::step_blitz_turn::StepBlitzTurn::new()),
+            // The feed pair of the bb2020 Blitz! turn: INIT_FEEDING counts the activation against
+            // the BlitzTurnState limit (Java bb2020.shared.StepInitFeeding:160), which the bb2025
+            // class does not do; END_FEEDING has no checkForgo.
+            StepId::InitFeeding =>
+                return Box::new(crate::step::bb2020::shared::step_init_feeding::StepInitFeeding::new()),
+            StepId::EndFeeding =>
+                return Box::new(crate::step::bb2020::shared::step_end_feeding::StepEndFeeding::new()),
             // The twin keeps the shared chain's parameter interface (PASS_RESULT, USING_BULLSEYE),
             // which the still-shared scatter steps downstream read.
             StepId::ThrowTeamMate =>
