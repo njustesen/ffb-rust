@@ -74,73 +74,6 @@ impl StepPassBlock {
         })
     }
 
-    /// Java (bb2016 only): `Move.pushSequence(new Move.SequenceParams(getGameState()))`.
-    fn move_seq(rules: ffb_model::enums::Rules) -> Vec<SequenceStep> {
-        crate::step::generator::bb2025::move_::Move::build_sequence(
-            &crate::step::generator::bb2025::move_::MoveParams { rules, ..Default::default() })
-    }
-
-    /// Java bb2016 `StepPassBlock`'s PASS_BLOCK branch (before the shared end-turn restore). It
-    /// differs from the mixed step in three places: a blocker that has ACTED ends the whole
-    /// window; a blocker not standing on a valid end square is sent back into a Move sequence;
-    /// the "not acted yet" re-select keeps `fEndPlayerAction`. Returns Some(outcome) when it
-    /// pushed a continuation.
-    fn bb2016_pass_block_turn(&mut self, game: &mut Game,
-                              pass_blockers: &std::collections::HashSet<String>) -> Option<StepOutcome> {
-        let valid_end = ffb_model::util::passing::find_valid_pass_block_end_coordinates(game);
-        let rules = game.rules;
-        if let Some(pid) = game.acting_player.player_id.clone() {
-            let has_tz = game.field_model.player_state(&pid).map(|s| s.has_tacklezones()).unwrap_or(false);
-            if !has_tz || (self.end_player_action && game.acting_player.acted()) {
-                crate::step::util_server_steps::change_player_action_to_none(game);
-                self.end_turn = true;
-                self.end_player_action = false;
-            }
-        }
-        if self.end_player_action {
-            if game.acting_player.acted() {
-                let coord = game.acting_player.player_id.as_ref()
-                    .and_then(|id| game.field_model.player_coordinate(id));
-                let resume = self.resume.clone().expect("pass-block re-entry without resume state");
-                if coord.map(|c| valid_end.contains(&c)).unwrap_or(false) {
-                    crate::step::util_server_steps::change_player_action_to_none(game);
-                    if Self::check_no_player_active(game, pass_blockers) {
-                        self.end_turn = true;
-                    } else {
-                        self.end_player_action = false;
-                        return Some(StepOutcome::next()
-                            .push_seq(self.self_seq(&resume))
-                            .push_seq(Self::select_seq(rules)));
-                    }
-                } else {
-                    self.end_player_action = false;
-                    return Some(StepOutcome::next()
-                        .push_seq(self.self_seq(&resume))
-                        .push_seq(Self::move_seq(rules)));
-                }
-            } else if !self.end_turn {
-                crate::step::util_server_steps::change_player_action_to_none(game);
-                let resume = self.resume.clone().expect("pass-block re-entry without resume state");
-                return Some(StepOutcome::next()
-                    .push_seq(self.self_seq(&resume))
-                    .push_seq(Self::select_seq(rules)));
-            }
-        }
-        if self.end_turn {
-            if let Some(pid) = game.acting_player.player_id.clone() {
-                let coord = game.field_model.player_coordinate(&pid);
-                if !coord.map(|c| valid_end.contains(&c)).unwrap_or(false) {
-                    self.end_turn = false;
-                    let resume = self.resume.clone().expect("pass-block re-entry without resume state");
-                    return Some(StepOutcome::next()
-                        .push_seq(self.self_seq(&resume))
-                        .push_seq(Self::move_seq(rules)));
-                }
-            }
-        }
-        None
-    }
-
     fn execute_step(&mut self, game: &mut Game) -> StepOutcome {
         if game.thrower_id.is_none() {
             // Java: if (game.getThrower() == null) return;  (no next-action → NEXT via result default)
@@ -169,19 +102,12 @@ impl StepPassBlock {
         // Java: Set<Player> passBlockers = mechanic.findPassBlockers(game, opposingTeam, false);
         //       if (passBlockers.size() == 0 && fOldTurnMode == null) { NEXT_STEP; return; }
         let pass_blockers = Self::find_pass_blockers(game, &opposing_team, false);
-        // bb2016: `if (passBlockers.size() == 0)` -- no `&& fOldTurnMode == null` clause.
-        let bb2016 = game.rules == ffb_model::enums::Rules::Bb2016;
-        if pass_blockers.is_empty() && (self.resume.is_none() || bb2016) {
+        if pass_blockers.is_empty() && self.resume.is_none() {
             return StepOutcome::next();
         }
 
-        if game.turn_mode == TurnMode::PassBlock && bb2016 {
-            if let Some(out) = self.bb2016_pass_block_turn(game, &pass_blockers) {
-                return out;
-            }
-        }
 
-        if game.turn_mode == TurnMode::PassBlock && !bb2016 {
+        if game.turn_mode == TurnMode::PassBlock {
             // ── Re-entry: the pass-block mini-turn is running ────────────────────────
             // Java: check if actingPlayer has dropped (failed dodge)
             if let Some(pid) = game.acting_player.player_id.clone() {
@@ -237,7 +163,7 @@ impl StepPassBlock {
                 game.acting_player.player_id = game.thrower_id.clone();
                 game.acting_player.player_action = game.thrower_action;
                 game.acting_player.has_passed = true;
-                if resume.current_move >= 0 && !bb2016 {
+                if resume.current_move >= 0 {
                     game.acting_player.current_move = resume.current_move;
                     game.acting_player.goes_for_it = resume.going_for_it;
                 }
@@ -345,11 +271,6 @@ impl StepPassBlock {
     /// ignores `checkCanReach` — both calls use the same predicate).
     fn find_pass_blockers(game: &Game, opposing_team: &ffb_model::model::Team, check_can_reach: bool) -> std::collections::HashSet<String> {
         use ffb_mechanics::on_the_ball_mechanic::OnTheBallMechanic as OnTheBallMechanicTrait;
-        if game.rules == ffb_model::enums::Rules::Bb2016 {
-            // Java bb2016 OnTheBallMechanic: the reach check (pathfinder, 3 squares) is real.
-            return ffb_mechanics::bb2016::on_the_ball_mechanic::OnTheBallMechanic::new()
-                .find_pass_blockers(game, opposing_team, check_can_reach);
-        }
         let mechanic = ffb_mechanics::mixed::on_the_ball_mechanic::OnTheBallMechanic::new();
         mechanic.find_pass_blockers(game, opposing_team, check_can_reach)
     }
