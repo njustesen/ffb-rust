@@ -4,6 +4,8 @@ pub mod bb2025;
 pub mod common;
 pub mod mixed;
 
+mod edition_agreement;
+
 pub mod auto_gaze_zoat;
 pub mod baleful_hex;
 pub mod black_ink;
