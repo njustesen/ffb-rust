@@ -48,8 +48,15 @@ Run them after any change to a generator, a step or a skill; a new row is a diff
 Java.
 
 **cert15** (frozen pair `D:/ffb_star/bin/*cert15*`, launchers in `D:/ffb_scratch/cert15/`)
-is the first certification of the routed build. If it is not finished, re-run the two .cmd
-files (they resume) inside the machine hours, then `python -I scripts/cert_tally.py cert15`.
+is the first certification of the routed build: exe built from `5ec1da263` (pre-cert gate
+40 / 40 cells, 20 seeds, steps and reports), jar = cert14's (Java tree unchanged). Started
+2026-12-03 21:24. If it is not finished, re-run the two .cmd files (they resume) inside the
+machine hours, then `python -I scripts/cert_tally.py cert15`. The view chain has no end
+hour: create `<root>/STOP` in each `D:/ffb_view_cert15_*` before 09:00.
+Beside it runs `scripts/star_seeds.py` (180 star cells × 20 seeds, verdicts in
+`D:/ffb_scratch/star_seeds/verdicts.log`, resumable): every RED line there is a difference
+the one-seed star suite cannot see. Engine commits after `5ec1da263` (bb2020
+ApplyKickoffResult clean-up, bb2016 EndTurn) are NOT in cert15.
 
 Next concrete steps, in order:
 1. cert15: tally, fix reds (Rust only), ledger (`skill_ledger.py run`, then `--kinds skill`,
