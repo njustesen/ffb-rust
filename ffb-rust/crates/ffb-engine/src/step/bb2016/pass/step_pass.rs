@@ -723,23 +723,39 @@ impl StepPass {
                         game.field_model.ball_coordinate = Some(pass_coord);
                     }
                 }
-                let label = self.goto_label_on_end.clone();
-                // Java StepResolvePass keys the accurate-catch routing off the shared PassState.result
-                // (== ACCURATE). Rust's StepResolvePass instead reads a `PassAccurate` bool it expects
-                // StepPass to publish — but StepPass only published PassResultParam, so pass_accurate
-                // stayed false and every accurate pass fell through to the missed/inaccurate branch
-                // (CatchScatter, +1 to catch). Publish PassAccurate(true) so the receiver actually
-                // catches an accurate pass (seed 23 i=158).
-                // Bombs INCLUDED: Java's shared PassState.result == ACCURATE is what routes an
-                // accurate bomb to CATCH_ACCURATE_BOMB in StepResolvePass. Publishing
-                // `!is_bomb` here starved that branch, so an accurately thrown bomb was caught at
-                // +0 instead of the accurate -1 (goblin bb2016 seed 9 step 5: Java's catcher holds
-                // it on a 3, Rust's dropped it and the bomb exploded on the wrong square). The
-                // completion-SPP overcount this flag once protected against is now gated in
-                // StepEndPassing exactly where Java gates it (hasBall(catcher) — never a bomb).
-                StepOutcome::goto(&label)
-                    .publish(StepParameter::PassResultParam(ffb_model::enums::PassOutcome::Complete))
-                    .publish(StepParameter::PassAccurate(true))
+                // Java `bb2016/StepPass.executeStep`, ACCURATE: BB2016 has no RESOLVE_PASS step. The
+                // step picks the catch mode itself and goes to the NEXT step (the generator's jump
+                // to SCATTER_BALL):
+                //   catcher == null || catcherState == null || !catcherState.hasTacklezones()
+                //     bomb: CatcherId == null ? CATCH_ACCURATE_BOMB_EMPTY_SQUARE : CATCH_BOMB
+                //     ball: CatcherId == null ? CATCH_ACCURATE_PASS_EMPTY_SQUARE : CATCH_MISSED_PASS
+                //   else
+                //     bomb: CATCH_ACCURATE_BOMB
+                //     ball: PASS_ACCURATE true, CATCH_ACCURATE_PASS
+                // CATCHER_ID is delivered as a step parameter and stops at its first consumer, so it
+                // may not have reached this step: the catcher of an accurate pass is then the player
+                // on the pass coordinate (as `StepResolvePass` of the later editions resolves it).
+                let catcher_id = self.catcher_id.clone()
+                    .or_else(|| game.pass_coordinate.and_then(|pc| game.field_model.player_at(pc).cloned()));
+                let catcher_has_tacklezones = catcher_id.as_ref()
+                    .and_then(|id| game.field_model.player_state(id))
+                    .map(|s| s.has_tacklezones())
+                    .unwrap_or(false);
+                let mode = match (catcher_has_tacklezones, is_bomb, catcher_id.is_some()) {
+                    (false, true, false) => CatchScatterThrowInMode::CatchAccurateBombEmptySquare,
+                    (false, true, true) => CatchScatterThrowInMode::CatchBomb,
+                    (false, false, false) => CatchScatterThrowInMode::CatchAccuratePassEmptySquare,
+                    (false, false, true) => CatchScatterThrowInMode::CatchMissedPass,
+                    (true, true, _) => CatchScatterThrowInMode::CatchAccurateBomb,
+                    (true, false, _) => CatchScatterThrowInMode::CatchAccuratePass,
+                };
+                let mut out = StepOutcome::next()
+                    .publish(StepParameter::PassFumble(false))
+                    .publish(StepParameter::PassResultParam(ffb_model::enums::PassOutcome::Complete));
+                if catcher_has_tacklezones && !is_bomb {
+                    out = out.publish(StepParameter::PassAccurate(true));
+                }
+                out.publish(StepParameter::CatchScatterThrowInMode(mode))
             }
             PassResult::SAVED_FUMBLE => {
                 // Java: SAVED_FUMBLE routes through the SAME re-roll offers as FUMBLE — the
@@ -780,11 +796,18 @@ impl StepPass {
                     }
                     game.field_model.ball_moving = false;
                 }
-                let label = self.goto_label_on_saved_fumble.clone();
-                StepOutcome::goto(&label)
+                // Java `bb2016/StepPass.handleFailedPass`, SAVED_FUMBLE:
+                // `setNextAction(GOTO_LABEL, state.goToLabelOnEnd)` -- END_PASSING in the bb2016
+                // sequence; a bomb also publishes CATCHER_ID null.
+                let label = self.goto_label_on_end.clone();
+                let mut out = StepOutcome::goto(&label)
                     .publish(StepParameter::PassFumble(false))
                     .publish(StepParameter::DontDropFumble(true))
-                    .publish(StepParameter::PassResultParam(ffb_model::enums::PassOutcome::Fumble))
+                    .publish(StepParameter::PassResultParam(ffb_model::enums::PassOutcome::Fumble));
+                if is_bomb {
+                    out = out.publish(StepParameter::CatcherId(None));
+                }
+                out
             }
             // Out-of-range pass: never thrown. Ball stays on the thrower's square, NO scatter, NO
             // re-roll (there was no roll), drive turns over. Matches Java's null-passingDistance path.
@@ -906,10 +929,10 @@ mod tests {
     /// With the key unset the jump went to the empty string and the driver stopped dispatching for
     /// the rest of the game (high_elf bb2016 @1.0 seed 94: 19 Rust steps against Java's 164).
     #[test]
-    fn a_saved_fumble_always_jumps_to_the_saved_fumble_label() {
+    fn a_saved_fumble_jumps_to_the_end_label() {
+        // `bb2016/StepPass.handleFailedPass`: `setNextAction(GOTO_LABEL, state.goToLabelOnEnd)`.
         for (rules, expected) in [
-            (Rules::Bb2016, "saved_fumble"),
-            (Rules::Bb2025, "saved_fumble"),
+            (Rules::Bb2016, "end"),
         ] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
             game.thrower_id = Some("t1".into());
@@ -1084,8 +1107,8 @@ mod tests {
         let mut step = make_step();
         step.roll = 1;
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::GotoLabel, "bb2020: straight to the saved-fumble label");
-        assert_eq!(out.goto_label.as_deref(), Some("saved_fumble"));
+        assert_eq!(out.action, StepAction::GotoLabel, "straight to the end label");
+        assert_eq!(out.goto_label.as_deref(), Some("end"));
         assert!(out.prompt.is_none(), "bb2020 Java shows no Safe Pass dialog");
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::DontDropFumble(true))));
         assert!(game.acting_player.used_skills.is_empty(), "bb2020 Java does not markSkillUsed here");
@@ -1242,12 +1265,45 @@ mod tests {
         let mut step = make_step();
         step.roll = 6; // always accurate
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::GotoLabel);
-        assert_eq!(out.goto_label.as_deref(), Some("end"));
-        // Must publish PassAccurate(true) so StepResolvePass routes the accurate catch
-        // (CatchAccuratePass) instead of falling through to the missed/scatter branch.
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::PassAccurate(true))),
-            "accurate ball pass publishes PassAccurate(true)");
+        // `bb2016/StepPass`: an accurate pass is NEXT_STEP with the catch mode published here.
+        // Nobody stands on the pass coordinate: CATCH_ACCURATE_PASS_EMPTY_SQUARE, no PASS_ACCURATE.
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p,
+            StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchAccuratePassEmptySquare))),
+            "{:?}", out.published);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::PassAccurate(_))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::PassFumble(false))));
+    }
+
+    /// `bb2016/StepPass.executeStep`, ACCURATE, the four ball / bomb x catcher branches.
+    #[test]
+    fn an_accurate_pass_publishes_the_catch_mode_of_its_catcher() {
+        use ffb_model::enums::PlayerState;
+        let run = |bomb: bool, catcher: Option<PlayerState>| {
+            let mut game = make_game_with_thrower(3);
+            if bomb { game.thrower_action = Some(PlayerAction::ThrowBomb); }
+            if let Some(state) = catcher {
+                let pc = game.pass_coordinate.unwrap();
+                game.field_model.set_player_coordinate("c1", pc);
+                game.field_model.set_player_state("c1", state);
+            }
+            let mut step = make_step();
+            step.roll = 6;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStep);
+            let mode = out.published.iter().find_map(|p| match p {
+                StepParameter::CatchScatterThrowInMode(m) => Some(*m), _ => None }).unwrap();
+            let accurate = out.published.iter().any(|p| matches!(p, StepParameter::PassAccurate(true)));
+            (mode, accurate)
+        };
+        let standing = PlayerState::new(ffb_model::enums::PS_STANDING);
+        let prone = PlayerState::new(ffb_model::enums::PS_PRONE);
+        assert_eq!(run(false, Some(standing)), (CatchScatterThrowInMode::CatchAccuratePass, true));
+        assert_eq!(run(false, Some(prone)), (CatchScatterThrowInMode::CatchMissedPass, false));
+        assert_eq!(run(false, None), (CatchScatterThrowInMode::CatchAccuratePassEmptySquare, false));
+        assert_eq!(run(true, Some(standing)), (CatchScatterThrowInMode::CatchAccurateBomb, false));
+        assert_eq!(run(true, Some(prone)), (CatchScatterThrowInMode::CatchBomb, false));
+        assert_eq!(run(true, None), (CatchScatterThrowInMode::CatchAccurateBombEmptySquare, false));
     }
 
     #[test]
@@ -1276,8 +1332,7 @@ mod tests {
         step.pass_result = Some(PassResult::ACCURATE);
         step.minimum_roll = 4; // skip re-roll
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::GotoLabel);
-        assert_eq!(out.goto_label.as_deref(), Some("end"));
+        assert_eq!(out.action, StepAction::NextStep);
     }
 
     #[test]
@@ -1384,9 +1439,8 @@ mod tests {
         let mut step = make_step();
         step.roll = 3;
         let out = step.start(&mut game, &mut GameRng::new(0));
-        // effective = 3 - 0 = 3 >= PA(3) → ACCURATE → goto end
-        assert_eq!(out.action, StepAction::GotoLabel);
-        assert_eq!(out.goto_label.as_deref(), Some("end"));
+        // effective = 3 - 0 = 3 >= PA(3) → ACCURATE → next step
+        assert_eq!(out.action, StepAction::NextStep);
     }
 
     #[test]

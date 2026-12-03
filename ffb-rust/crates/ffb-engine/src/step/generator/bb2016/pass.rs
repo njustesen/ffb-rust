@@ -60,32 +60,14 @@ impl Pass {
             StepParameter::GotoLabelOnFailure(fl.into()),
         ]);
         // 12 PASS [PASS]
-        // On an ACCURATE pass the shared StepPass does goto(GotoLabelOnEnd) after publishing
-        // PASS_ACCURATE. bb2020+ route that to StepResolvePass (which turns PASS_ACCURATE into
-        // CATCH_ACCURATE_PASS so the receiver rolls a catch); the bb2016 sequence sent it straight to
-        // END_PASSING, so an accurate pass never triggered the catch (amazon seed9 i=2: home_03's
-        // accurate pass — Java rolls the receiver catch d6, Rust skipped it → 1 die short → desync).
-        // Route the accurate branch through StepResolvePass (the missed/fumble branch still uses
-        // GotoLabelOnMissedPass → StepMissedPass, unchanged).
-        // A SAVED_FUMBLE (bb2016 Safe Throw registers `dontDropFumbles`) goes to END_PASSING:
-        // `bb2016/StepPass.handleFailedPass` ends it with
-        // `setNextAction(GOTO_LABEL, state.goToLabelOnEnd)` and bb2016's GOTO_LABEL_ON_END *is*
-        // `IStepLabel.END_PASSING` — the ball is put back on the thrower and the pass sequence is
-        // over, with no catch and no scatter. Rust re-points GOTO_LABEL_ON_END at RESOLVE_PASS
-        // (see above), so the saved-fumble target has to be named separately or it is lost: the
-        // shared step jumped to the EMPTY label and the driver stopped dispatching for the rest of
-        // the game (high_elf bb2016 @1.0 seed 94 — 19 Rust steps against Java's 164, every hash
-        // matching up to the stall). bb2020/bb2025 name the key themselves; only bb2016's Java
-        // `init` does not accept it, which is exactly why it needs supplying here.
+        // `bb2016/StepPass` picks the catch mode of an ACCURATE pass itself and goes to the next
+        // step (the jump below); a SAVED_FUMBLE goes to GOTO_LABEL_ON_END. There is no
+        // RESOLVE_PASS step in BB2016.
         seq.add_labelled(StepId::Pass, labels::PASS, vec![
-            StepParameter::GotoLabelOnEnd(labels::RESOLVE_PASS.into()),
+            StepParameter::GotoLabelOnEnd(fl.into()),
             StepParameter::GotoLabelOnMissedPass(labels::MISSED_PASS.into()),
-            StepParameter::GotoLabelOnSavedFumble(fl.into()),
         ]);
-        // 13 GOTO_LABEL → SCATTER_BALL (StepPass fall-through, e.g. a saved fumble)
-        seq.jump(labels::SCATTER_BALL);
-        // 13b RESOLVE_PASS: accurate pass → publish CATCH_ACCURATE_PASS, then resolve the catch.
-        seq.add_labelled(StepId::ResolvePass, labels::RESOLVE_PASS, vec![]);
+        // 13 GOTO_LABEL → SCATTER_BALL (an accurate pass, a fumble)
         seq.jump(labels::SCATTER_BALL);
         // 14 HAIL_MARY_PASS [HAIL_MARY_PASS]
         seq.add_labelled(StepId::HailMaryPass, labels::HAIL_MARY_PASS, vec![
@@ -149,19 +131,20 @@ mod tests {
     ///   getResult().setNextAction(StepAction.GOTO_LABEL, state.goToLabelOnEnd);   // = END_PASSING
     /// }
     /// ```
-    /// Rust re-points this step's GOTO_LABEL_ON_END at RESOLVE_PASS so an accurate pass reaches
-    /// the catch, so the saved-fumble target must be named separately — otherwise the shared step
-    /// jumps to an empty label and the driver stops dispatching (high_elf bb2016 @1.0 seed 94).
+    /// `bb2016/Pass.java` gives PASS `GOTO_LABEL_ON_END = END_PASSING` and nothing for a saved
+    /// fumble, and lists no RESOLVE_PASS step.
     #[test]
     fn pass_saved_fumble_goes_to_end_passing() {
         let steps = Pass::build_sequence(&PassParams::default());
         let p = steps.iter().find(|s| s.step_id == StepId::Pass && s.label.is_some()).unwrap();
-        let saved = p.params.iter().find_map(|prm| match prm {
-            StepParameter::GotoLabelOnSavedFumble(l) => Some(l.clone()),
+        let end = p.params.iter().find_map(|prm| match prm {
+            StepParameter::GotoLabelOnEnd(l) => Some(l.clone()),
             _ => None,
         });
-        assert_eq!(saved.as_deref(), Some(labels::END_PASSING),
+        assert_eq!(end.as_deref(), Some(labels::END_PASSING),
             "a bb2016 saved fumble ends the pass sequence — no catch, no scatter");
+        assert!(!p.params.iter().any(|prm| matches!(prm, StepParameter::GotoLabelOnSavedFumble(_))));
+        assert!(!steps.iter().any(|s| s.step_id == StepId::ResolvePass));
     }
 
     #[test]
