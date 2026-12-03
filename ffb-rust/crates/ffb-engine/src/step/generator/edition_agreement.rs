@@ -56,6 +56,10 @@ mod tests {
         compare!(diffs, catch_of_the_day, CatchOfTheDay, CatchOfTheDayParams);
         compare!(diffs, black_ink, BlackInk, BlackInkParams);
         compare!(diffs, baleful_hex, BalefulHex, BalefulHexParams);
+        // `FFB_GEN_DIFF=<file>` writes the two step lists of every differing type to that file.
+        if let Ok(path) = std::env::var("FFB_GEN_DIFF") {
+            std::fs::write(path, diffs.join("\n")).expect("write FFB_GEN_DIFF");
+        }
         let differing: Vec<&str> = diffs.iter().map(|d| d.split(':').next().unwrap()).collect();
         assert_eq!(differing, KNOWN, "\n{}", diffs.join("\n"));
     }
@@ -82,7 +86,7 @@ mod tests {
     /// test compares ids and labels only), point the BB2020 steps at it, gate with a roster
     /// that uses it, remove the name here".
     const KNOWN: &[&str] = &[
-        "block", "blitz_block", "foul", "move_", "select", "throw_team_mate",
+        "block", "blitz_block", "select", "throw_team_mate",
         "treacherous", "throw_keg", "raiding_party", "catch_of_the_day", "black_ink", "baleful_hex",
     ];
 }

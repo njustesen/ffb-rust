@@ -50,6 +50,8 @@ impl Foul {
             .with_rules(params.rules)
             .with_failure_label(fl)
             .with_eventual_defender(params.fouled_defender_id.clone())
+            // `generator/bb2020/Foul.java:34`: SET_DEFENDER(fouledDefenderId) unconditionally.
+            .set_defender_always(params.rules == ffb_model::enums::Rules::Bb2020)
             .add_to(&mut seq);
 
         // 3 FOUL_CHAINSAW (goto APOTHECARY_ATTACKER on failure)

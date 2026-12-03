@@ -58,6 +58,9 @@ impl Move {
             .with_failure_label(fl)
             .with_eventual_defender(params.gaze_victim_id.clone())
             .prevent_null_defender()
+            // `generator/bb2020/Move.java:36`: SET_DEFENDER(gazeVictimId, IGNORE_NULL_VALUE)
+            // unconditionally (a no-op without a gaze victim).
+            .set_defender_always(params.rules == ffb_model::enums::Rules::Bb2020)
             .add_to(&mut seq);
 
         // 16 FOUL_APPEARANCE + 17 DUMP_OFF -- BB2025 ONLY.
