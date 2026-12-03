@@ -222,6 +222,7 @@ impl StepApothecaryMultiple {
                 r.set_already_reported(false);
             }
             let mut results_to_keep = Vec::new();
+            let mut regeneration_group = Vec::new();
             let drained: Vec<Box<InjuryResult>> = self.injury_results.drain(..).collect();
             for r in drained {
                 let player_id = r.injury_context().defender_id.clone();
@@ -247,8 +248,18 @@ impl StepApothecaryMultiple {
                     }
                     _ => r.passed_regeneration(),
                 }
-                results_to_keep.push(r);
+                if can_regen {
+                    regeneration_group.push(r);
+                } else {
+                    results_to_keep.push(r);
+                }
             }
+            // Java: `regenerationGroups.getOrDefault(false, ..)` goes into regenerationFailedResults
+            // FIRST, then the `true` group -- the players who can roll to save from an injury come
+            // last, whatever the order of the blocks. Every later pass (the cas-roll reports, the
+            // apothecary groups, applyTo) walks that list (dwarf v orc + Grim Ironjaw bb2025 seed
+            // 18: a Troll and a Black Orc down, Java reports the Black Orc first).
+            results_to_keep.extend(regeneration_group);
             self.regeneration_failed_results = results_to_keep;
         }
 
