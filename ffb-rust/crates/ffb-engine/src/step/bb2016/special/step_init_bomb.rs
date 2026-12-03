@@ -22,7 +22,10 @@ use ffb_model::util::rng::GameRng;
 use ffb_model::report::report_bomb_out_of_bounds::ReportBombOutOfBounds;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::generator::bb2016::special_effect::{SpecialEffect as SpecialEffectGenerator, SpecialEffectParams};
+// The SpecialEffect sequence every live edition builds (the shared generator), not the
+// never-run `generator::bb2016` copy.
+use crate::step::generator::bb2025::SpecialEffect as SpecialEffectGenerator;
+use crate::step::generator::bb2025::special_effect::SpecialEffectParams;
 
 /// Java: `StepInitBomb` (bb2016/special).
 pub struct StepInitBomb {
@@ -72,29 +75,43 @@ impl StepInitBomb {
                 // Java: game.getFieldModel().add(new BloodSpot(fBombCoordinate, new PlayerState(HIT_BY_BOMB)))
                 game.field_model.bloodspots.push(ffb_model::model::blood_spot::BloodSpot::new(coord, ffb_model::enums::PlayerState::new(ffb_model::enums::PS_HIT_BY_BOMB)));
 
-                // Collect affected players: the bomb square + all 8 adjacent squares.
-                let mut coords = vec![coord];
-                coords.extend(game.field_model.adjacent_on_pitch(coord));
-                let affected: Vec<String> = coords.iter()
-                    .filter_map(|c| game.field_model.player_at(*c).cloned())
+                // Java: targetCoordinates = findAdjacentCoordinates(fBombCoordinate, FIELD, 1, true)
+                // -- y outer, x inner, the bomb square in its place in the MIDDLE of the list --
+                // walked from the END (`for (i = length - 1; i >= 0; i--)`), one SpecialEffect
+                // sequence pushed per player found. The order decides whose armour is rolled
+                // first (the same walk as bb2025 StepResolveBomb).
+                use ffb_model::types::{FieldCoordinate, FieldCoordinateBounds};
+                let mut target_coords: Vec<FieldCoordinate> = Vec::new();
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let candidate = FieldCoordinate::new(coord.x + dx, coord.y + dy);
+                        if FieldCoordinateBounds::FIELD.is_in_bounds(candidate) {
+                            target_coords.push(candidate);
+                        }
+                    }
+                }
+                let mut affected: Vec<(String, FieldCoordinate)> = target_coords.iter()
+                    .filter_map(|&c| game.field_model.player_at(c).map(|id| (id.to_string(), c)))
                     .collect();
+                affected.reverse();
 
-                let mut out = StepOutcome::next()
-                    .publish(StepParameter::BombExploded(true))
-                    .publish(StepParameter::CatcherId(None));
-                for player_id in affected {
+                // Java: publishParameter(BOMB_EXPLODED, true), then leaveStep(null) publishes
+                // CATCHER_ID.
+                let mut out = StepOutcome::next();
+                for (player_id, player_coord) in affected {
                     // Java: rollForEffect = !fBombCoordinate.equals(getPlayerCoordinate(player))
                     // — the player standing directly on the bomb square is always affected
                     // (no roll); only players on adjacent squares roll for effect.
-                    let roll_for_effect = game.field_model.player_coordinate(&player_id) != Some(coord);
+                    let roll_for_effect = player_coord != coord;
                     let seq = SpecialEffectGenerator::build_sequence(&SpecialEffectParams {
-                        special_effect: Some("BOMB".to_string()),
-                        player_id: Some(player_id),
+                        special_effect_key: "BOMB".into(),
+                        player_id,
                         roll_for_effect,
                     });
                     out = out.push_seq(seq);
                 }
-                out
+                out.publish(StepParameter::BombExploded(true))
+                    .publish(StepParameter::CatcherId(None))
             };
             return out;
         }

@@ -660,6 +660,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2016::step_end_turn::StepEndTurn::new()),
             StepId::EndBomb =>
                 return Box::new(crate::step::bb2016::special::step_end_bomb::StepEndBomb::new()),
+            StepId::InitBomb =>
+                return Box::new(crate::step::bb2016::special::step_init_bomb::StepInitBomb::new()),
             StepId::Pass =>
                 return Box::new(crate::step::bb2016::pass::step_pass::StepPass::new(String::new(), String::new(), String::new())),
             StepId::EndPassing =>

@@ -10,7 +10,7 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::generator::bb2025::end_player_action::{EndPlayerAction, EndPlayerActionParams};
-use crate::step::generator::bb2025::bomb::{Bomb, BombParams};
+use crate::step::generator::bb2016::bomb::{Bomb, BombParams};
 use crate::step::generator::bb2025::move_::{Move, MoveParams};
 use crate::step::generator::bb2025::pass::{Pass, PassParams};
 
@@ -186,7 +186,10 @@ impl StepEndPassing {
             let seq = Bomb::build_sequence(&BombParams {
                 catcher_id: catcher_for_bomb,
                 pass_fumble: self.pass_fumble,
-                // Java bb2016: `new Bomb.SequenceParams(gs, id, fPassFumble, false, false)`.
+                // Java bb2016: `new Bomb.SequenceParams(gs, id, fPassFumble, false, false)` --
+                // the bb2016 Bomb sequence: INIT_BOMB (which explodes the bomb itself),
+                // CATCH_SCATTER_THROW_IN, END_BOMB.
+                allow_move_after_pass: false,
                 dont_drop_fumble: false,
             });
             let mut outcome = StepOutcome::next().push_seq(seq);
