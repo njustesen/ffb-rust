@@ -119,12 +119,6 @@ pub struct StepApothecaryMultiple {
     pub injury_results: Vec<Box<InjuryResult>>,
     /// Java: regenerationFailedResults — populated after regeneration phase.
     pub regeneration_failed_results: Vec<Box<InjuryResult>>,
-    /// Java: gettingEvenResults — BB2025: SI players (defender ids) still to get even.
-    pub getting_even_results: Vec<String>,
-    /// Java: deadResults — BB2025: RIP players (defender ids) whose raise position is still open.
-    pub dead_results: Vec<String>,
-    /// Java: availableKeyWordsMap -- keyed by the defender id here (Java: the result's index).
-    pub available_keywords_map: HashMap<String, Vec<Keyword>>,
     /// Whether ACTING_TEAM init param was set.
     pub acting_team: Option<bool>,
     /// How many apothecaries have been consumed this step.
@@ -146,9 +140,6 @@ impl StepApothecaryMultiple {
             team_id: Some(team_id),
             injury_results: Vec::new(),
             regeneration_failed_results: Vec::new(),
-            getting_even_results: Vec::new(),
-            dead_results: Vec::new(),
-            available_keywords_map: HashMap::new(),
             acting_team: None,
             apos_used: 0,
             regeneration_done: false,
@@ -437,41 +428,6 @@ impl StepApothecaryMultiple {
         StepOutcome::next()
     }
 
-    /// Java `injuryMechanic.raisePositions(game.getOtherTeam(defender.getTeam()))`.
-    fn raise_positions_against(game: &Game, defender_id: &str) -> Vec<ffb_model::model::roster_position::RosterPosition> {
-        let raising_is_home = !game.team_home.has_player(defender_id);
-        let raising_team = if raising_is_home { &game.team_home } else { &game.team_away };
-        crate::step::util_server_injury::injury_mechanic_for(game.rules).raise_positions(raising_team, game.rules)
-    }
-
-    /// Java `checkGettingEven()`: NEXT_STEP when no keyword question is left, else the
-    /// SELECT_KEYWORD dialog for the first remaining player (CONTINUE).
-    fn check_getting_even(&mut self, game: &mut Game, out: StepOutcome) -> StepOutcome {
-        let Some(defender_id) = self.getting_even_results.first().cloned() else { return out };
-        let keywords = self.available_keywords_map.get(&defender_id).cloned().unwrap_or_default();
-        let prompt = crate::step::bb2025::shared::step_apothecary::show_getting_even_dialog(game, &defender_id, &keywords);
-        Self::waiting(out, prompt)
-    }
-
-    /// Java `checkRaiseDead()`: Getting Even when no position question is left, else the
-    /// RAISE_DEAD SELECT_POSITION dialog for the first dead player's raising team (CONTINUE).
-    fn check_raise_dead(&mut self, game: &mut Game, out: StepOutcome) -> StepOutcome {
-        let Some(defender_id) = self.dead_results.first().cloned() else { return self.check_getting_even(game, out) };
-        let raising_is_home = !game.team_home.has_player(&defender_id);
-        let raising_team_id = if raising_is_home { game.team_home.id.clone() } else { game.team_away.id.clone() };
-        let positions = Self::raise_positions_against(game, &defender_id);
-        let prompt = crate::step::bb2025::shared::step_apothecary::show_raise_dead_dialog(game, raising_team_id, &positions);
-        Self::waiting(out, prompt)
-    }
-
-    /// `out` (its pushes and events kept) turned into a CONTINUE waiting on `prompt`.
-    fn waiting(out: StepOutcome, prompt: ffb_model::prompts::AgentPrompt) -> StepOutcome {
-        let mut waiting = StepOutcome::cont().with_prompt(prompt);
-        waiting.pushes = out.pushes;
-        waiting.events = out.events;
-        waiting
-    }
-
     /// The TurnData of the step's team (Java `getTurnData()`).
     fn turn_data<'a>(&self, game: &'a mut Game) -> &'a mut ffb_model::model::turn_data::TurnData {
         if self.team_id.as_deref() == Some(game.team_home.id.as_str()) { &mut game.turn_data_home } else { &mut game.turn_data_away }
@@ -587,9 +543,6 @@ impl Default for StepApothecaryMultiple {
             team_id: None,
             injury_results: Vec::new(),
             regeneration_failed_results: Vec::new(),
-            getting_even_results: Vec::new(),
-            dead_results: Vec::new(),
-            available_keywords_map: HashMap::new(),
             acting_team: None,
             apos_used: 0,
             regeneration_done: false,
@@ -716,32 +669,6 @@ impl Step for StepApothecaryMultiple {
                         }
                     }
                 }
-            }
-            // Java CLIENT_KEYWORD_SELECTION: hideDialog, one GETTING_EVEN per chosen keyword
-            // (pushed in reverse), then the next Getting Even question or NEXT_STEP.
-            Action::KeywordSelection { player_id, keywords }
-                if self.getting_even_results.first() == Some(player_id) =>
-            {
-                crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
-                let mut out = StepOutcome::next();
-                for keyword in keywords.iter().rev() {
-                    out = out.push_seq(crate::step::bb2025::shared::step_apothecary::getting_even_sequence(player_id, Keyword::for_name(keyword)));
-                }
-                self.getting_even_results.remove(0);
-                return self.check_getting_even(game, out);
-            }
-            // Java CLIENT_POSITION_SELECTION: hideDialog, raise the first dead player as the chosen
-            // position, then the next Raise Dead question (or Getting Even).
-            Action::PositionSelection { positions, .. } if !self.dead_results.is_empty() => {
-                crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
-                let defender_id = self.dead_results.remove(0);
-                let mut out = StepOutcome::next();
-                if let Some(position_id) = positions.first() {
-                    for ev in crate::step::bb2025::shared::step_apothecary::raise_dead_player_as(game, &defender_id, position_id) {
-                        out = out.with_event(ev);
-                    }
-                }
-                return self.check_raise_dead(game, out);
             }
             _ => {}
         }
