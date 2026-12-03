@@ -197,14 +197,27 @@ impl StepBlockDodge {
         // Java: UtilServerDialog.hideDialog(getGameState()) -- before executeStepHooks.
         crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         if self.using_dodge.is_none() {
-            let defender_has_dodge = game
+            // The hooks run by priority: DodgeBehaviour (1), then WatchOutBehaviour (2, which
+            // needs the skill UNUSED). The first one the defender qualifies for shows the dialog;
+            // its answer clears askForSkill, so at most one question is put. Rust asked for Dodge
+            // only and applied Watch Out! silently (star tier on 20 seeds: renegades + Withergrasp
+            // Doubledrool v nippon bb2020 seed 15 -- Java's coach declined, Rust stood firm).
+            let ask_skill: Option<ffb_model::enums::SkillId> = game
                 .defender_id
                 .as_deref()
                 .and_then(|id| game.player(id))
-                .map(|p| p.has_skill(ffb_model::enums::SkillId::Dodge))
-                .unwrap_or(false);
+                .and_then(|p| {
+                    use ffb_model::enums::SkillId;
+                    if p.has_skill(SkillId::Dodge) {
+                        Some(SkillId::Dodge)
+                    } else if p.has_skill(SkillId::WatchOut) && !p.used_skills.contains(&SkillId::WatchOut) {
+                        Some(SkillId::WatchOut)
+                    } else {
+                        None
+                    }
+                });
             let old_has_tz = self.old_defender_state.map(|s| s.has_tacklezones()).unwrap_or(false);
-            if defender_has_dodge && self.ask_for_skill.unwrap_or(false) && old_has_tz {
+            if let (Some(skill), true, true) = (ask_skill, self.ask_for_skill.unwrap_or(false), old_has_tz) {
                 if let Some(defender_id) = game.defender_id.clone() {
                     // Java AbstractDodgingBehaviour: UtilServerDialog.showDialog(step.getGameState(),
                     //   new DialogSkillUseParameter(game.getDefenderId(), skill, 0), true)
@@ -213,7 +226,7 @@ impl StepBlockDodge {
                         ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
                             ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
                                 player_id: Some(defender_id.clone()),
-                                skill: Some(ffb_model::enums::SkillId::Dodge),
+                                skill: Some(skill),
                                 minimum_roll: 0,
                                 ..Default::default()
                             },
@@ -223,8 +236,9 @@ impl StepBlockDodge {
                     return StepOutcome::cont().with_prompt(
                         ffb_model::prompts::AgentPrompt::SkillUse {
                             player_id: defender_id,
-                            skill_id: ffb_model::enums::SkillId::Dodge as u16,
-                            skill_name: "Dodge".into(),
+                            skill_id: skill as u16,
+                            skill_name: if skill == ffb_model::enums::SkillId::Dodge { "Dodge".into() }
+                                else { format!("{:?}", skill) },
                         },
                     );
                 }
@@ -319,6 +333,53 @@ mod tests {
     /// stop_processing=true". True while the RANDOM contract answered a SKILL_USE for free; the
     /// heuristic spends two sampler draws on it, so a prompt Rust never emits parts the two RNG
     /// streams (amazon bb2025 seed 33, activation 124).
+    /// Java: WatchOutBehaviour is the same AbstractDodgingBehaviour (priority 2, the skill must be
+    /// unused). A risky push asks its owner too; a declined Watch Out! lets the player fall, a
+    /// used-up one is not asked about.
+    #[test]
+    fn a_risky_block_asks_the_defender_about_watch_out() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::prompts::AgentPrompt;
+        use ffb_model::enums::{SkillId, PS_FALLING};
+        use ffb_model::report::report_id::ReportId;
+        let mut game = make_game();
+        add_defender(&mut game, "def", PS_STANDING);
+        game.team_away.player_mut("def").unwrap()
+            .starting_skills.push(SkillWithValue { skill_id: SkillId::WatchOut, value: None });
+        game.defender_id = Some("def".into());
+
+        let mut step = StepBlockDodge::new();
+        step.old_defender_state = Some(PlayerState::new(PS_STANDING));
+        step.ask_for_skill = Some(true);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(
+            matches!(out.prompt, Some(AgentPrompt::SkillUse { ref skill_name, .. }) if skill_name == "WatchOut"),
+            "a risky push must ask, got {:?}", out.prompt
+        );
+        assert!(!game.report_list.has_report(ReportId::SKILL_USE), "nothing reported before the answer");
+        let out = step.handle_command(
+            &Action::UseSkill { skill_id: SkillId::WatchOut, use_skill: false }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(game.report_list.has_report(ReportId::SKILL_USE));
+        assert_eq!(game.field_model.player_state("def").unwrap().base(), PS_FALLING, "declined: the player falls");
+
+        // Already used this game: not asked, and no report (the hook returns at once).
+        let mut game = make_game();
+        add_defender(&mut game, "def", PS_STANDING);
+        {
+            let p = game.team_away.player_mut("def").unwrap();
+            p.starting_skills.push(SkillWithValue { skill_id: SkillId::WatchOut, value: None });
+            p.used_skills.insert(SkillId::WatchOut);
+        }
+        game.defender_id = Some("def".into());
+        let mut step = StepBlockDodge::new();
+        step.old_defender_state = Some(PlayerState::new(PS_STANDING));
+        step.ask_for_skill = Some(true);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.prompt.is_none());
+        assert!(!game.report_list.has_report(ReportId::SKILL_USE));
+    }
+
     #[test]
     fn a_risky_block_asks_the_defender_about_dodge() {
         use ffb_model::model::skill_def::SkillWithValue;
