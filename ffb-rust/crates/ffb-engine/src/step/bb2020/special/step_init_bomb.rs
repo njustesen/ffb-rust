@@ -252,8 +252,41 @@ impl StepInitBomb {
             if self.bomb_coordinate.is_none() && !self.dont_drop_fumble {
                 bomb_out = true;
             }
-            let mut catch_bomb = false;
+            let catch_bomb = false;
+            // Java bb2020 StepInitBomb explodes the bomb ITSELF (the bb2020 Bomb sequence has no
+            // RESOLVE_BOMB step):
+            //   setBombCoordinate(null); add(new BloodSpot(coord, HIT_BY_BOMB));
+            //   targetCoordinates = findAdjacentCoordinates(coord, FIELD, 1, true), walked from the
+            //   END; one SpecialEffect sequence (BOMB, rollForEffect = not on the bomb square) per
+            //   player found; publishParameter(BOMB_EXPLODED, true).
+            let mut explosion: Vec<Vec<crate::step::framework::SequenceStep>> = Vec::new();
+            let mut exploded = false;
             if let Some(bomb_coord) = self.bomb_coordinate {
+                game.field_model.bomb_coordinate = None;
+                game.field_model.bloodspots.push(ffb_model::model::blood_spot::BloodSpot::new(
+                    bomb_coord, ffb_model::enums::PlayerState::new(ffb_model::enums::PS_HIT_BY_BOMB)));
+                let mut target_coords: Vec<FieldCoordinate> = Vec::new();
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let candidate = FieldCoordinate::new(bomb_coord.x + dx, bomb_coord.y + dy);
+                        if FieldCoordinateBounds::FIELD.is_in_bounds(candidate) {
+                            target_coords.push(candidate);
+                        }
+                    }
+                }
+                let mut affected: Vec<(String, FieldCoordinate)> = target_coords.iter()
+                    .filter_map(|&c| game.field_model.player_at(c).map(|id| (id.to_string(), c)))
+                    .collect();
+                affected.reverse();
+                for (player_id, player_coord) in affected {
+                    use crate::step::generator::bb2020::special_effect::{SpecialEffect, SpecialEffectParams};
+                    explosion.push(SpecialEffect::build_sequence(&SpecialEffectParams {
+                        special_effect_key: "BOMB".into(),
+                        player_id,
+                        roll_for_effect: player_coord != bomb_coord,
+                    }));
+                }
+                exploded = true;
                 // Java: `game.getOptions().getOptionWithDefault(BOMB_BOUNCES_ON_EMPTY_SQUARES)`
                 // — the factory DEFAULT is true. Reading the raw store with `is_enabled` returned
                 // false whenever the option was simply unset, so the empty-square bounce d8 never
@@ -279,7 +312,14 @@ impl StepInitBomb {
                 });
             }
             // Java: leaveStep(null) → publishParameter(CATCHER_ID=null); NEXT_STEP
-            let mut outcome = StepOutcome::next().publish(StepParameter::CatcherId(None));
+            let mut outcome = StepOutcome::next();
+            for seq in explosion {
+                outcome = outcome.push_seq(seq);
+            }
+            if exploded {
+                outcome = outcome.publish(StepParameter::BombExploded(true));
+            }
+            outcome = outcome.publish(StepParameter::CatcherId(None));
             if catch_bomb {
                 outcome = outcome.publish(StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchBomb));
                 // Java: `if (explodeSkill != null) { publishParameter(new StepParameter(SKIP, false)); }`
@@ -310,6 +350,36 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+    }
+
+    /// Java bb2020 StepInitBomb explodes the bomb itself: the reversed
+    /// `findAdjacentCoordinates(bomb, FIELD, 1, true)` walk, one bb2020 SpecialEffect sequence
+    /// (SPECIAL_EFFECT, PLACE_BALL, APOTHECARY, NEXT_STEP -- no STEADY_FOOTING) per player, the
+    /// player ON the bomb square without a roll, BOMB_EXPLODED published.
+    #[test]
+    fn the_explosion_pushes_one_bb2020_special_effect_sequence_per_player_in_reversed_walk_order() {
+        use ffb_model::model::player::Player;
+        let mut game = make_game();
+        let bomb = FieldCoordinate::new(5, 5);
+        game.field_model.bomb_coordinate = Some(bomb);
+        for (id, c) in [("first", FieldCoordinate::new(4, 4)), ("centre", bomb), ("last", FieldCoordinate::new(6, 6))] {
+            game.team_home.players.push(Player { id: id.into(), ..Default::default() });
+            game.field_model.set_player_coordinate(id, c);
+        }
+        let mut step = StepInitBomb::new("end".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(game.field_model.bomb_coordinate.is_none());
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BombExploded(true))));
+        let order: Vec<(String, bool)> = out.pushes.iter().map(|seq| {
+            assert!(!seq.iter().any(|s| s.step_id == StepId::SteadyFooting));
+            assert!(seq.iter().any(|s| s.step_id == StepId::PlaceBall));
+            let params = &seq[0].params;
+            let id = params.iter().find_map(|p| match p {
+                StepParameter::PlayerId(id) => Some(id.clone()), _ => None }).unwrap();
+            (id, params.iter().any(|p| matches!(p, StepParameter::RollForEffect(true))))
+        }).collect();
+        assert_eq!(order, vec![("last".to_string(), true), ("centre".to_string(), false), ("first".to_string(), true)]);
     }
 
     #[test]
