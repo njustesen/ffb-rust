@@ -242,13 +242,8 @@ impl StepBlockRoll {
                 // Java: !UtilServerReRoll.useReRoll(this, getReRollSource(), player)
                 // bb2020 `StepBlockRoll.executeStep` never calls useReRoll for BRAWLER,
                 // UNSTOPPABLE_MOMENTUM or SAVAGE_BLOW -- those re-roll unconditionally.
-                let is_bb2020 = game.rules == ffb_model::enums::Rules::Bb2020;
-                let skips_use = is_bb2020
-                    && matches!(canon_source(source_name), "Brawler" | "UnstoppableMomentum" | "SavageBlow");
                 let source = ReRollSource::new(source_name.as_str());
-                let consumed = if skips_use {
-                    true
-                } else {
+                let consumed = {
                     let (consumed, evs) = use_reroll_with_events(game, &source, &player_id, rng);
                     reroll_events = evs;
                     consumed
@@ -257,9 +252,6 @@ impl StepBlockRoll {
                     do_roll = false;
                     // bb2020: a failed Pro still uses up its die --
                     // `reRolledDiceIndexes = add(reRolledDiceIndexes, proIndex)`.
-                    if is_bb2020 && source_name == "Pro" {
-                        self.re_rolled_dice_indexes.push(self.die_index);
-                    }
                     // Java: showBlockRollDialog(false) — source was non-null
                 }
             } else {
@@ -277,10 +269,6 @@ impl StepBlockRoll {
             }
             let source = self.re_roll_source.clone();
             match source.as_deref() {
-                Some("Brawler") if game.rules == ffb_model::enums::Rules::Bb2020 => {
-                    // Java bb2020 `handleBrawler`: the first BOTH_DOWN not already re-rolled.
-                    self.handle_brawler_bb2020(game, rng);
-                }
                 Some("Brawler") => {
                     // Java: actingPlayer.markSkillUsed(BRAWLER, SINGLE_BOTH_DOWN) unless the option
                     // allows Brawler on both blocks (bb2025 useReRoll marks only tracked skills).
@@ -426,29 +414,6 @@ impl StepBlockRoll {
             .any(|id| id.properties().contains(&property) && unused_id(id));
         let results: Vec<BlockResult> = self.block_roll.iter().map(|r| block_result_for_roll(*r)).collect();
 
-        if game.rules == ffb_model::enums::Rules::Bb2020 {
-            let source = self.re_roll_source.as_deref();
-            let skill_source = |property: &str| player.skill_id_with_property(property)
-                .map(|id| source == Some(id.class_name()))
-                .unwrap_or(false);
-            let single_die_used = skill_source(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
-            let single_block_die_used = skill_source(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ);
-            let any_block_dice_used = skill_source(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE);
-            let dice_left = self.block_roll.len() > self.re_rolled_dice_indexes.len();
-            let pro = (source.is_none()
-                    || ((source == Some("Brawler") || single_die_used || single_block_die_used || any_block_dice_used)
-                        && dice_left))
-                && unused(NamedProperties::CAN_REROLL_ONCE_PER_TURN);
-            let brawler = !blitzing
-                && player.has_skill_property(NamedProperties::CAN_REROLL_SINGLE_BOTH_DOWN)
-                && self.brawler_index < 0
-                && (source.is_none()
-                    || ((source == Some("Pro") || single_die_used || single_block_die_used || any_block_dice_used)
-                        && dice_left))
-                && results.iter().enumerate().any(|(i, r)| *r == BlockResult::BothDown
-                    && !self.re_rolled_dice_indexes.contains(&(i as i32)));
-            return (brawler, pro);
-        }
 
         if self.re_roll_source.is_some() {
             return (false, false);
@@ -495,19 +460,6 @@ impl StepBlockRoll {
             id.category_and_name_for(game.rules).1.to_string()
         };
 
-        if game.rules == ffb_model::enums::Rules::Bb2020 {
-            let some_dice = self.re_roll_source.as_deref() != Some("TRR")
-                && self.block_roll.len() > self.re_rolled_dice_indexes.len();
-            let single = if blitzing && some_dice {
-                unused_with(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ)
-                    .and_then(|_| player.skill_id_with_property(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ))
-                    .map(source_name)
-            } else {
-                None
-            };
-            let multi = some_dice && unused_with(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE).is_some();
-            return (single, multi);
-        }
 
         if self.re_roll_source.is_some() {
             return (None, false);
@@ -625,19 +577,6 @@ impl StepBlockRoll {
         // team, single-use, Pro, Consummate, Brawler, the blitz single-die skill and any-dice.
         // With no re-roll source set (guarded above) every "after a re-roll" clause is moot and
         // `reRolledDiceIndexes` is empty, so each option reduces to its availability.
-        if game.rules == ffb_model::enums::Rules::Bb2020 {
-            use crate::util::util_server_re_roll::UtilServerReRoll;
-            let brawler = !blitzing
-                && player.has_skill_property(NamedProperties::CAN_REROLL_SINGLE_BOTH_DOWN)
-                && results.contains(&Some(BlockResult::BothDown));
-            return UtilServerReRoll::is_team_re_roll_available(game, player)
-                || UtilServerReRoll::is_single_use_re_roll_available(game, player)
-                || unused(NamedProperties::CAN_REROLL_ONCE_PER_TURN)
-                || unused(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
-                || brawler
-                || (blitzing && unused(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ))
-                || unused(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE);
-        }
 
         // singleBlock (SINGLE_BLOCK_DIE), in Java's if/else order.
         let single_block = (Self::block_would_knock_down_attacker(game, player, blitzing, &results, self.nr_of_dice < 0)
@@ -691,11 +630,6 @@ impl StepBlockRoll {
     fn show_block_roll_dialog(&self, game: &mut Game, no_re_roll_used: bool) {
         use ffb_model::enums::ReRollProperty;
         use std::collections::HashMap;
-        if game.rules != ffb_model::enums::Rules::Bb2025 {
-            // DEVIATION: the bb2020/bb2016 Java steps show a different block dialog; the GUI
-            // server runs bb2025 only.
-            return;
-        }
         let mut properties: Vec<ReRollProperty> = Vec::new();
         let mut action_to_source: Vec<(&'static str, String)> = Vec::new();
         if self.re_roll_source.is_none() {
@@ -934,13 +868,8 @@ impl StepBlockRoll {
                 if let Some(slot) = self.block_roll.get_mut(self.die_index as usize) {
                     *slot = new_die;
                 }
-                if game.rules == ffb_model::enums::Rules::Bb2020 {
-                    self.re_rolled_dice_indexes.push(self.die_index);
-                }
             }
-        } else if matches!(canon_source(source), "UnstoppableMomentum" | "LordOfChaos" | "WorkingInTandem" | "WoodlandFury")
-            && (game.rules != ffb_model::enums::Rules::Bb2020 || canon_source(source) == "UnstoppableMomentum")
-        {
+        } else if matches!(canon_source(source), "UnstoppableMomentum" | "LordOfChaos" | "WorkingInTandem" | "WoodlandFury") {
             // Java: these also replace a single die at dieIndex
             if self.die_index >= 0 {
                 let new_die = rng.d6();
@@ -956,9 +885,6 @@ impl StepBlockRoll {
                 }
                 if let Some(slot) = self.block_roll.get_mut(self.die_index as usize) {
                     *slot = new_die;
-                }
-                if game.rules == ffb_model::enums::Rules::Bb2020 {
-                    self.re_rolled_dice_indexes.push(self.die_index);
                 }
             }
         } else if canon_source(source) == "SavageBlow" && !self.dice_indexes.is_empty() {
@@ -976,9 +902,6 @@ impl StepBlockRoll {
             for (pos, &idx) in self.dice_indexes.iter().enumerate() {
                 if let Some(slot) = self.block_roll.get_mut(idx) {
                     *slot = new_dice[pos];
-                }
-                if game.rules == ffb_model::enums::Rules::Bb2020 {
-                    self.re_rolled_dice_indexes.push(idx as i32);
                 }
             }
         } else {
@@ -1660,7 +1583,7 @@ mod tests {
         let step = preset(vec![1, 1]);
         assert_eq!(step.explicit_die_options(&game), (None, true));
 
-        for rules in [Rules::Bb2025, Rules::Bb2020] {
+        for rules in [Rules::Bb2025] {
             let mut game = skill_game(rules, &[SkillId::UnstoppableMomentum]);
             let step = preset(vec![1, 2]);
             assert_eq!(step.explicit_die_options(&game), (None, false), "{rules:?}: not blitzing");
@@ -1669,18 +1592,10 @@ mod tests {
                 (Some("Unstoppable Momentum".to_string()), false), "{rules:?}: blitzing");
         }
 
-        // bb2025 builds nothing once a source is set; bb2020 keeps the multi-dice option while
-        // a die is left that no skill re-roll replaced.
+        // bb2025 builds nothing once a source is set.
         let game = skill_game(Rules::Bb2025, &[SkillId::SavageBlow]);
         let mut step = preset(vec![1, 1]);
         step.re_roll_source = Some("TRR".into());
-        assert_eq!(step.explicit_die_options(&game), (None, false));
-        let game = skill_game(Rules::Bb2020, &[SkillId::SavageBlow]);
-        let mut step = preset(vec![1, 1]);
-        step.re_roll_source = Some("Pro".into());
-        step.re_rolled_dice_indexes = vec![0];
-        assert_eq!(step.explicit_die_options(&game), (None, true));
-        step.re_rolled_dice_indexes = vec![0, 1];
         assert_eq!(step.explicit_die_options(&game), (None, false));
     }
 
@@ -1698,20 +1613,6 @@ mod tests {
             Action::UseReRoll { use_reroll: false });
         assert_eq!(block_skill_reroll_answer(&[2, 1], false, false, false, None, true),
             Action::UseReRoll { use_reroll: false });
-    }
-
-    /// bb2020 Java executes Savage Blow without useReRoll, so the step itself marks the skill used
-    /// and records every replaced die; the report names Java's source ("Savage Blow").
-    #[test]
-    fn bb2020_savage_blow_marks_used_and_records_dice() {
-        let mut game = skill_game(Rules::Bb2020, &[SkillId::SavageBlow]);
-        let mut rng = GameRng::new(7);
-        let mut step = preset(vec![1, 1]);
-        step.handle_command(&Action::UseMultiBlockDiceReRoll { dice_indexes: vec![0, 1] }, &mut game, &mut rng);
-        assert_eq!(step.re_roll_source.as_deref(), Some("Savage Blow"));
-        assert_eq!(step.re_rolled_dice_indexes, vec![0, 1]);
-        assert!(game.player("atk").unwrap().used_skills.contains(&SkillId::SavageBlow)
-            || game.acting_player.used_skills.contains(&SkillId::SavageBlow));
     }
 
     /// bb2025 `showBlockRollDialog` maps SINGLE_BOTH_DOWN to Brawler only while a Both Down
@@ -1765,23 +1666,6 @@ mod tests {
         let json: Vec<String> = game.report_list.get_reports().iter()
             .filter_map(|r| r.to_json()).map(|j| j.to_string()).collect();
         assert!(json.iter().any(|j| j.contains("reRoll") && j.contains("Pro")), "{json:?}");
-    }
-
-    /// bb2020 Brawler skips useReRoll, replaces a not-yet-re-rolled Both Down, and leaves Pro
-    /// open while a die remains un-re-rolled (`proReRollOption` after BRAWLER).
-    #[test]
-    fn bb2020_brawler_then_pro_stays_offered() {
-        let mut game = skill_game(Rules::Bb2020, &[SkillId::Brawler, SkillId::Pro]);
-        let mut step = preset(vec![2, 1]);
-        assert_eq!(step.skill_reroll_options(&game), (true, true));
-        step.handle_command(&Action::UseBrawler { target_id: None }, &mut game, &mut GameRng::new(5));
-        assert_eq!(step.brawler_index, 0);
-        assert_eq!(step.re_rolled_dice_indexes, vec![0]);
-        let (brawler, pro) = step.skill_reroll_options(&game);
-        assert!(!brawler, "Brawler is once per block");
-        assert!(pro, "one die is still un-re-rolled");
-        assert!(game.report_list.get_reports().iter().filter_map(|r| r.to_json())
-            .all(|j| !j.to_string().contains("\"reRoll\"")), "bb2020 Brawler never calls useReRoll");
     }
 
     /// The agents' fixed rule: own choice, every die bad; Brawler before Pro; Pro on a Skull.
