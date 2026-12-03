@@ -230,14 +230,6 @@ impl StepApplyKickoffResult {
             KickoffResult::Charge           => self.handle_charge(game, rng),
             KickoffResult::DodgySnack       => self.handle_dodgy_snack(game, rng),
             KickoffResult::PitchInvasion    => self.handle_pitch_invasion(game, rng),
-            // BB2020 roll 10. Java `bb2020/StepApplyKickoffResult.handleBlitz`:
-            //   setAnimation(KICKOFF_BLITZ); getResult().setNextAction(GOTO_LABEL, fGotoLabelOnBlitz)
-            KickoffResult::Blitz if game.rules == ffb_model::enums::Rules::Bb2020 => {
-                StepOutcome::goto(&self.goto_label_on_blitz.clone())
-            }
-            // BB2020 roll 11. Java `bb2020/StepApplyKickoffResult.handleOfficiousRef`.
-            KickoffResult::OficiousRef if game.rules == ffb_model::enums::Rules::Bb2020 =>
-                self.handle_officious_ref(game, rng),
             // Variants no supported edition rolls here:
             KickoffResult::Blitz            |
             KickoffResult::Riot             |
@@ -445,19 +437,14 @@ impl StepApplyKickoffResult {
         // team's die) when the team holds a REROLL_CHEERING_FANS inducement (Team Mascot); the team
         // is listed in the report's `rerolled`. bb2020 has no such re-roll. (§Q2.8: a bought mascot,
         // halfling bb2025 seed 2 -- Java's third d6.)
-        let bb2025 = game.rules == Rules::Bb2025;
         let mut rerolled: Vec<String> = Vec::new();
         let mut roll_home = rng.d6();
-        if bb2025 && roll_home == 1
-            && game.turn_data_home.inducement_set.for_usage(Usage::REROLL_CHEERING_FANS).is_some()
-        {
+        if roll_home == 1 && game.turn_data_home.inducement_set.for_usage(Usage::REROLL_CHEERING_FANS).is_some() {
             rerolled.push(game.team_home.id.clone());
             roll_home = rng.d6();
         }
         let mut roll_away = rng.d6();
-        if bb2025 && roll_away == 1
-            && game.turn_data_away.inducement_set.for_usage(Usage::REROLL_CHEERING_FANS).is_some()
-        {
+        if roll_away == 1 && game.turn_data_away.inducement_set.for_usage(Usage::REROLL_CHEERING_FANS).is_some() {
             rerolled.push(game.team_away.id.clone());
             roll_away = rng.d6();
         }
@@ -473,62 +460,6 @@ impl StepApplyKickoffResult {
         // block assists. Gated here rather than by routing bb2020 to its own step file: that file
         // is staler than this one for the events they share (QuickSnap / SolidDefence / HighKick
         // are TODO there) and routing it regressed bb2020 human to 12/100.
-        if game.rules == ffb_model::enums::Rules::Bb2020 {
-            let use_league = game.options
-                .get_option_with_default(ffb_model::option::game_option_id::GameOptionId::INDUCEMENT_PRAYERS_USE_LEAGUE_TABLE)
-                .get_value_as_string() == "true";
-            let max_prayer_roll = if use_league { 16 } else { 8 };
-            // Java: `prayerFactory.availablePrayerRolls(ownInducements, opponentInducements)`
-            // (`PrayerFactory.java:35-41`) — the shuffled list EXCLUDES prayers the team already
-            // holds, and also any `affectsBothTeams()` prayer the OPPONENT holds. Rust shuffled the
-            // full 1..=max every time, so once any prayer had been granted the two engines shuffled
-            // lists of different LENGTH and picked different prayers (slann_fumbbl bb2020 seed 50:
-            // Java grants Bad Habits and rolls its d3, Rust grants a roll-free prayer and the whole
-            // dice stream shifts from there). This filter was impossible before granted prayers were
-            // recorded at all — see `bb2020/step_prayer.rs`.
-            let mut pick = |game: &mut Game, home_is_praying: bool| -> i32 {
-                let (own, opponent) = if home_is_praying {
-                    (&game.turn_data_home.inducement_set, &game.turn_data_away.inducement_set)
-                } else {
-                    (&game.turn_data_away.inducement_set, &game.turn_data_home.inducement_set)
-                };
-                let own: Vec<String> = own.get_prayers().iter().map(|s| s.to_string()).collect();
-                let opponent: Vec<String> = opponent.get_prayers().iter().map(|s| s.to_string()).collect();
-                let table = ffb_model::inducement::bb2020::prayers::Prayers::new();
-                let mut available: Vec<i32> = (1..=max_prayer_roll)
-                    .filter(|roll| match table.get_prayer(*roll) {
-                        Some(p) => {
-                            let name = p.name();
-                            !own.iter().any(|n| n == name)
-                                && !(p.affects_both_teams() && opponent.iter().any(|n| n == name))
-                        }
-                        None => true,
-                    })
-                    .collect();
-                ffb_model::util::java_random::collections_shuffle(&mut available, &mut *game.collections_rng.lock());
-                available[0]
-            };
-            let mut out = StepOutcome::next();
-            let (winner, available) = if total_home > total_away {
-                let roll = pick(game, true);
-                let team_id = game.team_home.id.clone();
-                out = out.push_seq(vec![crate::step::framework::SequenceStep::with_params(StepId::Prayer, vec![
-                    StepParameter::PrayerRoll(roll), StepParameter::TeamId(team_id.clone())])]);
-                (team_id, true)
-            } else if total_away > total_home {
-                let roll = pick(game, false);
-                let team_id = game.team_away.id.clone();
-                out = out.push_seq(vec![crate::step::framework::SequenceStep::with_params(StepId::Prayer, vec![
-                    StepParameter::PrayerRoll(roll), StepParameter::TeamId(team_id.clone())])]);
-                (team_id, true)
-            } else {
-                (String::new(), false)
-            };
-            game.report_list.add(
-                ffb_model::report::bb2020::report_cheering_fans::ReportCheeringFans::new(
-                    winner, available, roll_home, roll_away));
-            return out.with_event(GameEvent::CheeringFans { home_roll: roll_home, away_roll: roll_away });
-        }
 
         // Java: winning team (or both on tie) gains 1 extra offensive block assist.
         let mut winner_ids: Vec<String> = Vec::new();
@@ -555,9 +486,8 @@ impl StepApplyKickoffResult {
         // (`step/bb2020/step_apply_kickoff_result.rs` states the rules correctly but is not the file
         // the driver dispatches). bb2020/StepApplyKickoffResult.handleBrilliantCoaching subtracts 1
         // for a banned coach, which the BB2025 twin does not.
-        let bb2020 = game.rules == Rules::Bb2020;
-        let ban_home = if bb2020 && game.turn_data_home.coach_banned { -1 } else { 0 };
-        let ban_away = if bb2020 && game.turn_data_away.coach_banned { -1 } else { 0 };
+        let ban_home = 0;
+        let ban_away = 0;
 
         let total_home = roll_home + game.team_home.assistant_coaches
             + game.turn_data_home.inducement_set.value(Usage::ADD_COACH) + ban_home;
@@ -570,8 +500,8 @@ impl StepApplyKickoffResult {
         // one; BB2020 uses a strict `>` on each side, so a tie gives NOBODY one. Running BB2025's
         // `>=` under BB2020 handed out two re-rolls Java never granted (ogre bb2020 seed 10: both
         // engines rolled 3 and 3, Java stayed r3,3 while Rust went to r4,4).
-        let home_gains = if bb2020 { total_home > total_away } else { total_home >= total_away };
-        let away_gains = if bb2020 { total_away > total_home } else { total_away >= total_home };
+        let home_gains = total_home >= total_away;
+        let away_gains = total_away >= total_home;
         // Java: winning team (or both on tie) gains +1 re-roll for the drive.
         // Java grants into the pool AND records it in the one-drive counter
         // (`bb2025/StepApplyKickoffResult.java:449-462`), so `StepEndTurn.removeReRollsLastingForDrive`
@@ -832,9 +762,7 @@ impl StepApplyKickoffResult {
     }
 
     fn handle_solid_defence(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        if game.rules == Rules::Bb2025 {
-            return self.handle_solid_defence_bb2025(game, rng);
-        }
+        return self.handle_solid_defence_bb2025(game, rng);
         if game.turn_mode == TurnMode::SolidDefence {
             if self.end_kickoff {
                 let moved_players = self.players_at_coordinates.keys()
@@ -900,13 +828,11 @@ impl StepApplyKickoffResult {
             // (amazon_vs_goblin bb2025 seed 3: Java 5, Rust 6). BB2020 keeps the bare roll + 3.
             // (bb2025 never reaches this branch: `handle_solid_defence` hands it to
             // `handle_solid_defence_bb2025`, the 1:1 player-choice flow.)
-            if game.rules == Rules::Bb2025 {
-                let other = if game.home_playing { &game.team_away } else { &game.team_home };
-                let eligible = self.players_at_coordinates.values()
-                    .filter(|c| UtilPlayer::find_adjacent_players_with_tacklezones(game, other, **c, false).is_empty())
-                    .count() as i32;
-                self.nr_of_players_allowed = self.nr_of_players_allowed.min(eligible);
-            }
+            let other = if game.home_playing { &game.team_away } else { &game.team_home };
+            let eligible = self.players_at_coordinates.values()
+                .filter(|c| UtilPlayer::find_adjacent_players_with_tacklezones(game, other, **c, false).is_empty())
+                .count() as i32;
+            self.nr_of_players_allowed = self.nr_of_players_allowed.min(eligible);
             game.set_turn_mode(TurnMode::SolidDefence);
             game.report_list.add(ReportSolidDefenceRoll::new(
                 Some(acting_team_id.clone()),
@@ -1305,9 +1231,7 @@ impl StepApplyKickoffResult {
             // Java Fanatic `12,8,Standing`, Rust `-1,-1,Ko`).
             // JD-008 (docs/JAVA_DEFECTS.md): with the fix, bb2025 hands the result on too, and
             // the sequence's apothecary step applies it as in bb2020.
-            if game.rules != ffb_model::enums::Rules::Bb2025
-                || game.defect_fixes.pitch_invasion_applies_chain_injury
-            {
+            if game.defect_fixes.pitch_invasion_applies_chain_injury {
                 params.extend(returned.into_iter().filter(|p| matches!(p, StepParameter::InjuryResult(_))));
             }
             events.push(GameEvent::KickoffPitchInvasionStun { player_id: id });
@@ -1392,44 +1316,6 @@ mod tests {
         }
         assert!(checked, "no seed in 0..40 reached the stun branch");
     }
-    /// A Pitch Invasion that stuns a Ball & Chain player must PUBLISH the chain injury, not just
-    /// roll it.
-    ///
-    /// Java's `dropPlayer` does not place a `placedProneCausesInjuryRoll` player STUNNED: it rolls
-    /// `InjuryTypeBallAndChain` (armour auto-broken, 2d6 injury) and PUBLISHES the InjuryResult,
-    /// which the kickoff sequence's `APOTHECARY(HOME)`/`(AWAY)` steps then apply —
-    /// `generator/mixed/Kickoff.java:45-46`, and that mixed sequence serves bb2016 AND bb2020
-    /// (bb2025's own generator has no apothecary there). Rust rolled the dice and DISCARDED the
-    /// returned parameter, so nothing applied it and the Fanatic stayed STANDING.
-    ///
-    /// It matters doubly because Ball & Chain registers `convertStunToKO`, so the chain injury's
-    /// Stunned becomes KNOCKED OUT. goblin bb2020 seeds 55 and 99, all three scales: Java's Fanatic
-    /// was `-1,-1,Ko` and Rust's `20,5,Standing` on the BALL's square, so the ball differed too.
-    #[test]
-    fn a_pitch_invasion_publishes_the_ball_and_chain_chain_injury() {
-        use ffb_model::enums::{PlayerState, PS_STANDING, SkillId};
-        use ffb_model::model::skill_def::SkillWithValue;
-        use ffb_model::types::FieldCoordinate;
-
-        // bb2020: the mixed Kickoff sequence has the apothecary steps that apply it.
-        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
-        let mut fanatic = ffb_model::model::player::Player {
-            id: "h1".into(), name: "Fanatic".into(), nr: 1, position_id: "pos".into(),
-            movement: 3, strength: 7, agility: 3, passing: 6, armour: 8,
-            ..Default::default()
-        };
-        fanatic.starting_skills = vec![SkillWithValue { skill_id: SkillId::BallAndChain, value: None }];
-        game.team_home.players.push(fanatic);
-        game.field_model.set_player_coordinate("h1", FieldCoordinate::new(13, 7));
-        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
-
-        let step = make_step();
-        let mut rng = GameRng::new(7);
-        let (events, params) = step.stun_random_standing_players(&mut game, &mut rng, true, 1);
-        assert_eq!(events.len(), 1, "the Fanatic must be the stunned player");
-        assert!(params.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))),
-            "the Ball & Chain chain injury must be PUBLISHED for the apothecary step to apply;              discarding it leaves the player STANDING where Java has it KO");
-    }
 
     /// bb2025's Java kickoff sequence has no apothecary step, so the Ball & Chain result that
     /// `dropPlayer` publishes is never consumed and the Fanatic stays STANDING; Rust runs the
@@ -1443,7 +1329,7 @@ mod tests {
         use ffb_model::model::skill_def::SkillWithValue;
         use ffb_model::types::FieldCoordinate;
 
-        for rules in [Rules::Bb2025, Rules::Bb2020] {
+        for rules in [Rules::Bb2025] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
             let mut fanatic = ffb_model::model::player::Player {
                 id: "h1".into(), name: "Fanatic".into(), nr: 1, position_id: "pos".into(),
@@ -1478,70 +1364,6 @@ mod tests {
     mod java_defect {
         use super::*;
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/java_defects/jd008_apply_kickoff_result.rs"));
-    }
-
-    /// Java's `handleOfficiousRef` picks BOTH targets before running `insertSteps` for either, so
-    /// on a tie the dice are `d11 home pick, d11 away pick, d6 home ref roll, d6 away ref roll`.
-    /// Interleaving pick→insertSteps→pick→insertSteps draws the same NUMBER of dice in a different
-    /// ORDER, so the stream stays aligned while the away pick reads the home ref die — a state-only
-    /// divergence that ejected the wrong player (lineman bb2020 seed 46: Java ejected away_03 on
-    /// `d11=3`, Rust ejected away_06 on `d11=6`).
-    #[test]
-    fn bb2020_officious_ref_picks_both_targets_before_rolling_either_ref_die() {
-        use ffb_model::model::player::Player;
-        use ffb_model::enums::{KickoffResult, PlayerState, Rules, PS_STANDING};
-        use ffb_model::types::FieldCoordinate;
-
-        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
-        for (side, x) in [(true, 5), (false, 20)] {
-            for n in 1..=11 {
-                let id = format!("{}_{n:02}", if side { "home" } else { "away" });
-                let team = if side { &mut game.team_home } else { &mut game.team_away };
-                team.players.push(Player { id: id.clone(), name: id.clone(), nr: n, ..Default::default() });
-                game.field_model.set_player_coordinate(&id, FieldCoordinate::new(x, n));
-                game.field_model.set_player_state(&id, PlayerState::new(PS_STANDING));
-            }
-        }
-
-        // Find a seed whose two fan-factor d6 rolls TIE, so both teams are targeted and all four
-        // remaining dice are drawn — that is the only case the phase order can be wrong in.
-        let seed = (0u64..500).find(|&s| {
-            let mut p = GameRng::new(s);
-            p.d6() == p.d6()
-        }).expect("some seed ties the two fan-factor d6 rolls");
-
-        // Replay the stream to learn what Java's ORDER implies: d6, d6, then BOTH d11 picks, then
-        // the two d6 ref rolls.
-        let (want_away_pick, want_away_ref) = {
-            let mut p = GameRng::new(seed);
-            p.d6(); p.d6();
-            let _home_pick = p.die(11);
-            let away_pick = p.die(11);
-            let _home_ref = p.d6();
-            let away_ref = p.d6();
-            (away_pick, away_ref)
-        };
-
-        let mut step = StepApplyKickoffResult::new("end".into(), "blitz".into());
-        step.kickoff_result = Some(KickoffResult::OficiousRef);
-        let mut rng = GameRng::new(seed);
-        step.start(&mut game, &mut rng);
-
-        // 2 fan-factor d6 + 2 d11 picks + 2 d6 ref rolls.
-        assert_eq!(rng.call_count, 6, "a tie targets both teams: 2 d6 + 2 d11 + 2 d6");
-
-        // The away victim must be the one named by the SECOND d11 — the interleaved version read
-        // the home team's ref d6 here instead and hit a different player.
-        let victim = format!("away_{:02}", want_away_pick);
-        let state = game.field_model.player_state(&victim)
-            .expect("the away victim has a state").base();
-        if want_away_ref == 1 {
-            assert_eq!(state, ffb_model::enums::PS_BANNED,
-                "away ref roll {want_away_ref} == 1 must BAN {victim}");
-        } else {
-            assert_eq!(state, ffb_model::enums::PS_STUNNED,
-                "away ref roll {want_away_ref} != 1 must STUN {victim}");
-        }
     }
 
     use super::*;
@@ -1661,7 +1483,7 @@ mod tests {
     #[test]
     fn brilliant_coaching_tie_follows_the_edition() {
         let seed = tied_d6_seed();
-        for (rules, expect_gain) in [(Rules::Bb2025, 1i32), (Rules::Bb2020, 0)] {
+        for (rules, expect_gain) in [(Rules::Bb2025, 1i32)] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
             game.team_home.assistant_coaches = 3;
             game.team_away.assistant_coaches = 3;
@@ -1684,7 +1506,7 @@ mod tests {
     #[test]
     fn brilliant_coaching_coach_ban_penalty_is_bb2020_only() {
         let seed = tied_d6_seed();
-        for rules in [Rules::Bb2020, Rules::Bb2025] {
+        for rules in [Rules::Bb2025] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
             game.team_home.assistant_coaches = 3;
             game.team_away.assistant_coaches = 3;
@@ -1713,44 +1535,6 @@ mod tests {
         step.kickoff_result = Some(KickoffResult::CheeringFans);
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-    }
-
-    /// Java `PrayerFactory.availablePrayerRolls(own, opponent)` excludes prayers the team already
-    /// holds. Rust shuffled the full 1..=max every time, so after any prayer had been granted the
-    /// two engines shuffled lists of different LENGTH and picked different prayers — which then
-    /// desynced the whole dice stream (slann_fumbbl bb2020 seed 50).
-    #[test]
-    fn bb2020_cheering_fans_prayer_pick_excludes_prayers_already_held() {
-        use ffb_model::enums::Rules;
-        // Same RNG + same cheering-fans outcome, differing only in what the winner already holds.
-        let pick_for = |already_held: Option<&str>| -> Option<i32> {
-            let mut game = Game::new(
-                crate::step::framework::test_team("home", 0),
-                crate::step::framework::test_team("away", 0),
-                Rules::Bb2020,
-            );
-            game.team_home.cheerleaders = 20; // guarantee home wins the cheer-off
-            if let Some(p) = already_held {
-                game.turn_data_home.inducement_set.add_prayer(p);
-            }
-            let mut step = make_step();
-            step.kickoff_result = Some(KickoffResult::CheeringFans);
-            let out = step.start(&mut game, &mut GameRng::new(7));
-            out.pushes.iter().flatten()
-                .find(|s| s.step_id == StepId::Prayer)
-                .and_then(|s| s.params.iter().find_map(|p| match p {
-                    StepParameter::PrayerRoll(r) => Some(*r),
-                    _ => None,
-                }))
-        };
-
-        let baseline = pick_for(None).expect("cheering fans must push a Prayer step");
-        // Excluding the prayer that baseline would have picked must change the pick.
-        let table = ffb_model::inducement::bb2020::prayers::Prayers::new();
-        let held = table.get_prayer(baseline).expect("baseline roll maps to a prayer").name();
-        let with_exclusion = pick_for(Some(held)).expect("a Prayer step is still pushed");
-        assert_ne!(with_exclusion, baseline,
-            "a prayer the team already holds must be filtered out of availablePrayerRolls");
     }
 
     #[test]

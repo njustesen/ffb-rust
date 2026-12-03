@@ -391,11 +391,11 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // vs BB2025 Charge / Dodgy Snack). `make_step_for` had NO `Rules::Bb2020` arm at all,
             // so every bb2020 step fell through to the bb2025 default and bb2020 games ran BB2025
             // kickoff rules.
-            // NOT ApplyKickoffResult: routing the whole step to the bb2020 file regressed human to
-            // 12/100 even with the prayer chain correct, because that file is STALER than the
-            // shared one for the events they have in common (its own header flags QuickSnap /
-            // SolidDefence / HighKick as TODO). Per the bb2016 campaign's lesson, edition-gate the
-            // ONE differing event inside the shared step instead — see `handle_cheering_fans`.
+            // ApplyKickoffResult: the bb2020 file was once a stale port (routing it measured
+            // 12/100); since R4.2 it is the parity-verified shared step with every edition gate
+            // resolved for BB2020, and the bb2025 file holds the BB2025 branches only.
+            StepId::ApplyKickoffResult =>
+                return Box::new(crate::step::bb2020::step_apply_kickoff_result::StepApplyKickoffResult::new(String::new(), String::new())),
             StepId::Prayer =>
                 return Box::new(crate::step::bb2020::StepPrayer::default()),
             // `STALLING_PLAYER` names two ENTIRELY DIFFERENT Java classes, not two versions of one:

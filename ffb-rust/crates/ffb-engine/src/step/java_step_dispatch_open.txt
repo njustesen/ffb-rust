@@ -1,4 +1,3 @@
-APPLY_KICKOFF_RESULT	bb2020	java=bb2020/StepApplyKickoffResult	rust=bb2025/StepApplyKickoffResult
 BLITZ_TURN	bb2016	java=bb2016/StepBlitzTurn	rust=bb2025/StepBlitzTurn
 DISPATCH_SCATTER_PLAYER	bb2020	java=bb2020/StepDispatchScatterPlayer	rust=bb2025/StepDispatchScatterPlayer
 END_BOMB	bb2016	java=bb2016/StepEndBomb	rust=mixed/StepEndBomb
