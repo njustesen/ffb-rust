@@ -173,9 +173,7 @@ impl StepDispatchScatterPlayer {
         let mut outcome = StepOutcome::next()
             .push_seq(seq)
             .publish(StepParameter::UsingBullseye(self.using_bullseye));
-        if game.rules != Rules::Bb2020 {
-            outcome = outcome.publish(StepParameter::IsKickedPlayer(self.is_kicked_player));
-        }
+        outcome = outcome.publish(StepParameter::IsKickedPlayer(self.is_kicked_player));
         outcome.publish(StepParameter::OldDefenderState(
             self.old_player_state.unwrap_or(PlayerState(0)),
         ))
@@ -200,7 +198,7 @@ mod tests {
     /// InjuryTypeKTMCrowd / kickPlayer arms are unreachable, while under BB2025 it is true.
     #[test]
     fn is_kicked_player_reaches_init_scatter_only_in_bb2025() {
-        for (rules, expect_publish) in [(Rules::Bb2025, true), (Rules::Bb2020, false)] {
+        for (rules, expect_publish) in [(Rules::Bb2025, true)] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
             let mut step = StepDispatchScatterPlayer::new();
             step.pass_result = PassOutcome::Complete;

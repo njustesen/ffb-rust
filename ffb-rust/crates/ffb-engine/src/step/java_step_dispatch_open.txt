@@ -1,4 +1,1 @@
-DISPATCH_SCATTER_PLAYER	bb2020	java=bb2020/StepDispatchScatterPlayer	rust=bb2025/StepDispatchScatterPlayer
-END_SCATTER_PLAYER	bb2020	java=bb2020/StepEndScatterPlayer	rust=bb2025/StepEndScatterPlayer
-INIT_SCATTER_PLAYER	bb2020	java=bb2020/StepInitScatterPlayer	rust=bb2025/StepInitScatterPlayer
-RIGHT_STUFF	bb2020	java=bb2020/StepRightStuff	rust=bb2025/StepRightStuff
+

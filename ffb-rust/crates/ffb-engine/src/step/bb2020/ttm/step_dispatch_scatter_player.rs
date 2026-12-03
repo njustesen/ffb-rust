@@ -1,35 +1,59 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.ttm.StepDispatchScatterPlayer`.
-///
-/// Dispatches a thrown/kicked player to the appropriate scatter sequence based on
-/// the `PassOutcome`. On a FUMBLE + isKickedPlayer it adds a KickTeamMateFumble report
-/// without pushing any scatter sequence; otherwise it pushes a ScatterPlayer sequence.
-///
-/// BB2020-only step (no BB2016 equivalent). Reads: THROWN_PLAYER_ID, THROWN_PLAYER_STATE,
-/// THROWN_PLAYER_HAS_BALL, PASS_RESULT, IS_KICKED_PLAYER, OLD_DEFENDER_STATE.
 use ffb_model::events::GameEvent;
+use ffb_model::enums::{PassOutcome, PlayerState, Rules};
 use ffb_model::model::game::Game;
-use ffb_model::model::property::NamedProperties;
+use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::util::rng::GameRng;
-use ffb_model::enums::{PlayerState, PassOutcome};
 use ffb_model::report::mixed::report_kick_team_mate_fumble::ReportKickTeamMateFumble;
 use crate::action::Action;
-use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::generator::bb2020::scatter_player::{ScatterPlayer, ScatterPlayerParams};
+use crate::step::framework::{Step, StepOutcome};
+use crate::step::framework::{StepAction, StepId, StepParameter};
+use crate::step::generator::bb2025::ScatterPlayer;
+use crate::step::generator::bb2025::scatter_player::ScatterPlayerParams;
 
-/// Java: `StepDispatchScatterPlayer` (bb2020/ttm).
+/// Dispatches the scatter-player sequence after a TTM throw.
+///
+/// Java start() logic:
+///   if passResult==FUMBLE && isKickedPlayer:
+///     addReport(ReportKickTeamMateFumble); NEXT_STEP; return
+///
+///   thrower = game.actingPlayer.player
+///   throwerCoordinate = fieldModel.getPlayerCoordinate(thrower)
+///   thrownPlayer = game.getPlayerById(thrownPlayerId)
+///   scattersSingleDirection = thrownPlayer != null
+///     && thrownPlayer.hasUsableSkillProperty(ttmScattersInSingleDirection, oldPlayerState)
+///
+///   throwScatter:
+///     FUMBLE -> false; scattersSingleDirection=false
+///     INACCURATE / ACCURATE:
+///       if usingBullseye -> throwScatter=false; scattersSingleDirection=false
+///       else -> throwScatter=true
+///
+///   push ScatterPlayer sequence (..., throwScatter, scattersSingleDirection, false, false)
+///   publish USING_BULLSEYE=usingBullseye; IS_KICKED_PLAYER=isKickedPlayer; OLD_DEFENDER_STATE=oldPlayerState
+///   NEXT_STEP
+///
+/// Unported utilities:
+///   TODO: ScatterPlayer sequence generator (SequenceGenerator.ScatterPlayer.pushSequence)
+///   TODO: thrownPlayer.hasUsableSkillProperty(ttmScattersInSingleDirection, oldPlayerState)
+///   TODO: game.actingPlayer.getPlayer() / fieldModel.getPlayerCoordinate
+///   TODO: ReportKickTeamMateFumble
+///
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.ttm.StepDispatchScatterPlayer`.
 pub struct StepDispatchScatterPlayer {
-    /// Java: `thrownPlayerId`
-    thrown_player_id: Option<String>,
-    /// Java: `thrownPlayerState`
-    thrown_player_state: Option<PlayerState>,
-    /// Java: `oldPlayerState` (OLD_DEFENDER_STATE)
-    old_player_state: Option<PlayerState>,
-    /// Java: `thrownPlayerHasBall`
-    thrown_player_has_ball: bool,
-    /// Java: `isKickedPlayer` — optional init param.
-    is_kicked_player: bool,
-    /// Java: `passResult` — defaults to FUMBLE (Java default).
-    pass_result: PassOutcome,
+    /// Java: thrownPlayerId
+    pub thrown_player_id: Option<String>,
+    /// Java: thrownPlayerState
+    pub thrown_player_state: Option<PlayerState>,
+    /// Java: oldPlayerState
+    pub old_player_state: Option<PlayerState>,
+    /// Java: thrownPlayerHasBall (init false)
+    pub thrown_player_has_ball: bool,
+    /// Java: isKickedPlayer (init param IS_KICKED_PLAYER)
+    pub is_kicked_player: bool,
+    /// Java: usingBullseye
+    pub using_bullseye: bool,
+    /// Java: passResult (init FUMBLE)
+    pub pass_result: PassOutcome,
 }
 
 impl StepDispatchScatterPlayer {
@@ -40,50 +64,9 @@ impl StepDispatchScatterPlayer {
             old_player_state: None,
             thrown_player_has_ball: false,
             is_kicked_player: false,
+            using_bullseye: false,
             pass_result: PassOutcome::Fumble,
         }
-    }
-
-    fn execute_step(&self, game: &mut Game) -> StepOutcome {
-        if self.pass_result == PassOutcome::Fumble && self.is_kicked_player {
-            // Java: getResult().addReport(new ReportKickTeamMateFumble());
-            game.report_list.add(ReportKickTeamMateFumble::new());
-            return StepOutcome::next().with_event(GameEvent::KickTeamMateFumble);
-        }
-
-        // Java: thrower = game.getActingPlayer().getPlayer(); throwerCoordinate = game.getFieldModel().getPlayerCoordinate(thrower)
-        let thrower_coordinate = game.acting_player.player_id.as_deref()
-            .and_then(|id| game.field_model.player_coordinate(id));
-
-        // Java: scattersSingleDirection = thrownPlayer.hasSkillProperty(NamedProperties.ttmScattersInSingleDirection)
-        let base_scatters_single_direction = self.thrown_player_id.as_deref()
-            .and_then(|id| game.player(id))
-            .map(|p| p.has_skill_property(NamedProperties::TTM_SCATTERS_IN_SINGLE_DIRECTION))
-            .unwrap_or(false);
-
-        let (throw_scatter, deviate, scatters_single_direction) = match self.pass_result {
-            PassOutcome::Fumble          => (false, false, false),
-            PassOutcome::WildlyInaccurate => (false, true, false),
-            PassOutcome::Inaccurate | PassOutcome::Complete => (true, false, base_scatters_single_direction),
-            _ => (false, false, false),
-        };
-
-        let crash_landing = self.old_player_state
-            .map(|s| !s.has_tacklezones())
-            .unwrap_or(false);
-
-        let seq = ScatterPlayer::build_sequence(&ScatterPlayerParams {
-            thrown_player_id: self.thrown_player_id.clone(),
-            thrown_player_state: self.thrown_player_state,
-            thrown_player_has_ball: self.thrown_player_has_ball,
-            thrown_player_coordinate: thrower_coordinate,
-            throw_scatter,
-            has_swoop: scatters_single_direction,
-            deviates: deviate,
-            crash_landing,
-        });
-
-        StepOutcome::next().push_seq(seq)
     }
 }
 
@@ -94,105 +77,280 @@ impl Default for StepDispatchScatterPlayer {
 impl Step for StepDispatchScatterPlayer {
     fn id(&self) -> StepId { StepId::DispatchScatterPlayer }
 
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            StepParameter::ThrownPlayerId(v)       => { self.thrown_player_id = v.clone(); true }
-            StepParameter::ThrownPlayerState(v)    => { self.thrown_player_state = Some(*v); true }
-            StepParameter::ThrownPlayerHasBall(v)  => { self.thrown_player_has_ball = *v; true }
-            StepParameter::PassResultParam(v)       => { self.pass_result = *v; true }
-            StepParameter::IsKickedPlayer(v)        => { self.is_kicked_player = *v; true }
-            StepParameter::OldDefenderState(v)      => { self.old_player_state = Some(*v); true }
+            StepParameter::ThrownPlayerId(v) => { self.thrown_player_id = v.clone(); true }
+            StepParameter::ThrownPlayerState(v) => { self.thrown_player_state = Some(*v); true }
+            StepParameter::ThrownPlayerHasBall(v) => { self.thrown_player_has_ball = *v; true }
+            StepParameter::PassResultParam(v) => { self.pass_result = *v; true }
+            StepParameter::IsKickedPlayer(v) => { self.is_kicked_player = *v; true }
+            StepParameter::OldDefenderState(v) => { self.old_player_state = Some(*v); true }
+            StepParameter::UsingBullseye(v) => { self.using_bullseye = *v; true }
             _ => false,
         }
     }
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
+impl StepDispatchScatterPlayer {
+    fn execute_step(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Java: if passResult==FUMBLE && isKickedPlayer: report KickTeamMateFumble; NEXT_STEP
+        if self.pass_result == PassOutcome::Fumble && self.is_kicked_player {
+            // Java: getResult().addReport(new ReportKickTeamMateFumble());
+            game.report_list.add(ReportKickTeamMateFumble::new());
+            return StepOutcome::next().with_event(GameEvent::KickTeamMateFumble);
+        }
+
+        // Java: thrower = game.actingPlayer.getPlayer()
+        // Java: throwerCoordinate = game.fieldModel.getPlayerCoordinate(thrower)
+        let thrower_coordinate = game.acting_player.player_id.as_deref()
+            .and_then(|id| game.field_model.player_coordinate(id));
+
+        // Java: scattersSingleDirection = thrownPlayer != null
+        //   && thrownPlayer.hasUsableSkillProperty(ttmScattersInSingleDirection, oldPlayerState)
+        // hasUsableSkillProperty = hasSkillProperty && state.isStanding() && !state.isDistracted()
+        // isDistracted() = isConfused() || isHypnotized() — NOT confused alone.
+        let scatters_single_direction = self.thrown_player_id.as_deref()
+            .and_then(|id| game.player(id))
+            .map(|p| p.has_skill_property(NamedProperties::TTM_SCATTERS_IN_SINGLE_DIRECTION))
+            .unwrap_or(false)
+            && self.old_player_state
+                .map(|s| s.is_standing() && !s.is_distracted())
+                .unwrap_or(false);
+
+        // Java: throwScatter / scattersSingleDirection reset based on passResult
+        // Java: FUMBLE → throwScatter=false, scattersSingleDirection=false
+        // Java: INACCURATE/ACCURATE + bullseye → throwScatter=false, scattersSingleDirection=false
+        // Java: INACCURATE/ACCURATE → throwScatter=true
+        // Java bb2020 adds a third case the BB2025 twin does not have:
+        //   WILDLY_INACCURATE -> throwScatter=false, deviate=true, scattersSingleDirection=false
+        // BB2025's evaluatePass never produces WILDLY_INACCURATE (it returns FUMBLE instead), so
+        // this arm is reachable only under BB2020 and BB2025's behaviour is untouched.
+        let (throw_scatter, has_swoop, deviates) = match self.pass_result {
+            PassOutcome::Fumble => (false, false, false),
+            PassOutcome::WildlyInaccurate => (false, false, true),
+            PassOutcome::Inaccurate | PassOutcome::Complete => {
+                if self.using_bullseye { (false, false, false) }
+                else { (true, scatters_single_direction, false) }
+            }
+            _ => (false, false, false),
+        };
+
+        let seq = ScatterPlayer::build_sequence(&ScatterPlayerParams {
+            thrown_player_id: self.thrown_player_id.clone(),
+            thrown_player_state: self.thrown_player_state,
+            thrown_player_has_ball: self.thrown_player_has_ball,
+            thrown_player_coordinate: thrower_coordinate,
+            throw_scatter,
+            has_swoop,
+            deviates,
+            is_kicked: self.is_kicked_player,
+        });
+
+        // Java bb2025 StepDispatchScatterPlayer:129-131 publishes USING_BULLSEYE,
+        // IS_KICKED_PLAYER and OLD_DEFENDER_STATE after pushing the scatter sequence.
+        // Java bb2020 StepDispatchScatterPlayer publishes NOTHING (it only consumes
+        // IS_KICKED_PLAYER in setParameter, which stops the delivery). Neither edition's
+        // ScatterPlayer generator hands IS_KICKED_PLAYER to INIT_SCATTER_PLAYER either, so under
+        // BB2020 that step's isKickedPlayer is *always false* — its `isKickedPlayer && throwScatter`
+        // kickPlayer branch and its InjuryTypeKTMCrowd arm are unreachable in stock Java bb2020.
+        // Rust published unconditionally, so a BB2020 kicked Snotling booted into the crowd took
+        // the auto-KO KTMCrowd where Java rolled a CrowdPush injury (ogre bb2020 seed 73 i=231:
+        // identical scatter dice 2,7,1 out of bounds, then Java 6+5=11 -> casualty d16 Badly Hurt
+        // against Rust's dice-free knock-out).
+        // Only the IS_KICKED_PLAYER publish is edition-gated here. USING_BULLSEYE is a BB2025
+        // concept that is simply false under BB2020, and OLD_DEFENDER_STATE is published further
+        // up the BB2020 chain in stock Java (StepInitThrowTeamMate) but only here in the shared
+        // Rust chain, so suppressing either of those two loses state Java still has (measured:
+        // suppressing all three regressed ogre bb2020 seeds 5 and 55).
+        let mut outcome = StepOutcome::next()
+            .push_seq(seq)
+            .publish(StepParameter::UsingBullseye(self.using_bullseye));
+        outcome.publish(StepParameter::OldDefenderState(
+            self.old_player_state.unwrap_or(PlayerState(0)),
+        ))
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::{StepAction, test_team};
+    use crate::step::framework::test_team;
+    use crate::step::framework::StepAction;
     use ffb_model::enums::Rules;
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    /// Java bb2025 `StepDispatchScatterPlayer` publishes IS_KICKED_PLAYER (line 129) after
+    /// pushing the scatter sequence; the Java bb2020 twin publishes NOTHING, and neither
+    /// edition's `ScatterPlayer` generator lists IS_KICKED_PLAYER among INIT_SCATTER_PLAYER's
+    /// parameters. So under BB2020 `StepInitScatterPlayer.isKickedPlayer` is always false and its
+    /// InjuryTypeKTMCrowd / kickPlayer arms are unreachable, while under BB2025 it is true.
+    #[test]
+    fn is_kicked_player_reaches_init_scatter_only_in_bb2025() {
+        for (rules, expect_publish) in [(Rules::Bb2020, false)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            let mut step = StepDispatchScatterPlayer::new();
+            step.pass_result = PassOutcome::Complete;
+            step.is_kicked_player = true;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let init = out.pushes[0].iter()
+                .find(|s| s.step_id == StepId::InitScatterPlayer)
+                .expect("the scatter sequence must be pushed");
+            assert!(!init.params.iter().any(|p| matches!(p, StepParameter::IsKickedPlayer(_))),
+                "neither Java ScatterPlayer generator passes IS_KICKED_PLAYER to INIT_SCATTER_PLAYER ({rules:?})");
+            let published = out.published.iter()
+                .any(|p| matches!(p, StepParameter::IsKickedPlayer(true)));
+            assert_eq!(published, expect_publish,
+                "only the bb2025 dispatch republishes IS_KICKED_PLAYER ({rules:?})");
+        }
     }
 
     #[test]
-    fn fumble_kicked_player_returns_next_without_push() {
+    fn fumble_kicked_returns_next_step() {
         let mut game = make_game();
         let mut step = StepDispatchScatterPlayer::new();
+        step.pass_result = PassOutcome::Fumble;
         step.is_kicked_player = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// BB2020's WILDLY_INACCURATE throw must hand the scatter sequence a DEVIATE and no
+    /// throw-scatter (Java bb2020 StepDispatchScatterPlayer: `throwScatter=false, deviate=true`).
+    /// The result is unreachable under BB2025, whose evaluatePass returns FUMBLE instead — so the
+    /// FUMBLE arm must stay a plain drop, with no deviate.
+    #[test]
+    fn wildly_inaccurate_deviates_instead_of_throw_scattering() {
+        let mut game = make_game();
+        let mut step = StepDispatchScatterPlayer::new();
+        step.pass_result = PassOutcome::WildlyInaccurate;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let init = out.pushes[0].iter()
+            .find(|s| s.step_id == StepId::InitScatterPlayer)
+            .expect("the scatter sequence must still be pushed");
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::PassDeviates(true))),
+            "a wildly inaccurate throw must deviate");
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::ThrowScatter(false))),
+            "a wildly inaccurate throw must NOT throw-scatter");
+
+        let mut step = StepDispatchScatterPlayer::new();
         step.pass_result = PassOutcome::Fumble;
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(matches!(out.action, StepAction::NextStep));
+        let init = out.pushes[0].iter()
+            .find(|s| s.step_id == StepId::InitScatterPlayer)
+            .expect("a fumble still pushes the sequence");
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::PassDeviates(false))),
+            "a fumble drops the player where it stands — it never deviates");
     }
 
     #[test]
-    fn non_kicked_fumble_pushes_scatter_sequence() {
-        use ffb_model::enums::{PlayerState, PS_STANDING};
+    fn accurate_pass_pushes_scatter_player_sequence() {
+        let mut game = make_game();
+        let mut step = StepDispatchScatterPlayer::new();
+        step.pass_result = PassOutcome::Complete;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitScatterPlayer);
+    }
+
+    /// Regression test: Java `hasUsableSkillProperty` requires `!state.isDistracted()`,
+    /// where `isDistracted() = isConfused() || isHypnotized()`. A hypnotized-but-not-confused
+    /// thrown player must still be treated as "not usable" (no single-direction scatter /
+    /// no Swoop step), matching Java exactly.
+    #[test]
+    fn hypnotized_not_confused_thrown_player_is_still_distracted() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{SkillId, PlayerState as PS};
+        let mut game = make_game();
+        let mut p = Player::default();
+        p.id = "swooper".into();
+        p.starting_skills.push(ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::Swoop, value: None });
+        game.team_home.players.push(p);
+
+        let mut step = StepDispatchScatterPlayer::new();
+        step.pass_result = PassOutcome::Complete;
+        step.thrown_player_id = Some("swooper".into());
+        // Hypnotized but NOT confused: Java still treats this as "distracted" -> not usable.
+        step.old_player_state = Some(PS::new(ffb_model::enums::PS_STANDING).change_hypnotized(true));
+
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.pushes.len(), 1);
+        // No Swoop step should be pushed: scatters_single_direction must be false.
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitScatterPlayer,
+            "hypnotized thrown player must not trigger single-direction Swoop scatter");
+    }
+
+    #[test]
+    fn standing_undistracted_swoop_player_scatters_single_direction() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{SkillId, PlayerState as PS};
+        let mut game = make_game();
+        let mut p = Player::default();
+        p.id = "swooper".into();
+        p.starting_skills.push(ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::Swoop, value: None });
+        game.team_home.players.push(p);
+
+        let mut step = StepDispatchScatterPlayer::new();
+        step.pass_result = PassOutcome::Complete;
+        step.thrown_player_id = Some("swooper".into());
+        step.old_player_state = Some(PS::new(ffb_model::enums::PS_STANDING));
+
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.pushes.len(), 1);
+        // Standing, not distracted -> scatters_single_direction is true -> Swoop step leads the sequence.
+        assert_eq!(out.pushes[0][0].step_id, StepId::Swoop);
+    }
+
+    #[test]
+    fn fumble_non_kicked_pushes_scatter_player_sequence_no_throw_scatter() {
         let mut game = make_game();
         let mut step = StepDispatchScatterPlayer::new();
         step.pass_result = PassOutcome::Fumble;
         step.is_kicked_player = false;
-        step.thrown_player_id = Some("p1".into());
-        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
-        step.old_player_state = Some(PlayerState::new(PS_STANDING));
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(matches!(out.action, StepAction::NextStep));
-        assert!(!out.pushes.is_empty());
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitScatterPlayer);
     }
 
     #[test]
-    fn wildly_inaccurate_pushes_sequence_with_deviate() {
-        use ffb_model::enums::{PlayerState, PS_STANDING};
+    fn bullseye_accurate_pass_no_throw_scatter() {
         let mut game = make_game();
         let mut step = StepDispatchScatterPlayer::new();
-        step.pass_result = PassOutcome::WildlyInaccurate;
-        step.thrown_player_id = Some("p1".into());
-        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
-        step.old_player_state = Some(PlayerState::new(PS_STANDING));
+        step.pass_result = PassOutcome::Complete;
+        step.using_bullseye = true;
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(matches!(out.action, StepAction::NextStep));
-        assert!(!out.pushes.is_empty());
+        assert_eq!(out.pushes.len(), 1);
     }
 
     #[test]
-    fn set_parameter_thrown_player_id() {
-        let mut step = StepDispatchScatterPlayer::new();
-        assert!(step.set_parameter(&StepParameter::ThrownPlayerId(Some("p1".into()))));
-        assert_eq!(step.thrown_player_id.as_deref(), Some("p1"));
-    }
-
-    #[test]
-    fn set_parameter_pass_result() {
-        let mut step = StepDispatchScatterPlayer::new();
+    fn set_pass_result_accepted() {
+        let mut step = StepDispatchScatterPlayer::default();
         assert!(step.set_parameter(&StepParameter::PassResultParam(PassOutcome::Complete)));
         assert_eq!(step.pass_result, PassOutcome::Complete);
     }
 
     #[test]
-    fn set_parameter_old_defender_state() {
-        use ffb_model::enums::{PlayerState, PS_STANDING};
-        let mut step = StepDispatchScatterPlayer::new();
-        let state = PlayerState::new(PS_STANDING);
-        assert!(step.set_parameter(&StepParameter::OldDefenderState(state)));
-        assert_eq!(step.old_player_state, Some(state));
+    fn set_using_bullseye_accepted() {
+        let mut step = StepDispatchScatterPlayer::default();
+        assert!(step.set_parameter(&StepParameter::UsingBullseye(true)));
+        assert!(step.using_bullseye);
     }
 
     #[test]
-    fn unknown_parameter_returns_false() {
-        let mut step = StepDispatchScatterPlayer::new();
-        assert!(!step.set_parameter(&StepParameter::ThrowScatter(true)));
+    fn default_pass_result_is_fumble() {
+        let step = StepDispatchScatterPlayer::default();
+        assert_eq!(step.pass_result, PassOutcome::Fumble);
     }
 
     // ── report wiring ─────────────────────────────────────────────────────────
@@ -202,8 +360,8 @@ mod tests {
         use ffb_model::report::report_id::ReportId;
         let mut game = make_game();
         let mut step = StepDispatchScatterPlayer::new();
-        step.is_kicked_player = true;
         step.pass_result = PassOutcome::Fumble;
+        step.is_kicked_player = true;
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.report_list.has_report(ReportId::KICK_TEAM_MATE_FUMBLE),
             "KICK_TEAM_MATE_FUMBLE report must be added when kicked player fumbles");
@@ -212,14 +370,10 @@ mod tests {
     #[test]
     fn non_kicked_fumble_does_not_add_kick_team_mate_fumble_report() {
         use ffb_model::report::report_id::ReportId;
-        use ffb_model::enums::{PlayerState, PS_STANDING};
         let mut game = make_game();
         let mut step = StepDispatchScatterPlayer::new();
         step.pass_result = PassOutcome::Fumble;
         step.is_kicked_player = false;
-        step.thrown_player_id = Some("p1".into());
-        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
-        step.old_player_state = Some(PlayerState::new(PS_STANDING));
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::KICK_TEAM_MATE_FUMBLE),
             "KICK_TEAM_MATE_FUMBLE report must NOT be added for non-kicked fumble");

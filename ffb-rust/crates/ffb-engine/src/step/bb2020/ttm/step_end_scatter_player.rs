@@ -1,36 +1,48 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.ttm.StepEndScatterPlayer`.
-///
-/// Step to end the TTM scatter sequence. If player, state, and coordinate are all
-/// present it pushes a new ScatterPlayer sequence (looping). Optionally publishes
-/// IS_KICKED_PLAYER when the flag is set.
-///
-/// BB2020 difference vs BB2016: adds `crashLanding` field.
-///
-/// Consumes: THROWN_PLAYER_ID, THROWN_PLAYER_HAS_BALL, THROWN_PLAYER_STATE.
-/// Does NOT consume THROWN_PLAYER_COORDINATE.
-///
+use ffb_model::enums::{PlayerState, PS_STANDING};
+use ffb_model::types::FieldCoordinate;
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
-use ffb_model::enums::PlayerState;
-use ffb_model::types::FieldCoordinate;
 use crate::action::Action;
-use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::generator::bb2020::scatter_player::{ScatterPlayer, ScatterPlayerParams};
+use crate::step::framework::{Step, StepOutcome};
+use crate::step::framework::{StepAction, StepId, StepParameter};
+use crate::step::generator::bb2025::ScatterPlayer;
+use crate::step::generator::bb2025::scatter_player::ScatterPlayerParams;
 
-/// Java: `StepEndScatterPlayer` (bb2020/ttm).
+/// Finalises the scattered-player position. If the player still has a non-null coordinate
+/// (landing was blocked by an obstacle), pushes a new ScatterPlayer sequence to continue
+/// the scatter loop.
+///
+/// Java executeStep logic:
+///   thrownPlayer = game.getPlayerById(fThrownPlayerId)
+///   if thrownPlayer != null && fThrownPlayerState != null && fThrownPlayerCoordinate != null:
+///     push ScatterPlayer sequence(fThrownPlayerId, fThrownPlayerState, fThrownPlayerHasBall,
+///       fThrownPlayerCoordinate, false, false, false, false)
+///     if fIsKickedPlayer: publish IS_KICKED_PLAYER=true
+///     publish OLD_DEFENDER_STATE=oldPlayerState
+///   NEXT_STEP
+///
+/// Parameter notes:
+///   fThrownPlayerCoordinate is NOT consumed (note: Java doesn't call consume() on it).
+///   All other parameters are consumed.
+///
+/// Unported utilities:
+///   TODO: ScatterPlayer sequence generator (SequenceGenerator.ScatterPlayer.pushSequence)
+///   TODO: game.getPlayerById (player lookup)
+///
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.ttm.StepEndScatterPlayer`.
 pub struct StepEndScatterPlayer {
-    /// Java: `fThrownPlayerId`
-    thrown_player_id: Option<String>,
-    /// Java: `fThrownPlayerHasBall`
-    thrown_player_has_ball: bool,
-    /// Java: `fThrownPlayerState`
-    thrown_player_state: Option<PlayerState>,
-    /// Java: `fThrownPlayerCoordinate`
-    thrown_player_coordinate: Option<FieldCoordinate>,
-    /// Java: `fIsKickedPlayer`
-    is_kicked_player: bool,
-    /// Java: `crashLanding` — BB2020 addition.
-    crash_landing: bool,
+    /// Java: fThrownPlayerId (consumed)
+    pub thrown_player_id: Option<String>,
+    /// Java: fThrownPlayerHasBall (consumed)
+    pub thrown_player_has_ball: bool,
+    /// Java: fThrownPlayerState (consumed)
+    pub thrown_player_state: Option<PlayerState>,
+    /// Java: oldPlayerState
+    pub old_player_state: Option<PlayerState>,
+    /// Java: fThrownPlayerCoordinate (NOT consumed — null means stop loop)
+    pub thrown_player_coordinate: Option<FieldCoordinate>,
+    /// Java: fIsKickedPlayer
+    pub is_kicked_player: bool,
 }
 
 impl StepEndScatterPlayer {
@@ -39,34 +51,10 @@ impl StepEndScatterPlayer {
             thrown_player_id: None,
             thrown_player_has_ball: false,
             thrown_player_state: None,
+            old_player_state: None,
             thrown_player_coordinate: None,
             is_kicked_player: false,
-            crash_landing: false,
         }
-    }
-
-    fn execute_step(&self, _game: &mut Game) -> StepOutcome {
-        let all_present = self.thrown_player_id.is_some()
-            && self.thrown_player_state.is_some()
-            && self.thrown_player_coordinate.is_some();
-        let mut out = StepOutcome::next();
-        if all_present {
-            let seq = ScatterPlayer::build_sequence(&ScatterPlayerParams {
-                thrown_player_id: self.thrown_player_id.clone(),
-                thrown_player_state: self.thrown_player_state,
-                thrown_player_has_ball: self.thrown_player_has_ball,
-                thrown_player_coordinate: self.thrown_player_coordinate,
-                throw_scatter: false,
-                has_swoop: false,
-                deviates: false,
-                crash_landing: self.crash_landing,
-            });
-            out = out.push_seq(seq);
-        }
-        if self.is_kicked_player {
-            out = out.publish(StepParameter::IsKickedPlayer(true));
-        }
-        out
     }
 }
 
@@ -77,90 +65,197 @@ impl Default for StepEndScatterPlayer {
 impl Step for StepEndScatterPlayer {
     fn id(&self) -> StepId { StepId::EndScatterPlayer }
 
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            StepParameter::ThrownPlayerId(v)          => { self.thrown_player_id = v.clone(); true }
-            StepParameter::ThrownPlayerHasBall(v)     => { self.thrown_player_has_ball = *v; true }
-            StepParameter::ThrownPlayerState(v)       => { self.thrown_player_state = Some(*v); true }
-            StepParameter::ThrownPlayerCoordinate(v)  => { self.thrown_player_coordinate = *v; true }
-            StepParameter::KickedPlayerId(v)          => { self.thrown_player_id = v.clone(); true }
-            StepParameter::KickedPlayerHasBall(v)     => { self.thrown_player_has_ball = *v; true }
-            StepParameter::KickedPlayerState(v)       => { self.thrown_player_state = Some(*v); true }
-            StepParameter::KickedPlayerCoordinate(v)  => { self.thrown_player_coordinate = *v; true }
-            StepParameter::IsKickedPlayer(v)          => { self.is_kicked_player = *v; true }
-            StepParameter::CrashLanding(v)            => { self.crash_landing = *v; true }
+            // Java: `case KICKED_PLAYER_ID: case THROWN_PLAYER_ID:` — both keys share the
+            // same field (and likewise for HAS_BALL / STATE / COORDINATE below).
+            StepParameter::ThrownPlayerId(v) => { self.thrown_player_id = v.clone(); true }
+            StepParameter::KickedPlayerId(v) => { self.thrown_player_id = v.clone(); true }
+            StepParameter::ThrownPlayerHasBall(v) => { self.thrown_player_has_ball = *v; true }
+            StepParameter::KickedPlayerHasBall(v) => { self.thrown_player_has_ball = *v; true }
+            StepParameter::ThrownPlayerState(v) => { self.thrown_player_state = Some(*v); true }
+            StepParameter::KickedPlayerState(v) => { self.thrown_player_state = Some(*v); true }
+            StepParameter::OldDefenderState(v) => { self.old_player_state = Some(*v); true }
+            StepParameter::ThrownPlayerCoordinate(v) => { self.thrown_player_coordinate = *v; true }
+            StepParameter::KickedPlayerCoordinate(v) => { self.thrown_player_coordinate = *v; true }
+            StepParameter::IsKickedPlayer(v) => { self.is_kicked_player = *v; true }
             _ => false,
         }
     }
 
-    // Java: setParameter consume()s these keys (THROWN/KICKED_PLAYER_COORDINATE,
-    // IS_KICKED_PLAYER and CRASH_LANDING are set without consuming).
+    // Java: setParameter consume()s these keys (the *_COORDINATE pair, IS_KICKED_PLAYER
+    // and OLD_DEFENDER_STATE are set WITHOUT consuming).
     fn consumes_parameter(&self, param: &StepParameter) -> bool {
         matches!(param,
-            StepParameter::ThrownPlayerId(_) | StepParameter::KickedPlayerId(_)
-            | StepParameter::ThrownPlayerHasBall(_) | StepParameter::KickedPlayerHasBall(_)
-            | StepParameter::ThrownPlayerState(_) | StepParameter::KickedPlayerState(_))
+            StepParameter::KickedPlayerId(_) | StepParameter::ThrownPlayerId(_)
+            | StepParameter::KickedPlayerHasBall(_) | StepParameter::ThrownPlayerHasBall(_)
+            | StepParameter::KickedPlayerState(_) | StepParameter::ThrownPlayerState(_))
     }
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
+impl StepEndScatterPlayer {
+    fn execute_step(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Java: thrownPlayer = game.getPlayerById(fThrownPlayerId)
+        // Java: if thrownPlayer != null && fThrownPlayerState != null && fThrownPlayerCoordinate != null:
+        let thrown_player_exists = self.thrown_player_id.as_deref()
+            .map(|id| game.player(id).is_some())
+            .unwrap_or(false);
+        if thrown_player_exists
+            && self.thrown_player_state.is_some()
+            && self.thrown_player_coordinate.is_some()
+        {
+            let seq = ScatterPlayer::build_sequence(&ScatterPlayerParams {
+                thrown_player_id: self.thrown_player_id.clone(),
+                thrown_player_state: self.thrown_player_state,
+                thrown_player_has_ball: self.thrown_player_has_ball,
+                thrown_player_coordinate: self.thrown_player_coordinate,
+                throw_scatter: false,
+                has_swoop: false,
+                // Re-scatter after a bounce is never a deviate: the deviate is the throw itself.
+                deviates: false,
+                is_kicked: self.is_kicked_player,
+            });
+            let mut outcome = StepOutcome::next().push_seq(seq);
+            if self.is_kicked_player {
+                outcome = outcome.publish(StepParameter::IsKickedPlayer(true));
+            }
+            outcome = outcome.publish(StepParameter::OldDefenderState(
+                self.old_player_state.unwrap_or(PlayerState(0)),
+            ));
+            return outcome;
+        }
+        StepOutcome::next()
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::{StepAction, test_team};
-    use ffb_model::enums::Rules;
+    use crate::step::framework::test_team;
+    use crate::step::framework::StepAction;
+    use ffb_model::enums::{PlayerState, Rules};
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
     }
 
     #[test]
-    fn missing_state_returns_next_without_push() {
+    fn start_returns_next_step() {
         let mut game = make_game();
+        let mut step = StepEndScatterPlayer::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    #[test]
+    fn with_all_fields_pushes_scatter_player_sequence() {
+        use ffb_model::model::player::Player;
+        let mut game = make_game();
+        let mut p = Player::default();
+        p.id = "p1".into();
+        game.team_home.players.push(p);
         let mut step = StepEndScatterPlayer::new();
         step.thrown_player_id = Some("p1".into());
-        step.thrown_player_coordinate = Some(FieldCoordinate::new(5, 5));
-        // state missing → no push, still NEXT_STEP
+        step.thrown_player_coordinate = Some(FieldCoordinate { x: 5, y: 5 });
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(matches!(out.action, StepAction::NextStep));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(!out.pushes.is_empty(), "should push ScatterPlayer sequence");
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitScatterPlayer);
     }
 
     #[test]
-    fn is_kicked_player_publishes_param() {
+    fn without_all_fields_returns_next_no_push() {
         let mut game = make_game();
         let mut step = StepEndScatterPlayer::new();
-        step.is_kicked_player = true;
+        // Only player_id set, no coordinate or state → no push
+        step.thrown_player_id = Some("p1".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::IsKickedPlayer(true))));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.pushes.is_empty());
     }
 
     #[test]
-    fn not_kicked_player_no_extra_publish() {
+    fn set_thrown_player_coordinate_accepted() {
+        let mut step = StepEndScatterPlayer::default();
+        let coord = FieldCoordinate { x: 3, y: 4 };
+        assert!(step.set_parameter(&StepParameter::ThrownPlayerCoordinate(Some(coord))));
+        assert_eq!(step.thrown_player_coordinate, Some(coord));
+    }
+
+    #[test]
+    fn set_is_kicked_player_accepted() {
+        let mut step = StepEndScatterPlayer::default();
+        assert!(step.set_parameter(&StepParameter::IsKickedPlayer(true)));
+        assert!(step.is_kicked_player);
+    }
+
+    #[test]
+    fn set_old_defender_state_accepted() {
+        let mut step = StepEndScatterPlayer::default();
+        assert!(step.set_parameter(&StepParameter::OldDefenderState(PlayerState::new(PS_STANDING))));
+        assert_eq!(step.old_player_state, Some(PlayerState::new(PS_STANDING)));
+    }
+
+    // ── Regression: Java's setParameter has `case KICKED_PLAYER_ID: case THROWN_PLAYER_ID:`
+    // (and likewise for HAS_BALL / STATE / COORDINATE) — both keys must feed the same fields,
+    // since this step is shared between the throw-team-mate and kick-team-mate sequences.
+
+    #[test]
+    fn set_kicked_player_id_accepted_same_as_thrown() {
+        let mut step = StepEndScatterPlayer::default();
+        assert!(step.set_parameter(&StepParameter::KickedPlayerId(Some("k1".into()))));
+        assert_eq!(step.thrown_player_id.as_deref(), Some("k1"));
+    }
+
+    #[test]
+    fn set_kicked_player_has_ball_accepted_same_as_thrown() {
+        let mut step = StepEndScatterPlayer::default();
+        assert!(step.set_parameter(&StepParameter::KickedPlayerHasBall(true)));
+        assert!(step.thrown_player_has_ball);
+    }
+
+    #[test]
+    fn set_kicked_player_state_accepted_same_as_thrown() {
+        let mut step = StepEndScatterPlayer::default();
+        assert!(step.set_parameter(&StepParameter::KickedPlayerState(PlayerState::new(PS_STANDING))));
+        assert_eq!(step.thrown_player_state, Some(PlayerState::new(PS_STANDING)));
+    }
+
+    #[test]
+    fn set_kicked_player_coordinate_accepted_same_as_thrown() {
+        let mut step = StepEndScatterPlayer::default();
+        let coord = FieldCoordinate { x: 6, y: 2 };
+        assert!(step.set_parameter(&StepParameter::KickedPlayerCoordinate(Some(coord))));
+        assert_eq!(step.thrown_player_coordinate, Some(coord));
+    }
+
+    #[test]
+    fn kicked_player_id_flow_pushes_scatter_player_sequence() {
+        // End-to-end: a step fed exclusively via the KICKED_PLAYER_* parameters (as a
+        // kick-team-mate caller would) must still push the ScatterPlayer sequence.
+        use ffb_model::model::player::Player;
         let mut game = make_game();
-        let out = StepEndScatterPlayer::new().start(&mut game, &mut GameRng::new(0));
-        assert!(out.published.is_empty());
-    }
+        let mut p = Player::default();
+        p.id = "k1".into();
+        game.team_home.players.push(p);
 
-    #[test]
-    fn set_parameter_crash_landing() {
         let mut step = StepEndScatterPlayer::new();
-        assert!(step.set_parameter(&StepParameter::CrashLanding(true)));
-        assert!(step.crash_landing);
-    }
+        assert!(step.set_parameter(&StepParameter::KickedPlayerId(Some("k1".into()))));
+        assert!(step.set_parameter(&StepParameter::KickedPlayerState(PlayerState::new(PS_STANDING))));
+        assert!(step.set_parameter(&StepParameter::KickedPlayerCoordinate(Some(FieldCoordinate { x: 1, y: 1 }))));
 
-    #[test]
-    fn set_parameter_thrown_player_id() {
-        let mut step = StepEndScatterPlayer::new();
-        assert!(step.set_parameter(&StepParameter::ThrownPlayerId(Some("p1".into()))));
-        assert_eq!(step.thrown_player_id.as_deref(), Some("p1"));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(!out.pushes.is_empty(), "KICKED_PLAYER_* parameters must feed the same fields as THROWN_PLAYER_*");
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitScatterPlayer);
     }
 }

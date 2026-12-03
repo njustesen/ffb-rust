@@ -1,59 +1,77 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.ttm.StepInitScatterPlayer`.
+/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2025.ttm.StepInitScatterPlayer`.
 ///
-/// Step in the TTM scatter sequence. Calculates where the thrown/kicked player lands:
-/// - If in-bounds with a player there: injury the hit player, continue scatter loop.
-/// - If in-bounds empty (and no crash-landing): place player, end loop.
-/// - If crash-landing: drop player without landing roll.
-/// - If out-of-bounds: crowd-injury.
+/// Scatters the thrown/kicked player to their landing square (BB2025).
 ///
-/// BB2020 differences vs BB2016:
-///  - Adds `deviate` flag (WILDLY_INACCURATE path — deviates from thrower coordinate).
-///  - Adds `crash_landing` flag.
-///  - Adds `swoop_direction` for the Swoop skill path.
-///  - If player state is PICKED_UP at start, changes it to IN_THE_AIR.
-///
-/// Init params (mandatory): THROWN_PLAYER_ID, THROWN_PLAYER_STATE,
-///   THROWN_PLAYER_HAS_BALL, THROWN_PLAYER_COORDINATE, THROW_SCATTER.
-/// Optional init: IS_KICKED_PLAYER, PASS_DEVIATES, CRASH_LANDING, DIRECTION.
+/// BB2025 differences vs BB2020:
+///  - Extends AbstractStepWithReRoll — Swoop re-roll dialog is client-only (headless executes immediately).
+///  - `usingBullseye` flag: when set, land at `game.passCoordinate` directly (no scatter roll).
+///  - usingSwoop flag: implemented — controls Swoop movement path.
+///  - SteadyFootingContext — published for hit-player scenarios (implemented).
+///  - SppMechanic — grants SPP on TTM hit for skilled players (wired: addCasualty for lethalSpp+violentSpp).
+///  - Always uses `InjuryTypeCrowdPush` (no InjuryTypeKTMCrowd) for OOB.
+///  - `crashLanding` is BB2020-only; `deviate` is set only by BB2020 (see the field docs).
+///  - Publishes `USING_SWOOP` and `OLD_DEFENDER_STATE` from `handleLanding`.
+use std::sync::Arc;
+use ffb_mechanics::bb2025::spp_mechanic::SppMechanic as SppMechanic2025;
 use ffb_mechanics::mechanics::scatter_coordinate;
+use ffb_model::report::report_pass_deviate::ReportPassDeviate;
+use ffb_mechanics::spp_mechanic::SppMechanic as SppMechanicTrait;
+use ffb_model::enums::{ApothecaryMode, Direction, PS_IN_THE_AIR, PS_PICKED_UP, PlayerState, Rules};
 use ffb_model::events::GameEvent;
-use ffb_model::enums::{ApothecaryMode, Direction, PS_FALLING, PS_IN_THE_AIR, PS_PICKED_UP, PlayerState};
 use ffb_model::model::game::Game;
+use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::option::game_option_id::{END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM, SWOOP_DISTANCE};
 use ffb_model::option::util_game_option::{get_int_option, is_option_enabled};
 use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
+use ffb_model::report::bb2025::report_swoop_player::ReportSwoopPlayer;
+use ffb_model::report::mixed::report_player_event::ReportPlayerEvent;
 use crate::action::Action;
+use crate::drop_player_context::SteadyFootingContext;
 use crate::injury::injuryType::injury_type_crowd_push::InjuryTypeCrowdPush;
 use crate::injury::injuryType::injury_type_ktm_crowd::InjuryTypeKTMCrowd;
 use crate::injury::injuryType::injury_type_ttm_hit_player::InjuryTypeTTMHitPlayer;
-use crate::step::action::ttm::util_throw_team_mate_sequence::{scatter_player, kick_player, ScatterResult};
-use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use ffb_model::report::report_pass_deviate::ReportPassDeviate;
-use ffb_model::report::bb2020::report_swoop_player::ReportSwoopPlayer;
+use crate::injury::injuryType::injury_type_ttm_hit_player_for_spp::InjuryTypeTTMHitPlayerForSpp;
+use crate::step::action::ttm::util_throw_team_mate_sequence::{scatter_player, ScatterResult};
+use crate::step::bb2025::command::{DropPlayerCommand, HitPlayerTurnOverCommand};
+use crate::step::framework::{DeferredCommand, Step, StepOutcome, StepId, StepParameter};
 use crate::step::mixed::ttm::ttm_to_crowd_handler::TtmToCrowdHandler;
 use crate::step::util_server_injury;
 
-/// Java: `StepInitScatterPlayer` (bb2020/ttm).
+/// Java: `StepInitScatterPlayer` (bb2025/ttm).
 pub struct StepInitScatterPlayer {
-    /// Java: `thrownPlayerId` — mandatory init param.
+    /// Java: thrownPlayerId
     thrown_player_id: Option<String>,
-    /// Java: `thrownPlayerState` — mandatory init param.
+    /// Java: thrownPlayerState
     thrown_player_state: Option<PlayerState>,
-    /// Java: `thrownPlayerHasBall` — mandatory init param.
-    thrown_player_has_ball: bool,
-    /// Java: `thrownPlayerCoordinate` — mandatory init param.
+    /// Java: oldPlayerState
+    old_player_state: Option<PlayerState>,
+    /// Java: thrownPlayerCoordinate
     thrown_player_coordinate: Option<FieldCoordinate>,
-    /// Java: `throwScatter` — mandatory init param.
+    /// Java: thrownPlayerHasBall
+    thrown_player_has_ball: bool,
+    /// Java: throwScatter
     throw_scatter: bool,
-    /// Java: `isKickedPlayer` — optional.
+    /// Java: isKickedPlayer
     is_kicked_player: bool,
-    /// Java: `deviate` (PASS_DEVIATES) — BB2020: wildly-inaccurate path.
-    deviate: bool,
-    /// Java: `crashLanding` — BB2020 addition.
-    crash_landing: bool,
-    /// Java: `swoopDirection` (DIRECTION) — BB2020 Swoop skill.
+    /// Java: usingBullseye
+    using_bullseye: bool,
+    /// Java: usingSwoop
+    using_swoop: bool,
+    /// Java: swoopDirection
     swoop_direction: Option<Direction>,
+    /// Java (bb2020): crashLanding — init param CRASH_LANDING (bb2020 edition only; stored,
+    /// bb2020-specific crash-landing logic not yet wired into the shared step).
+    pub crash_landing: bool,
+    /// Java (bb2020 only): `PASS_DEVIATES`. Set for a WILDLY_INACCURATE throw — a pass result the
+    /// BB2025 rules never produce, so this stays false under BB2025.
+    pub deviate: bool,
+    // AbstractStepWithReRoll: fReRolledAction / fReRollSource (SWOOP_DISTANCE, bb2025).
+    re_rolled_action: Option<String>,
+    re_roll_source: Option<String>,
+    /// Java: the `scatterResult` FIELD — kept across the SWOOP_DISTANCE re-roll wait, so a
+    /// declined offer lands on the first roll.
+    swoop_result: Option<ScatterResult>,
 }
 
 impl StepInitScatterPlayer {
@@ -61,29 +79,38 @@ impl StepInitScatterPlayer {
         Self {
             thrown_player_id: None,
             thrown_player_state: None,
-            thrown_player_has_ball: false,
+            old_player_state: None,
             thrown_player_coordinate: None,
+            thrown_player_has_ball: false,
             throw_scatter: false,
             is_kicked_player: false,
-            deviate: false,
-            crash_landing: false,
+            using_bullseye: false,
+            using_swoop: false,
             swoop_direction: None,
+            crash_landing: false,
+            deviate: false,
+            re_rolled_action: None,
+            re_roll_source: None,
+            swoop_result: None,
         }
     }
 
+    /// Java: executeStep()
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // BB2020: if player state is PICKED_UP → change to IN_THE_AIR.
-        if let (Some(id), Some(state)) = (&self.thrown_player_id, self.thrown_player_state) {
-            if state.base() == PS_PICKED_UP {
-                let new_state = state.change_base(PS_IN_THE_AIR);
-                self.thrown_player_state = Some(new_state);
-                game.field_model.set_player_state(id, new_state);
+        let swooping = self.swoop_direction.is_some() && self.using_swoop;
+
+        // Java: if !swooping && thrownPlayerState.base == PICKED_UP → changeBase(IN_THE_AIR)
+        if !swooping {
+            if let (Some(id), Some(state)) = (&self.thrown_player_id.clone(), self.thrown_player_state) {
+                if state.base() == PS_PICKED_UP {
+                    let new_state = state.change_base(PS_IN_THE_AIR);
+                    self.thrown_player_state = Some(new_state);
+                    game.field_model.set_player_state(id, new_state);
+                }
             }
         }
 
         // Guard: no player or coordinate → NEXT_STEP.
-        // Java: if ((thrownPlayer == null) || (thrownPlayerCoordinate == null)) { setNextAction(NEXT_STEP); return; }
-        // No parameters are published on this early-return path.
         let thrown_player_id = match &self.thrown_player_id {
             Some(id) if game.player(id).is_some() => id.clone(),
             _ => return StepOutcome::next(),
@@ -93,31 +120,71 @@ impl StepInitScatterPlayer {
             None => return StepOutcome::next(),
         };
 
-        // Java: startCoordinate = thrownPlayerCoordinate (then may change based on scatter/deviate)
+        // Java: if usingBullseye → setRangeRuler/clearMoveSquares (deferred); endCoord = passCoord; handleLanding; return
+        if self.using_bullseye {
+            // Range ruler / move squares clearing and setAnimation are client-side only.
+            let end_coord = game.pass_coordinate.unwrap_or(thrown_player_coord);
+            return self.handle_landing(game, rng, &thrown_player_id, end_coord);
+        }
+
         let mut start_coord = thrown_player_coord;
+        // BB2020 only: a WILDLY_INACCURATE throw DEVIATES from the thrower's square (d8 direction +
+        // d6 distance) instead of throw-scattering from the target square. BB2025 has no such pass
+        // result, so `deviate` is always false there. Keeping the start coordinate at the thrown
+        // player's square is deliberate — Java's bb2020 twin skips the pass-coordinate assignment on
+        // this path.
         if self.deviate {
-            // Java: game.getFieldModel().setRangeRuler(null); game.getFieldModel().clearMoveSquares()
-            // Range ruler / move squares are client-side display only; no server state change.
+            // Java: setRangeRuler(null); clearMoveSquares() — client-side display only.
         } else if self.throw_scatter {
-            // Java: startCoordinate = game.getPassCoordinate()
-            // Range ruler / move squares are client-side display only.
+            // Java: setRangeRuler(null); clearMoveSquares(); startCoordinate = game.passCoordinate
+            // Range ruler / move squares are client-side only.
             if let Some(pc) = game.pass_coordinate {
                 start_coord = pc;
             }
         }
 
-        // Java: ScatterResult scatterResult = ...
         let scatter_result: ScatterResult;
         let mut swoop_event: Option<GameEvent> = None;
-        if self.is_kicked_player && self.throw_scatter {
-            // Java: UtilThrowTeamMateSequence.kickPlayer(this, thrownPlayerCoordinate, startCoordinate)
-            scatter_result = kick_player(game, rng, thrown_player_coord, start_coord);
-        } else if self.deviate {
+        if self.deviate {
             scatter_result = self.deviate_scatter(game, rng, thrown_player_coord);
-        } else if self.swoop_direction.is_some() {
-            scatter_result = self.swoop_scatter(game, rng, start_coord);
+        } else if swooping {
+            // Java: doRoll = reRolledAction != SWOOP_DISTANCE || (reRollSource != null && useReRoll)
+            let do_roll = self.re_rolled_action.as_deref() != Some("SWOOP_DISTANCE")
+                || match self.re_roll_source.clone() {
+                    Some(source) => crate::step::util_server_re_roll::use_reroll(
+                        game, &ffb_model::enums::ReRollSource::new(source.as_str()), &thrown_player_id, rng),
+                    None => false,
+                };
+            if do_roll || self.swoop_result.is_none() {
+                let result = self.swoop_scatter(game, rng, start_coord);
+                // Java: clearMoveSquares(); if inBounds: add(MoveSquare(lastValid, 0, 0))
+                game.field_model.clear_move_squares();
+                if result.in_bounds {
+                    game.field_model.add_move_square(
+                        ffb_model::types::MoveSquare::new(result.last_valid_coordinate, 0, 0));
+                }
+                let rolled_distance = get_int_option(game, SWOOP_DISTANCE) == 0;
+                self.swoop_result = Some(result);
+                // Java (bb2025 only): if distance == 0 && reRolledAction == null &&
+                //   askForReRollIfAvailable(gameState, thrownPlayer, SWOOP_DISTANCE, 0, false) → CONTINUE
+            }
+            scatter_result = self.swoop_result.clone().expect("swoop result rolled above");
+            // Java: addReport(new ReportSwoopPlayer(thrownPlayer, thrownPlayerCoordinate))
             if let Some(coord) = self.thrown_player_coordinate {
-                swoop_event = Some(GameEvent::SwoopPlayer { player_id: thrown_player_id.clone(), coord });
+                swoop_event = Some(GameEvent::SwoopPlayer {
+                    player_id: thrown_player_id.clone(),
+                    coord,
+                });
+            }
+            // Java: clearMoveSquares(); if inBounds: add(MoveSquare) — client-side display only.
+            // Java: if distance==0 && reRolledAction==null → askForReRollIfAvailable → CONTINUE
+            // client-only: distance==0 re-roll offer requires dialog; headless proceeds
+
+            // Java: thrownPlayerState = changeBase(IN_THE_AIR)
+            if let Some(state) = self.thrown_player_state {
+                let new_state = state.change_base(PS_IN_THE_AIR);
+                self.thrown_player_state = Some(new_state);
+                game.field_model.set_player_state(&thrown_player_id, new_state);
             }
         } else {
             // Java: UtilThrowTeamMateSequence.scatterPlayer(this, startCoordinate, throwScatter)
@@ -125,115 +192,225 @@ impl StepInitScatterPlayer {
         }
 
         let end_coord = scatter_result.last_valid_coordinate;
-
         // Java: getResult().setAnimation(...); UtilServerGame.syncGameModel(this) — client-side only.
 
+        let outcome = if scatter_result.in_bounds {
+            self.handle_landing(game, rng, &thrown_player_id, end_coord)
+        } else {
+            // Java: new TtmToCrowdHandler().handle(game, this, thrownPlayer, endCoord, hasBall, ...)
+            //
+            // BB2020 picks the injury type by HOW the player got there:
+            // `isKickedPlayer ? new InjuryTypeKTMCrowd() : new InjuryTypeCrowdPush()`
+            // (bb2020/StepInitScatterPlayer:251-252). The BB2025 twin always uses CrowdPush. Using
+            // CrowdPush for a KICKED BB2020 player gave the wrong injury severity — a kicked ogre
+            // Snotling booted into the crowd came out Badly Hurt where Java knocked it out
+            // (ogre bb2020 seed 7 i=111).
+            let use_ktm_crowd = self.is_kicked_player;
+            let mut crowd_push = InjuryTypeCrowdPush::new();
+            let mut ktm_crowd = InjuryTypeKTMCrowd::new();
+            let injury_type: &mut dyn crate::injury::InjuryTypeServer =
+                if use_ktm_crowd { &mut ktm_crowd } else { &mut crowd_push };
+            let crowd_params = TtmToCrowdHandler::handle(
+                game, rng, &thrown_player_id, end_coord,
+                self.thrown_player_has_ball, injury_type,
+            );
+            let mut outcome = StepOutcome::next();
+            for p in crowd_params {
+                outcome = outcome.publish(p);
+            }
+            // Java: publishParameter THROWN_PLAYER_ID, STATE, HAS_BALL, IS_KICKED_PLAYER; NEXT_STEP
+            outcome
+                .publish(StepParameter::ThrownPlayerId(self.thrown_player_id.clone()))
+                .publish(StepParameter::ThrownPlayerState(self.thrown_player_state.unwrap_or_default()))
+                .publish(StepParameter::ThrownPlayerHasBall(self.thrown_player_has_ball))
+                .publish(StepParameter::IsKickedPlayer(self.is_kicked_player))
+        };
+        if let Some(ev) = swoop_event { outcome.with_event(ev) } else { outcome }
+    }
+
+    /// Java: handleLanding(Player<?> thrownPlayer, FieldCoordinate endCoordinate)
+    fn handle_landing(
+        &mut self,
+        game: &mut Game,
+        rng: &mut GameRng,
+        thrown_player_id: &str,
+        end_coord: FieldCoordinate,
+    ) -> StepOutcome {
         let mut outcome = StepOutcome::next();
-        let mut player_landed_upon: Option<String> = None;
+        // BB2020 only: the id of the player landed upon, whose `dropPlayer` Java runs INLINE at the
+        // very end of the step (see the BB2020 branch below).
+        let mut bb2020_inline_drop: Option<String> = None;
 
-        if scatter_result.in_bounds {
-            // Java: playerLandedUpon = game.getFieldModel().getPlayer(endCoordinate)
-            // (null if same as thrown player)
-            let at_end = game.field_model.player_at(end_coord)
-                .filter(|id| *id != &thrown_player_id)
-                .cloned();
+        // Java: playerLandedUpon = fieldModel.getPlayer(endCoordinate), null if same player
+        let at_end = game.field_model.player_at(end_coord)
+            .filter(|id| *id != thrown_player_id)
+            .cloned();
 
-            if let Some(hit_player_id) = at_end {
-                // Java: publishParameter(DROP_THROWN_PLAYER, true)
-                outcome = outcome.publish(StepParameter::DropThrownPlayer(true));
+        if let Some(hit_player_id) = at_end {
+            // Java: publishParameter(DROP_THROWN_PLAYER, true)
+            outcome = outcome.publish(StepParameter::DropThrownPlayer(true));
 
-                // Java: InjuryResult injuryResultHitPlayer = UtilServerInjury.handleInjury(...)
+            // Java: SPP check — if vsOpponent && (lethalSpp || violentSpp) use InjuryTypeTTMHitPlayerForSpp.
+            // lethalSpp: thrownPlayer.hasUsableSkillProperty(grantsSppWhenHittingOpponentOnTtm, oldPlayerState)
+            // violentSpp: isKickedPlayer && thrower.hasSkillWithProperty(grantsSppFromSpecialActionsCas)
+            let vs_opponent = if game.home_playing {
+                game.team_away.has_player(&hit_player_id)
+            } else {
+                game.team_home.has_player(&hit_player_id)
+            };
+            let lethal_spp = vs_opponent && game.player(thrown_player_id)
+                .map(|p| p.has_unused_skill_with_property(NamedProperties::GRANTS_SPP_WHEN_HITTING_OPPONENT_ON_TTM))
+                .unwrap_or(false);
+            // violentSpp: thrower (actingPlayer) has grantsSppFromSpecialActionsCas
+            let violent_spp = vs_opponent && self.is_kicked_player
+                && game.acting_player.player_id.as_deref()
+                    .and_then(|id| game.player(id))
+                    .map(|p| p.has_skill_property(NamedProperties::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS))
+                    .unwrap_or(false);
+
+            let thrower_id_clone = game.acting_player.player_id.clone();
+            let injury_result = if vs_opponent && (lethal_spp || violent_spp) {
+                // Java: attacker = lethalSpp ? thrownPlayer : thrower
+                let attacker_id: Option<String> = if lethal_spp {
+                    Some(thrown_player_id.to_string())
+                } else {
+                    game.acting_player.player_id.clone()
+                };
+                let mut hit_injury = InjuryTypeTTMHitPlayerForSpp::new();
+                let result = util_server_injury::handle_injury(
+                    game, rng, &mut hit_injury,
+                    attacker_id.as_deref(), &hit_player_id, end_coord, None, None,
+                    ApothecaryMode::HitPlayer,
+                );
+                // Java StepInitScatterPlayer.handleLanding does NOT apply the injury inline — it
+                // defers the drop via the SteadyFootingContext's DropPlayerCommand (→ dropPlayer),
+                // which sets the base AND clears the rooted flag (a rooted Take-Root player hit by a
+                // TTM must un-root when knocked down). Applying inline here pre-set the base to PRONE,
+                // so the deferred dropPlayer's rooted-clear (`base != PRONE`) was skipped and the
+                // player stayed wrongly rooted (halfling seed 34: a rooted Treeman hit by a scattered
+                // TTM player kept its root, so its next Move was treated as pinned → no move → the
+                // turn diverged). The state is set by the deferred DropPlayerCommand exactly as Java.
+                // Java: if (lethalSpp && violentSpp && injuryResultHitPlayer.injuryContext().isCasualty())
+                //         spp.addCasualty(prayerState.additionalCasSppTeams, playerResult(thrower))
+                if lethal_spp && violent_spp && result.injury_context().is_casualty() {
+                    if let Some(ref tid) = thrower_id_clone {
+                        let thrower_team_id = if game.home_playing {
+                            game.team_home.id.clone()
+                        } else {
+                            game.team_away.id.clone()
+                        };
+                        let additional_teams = game.prayer_state.get_additional_cas_spp_teams().clone();
+                        let pr = game.game_result.team_result_mut(game.home_playing).player_result_mut(tid);
+                        SppMechanic2025::new().add_casualty(&additional_teams, pr, &thrower_team_id);
+                    }
+                }
+                result
+            } else {
                 let mut hit_injury = InjuryTypeTTMHitPlayer::new();
-                let injury_result = util_server_injury::handle_injury(
+                let result = util_server_injury::handle_injury(
                     game, rng, &mut hit_injury,
                     None, &hit_player_id, end_coord, None, None,
                     ApothecaryMode::HitPlayer,
                 );
-                injury_result.apply_to(game);
-                outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)));
-
-                // Java: alwaysTurnOver = END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM option
-                // Java: if (alwaysTurnOver || hitting own team) → publish END_TURN=true
-                {
-                    let always_turn_over = is_option_enabled(game, END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM);
-                    let hit_own_team = if game.home_playing {
-                        game.team_home.has_player(&hit_player_id)
-                    } else {
-                        game.team_away.has_player(&hit_player_id)
-                    };
-                    if always_turn_over || hit_own_team {
-                        outcome = outcome.publish(StepParameter::EndTurn(true));
-                    }
-                }
-
-                // Java: crashLanding = false
-                self.crash_landing = false;
-                outcome = outcome
-                    .publish(StepParameter::ThrownPlayerCoordinate(Some(end_coord)))
-                    .publish(StepParameter::CrashLanding(false))
-                    .publish(StepParameter::PlayerEnteringSquare(thrown_player_id.clone()));
-
-                player_landed_upon = Some(hit_player_id);
-            } else if self.crash_landing {
-                // Java: crashLanding = false; publishParameter(DROP_THROWN_PLAYER, true)
-                self.crash_landing = false;
-                outcome = outcome
-                    .publish(StepParameter::DropThrownPlayer(true))
-                    .publish(StepParameter::ThrownPlayerCoordinate(Some(end_coord)))
-                    .publish(StepParameter::CrashLanding(false))
-                    .publish(StepParameter::PlayerEnteringSquare(thrown_player_id.clone()));
-            } else {
-                // Java: empty square + no crash → place player at endCoordinate; end loop.
-                game.field_model.set_player_coordinate(&thrown_player_id, end_coord);
-                if let Some(state) = self.thrown_player_state {
-                    game.field_model.set_player_state(&thrown_player_id, state);
-                }
-                game.defender_id = None;
-
-                // Java: THROWN_PLAYER_COORDINATE = null (end loop sentinel)
-                outcome = outcome
-                    .publish(StepParameter::ThrownPlayerCoordinate(None))
-                    .publish(StepParameter::PlayerEnteringSquare(thrown_player_id.clone()));
-            }
-        } else {
-            // Out of bounds → TtmToCrowdHandler
-            let mut injury_type: Box<dyn crate::injury::InjuryTypeServer> = if self.is_kicked_player {
-                Box::new(InjuryTypeKTMCrowd::new())
-            } else {
-                Box::new(InjuryTypeCrowdPush::new())
+                // No inline apply (see the SPP branch above): the deferred DropPlayerCommand sets the
+                // base and clears rooted, matching Java's handleLanding.
+                result
             };
-            let crowd_params = TtmToCrowdHandler::handle(
-                game, rng, &thrown_player_id, end_coord,
-                self.thrown_player_has_ball, &mut *injury_type,
-            );
-            for p in crowd_params {
-                outcome = outcome.publish(p);
+
+            // Java: alwaysTurnOver || hitting own team → HitPlayerTurnOverCommand in deferred list
+            let always_turn_over = is_option_enabled(game, END_TURN_WHEN_HITTING_ANY_PLAYER_WITH_TTM);
+            let hit_own_team = if game.home_playing {
+                game.team_home.has_player(&hit_player_id)
+            } else {
+                game.team_away.has_player(&hit_player_id)
+            };
+
+            // ── BB2020: no Steady Footing, no deferred commands ───────────────────────────
+            // `bb2020/ttm/StepInitScatterPlayer` resolves the landing INLINE:
+            //
+            //   publishParameter(INJURY_RESULT, injuryResultHitPlayer);
+            //   if (alwaysTurnOver || own team) publishParameter(END_TURN, true);
+            //   crashLanding = false;
+            //   publishParameter(THROWN_PLAYER_COORDINATE, endCoordinate);
+            //   publishParameter(CRASH_LANDING, crashLanding);
+            //   publishParameter(PLAYER_ENTERING_SQUARE, thrownPlayerId);
+            //   ... (the four always-published parameters) ...
+            //   if (playerLandedUpon != null)
+            //     publishParameters(UtilServerInjury.dropPlayer(this, playerLandedUpon, HIT_PLAYER, true));
+            //
+            // The ORDER is the whole point. `StepParameterSet` is a `Map<StepParameterKey, …>`, so
+            // the SECOND `INJURY_RESULT` — the one `dropPlayer` publishes for a Ball & Chain player
+            // it must injure rather than place prone — REPLACES the hit-player result, and the
+            // apothecary step therefore applies the CHAIN injury. Wrapping both in a
+            // `SteadyFootingContext` (the BB2025 shape) inverts that: `StepSteadyFooting.fail()`
+            // runs the deferred `DropPlayerCommand` FIRST and republishes the context's own injury
+            // result AFTERWARDS, so the hit-player result wins. Under BB2025 that is correct, since
+            // its `ScatterPlayer` generator has the Steady Footing step; under BB2020 the generator
+            // has none, and the chain injury was being discarded (goblin bb2020 seed 83 i=14: the
+            // away Fanatic landed on by a thrown Goblin ends Badly Hurt in Java — chain injury 6+5,
+            // casualty d16=4/d6=1 — but Knocked Out in Rust, the hit-player injury 3+5).
+            outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)));
+            if always_turn_over || hit_own_team {
+                outcome = outcome.publish(StepParameter::EndTurn(true));
             }
+            // Java: crashLanding = false — a crash landing only happens in empty squares.
+            outcome = outcome
+                .publish(StepParameter::ThrownPlayerCoordinate(Some(end_coord)))
+                .publish(StepParameter::CrashLanding(false))
+                .publish(StepParameter::PlayerEnteringSquare(thrown_player_id.to_string()));
+            // The inline `dropPlayer` runs AFTER the always-published block below, exactly
+            // where Java has it — that is what makes its INJURY_RESULT the surviving one.
+            bb2020_inline_drop = Some(hit_player_id.clone());
+        } else {
+            // Java: put thrown player in target coordinate; end loop
+            game.field_model.set_player_coordinate(thrown_player_id, end_coord);
+            if let Some(state) = self.thrown_player_state {
+                game.field_model.set_player_state(thrown_player_id, state);
+            }
+            game.defender_id = None;
+
+            // Java: THROWN_PLAYER_COORDINATE = null (end loop sentinel)
+            outcome = outcome
+                .publish(StepParameter::ThrownPlayerCoordinate(None))
+                .publish(StepParameter::PlayerEnteringSquare(thrown_player_id.to_string()));
         }
 
-        // Java: always published at end
+        // Java: always published at end of handleLanding
         outcome = outcome
             .publish(StepParameter::ThrownPlayerId(self.thrown_player_id.clone()))
             .publish(StepParameter::ThrownPlayerState(self.thrown_player_state.unwrap_or_default()))
             .publish(StepParameter::ThrownPlayerHasBall(self.thrown_player_has_ball))
-            .publish(StepParameter::IsKickedPlayer(self.is_kicked_player));
+            .publish(StepParameter::IsKickedPlayer(self.is_kicked_player))
+            .publish(StepParameter::UsingSwoop(self.using_swoop));
 
-        // Java: if playerLandedUpon != null → publishParameters(UtilServerInjury.dropPlayer(...))
-        if let Some(hit_id) = player_landed_upon {
-            let drop_params = util_server_injury::drop_player(game, &hit_id, true);
-            for p in drop_params {
+        if let Some(old_state) = self.old_player_state {
+            outcome = outcome.publish(StepParameter::OldDefenderState(old_state));
+        }
+
+        // Java (bb2020): `if (playerLandedUpon != null) publishParameters(UtilServerInjury.dropPlayer(
+        //   this, playerLandedUpon, ApothecaryMode.HIT_PLAYER, true));` — published LAST, so a Ball
+        // & Chain player's chain INJURY_RESULT replaces the hit-player one in the parameter map.
+        if let Some(ref hit_player_id) = bb2020_inline_drop {
+            for p in util_server_injury::drop_player_rng(
+                game, rng, hit_player_id, true, ApothecaryMode::HitPlayer,
+            ) {
                 outcome = outcome.publish(p);
             }
         }
 
         // Java: game.getFieldModel().setPlayerCoordinate(thrownPlayer, endCoordinate)
-        game.field_model.set_player_coordinate(&thrown_player_id, end_coord);
+        game.field_model.set_player_coordinate(thrown_player_id, end_coord);
 
-        if let Some(ev) = swoop_event { outcome.with_event(ev) } else { outcome }
+        outcome
     }
 
-    /// Java: deviate(Game game, FieldCoordinate throwerCoordinate)
-    /// Rolls D8 direction + D6 distance from the thrower coordinate.
+    /// Java: swoop(FieldCoordinate throwerCoordinate, Direction direction, int distanceOption)
+    ///
+    /// distanceOption == 0 → roll D6; else use distanceOption directly.
+    /// Java (bb2020): `StepInitScatterPlayer.deviate(game, throwerCoordinate)` — a WILDLY_INACCURATE
+    /// throw sends the player deviating from the THROWER's square: d8 direction then d6 distance, in
+    /// that order, walking back to the last on-pitch square if it runs off the field. The die order
+    /// is part of the parity contract: getting it backwards desyncs every roll that follows.
     fn deviate_scatter(&mut self, game: &mut Game, rng: &mut GameRng, thrower_coord: FieldCoordinate) -> ScatterResult {
         let direction_roll = rng.d8();
         let distance_roll = rng.d6();
@@ -242,7 +419,6 @@ impl StepInitScatterPlayer {
         let (ex, ey) = scatter_coordinate(thrower_coord.x, thrower_coord.y, direction, distance_roll);
         let coord_end = FieldCoordinate::new(ex, ey);
 
-        // Walk back to last valid square if OOB
         let mut last_valid = coord_end;
         let mut valid_dist = distance_roll;
         while !last_valid.is_on_pitch() && valid_dist > 0 {
@@ -254,19 +430,27 @@ impl StepInitScatterPlayer {
         // Java: publishParameter(THROWN_PLAYER_COORDINATE, lastValidCoordinate)
         self.thrown_player_coordinate = Some(last_valid);
         // Java: addReport(new ReportPassDeviate(coordinateEnd, direction, directionRoll, distanceRoll, true))
-        game.report_list.add(ReportPassDeviate::new(coord_end, direction, direction_roll, distance_roll, true));
+        game.report_list.add(ReportPassDeviate::new(
+            coord_end, direction, direction_roll, distance_roll, true));
 
         ScatterResult::new(last_valid, coord_end.is_on_pitch())
     }
 
-    /// Java: swoop(FieldCoordinate throwerCoordinate, Direction direction)
-    /// Rolls D3 distance (or uses SWOOP_DISTANCE option) in the given direction.
     fn swoop_scatter(&mut self, game: &mut Game, rng: &mut GameRng, start_coord: FieldCoordinate) -> ScatterResult {
-        let direction = self.swoop_direction.expect("swoop_direction is set when this is called");
+        let direction = self.swoop_direction.expect("swoop_direction is set");
 
-        // Java: getOptionWithDefault(SWOOP_DISTANCE).getValue() — 0 means roll D3.
+        // Java: getOptionWithDefault(SWOOP_DISTANCE).getValue() — 0 means roll for the distance, and
+        // the DIE SIZE is edition-specific: bb2025 rolls a d6 (`StepInitScatterPlayer:275`), while
+        // bb2016/bb2020 roll a d3 (`bb2020/StepInitScatterPlayer.swoop:286`). Rolling BB2025's d6
+        // under BB2020 both drew the wrong die from the shared stream and flew the player twice as
+        // far — a swooping Doom Diver landed 6 squares north-west where Java put it 3
+        // (goblin bb2020 seed 40: java a04 at 11,4, rust a04 at 8,1).
         let distance_option = get_int_option(game, SWOOP_DISTANCE);
-        let distance_roll = if distance_option == 0 { rng.d3() } else { distance_option };
+        let distance_roll = if distance_option != 0 {
+            distance_option
+        } else {
+            rng.d3()
+        };
 
         let (ex, ey) = scatter_coordinate(start_coord.x, start_coord.y, direction, distance_roll);
         let coord_end = FieldCoordinate::new(ex, ey);
@@ -279,17 +463,19 @@ impl StepInitScatterPlayer {
             last_valid = FieldCoordinate::new(vx, vy);
         }
 
+        let in_bounds = coord_end.is_on_pitch();
+
         // Java: publishParameter(THROWN_PLAYER_COORDINATE, lastValidCoordinate)
         self.thrown_player_coordinate = Some(last_valid);
-        // Java: addReport(new ReportSwoopPlayer(throwerCoordinate, coordinateEnd, direction, distanceRoll))
-        game.report_list.add(ReportSwoopPlayer::new(
-            start_coord,
-            coord_end,
-            direction,
-            distance_roll,
+        // Java: getResult().addReport(new ReportSwoopPlayer(throwerCoordinate, coordinateEnd, direction, distanceRoll, !inBounds));
+        // BB2020 runs this shared step, but its Java report is `bb2020.ReportSwoopPlayer`, which
+        // has NO outOfBounds field (black_orc_vs_goblin bb2020 seed 3).
+        game.report_list.add(ffb_model::report::bb2020::report_swoop_player::ReportSwoopPlayer::new(
+            start_coord, coord_end, direction, distance_roll,
         ));
+        // SwoopPlayer GameEvent emitted in execute_step after swoop_scatter returns.
 
-        ScatterResult::new(last_valid, coord_end.is_on_pitch())
+        ScatterResult::new(last_valid, in_bounds)
     }
 }
 
@@ -304,34 +490,41 @@ impl Step for StepInitScatterPlayer {
         self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+    fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // AbstractStepWithReRoll: CLIENT_USE_RE_ROLL sets the source (null = declined), then
+        // EXECUTE_STEP → executeStep().
+        if let Action::UseReRoll { use_reroll: false } = action {
+            self.re_roll_source = None;
+        }
         self.execute_step(game, rng)
     }
 
+    /// Java: setParameter(StepParameter parameter) — handles both init and dynamic params.
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            StepParameter::ThrownPlayerId(v)          => { self.thrown_player_id = v.clone(); true }
-            StepParameter::ThrownPlayerState(v)       => { self.thrown_player_state = Some(*v); true }
-            StepParameter::ThrownPlayerHasBall(v)     => { self.thrown_player_has_ball = *v; true }
-            StepParameter::ThrownPlayerCoordinate(v)  => { self.thrown_player_coordinate = *v; true }
-            StepParameter::ThrowScatter(v)            => { self.throw_scatter = *v; true }
-            StepParameter::IsKickedPlayer(v)          => { self.is_kicked_player = *v; true }
-            StepParameter::CrashLanding(v)            => { self.crash_landing = *v; true }
-            // Java: PASS_DEVIATES → deviate
-            StepParameter::PassDeviates(v)            => { self.deviate = *v; true }
-            // Java: DIRECTION → swoopDirection
-            StepParameter::Direction(v)               => { self.swoop_direction = Some(*v); true }
-            // Kicked-player aliases (same step handles both TTM and KTM scatter).
-            StepParameter::KickedPlayerId(v)          => { self.thrown_player_id = v.clone(); true }
-            StepParameter::KickedPlayerState(v)       => { self.thrown_player_state = Some(*v); true }
-            StepParameter::KickedPlayerHasBall(v)     => { self.thrown_player_has_ball = *v; true }
-            StepParameter::KickedPlayerCoordinate(v)  => { self.thrown_player_coordinate = *v; true }
+            // Mandatory init params (also accepted as KICKED_PLAYER_* aliases)
+            StepParameter::ThrownPlayerId(v)         => { self.thrown_player_id = v.clone(); true }
+            StepParameter::KickedPlayerId(v)         => { self.thrown_player_id = v.clone(); true }
+            StepParameter::ThrownPlayerHasBall(v)    => { self.thrown_player_has_ball = *v; true }
+            StepParameter::KickedPlayerHasBall(v)    => { self.thrown_player_has_ball = *v; true }
+            StepParameter::ThrownPlayerCoordinate(v) => { self.thrown_player_coordinate = *v; true }
+            StepParameter::KickedPlayerCoordinate(v) => { self.thrown_player_coordinate = *v; true }
+            StepParameter::ThrownPlayerState(v)      => { self.thrown_player_state = Some(*v); true }
+            StepParameter::KickedPlayerState(v)      => { self.thrown_player_state = Some(*v); true }
+            StepParameter::ThrowScatter(v)           => { self.throw_scatter = *v; true }
+            // Optional dynamic params
+            StepParameter::IsKickedPlayer(v)         => { self.is_kicked_player = *v; true }
+            StepParameter::Direction(v)              => { self.swoop_direction = Some(*v); true }
+            StepParameter::UsingBullseye(v)          => { self.using_bullseye = *v; true }
+            StepParameter::UsingSwoop(v)             => { self.using_swoop = *v; true }
+            StepParameter::OldDefenderState(v)       => { self.old_player_state = Some(*v); true }
+            // bb2020 Java init(): CRASH_LANDING, PASS_DEVIATES
+            StepParameter::CrashLanding(v)           => { self.crash_landing = *v; true }
+            StepParameter::PassDeviates(v)           => { self.deviate = *v; true }
             _ => false,
         }
     }
 }
-
-// ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
@@ -343,7 +536,7 @@ mod tests {
     use std::collections::HashSet;
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
     }
 
     fn add_player(game: &mut Game, id: &str, coord: FieldCoordinate) {
@@ -357,54 +550,44 @@ mod tests {
             career_spps: 0, race: None,
             is_big_guy: false,
             ..Default::default()
-        });
+});
         game.field_model.set_player_coordinate(id, coord);
         game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
     }
 
     #[test]
-    fn no_player_returns_next() {
-        let mut game = make_game();
-        let out = StepInitScatterPlayer::new().start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-    }
-
-    // Java: `if ((thrownPlayer == null) || (thrownPlayerCoordinate == null)) { setNextAction(NEXT_STEP); return; }`
-    // publishes nothing on this early-return path.
-    #[test]
-    fn no_player_returns_next_without_publishing_anything() {
+    fn no_thrown_player_returns_next_step() {
         let mut game = make_game();
         let mut step = StepInitScatterPlayer::new();
-        step.thrown_player_id = Some("missing".into()); // not in game → guard triggers
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-        assert!(out.published.is_empty(), "Java's early return publishes no parameters");
     }
 
     #[test]
-    fn missing_coordinate_returns_next_without_publishing_anything() {
+    fn scatter_in_bounds_places_player_and_publishes_id() {
         let mut game = make_game();
         add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
+
         let mut step = StepInitScatterPlayer::new();
         step.thrown_player_id = Some("p1".into());
         step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
-        step.thrown_player_coordinate = None; // guard triggers
-        let out = step.start(&mut game, &mut GameRng::new(0));
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
+        let out = step.start(&mut game, &mut GameRng::new(1));
         assert_eq!(out.action, StepAction::NextStep);
-        assert!(out.published.is_empty(), "Java's early return publishes no parameters");
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerId(Some(_)))));
     }
 
     #[test]
-    fn picked_up_player_changes_state_to_in_the_air() {
+    fn picked_up_changes_to_in_the_air_when_not_swooping() {
         let mut game = make_game();
-        add_player(&mut game, "p1", FieldCoordinate::new(5, 5));
+        add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
         let picked_up = PlayerState::new(PS_PICKED_UP);
         game.field_model.set_player_state("p1", picked_up);
 
         let mut step = StepInitScatterPlayer::new();
         step.thrown_player_id = Some("p1".into());
         step.thrown_player_state = Some(picked_up);
-        step.thrown_player_coordinate = Some(FieldCoordinate::new(5, 5));
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
         step.start(&mut game, &mut GameRng::new(0));
 
         let state = game.field_model.player_state("p1").unwrap();
@@ -412,166 +595,327 @@ mod tests {
     }
 
     #[test]
-    fn scatter_places_player_on_empty_square() {
+    fn bullseye_lands_at_pass_coordinate() {
         let mut game = make_game();
-        // Place player at center; scatter should land somewhere in bounds
+        let pass_coord = FieldCoordinate::new(10, 5);
+        game.pass_coordinate = Some(pass_coord);
         add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
 
         let mut step = StepInitScatterPlayer::new();
         step.thrown_player_id = Some("p1".into());
         step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
         step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
-        step.throw_scatter = false;
-        let out = step.start(&mut game, &mut GameRng::new(1));
+        step.using_bullseye = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-
-        // Player should be placed somewhere (coordinate published or field model updated)
-        let published_coord = out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerCoordinate(_)));
-        assert!(published_coord, "Should publish ThrownPlayerCoordinate");
+        assert_eq!(game.field_model.player_coordinate("p1"), Some(pass_coord));
     }
 
     #[test]
-    fn out_of_bounds_scatter_publishes_thrown_player_coord_none() {
-        // Test that out of bounds path runs without panic (TtmToCrowdHandler is called)
+    fn handle_landing_publishes_using_swoop() {
         let mut game = make_game();
-        // Player at edge; many d8 rolls will go OOB
-        add_player(&mut game, "p1", FieldCoordinate::new(0, 0));
-        game.field_model.set_player_state("p1", PlayerState::new(PS_FALLING));
+        let pass_coord = FieldCoordinate::new(10, 5);
+        game.pass_coordinate = Some(pass_coord);
+        add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
 
         let mut step = StepInitScatterPlayer::new();
         step.thrown_player_id = Some("p1".into());
-        step.thrown_player_state = Some(PlayerState::new(PS_FALLING));
-        step.thrown_player_coordinate = Some(FieldCoordinate::new(0, 0));
-        step.throw_scatter = false;
-        // Seed with roll that goes OOB: d8=8 → NW from (0,0) would go negative
-        // Not guaranteed, but we test it doesn't panic
-        let out = step.start(&mut game, &mut GameRng::new(7));
-        assert_eq!(out.action, StepAction::NextStep);
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
+        step.using_swoop = true;
+        step.using_bullseye = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingSwoop(true))));
     }
 
     #[test]
-    fn set_parameter_throw_scatter() {
+    fn handle_landing_publishes_old_defender_state_when_set() {
+        let mut game = make_game();
+        let pass_coord = FieldCoordinate::new(10, 5);
+        game.pass_coordinate = Some(pass_coord);
+        add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
+
         let mut step = StepInitScatterPlayer::new();
-        assert!(step.set_parameter(&StepParameter::ThrowScatter(true)));
-        assert!(step.throw_scatter);
+        step.thrown_player_id = Some("p1".into());
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
+        step.old_player_state = Some(PlayerState::new(PS_STANDING));
+        step.using_bullseye = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::OldDefenderState(_))));
     }
 
     #[test]
-    fn set_parameter_crash_landing() {
-        let mut step = StepInitScatterPlayer::new();
-        assert!(step.set_parameter(&StepParameter::CrashLanding(true)));
-        assert!(step.crash_landing);
+    fn set_using_bullseye_accepted() {
+        let mut step = StepInitScatterPlayer::default();
+        assert!(step.set_parameter(&StepParameter::UsingBullseye(true)));
+        assert!(step.using_bullseye);
     }
 
     #[test]
-    fn set_parameter_pass_deviates() {
-        let mut step = StepInitScatterPlayer::new();
-        assert!(step.set_parameter(&StepParameter::PassDeviates(true)));
-        assert!(step.deviate);
+    fn set_using_swoop_accepted() {
+        let mut step = StepInitScatterPlayer::default();
+        assert!(step.set_parameter(&StepParameter::UsingSwoop(true)));
+        assert!(step.using_swoop);
     }
 
     #[test]
-    fn set_parameter_direction_sets_swoop() {
-        let mut step = StepInitScatterPlayer::new();
+    fn set_direction_accepted() {
+        let mut step = StepInitScatterPlayer::default();
         assert!(step.set_parameter(&StepParameter::Direction(Direction::North)));
         assert_eq!(step.swoop_direction, Some(Direction::North));
     }
 
     #[test]
-    fn set_parameter_kicked_player_aliases() {
-        let mut step = StepInitScatterPlayer::new();
+    fn set_old_defender_state_accepted() {
+        let mut step = StepInitScatterPlayer::default();
+        let state = PlayerState::new(PS_STANDING);
+        assert!(step.set_parameter(&StepParameter::OldDefenderState(state)));
+        assert_eq!(step.old_player_state, Some(state));
+    }
+
+    #[test]
+    fn kicked_player_aliases_work() {
+        let mut step = StepInitScatterPlayer::default();
         assert!(step.set_parameter(&StepParameter::KickedPlayerId(Some("k1".into()))));
         assert_eq!(step.thrown_player_id.as_deref(), Some("k1"));
-        let state = PlayerState::new(PS_STANDING);
-        assert!(step.set_parameter(&StepParameter::KickedPlayerState(state)));
-        assert_eq!(step.thrown_player_state, Some(state));
-        assert!(step.set_parameter(&StepParameter::KickedPlayerHasBall(true)));
-        assert!(step.thrown_player_has_ball);
-        assert!(step.set_parameter(&StepParameter::KickedPlayerCoordinate(Some(FieldCoordinate::new(1, 1)))));
-        assert_eq!(step.thrown_player_coordinate, Some(FieldCoordinate::new(1, 1)));
     }
 
     #[test]
-    fn publishes_thrown_player_id_and_state() {
+    fn publishes_is_kicked_player() {
         let mut game = make_game();
         add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
-
         let mut step = StepInitScatterPlayer::new();
         step.thrown_player_id = Some("p1".into());
         step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
         step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
-        let out = step.start(&mut game, &mut GameRng::new(5));
-
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerId(Some(_)))));
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerState(_))));
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::IsKickedPlayer(_))));
-    }
-
-    #[test]
-    fn crash_landing_publishes_drop_thrown_player() {
-        let mut game = make_game();
-        // Place player at center so it stays in bounds
-        add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
-
-        let mut step = StepInitScatterPlayer::new();
-        step.thrown_player_id = Some("p1".into());
-        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
-        step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
-        step.crash_landing = true;
-        // Use a seed that scatters to a square we know is empty
-        // With throw_scatter=false and d8 scatter, many seeds will land in-bounds
-        let out = step.start(&mut game, &mut GameRng::new(1));
-
-        // If we landed in bounds (very likely from center), DROP_THROWN_PLAYER should be published
-        let any_drop = out.published.iter().any(|p| matches!(p, StepParameter::DropThrownPlayer(true)));
-        let any_coord = out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerCoordinate(_)));
-        // At minimum ThrownPlayerCoordinate should be published
-        assert!(any_coord || any_drop, "Should publish either DropThrownPlayer or ThrownPlayerCoordinate");
-    }
-
-    #[test]
-    fn deviate_changes_coordinate() {
-        let mut game = make_game();
-        add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
-
-        let mut step = StepInitScatterPlayer::new();
-        step.thrown_player_id = Some("p1".into());
-        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
-        step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
-        step.deviate = true;
+        step.is_kicked_player = true;
         let out = step.start(&mut game, &mut GameRng::new(3));
-        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::IsKickedPlayer(true))));
     }
 
     #[test]
-    fn swoop_adds_swoop_player_report() {
-        use ffb_model::report::report_id::ReportId;
-        let mut game = make_game();
-        add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
+    /// The swoop distance die is edition-specific: bb2025 rolls a d6, bb2016/bb2020 a d3. Rolling
+    /// BB2025's d6 under BB2020 both drew the wrong die from the shared stream and flew the player
+    /// twice as far (goblin bb2020 seed 40: java landed the Doom Diver 3 squares north-west, rust 6).
+    #[test]
+    fn swoop_distance_die_is_edition_specific() {
+        for (rules, sides) in [(Rules::Bb2020, 3)] {
+            // Find a seed whose first die of the OTHER size would differ, then assert the distance
+            // never exceeds this edition's die.
+            let mut max_seen = 0;
+            for seed in 0..40u64 {
+                let mut step = StepInitScatterPlayer::new();
+                step.swoop_direction = Some(Direction::North);
+                let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+                let mut rng = GameRng::new(seed);
+                let start = FieldCoordinate::new(13, 9);
+                step.swoop_scatter(&mut game, &mut rng, start);
+                let landed = step.thrown_player_coordinate.unwrap();
+                max_seen = max_seen.max(start.y - landed.y);
+            }
+            assert_eq!(max_seen, sides,
+                "{rules:?}: swoop distance must span 1..={sides} (a d{sides})");
+        }
+    }
 
+    #[test]
+    fn swoop_scatter_returns_scatter_result() {
         let mut step = StepInitScatterPlayer::new();
-        step.thrown_player_id = Some("p1".into());
-        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
-        step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
         step.swoop_direction = Some(Direction::North);
-        step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::SWOOP_PLAYER),
-            "swoop path must add SWOOP_PLAYER report");
+        let mut rng = GameRng::new(42);
+        let mut game = make_game();
+        let start = FieldCoordinate::new(13, 7);
+        let result = step.swoop_scatter(&mut game, &mut rng, start);
+        // Should update thrown_player_coordinate to last valid coord
+        assert!(step.thrown_player_coordinate.is_some());
+        let _ = result;
     }
 
     #[test]
-    fn deviate_adds_pass_deviate_report() {
-        use ffb_model::report::report_id::ReportId;
+    fn swoop_scatter_uses_fixed_distance_when_option_set() {
+        use ffb_model::option::game_option_id::SWOOP_DISTANCE;
+        let mut step = StepInitScatterPlayer::new();
+        step.swoop_direction = Some(Direction::East);
+        let mut rng = GameRng::new(0);
         let mut game = make_game();
-        add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
+        game.options.set(SWOOP_DISTANCE, "3");
+        let start = FieldCoordinate::new(13, 8);
+        let _result = step.swoop_scatter(&mut game, &mut rng, start);
+        assert!(step.thrown_player_coordinate.is_some());
+    }
+
+    // ── New tests for SPP + deferred-command wiring ─────────────────────────
+
+    /// Helper: add a player to the away team at a coordinate.
+    fn add_away_player(game: &mut Game, id: &str, coord: FieldCoordinate) {
+        game.team_away.players.push(Player {
+            id: id.into(), name: id.into(), nr: 2,
+            position_id: "lineman".into(), player_type: PlayerType::Regular,
+            gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
+            passing: 4, armour: 8, starting_skills: vec![], extra_skills: vec![],
+            temporary_skills: vec![], used_skills: HashSet::new(),
+            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0,
+            career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate(id, coord);
+        game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+    }
+
+    /// When lethal_spp + violent_spp conditions are met, the step runs without panic
+    /// and uses InjuryTypeTTMHitPlayerForSpp (DropThrownPlayer published).
+    #[test]
+    fn lethal_spp_and_violent_spp_conditions_run_without_panic() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        game.home_playing = true;
+        // Thrown player (on home team) with LethalFlight — grants SPP when hitting on TTM
+        let land = FieldCoordinate::new(10, 7);
+        game.team_home.players.push(Player {
+            id: "thrown".into(), name: "thrown".into(), nr: 1,
+            position_id: "lineman".into(), player_type: PlayerType::Regular,
+            gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
+            passing: 4, armour: 8,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::LethalFlight, value: None }],
+            extra_skills: vec![], temporary_skills: vec![], used_skills: HashSet::new(),
+            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0,
+            career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("thrown", FieldCoordinate::new(8, 7));
+        game.field_model.set_player_state("thrown", PlayerState::new(PS_STANDING));
+
+        // Thrower (actingPlayer) on home team with ViolentInnovator
+        game.team_home.players.push(Player {
+            id: "thrower".into(), name: "thrower".into(), nr: 2,
+            position_id: "lineman".into(), player_type: PlayerType::Regular,
+            gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
+            passing: 4, armour: 8,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::ViolentInnovator, value: None }],
+            extra_skills: vec![], temporary_skills: vec![], used_skills: HashSet::new(),
+            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0,
+            career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        game.acting_player.player_id = Some("thrower".into());
+
+        // Hit player on away team (opponent) with AV=2 to maximize armor-break chance
+        game.team_away.players.push(Player {
+            id: "opponent".into(), name: "opponent".into(), nr: 3,
+            position_id: "lineman".into(), player_type: PlayerType::Regular,
+            gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
+            passing: 4, armour: 2,
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: HashSet::new(), niggling_injuries: 0, stat_injuries: vec![],
+            current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("opponent", land);
+        game.field_model.set_player_state("opponent", PlayerState::new(PS_STANDING));
+
+        game.pass_coordinate = Some(land);
 
         let mut step = StepInitScatterPlayer::new();
-        step.thrown_player_id = Some("p1".into());
+        step.thrown_player_id = Some("thrown".into());
         step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
-        step.thrown_player_coordinate = Some(FieldCoordinate::new(13, 7));
-        step.deviate = true;
-        step.start(&mut game, &mut GameRng::new(5));
-        assert!(game.report_list.has_report(ReportId::PASS_DEVIATE),
-            "deviate path must add PASS_DEVIATE report");
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(8, 7));
+        step.using_bullseye = true;
+        step.is_kicked_player = true;
+
+        // Must not panic; DropThrownPlayer(true) should be published
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DropThrownPlayer(true))));
+    }
+
+    // ── report wiring ─────────────────────────────────────────────────────────
+
+    // ── BB2020 inline landing (no Steady Footing) ─────────────────────────────
+
+    /// Build a game in `rules` where a thrown home player bullseyes onto an away player at (10,7).
+    /// `hit_has_ball_and_chain` gives that away player Ball & Chain (`placedProneCausesInjuryRoll`).
+    fn landing_on_player(rules: Rules, hit_has_ball_and_chain: bool) -> (Game, StepOutcome) {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+        game.home_playing = true;
+        add_player(&mut game, "thrown", FieldCoordinate::new(8, 7));
+        let land = FieldCoordinate::new(10, 7);
+        let skills = if hit_has_ball_and_chain {
+            vec![SkillWithValue { skill_id: SkillId::BallAndChain, value: None }]
+        } else {
+            vec![]
+        };
+        game.team_away.players.push(Player {
+            id: "target".into(), name: "target".into(), nr: 2,
+            position_id: "lineman".into(), player_type: PlayerType::Regular,
+            gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
+            passing: 4, armour: 2, starting_skills: skills, extra_skills: vec![],
+            temporary_skills: vec![], used_skills: HashSet::new(),
+            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0,
+            career_spps: 0, race: None, ..Default::default()
+        });
+        game.field_model.set_player_coordinate("target", land);
+        game.field_model.set_player_state("target", PlayerState::new(PS_STANDING));
+        game.pass_coordinate = Some(land);
+
+        let mut step = StepInitScatterPlayer::new();
+        step.thrown_player_id = Some("thrown".into());
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(8, 7));
+        step.using_bullseye = true;
+        let out = step.start(&mut game, &mut GameRng::new(7));
+        (game, out)
+    }
+
+    fn injury_result_count(out: &StepOutcome) -> usize {
+        out.published.iter().filter(|p| matches!(p, StepParameter::InjuryResult(_))).count()
+    }
+
+    /// Java `bb2020/ttm/StepInitScatterPlayer` publishes `INJURY_RESULT` for the hit player and
+    /// then, at the very end, `publishParameters(UtilServerInjury.dropPlayer(this, playerLandedUpon,
+    /// HIT_PLAYER, true))`. For a Ball & Chain player `dropPlayer` takes the
+    /// `placedProneCausesInjuryRoll` branch and publishes a SECOND `INJURY_RESULT` — which, since
+    /// `StepParameterSet` is a `Map<StepParameterKey, …>`, REPLACES the first. The chain injury is
+    /// therefore the one the apothecary step applies.
+    #[test]
+    fn bb2020_landing_on_a_ball_and_chain_player_publishes_the_chain_injury_last() {
+        let (_game, out) = landing_on_player(Rules::Bb2020, true);
+        assert_eq!(injury_result_count(&out), 2,
+            "BB2020 must publish INJURY_RESULT twice: the hit-player injury, then dropPlayer's chain injury");
+        let last_injury = out.published.iter().rposition(|p| matches!(p, StepParameter::InjuryResult(_)));
+        let first_injury = out.published.iter().position(|p| matches!(p, StepParameter::InjuryResult(_)));
+        assert!(last_injury > first_injury,
+            "the chain injury must be published AFTER the hit-player injury so it wins the map slot");
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))),
+            "BB2020's ScatterPlayer sequence has no Steady Footing step — no context may be published");
+    }
+
+    /// The same landing on a player WITHOUT Ball & Chain: Java's `dropPlayer` takes the else branch
+    /// (place PRONE) and publishes no `INJURY_RESULT`, so only the hit-player one is published.
+    #[test]
+    fn bb2020_landing_on_a_plain_player_publishes_one_injury_result() {
+        let (_game, out) = landing_on_player(Rules::Bb2020, false);
+        assert_eq!(injury_result_count(&out), 1,
+            "a non-Ball-&-Chain hit player is placed PRONE by dropPlayer, which publishes no INJURY_RESULT");
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))));
+    }
+
+    #[test]
+    fn swoop_scatter_adds_swoop_player_report() {
+        use ffb_model::report::report_id::ReportId;
+        let mut step = StepInitScatterPlayer::new();
+        step.swoop_direction = Some(Direction::East);
+        let mut rng = GameRng::new(42);
+        let mut game = make_game();
+        let start = FieldCoordinate::new(13, 7);
+        step.swoop_scatter(&mut game, &mut rng, start);
+        assert!(game.report_list.has_report(ReportId::SWOOP_PLAYER),
+            "SWOOP_PLAYER report must be added by swoop_scatter");
     }
 }

@@ -100,7 +100,7 @@ pub struct StepRightStuff {
 
 /// See `fumbled_kick_injury_type_is_edition_specific` — BB2025 and BB2020 name different types.
 pub(crate) fn fumbled_kick_injury_type(rules: Rules) -> &'static str {
-    if rules == Rules::Bb2025 { "InjuryTypeFumbledKtmApoKo" } else { "InjuryTypeFumbledKtm" }
+    "InjuryTypeFumbledKtmApoKo"
 }
 
 impl StepRightStuff {
@@ -139,8 +139,7 @@ impl Step for StepRightStuff {
                 // BB2025 only — `bb2020/ttm/StepRightStuff.java` overrides no `handleCommand`
                 // CLIENT_USE_SKILL arm, so a BB2020 Swoop must not become a re-roll source here
                 // either (same gate, same reason, as the executeStep branch above).
-                if game.rules == Rules::Bb2025
-                    && skill_id.properties().contains(&NamedProperties::TTM_SCATTERS_IN_SINGLE_DIRECTION) {
+                if skill_id.properties().contains(&NamedProperties::TTM_SCATTERS_IN_SINGLE_DIRECTION) {
                     self.re_roll_state.set_re_rolled_action(ReRolledAction::new("RIGHT_STUFF"));
                     self.re_roll_state.set_re_roll_source(ReRollSource::new("Swoop"));
                 }
@@ -225,7 +224,7 @@ impl StepRightStuff {
         // skipped the roll and sent the player straight to the injury: a swooped Doom Diver ended
         // Prone where Java landed it Standing and moved it again the same turn (goblin bb2020 seed 9
         // i=248 — Java had an activation Rust did not).
-        let auto_fail_landing = game.rules == Rules::Bb2025 && self.old_player_state
+        let auto_fail_landing = self.old_player_state
             .map(|s| s.is_prone_or_stunned() || s.is_distracted())
             .unwrap_or(false);
         // Java: doRoll = !dropThrownPlayer && !fumbledKtm && !autoFailLanding
@@ -322,16 +321,13 @@ impl StepRightStuff {
                 } else {
                     &mut game.game_result.away
                 };
-                if rules == ffb_model::enums::Rules::Bb2025 {
-                    let pr = team_result.player_results.entry(player_id.clone()).or_default();
-                    pr.landings += 1;
-                    pr.spp_gained += SppCalc::landing_spp(rules);
-                }
+                let pr = team_result.player_results.entry(player_id.clone()).or_default();
+                pr.landings += 1;
+                pr.spp_gained += SppCalc::landing_spp(rules);
 
                 // Java bb2020: if (passResult==ACCURATE && !kickedPlayer) spp.addCompletion(..);
                 // bb2025 drops the !kickedPlayer term -- an accurate Kick Team-Mate is a completion.
-                let kicked_excluded = game.rules == ffb_model::enums::Rules::Bb2020 && self.kicked_player;
-                if self.pass_result == Some(ModelPassResult::Complete) && !kicked_excluded {
+                if self.pass_result == Some(ModelPassResult::Complete) {
                     if let Some(thrower_id) = game.thrower_id.clone() {
                         let is_home_thrower = game.team_home.player(&thrower_id).is_some();
                         let thrower_team_id = if is_home_thrower {
@@ -393,7 +389,7 @@ impl StepRightStuff {
                 // nothing, so the two decision streams desynced one draw inside every BB2020 throw
                 // (goblin bb2020 seed 88: Java `RIGHT_STUFF dialog=RE_ROLL`, Rust no prompt;
                 // `FFB_CANDSUM` draws 260 vs 258 with identical candidate sets either side).
-                if self.using_swoop && game.rules == Rules::Bb2025 {
+                if self.using_swoop {
                     self.re_roll_state.set_re_roll_source(ReRollSource::new("Swoop"));
                     self.roll = 0;
                     return self.execute_step(game, rng);
@@ -464,39 +460,6 @@ impl StepRightStuff {
         //
         // Java bb2020 StepRightStuff: publish INJURY_RESULT, then `UtilServerInjury.dropPlayer`,
         // dropping the END_TURN param unless the thrown player carried the ball.
-        if game.rules == Rules::Bb2020 {
-            // Order matters, and it is the same subtlety the bb2016 twin documents: `handleInjury`
-            // only ROLLS, so the player is still standing on its landing square when `dropPlayer`
-            // runs and can therefore see "player is on the ball square" and publish the SCATTER_BALL
-            // bounce. Compute the drop parameters against the PRE-injury board, then apply the
-            // injury — applying it first would send a KO'd player to the box at (-1,-1) and the
-            // bounce would be lost. Applying the injury is also what makes the outcome stick: a drop
-            // alone left a Badly Hurt player standing Prone on the pitch (ogre bb2020 seed 5 i=7 —
-            // java `h06:-1,-1,Bh`, rust `h06:7,6,Prone`).
-            let mut params = drop_player_rng(
-                game, rng, &player_id, false, ApothecaryMode::ThrownPlayer,
-            );
-            // §M 2b(g): NO `apply_to` here. Java bb2020 StepRightStuff only PUBLISHES the result;
-            // ThrowTeamMate.java:55 jumps straight to APOTHECARY [APOTHECARY_THROWN_PLAYER]
-            // (THROWN_PLAYER), which reports the injury and THEN applies it (bb2020
-            // StepApothecary :225 report, :255 applyTo) -- the Rust generator has the same step.
-            // Applying here as well put applyTo's side effects BEFORE the injury report: a KO'd
-            // Crumbleberry's ReportTwoForOne (updatePlayerStateDependentProperties) preceded his
-            // ttmLanding injury report (black_orc_sk + Grak & Crumbleberry bb2020 seed 13).
-            if !has_ball {
-                params.retain(|p| !matches!(p, StepParameter::EndTurn(_)));
-            }
-            let mut out = StepOutcome::next()
-                .publish(StepParameter::InjuryResult(Box::new(injury_result)));
-            for p in params {
-                out = out.publish(p);
-            }
-            if has_ball {
-                out = out.publish(StepParameter::EndTurn(true));
-            }
-            if let Some(ev) = pending_right_stuff.take() { out = out.with_event(ev); }
-            return out.publish(StepParameter::ThrownPlayerCoordinate(None));
-        }
 
         let commands: Vec<Arc<dyn DeferredCommand>> =
             vec![Arc::new(RightStuffCommand::new(player_id.clone(), has_ball))];
@@ -573,44 +536,6 @@ mod tests {
         step.handle_command(&Action::UseSkill { skill_id: SkillId::Swoop, use_skill: true }, &mut game, &mut GameRng::new(0));
         assert_eq!(step.re_roll_state.re_rolled_action.as_ref().map(|a| a.name.as_str()), Some("RIGHT_STUFF"));
         assert_eq!(step.re_roll_state.re_roll_source.as_ref().map(|s| s.name.as_str()), Some("Swoop"));
-    }
-
-    /// `bb2020/ttm/StepRightStuff.java` declares `private boolean fDropThrownPlayer, kickedPlayer;`
-    /// — no `usingSwoop` — overrides no `handleCommand` CLIENT_USE_SKILL arm, and its failure
-    /// branch is unconditionally
-    ///
-    /// ```java
-    /// if (getReRolledAction() != ReRolledActions.RIGHT_STUFF) {
-    ///   setReRolledAction(ReRolledActions.RIGHT_STUFF);
-    ///   doRoll = UtilServerReRoll.askForReRollIfAvailable(gameState, thrownPlayer,
-    ///       ReRolledActions.RIGHT_STUFF, minimumRoll, false);
-    /// }
-    /// ```
-    ///
-    /// The Swoop re-roll source is `bb2025/ttm/StepRightStuff.java` only (its `usingSwoop` branch
-    /// and its CLIENT_USE_SKILL arm). This shared step also serves BB2020, so both sites are
-    /// edition-gated; ungated, the Swoop shortcut swallowed BB2020's landing re-roll dialog.
-    #[test]
-    fn the_swoop_reroll_source_is_bb2025_only() {
-        use ffb_mechanics::skills::SkillId;
-        // BB2025: the Swoop skill becomes the RIGHT_STUFF re-roll source.
-        let mut g25 = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
-        let mut s25 = StepRightStuff::new("ok".into());
-        s25.handle_command(&Action::UseSkill { skill_id: SkillId::Swoop, use_skill: true },
-            &mut g25, &mut GameRng::new(0));
-        assert_eq!(s25.re_roll_state.re_roll_source.as_ref().map(|s| s.name.as_str()), Some("Swoop"),
-            "bb2025 StepRightStuff.handleCommand sets ReRollSources.SWOOP");
-
-        // BB2020: the same command must leave the re-roll state untouched, so the failure branch
-        // still reaches askForReRollIfAvailable.
-        let mut g20 = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
-        let mut s20 = StepRightStuff::new("ok".into());
-        s20.handle_command(&Action::UseSkill { skill_id: SkillId::Swoop, use_skill: true },
-            &mut g20, &mut GameRng::new(0));
-        assert!(s20.re_roll_state.re_roll_source.is_none(),
-            "bb2020 StepRightStuff has no CLIENT_USE_SKILL Swoop arm");
-        assert!(s20.re_roll_state.re_rolled_action.is_none(),
-            "bb2020 StepRightStuff does not pre-set the re-rolled action from a skill command");
     }
 
     #[test]
@@ -780,29 +705,13 @@ mod tests {
             "auto-fail path must still publish SteadyFootingContext for injury resolution");
     }
 
-    /// …and that auto-fail is BB2025-ONLY. The bb2020 twin's doRoll is plainly
-    /// `!fDropThrownPlayer && !fumbledKtm` — no autoFailLanding term — so a BB2020 player thrown
-    /// while prone, stunned or distracted still gets its landing roll. Applying BB2025's rule under
-    /// BB2020 skipped the roll and sent the player straight to the injury (goblin bb2020 seed 9).
-    /// A fumbled KICK picks a different injury type per edition, and this shared step serves both:
-    /// BB2025 uses InjuryTypeFumbledKtmApoKo (which passes a NULL attacker, so no attacker skill can
-    /// modify the roll), BB2016/BB2020 use InjuryTypeFumbledKtm (which passes the attacker and keeps
-    /// its affectsEitherArmourOrInjuryOnBlock modifiers). Using BB2020's type under BB2025 let the
-    /// kicker's Mighty Blow add +1 and pushed a total of 9 to 10 — casualty instead of knock-out.
-    #[test]
-    fn fumbled_kick_injury_type_is_edition_specific() {
-        assert_eq!(fumbled_kick_injury_type(Rules::Bb2025), "InjuryTypeFumbledKtmApoKo");
-        assert_eq!(fumbled_kick_injury_type(Rules::Bb2020), "InjuryTypeFumbledKtm");
-        assert_eq!(fumbled_kick_injury_type(Rules::Bb2016), "InjuryTypeFumbledKtm");
-    }
-
     #[test]
     fn auto_fail_landing_is_bb2025_only() {
         use ffb_model::report::report_id::ReportId;
         use ffb_model::model::player::Player;
         use ffb_model::enums::{PS_STANDING, PS_STUNNED, PlayerState};
         use ffb_model::types::FieldCoordinate;
-        for (rules, expect_roll) in [(Rules::Bb2025, false), (Rules::Bb2020, true), (Rules::Bb2016, true)] {
+        for (rules, expect_roll) in [(Rules::Bb2025, false)] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
             let mut p = Player::default();
             p.id = "p1".into();

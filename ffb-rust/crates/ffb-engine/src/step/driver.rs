@@ -551,6 +551,17 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::step_special_effect::StepSpecialEffect::new(String::new())),
             StepId::EndThrowTeamMate =>
                 return Box::new(crate::step::bb2020::ttm::step_end_throw_team_mate::StepEndThrowTeamMate::new()),
+            // The bb2020 scatter-player unit, routed together (each is the shared step with its
+            // edition gates resolved for BB2020; routing one of the old stale ports alone was
+            // measured red).
+            StepId::DispatchScatterPlayer =>
+                return Box::new(crate::step::bb2020::ttm::step_dispatch_scatter_player::StepDispatchScatterPlayer::new()),
+            StepId::InitScatterPlayer =>
+                return Box::new(crate::step::bb2020::ttm::step_init_scatter_player::StepInitScatterPlayer::new()),
+            StepId::EndScatterPlayer =>
+                return Box::new(crate::step::bb2020::ttm::step_end_scatter_player::StepEndScatterPlayer::new()),
+            StepId::RightStuff =>
+                return Box::new(crate::step::bb2020::ttm::step_right_stuff::StepRightStuff::new(String::new())),
             StepId::InitSelecting =>
                 return Box::new(crate::step::bb2020::shared::step_init_selecting::StepInitSelecting::new(String::new())),
             // Java `mixed.ttm.StepSwoop` (@RulesCollection BB2016 + BB2020).

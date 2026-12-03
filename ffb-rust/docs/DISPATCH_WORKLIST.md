@@ -7,21 +7,7 @@ Every step and edition where `make_step_for` builds another class than Java's `S
 that edition and the Java class whose port serves it today; `twin` = the Rust file of the edition's
 class with its code lines against the Java class's.
 
-**14 open rows: 0 with identical Java code, 1 that differ by 1-20 lines, 13 larger; 0 have no Rust twin file.**
+**0 open rows: 0 with identical Java code, 0 that differ by 1-20 lines, 0 larger; 0 have no Rust twin file.**
 
 | java diff | step | edition | Java class | served today by the port of | Rust twin | twin / Java lines |
 |---:|---|---|---|---|---|---:|
-| 15 | END_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepEndScatterPlayer.java` | `bb2025/ttm/StepEndScatterPlayer.java` | `bb2020/ttm/step_end_scatter_player.rs` | 83 / 98 |
-| 28 | DISPATCH_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepDispatchScatterPlayer.java` | `bb2025/ttm/StepDispatchScatterPlayer.java` | `bb2020/ttm/step_dispatch_scatter_player.rs` | 84 / 113 |
-| 30 | END_FEEDING | bb2016 | `bb2016/StepEndFeeding.java` | `bb2025/shared/StepEndFeeding.java` | `bb2016/step_end_feeding.rs` | 79 / 76 |
-| 37 | BLITZ_TURN | bb2016 | `bb2016/StepBlitzTurn.java` | `bb2025/kickoff/StepBlitzTurn.java` | `bb2016/step_blitz_turn.rs` | 63 / 76 |
-| 37 | END_INDUCEMENT | bb2016 | `bb2016/StepEndInducement.java` | `bb2025/inducements/StepEndInducement.java` | `bb2016/step_end_inducement.rs` | 97 / 90 |
-| 51 | INIT_FEEDING | bb2016 | `bb2016/StepInitFeeding.java` | `bb2025/shared/StepInitFeeding.java` | `bb2016/step_init_feeding.rs` | 147 / 146 |
-| 52 | END_BOMB | bb2016 | `bb2016/special/StepEndBomb.java` | `mixed/special/StepEndBomb.java` | `bb2016/special/step_end_bomb.rs` | 81 / 80 |
-| 54 | RIGHT_STUFF | bb2020 | `bb2020/ttm/StepRightStuff.java` | `bb2025/ttm/StepRightStuff.java` | `bb2020/ttm/step_right_stuff.rs` | 243 / 182 |
-| 60 | INIT_INDUCEMENT | bb2016 | `bb2016/StepInitInducement.java` | `bb2025/inducements/StepInitInducement.java` | `bb2016/step_init_inducement.rs` | 103 / 141 |
-| 94 | INIT_BOMB | bb2016 | `bb2016/special/StepInitBomb.java` | `bb2025/special/StepInitBomb.java` | `bb2016/special/step_init_bomb.rs` | 86 / 134 |
-| 107 | END_PASSING | bb2016 | `bb2016/pass/StepEndPassing.java` | `bb2025/pass/StepEndPassing.java` | `bb2016/pass/step_end_passing.rs` | 217 / 169 |
-| 203 | INIT_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepInitScatterPlayer.java` | `bb2025/ttm/StepInitScatterPlayer.java` | `bb2020/ttm/step_init_scatter_player.rs` | 229 / 232 |
-| 266 | PASS | bb2016 | `bb2016/pass/StepPass.java` | `bb2025/pass/StepPass.java` | `bb2016/pass/step_pass.rs` | 251 / 235 |
-| 582 | END_TURN | bb2016 | `bb2016/StepEndTurn.java` | `bb2025/StepEndTurn.java` | `bb2016/step_end_turn.rs` | 298 / 549 |

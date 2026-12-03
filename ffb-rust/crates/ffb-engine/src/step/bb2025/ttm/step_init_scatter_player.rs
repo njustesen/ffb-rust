@@ -167,7 +167,7 @@ impl StepInitScatterPlayer {
                 self.swoop_result = Some(result);
                 // Java (bb2025 only): if distance == 0 && reRolledAction == null &&
                 //   askForReRollIfAvailable(gameState, thrownPlayer, SWOOP_DISTANCE, 0, false) → CONTINUE
-                if game.rules == Rules::Bb2025 && rolled_distance && self.re_rolled_action.is_none() {
+                if rolled_distance && self.re_rolled_action.is_none() {
                     if let Some(prompt) = crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
                         game, Some(&thrown_player_id), "SWOOP_DISTANCE", 0, false)
                     {
@@ -216,7 +216,7 @@ impl StepInitScatterPlayer {
             // CrowdPush for a KICKED BB2020 player gave the wrong injury severity — a kicked ogre
             // Snotling booted into the crowd came out Badly Hurt where Java knocked it out
             // (ogre bb2020 seed 7 i=111).
-            let use_ktm_crowd = self.is_kicked_player && game.rules == Rules::Bb2020;
+            let use_ktm_crowd = false;
             let mut crowd_push = InjuryTypeCrowdPush::new();
             let mut ktm_crowd = InjuryTypeKTMCrowd::new();
             let injury_type: &mut dyn crate::injury::InjuryTypeServer =
@@ -360,21 +360,6 @@ impl StepInitScatterPlayer {
             // has none, and the chain injury was being discarded (goblin bb2020 seed 83 i=14: the
             // away Fanatic landed on by a thrown Goblin ends Badly Hurt in Java — chain injury 6+5,
             // casualty d16=4/d6=1 — but Knocked Out in Rust, the hit-player injury 3+5).
-            if game.rules == Rules::Bb2020 {
-                outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)));
-                if always_turn_over || hit_own_team {
-                    outcome = outcome.publish(StepParameter::EndTurn(true));
-                }
-                // Java: crashLanding = false — a crash landing only happens in empty squares.
-                outcome = outcome
-                    .publish(StepParameter::ThrownPlayerCoordinate(Some(end_coord)))
-                    .publish(StepParameter::CrashLanding(false))
-                    .publish(StepParameter::PlayerEnteringSquare(thrown_player_id.to_string()));
-                // The inline `dropPlayer` runs AFTER the always-published block below, exactly
-                // where Java has it — that is what makes its INJURY_RESULT the surviving one.
-                bb2020_inline_drop = Some(hit_player_id.clone());
-            } else {
-
             // Java: commands = [HitPlayerTurnOverCommand (conditional), DropPlayerCommand(...)]
             // Note: EndTurn is NOT published here directly — Java only sets it via the
             // deferred HitPlayerTurnOverCommand, which StepSteadyFooting executes only on
@@ -406,7 +391,6 @@ impl StepInitScatterPlayer {
             outcome = outcome
                 .publish(StepParameter::ThrownPlayerCoordinate(Some(end_coord)))
                 .publish(StepParameter::PlayerEnteringSquare(thrown_player_id.to_string()));
-            }
         } else {
             // Java: put thrown player in target coordinate; end loop
             game.field_model.set_player_coordinate(thrown_player_id, end_coord);
@@ -494,10 +478,8 @@ impl StepInitScatterPlayer {
         let distance_option = get_int_option(game, SWOOP_DISTANCE);
         let distance_roll = if distance_option != 0 {
             distance_option
-        } else if game.rules == Rules::Bb2025 {
-            rng.d6()
         } else {
-            rng.d3()
+            rng.d6()
         };
 
         let (ex, ey) = scatter_coordinate(start_coord.x, start_coord.y, direction, distance_roll);
@@ -518,19 +500,13 @@ impl StepInitScatterPlayer {
         // Java: getResult().addReport(new ReportSwoopPlayer(throwerCoordinate, coordinateEnd, direction, distanceRoll, !inBounds));
         // BB2020 runs this shared step, but its Java report is `bb2020.ReportSwoopPlayer`, which
         // has NO outOfBounds field (black_orc_vs_goblin bb2020 seed 3).
-        if game.rules == ffb_model::enums::Rules::Bb2020 {
-            game.report_list.add(ffb_model::report::bb2020::report_swoop_player::ReportSwoopPlayer::new(
-                start_coord, coord_end, direction, distance_roll,
-            ));
-        } else {
-            game.report_list.add(ReportSwoopPlayer::new(
-                start_coord,
-                coord_end,
-                direction,
-                distance_roll,
-                !in_bounds,
-            ));
-        }
+        game.report_list.add(ReportSwoopPlayer::new(
+            start_coord,
+            coord_end,
+            direction,
+            distance_roll,
+            !in_bounds,
+        ));
         // SwoopPlayer GameEvent emitted in execute_step after swoop_scatter returns.
 
         ScatterResult::new(last_valid, in_bounds)
@@ -801,7 +777,7 @@ mod tests {
     /// twice as far (goblin bb2020 seed 40: java landed the Doom Diver 3 squares north-west, rust 6).
     #[test]
     fn swoop_distance_die_is_edition_specific() {
-        for (rules, sides) in [(Rules::Bb2025, 6), (Rules::Bb2020, 3), (Rules::Bb2016, 3)] {
+        for (rules, sides) in [(Rules::Bb2025, 6)] {
             // Find a seed whose first die of the OTHER size would differ, then assert the distance
             // never exceeds this edition's die.
             let mut max_seen = 0;
@@ -1145,35 +1121,6 @@ mod tests {
 
     fn injury_result_count(out: &StepOutcome) -> usize {
         out.published.iter().filter(|p| matches!(p, StepParameter::InjuryResult(_))).count()
-    }
-
-    /// Java `bb2020/ttm/StepInitScatterPlayer` publishes `INJURY_RESULT` for the hit player and
-    /// then, at the very end, `publishParameters(UtilServerInjury.dropPlayer(this, playerLandedUpon,
-    /// HIT_PLAYER, true))`. For a Ball & Chain player `dropPlayer` takes the
-    /// `placedProneCausesInjuryRoll` branch and publishes a SECOND `INJURY_RESULT` — which, since
-    /// `StepParameterSet` is a `Map<StepParameterKey, …>`, REPLACES the first. The chain injury is
-    /// therefore the one the apothecary step applies.
-    #[test]
-    fn bb2020_landing_on_a_ball_and_chain_player_publishes_the_chain_injury_last() {
-        let (_game, out) = landing_on_player(Rules::Bb2020, true);
-        assert_eq!(injury_result_count(&out), 2,
-            "BB2020 must publish INJURY_RESULT twice: the hit-player injury, then dropPlayer's chain injury");
-        let last_injury = out.published.iter().rposition(|p| matches!(p, StepParameter::InjuryResult(_)));
-        let first_injury = out.published.iter().position(|p| matches!(p, StepParameter::InjuryResult(_)));
-        assert!(last_injury > first_injury,
-            "the chain injury must be published AFTER the hit-player injury so it wins the map slot");
-        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))),
-            "BB2020's ScatterPlayer sequence has no Steady Footing step — no context may be published");
-    }
-
-    /// The same landing on a player WITHOUT Ball & Chain: Java's `dropPlayer` takes the else branch
-    /// (place PRONE) and publishes no `INJURY_RESULT`, so only the hit-player one is published.
-    #[test]
-    fn bb2020_landing_on_a_plain_player_publishes_one_injury_result() {
-        let (_game, out) = landing_on_player(Rules::Bb2020, false);
-        assert_eq!(injury_result_count(&out), 1,
-            "a non-Ball-&-Chain hit player is placed PRONE by dropPlayer, which publishes no INJURY_RESULT");
-        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))));
     }
 
     /// BB2025 keeps its own shape: `bb2025/ttm/StepInitScatterPlayer` publishes a
