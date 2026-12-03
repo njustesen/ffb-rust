@@ -9,7 +9,6 @@ use super::activation_sequence_builder::ActivationSequenceBuilder;
 #[derive(Debug, Clone)]
 pub struct BlockParams {
     pub block_defender_id: Option<String>,
-    pub multi_block_defender_id: Option<String>,
     pub using_stab: bool,
     pub using_chainsaw: bool,
     pub using_vomit: bool,
@@ -28,7 +27,6 @@ impl Default for BlockParams {
     fn default() -> Self {
         Self {
             block_defender_id: None,
-            multi_block_defender_id: None,
             using_stab: false,
             using_chainsaw: false,
             using_vomit: false,
@@ -49,6 +47,19 @@ impl Block {
     /// Build the block step sequence (Java `pushSequence`).
     /// Returns steps in authored order; the stack reverses them on push.
     pub fn build_sequence(params: &BlockParams) -> Vec<SequenceStep> {
+        // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/Block`.
+        if matches!(params.rules, Rules::Bb2020) {
+            return crate::step::generator::bb2020::block::Block::build_sequence(
+                &crate::step::generator::bb2020::block::BlockParams {
+                    block_defender_id: params.block_defender_id.clone(),
+                    using_stab: params.using_stab,
+                    using_chainsaw: params.using_chainsaw,
+                    using_vomit: params.using_vomit,
+                    using_breathe_fire: params.using_breathe_fire,
+                    ask_for_block_kind: params.ask_for_block_kind,
+                    publish_defender: params.publish_defender,
+                });
+        }
         let mut seq = Sequence::new();
         let fl = labels::END_BLOCKING;
 
@@ -66,9 +77,6 @@ impl Block {
         if let Some(ref id) = params.block_defender_id {
             init_params.push(StepParameter::BlockDefenderId(id.clone()));
         }
-        if let Some(ref id) = params.multi_block_defender_id {
-            init_params.push(StepParameter::MultiBlockDefenderId(Some(id.clone())));
-        }
         seq.add(StepId::InitBlocking, init_params);
 
         // 2 [ACTIVATION(END_BLOCKING; SET_DEFENDER)]
@@ -80,7 +88,6 @@ impl Block {
             .with_failure_label(fl)
             .with_old_defender(params.block_defender_id.clone())
             .with_eventual_defender(params.block_defender_id.clone())
-            .set_defender_always(params.rules == Rules::Bb2020)
             .add_to(&mut seq);
 
         // 3 FOUL_APPEARANCE
@@ -104,11 +111,9 @@ impl Block {
         // 9 TRICKSTER
         seq.add(StepId::Trickster, vec![]);
         // 10 PICK_UP — BB2025 only; see `BlockParams::rules`.
-        if params.rules != Rules::Bb2020 {
-            seq.add(StepId::PickUp, vec![
-                StepParameter::GotoLabelOnFailure(labels::DROP_FALLING_PLAYERS.into()),
-            ]);
-        }
+        seq.add(StepId::PickUp, vec![
+            StepParameter::GotoLabelOnFailure(labels::DROP_FALLING_PLAYERS.into()),
+        ]);
         // 11 CATCH_SCATTER_THROW_IN
         seq.add(StepId::CatchScatterThrowIn, vec![]);
         // 12 STAB
@@ -155,18 +160,15 @@ impl Block {
         // Java generator/bb2020/Block.java:63 fails this GO_FOR_IT straight to NEXT and has no
         // STEADY_FOOTING step (the bb2020 StepGoForIt publishes INJURY_TYPE, not a
         // SteadyFootingContext); bb2025/Block.java goes through STEADY_FOOTING.
-        let steady_footing = params.rules != Rules::Bb2020;
         seq.add(StepId::GoForIt, vec![
             StepParameter::GotoLabelOnFailure(
-                if steady_footing { labels::STEADY_FOOTING } else { labels::NEXT }.into()),
+                { labels::STEADY_FOOTING }.into()),
             StepParameter::BallAndChainGfi(true),
         ]);
         // 22 STEADY_FOOTING [STEADY_FOOTING] (goto NEXT label on failure)
-        if steady_footing {
-            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-                StepParameter::GotoLabelOnFailure(labels::NEXT.into()),
-            ]);
-        }
+        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+            StepParameter::GotoLabelOnFailure(labels::NEXT.into()),
+        ]);
         // 23 BLOCK_BALL_AND_CHAIN [NEXT]
         seq.add_labelled(StepId::BlockBallAndChain, labels::NEXT, vec![
             StepParameter::GotoLabelOnPushback(labels::PUSHBACK.into()),
@@ -213,15 +215,6 @@ impl Block {
         //
         // Java's `sequence.jump(DROP_FALLING_PLAYERS)` after PICK_UP is a no-op here: the very
         // next entry IS the DROP_FALLING_PLAYERS-labelled step, so falling through is equivalent.
-        if params.rules == Rules::Bb2020 {
-            seq.add(StepId::Tentacles, vec![
-                StepParameter::GotoLabelOnSuccess(labels::DROP_FALLING_PLAYERS.into()),
-            ]);
-            seq.add(StepId::Shadowing, vec![]);
-            seq.add(StepId::PickUp, vec![
-                StepParameter::GotoLabelOnFailure(labels::DROP_FALLING_PLAYERS.into()),
-            ]);
-        }
         // 35 DROP_FALLING_PLAYERS [DROP_FALLING_PLAYERS]
         seq.add_labelled(StepId::DropFallingPlayers, labels::DROP_FALLING_PLAYERS, vec![]);
         // 36 STEADY_FOOTING (defender)
@@ -344,16 +337,20 @@ mod tests {
         assert_eq!(after_followup(Rules::Bb2025), Vec::<StepId>::new());
         assert_eq!(
             after_followup(Rules::Bb2020),
-            vec![StepId::Tentacles, StepId::Shadowing, StepId::PickUp]);
+            // `bb2020/Block.java:86-91`: ..., jump(DROP_FALLING_PLAYERS), FALL_DOWN, jump(ATTACKER_DROPPED)
+            vec![StepId::Tentacles, StepId::Shadowing, StepId::PickUp,
+                 StepId::GotoLabel, StepId::FallDown, StepId::GotoLabel]);
     }
 
-    /// Three places are edition-gated: bb2020 loses the TRICKSTER pick-up and the STEADY_FOOTING
-    /// step after the ball-and-chain GO_FOR_IT, and gains the three follow-up steps.
+    /// A BB2020 game gets the bb2020 generator's sequence, whole (Java's SequenceGeneratorFactory).
     #[test]
-    fn bb2020_block_gates_are_exactly_three() {
-        let bb2025 = Block::build_sequence(&BlockParams::default());
-        let bb2020 = Block::build_sequence(&BlockParams { rules: Rules::Bb2020, ..Default::default() });
-        assert_eq!(bb2020.len(), bb2025.len() - 2 + 3);
+    fn a_bb2020_game_gets_the_bb2020_generator() {
+        let served = Block::build_sequence(&BlockParams {
+            rules: Rules::Bb2020, block_defender_id: Some("d".into()), using_stab: true, ..Default::default() });
+        let own = crate::step::generator::bb2020::block::Block::build_sequence(
+            &crate::step::generator::bb2020::block::BlockParams {
+                block_defender_id: Some("d".into()), using_stab: true, ..Default::default() });
+        assert_eq!(format!("{served:?}"), format!("{own:?}"));
     }
 
     /// Java `generator/bb2020/Block.java:63`: the ball-and-chain GO_FOR_IT fails straight to NEXT.

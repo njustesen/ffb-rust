@@ -23,7 +23,6 @@ pub struct ActivationSequenceBuilder {
     old_defender: Option<String>,
     eventual_defender: Option<String>,
     prevent_null_defender: bool,
-    set_defender_always: bool,
     target_coordinate: Option<FieldCoordinate>,
     /// Edition of the activation being built. The driver runs this BB2025 builder for BB2020
     /// games, but BB2020 has no STEADY_FOOTING step -- see `add_to`.
@@ -37,7 +36,6 @@ impl ActivationSequenceBuilder {
             old_defender: None,
             eventual_defender: None,
             prevent_null_defender: false,
-            set_defender_always: false,
             target_coordinate: None,
             rules: ffb_model::enums::Rules::Bb2025,
         }
@@ -64,13 +62,6 @@ impl ActivationSequenceBuilder {
     /// ID to restore as defender after all negatrait checks (Animal Savagery may clear it).
     pub fn with_eventual_defender(mut self, id: Option<String>) -> Self {
         self.eventual_defender = id;
-        self
-    }
-
-    /// BB2020 Block / Foul / Move / ThrowTeamMate: the SET_DEFENDER step is part of the
-    /// sequence even when no defender is known (Java's bb2020 generators list it by hand).
-    pub fn set_defender_always(mut self, always: bool) -> Self {
-        self.set_defender_always = always;
         self
     }
 
@@ -141,13 +132,6 @@ impl ActivationSequenceBuilder {
         if let Some(ref eventual) = self.eventual_defender {
             sequence.add(StepId::SetDefender, vec![
                 StepParameter::BlockDefenderId(eventual.clone()),
-                StepParameter::IgnoreNullValue(self.prevent_null_defender),
-            ]);
-        } else if self.set_defender_always {
-            // Java `generator/bb2020/{Block,Foul,Move,ThrowTeamMate}.java` add SET_DEFENDER
-            // unconditionally: `from(BLOCK_DEFENDER_ID, <id or null>)`. With a null id the step
-            // CLEARS the defender (Move adds IGNORE_NULL_VALUE = true and leaves it alone).
-            sequence.add(StepId::SetDefender, vec![
                 StepParameter::IgnoreNullValue(self.prevent_null_defender),
             ]);
         }

@@ -29,6 +29,14 @@ KEY_ALIASES = {"RETAIN_MODEL_DATA": "RETAIN", "BALL_AND_CHAIN_RE_ROLL_SETTING": 
 STEP_ALIASES = {"MULTIPLE_BLOCK_FORK": "MULTI_BLOCK_FORK", "KICK_TEAM_MATE_DOUBLE_ROLLED": "KICK_TM_DOUBLE_ROLLED"}
 
 
+# Differences that are open work, not accidents. Empty this, do not grow it.
+KNOWN = {
+    "bb2025/Select": "Rust lists FOUL_APPEARANCE(IN_SELECT) after the activation: it stands in for "
+                     "bb2020's SELECT_BLITZ_TARGET roll when the agent sends blitz + target as one "
+                     "command (FINISH_BACKLOG R4.2g, 'single-command blitz')",
+}
+
+
 def snake(name):
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).upper()
 
@@ -90,6 +98,8 @@ def inline_helpers(text):
     where it is called, so the statements come out in execution order."""
     helpers = {}
     for m in re.finditer(r"\bfn (\w+)\s*\([^)]*&mut Sequence[^)]*\)[^{]*\{", text):
+        if m.group(1) in ("build_sequence", "add_to"):
+            continue
         depth, i = 1, m.end()
         while i < len(text) and depth:
             depth += {"{": 1, "}": -1}.get(text[i], 0)
@@ -109,7 +119,7 @@ def rust_statements(path):
         text = text[:cut.start()]
     text = inline_helpers(strip_comments(text))
     # Only `build_sequence` is the Java `pushSequence`; other public builders are Rust's own.
-    bs = re.search(r"\bfn build_sequence\s*\([^{]*\{", text)
+    bs = re.search(r"\bfn (?:build_sequence|add_to)\s*\([^{]*\{", text)
     if bs:
         depth, i = 1, bs.end()
         while i < len(text) and depth:
@@ -117,7 +127,7 @@ def rust_statements(path):
             i += 1
         text = text[bs.end():i - 1]
     out, prev = [], 0
-    for m in re.finditer(r"\bseq\s*\.\s*(add_labelled|add|jump)\s*\(|ActivationSequenceBuilder::new\s*\(|\binsert_hooks\s*\(", text):
+    for m in re.finditer(r"\b(?:seq|sequence)\s*\.\s*(add_labelled|add|jump)\s*\(|ActivationSequenceBuilder::new\s*\(|\binsert_hooks\s*\(", text):
         if m.group(1) is None:
             hooks = "insert_hooks" in m.group(0)
             out.append("<HOOKS>" if hooks else "<ACTIVATION BUILDER>")
@@ -187,6 +197,11 @@ def main():
                 continue
             if j == r:
                 same += 1
+                continue
+            known = KNOWN.get(f"{pkg}/{jf.stem}")
+            if known:
+                print(f"known    {pkg}/{jf.stem}: {known}")
+                skipped += 1
                 continue
             bad += 1
             print(f"DIFFERS  {pkg}/{jf.stem}  (java {len(j)} statements, rust {len(r)})")

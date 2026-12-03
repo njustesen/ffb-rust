@@ -11,7 +11,6 @@ use crate::step::generator::sequence::{Sequence, SequenceStep, labels};
 #[derive(Debug, Clone)]
 pub struct BlitzBlockParams {
     pub block_defender_id: Option<String>,
-    pub multi_block_defender_id: Option<String>,
     pub using_stab: bool,
     pub using_chainsaw: bool,
     pub using_vomit: bool,
@@ -38,7 +37,6 @@ impl Default for BlitzBlockParams {
     fn default() -> Self {
         Self {
             block_defender_id: None,
-            multi_block_defender_id: None,
             using_stab: false,
             using_chainsaw: false,
             using_vomit: false,
@@ -59,6 +57,20 @@ impl BlitzBlock {
 
     /// Build the blitz-block step sequence (Java `pushSequence`).
     pub fn build_sequence(params: &BlitzBlockParams) -> Vec<SequenceStep> {
+        // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/BlitzBlock`.
+        if matches!(params.rules, Rules::Bb2020) {
+            return crate::step::generator::bb2020::blitz_block::BlitzBlock::build_sequence(
+                &crate::step::generator::bb2020::blitz_block::BlitzBlockParams {
+                    block_defender_id: params.block_defender_id.clone(),
+                    using_stab: params.using_stab,
+                    using_chainsaw: params.using_chainsaw,
+                    using_vomit: params.using_vomit,
+                    using_breathe_fire: params.using_breathe_fire,
+                    ask_for_block_kind: params.ask_for_block_kind,
+                    publish_defender: params.publish_defender,
+                    frenzy_block: params.frenzy_block,
+                });
+        }
         let mut seq = Sequence::new();
         let fl = labels::END_BLOCKING;
 
@@ -76,64 +88,43 @@ impl BlitzBlock {
         if let Some(ref id) = params.block_defender_id {
             init_params.push(StepParameter::BlockDefenderId(id.clone()));
         }
-        if let Some(ref id) = params.multi_block_defender_id {
-            init_params.push(StepParameter::MultiBlockDefenderId(Some(id.clone())));
-        }
         seq.add(StepId::InitBlocking, init_params);
 
         // 2 GO_FOR_IT (blitz move GFI — goto STEADY_FOOTING on failure)
         // Java generator/bb2020/BlitzBlock.java:30 fails this GO_FOR_IT straight to FALL_DOWN and
         // has no STEADY_FOOTING step (the bb2020 StepGoForIt publishes INJURY_TYPE, not a
         // SteadyFootingContext); bb2025/BlitzBlock.java goes through STEADY_FOOTING.
-        let steady_footing = params.rules != Rules::Bb2020;
         seq.add(StepId::GoForIt, vec![
             StepParameter::GotoLabelOnFailure(
-                if steady_footing { labels::STEADY_FOOTING } else { labels::FALL_DOWN }.into()),
+                { labels::STEADY_FOOTING }.into()),
         ]);
         // 3 STEADY_FOOTING [STEADY_FOOTING] (goto FALL_DOWN on failure)
-        if steady_footing {
-            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-            ]);
-        }
+        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+        ]);
         // 4 FOUL_APPEARANCE — BB2025 only on the primary blitz; see `BlitzBlockParams::rules`.
         //
         // `bb2020/BlitzBlock.java:31-33` adds it here ONLY for a frenzy follow-up block; the
         // primary blitz rolls it a phase earlier, in `bb2020/SelectBlitzTarget.java:35` (mirrored
         // by the SELECT sequence's `in_select` copy). The frenzy re-block sites in
         // `step_end_blocking.rs` pass `frenzy_block: true` (Java StepEndBlocking:286) to keep it.
-        if params.rules != Rules::Bb2020 || params.frenzy_block {
-            seq.add(StepId::FoulAppearance, vec![
-                StepParameter::GotoLabelOnFailure(fl.into()),
-            ]);
-        }
-        if params.rules == Rules::Bb2020 {
-            // `bb2020/BlitzBlock.java:34-36`: HORNS, BLOCK_STATISTICS, DAUNTLESS -- and NO
-            // DUMP_OFF: bb2020 offers Dump-Off once, in SELECT_BLITZ_TARGET. Rust asked the
-            // defender a second time at the block (dark_elf_league_fumbbl bb2020 @1e6 seed 21: two
-            // declined Dump-Off reports, two extra draws), and rolled Dauntless before Horns had
-            // added the blitzer's +1 ST.
-            seq.add(StepId::Horns, vec![]);
-            seq.add(StepId::BlockStatistics, vec![]);
-            seq.add(StepId::Dauntless, vec![]);
-        } else {
-            // 5 DUMP_OFF
-            seq.add(StepId::DumpOff, vec![]);
-            // 6 BLOCK_STATISTICS
-            seq.add(StepId::BlockStatistics, vec![]);
-            // 7 DAUNTLESS
-            seq.add(StepId::Dauntless, vec![]);
-            // 8 HORNS (bonus block die for blitz)
-            seq.add(StepId::Horns, vec![]);
-        }
+        seq.add(StepId::FoulAppearance, vec![
+            StepParameter::GotoLabelOnFailure(fl.into()),
+        ]);
+        // 5 DUMP_OFF
+        seq.add(StepId::DumpOff, vec![]);
+        // 6 BLOCK_STATISTICS
+        seq.add(StepId::BlockStatistics, vec![]);
+        // 7 DAUNTLESS
+        seq.add(StepId::Dauntless, vec![]);
+        // 8 HORNS (bonus block die for blitz)
+        seq.add(StepId::Horns, vec![]);
         // 9 TRICKSTER
         seq.add(StepId::Trickster, vec![]);
         // 10 PICK_UP — BB2025 only; see `BlitzBlockParams::rules`.
-        if params.rules != Rules::Bb2020 {
-            seq.add(StepId::PickUp, vec![
-                StepParameter::GotoLabelOnFailure(labels::DROP_FALLING_PLAYERS.into()),
-            ]);
-        }
+        seq.add(StepId::PickUp, vec![
+            StepParameter::GotoLabelOnFailure(labels::DROP_FALLING_PLAYERS.into()),
+        ]);
         // 11 CATCH_SCATTER_THROW_IN
         seq.add(StepId::CatchScatterThrowIn, vec![]);
         // 12 STAB
@@ -214,12 +205,6 @@ impl BlitzBlock {
         // FOLLOWUP and this PICK_UP (the Block twin is gated the same way in `block.rs`);
         // `bb2025/BlitzBlock.java` has neither. A blitzer following up out of a shadower's
         // tackle zone rolls Shadowing in Java (chaos_dwarf bb2020 seed 10 i=45).
-        if params.rules == Rules::Bb2020 {
-            seq.add(StepId::Tentacles, vec![
-                StepParameter::GotoLabelOnSuccess(labels::DROP_FALLING_PLAYERS.into()),
-            ]);
-            seq.add(StepId::Shadowing, vec![]);
-        }
         // 33 PICK_UP (second pick-up — for ball dropped during followup)
         seq.add(StepId::PickUp, vec![
             StepParameter::GotoLabelOnFailure(labels::DROP_FALLING_PLAYERS.into()),
@@ -264,12 +249,6 @@ impl BlitzBlock {
         // `setCurrentMove(getCurrentMove() + 1)`). Without it a BB2020 Ball-and-Chain blitzer
         // resumed its post-block move with `currentMove` one too LOW, so the agent's reach budget
         // (`cap = ma + 2 - currentMove`) was one square too generous.
-        if params.rules == Rules::Bb2020 {
-            seq.add(StepId::GoForIt, vec![
-                StepParameter::BallAndChainGfi(true),
-                StepParameter::GotoLabelOnFailure(labels::DROP_FALLING_PLAYERS.into()),
-            ]);
-        }
         // 44 STEADY_FOOTING [ATTACKER_DROPPED] (attacker)
         seq.add_labelled(StepId::SteadyFooting, labels::ATTACKER_DROPPED, vec![
             StepParameter::ApothecaryMode(ApothecaryMode::Attacker),
@@ -466,13 +445,17 @@ mod tests {
         assert_eq!(after_followup(Rules::Bb2025), vec![StepId::PickUp]);
         assert_eq!(after_followup(Rules::Bb2020),
             vec![StepId::Tentacles, StepId::Shadowing, StepId::PickUp]);
-        let bb2025 = BlitzBlock::build_sequence(&BlitzBlockParams::default());
-        let bb2020 = BlitzBlock::build_sequence(&BlitzBlockParams { rules: Rules::Bb2020, ..Default::default() });
-        // Seven entries are edition-gated: this PICK_UP, the FOUL_APPEARANCE below, DUMP_OFF and
-        // the STEADY_FOOTING step after the first GO_FOR_IT are BB2025 only; the ball-and-chain
-        // GO_FOR_IT (`bb2020/BlitzBlock.java:89-90`) and the TENTACLES + SHADOWING pair after
-        // FOLLOWUP are BB2020 only.
-        assert_eq!(bb2020.len(), bb2025.len() - 4 + 3);
+    }
+
+    /// A BB2020 game gets the bb2020 generator's sequence, whole (Java's SequenceGeneratorFactory).
+    #[test]
+    fn a_bb2020_game_gets_the_bb2020_generator() {
+        let served = BlitzBlock::build_sequence(&BlitzBlockParams {
+            rules: Rules::Bb2020, block_defender_id: Some("d".into()), frenzy_block: true, ..Default::default() });
+        let own = crate::step::generator::bb2020::blitz_block::BlitzBlock::build_sequence(
+            &crate::step::generator::bb2020::blitz_block::BlitzBlockParams {
+                block_defender_id: Some("d".into()), frenzy_block: true, ..Default::default() });
+        assert_eq!(format!("{served:?}"), format!("{own:?}"));
     }
 
     /// Java `generator/bb2020/BlitzBlock.java:30`: GO_FOR_IT fails straight to FALL_DOWN, with no

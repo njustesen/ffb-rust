@@ -64,7 +64,7 @@ impl EndPlayerAction {
                 end_turn: params.end_turn,
             });
         }
-        if params.rules == ffb_model::enums::Rules::Bb2020 {
+        if matches!(params.rules, ffb_model::enums::Rules::Bb2020) {
             use crate::step::generator::bb2020::end_player_action as bb2020;
             return bb2020::EndPlayerAction::build_sequence(&bb2020::EndPlayerActionParams {
                 feeding_allowed: params.feeding_allowed,
@@ -80,6 +80,7 @@ impl EndPlayerAction {
         seq.add(StepId::RemoveTargetSelectionState, vec![]);
         // 2 RESET_FUMBLEROOSKIE (END_PLAYER_ACTION)
         seq.add(StepId::ResetFumblerooskie, vec![
+            StepParameter::ResetForFailedBlock(false),
             StepParameter::EndPlayerAction(true),
         ]);
         // 3 INIT_FEEDING

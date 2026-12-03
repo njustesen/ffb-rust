@@ -38,7 +38,7 @@ impl BlitzMove {
     /// Build the blitz-move step sequence (Java `pushSequence`).
     pub fn build_sequence(params: &BlitzMoveParams) -> Vec<SequenceStep> {
         // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/BlitzMove`.
-        if params.rules == ffb_model::enums::Rules::Bb2020 {
+        if matches!(params.rules, ffb_model::enums::Rules::Bb2020) {
             return crate::step::generator::bb2020::blitz_move::BlitzMove::build_sequence(
                 &crate::step::generator::bb2020::blitz_move::BlitzMoveParams {
                     move_stack: params.move_stack.clone(),
@@ -68,8 +68,7 @@ impl BlitzMove {
         seq.add(StepId::Move, vec![]);
         // Java's bb2020 generator has no STEADY_FOOTING step here: the fall steps go to FALL_DOWN
         // and the bb2020 step classes publish INJURY_TYPE for StepFallDown.
-        let steady_footing = params.rules != ffb_model::enums::Rules::Bb2020;
-        let fall_label = if steady_footing { labels::STEADY_FOOTING } else { labels::FALL_DOWN };
+        let fall_label = labels::STEADY_FOOTING;
         // 4 GO_FOR_IT (plain)
         seq.add(StepId::GoForIt, vec![
             StepParameter::GotoLabelOnFailure(fall_label.into()),
@@ -80,11 +79,9 @@ impl BlitzMove {
             StepParameter::BallAndChainGfi(true),
         ]);
         // 6 STEADY_FOOTING [STEADY_FOOTING]
-        if steady_footing {
-            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-            ]);
-        }
+        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+        ]);
         // 7 TENTACLES
         seq.add(StepId::Tentacles, vec![
             StepParameter::GotoLabelOnSuccess(fl.into()),
@@ -98,11 +95,9 @@ impl BlitzMove {
         }
         seq.add(StepId::Jump, jump_params);
         // 9 STEADY_FOOTING [STEADY_FOOTING]
-        if steady_footing {
-            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-            ]);
-        }
+        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+        ]);
         // 10 MOVE_DODGE
         seq.add(StepId::MoveDodge, vec![
             StepParameter::GotoLabelOnFailure(fall_label.into()),
@@ -118,11 +113,9 @@ impl BlitzMove {
             StepParameter::GotoLabelOnFailure(fall_label.into()),
         ]);
         // 14 STEADY_FOOTING [STEADY_FOOTING]
-        if steady_footing {
-            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-            ]);
-        }
+        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+        ]);
         // 15 DROP_DIVING_TACKLER
         seq.add(StepId::DropDivingTackler, vec![]);
         // 16 SHADOWING [SHADOWING]
@@ -142,9 +135,7 @@ impl BlitzMove {
         // 22 PLACE_BALL -- BB2025 ONLY. `generator/bb2020/BlitzMove.java:44-45` goes straight
         // from FALL_DOWN to APOTHECARY(DEFENDER), as `generator/bb2020/Move.java` does (the Move
         // generator here already leaves it out for BB2020).
-        if params.rules != ffb_model::enums::Rules::Bb2020 {
-            seq.add(StepId::PlaceBall, vec![]);
-        }
+        seq.add(StepId::PlaceBall, vec![]);
         // 23 APOTHECARY (DEFENDER)
         seq.add(StepId::Apothecary, vec![
             StepParameter::ApothecaryMode(ApothecaryMode::Defender),

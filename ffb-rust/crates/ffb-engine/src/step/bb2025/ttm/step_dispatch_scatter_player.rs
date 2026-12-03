@@ -129,18 +129,15 @@ impl StepDispatchScatterPlayer {
         // Java: FUMBLE → throwScatter=false, scattersSingleDirection=false
         // Java: INACCURATE/ACCURATE + bullseye → throwScatter=false, scattersSingleDirection=false
         // Java: INACCURATE/ACCURATE → throwScatter=true
-        // Java bb2020 adds a third case the BB2025 twin does not have:
-        //   WILDLY_INACCURATE -> throwScatter=false, deviate=true, scattersSingleDirection=false
-        // BB2025's evaluatePass never produces WILDLY_INACCURATE (it returns FUMBLE instead), so
-        // this arm is reachable only under BB2020 and BB2025's behaviour is untouched.
+        // Java: default -> IllegalStateException("Unexpected pass result for ttm"). BB2025's
+        // evaluatePass never produces WILDLY_INACCURATE; `deviate` is always false (line 126).
         let (throw_scatter, has_swoop, deviates) = match self.pass_result {
             PassOutcome::Fumble => (false, false, false),
-            PassOutcome::WildlyInaccurate => (false, false, true),
             PassOutcome::Inaccurate | PassOutcome::Complete => {
                 if self.using_bullseye { (false, false, false) }
                 else { (true, scatters_single_direction, false) }
             }
-            _ => (false, false, false),
+            other => panic!("Unexpected pass result for ttm: {other:?}"),
         };
 
         let seq = ScatterPlayer::build_sequence(&ScatterPlayerParams {
@@ -226,32 +223,22 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
     }
 
-    /// BB2020's WILDLY_INACCURATE throw must hand the scatter sequence a DEVIATE and no
-    /// throw-scatter (Java bb2020 StepDispatchScatterPlayer: `throwScatter=false, deviate=true`).
-    /// The result is unreachable under BB2025, whose evaluatePass returns FUMBLE instead — so the
-    /// FUMBLE arm must stay a plain drop, with no deviate.
+    /// `bb2025/ttm/StepDispatchScatterPlayer.java:124-126` always passes `deviate = false`, and
+    /// `bb2025/ScatterPlayer.java` gives INIT_SCATTER_PLAYER no PASS_DEVIATES at all.
     #[test]
-    fn wildly_inaccurate_deviates_instead_of_throw_scattering() {
+    fn the_bb2025_scatter_sequence_never_carries_a_deviate() {
         let mut game = make_game();
-        let mut step = StepDispatchScatterPlayer::new();
-        step.pass_result = PassOutcome::WildlyInaccurate;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        let init = out.pushes[0].iter()
-            .find(|s| s.step_id == StepId::InitScatterPlayer)
-            .expect("the scatter sequence must still be pushed");
-        assert!(init.params.iter().any(|p| matches!(p, StepParameter::PassDeviates(true))),
-            "a wildly inaccurate throw must deviate");
-        assert!(init.params.iter().any(|p| matches!(p, StepParameter::ThrowScatter(false))),
-            "a wildly inaccurate throw must NOT throw-scatter");
-
-        let mut step = StepDispatchScatterPlayer::new();
-        step.pass_result = PassOutcome::Fumble;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        let init = out.pushes[0].iter()
-            .find(|s| s.step_id == StepId::InitScatterPlayer)
-            .expect("a fumble still pushes the sequence");
-        assert!(init.params.iter().any(|p| matches!(p, StepParameter::PassDeviates(false))),
-            "a fumble drops the player where it stands — it never deviates");
+        for result in [PassOutcome::Fumble, PassOutcome::Inaccurate, PassOutcome::Complete] {
+            let mut step = StepDispatchScatterPlayer::new();
+            step.pass_result = result;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let init = out.pushes[0].iter()
+                .find(|s| s.step_id == StepId::InitScatterPlayer)
+                .expect("the scatter sequence is pushed");
+            assert!(!init.params.iter().any(|p| matches!(p, StepParameter::PassDeviates(_))), "{result:?}");
+            assert!(init.params.iter().any(|p| matches!(p,
+                StepParameter::ThrowScatter(v) if *v == (result != PassOutcome::Fumble))), "{result:?}");
+        }
     }
 
     #[test]

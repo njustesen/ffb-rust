@@ -29,14 +29,11 @@ impl Bomb {
         seq.add(StepId::InitBomb, init_params);
         // 2 CATCH_SCATTER_THROW_IN (handles the bomb bounce)
         seq.add(StepId::CatchScatterThrowIn, vec![]);
-        // 3 RECHECK_EXPLODE_SKILL — Java Bomb.pushSequence inserts this between the
-        // bounce CatchScatterThrowIn and ResolveBomb (re-offers the explode skill).
-        seq.add(StepId::RecheckExplodeSkill, vec![]);
-        // 4 RESOLVE_BOMB
+        // 3 RESOLVE_BOMB (`bb2025/Bomb.java:32-35` has no step between the bounce and this)
         seq.add(StepId::ResolveBomb, vec![]);
-        // 5 CATCH_SCATTER_THROW_IN
+        // 4 CATCH_SCATTER_THROW_IN
         seq.add(StepId::CatchScatterThrowIn, vec![]);
-        // 6 END_BOMB [END_BOMB]
+        // 5 END_BOMB [END_BOMB]
         seq.add_labelled(StepId::EndBomb, labels::END_BOMB, vec![]);
         seq.build()
     }
@@ -51,11 +48,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bomb_has_6_steps() {
-        // Java Bomb.pushSequence: INIT_BOMB, CATCH_SCATTER_THROW_IN, RECHECK_EXPLODE_SKILL,
-        // RESOLVE_BOMB, CATCH_SCATTER_THROW_IN, END_BOMB = 6.
+    fn bomb_has_the_five_java_steps() {
+        // `bb2025/Bomb.java:28-35`
         let steps = Bomb::build_sequence(&BombParams::default());
-        assert_eq!(steps.len(), 6);
+        let ids: Vec<StepId> = steps.iter().map(|s| s.step_id).collect();
+        assert_eq!(ids, vec![StepId::InitBomb, StepId::CatchScatterThrowIn, StepId::ResolveBomb,
+                             StepId::CatchScatterThrowIn, StepId::EndBomb]);
     }
 
     #[test]

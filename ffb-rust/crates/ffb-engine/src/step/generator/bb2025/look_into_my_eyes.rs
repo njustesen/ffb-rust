@@ -30,7 +30,7 @@ impl LookIntoMyEyes {
     pub fn build_sequence(params: &LookIntoMyEyesParams) -> Vec<SequenceStep> {
         // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/LookIntoMyEyes`
         // (its BLOOD_LUST has no failure label).
-        if params.rules == ffb_model::enums::Rules::Bb2020 {
+        if matches!(params.rules, ffb_model::enums::Rules::Bb2020) {
             return crate::step::generator::bb2020::look_into_my_eyes::LookIntoMyEyes::build_sequence(
                 &crate::step::generator::bb2020::look_into_my_eyes::LookIntoMyEyesParams {
                     push_select: params.push_select,

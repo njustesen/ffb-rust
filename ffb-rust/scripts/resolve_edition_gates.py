@@ -20,7 +20,7 @@ import sys
 
 T, F = "\x01T\x01", "\x01F\x01"
 CMP = re.compile(
-    r"\b(?:game\.rules|self\.rules|g\.rules|rules)\s*(==|!=)\s*(?:ffb_model::enums::)?Rules::(Bb2016|Bb2020|Bb2025)\b")
+    r"\b(?:game\.rules|self\.rules|params\.rules|g\.rules|rules)\s*(==|!=)\s*(?:ffb_model::enums::)?Rules::(Bb2016|Bb2020|Bb2025)\b")
 
 
 def mask(src):

@@ -37,7 +37,7 @@ impl ThrowTeamMate {
 
     pub fn build_sequence(params: &ThrowTeamMateParams) -> Vec<SequenceStep> {
         // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/ThrowTeamMate`.
-        if params.rules == ffb_model::enums::Rules::Bb2020 {
+        if matches!(params.rules, ffb_model::enums::Rules::Bb2020) {
             return crate::step::generator::bb2020::throw_team_mate::ThrowTeamMate::build_sequence(
                 &crate::step::generator::bb2020::throw_team_mate::ThrowTeamMateParams {
                     thrown_player_id: params.thrown_player_id.clone(),
@@ -67,7 +67,6 @@ impl ThrowTeamMate {
             .with_rules(params.rules)
             .with_failure_label(labels::END_THROW_TEAM_MATE)
             .with_eventual_defender(params.thrown_player_id.clone())
-            .set_defender_always(params.rules == ffb_model::enums::Rules::Bb2020)
             .add_to(&mut seq);
 
         // ALWAYS_HUNGRY (failure → EAT_TEAM_MATE, success → RESOLVE_PASS)
@@ -89,30 +88,6 @@ impl ThrowTeamMate {
             StepParameter::IsKickedPlayer(params.is_kicked),
             StepParameter::GotoLabelOnSuccess(labels::END_SCATTER_PLAYER.into()),
         ]);
-        if params.rules == ffb_model::enums::Rules::Bb2020 {
-            // `bb2020/ThrowTeamMate.java:55-63`: jump FIRST, then PICK_UP carries the
-            // END_SCATTER_PLAYER label (so a successful RIGHT_STUFF landing goes to a pick-up, not
-            // to a catch/scatter), failing to SCATTER_BALL -- which here labels
-            // CATCH_SCATTER_THROW_IN. BB2025 replaced the PICK_UP with STEADY_FOOTING and moved
-            // END_SCATTER_PLAYER onto CATCH_SCATTER_THROW_IN.
-            seq.jump(labels::APOTHECARY_THROWN_PLAYER);
-            let mut pick_up_p = vec![
-                StepParameter::GotoLabelOnFailure(labels::SCATTER_BALL.into()),
-            ];
-            if let Some(ref id) = params.thrown_player_id {
-                pick_up_p.push(StepParameter::ThrownPlayerId(Some(id.clone())));
-            }
-            seq.add_labelled(StepId::PickUp, labels::END_SCATTER_PLAYER, pick_up_p);
-            seq.jump(labels::END_THROW_TEAM_MATE);
-            seq.add_labelled(StepId::EatTeamMate, labels::EAT_TEAM_MATE, vec![]);
-            seq.add_labelled(StepId::Apothecary, labels::APOTHECARY_THROWN_PLAYER, vec![
-                StepParameter::ApothecaryMode(ApothecaryMode::ThrownPlayer),
-            ]);
-            seq.add_labelled(StepId::CatchScatterThrowIn, labels::SCATTER_BALL, vec![]);
-            seq.add_labelled(StepId::ResetToMove, labels::END_THROW_TEAM_MATE, vec![]);
-            seq.add(StepId::EndThrowTeamMate, vec![]);
-            return seq.build();
-        }
 
         // STEADY_FOOTING (goto END_SCATTER_PLAYER on success)
         seq.add(StepId::SteadyFooting, vec![

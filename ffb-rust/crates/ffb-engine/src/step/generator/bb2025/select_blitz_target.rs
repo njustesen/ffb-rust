@@ -10,6 +10,12 @@ impl SelectBlitzTarget {
     pub fn new() -> Self { Self }
 
     pub fn build_sequence(rules: ffb_model::enums::Rules) -> Vec<SequenceStep> {
+        // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds
+        // `bb2020/SelectBlitzTarget`, which rolls FOUL_APPEARANCE and offers DUMP_OFF here (BB2025
+        // leaves both to the block sequence).
+        if matches!(rules, ffb_model::enums::Rules::Bb2020) {
+            return crate::step::generator::bb2020::select_blitz_target::SelectBlitzTarget::build_sequence();
+        }
         let mut seq = Sequence::new();
         // 1 SELECT_BLITZ_TARGET [SELECT]
         seq.add_labelled(StepId::SelectBlitzTarget, labels::SELECT, vec![
@@ -22,21 +28,6 @@ impl SelectBlitzTarget {
             .with_failure_label(labels::END_BLITZING)
             .add_to(&mut seq);
 
-        // BB2020 only: `bb2020/SelectBlitzTarget.java:35-36` rolls FOUL_APPEARANCE here, a phase
-        // EARLIER than BB2025 does (BB2025 leaves it to the block sequence), and follows it with
-        // DUMP_OFF. `bb2025/SelectBlitzTarget.java` has neither.
-        //
-        // Both editions must have it exactly once. Until the chain existed the BB2020 blitz got
-        // its Foul Appearance from the block sequence instead - the shared BlitzBlock generator
-        // was being built with the default (BB2025) rules, which kept that entry. Fixing that
-        // default without adding this one would delete the roll outright (measured: nurgle
-        // bb2020 2/100, dark_elf 15/100, necromantic 70/100 - all Foul Appearance matchups).
-        if rules == ffb_model::enums::Rules::Bb2020 {
-            seq.add(StepId::FoulAppearance, vec![
-                StepParameter::GotoLabelOnFailure(labels::END_BLITZING.into()),
-            ]);
-            seq.add(StepId::DumpOff, vec![]);
-        }
         // 2 JUMP_UP
         seq.add(StepId::JumpUp, vec![
             StepParameter::GotoLabelOnFailure(labels::END_BLITZING.into()),

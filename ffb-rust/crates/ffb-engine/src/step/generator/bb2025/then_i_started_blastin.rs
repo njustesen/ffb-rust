@@ -12,7 +12,7 @@ impl ThenIStartedBlastin {
 
     pub fn build_sequence(rules: ffb_model::enums::Rules) -> Vec<SequenceStep> {
         // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/ThenIStartedBlastin`.
-        if rules == ffb_model::enums::Rules::Bb2020 {
+        if matches!(rules, ffb_model::enums::Rules::Bb2020) {
             return crate::step::generator::bb2020::then_i_started_blastin::ThenIStartedBlastin::build_sequence();
         }
         let mut seq = Sequence::new();
@@ -27,13 +27,10 @@ impl ThenIStartedBlastin {
         seq.add(StepId::ThenIStartedBlastin, vec![
             StepParameter::GotoLabelOnEnd(labels::END.into()),
         ]);
-        // 15 STEADY_FOOTING (goto END on success) -- bb2025 only: generator/bb2020/ThenIStartedBlastin
-        // has no STEADY_FOOTING step.
-        if rules != ffb_model::enums::Rules::Bb2020 {
-            seq.add(StepId::SteadyFooting, vec![
-                StepParameter::GotoLabelOnSuccess(labels::END.into()),
-            ]);
-        }
+        // 15 STEADY_FOOTING (goto END on success)
+        seq.add(StepId::SteadyFooting, vec![
+            StepParameter::GotoLabelOnSuccess(labels::END.into()),
+        ]);
         // 16 HANDLE_DROP_PLAYER_CONTEXT
         seq.add(StepId::HandleDropPlayerContext, vec![]);
         // 17 APOTHECARY (DEFENDER)

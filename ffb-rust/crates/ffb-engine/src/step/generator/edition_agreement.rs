@@ -92,7 +92,11 @@ mod tests {
     /// `generator/bb2020/X.java`, make the bb2020 module equal it (step parameters too: this
     /// test compares ids and labels only), point the BB2020 steps at it, gate with a roster
     /// that uses it, remove the name here".
-    const KNOWN: &[&str] = &[
-        "block", "blitz_block", "select",
-    ];
+    /// 2026-12-03 evening: every type but `select` hands a BB2020 game to its bb2020 module (so
+    /// the comparison is an identity for them, and stays as a guard on the hand-off). `select`:
+    /// the bb2025 generator lists a FOUL_APPEARANCE(IN_SELECT) for BB2020 that
+    /// `generator/bb2020/Select.java` does not have. It stands in for the SELECT_BLITZ_TARGET
+    /// sequence that the agents' single blitz command skips; removing it means sending Java's
+    /// two commands (see FINISH_BACKLOG R4.2g).
+    const KNOWN: &[&str] = &["select"];
 }

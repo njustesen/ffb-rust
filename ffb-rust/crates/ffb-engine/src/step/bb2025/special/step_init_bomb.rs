@@ -66,13 +66,6 @@ use crate::util::util_server_catch_scatter_throw_in::UtilServerCatchScatterThrow
 ///   ✓ reports: ReportScatterBall, ReportBombOutOfBounds, ReportSkillUse — implemented.
 ///   ✓ CATCH_BOMB mode publish — implemented.
 ///
-///   Known remaining gap (cross-step, out of scope for this file): Java additionally publishes
-///   `StepParameter::SKIP = false` when the bomb is caught mid-bounce (`catch_bomb`) *and* the acting
-///   player still holds an unused `canForceBombExplosion` skill, so the downstream
-///   `StepRecheckExplodeSkill` re-offers the explode choice. That `SKIP` parameter is not modeled in
-///   this crate's `StepParameter` enum, and `StepRecheckExplodeSkill`'s own Rust port does not consume
-///   `CATCHER_ID`/`SKIP` the way the Java version does — wiring this correctly spans both step files
-///   and is left for a follow-up rather than invented here.
 ///
 /// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.special.StepInitBomb`.
 pub struct StepInitBomb {
@@ -285,12 +278,10 @@ impl StepInitBomb {
             // Java: leaveStep(null) → publishParameter(CATCHER_ID=null); NEXT_STEP
             let mut outcome = StepOutcome::next().publish(StepParameter::CatcherId(None));
             if catch_bomb {
+                // `bb2025/special/StepInitBomb.java:201` publishes the catch mode and nothing else.
+                // (This port once also published SKIP = false for a `StepRecheckExplodeSkill`;
+                // the Java this project is measured against has neither that key nor that step.)
                 outcome = outcome.publish(StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchBomb));
-                // Java: `if (explodeSkill != null) { publishParameter(new StepParameter(SKIP, false)); }`
-                // — tells the downstream StepRecheckExplodeSkill not to skip the explode re-offer.
-                if has_explode_skill {
-                    outcome = outcome.publish(StepParameter::Skip(false));
-                }
             }
             if let Some(ev) = out_event {
                 outcome = outcome.with_event(ev);
@@ -317,12 +308,10 @@ mod tests {
     }
 
     #[test]
-    fn catch_bomb_with_explode_skill_publishes_skip_false() {
-        // Regression: Java's `executeStep()` publishes `StepParameter(SKIP, false)` when the
-        // bomb is caught mid-bounce (`catch_bomb`) AND the acting player still holds an
-        // unused `canForceBombExplosion` skill, so the downstream `StepRecheckExplodeSkill`
-        // knows to re-offer the explode choice instead of skipping straight through. This
-        // was previously entirely missing from the Rust port.
+    fn a_bomb_caught_on_the_bounce_publishes_the_catch_mode_and_no_skip() {
+        // `bb2025/special/StepInitBomb.java:198-201`: a bomb bouncing onto a player publishes
+        // CATCH_SCATTER_THROW_IN_MODE = CATCH_BOMB. Java has no SKIP parameter and no
+        // StepRecheckExplodeSkill, whatever skill the bombardier holds.
         use ffb_model::model::player::Player;
         use ffb_model::enums::{SkillId, PlayerType, PlayerGender, PlayerAction};
         use ffb_model::model::skill_def::SkillWithValue;
@@ -370,8 +359,8 @@ mod tests {
 
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(_))),
             "bomb should be caught mid-bounce given players on every neighbouring square");
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::Skip(false))),
-            "Skip(false) must be published when the acting player still has the explode skill");
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::Skip(_))),
+            "Java publishes no SKIP here");
     }
 
     #[test]

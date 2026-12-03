@@ -32,7 +32,7 @@ impl Foul {
     /// Build the foul step sequence (Java `pushSequence`).
     pub fn build_sequence(params: &FoulParams) -> Vec<SequenceStep> {
         // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/Foul`.
-        if params.rules == ffb_model::enums::Rules::Bb2020 {
+        if matches!(params.rules, ffb_model::enums::Rules::Bb2020) {
             return crate::step::generator::bb2020::foul::Foul::build_sequence(
                 &crate::step::generator::bb2020::foul::FoulParams {
                     foul_defender_id: params.fouled_defender_id.clone(),
@@ -58,8 +58,6 @@ impl Foul {
             .with_rules(params.rules)
             .with_failure_label(fl)
             .with_eventual_defender(params.fouled_defender_id.clone())
-            // `generator/bb2020/Foul.java:34`: SET_DEFENDER(fouledDefenderId) unconditionally.
-            .set_defender_always(params.rules == ffb_model::enums::Rules::Bb2020)
             .add_to(&mut seq);
 
         // 3 FOUL_CHAINSAW (goto APOTHECARY_ATTACKER on failure)

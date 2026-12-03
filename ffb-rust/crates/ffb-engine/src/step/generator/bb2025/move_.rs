@@ -39,7 +39,7 @@ impl Move {
     /// Build the move step sequence (Java `pushSequence`).
     pub fn build_sequence(params: &MoveParams) -> Vec<SequenceStep> {
         // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/Move`.
-        if params.rules == ffb_model::enums::Rules::Bb2020 {
+        if matches!(params.rules, ffb_model::enums::Rules::Bb2020) {
             return crate::step::generator::bb2020::move_::Move::build_sequence(
                 &crate::step::generator::bb2020::move_::MoveParams {
                     move_stack: params.move_stack.clone(),
@@ -69,21 +69,16 @@ impl Move {
             .with_failure_label(fl)
             .with_eventual_defender(params.gaze_victim_id.clone())
             .prevent_null_defender()
-            // `generator/bb2020/Move.java:36`: SET_DEFENDER(gazeVictimId, IGNORE_NULL_VALUE)
-            // unconditionally (a no-op without a gaze victim).
-            .set_defender_always(params.rules == ffb_model::enums::Rules::Bb2020)
             .add_to(&mut seq);
 
         // 16 FOUL_APPEARANCE + 17 DUMP_OFF -- BB2025 ONLY.
         // `generator/bb2020/Move.java:44` goes straight from the activation's BLOOD_LUST to
         // HYPNOTIC_GAZE: BB2020 resolves Foul Appearance and Dump Off on the BLITZ paths
         // (`bb2020/SelectBlitzTarget.java:34-35`), never on a plain Move.
-        if params.rules != ffb_model::enums::Rules::Bb2020 {
-            seq.add(StepId::FoulAppearance, vec![
-                StepParameter::GotoLabelOnFailure(fl.into()),
-            ]);
-            seq.add(StepId::DumpOff, vec![]);
-        }
+        seq.add(StepId::FoulAppearance, vec![
+            StepParameter::GotoLabelOnFailure(fl.into()),
+        ]);
+        seq.add(StepId::DumpOff, vec![]);
         // 18 HYPNOTIC_GAZE [HYPNOTIC_GAZE]
         seq.add_labelled(StepId::HypnoticGaze, labels::HYPNOTIC_GAZE, vec![
             StepParameter::GotoLabelOnEnd(fl.into()),
@@ -98,8 +93,7 @@ impl Move {
         // Java generator/bb2020/Move.java has no STEADY_FOOTING step: GO_FOR_IT, JUMP and both
         // MOVE_DODGE steps go to FALL_DOWN on failure, and those bb2020 step classes publish
         // INJURY_TYPE for StepFallDown. bb2025/Move.java routes the three through STEADY_FOOTING.
-        let steady_footing = params.rules != ffb_model::enums::Rules::Bb2020;
-        let fall_label = if steady_footing { labels::STEADY_FOOTING } else { labels::FALL_DOWN };
+        let fall_label = labels::STEADY_FOOTING;
         // 21 GO_FOR_IT (plain)
         seq.add(StepId::GoForIt, vec![
             StepParameter::GotoLabelOnFailure(fall_label.into()),
@@ -110,11 +104,9 @@ impl Move {
             StepParameter::BallAndChainGfi(true),
         ]);
         // 23 STEADY_FOOTING [STEADY_FOOTING]
-        if steady_footing {
-            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-            ]);
-        }
+        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+        ]);
         // 24 TENTACLES
         seq.add(StepId::Tentacles, vec![
             StepParameter::GotoLabelOnSuccess(fl.into()),
@@ -128,11 +120,9 @@ impl Move {
         }
         seq.add(StepId::Jump, jump_params);
         // 26 STEADY_FOOTING [STEADY_FOOTING]
-        if steady_footing {
-            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-            ]);
-        }
+        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+        ]);
         // 27 MOVE_DODGE
         seq.add(StepId::MoveDodge, vec![
             StepParameter::GotoLabelOnFailure(fall_label.into()),
@@ -148,11 +138,9 @@ impl Move {
             StepParameter::GotoLabelOnFailure(fall_label.into()),
         ]);
         // 31 STEADY_FOOTING [STEADY_FOOTING]
-        if steady_footing {
-            seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
-                StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
-            ]);
-        }
+        seq.add_labelled(StepId::SteadyFooting, labels::STEADY_FOOTING, vec![
+            StepParameter::GotoLabelOnFailure(labels::FALL_DOWN.into()),
+        ]);
         // 32 DROP_DIVING_TACKLER
         seq.add(StepId::DropDivingTackler, vec![]);
         // 33 SHADOWING [SHADOWING]
@@ -171,9 +159,7 @@ impl Move {
         seq.add(StepId::FallDown, vec![]);
         // 39 PLACE_BALL -- BB2025 ONLY. `generator/bb2020/Move.java:65-66` goes straight from
         // FALL_DOWN to APOTHECARY(DEFENDER).
-        if params.rules != ffb_model::enums::Rules::Bb2020 {
-            seq.add(StepId::PlaceBall, vec![]);
-        }
+        seq.add(StepId::PlaceBall, vec![]);
         // 40 APOTHECARY (DEFENDER)
         seq.add(StepId::Apothecary, vec![
             StepParameter::ApothecaryMode(ApothecaryMode::Defender),
@@ -194,10 +180,8 @@ impl Move {
         // BB2020's END_MOVING takes no parameters (`generator/bb2020/Move.java:73`); the
         // BLOOD_LUST_ACTION hand-off is a BB2025 addition.
         let mut end_params = vec![];
-        if params.rules != ffb_model::enums::Rules::Bb2020 {
-            if let Some(action) = params.bloodlust_action {
-                end_params.push(StepParameter::BloodLustAction(Some(action)));
-            }
+        if let Some(action) = params.bloodlust_action {
+            end_params.push(StepParameter::BloodLustAction(Some(action)));
         }
         seq.add_labelled(StepId::EndMoving, fl, end_params);
 

@@ -59,7 +59,7 @@ impl ScatterPlayer {
         let mut init_params = vec![
             StepParameter::ThrownPlayerHasBall(params.thrown_player_has_ball),
             StepParameter::ThrowScatter(params.throw_scatter),
-            StepParameter::PassDeviates(params.deviates),
+            // `bb2025/ScatterPlayer.java:33-37` does not pass PASS_DEVIATES (the bb2020 class does).
         ];
         if let Some(ref id) = params.thrown_player_id {
             init_params.push(StepParameter::ThrownPlayerId(Some(id.clone())));
