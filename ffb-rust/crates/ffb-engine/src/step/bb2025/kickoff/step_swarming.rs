@@ -141,8 +141,7 @@ impl StepSwarming {
                 // EDITION's SetupMechanic (§Q2.5b: this called the mixed one without the swarmers,
                 // which rejects a team over eleven). bb2016/bb2020 SwarmingBehaviour run no setup
                 // check: within the allowance they leave.
-                let setup_valid = game.rules != ffb_model::enums::Rules::Bb2025
-                    || crate::mechanic::setup_mechanic_for(game.rules)
+                let setup_valid = crate::mechanic::setup_mechanic_for(game.rules)
                         .check_setup_with_swarmers(game, game.home_playing, self.rolled_amount);
                 if setup_valid {
                     // Java leave(): pop the step, NEXT_STEP.
@@ -175,10 +174,7 @@ impl StepSwarming {
         // and the kickoff-result roll then read the next pair of dice (4+2=6 Cheering Fans in Rust
         // against 5+2=7 Brilliant Coaching in Java).
         let team = if game.team_home.id == team_id { &game.team_home } else { &game.team_away };
-        let skill_based = game.rules != ffb_model::enums::Rules::Bb2025;
-        let is_swarming_team = if skill_based {
-            team.players.iter().any(|p| p.has_skill(SkillId::Swarming))
-        } else {
+        let is_swarming_team = {
             team.special_rules.iter()
                 .any(|r| SpecialRule::from(r) == Some(SpecialRule::SWARMING))
         };
@@ -204,7 +200,7 @@ impl StepSwarming {
             } else if game.field_model.player_state(&p.id).map(|s| s.base() == PS_RESERVE).unwrap_or(false) {
                 // bb2025 keys the reserve on the LINEMAN keyword; the bb2016/bb2020 behaviour
                 // keys it on the Swarming SKILL itself.
-                let counts_as_swarmer = if skill_based { p.has_skill(SkillId::Swarming) } else { p.is_lineman };
+                let counts_as_swarmer = p.is_lineman;
                 if counts_as_swarmer {
                     has_swarming_reserves = true;
                 } else {
@@ -240,45 +236,28 @@ impl StepSwarming {
         // read d6, so even where the step did fire it consumed the wrong die.
         self.rolled_amount = rng.d3();
         // Java bb2016 `allowedAmount = roll`; bb2020 `allowedAmount = min(limitingAmount, roll)`.
-        self.allowed_amount = if game.rules == ffb_model::enums::Rules::Bb2020 {
-            swarmers_on_pitch.min(self.rolled_amount)
-        } else {
-            self.rolled_amount
-        };
+        self.allowed_amount = self.rolled_amount;
 
         // The report differs per edition, and BB2016/BB2020 run this shared step:
         //   bb2025 StepSwarming:     new ReportSwarmingRoll(teamId, rolledAmount)
         //   bb2020 SwarmingBehaviour: new ReportSwarmingRoll(teamId, allowedAmount = min(limit, rolled),
         //                                                    rolledAmount, limitingAmount)
         //   bb2016 SwarmingBehaviour: new ReportSwarmingRoll(teamId, allowedAmount = rolled, -1, -1)
-        match game.rules {
-            ffb_model::enums::Rules::Bb2020 => game.report_list.add(
-                ffb_model::report::mixed::report_swarming_roll::ReportSwarmingRoll::new(
-                    Some(team_id.clone()), swarmers_on_pitch.min(self.rolled_amount), self.rolled_amount, swarmers_on_pitch)),
-            ffb_model::enums::Rules::Bb2016 => game.report_list.add(
-                ffb_model::report::mixed::report_swarming_roll::ReportSwarmingRoll::new(
-                    Some(team_id.clone()), self.rolled_amount, -1, -1)),
-            _ => game.report_list.add(ReportSwarmingRoll::new(team_id.clone(), self.rolled_amount)),
-        }
+        game.report_list.add(ReportSwarmingRoll::new(team_id.clone(), self.rolled_amount));
 
         self.end_turn = false;
         // Java bb2020 SwarmingBehaviour: `if (allowedAmount == 0) { leave(.., 0); NEXT_STEP }` --
         // no dialog, no wait.
-        if game.rules == ffb_model::enums::Rules::Bb2020 && self.allowed_amount == 0 {
-            self.leave(game, 0);
-            return StepOutcome::next();
-        }
 
         // Java bb2025: showDialog(new DialogSwarmingPlayersParameter(rolledAmount, false), false);
         // bb2016/bb2020: showDialog(new DialogSwarmingPlayersParameter(allowedAmount), false) --
         // the one-argument constructor restricts placement.
-        let bb2025 = game.rules == ffb_model::enums::Rules::Bb2025;
         crate::util::util_server_dialog::UtilServerDialog::show_dialog(
             game,
             ffb_model::dialog::dialog_parameter_factory::DialogParameter::SwarmingPlayers(
                 ffb_model::dialog::dialog_swarming_players_parameter::DialogSwarmingPlayersParameter {
                     amount: self.allowance(game),
-                    restrict_placement: !bb2025,
+                    restrict_placement: false,
                 },
             ),
             false,
@@ -292,8 +271,8 @@ impl StepSwarming {
     }
 
     /// How many swarmers may be placed: Java bb2025 `rolledAmount`, bb2016/bb2020 `allowedAmount`.
-    fn allowance(&self, game: &Game) -> i32 {
-        if game.rules == ffb_model::enums::Rules::Bb2025 { self.rolled_amount } else { self.allowed_amount }
+    fn allowance(&self, _game: &Game) -> i32 {
+        self.rolled_amount
     }
 
     fn placement_prompt(&self, game: &Game) -> ffb_model::prompts::AgentPrompt {
@@ -438,51 +417,6 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(game.turn_mode, TurnMode::Kickoff);
         assert_eq!(game.kicking_swarmers, 1);
-    }
-
-    /// Java bb2020 SwarmingBehaviour: `allowedAmount = min(swarmers already on the pitch, d3)`.
-    /// With a swarmer on the pitch the step waits for placements (prompt amount = the allowance);
-    /// with none it spends the d3 and leaves inside `start()` (no dialog, no wait).
-    #[test]
-    fn bb2020_allowance_is_capped_by_swarmers_on_the_pitch() {
-        use ffb_model::types::FieldCoordinate;
-        for (swarmer_on_pitch, waits) in [(true, true), (false, false)] {
-            let mut game = make_swarming_game();
-            let on_pitch = Player {
-                id: "p2".into(), name: "p2".into(), nr: 2, position_id: "lineman".into(),
-                player_type: PlayerType::Regular, gender: PlayerGender::Male,
-                movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
-                is_lineman: true,
-                ..Default::default()
-            };
-            game.team_home.players.push(on_pitch);
-            game.field_model.set_player_coordinate("p2", FieldCoordinate::new(5, 5));
-            game.field_model.set_player_state("p2", PlayerState::new(ffb_model::enums::PS_STANDING));
-            // bb2020's twin is the skill-based SwarmingBehaviour: the reserve has the skill, the
-            // on-pitch player only in the first case.
-            game.rules = ffb_model::enums::Rules::Bb2020;
-            for p in &mut game.team_home.players {
-                if p.id == "p1" || swarmer_on_pitch {
-                    p.starting_skills.push(ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::Swarming, value: None });
-                }
-            }
-
-            let mut step = StepSwarming::new();
-            step.handle_receiving_team = false;
-            let out = step.start(&mut game, &mut GameRng::new(0));
-
-            assert!((1..=3).contains(&step.rolled_amount), "a d3 must be spent");
-            assert_eq!(step.allowed_amount, if swarmer_on_pitch { 1 } else { 0 });
-            if waits {
-                assert_eq!(game.turn_mode, TurnMode::Swarming);
-                assert!(matches!(out.prompt,
-                    Some(ffb_model::prompts::AgentPrompt::SwarmingPlacement { amount: 1, .. })));
-            } else {
-                assert_eq!(out.action, StepAction::NextStep);
-                assert_eq!(game.turn_mode, TurnMode::Kickoff);
-                assert_eq!(game.kicking_swarmers, 0);
-            }
-        }
     }
 
     #[test]
