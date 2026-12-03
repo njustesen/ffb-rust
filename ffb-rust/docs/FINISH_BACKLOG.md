@@ -112,6 +112,9 @@ Next concrete steps, in order:
   resumable). Left: the rest of view-cross (a night job), the skill ledger for cert14
   (`D:/ffb_ledger/cert14` does not exist yet), then the manifest and the README table in one
   commit. The manifest still names cert13 on purpose until all of that is in.
+  **07:11:** view-cross 3,165 / 4,012, 0 red, about 29 jobs a minute, so it should end by
+  itself before 08:00 (left running; `D:/ffb_view_cert14_cross/STOP` stops it if it does not).
+  Re-run `cert_tally.py cert14` to confirm 4,012 / 4,012 and the coverage line.
 - [~] **R0.2 Ledger hygiene, one pass.** Done: no doc contradicts the code or another doc.
   **Done 2026-12-02 (see Log), all but:** the README results table and manifest (R0.1, after
   cert14), and classifying the 86 non-GUI `○` rows of the tracker (owned by R4.3 for the 34 skill
