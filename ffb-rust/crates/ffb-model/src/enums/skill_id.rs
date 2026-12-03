@@ -1837,11 +1837,13 @@ impl SkillId {
             (SkillId::TheBallista, Rules::Bb2020) => &[("PASS", 2), ("THROW_TEAM_MATE", 2)],
             // Java: only bb2025/Kick registers the punt re-rolls; mixed/Kick (BB2016, BB2020) none.
             (SkillId::Kick, Rules::Bb2016 | Rules::Bb2020) => &[],
-            // NOT yet per edition, on purpose (scripts/check_skill_properties.py lists them):
-            // Brawler (SINGLE_BOTH_DOWN), Pro (SINGLE_DIE_PER_ACTIVATION) and Lord of Chaos
-            // (SINGLE_BLOCK_DIE) are registered by their bb2025 classes only, but the bb2020
-            // StepBlockRoll twin still finds them through this table. Port
-            // bb2020/block/StepBlockRoll.java's own lookups first (FINISH_BACKLOG R4.2c).
+            // Java: Brawler (SINGLE_BOTH_DOWN), Pro (SINGLE_DIE_PER_ACTIVATION) and Lord of Chaos
+            // (SINGLE_BLOCK_DIE) register a re-roll source in their bb2025 classes only. The
+            // bb2020 / bb2016 block rolls name ReRollSources.BRAWLER / PRO / LORD_OF_CHAOS
+            // directly (bb2020/block/StepBlockRoll.java) and look nothing up.
+            (SkillId::Brawler, Rules::Bb2020) => &[],
+            (SkillId::Pro, Rules::Bb2016 | Rules::Bb2020) => &[],
+            (SkillId::LordOfChaos, Rules::Bb2020) => &[],
             _ => self.reroll_sources(),
         }
     }

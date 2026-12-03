@@ -430,25 +430,6 @@ impl StepBlockRoll {
                     && dice_left))
             && results.iter().enumerate().any(|(i, r)| *r == BlockResult::BothDown
                 && !self.re_rolled_dice_indexes.contains(&(i as i32)));
-        return (brawler, pro);
-
-        if self.re_roll_source.is_some() {
-            return (false, false);
-        }
-        // Java UtilCards.getUnusedRerollSource(actingPlayer, action): the first unused skill
-        // registering a re-roll source for that action.
-        let source_for = |action: &str| player.all_skill_ids()
-            .filter(|id| unused_id(*id))
-            .find(|id| id.reroll_sources_for(game.rules).iter().any(|(a, _)| *a == action));
-        let brawler = player.skill_id_with_property(NamedProperties::CAN_REROLL_SINGLE_BOTH_DOWN)
-            .map(|skill| !blitzing
-                && (ffb_model::option::util_game_option::is_option_enabled(
-                        game, ffb_model::option::game_option_id::ALLOW_BRAWLER_ON_BOTH_BLOCKS)
-                    || unused_id(skill))
-                && results.contains(&BlockResult::BothDown)
-                && source_for("SINGLE_BOTH_DOWN").is_some())
-            .unwrap_or(false);
-        let pro = source_for("SINGLE_DIE_PER_ACTIVATION") == Some(ffb_model::enums::SkillId::Pro);
         (brawler, pro)
     }
 
@@ -487,34 +468,6 @@ impl StepBlockRoll {
             None
         };
         let multi = some_dice && unused_with(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE).is_some();
-        return (single, multi);
-
-        if self.re_roll_source.is_some() {
-            return (None, false);
-        }
-        let results: Vec<Option<BlockResult>> = {
-            let factory = ffb_model::factory::block_result_factory::BlockResultFactory;
-            self.block_roll.iter().map(|r| factory.for_roll(*r)).collect()
-        };
-        let single = if Self::block_would_knock_down_attacker(game, player, blitzing, &results, self.nr_of_dice < 0)
-            && unused_with(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_WOULD_BE_KNOCKED_DOWN).is_some()
-        {
-            unused_with(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_WOULD_BE_KNOCKED_DOWN)
-        } else if blitzing && unused_with(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ).is_some() {
-            unused_with(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ)
-        } else if unused_with(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_ONCE_PER_PERIOD).is_some() {
-            unused_with(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_ONCE_PER_PERIOD)
-        } else if Self::is_attacker_working_in_tandem(game, player) {
-            unused_with(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_PARTNER_IS_MARKING)
-        } else {
-            None
-        }
-        .map(source_name);
-        let multi = player.all_skill_ids()
-            .filter(|id| unused_id(*id))
-            .find(|id| id.reroll_sources_for(game.rules).iter().any(|(a, _)| *a == "MULTI_BLOCK_DICE"))
-            .map(|id| { ffb_model::skill_touch::touch(id); })
-            .is_some();
         (single, multi)
     }
 
@@ -593,10 +546,6 @@ impl StepBlockRoll {
         let blitzing = game.acting_player.player_action.map(|a| a.is_blitzing()).unwrap_or(false);
         let unused = |property: &str| player.all_skill_ids()
             .any(|id| id.properties().contains(&property) && !player.used_skills.contains(&id));
-        // Java UtilCards.getUnusedRerollSource(actingPlayer, action): an unused skill registering it.
-        let source_for = |action: &str| player.all_skill_ids()
-            .filter(|id| !player.used_skills.contains(id))
-            .any(|id| id.reroll_sources_for(game.rules).iter().any(|(a, _)| *a == action));
         let factory = ffb_model::factory::block_result_factory::BlockResultFactory;
         let results: Vec<Option<BlockResult>> = self.block_roll.iter().map(|r| factory.for_roll(*r)).collect();
 
@@ -609,189 +558,18 @@ impl StepBlockRoll {
         let brawler = !blitzing
             && player.has_skill_property(NamedProperties::CAN_REROLL_SINGLE_BOTH_DOWN)
             && results.contains(&Some(BlockResult::BothDown));
-        return UtilServerReRoll::is_team_re_roll_available(game, player)
+        UtilServerReRoll::is_team_re_roll_available(game, player)
             || UtilServerReRoll::is_single_use_re_roll_available(game, player)
             || unused(NamedProperties::CAN_REROLL_ONCE_PER_TURN)
             || unused(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
             || brawler
             || (blitzing && unused(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ))
-            || unused(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE);
-
-        // singleBlock (SINGLE_BLOCK_DIE), in Java's if/else order.
-        let single_block = (Self::block_would_knock_down_attacker(game, player, blitzing, &results, self.nr_of_dice < 0)
-                && unused(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_WOULD_BE_KNOCKED_DOWN))
-            || (blitzing && unused(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ))
-            || unused(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_ONCE_PER_PERIOD)
-            || Self::is_attacker_working_in_tandem(game, player);
-        if single_block
-            || source_for("SINGLE_DIE")
-            || source_for("MULTI_BLOCK_DICE")
-            || source_for("SINGLE_DIE_PER_ACTIVATION")
-        {
-            return true;
-        }
-        // properties: TRR and MASCOT are the actual re-rolls (findAdditionalReRollProperty only ever
-        // adds non-actual ones such as BRILLIANT_COACHING).
-        if crate::util::util_server_re_roll::UtilServerReRoll::is_team_re_roll_available(game, player) {
-            return true;
-        }
-        let mechanic = crate::mechanic::roll_mechanic_for(game.rules);
-        if mechanic.is_mascot_available(game, player) {
-            return true;
-        }
-        // evaluateBrawlerAvailability: a both-down with an unused (or always-allowed) Brawler.
-        if let Some(brawler) = player.skill_id_with_property(NamedProperties::CAN_REROLL_SINGLE_BOTH_DOWN) {
-            let allowed = !blitzing
-                && (ffb_model::option::util_game_option::is_option_enabled(
-                        game, ffb_model::option::game_option_id::ALLOW_BRAWLER_ON_BOTH_BLOCKS)
-                    || !game.acting_player.used_skills.contains(&brawler));
-            if allowed && results.contains(&Some(BlockResult::BothDown)) && source_for("SINGLE_BOTH_DOWN") {
-                return true;
-            }
-        }
-        // evaluateHatredAvailability: a skull against a defender carrying a hated keyword.
-        if let Some(hatred) = player.skill_id_with_property(NamedProperties::CAN_REROLL_SINGLE_SKULL) {
-            let hated = player.skill_value_excluding_temporary_ones(hatred).unwrap_or_default().to_lowercase();
-            let hated_present = game.defender_id.as_deref().and_then(|d| game.player(d))
-                .map(|def| def.keywords.iter().any(|k| !hated.is_empty() && hated.contains(&k.to_lowercase())))
-                .unwrap_or(false);
-            if hated_present && results.contains(&Some(BlockResult::Skull)) && source_for("SINGLE_SKULL") {
-                return true;
-            }
-        }
-        false
+            || unused(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE)
     }
 
-    /// Java bb2025 `showBlockRollDialog(noReRollUsed)`: the dialog itself --
-    /// `UtilServerDialog.showDialog(getGameState(), new DialogBlockRollPropertiesParameter(teamId,
-    /// fNrOfDice, fBlockRoll, properties, convertActionsMap(actionToSource)), (fNrOfDice < 0))`.
-    /// Rebuilds `properties` / `actionToSource` exactly as Java does (read-only; no state change).
-    fn show_block_roll_dialog(&self, game: &mut Game, no_re_roll_used: bool) {
-        use ffb_model::enums::ReRollProperty;
-        use std::collections::HashMap;
-        // DEVIATION: the bb2020/bb2016 Java steps show a different block dialog; the GUI
-        // server runs bb2025 only.
-        return;
-        let mut properties: Vec<ReRollProperty> = Vec::new();
-        let mut action_to_source: Vec<(&'static str, String)> = Vec::new();
-        if self.re_roll_source.is_none() {
-            if let Some(player) = game.acting_player.player_id.as_deref().and_then(|pid| game.player(pid)) {
-                let blitzing = game.acting_player.player_action.map(|a| a.is_blitzing()).unwrap_or(false);
-                let unused_id = |id: ffb_model::enums::SkillId| !player.used_skills.contains(&id)
-                    && !game.acting_player.used_skills.contains(&id);
-                let skill_name = |id: ffb_model::enums::SkillId| id.category_and_name_for(game.rules).1.to_string();
-                // Java UtilCards.getUnusedRerollSource(actingPlayer, action) -> ReRollSource.getName(game)
-                let source_for = |action: &str| player.all_skill_ids()
-                    .filter(|id| unused_id(*id))
-                    .find(|id| id.reroll_sources_for(game.rules).iter().any(|(a, _)| *a == action))
-                    .map(skill_name);
-                // singleBlock (SINGLE_BLOCK_DIE), in Java's if/else order.
-                if let Some(single) = self.explicit_die_options(game).0 {
-                    action_to_source.push(("Single Block Die", single));
-                }
-                for (action, name) in [("SINGLE_DIE", "Single Die"), ("MULTI_BLOCK_DICE", "Multi Block Dice"),
-                                       ("SINGLE_DIE_PER_ACTIVATION", "Single Die Per Activation")] {
-                    if let Some(s) = source_for(action) {
-                        action_to_source.push((name, s));
-                    }
-                }
-                if crate::util::util_server_re_roll::UtilServerReRoll::is_team_re_roll_available(game, player) {
-                    properties.push(ReRollProperty::Trr);
-                }
-                let factory = ffb_model::factory::block_result_factory::BlockResultFactory;
-                let results: Vec<Option<BlockResult>> = self.block_roll.iter().map(|r| factory.for_roll(*r)).collect();
-                // evaluateBrawlerAvailability
-                if let Some(brawler) = player.skill_id_with_property(NamedProperties::CAN_REROLL_SINGLE_BOTH_DOWN) {
-                    let allowed = !blitzing
-                        && (ffb_model::option::util_game_option::is_option_enabled(
-                                game, ffb_model::option::game_option_id::ALLOW_BRAWLER_ON_BOTH_BLOCKS)
-                            || unused_id(brawler));
-                    if allowed && results.contains(&Some(BlockResult::BothDown)) {
-                        if let Some(s) = source_for("SINGLE_BOTH_DOWN") {
-                            action_to_source.push(("Single BothDown", s));
-                        }
-                    }
-                }
-                // evaluateHatredAvailability
-                if let Some(hatred) = player.skill_id_with_property(NamedProperties::CAN_REROLL_SINGLE_SKULL) {
-                    let hated = player.skill_value_excluding_temporary_ones(hatred).unwrap_or_default().to_lowercase();
-                    let hated_present = game.defender_id.as_deref().and_then(|d| game.player(d))
-                        .map(|def| def.keywords.iter().any(|k| !hated.is_empty() && hated.contains(&k.to_lowercase())))
-                        .unwrap_or(false);
-                    if hated_present && results.contains(&Some(BlockResult::Skull)) {
-                        if let Some(s) = source_for("SINGLE_SKULL") {
-                            action_to_source.push(("Single Skull", s));
-                        }
-                    }
-                }
-                let mechanic = crate::mechanic::roll_mechanic_for(game.rules);
-                if let Some(p) = mechanic.find_additional_re_roll_property(game.turn_data()) {
-                    properties.push(p);
-                }
-                if mechanic.is_mascot_available(game, player) {
-                    properties.push(ReRollProperty::Mascot);
-                }
-            }
-        }
-        let mut team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
-        if self.nr_of_dice < 0
-            && (no_re_roll_used || (!properties.iter().any(|p| p.is_actual_reroll()) && action_to_source.is_empty()))
-        {
-            properties.retain(|p| !p.is_actual_reroll());
-            action_to_source.clear();
-            team_id = if game.home_playing { game.team_away.id.clone() } else { game.team_home.id.clone() };
-        }
-        let rr_action_to_source: HashMap<String, Option<String>> = action_to_source.into_iter()
-            .map(|(k, v)| (k.to_string(), Some(v)))
-            .collect();
-        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-            game,
-            ffb_model::dialog::dialog_parameter_factory::DialogParameter::BlockRollProperties(
-                ffb_model::dialog::dialog_block_roll_properties_parameter::DialogBlockRollPropertiesParameter {
-                    choosing_team_id: Some(team_id),
-                    nr_of_dice: self.nr_of_dice,
-                    block_roll: self.block_roll.clone(),
-                    re_roll_properties: properties.into_iter().map(Some).collect(),
-                    rr_action_to_source,
-                    ..Default::default()
-                },
-            ),
-            self.nr_of_dice < 0,
-        );
-    }
-
-    /// Java `UtilPlayer.blockWouldKnockDownAttacker(game, actingPlayer, blockRoll, defenderChooses)`.
-    fn block_would_knock_down_attacker(game: &Game, player: &ffb_model::model::player::Player, blitzing: bool,
-                                       results: &[Option<BlockResult>], defender_chooses: bool) -> bool {
-        let _ = game;
-        let both_down_safe = player.has_skill_property(NamedProperties::PREVENT_FALL_ON_BOTH_DOWN)
-            || player.has_skill_property(NamedProperties::CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN)
-            || (blitzing && player.has_skill_property(NamedProperties::CAN_CONVERT_BOTH_DOWN_TO_PUSH));
-        let knocks = |r: &Option<BlockResult>| matches!(r, Some(BlockResult::Skull))
-            || (matches!(r, Some(BlockResult::BothDown)) && !both_down_safe);
-        if defender_chooses { results.iter().any(knocks) } else { results.iter().all(knocks) }
-    }
-
-    /// Java `UtilPlayer.isAttackerWorkingInTandem(game, attacker, defender)`: the attacker's
-    /// Working in Tandem is the BLOCK variant and more than one opposing player with that skill is
-    /// adjacent to the defender (`partnerMarksDefender`).
-    fn is_attacker_working_in_tandem(game: &Game, player: &ffb_model::model::player::Player) -> bool {
-        let Some(tandem) = player.skill_id_with_property(
-            NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_WHEN_PARTNER_IS_MARKING) else { return false };
-        let variant = player.skill_value_excluding_temporary_ones(tandem).unwrap_or_default();
-        if !variant.eq_ignore_ascii_case("block") {
-            return false;
-        }
-        let Some(def_id) = game.defender_id.as_deref() else { return false };
-        let Some(def_coord) = game.field_model.player_coordinate(def_id) else { return false };
-        let def_home = game.team_home.players.iter().any(|p| p.id == def_id);
-        let opponents = if def_home { &game.team_away.players } else { &game.team_home.players };
-        opponents.iter()
-            .filter(|p| p.all_skill_ids().any(|id| id == tandem))
-            .filter(|p| game.field_model.player_coordinate(&p.id)
-                .map(|c| c.is_adjacent(def_coord)).unwrap_or(false))
-            .count() > 1
-    }
+    /// Java bb2020 `showBlockRollDialog`: the `DialogBlockRollPartialReRollParameter` itself is not
+    /// sent -- the GUI server hosts BB2025 only (decision 2026-12-02); the agents get the prompts.
+    fn show_block_roll_dialog(&self, _game: &mut Game, _no_re_roll_used: bool) {}
 
     /// The TRR half of Java's block dialog, as an agent prompt. The source is `"TRR"` because
     /// that is what `ParityRunner.reRollSourceFor` answers a block dialog with

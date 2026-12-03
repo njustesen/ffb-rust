@@ -29,14 +29,7 @@ RENAMED = {"Bloodlust": "BloodLust", "Claws": "Claw"}
 # Java ReRolledActions constant -> the action string the Rust table uses.
 RR_NAMES = {"GO_FOR_IT": "GFI", "RUSH": "GFI", "PICK_UP": "PICKUP"}
 # Open, on purpose: (skill, edition, kind, name) -> why.
-KNOWN = {
-    ("Brawler", "Bb2020", "re-rolls", "SINGLE_BOTH_DOWN"),
-    ("Pro", "Bb2016", "re-rolls", "SINGLE_DIE_PER_ACTIVATION"),
-    ("Pro", "Bb2020", "re-rolls", "SINGLE_DIE_PER_ACTIVATION"),
-    ("LordOfChaos", "Bb2020", "re-rolls", "SINGLE_BLOCK_DIE"),
-}
-KNOWN_WHY = ("registered by the bb2025 class only; the bb2020 StepBlockRoll twin still resolves it "
-             "through the shared re-roll table (port bb2020/block/StepBlockRoll.java first, R4.2c)")
+KNOWN = set()
 
 
 def strip(text):
