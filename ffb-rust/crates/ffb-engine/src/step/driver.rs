@@ -535,6 +535,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::move_::step_end_moving::StepEndMoving::new()),
             StepId::EndSelecting =>
                 return Box::new(crate::step::bb2020::move_::step_end_selecting::StepEndSelecting::new()),
+            StepId::Apothecary =>
+                return Box::new(crate::step::bb2020::step_apothecary::StepApothecary::new()),
             StepId::EndBlocking =>
                 return Box::new(crate::step::bb2020::block::step_end_blocking::StepEndBlocking::new()),
             StepId::BlockRoll =>
@@ -699,6 +701,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2016::block::step_both_down::StepBothDown::new()),
             StepId::Followup =>
                 return Box::new(crate::step::bb2016::block::step_followup::StepFollowup::new()),
+            StepId::Apothecary =>
+                return Box::new(crate::step::bb2016::step_apothecary::StepApothecary::new()),
             StepId::EndBlocking =>
                 return Box::new(crate::step::bb2016::block::step_end_blocking::StepEndBlocking::new()),
             StepId::Pushback =>

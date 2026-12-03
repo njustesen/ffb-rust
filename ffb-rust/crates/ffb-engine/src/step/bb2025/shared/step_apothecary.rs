@@ -107,14 +107,10 @@ impl StepApothecary {
         // handled in the tail below. BB2020 is the same shape: bb2020 StepApothecary.executeStep
         // has no pre-regeneration block either — DO_REQUEST / NO_APOTHECARY report the injury,
         // then the default branch does applyTo and handleRegeneration (bb2020 StepApothecary:254-273).
-        if pre_regen && game.rules != ffb_model::enums::Rules::Bb2025 {
-            if let Some(ir) = self.injury_result.as_mut() { ir.passed_regeneration(); }
-        } else if pre_regen {
-            if game.rules == ffb_model::enums::Rules::Bb2025 {
-                if let Some(ref mut ir) = self.injury_result {
-                    if let Some(ev) = ir.report(game) { pending_events.push(ev); }
-                    ir.set_already_reported(false);
-                }
+        if pre_regen {
+            if let Some(ref mut ir) = self.injury_result {
+                if let Some(ev) = ir.report(game) { pending_events.push(ev); }
+                ir.set_already_reported(false);
             }
             let (defender_id, ctx_state, can_use_apo) = {
                 let ir = self.injury_result.as_ref().unwrap();
@@ -148,8 +144,7 @@ impl StepApothecary {
                     // (bb2025's RollMechanic shows the dialog iff a team re-roll is available;
                     // bb2020's StepApothecary has no such ask). Accepting it re-rolls in
                     // `handle_command` and calls `passed_regeneration` there.
-                    let offered = game.rules == ffb_model::enums::Rules::Bb2025
-                        && match crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
+                    let offered = match crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
                             game, Some(&defender_id), "REGENERATION", 4, false,
                         ) {
                             Some(mut prompt) => {
@@ -204,14 +199,8 @@ impl StepApothecary {
                     let apothecary_types = match (game.player(&defender_id), player_state) {
                         (Some(defender), Some(ps)) => {
                             use ffb_mechanics::apothecary_mechanic::ApothecaryMechanic as _;
-                            match game.rules {
-                                ffb_model::enums::Rules::Bb2016 => ffb_mechanics::bb2016::apothecary_mechanic::ApothecaryMechanic::new()
-                                    .apothecary_types(game, defender, ps),
-                                ffb_model::enums::Rules::Bb2020 => ffb_mechanics::bb2020::apothecary_mechanic::ApothecaryMechanic::new()
-                                    .apothecary_types(game, defender, ps),
-                                _ => ffb_mechanics::bb2025::apothecary_mechanic::ApothecaryMechanic::new()
-                                    .apothecary_types(game, defender, ps),
-                            }
+                            ffb_mechanics::bb2025::apothecary_mechanic::ApothecaryMechanic::new()
+                                .apothecary_types(game, defender, ps)
                         }
                         _ => Vec::new(),
                     };
@@ -270,18 +259,9 @@ impl StepApothecary {
                 let defender_id = self.injury_result.as_ref()
                     .and_then(|ir| ir.injury_context.defender_id.clone())
                     .unwrap_or_default();
-                if game.rules == ffb_model::enums::Rules::Bb2016 {
-                    // bb2016.StepApothecary:210 `new ReportApothecaryRoll(defenderId, null, null, null)`
-                    // -- the bb2016 report class (no seriousInjuryOld / casualtyModifiers); BB2016
-                    // runs this shared step, so the report class is edition-gated here.
-                    game.report_list.add(ffb_model::report::bb2016::report_apothecary_roll::ReportApothecaryRoll::new(
-                        defender_id.clone(), vec![], None, None,
-                    ));
-                } else {
-                    game.report_list.add(ReportApothecaryRoll::new(
-                        Some(defender_id.clone()), vec![], None, None, None, vec![],
-                    ));
-                }
+                game.report_list.add(ReportApothecaryRoll::new(
+                    Some(defender_id.clone()), vec![], None, None, None, vec![],
+                ));
                 pending_events.push(GameEvent::ApothecaryRoll {
                     player_id: defender_id,
                     roll: None,
@@ -334,27 +314,6 @@ impl StepApothecary {
                     // StepApothecary:242-258, bb2020 StepApothecary:254-273):
                     //     if (playerState.isCasualty() && canRollToSaveFromInjury && canUseApo())
                     //         if (!handleRegeneration(this, player)) { Igor offer } else curePoison();
-                    if game.rules != ffb_model::enums::Rules::Bb2025 {
-                        let (defender_id, can_use_apo) = self.injury_result.as_ref()
-                            .map(|ir| (ir.injury_context.defender_id.clone(), ir.injury_context.can_use_apo))
-                            .unwrap_or((None, false));
-                        if let Some(pid) = defender_id {
-                            let state = game.field_model.player_state(&pid);
-                            let can_regen = game.player(&pid)
-                                .map(|p| p.has_skill_property(
-                                    ffb_model::model::property::named_properties::NamedProperties::CAN_ROLL_TO_SAVE_FROM_INJURY))
-                                .unwrap_or(false);
-                            if let (Some(state), true) = (state, can_use_apo && can_regen) {
-                                if state.is_casualty() {
-                                    let (regenerated, ev) = crate::step::util_server_injury::
-                                        handle_regeneration_with_state(game, rng, &pid, state, false);
-                                    if let Some(ev) = ev { self.pending_regeneration.push(ev); }
-                                    // The Igor offer on failure: no parity team carries an Igor.
-                                    if regenerated { self.cure_poison(game); }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -452,11 +411,7 @@ impl StepApothecary {
                 // roster-default raise + Pump Up the Crowd). bb2025 StepApothecary calls only
                 // handlePumpUp and raises from its RIP branch (handle_rip_raise): running the
                 // default raise as well raised a second player there (undead_sk bb2025 seed 10).
-                if game.rules == ffb_model::enums::Rules::Bb2025 {
-                    crate::step::util_server_injury::handle_pump_up(game, ir)
-                } else {
-                    crate::step::util_server_injury::handle_injury_side_effects(game, ir)
-                }
+                crate::step::util_server_injury::handle_pump_up(game, ir)
             } else {
                 vec![]
             };
@@ -532,22 +487,15 @@ impl StepApothecary {
             let new_state_base = new_state.map(|s| s.base()).unwrap_or(PS_BADLY_HURT);
             apothecary_choice = new_state_base != PS_BADLY_HURT;
             let si_name = |k| crate::mechanic::state_mechanic::serious_injury_display_name(k, game.rules);
-            if game.rules == ffb_model::enums::Rules::Bb2016 {
-                // bb2016.StepApothecary:291 `new ReportApothecaryRoll(defender, casualtyRoll, state, si)`.
-                game.report_list.add(ffb_model::report::bb2016::report_apothecary_roll::ReportApothecaryRoll::new(
-                    player_id.clone(), casualty_roll.to_vec(), new_state, new_serious_injury.map(si_name),
-                ));
-            } else {
-                // Java: new ReportApothecaryRoll(defender, newCasualtyRoll, newState, newSI,
-                //   newInjuryResult...getOriginalSeriousInjury(), fInjuryResult...casualtyModifiers)
-                let casualty_modifiers = self.injury_result.as_ref()
-                    .map(|ir| ir.injury_context.casualty_modifiers.iter().map(|m| m.name.to_string()).collect())
-                    .unwrap_or_default();
-                game.report_list.add(ReportApothecaryRoll::new(
-                    Some(player_id.clone()), casualty_roll.to_vec(), new_state, new_serious_injury.map(si_name),
-                    new_ctx.original_serious_injury.map(si_name), casualty_modifiers,
-                ));
-            }
+            // Java: new ReportApothecaryRoll(defender, newCasualtyRoll, newState, newSI,
+            //   newInjuryResult...getOriginalSeriousInjury(), fInjuryResult...casualtyModifiers)
+            let casualty_modifiers = self.injury_result.as_ref()
+                .map(|ir| ir.injury_context.casualty_modifiers.iter().map(|m| m.name.to_string()).collect())
+                .unwrap_or_default();
+            game.report_list.add(ReportApothecaryRoll::new(
+                Some(player_id.clone()), casualty_roll.to_vec(), new_state, new_serious_injury.map(si_name),
+                new_ctx.original_serious_injury.map(si_name), casualty_modifiers,
+            ));
             events.push(GameEvent::ApothecaryRoll {
                 player_id: player_id.clone(),
                 roll: Some(casualty_roll[0]),

@@ -1,5 +1,3 @@
-APOTHECARY	bb2016	java=bb2016/StepApothecary	rust=bb2025/StepApothecary
-APOTHECARY	bb2020	java=bb2020/StepApothecary	rust=bb2025/StepApothecary
 APOTHECARY_MULTIPLE	bb2020	java=bb2020/StepApothecaryMultiple	rust=bb2025/StepApothecaryMultiple
 APPLY_KICKOFF_RESULT	bb2020	java=bb2020/StepApplyKickoffResult	rust=bb2025/StepApplyKickoffResult
 BLITZ_TURN	bb2016	java=bb2016/StepBlitzTurn	rust=bb2025/StepBlitzTurn
