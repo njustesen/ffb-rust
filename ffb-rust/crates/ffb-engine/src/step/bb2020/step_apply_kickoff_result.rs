@@ -146,11 +146,6 @@ impl Step for StepApplyKickoffResult {
             }
             Action::EndTurn => {
                 self.end_kickoff = true;
-                // Java CLIENT_END_TURN re-executes the step: during the Charge dialog that ends the
-                // Charge with no player chosen.
-                if self.kickoff_result == Some(KickoffResult::Charge) {
-                    self.choice_made = true;
-                }
                 if game.turn_mode == TurnMode::QuickSnap {
                     game.home_playing = !game.home_playing;
                     game.set_turn_mode(TurnMode::Kickoff);
@@ -160,25 +155,6 @@ impl Step for StepApplyKickoffResult {
             }
             Action::ConfirmSetup => {
                 self.end_kickoff = true;
-            }
-            // Java CLIENT_PLAYER_CHOICE (SOLID_DEFENCE / CHARGE): the selected players; a SOLID_DEFENCE
-            // answer enters TurnMode.SOLID_DEFENCE. The agents decline with an empty SelectPlayer.
-            Action::PlayerChoice { player_ids, mode, .. } if mode == "SOLID_DEFENCE" || mode == "CHARGE" => {
-                self.selected_players.extend(player_ids.iter().filter(|id| self.eligible_players.contains(id)).cloned());
-                self.choice_made = true;
-                if mode == "SOLID_DEFENCE" {
-                    game.set_turn_mode(TurnMode::SolidDefence);
-                }
-            }
-            Action::SelectPlayer { player_id } if !self.choice_made && !self.eligible_players.is_empty()
-                && matches!(self.kickoff_result, Some(KickoffResult::Charge | KickoffResult::SolidDefence)) => {
-                if self.eligible_players.contains(player_id) {
-                    self.selected_players.push(player_id.clone());
-                }
-                self.choice_made = true;
-                if self.kickoff_result == Some(KickoffResult::SolidDefence) {
-                    game.set_turn_mode(TurnMode::SolidDefence);
-                }
             }
             _ => {}
         }
@@ -229,8 +205,6 @@ impl StepApplyKickoffResult {
             KickoffResult::WeatherChange    => self.handle_weather_change(game, rng),
             KickoffResult::BrilliantCoaching => self.handle_brilliant_coaching(game, rng),
             KickoffResult::QuickSnap        => self.handle_quick_snap(game, rng),
-            KickoffResult::Charge           => self.handle_charge(game, rng),
-            KickoffResult::DodgySnack       => self.handle_dodgy_snack(game, rng),
             KickoffResult::PitchInvasion    => self.handle_pitch_invasion(game, rng),
             // BB2020 roll 10. Java `bb2020/StepApplyKickoffResult.handleBlitz`:
             //   setAnimation(KICKOFF_BLITZ); getResult().setNextAction(GOTO_LABEL, fGotoLabelOnBlitz)
@@ -240,12 +214,13 @@ impl StepApplyKickoffResult {
             // BB2020 roll 11. Java `bb2020/StepApplyKickoffResult.handleOfficiousRef`.
             KickoffResult::OficiousRef =>
                 self.handle_officious_ref(game, rng),
-            // Variants no supported edition rolls here:
-            KickoffResult::Blitz            |
+            // Java's switch has no case for the results the BB2020 table cannot roll (Charge and
+            // Dodgy Snack are BB2025's).
+            KickoffResult::Charge           |
+            KickoffResult::DodgySnack       |
             KickoffResult::Riot             |
             KickoffResult::PerfectDefence   |
-            KickoffResult::ThrowARock       |
-            KickoffResult::OficiousRef      => {
+            KickoffResult::ThrowARock       => {
                 StepOutcome::goto(&self.goto_label_on_end.clone())
             }
         }
@@ -573,235 +548,7 @@ impl StepApplyKickoffResult {
 
     // ── Charge ────────────────────────────────────────────────────────────────
 
-    fn handle_charge(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        if self.eligible_players.is_empty() {
-            // First entry: roll D3+3 to find nr of allowed players, collect eligible players.
-            let roll = rng.d3();
-            let kicking_team = if game.home_playing {
-                &game.team_home
-            } else {
-                &game.team_away
-            };
-            // Count players on the field without adjacent opponents with tackle zones.
-            let receiving_team = if game.home_playing {
-                &game.team_away
-            } else {
-                &game.team_home
-            };
-            let on_field: Vec<String> = kicking_team
-                .players
-                .iter()
-                .filter_map(|p| {
-                    let coord = game.field_model.player_coordinate(&p.id)?;
-                    if !FieldCoordinateBounds::FIELD.is_in_bounds(coord) {
-                        return None;
-                    }
-                    let adjacent = UtilPlayer::find_adjacent_players_with_tacklezones(
-                        game, receiving_team, coord, false,
-                    );
-                    if adjacent.is_empty() { Some(p.id.clone()) } else { None }
-                })
-                .collect();
-
-            let cap = (roll + 3).min(on_field.len() as i32);
-            self.nr_of_players_allowed = cap;
-            // Java bb2025 StepApplyKickoffResult:699 (Charge): `new ReportBlitzRoll(actingTeamId,
-            // roll, nrOfPlayersAllowed)` — Charge reuses the Blitz! roll report. Rust had none (H.50).
-            let charge_team_id = kicking_team.id.clone();
-            game.report_list.add(ReportBlitzRoll::new(Some(charge_team_id), cap, roll));
-            for id in &on_field {
-                if let Some(c) = game.field_model.player_coordinate(id) {
-                    self.players_at_coordinates.insert(id.clone(), c);
-                }
-            }
-            self.eligible_players = on_field;
-
-            if self.eligible_players.is_empty() {
-                // No players to select; go straight to end.
-                game.set_turn_mode(TurnMode::Kickoff);
-                return StepOutcome::next();
-            }
-
-            // Java: showDialog(new DialogPlayerChoiceParameter(actingTeam, CHARGE, eligiblePlayers,
-            // null, nrOfPlayersAllowed), false) and wait for CLIENT_PLAYER_CHOICE.
-            return self.ask_player_choice(game, "CHARGE");
-        }
-        if !self.choice_made {
-            return StepOutcome::cont();
-        }
-
-        if self.selected_players.is_empty() {
-            // No players chosen → end without blitz.
-            game.set_turn_mode(TurnMode::Kickoff);
-            return StepOutcome::next();
-        }
-
-        // Java: the acting team's on-pitch players that were NOT chosen lose their activation
-        // (`changeActive(false)`), then GOTO the blitz label.
-        let acting_ids: Vec<String> = game.active_team().players.iter().map(|p| p.id.clone()).collect();
-        for id in acting_ids {
-            let on_pitch = game.field_model.player_coordinate(&id)
-                .is_some_and(|c| FieldCoordinateBounds::FIELD.is_in_bounds(c));
-            if on_pitch && !self.selected_players.contains(&id) {
-                if let Some(state) = game.field_model.player_state(&id) {
-                    game.field_model.set_player_state(&id, state.change_active(false));
-                }
-            }
-        }
-        let label = self.goto_label_on_blitz.clone();
-        if label.is_empty() {
-            // The flattened bb2025 kick-off sequences (`sequences.rs`) thread no BLITZ_TURN label:
-            // a goto would drain the stack and end the game. Run the step the label names next;
-            // the kick-off animation and what follows it stay where the goto would continue.
-            return StepOutcome::next().push_seq(vec![crate::step::framework::SequenceStep::new(StepId::BlitzTurn)]);
-        }
-        StepOutcome::goto(&label)
-    }
-
-    /// Java `UtilServerDialog.showDialog(new DialogPlayerChoiceParameter(actingTeam.getId(), mode,
-    /// eligiblePlayers, null, nrOfPlayersAllowed), false)` (Charge / Solid Defence): the coach
-    /// picks up to `nr_of_players_allowed` of the eligible players.
-    fn ask_player_choice(&mut self, game: &mut Game, mode: &str) -> StepOutcome {
-        let team_id = game.active_team().id.clone();
-        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-            game,
-            ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
-                ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
-                    team_id: Some(team_id),
-                    player_choice_mode: Some(match mode {
-                        "CHARGE" => ffb_model::model::player_choice_mode::PlayerChoiceMode::CHARGE,
-                        _ => ffb_model::model::player_choice_mode::PlayerChoiceMode::SOLID_DEFENCE,
-                    }.get_name().to_string()),
-                    player_ids: self.eligible_players.clone(),
-                    descriptions: Vec::new(),
-                    max_selects: self.nr_of_players_allowed,
-                    min_selects: 0,
-                },
-            ),
-            false,
-        );
-        StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::PlayerChoice {
-            eligible_players: self.eligible_players.clone(),
-            reason: mode.to_string(),
-            descriptions: Vec::new(),
-        })
-    }
-
     // ── SolidDefence ──────────────────────────────────────────────────────────
-
-    /// Java bb2025 `StepApplyKickoffResult.handleSolidDefense`: roll d3+3 (capped by the eligible
-    /// players -- on the pitch, no opposing tackle zone), ask the coach which of them to set up
-    /// again (DialogPlayerChoiceParameter SOLID_DEFENCE); the chosen ones go to the reserves box,
-    /// every other player of the team is deactivated, and END_TURN checks the new setup.
-    fn handle_solid_defence_bb2025(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        use ffb_model::enums::PS_PRONE;
-        if game.turn_mode == TurnMode::SolidDefence {
-            if self.end_kickoff {
-                let moved: Vec<String> = self.players_at_coordinates.iter()
-                    .filter(|(id, at)| game.field_model.player_coordinate(id) != Some(**at))
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                let valid = self.valid_solid_defence(game, moved)
-                    && SetupMechanic::new().check_setup_with_swarmers(game, game.home_playing, game.kicking_swarmers);
-                if valid {
-                    return Self::leave_solid_defence(game);
-                }
-                self.end_kickoff = false;
-                return StepOutcome::cont();
-            }
-            if !self.choice_made {
-                return StepOutcome::cont();
-            }
-            if self.selected_players.is_empty() {
-                return Self::leave_solid_defence(game);
-            }
-            let acting_ids: Vec<String> = game.active_team().players.iter().map(|p| p.id.clone()).collect();
-            for id in acting_ids {
-                let on_pitch = game.field_model.player_coordinate(&id)
-                    .is_some_and(|c| FieldCoordinateBounds::FIELD.is_in_bounds(c));
-                if !on_pitch {
-                    continue;
-                }
-                let Some(state) = game.field_model.player_state(&id) else { continue };
-                if self.selected_players.contains(&id) {
-                    game.field_model.set_player_state(&id, state.change_base(PS_RESERVE));
-                    UtilBox::put_player_into_box(game, &id);
-                } else {
-                    game.field_model.set_player_state(&id, state.change_active(false));
-                }
-            }
-            return StepOutcome::cont();
-        }
-        if !self.eligible_players.is_empty() {
-            return StepOutcome::cont();
-        }
-        let acting_team_id = game.active_team().id.clone();
-        let other = if game.home_playing { game.team_away.clone() } else { game.team_home.clone() };
-        let acting_ids: Vec<String> = game.active_team().players.iter().map(|p| p.id.clone()).collect();
-        for id in &acting_ids {
-            match game.field_model.player_coordinate(id) {
-                Some(coord) if FieldCoordinateBounds::FIELD.is_in_bounds(coord) => {
-                    if UtilPlayer::find_adjacent_players_with_tacklezones(game, &other, coord, false).is_empty() {
-                        self.eligible_players.push(id.clone());
-                        self.players_at_coordinates.insert(id.clone(), coord);
-                    }
-                }
-                _ => {
-                    if let Some(state) = game.field_model.player_state(id) {
-                        if state.base() == PS_RESERVE {
-                            game.field_model.set_player_state(id, state.change_base(PS_PRONE));
-                        }
-                    }
-                }
-            }
-        }
-        let roll = rng.d3();
-        self.nr_of_players_allowed = (roll + 3).min(self.eligible_players.len() as i32);
-        game.report_list.add(ReportSolidDefenceRoll::new(Some(acting_team_id.clone()), roll, self.nr_of_players_allowed));
-        let event = GameEvent::SolidDefenceRoll { team_id: acting_team_id, roll, amount: self.nr_of_players_allowed };
-        if self.eligible_players.is_empty() {
-            return StepOutcome::next().with_event(event);
-        }
-        self.ask_player_choice(game, "SOLID_DEFENCE").with_event(event)
-    }
-
-    /// Java bb2025 `leaveSolidDefence`.
-    fn leave_solid_defence(game: &mut Game) -> StepOutcome {
-        use ffb_model::enums::PS_PRONE;
-        game.kicking_swarmers = 0;
-        game.set_turn_mode(TurnMode::Kickoff);
-        let acting_ids: Vec<String> = game.active_team().players.iter().map(|p| p.id.clone()).collect();
-        for id in acting_ids {
-            if let Some(state) = game.field_model.player_state(&id) {
-                if state.base() == PS_PRONE {
-                    game.field_model.set_player_state(&id, state.change_base(PS_RESERVE));
-                }
-            }
-        }
-        StepOutcome::next()
-    }
-
-    /// Java bb2025 `validSolidDefence`: no more than the allowed number moved, and only chosen
-    /// players moved; otherwise DialogInvalidSolidDefenceParameter(team, moved-but-not-chosen, limit).
-    fn valid_solid_defence(&self, game: &mut Game, mut moved: Vec<String>) -> bool {
-        let too_many = moved.len() as i32 > self.nr_of_players_allowed;
-        moved.retain(|id| !self.selected_players.contains(id));
-        if too_many || !moved.is_empty() {
-            crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-                game,
-                ffb_model::dialog::dialog_parameter_factory::DialogParameter::InvalidSolidDefence(
-                    ffb_model::dialog::dialog_invalid_solid_defence_parameter::DialogInvalidSolidDefenceParameter {
-                        team_id: Some(game.active_team().id.clone()),
-                        amount: moved.len() as i32,
-                        limit: self.nr_of_players_allowed,
-                    },
-                ),
-                false,
-            );
-            return false;
-        }
-        true
-    }
 
     fn handle_solid_defence(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         if game.turn_mode == TurnMode::SolidDefence {
@@ -1083,88 +830,6 @@ impl StepApplyKickoffResult {
     }
 
     // ── DodgySnack ────────────────────────────────────────────────────────────
-
-    fn handle_dodgy_snack(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: roll d6 per team; player from lower-roll team (or both on tie) is targeted.
-        // Roll d6 per targeted player: 1 → move to RESERVE; else → add DODGY_SNACK enhancement.
-        let roll_home = rng.d6();
-        let roll_away = rng.d6();
-
-        let mut targeted_ids: Vec<String> = Vec::new();
-        let mut pending_events: Vec<GameEvent> = Vec::new();
-
-        // Java StepApplyKickoffResult.handleDodgySnack: FIRST pick BOTH random players (home then
-        // away), THEN roll each player's snack d6 (in handleDodgySnack's trailing insertSteps calls).
-        // Rust previously interleaved (pick-home, snack-home, pick-away, snack-away), which consumed
-        // the shared die stream in a different order — the home snack roll read the away-player's
-        // slot, so a would-be-benched player (snack roll of 1) was not sent to reserve (chaos seed 40
-        // i=142: home_05 stayed on the pitch instead of being benched, diverging the half-2 setup).
-        let player_home = if roll_away >= roll_home {
-            self.random_player_on_field(game, rng, true)
-        } else {
-            None
-        };
-        let player_away = if roll_home >= roll_away {
-            self.random_player_on_field(game, rng, false)
-        } else {
-            None
-        };
-
-        // Java insertSteps(player): roll d6 → 1 sends the player to RESERVE (benched for the drive);
-        // otherwise the player gets the Dodgy Snack -MA/-AV enhancement for the drive.
-        // Java: getResult().addReport(new ReportKickoffDodgySnack(rollHome, rollAway, playerIds))
-        {
-            let mut ids = Vec::new();
-            if let Some(id) = player_home.clone() { ids.push(id); }
-            if let Some(id) = player_away.clone() { ids.push(id); }
-            game.report_list.add(ffb_model::report::bb2025::report_kickoff_dodgy_snack::ReportKickoffDodgySnack::new(
-                roll_home, roll_away, ids,
-            ));
-        }
-        let mut apply_snack = |game: &mut Game, id: &str, rng: &mut GameRng, pending: &mut Vec<GameEvent>| {
-            let snack_roll = rng.d6();
-            // Java insertSteps: getResult().addReport(new ReportDodgySnackRoll(roll, player.getId()))
-            game.report_list.add(ffb_model::report::bb2025::report_dodgy_snack_roll::ReportDodgySnackRoll::new(
-                snack_roll, id.to_string(),
-            ));
-            pending.push(GameEvent::DodgySnackRoll { player_id: id.to_string(), roll: snack_roll });
-            if snack_roll == 1 {
-                if let Some(state) = game.field_model.player_state(id) {
-                    game.field_model.set_player_state(id, state.change_base(PS_RESERVE));
-                }
-                UtilBox::put_player_into_box(game, id);
-            } else {
-                // Java attaches the edition's PlayerStatLimit to every temporary modifier; without
-                // it a decrement can push a stat below the edition's floor. Read the limits before
-                // taking the mutable player borrow.
-                use ffb_model::model::player::{stat_limit, STAT_MA, STAT_AV};
-                let (ma_limit, av_limit) =
-                    (stat_limit(game.rules, STAT_MA), stat_limit(game.rules, STAT_AV));
-                // Java: fieldModel.addEnhancements(player, "Dodgy Snack") -> player.addEnhancement
-                // (a no-op while active; the source goes into all three client maps).
-                if let Some(p) = game.player_mut(id).filter(|p| !p.has_active_enhancement("Dodgy Snack")) {
-                    p.begin_enhancement("Dodgy Snack");
-                    p.add_temporary_stat_mod_limited("Dodgy Snack", STAT_MA, -1, ma_limit);
-                    p.add_temporary_stat_mod_limited("Dodgy Snack", STAT_AV, -1, av_limit);
-                }
-            }
-        };
-        if let Some(id) = player_home.clone() { targeted_ids.push(id); }
-        if let Some(id) = player_away.clone() { targeted_ids.push(id); }
-        if let Some(id) = player_home { apply_snack(game, &id, rng, &mut pending_events); }
-        if let Some(id) = player_away { apply_snack(game, &id, rng, &mut pending_events); }
-
-        // client-only: setAnimation(KICKOFF_DODGY_SNACK)
-        let mut outcome = StepOutcome::next().with_event(GameEvent::KickoffDodgySnack {
-            roll_home,
-            roll_away,
-            player_ids: targeted_ids,
-        });
-        for ev in pending_events {
-            outcome = outcome.with_event(ev);
-        }
-        outcome
-    }
 
     // ── PitchInvasion ─────────────────────────────────────────────────────────
 
@@ -1761,15 +1426,6 @@ mod tests {
         let _ = game.field_model.weather;
     }
 
-    #[test]
-    fn dodgy_snack_returns_next_step() {
-        let mut game = make_game();
-        let mut step = make_step();
-        step.kickoff_result = Some(KickoffResult::DodgySnack);
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-    }
-
     // ── GetTheRef tests ───────────────────────────────────────────────────────
 
     #[test]
@@ -1802,89 +1458,6 @@ mod tests {
     }
 
     // ── DodgySnack enhancement test ────────────────────────────────────────────
-
-    #[test]
-    fn dodgy_snack_applies_ma_av_penalty_on_non_one_roll() {
-        use ffb_model::enums::{PS_STANDING, PlayerState, PlayerType, PlayerGender};
-        use ffb_model::model::player::{Player, STAT_MA, STAT_AV};
-
-        let mut game = make_game();
-        let mut step = make_step();
-        // Add a home player on field (home = lower roll → targeted when away >= home)
-        let home_player = Player {
-            id: "hp1".into(), name: "h".into(), nr: 1, position_id: "pos".into(),
-            player_type: PlayerType::Regular, gender: PlayerGender::Male,
-            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
-            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
-            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
-            current_spps: 0, career_spps: 0, race: None, ..Default::default()
-        };
-        game.team_home.players.push(home_player);
-        game.field_model.set_player_coordinate("hp1", ffb_model::types::FieldCoordinate::new(5, 5));
-        game.field_model.set_player_state("hp1", PlayerState::new(PS_STANDING));
-
-        // RNG seed 42 typically produces non-1 rolls for the snack roll, so -MA/-AV applies.
-        // We can check that the player's movement decremented by -1 if snack_roll != 1.
-        step.kickoff_result = Some(KickoffResult::DodgySnack);
-        step.start(&mut game, &mut GameRng::new(42));
-
-        // Check if hp1 was targeted and had snack_roll != 1 (stat penalty applied)
-        if let Some(player) = game.team_home.player("hp1") {
-            let ma_mod: i32 = player.temporary_stat_mods.iter()
-                .filter(|(_, s, _, _, _)| *s == STAT_MA).map(|(_, _, d, _, _)| *d).sum();
-            let av_mod: i32 = player.temporary_stat_mods.iter()
-                .filter(|(_, s, _, _, _)| *s == STAT_AV).map(|(_, _, d, _, _)| *d).sum();
-            // Either: stat penalty applied OR player was sent to reserve (roll == 1)
-            let to_box = game.field_model.player_state("hp1")
-                .map(|s| s.base() == ffb_model::enums::PS_RESERVE)
-                .unwrap_or(false);
-            assert!(
-                to_box || (ma_mod == -1 && av_mod == -1),
-                "player should be sent to reserve or have -1 MA/-1 AV"
-            );
-        }
-    }
-
-    #[test]
-    fn dodgy_snack_rolls_both_players_then_both_snacks_and_benches_on_one() {
-        // Java handleDodgySnack consumes the die stream as: roll_home, roll_away, randomPlayer_home,
-        // randomPlayer_away, snack_home, snack_away — i.e. BOTH random players are picked before EITHER
-        // snack roll. The old Rust code interleaved (pick-home, snack-home, pick-away, snack-away), so a
-        // targeted player whose snack roll should be 1 was not benched (chaos seed 40 i=142). With one
-        // player per team on the field, find a seed whose home snack roll (the 5th die, after the two
-        // d6 team rolls + two random-player picks) is a 1 and assert the home player is benched to
-        // RESERVE — a wrong ordering reads a different die there and fails to bench.
-        use ffb_model::enums::{PS_STANDING, PS_RESERVE, PlayerState};
-        use ffb_model::types::FieldCoordinate;
-        let mut found = false;
-        for seed in 0u64..3000 {
-            let mut game = make_game();
-            let mut step = make_step();
-            game.team_home.players.push(make_min_player("hp"));
-            game.team_away.players.push(make_min_player("ap"));
-            game.field_model.set_player_coordinate("hp", FieldCoordinate::new(13, 7));
-            game.field_model.set_player_state("hp", PlayerState::new(PS_STANDING));
-            game.field_model.set_player_coordinate("ap", FieldCoordinate::new(12, 7));
-            game.field_model.set_player_state("ap", PlayerState::new(PS_STANDING));
-            // Predict the home snack roll under the CORRECT order: 5th d6-equivalent draw.
-            let mut probe = GameRng::new(seed);
-            let (rh, ra) = (probe.d6(), probe.d6());
-            let _ = probe.range(1); // randomPlayer home
-            if ra >= rh { /* home targeted */ } else { continue; }
-            if rh >= ra { let _ = probe.range(1); } // randomPlayer away (tie → also picked)
-            let snack_home = probe.d6();
-            if snack_home != 1 { continue; }
-            // Run the real step and assert the home player was benched.
-            step.kickoff_result = Some(KickoffResult::DodgySnack);
-            step.start(&mut game, &mut GameRng::new(seed));
-            let benched = game.field_model.player_state("hp")
-                .map(|s| s.base() == PS_RESERVE).unwrap_or(false);
-            assert!(benched, "seed {seed}: home player with snack roll 1 must be benched to RESERVE");
-            found = true;
-            break;
-        }
-        assert!(found, "no seed in 0..3000 produced a tie with home snack roll of 1");
-    }
 
     // ── HighKick: skip when receiving team has no active players ─────────────
 
@@ -1935,37 +1508,6 @@ mod tests {
     }
 
     // ── SolidDefence: invalid setup must not end the sub-phase ────────────────
-
-    /// Java bb2025 handleCharge: the CHARGE player choice; nobody chosen -> NEXT_STEP; chosen
-    /// players -> the others are deactivated and the step goes to the blitz label.
-    #[test]
-    fn charge_asks_the_coach_and_deactivates_the_unchosen() {
-        use ffb_model::enums::PlayerState;
-        for choose in [false, true] {
-            let mut game = make_game();
-            for id in ["a", "b"] {
-                game.team_home.players.push(make_min_player(id));
-                game.field_model.set_player_state(id, PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
-            }
-            game.field_model.set_player_coordinate("a", FieldCoordinate::new(5, 5));
-            game.field_model.set_player_coordinate("b", FieldCoordinate::new(5, 9));
-            game.home_playing = true;
-            let mut step = make_step();
-            step.kickoff_result = Some(KickoffResult::Charge);
-            let out = step.start(&mut game, &mut GameRng::new(0));
-            assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::PlayerChoice { ref reason, .. }) if reason == "CHARGE"));
-            let ids: Vec<String> = if choose { vec!["a".into()] } else { vec![] };
-            let out = step.handle_command(&Action::PlayerChoice { player_id: ids.first().cloned(),
-                player_ids: ids, mode: "CHARGE".into() }, &mut game, &mut GameRng::new(0));
-            if choose {
-                assert_eq!(out.action, crate::step::framework::StepAction::GotoLabel);
-                assert!(game.field_model.player_state("a").unwrap().is_active());
-                assert!(!game.field_model.player_state("b").unwrap().is_active());
-            } else {
-                assert_eq!(out.action, crate::step::framework::StepAction::NextStep);
-            }
-        }
-    }
 
     // ── QuickSnap: end sub-phase when active players run out mid-move ────────
 
