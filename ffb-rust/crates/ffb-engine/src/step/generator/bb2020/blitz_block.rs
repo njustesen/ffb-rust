@@ -142,7 +142,7 @@ impl BlitzBlock {
         // GOTO → ATTACKER_DROPPED
         seq.jump(labels::ATTACKER_DROPPED);
         // DROP_FALLING_PLAYERS (no label — second one)
-        seq.add(StepId::DropFallingPlayers, vec![]);
+        seq.add_labelled(StepId::DropFallingPlayers, labels::DROP_FALLING_PLAYERS, vec![]);
         // HANDLE_DROP_PLAYER_CONTEXT
         seq.add(StepId::HandleDropPlayerContext, vec![]);
         // FALL_DOWN

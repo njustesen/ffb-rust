@@ -12,11 +12,12 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::generator::bb2025::{
-    EndPlayerAction, BlitzBlock, BlitzMove, Block, Foul, Move, Pass, ThrowTeamMate,
+    EndPlayerAction, BlitzMove, Foul, Move, Pass, ThrowTeamMate,
 };
+use crate::step::generator::bb2020::{BlitzBlock, Block};
 use crate::step::generator::bb2025::end_player_action::EndPlayerActionParams;
-use crate::step::generator::bb2025::block::BlockParams;
-use crate::step::generator::bb2025::blitz_block::BlitzBlockParams;
+use crate::step::generator::bb2020::block::BlockParams;
+use crate::step::generator::bb2020::blitz_block::BlitzBlockParams;
 use crate::step::generator::bb2025::blitz_move::BlitzMoveParams;
 use crate::step::generator::bb2025::foul::FoulParams;
 use crate::step::generator::bb2025::move_::MoveParams;
@@ -237,7 +238,6 @@ impl StepEndMoving {
                 block_defender_id: Some(defender_id.clone()),
                 using_chainsaw: self.using_chainsaw,
                 ask_for_block_kind,
-                rules: game.rules,
                 ..Default::default()
             });
             return StepOutcome::next().push_seq(seq);
@@ -353,11 +353,6 @@ impl StepEndMoving {
             PlayerAction::ViciousVines | PlayerAction::Block => {
                 Some(Block::build_sequence(&BlockParams {
                     using_chainsaw: self.using_chainsaw,
-                    // Same edition gate as the BlitzBlock arm below: `bb2020/Block.java` has no
-                    // PICK_UP before the block dice (it has a later, post-follow-up one), and the
-                    // shared BB2025 generator's Default is BB2025. Measured parity-neutral across
-                    // 3000 BB2020 games with and without; kept because it is what Java does.
-                    rules,
                     ..Default::default()
                 }))
             }
@@ -377,13 +372,6 @@ impl StepEndMoving {
                     using_stab: self.block_command_kinds[0],
                     using_vomit: self.block_command_kinds[1],
                     using_breathe_fire: self.block_command_kinds[2],
-                    using_chomp: self.block_command_kinds[3],
-                    // The shared BB2025 BlitzBlock generator edition-gates two entries on this
-                    // field (PICK_UP and the primary blitz's FOUL_APPEARANCE); its Default is
-                    // BB2025, so omitting it silently gave a BB2020 blitz the BB2025 sequence.
-                    // `rules` is threaded into this function for exactly that reason, and the
-                    // sibling push site in step_end_selecting.rs already passes it.
-                    rules,
                     ..Default::default()
                 }))
             }
@@ -981,9 +969,6 @@ mod tests {
         for action in [PlayerAction::Block, PlayerAction::Blitz] {
             assert_eq!(pick_ups_before_block_roll(action, Rules::Bb2020), 0,
                 "BB2020 {action:?} must not pick up before the block dice");
-            // The BB2025 sequence does, so this pins the gate rather than the absence.
-            assert_eq!(pick_ups_before_block_roll(action, Rules::Bb2025), 1,
-                "BB2025 {action:?} must still pick up before the block dice");
         }
     }
 

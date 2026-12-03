@@ -166,7 +166,7 @@ impl Block {
         // 50 GOTO → ATTACKER_DROPPED
         seq.jump(labels::ATTACKER_DROPPED);
         // 51 DROP_FALLING_PLAYERS (no label — second one for attacker path)
-        seq.add(StepId::DropFallingPlayers, vec![]);
+        seq.add_labelled(StepId::DropFallingPlayers, labels::DROP_FALLING_PLAYERS, vec![]);
         // 52 HANDLE_DROP_PLAYER_CONTEXT
         seq.add(StepId::HandleDropPlayerContext, vec![]);
         // 53 FALL_DOWN

@@ -8,9 +8,9 @@ use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::generator::bb2020::baleful_hex::{BalefulHex, BalefulHexParams};
 use crate::step::generator::bb2020::black_ink::{BlackInk, BlackInkParams};
-use crate::step::generator::bb2025::blitz_block::{BlitzBlock, BlitzBlockParams};
+use crate::step::generator::bb2020::blitz_block::{BlitzBlock, BlitzBlockParams};
 use crate::step::generator::bb2025::blitz_move::{BlitzMove, BlitzMoveParams};
-use crate::step::generator::bb2025::block::{Block, BlockParams};
+use crate::step::generator::bb2020::block::{Block, BlockParams};
 use crate::step::generator::bb2020::catch_of_the_day::{CatchOfTheDay, CatchOfTheDayParams};
 use crate::step::generator::bb2025::end_player_action::{EndPlayerAction, EndPlayerActionParams};
 use crate::step::generator::bb2025::foul::{Foul, FoulParams};
@@ -380,12 +380,10 @@ impl StepEndSelecting {
                         using_chainsaw: self.using_chainsaw,
                         using_vomit: self.using_vomit,
                         using_breathe_fire: self.using_breathe_fire,
-                        using_chomp: false,
-                        rules: game.rules,
                         ..Default::default()
                     }
                 } else {
-                    BlitzBlockParams { rules: game.rules, ..Default::default() }
+                    BlitzBlockParams::default()
                 };
                 // Rust bridging: Java resolves a blitz in two commands — CLIENT_ACTING_PLAYER
                 // (BLITZ_MOVE) dispatches BLITZ_SELECT → the SelectBlitzTarget sequence, which runs
@@ -456,12 +454,10 @@ impl StepEndSelecting {
                         using_chainsaw: self.using_chainsaw,
                         using_vomit: self.using_vomit,
                         using_breathe_fire: self.using_breathe_fire,
-                        using_chomp: false,
-                        rules: game.rules,
                         ..Default::default()
                     }
                 } else {
-                    BlockParams { rules: game.rules, ..Default::default() }
+                    BlockParams::default()
                 };
                 let seq = Block::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)

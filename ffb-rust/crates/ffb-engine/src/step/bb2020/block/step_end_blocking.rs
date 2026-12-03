@@ -13,10 +13,10 @@ use crate::step::util_server_steps::{change_player_action, check_touchdown};
 use crate::util::{ServerUtilBlock, UtilServerPlayerMove};
 use crate::step::generator::bb2025::EndPlayerAction;
 use crate::step::generator::bb2025::end_player_action::EndPlayerActionParams;
-use crate::step::generator::bb2025::Block;
-use crate::step::generator::bb2025::block::BlockParams;
-use crate::step::generator::bb2025::BlitzBlock;
-use crate::step::generator::bb2025::blitz_block::BlitzBlockParams;
+use crate::step::generator::bb2020::Block;
+use crate::step::generator::bb2020::block::BlockParams;
+use crate::step::generator::bb2020::BlitzBlock;
+use crate::step::generator::bb2020::blitz_block::BlitzBlockParams;
 use crate::step::generator::bb2025::Move;
 use crate::step::generator::bb2025::move_::MoveParams;
 use crate::step::generator::mixed::pile_driver::{PileDriver, PileDriverParams};
@@ -391,7 +391,6 @@ impl StepEndBlocking {
                     publish_defender: true,
                     frenzy_block: true,
                     ask_for_block_kind,
-                    rules: game.rules,
                     ..Default::default()
                 });
                 return StepOutcome::next().push_seq(seq);
@@ -402,7 +401,6 @@ impl StepEndBlocking {
                     block_defender_id: defender_id,
                     using_stab: self.using_stab,
                     ask_for_block_kind,
-                    rules: game.rules,
                     ..Default::default()
                 });
                 return StepOutcome::next()
@@ -550,7 +548,6 @@ impl StepEndBlocking {
             game.field_model.target_selection_state = None;
             let seq = Block::build_sequence(&BlockParams {
                 publish_defender: true,
-                rules: game.rules,
                 ..Default::default()
             });
             return StepOutcome::next().push_seq(seq);
@@ -762,7 +759,6 @@ impl StepEndBlocking {
             let seq = Block::build_sequence(&BlockParams {
                 using_chainsaw: self.using_chainsaw,
                 publish_defender: true,
-                rules: game.rules,
                 ..Default::default()
             });
             ServerUtilBlock::update_dice_decorations(game);
@@ -789,7 +785,6 @@ impl StepEndBlocking {
             if is_blitz {
                 let seq = BlitzBlock::build_sequence(&BlitzBlockParams {
                     publish_defender: true,
-                    rules: game.rules,
                     ..Default::default()
                 });
                 return StepOutcome::next().push_seq(seq);
@@ -797,7 +792,6 @@ impl StepEndBlocking {
                 let seq = Block::build_sequence(&BlockParams {
                     using_chainsaw: true,
                     publish_defender: true,
-                    rules: game.rules,
                     ..Default::default()
                 });
                 return StepOutcome::next().push_seq(seq);
