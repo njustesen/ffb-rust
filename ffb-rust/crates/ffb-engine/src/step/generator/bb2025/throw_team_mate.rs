@@ -51,9 +51,14 @@ impl ThrowTeamMate {
         seq.add(StepId::InitThrowTeamMate, init_p);
 
         // 2-14 [ACTIVATION(END_THROW_TEAM_MATE; eventual defender = thrown player)]
+        // `generator/bb2020/ThrowTeamMate.java`: the hand-written activation has no
+        // STEADY_FOOTING and lists SET_DEFENDER(thrownPlayerId) unconditionally. The builder
+        // was not told the edition here, so a BB2020 throw got the BB2025 activation.
         ActivationSequenceBuilder::new()
+            .with_rules(params.rules)
             .with_failure_label(labels::END_THROW_TEAM_MATE)
             .with_eventual_defender(params.thrown_player_id.clone())
+            .set_defender_always(params.rules == ffb_model::enums::Rules::Bb2020)
             .add_to(&mut seq);
 
         // ALWAYS_HUNGRY (failure → EAT_TEAM_MATE, success → RESOLVE_PASS)

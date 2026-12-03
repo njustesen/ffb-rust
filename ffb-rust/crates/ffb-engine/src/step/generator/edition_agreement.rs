@@ -86,7 +86,7 @@ mod tests {
     /// test compares ids and labels only), point the BB2020 steps at it, gate with a roster
     /// that uses it, remove the name here".
     const KNOWN: &[&str] = &[
-        "block", "blitz_block", "select", "throw_team_mate",
+        "block", "blitz_block", "select",
         "treacherous", "throw_keg", "raiding_party", "catch_of_the_day", "black_ink", "baleful_hex",
     ];
 }
