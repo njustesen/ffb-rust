@@ -38,8 +38,8 @@ another package's generator, or from a hand-written equivalent in `step/sequence
 | EndPlayerAction | bb2016 | `bb2016/EndPlayerAction.java` | `step/generator/bb2016/end_player_action.rs` | 9 |
 | EndPlayerAction | bb2020 | `bb2020/EndPlayerAction.java` | `step/generator/bb2020/end_player_action.rs` | 4 |
 | EndPlayerAction | bb2025 | `bb2025/EndPlayerAction.java` | `step/generator/bb2025/end_player_action.rs` | 42 |
-| EndTurn | bb2016 | `mixed/EndTurn.java` | `step/generator/mixed/end_turn.rs` | 4 |
-| EndTurn | bb2020 | `mixed/EndTurn.java` | `step/generator/mixed/end_turn.rs` | 4 |
+| EndTurn | bb2016 | `mixed/EndTurn.java` | `step/generator/mixed/end_turn.rs` | 5 |
+| EndTurn | bb2020 | `mixed/EndTurn.java` | `step/generator/mixed/end_turn.rs` | 5 |
 | EndTurn | bb2025 | `bb2025/EndTurn.java` | `step/generator/bb2025/end_turn.rs` | 4 |
 | Foul | bb2016 | `bb2016/Foul.java` | `step/generator/bb2016/foul.rs` | 2 |
 | Foul | bb2020 | `bb2020/Foul.java` | `step/generator/bb2020/foul.rs` | 0 |
@@ -75,7 +75,7 @@ another package's generator, or from a hand-written equivalent in `step/sequence
 | RiotousRookies | bb2025 | `common/RiotousRookies.java` | `step/generator/common/riotous_rookies.rs` | 3 |
 | ScatterPlayer | bb2016 | `bb2016/ScatterPlayer.java` | `step/generator/bb2016/scatter_player.rs` | 3 |
 | ScatterPlayer | bb2020 | `bb2020/ScatterPlayer.java` | `step/generator/bb2020/scatter_player.rs` | 2 |
-| ScatterPlayer | bb2025 | `bb2025/ScatterPlayer.java` | `step/generator/bb2025/scatter_player.rs` | 6 |
+| ScatterPlayer | bb2025 | `bb2025/ScatterPlayer.java` | `step/generator/bb2025/scatter_player.rs` | 5 |
 | Select | bb2016 | `bb2016/Select.java` | `step/generator/bb2016/select.rs` | 6 |
 | Select | bb2020 | `bb2020/Select.java` | `step/generator/bb2020/select.rs` | 5 |
 | Select | bb2025 | `bb2025/Select.java` | `step/generator/bb2025/select.rs` | 33 |
@@ -83,7 +83,7 @@ another package's generator, or from a hand-written equivalent in `step/sequence
 | SelectBlitzTarget | bb2025 | `bb2025/SelectBlitzTarget.java` | `step/generator/bb2025/select_blitz_target.rs` | 2 |
 | SelectGazeTarget | bb2020 | `bb2020/SelectGazeTarget.java` | `step/generator/bb2020/select_gaze_target.rs` | 1 |
 | SpecialEffect | bb2016 | `bb2016/SpecialEffect.java` | `step/generator/bb2016/special_effect.rs` | 2 |
-| SpecialEffect | bb2020 | `bb2020/SpecialEffect.java` | `step/generator/bb2020/special_effect.rs` | 1 |
+| SpecialEffect | bb2020 | `bb2020/SpecialEffect.java` | `step/generator/bb2020/special_effect.rs` | 2 |
 | SpecialEffect | bb2025 | `bb2025/SpecialEffect.java` | `step/generator/bb2025/special_effect.rs` | 3 |
 | SpikedBallApo | bb2016 | `common/SpikedBallApo.java` | `step/generator/common/spiked_ball_apo.rs` | 3 |
 | SpikedBallApo | bb2020 | `common/SpikedBallApo.java` | `step/generator/common/spiked_ball_apo.rs` | 3 |
@@ -138,7 +138,6 @@ unless the two Java generators are identical).
 | bb2020 | `generator::bb2025::multi_block` | branches | `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::pass` | branches | `move_/step_end_moving.rs`, `move_/step_end_selecting.rs`, `pass/step_end_passing.rs`, `shared/step_end_feeding.rs` |
 | bb2020 | `generator::bb2025::raiding_party` | branches | `move_/step_end_selecting.rs` |
-| bb2020 | `generator::bb2025::scatter_player` | **none** | `ttm/step_throw_team_mate.rs` |
 | bb2020 | `generator::bb2025::select` | branches | `foul/step_end_fouling.rs`, `inducements/step_end_inducement.rs`, `move_/step_end_selecting.rs`, `shared/step_end_feeding.rs` +2 |
 | bb2020 | `generator::bb2025::select_blitz_target` | branches | `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::then_i_started_blastin` | branches | `move_/step_end_selecting.rs` |
@@ -146,4 +145,4 @@ unless the two Java generators are identical).
 | bb2020 | `generator::bb2025::throw_team_mate` | branches | `move_/step_end_moving.rs`, `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::treacherous` | branches | `move_/step_end_selecting.rs` |
 
-**24 (step package, generator) pairs: 1 none, 20 branches, 3 delegates.**
+**23 (step package, generator) pairs: 20 branches, 3 delegates.**

@@ -35,7 +35,6 @@ use crate::action::Action;
 use crate::model::step_modifier::RerollHookState;
 use crate::skill_behaviour::dispatch;
 use crate::step::framework::{Step, StepCommandStatus, StepOutcome, StepId, StepParameter};
-use crate::step::generator::bb2025::scatter_player::{ScatterPlayer, ScatterPlayerParams};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 
 /// Java `StepThrowTeamMate.StepState` — fields promoted to struct level.
