@@ -946,6 +946,19 @@ reports identical (one bb2025 cell ends a game at a stock-Java exception Rust mi
 before). That is the night's evidence for R4.2 + R4.2g on the mirror cells of the two
 editions that changed; cross, star and skill cells have not run on this build (cert15).
 
+**Gate twenty-four `23e0fa571`: 43 / 43 (all 40 bb2020 rosters, 20 seeds), pushed.** Two more
+types off the agreement list: the BB2020 Foul and Move sequences list SET_DEFENDER
+unconditionally, as Java's bb2020 generators do (`ActivationSequenceBuilder::
+set_defender_always`). **Ten types left**: block, blitz_block, select, throw_team_mate,
+treacherous, throw_keg, raiding_party, catch_of_the_day, black_ink, baleful_hex.
+`FFB_GEN_DIFF=<file>` on that test writes the two step lists of each. Of these, `select`'s
+extra FOUL_APPEARANCE is deliberate (it stands in for bb2020's SelectBlitzTarget sequence,
+which the one-command blitz of the agents never builds) and goes when blitz target selection
+is a sequence of its own; block and blitz_block are the STEADY_FOOTING / FALL_DOWN tails
+(read `activation_sequence_builder.rs` on why the move-sequence copies could not simply be
+dropped, then check whether that still holds now that GO_FOR_IT, JUMP and MOVE_DODGE are
+bb2020 classes).
+
 **The 20 "branches" pairs, measured.** `step/generator/edition_agreement.rs` builds, per
 type, the bb2025 generator's sequence for `rules = Bb2020` and the bb2020 generator port's, and
 compares step ids and labels: **13 of 16 types differ** (pass, multi_block, look_into_my_eyes
