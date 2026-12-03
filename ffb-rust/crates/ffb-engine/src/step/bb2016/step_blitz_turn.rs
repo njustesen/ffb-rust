@@ -161,13 +161,6 @@ mod tests {
         assert!(step.end_turn);
     }
 
-    /// Java StepFactory: a BB2016 game builds `bb2016.StepBlitzTurn`.
-    #[test]
-    fn the_driver_builds_this_class_for_bb2016() {
-        let step = crate::step::driver::make_step_for(StepId::BlitzTurn, Rules::Bb2016);
-        assert!(step.type_name().contains("::bb2016::step_blitz_turn::"));
-    }
-
     /// Java bb2016 `mechanic.pinPlayersInTacklezones(gameState, blitzingTeam)`: the overload
     /// without `pinBallAndChain`, so an unmarked Ball and Chain player stays active (bb2025's
     /// class passes `true` and pins him wherever he stands).

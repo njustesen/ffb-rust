@@ -1,302 +1,434 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2016.foul.StepBribes`.
-///
-/// Step in foul sequence to handle bribes (BB2016).
-/// - Checks InducementSet for AVOID_BAN inducements; if any remain, auto-uses in headless mode.
-/// - On bribe choice: roll (2+); success → goto end label; failure → ask again (no more).
-/// - On no bribe: checks Argue-the-Call (auto-declines in headless mode).
-/// - On argue-the-call choice: roll; if coach banned → mark banned.
-/// - Publishes FOULER_HAS_BALL, ARGUE_THE_CALL_SUCCESSFUL.
-///
-/// Init parameter: GOTO_LABEL_ON_END (mandatory).
-///
-/// client-only: Dialog-based bribe/argue-the-call choices — headless auto-decides (bribe if available, decline argue).
+use ffb_model::dialog::dialog_argue_the_call_parameter::DialogArgueTheCallParameter;
+use ffb_model::dialog::dialog_bribery_and_corruption_parameter::DialogBriberyAndCorruptionParameter;
+use ffb_model::dialog::dialog_bribes_parameter::DialogBribesParameter;
+use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+use ffb_model::enums::Rules;
 use ffb_model::events::GameEvent;
 use ffb_model::inducement::usage::Usage;
 use ffb_model::model::game::Game;
-use ffb_model::util::rng::GameRng;
+use ffb_model::option::game_option_id;
+use ffb_model::option::util_game_option::is_option_enabled;
+use ffb_model::prompts::AgentPrompt;
+use ffb_model::report::mixed::report_argue_the_call_roll::ReportArgueTheCallRoll;
 use ffb_model::report::report_bribes_roll::ReportBribesRoll;
-use ffb_model::report::bb2016::report_argue_the_call_roll::ReportArgueTheCallRoll;
+use ffb_model::report::report_id::ReportId;
+use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::dice_interpreter::DiceInterpreter;
-use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
+use crate::step::framework::{Step, StepOutcome};
+use crate::step::framework::{StepId, StepParameter};
+use crate::util::util_server_dialog::UtilServerDialog;
 
-/// Java: `StepBribes` (bb2016/foul).
+/// 1:1 port of Java `bb2016.foul.StepBribes` -- bribes and argue the call after a foul ejection:
+/// bribes first (a failed bribe asks again), then argue; a successful argue still goes on to
+/// EjectPlayer, which publishes END_TURN itself. The class extends `AbstractStep`: there is no
+/// Bribery-and-Corruption re-roll and no CLIENT_USE_RE_ROLL. The coach answers
+/// `DialogBribesParameter` with CLIENT_USE_INDUCEMENT (`Action::UseInducement`) and
+/// `DialogArgueTheCallParameter` with CLIENT_ARGUE_THE_CALL (`Action::ArgueTheCall`).
 pub struct StepBribes {
-    /// Java: `fGotoLabelOnEnd` — mandatory init param.
-    goto_label_on_end: String,
-    /// Java: `fArgueTheCallChoice`
-    argue_the_call_choice: Option<bool>,
-    /// Java: `fArgueTheCallSuccessful`
-    argue_the_call_successful: Option<bool>,
-    /// Java: `fBribesChoice`
-    bribes_choice: Option<bool>,
-    /// Java: `fBribeSuccessful`
-    bribe_successful: Option<bool>,
+    pub goto_label_on_end: String,
+    pub argue_the_call_choice: Option<bool>,
+    pub argue_the_call_successful: Option<bool>,
+    pub bribes_choice: Option<bool>,
+    pub bribe_successful: Option<bool>,
+    /// Java publishes FOULER_HAS_BALL when the argue is first asked; kept for the step's exit.
+    fouler_has_ball: Option<bool>,
+    /// The dialog this execution left open (None once the step moved on).
+    prompt: Option<AgentPrompt>,
+    events: Vec<GameEvent>,
 }
 
 impl StepBribes {
-    pub fn new() -> Self {
+    pub fn new(goto_label_on_end: String) -> Self {
         Self {
-            goto_label_on_end: String::new(),
+            goto_label_on_end,
             argue_the_call_choice: None,
             argue_the_call_successful: None,
             bribes_choice: None,
             bribe_successful: None,
+            fouler_has_ball: None,
+            prompt: None,
+            events: Vec::new(),
         }
     }
-
-    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        let mut pending_events: Vec<GameEvent> = vec![];
-
-        // Java: check InducementSet for AVOID_BAN; show dialog if any remain.
-        // Headless: auto-use bribe if available, else skip.
-        if self.bribes_choice.is_none() {
-            let has_bribe = if game.home_playing {
-                game.turn_data_home.inducement_set.for_usage(Usage::AVOID_BAN).is_some()
-                    && game.turn_data_home.inducement_set.has_uses_left(
-                        game.turn_data_home.inducement_set.for_usage(Usage::AVOID_BAN).unwrap()
-                    )
-            } else {
-                game.turn_data_away.inducement_set.for_usage(Usage::AVOID_BAN).is_some()
-                    && game.turn_data_away.inducement_set.has_uses_left(
-                        game.turn_data_away.inducement_set.for_usage(Usage::AVOID_BAN).unwrap()
-                    )
-            };
-            // client-only: DialogBribesParameter — headless auto-uses bribe if available
-            self.bribes_choice = Some(has_bribe);
-        }
-
-        // Java: if bribesChoice && bribeSuccessful == null → consume charge, roll d6 (2+)
-        if self.bribes_choice == Some(true) && self.bribe_successful.is_none() {
-            // Consume one AVOID_BAN charge from the active team's InducementSet.
-            if game.home_playing {
-                game.turn_data_home.inducement_set.use_one_for_usage(Usage::AVOID_BAN);
-            } else {
-                game.turn_data_away.inducement_set.use_one_for_usage(Usage::AVOID_BAN);
-            }
-            let roll = rng.d6();
-            let player_id = game.acting_player.player_id.clone().unwrap_or_default();
-            self.bribe_successful = Some(DiceInterpreter::is_bribes_successful(roll));
-            // Java: getResult().addReport(new ReportBribesRoll(actingPlayer.getPlayerId(), fBribeSuccessful, roll))
-            game.report_list.add(ReportBribesRoll::new(
-                player_id.clone(),
-                self.bribe_successful.unwrap_or(false),
-                roll,
-            ));
-            pending_events.push(GameEvent::BribesRoll { player_id, roll, success: self.bribe_successful.unwrap_or(false) });
-            if !self.bribe_successful.unwrap_or(false) {
-                // client-only: dialog would ask to retry if more bribes remain; headless treats failure as ejection
-                self.bribes_choice = Some(false);
-            }
-        }
-
-        // Successful bribe → skip to end label
-        if self.bribe_successful == Some(true) {
-            let label = self.goto_label_on_end.clone();
-            let mut out = StepOutcome::goto(&label);
-            for ev in pending_events { out = out.with_event(ev); }
-            return out;
-        }
-
-        // client-only: DialogArgueTheCall — headless auto-declines
-        if self.bribes_choice == Some(false) && self.argue_the_call_choice.is_none() {
-            // No dialog infrastructure — skip argue-the-call
-            self.argue_the_call_choice = Some(false);
-        }
-
-        // Java: if argueTheCallChoice == true → roll d6 (isArgueTheCallSuccessful = roll > 5, isCoachBanned = roll < 2)
-        if self.argue_the_call_choice == Some(true) && self.argue_the_call_successful.is_none() {
-            let roll = rng.d6();
-            let player_id = game.acting_player.player_id.clone().unwrap_or_default();
-            self.argue_the_call_successful = Some(DiceInterpreter::is_argue_the_call_successful(roll));
-            let coach_banned = DiceInterpreter::is_coach_banned(roll);
-            // Java: getResult().addReport(new ReportArgueTheCallRoll(actingPlayer.getPlayerId(), fArgueTheCallSuccessful, coachBanned, roll))
-            game.report_list.add(ReportArgueTheCallRoll::new(
-                player_id.clone(),
-                self.argue_the_call_successful.unwrap_or(false),
-                coach_banned,
-                roll,
-            ));
-            pending_events.push(GameEvent::ArgueTheCall { player_id, roll, success: self.argue_the_call_successful.unwrap_or(false) });
-            if coach_banned {
-                if game.home_playing {
-                    game.turn_data_home.coach_banned = true;
-                } else {
-                    game.turn_data_away.coach_banned = true;
-                }
-            }
-        }
-
-        if self.bribes_choice.is_some() && self.argue_the_call_choice.is_some() {
-            let fouler_has_ball = game.acting_player.player_id
-                .as_ref()
-                .and_then(|id| game.field_model.player_coordinate(id))
-                .zip(game.field_model.ball_coordinate)
-                .map(|(pc, bc)| pc == bc)
-                .unwrap_or(false);
-            let atc_ok = self.argue_the_call_successful.unwrap_or(false);
-            let mut out = StepOutcome::next()
-                .publish(StepParameter::FoulerHasBall(fouler_has_ball))
-                .publish(StepParameter::ArgueTheCallSuccessful(atc_ok));
-            for ev in pending_events { out = out.with_event(ev); }
-            return out;
-        }
-        StepOutcome::cont()
-    }
-}
-
-impl Default for StepBribes {
-    fn default() -> Self { Self::new() }
 }
 
 impl Step for StepBribes {
     fn id(&self) -> StepId { StepId::Bribes }
+
+    // Java: init(StepParameterSet) reads GOTO_LABEL_ON_END (mandatory init param). Without
+    // accepting it the label stayed empty and the success path did goto(""), silently
+    // draining the whole step stack and ending the game mid-foul.
+    fn set_parameter(&mut self, param: &StepParameter) -> bool {
+        match param {
+            StepParameter::GotoLabelOnEnd(v) => { self.goto_label_on_end = v.clone(); true }
+            _ => false,
+        }
+    }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let acting = game.acting_player.player_id.clone().unwrap_or_default();
         match action {
+            // CLIENT_ARGUE_THE_CALL: `fArgueTheCallChoice = command.hasPlayerId(actingPlayerId)`.
             Action::ArgueTheCall { player_ids } => {
-                self.argue_the_call_choice = Some(!player_ids.is_empty());
+                self.argue_the_call_choice = Some(player_ids.contains(&acting));
                 self.argue_the_call_successful = None;
             }
-            Action::UseBribe { use_bribe } => {
-                self.bribes_choice = Some(*use_bribe);
-                self.bribe_successful = None;
+            // CLIENT_USE_INDUCEMENT: only an AVOID_BAN inducement answers the bribes dialog.
+            Action::UseInducement { inducement_type, player_ids, .. } => {
+                let avoid_ban = inducement_type.as_deref()
+                    .and_then(|t| game.turn_data().inducement_set.get(t))
+                    .is_some_and(|i| i.has_usage(Usage::AVOID_BAN));
+                if avoid_ban {
+                    self.bribes_choice = Some(player_ids.contains(&acting));
+                    self.bribe_successful = None;
+                }
             }
-            _ => {}
+            // Java: UNHANDLED_COMMAND -- the step keeps waiting with its dialog.
+            _ => return self.waiting(),
         }
         self.execute_step(game, rng)
     }
-
-    fn set_parameter(&mut self, param: &StepParameter) -> bool {
-        match param {
-            StepParameter::GotoLabelOnEnd(s) => { self.goto_label_on_end = s.clone(); true }
-            _ => false,
-        }
-    }
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
+impl StepBribes {
+    fn waiting(&self) -> StepOutcome {
+        match &self.prompt {
+            Some(p) => StepOutcome::cont().with_prompt(p.clone()),
+            None => StepOutcome::cont(),
+        }
+    }
+
+    fn acting_team_id(game: &Game) -> String {
+        if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() }
+    }
+
+    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        UtilServerDialog::hide_dialog(game);
+        self.prompt = None;
+        let outcome = self.execute_step_bb2016(game, rng);
+        let mut outcome = match outcome {
+            Some(o) => o,
+            None => self.waiting(),
+        };
+        for ev in self.events.drain(..) {
+            outcome = outcome.with_event(ev);
+        }
+        outcome
+    }
+
+    /// A successful bribe: GOTO the end label (FOULER_HAS_BALL is already published in Java).
+    fn goto_end(&self) -> StepOutcome {
+        let label = self.goto_label_on_end.clone();
+        let out = StepOutcome::goto(&label);
+        match self.fouler_has_ball {
+            Some(b) => out.publish(StepParameter::FoulerHasBall(b)),
+            None => out,
+        }
+    }
+
+    /// The exit both editions share once argue and bribes are decided.
+    fn finish(&self, successful: bool, end_turn: bool, goto_on_success: bool) -> StepOutcome {
+        let mut out = if successful && goto_on_success {
+            let label = self.goto_label_on_end.clone();
+            StepOutcome::goto(&label)
+        } else {
+            StepOutcome::next()
+        };
+        if let Some(has_ball) = self.fouler_has_ball {
+            out = out.publish(StepParameter::FoulerHasBall(has_ball));
+        }
+        out = out.publish(StepParameter::ArgueTheCallSuccessful(successful));
+        if end_turn {
+            out = out.publish(StepParameter::EndTurn(true));
+        }
+        out
+    }
+
+    fn fouler_has_ball(game: &Game) -> bool {
+        let fouler = game.acting_player.player_id.as_deref();
+        let coord = fouler.and_then(|id| game.field_model.player_coordinate(id));
+        coord.is_some() && coord == game.field_model.ball_coordinate
+    }
+
+    /// Java bb2016 `StepBribes.executeStep`: bribes first, then argue; a successful argue still
+    /// ejects the fouler (EjectPlayer boxes him as RESERVE) and no END_TURN is published here.
+    fn execute_step_bb2016(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<StepOutcome> {
+        let Some(fouler_id) = game.acting_player.player_id.clone() else { return Some(StepOutcome::next()) };
+        if self.bribes_choice.is_none() {
+            self.ask_for_bribes(game, &fouler_id);
+        }
+        if self.bribes_choice == Some(true) && self.bribe_successful.is_none() {
+            self.roll_bribes(game, rng, &fouler_id, false);
+        }
+        if self.bribe_successful == Some(true) {
+            return Some(self.goto_end());
+        }
+        if self.bribes_choice.is_some() && self.argue_the_call_choice.is_none() {
+            self.fouler_has_ball = Some(Self::fouler_has_ball(game));
+            self.argue_the_call_choice = Some(false);
+            if is_option_enabled(game, game_option_id::ARGUE_THE_CALL) && !game.turn_data().coach_banned {
+                let team_id = Self::acting_team_id(game);
+                self.show_argue_dialog(game, &team_id, &fouler_id, false, false, 0);
+            }
+        }
+        if self.bribes_choice.is_some() && self.argue_the_call_choice == Some(true) {
+            let roll = rng.d6();
+            let successful = DiceInterpreter::is_argue_the_call_successful(roll);
+            let coach_banned = DiceInterpreter::is_coach_banned(roll);
+            self.argue_the_call_successful = Some(successful);
+            game.report_list.add(
+                ffb_model::report::bb2016::report_argue_the_call_roll::ReportArgueTheCallRoll::new(
+                    fouler_id.clone(), successful, coach_banned, roll));
+            self.events.push(GameEvent::ArgueTheCall { player_id: fouler_id.clone(), roll, success: successful });
+            if coach_banned {
+                game.turn_data_mut().coach_banned = true;
+            }
+        }
+        if self.bribes_choice.is_some() && self.argue_the_call_choice.is_some() {
+            let successful = self.argue_the_call_successful == Some(true);
+            // Java: publishParameter(ARGUE_THE_CALL_SUCCESSFUL, ..); NEXT_STEP -- no END_TURN here
+            // (bb2016 StepEjectPlayer, the next step, publishes it), and the success path
+            // proceeds to EjectPlayer too (which boxes the fouler as RESERVE).
+            return Some(self.finish(successful, false, false));
+        }
+        None
+    }
+
+    fn show_argue_dialog(&mut self, game: &mut Game, team_id: &str, fouler_id: &str, stay_on_pitch: bool, friends: bool, biased_refs: i32) {
+        UtilServerDialog::show_dialog(game, DialogParameter::ArgueTheCall(DialogArgueTheCallParameter {
+            team_id: Some(team_id.to_string()),
+            player_ids: vec![fouler_id.to_string()],
+            stay_on_pitch,
+            friends_with_the_ref: friends,
+            biased_refs,
+        }), false);
+        self.argue_the_call_choice = None;
+        self.prompt = Some(AgentPrompt::ArgueTheCall { team_id: team_id.to_string(), player_ids: vec![fouler_id.to_string()] });
+    }
+
+    /// Java `askForBribes`: the dialog only when the acting team holds an AVOID_BAN inducement
+    /// with a use left; otherwise the choice is `false`.
+    fn ask_for_bribes(&mut self, game: &mut Game, fouler_id: &str) {
+        self.bribes_choice = Some(false);
+        let set = &game.turn_data().inducement_set;
+        let bribe_type = set.get_inducements().into_iter()
+            .find(|i| i.has_usage(Usage::AVOID_BAN) && set.has_uses_left(&i.type_id))
+            .map(|i| i.type_id);
+        if let Some(inducement_type) = bribe_type {
+            let team_id = Self::acting_team_id(game);
+            let mut dialog = DialogBribesParameter::new_with(team_id.clone(), 1);
+            dialog.player_ids.push(fouler_id.to_string());
+            UtilServerDialog::show_dialog(game, DialogParameter::Bribes(dialog), false);
+            self.bribes_choice = None;
+            self.prompt = Some(AgentPrompt::Bribes {
+                team_id,
+                inducement_type,
+                player_ids: vec![fouler_id.to_string()],
+                max_nr_of_bribes: 1,
+            });
+        }
+    }
+
+    /// Java: use one AVOID_BAN inducement, `rollBribes`, report; after a failed bribe ask again
+    /// (bb2016 always, bb2020/bb2025 unless ONLY_ONE_BRIBE_PER_SEND_OFF).
+    fn roll_bribes(&mut self, game: &mut Game, rng: &mut GameRng, fouler_id: &str, check_one_bribe_option: bool) {
+        let bribe_type = game.turn_data().inducement_set.for_usage(Usage::AVOID_BAN).map(str::to_owned);
+        if let Some(t) = bribe_type {
+            if game.turn_data_mut().inducement_set.use_one_of(&t) {
+                let roll = rng.d6();
+                let successful = DiceInterpreter::is_bribes_successful(roll);
+                self.bribe_successful = Some(successful);
+                game.report_list.add(ReportBribesRoll::new(fouler_id.to_string(), successful, roll));
+                let only_one = check_one_bribe_option
+                    && is_option_enabled(game, game_option_id::ONLY_ONE_BRIBE_PER_SEND_OFF);
+                if !only_one && !successful {
+                    self.ask_for_bribes(game, fouler_id);
+                }
+            }
+        }
+    }
+
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::{StepAction, test_team};
-    use ffb_model::enums::Rules;
+    use crate::step::framework::test_team;
+    use crate::step::framework::StepAction;
+    use ffb_model::inducement::inducement::Inducement as InducementModel;
+    use ffb_model::types::FieldCoordinate;
 
-    fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)
+    fn make_game_with(rules: Rules) -> Game {
+        let home = test_team("home", 0);
+        let away = test_team("away", 0);
+        let mut game = Game::new(home, away, rules);
+        game.home_playing = true;
+        game.acting_player.player_id = Some("p1".into());
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(5, 5));
+        game
+    }
+
+    fn make_game() -> Game { make_game_with(Rules::Bb2016) }
+
+    fn argue(step: &mut StepBribes, game: &mut Game, rng: &mut GameRng, yes: bool) -> StepOutcome {
+        let player_ids = if yes { vec!["p1".to_string()] } else { vec![] };
+        step.handle_command(&Action::ArgueTheCall { player_ids }, game, rng)
+    }
+
+    fn seed_with_d6s(want: &[i32]) -> u64 {
+        let mut seed = 0u64;
+        loop {
+            let mut r = GameRng::new(seed);
+            if want.iter().all(|w| r.d6() == *w) { return seed; }
+            seed += 1;
+            assert!(seed < 200_000, "no seed with d6 sequence {want:?}");
+        }
     }
 
     #[test]
-    fn no_inducements_skips_straight_to_next() {
+    fn no_acting_player_returns_next() {
         let mut game = make_game();
-        let mut step = StepBribes::new();
-        step.goto_label_on_end = "end".into();
+        game.acting_player.player_id = None;
+        let mut step = StepBribes::new("end".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
-        // No bribes, no argue-the-call → NextStep
-        assert!(matches!(out.action, StepAction::NextStep));
+        assert_eq!(out.action, StepAction::NextStep);
     }
 
+    /// Java askForArgueTheCall: the coach is asked (DialogArgueTheCallParameter) and the step waits.
     #[test]
-    fn publishes_fouler_has_ball_and_argue_the_call() {
+    fn start_asks_the_coach_to_argue_and_waits() {
         let mut game = make_game();
-        let mut step = StepBribes::new();
-        step.goto_label_on_end = "end".into();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::FoulerHasBall(_))));
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ArgueTheCallSuccessful(_))));
+        let mut step = StepBribes::new("end".into());
+        let mut rng = GameRng::new(0);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(out.prompt, Some(AgentPrompt::ArgueTheCall { ref player_ids, .. }) if player_ids == &vec!["p1".to_string()]));
+        assert!(matches!(game.dialog_parameter, Some(DialogParameter::ArgueTheCall(_))));
+        assert_eq!(rng.call_count, 0, "no die before the coach answers");
+        assert!(!game.report_list.has_report(ReportId::ARGUE_THE_CALL));
     }
 
     #[test]
-    fn set_parameter_goto_label_on_end() {
-        let mut step = StepBribes::new();
-        assert!(step.set_parameter(&StepParameter::GotoLabelOnEnd("x".into())));
-        assert_eq!(step.goto_label_on_end, "x");
-    }
-
-    #[test]
-    fn successful_bribe_gotos_end_label() {
+    fn arguing_rolls_and_ends_the_step() {
         let mut game = make_game();
-        let mut step = StepBribes::new();
-        step.goto_label_on_end = "end".into();
-        // Force bribes_choice = true (as if UseInducement received)
-        step.bribes_choice = Some(true);
-        // Force success by setting bribe_successful directly
-        step.bribe_successful = Some(true);
+        let mut step = StepBribes::new("end".into());
+        let mut rng = GameRng::new(0);
+        step.start(&mut game, &mut rng);
+        let out = argue(&mut step, &mut game, &mut rng, true);
+        assert!(out.action == StepAction::GotoLabel || out.action == StepAction::NextStep);
+        assert!(game.report_list.has_report(ReportId::ARGUE_THE_CALL));
+        assert!(game.dialog_parameter.is_none(), "hideDialog on the answer");
+    }
+
+    #[test]
+    fn declining_to_argue_ejects_without_a_roll() {
+        let mut game = make_game();
+        let mut step = StepBribes::new("end".into());
+        let mut rng = GameRng::new(0);
+        step.start(&mut game, &mut rng);
+        let out = argue(&mut step, &mut game, &mut rng, false);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(rng.call_count, 0);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ArgueTheCallSuccessful(false))));
+        // Java bb2016 publishes ARGUE_THE_CALL_SUCCESSFUL only; END_TURN comes from EjectPlayer.
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(_))));
+    }
+
+    /// Java StepFactory: a BB2016 game builds `bb2016.foul.StepBribes`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2016() {
+        let step = crate::step::driver::make_step_for(StepId::Bribes, Rules::Bb2016);
+        assert!(step.type_name().contains("::bb2016::foul::step_bribes::"));
+    }
+
+    /// Java bb2016 has no CLIENT_USE_RE_ROLL (no Bribery and Corruption): the command leaves the
+    /// dialog waiting.
+    #[test]
+    fn a_re_roll_command_is_not_taken() {
+        let mut game = make_game();
+        let mut step = StepBribes::new("end".into());
+        let mut rng = GameRng::new(0);
+        step.start(&mut game, &mut rng);
+        let out = step.handle_command(&Action::UseReRoll { use_reroll: true }, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(rng.call_count, 0);
+    }
+
+    #[test]
+    fn coach_banned_skips_the_argue_and_ejects() {
+        let mut game = make_game();
+        game.turn_data_mut().coach_banned = true;
+        let mut step = StepBribes::new("end".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ArgueTheCallSuccessful(false))));
+        assert!(!game.report_list.has_report(ReportId::ARGUE_THE_CALL));
+    }
+
+    /// Java bb2016: the bribe is asked FIRST (`if (fBribesChoice == null) askForBribes()`);
+    /// declining it leads to the argue dialog, no bribe used and no die rolled.
+    #[test]
+    fn the_bribe_is_offered_before_the_argue() {
+        let mut game = make_game();
+        game.turn_data_home.inducement_set.add_inducement(InducementModel::new("bribes", 1, vec![Usage::AVOID_BAN]));
+        let mut step = StepBribes::new("end".into());
+        let mut rng = GameRng::new(0);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(out.prompt, Some(AgentPrompt::Bribes { .. })));
+        assert!(matches!(game.dialog_parameter, Some(DialogParameter::Bribes(_))));
+        let out = step.handle_command(&Action::UseInducement {
+            inducement_type: Some("bribes".into()), card_id: None, player_ids: vec![] }, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(out.prompt, Some(AgentPrompt::ArgueTheCall { .. })));
+        assert!(game.turn_data_home.inducement_set.has_uses_left("bribes"), "declined: no bribe used");
+        assert_eq!(rng.call_count, 0);
+    }
+
+    #[test]
+    fn a_successful_bribe_keeps_the_fouler() {
+        let seed = seed_with_d6s(&[6]);
+        let mut game = make_game();
+        game.turn_data_home.inducement_set.add_inducement(InducementModel::new("bribes", 1, vec![Usage::AVOID_BAN]));
+        let mut step = StepBribes::new("end".into());
+        let mut rng = GameRng::new(seed);
+        step.start(&mut game, &mut rng);
+        let out = step.handle_command(&Action::UseInducement {
+            inducement_type: Some("bribes".into()), card_id: None, player_ids: vec!["p1".into()] }, &mut game, &mut rng);
         assert_eq!(out.action, StepAction::GotoLabel);
-        assert_eq!(out.goto_label.as_deref(), Some("end"));
+        assert!(game.report_list.has_report(ReportId::BRIBES_ROLL));
+        assert!(!game.turn_data_home.inducement_set.has_uses_left("bribes"));
     }
 
+    /// BB2016: a SUCCESSFUL argue still ejects the fouler (to RESERVE via EjectPlayer), so the
+    /// step proceeds with NEXT_STEP. amazon bb2016 seed22 i=225.
     #[test]
-    fn argue_the_call_success_publishes_true() {
-        let mut game = make_game();
-        let mut step = StepBribes::new();
-        step.goto_label_on_end = "end".into();
-        // Skip bribes, trigger argue-the-call
-        step.bribes_choice = Some(false);
-        step.argue_the_call_choice = Some(true);
-        // Force success
-        step.argue_the_call_successful = Some(true);
-        let out = step.start(&mut game, &mut GameRng::new(0));
+    fn bb2016_successful_argue_still_ejects_via_next_step() {
+        let seed = seed_with_d6s(&[6]);
+        let mut game = make_game_with(Rules::Bb2016);
+        let mut step = StepBribes::new("end".into());
+        let mut rng = GameRng::new(seed);
+        let out = step.start(&mut game, &mut rng);
+        assert!(matches!(out.prompt, Some(AgentPrompt::ArgueTheCall { .. })));
+        let out = argue(&mut step, &mut game, &mut rng, true);
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::ArgueTheCallSuccessful(true))));
     }
 
     #[test]
-    fn coach_banned_on_roll_of_1() {
+    fn an_unrelated_command_keeps_the_dialog_waiting() {
         let mut game = make_game();
-        game.home_playing = true;
-        let mut step = StepBribes::new();
-        step.goto_label_on_end = "end".into();
-        step.bribes_choice = Some(false);
-        step.argue_the_call_choice = Some(true);
-        // Roll of 1 → isCoachBanned = true (roll < 2)
-        // Force via the DiceInterpreter: roll=1 → is_coach_banned(1) = true
-        // We can't easily control the RNG in this test without patching,
-        // so just verify the logic works when argue_the_call_successful set directly
-        step.argue_the_call_successful = Some(false);
-        // manually set coach_banned
-        game.turn_data_home.coach_banned = true;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.turn_data_home.coach_banned);
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ArgueTheCallSuccessful(false))));
-    }
-
-    #[test]
-    fn bribe_roll_adds_report_bribes_roll() {
-        use ffb_model::report::report_id::ReportId;
-        use ffb_model::inducement::inducement::Inducement;
-        use ffb_model::inducement::usage::Usage;
-        let mut game = make_game();
-        game.home_playing = true;
-        game.acting_player.player_id = Some("fouler".into());
-        // Give the home team a bribe (AVOID_BAN inducement with 1 use)
-        game.turn_data_home.inducement_set.add_inducement(Inducement::new("BRIBE", 1, vec![Usage::AVOID_BAN]));
-        let mut step = StepBribes::new();
-        step.goto_label_on_end = "end".into();
-        step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::BRIBES_ROLL),
-            "bribe roll should add ReportBribesRoll to report_list");
-    }
-
-    #[test]
-    fn argue_the_call_roll_adds_report_argue_the_call() {
-        use ffb_model::report::report_id::ReportId;
-        let mut game = make_game();
-        game.home_playing = true;
-        game.acting_player.player_id = Some("fouler".into());
-        let mut step = StepBribes::new();
-        step.goto_label_on_end = "end".into();
-        // Skip bribes, trigger argue-the-call
-        step.bribes_choice = Some(false);
-        step.argue_the_call_choice = Some(true);
-        step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::ARGUE_THE_CALL),
-            "argue-the-call roll should add ReportArgueTheCallRoll to report_list");
+        let mut step = StepBribes::new("end".into());
+        let mut rng = GameRng::new(0);
+        step.start(&mut game, &mut rng);
+        let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(out.prompt, Some(AgentPrompt::ArgueTheCall { .. })));
+        assert_eq!(rng.call_count, 0);
     }
 }

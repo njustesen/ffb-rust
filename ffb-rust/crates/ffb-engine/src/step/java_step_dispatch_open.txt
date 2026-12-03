@@ -2,8 +2,8 @@ APOTHECARY	bb2016	java=bb2016/StepApothecary	rust=bb2025/StepApothecary
 APOTHECARY	bb2020	java=bb2020/StepApothecary	rust=bb2025/StepApothecary
 APOTHECARY_MULTIPLE	bb2020	java=bb2020/StepApothecaryMultiple	rust=bb2025/StepApothecaryMultiple
 APPLY_KICKOFF_RESULT	bb2020	java=bb2020/StepApplyKickoffResult	rust=bb2025/StepApplyKickoffResult
+BLITZ_TURN	bb2016	java=bb2016/StepBlitzTurn	rust=bb2025/StepBlitzTurn
 BLOCK_ROLL_MULTIPLE	bb2020	java=bb2020/StepBlockRollMultiple	rust=bb2025/StepBlockRollMultiple
-BRIBES	bb2016	java=bb2016/StepBribes	rust=bb2025/StepBribes
 DISPATCH_SCATTER_PLAYER	bb2020	java=bb2020/StepDispatchScatterPlayer	rust=bb2025/StepDispatchScatterPlayer
 DROP_FALLING_PLAYERS	bb2016	java=action/StepDropFallingPlayers	rust=bb2025/StepDropFallingPlayers
 DROP_FALLING_PLAYERS	bb2020	java=action/StepDropFallingPlayers	rust=bb2025/StepDropFallingPlayers

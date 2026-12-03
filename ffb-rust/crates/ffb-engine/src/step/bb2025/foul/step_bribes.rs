@@ -122,11 +122,7 @@ impl StepBribes {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         UtilServerDialog::hide_dialog(game);
         self.prompt = None;
-        let outcome = if game.rules == Rules::Bb2016 {
-            self.execute_step_bb2016(game, rng)
-        } else {
-            self.execute_step_bb2020(game, rng)
-        };
+        let outcome = self.execute_step_bb2020(game, rng);
         let mut outcome = match outcome {
             Some(o) => o,
             None => self.waiting(),
@@ -215,48 +211,6 @@ impl StepBribes {
         if self.bribes_choice.is_some() && self.argue_the_call_choice.is_some() {
             let successful = self.argue_the_call_successful == Some(true);
             return Some(self.finish(successful, true, true));
-        }
-        None
-    }
-
-    /// Java bb2016 `StepBribes.executeStep`: bribes first, then argue; a successful argue still
-    /// ejects the fouler (EjectPlayer boxes him as RESERVE) and no END_TURN is published here.
-    fn execute_step_bb2016(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<StepOutcome> {
-        let Some(fouler_id) = game.acting_player.player_id.clone() else { return Some(StepOutcome::next()) };
-        if self.bribes_choice.is_none() {
-            self.ask_for_bribes(game, &fouler_id);
-        }
-        if self.bribes_choice == Some(true) && self.bribe_successful.is_none() {
-            self.roll_bribes(game, rng, &fouler_id, false);
-        }
-        if self.bribe_successful == Some(true) {
-            return Some(self.goto_end());
-        }
-        if self.bribes_choice.is_some() && self.argue_the_call_choice.is_none() {
-            self.fouler_has_ball = Some(Self::fouler_has_ball(game));
-            self.argue_the_call_choice = Some(false);
-            if is_option_enabled(game, game_option_id::ARGUE_THE_CALL) && !game.turn_data().coach_banned {
-                let team_id = Self::acting_team_id(game);
-                self.show_argue_dialog(game, &team_id, &fouler_id, false, false, 0);
-            }
-        }
-        if self.bribes_choice.is_some() && self.argue_the_call_choice == Some(true) {
-            let roll = rng.d6();
-            let successful = DiceInterpreter::is_argue_the_call_successful(roll);
-            let coach_banned = DiceInterpreter::is_coach_banned(roll);
-            self.argue_the_call_successful = Some(successful);
-            game.report_list.add(
-                ffb_model::report::bb2016::report_argue_the_call_roll::ReportArgueTheCallRoll::new(
-                    fouler_id.clone(), successful, coach_banned, roll));
-            self.events.push(GameEvent::ArgueTheCall { player_id: fouler_id.clone(), roll, success: successful });
-            if coach_banned {
-                game.turn_data_mut().coach_banned = true;
-            }
-        }
-        if self.bribes_choice.is_some() && self.argue_the_call_choice.is_some() {
-            let successful = self.argue_the_call_successful == Some(true);
-            // The success path proceeds to EjectPlayer too (which boxes the fouler as RESERVE).
-            return Some(self.finish(successful, true, false));
         }
         None
     }
@@ -516,21 +470,6 @@ mod tests {
         assert_eq!(out.action, StepAction::GotoLabel);
         assert!(game.report_list.has_report(ReportId::BRIBES_ROLL));
         assert!(!game.turn_data_home.inducement_set.has_uses_left("bribes"));
-    }
-
-    /// BB2016: a SUCCESSFUL argue still ejects the fouler (to RESERVE via EjectPlayer), so the
-    /// step proceeds with NEXT_STEP. amazon bb2016 seed22 i=225.
-    #[test]
-    fn bb2016_successful_argue_still_ejects_via_next_step() {
-        let seed = seed_with_d6s(&[6]);
-        let mut game = make_game_with(Rules::Bb2016);
-        let mut step = StepBribes::new("end".into());
-        let mut rng = GameRng::new(seed);
-        let out = step.start(&mut game, &mut rng);
-        assert!(matches!(out.prompt, Some(AgentPrompt::ArgueTheCall { .. })));
-        let out = argue(&mut step, &mut game, &mut rng, true);
-        assert_eq!(out.action, StepAction::NextStep);
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ArgueTheCallSuccessful(true))));
     }
 
     #[test]

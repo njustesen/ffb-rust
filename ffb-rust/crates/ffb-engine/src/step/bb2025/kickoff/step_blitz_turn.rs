@@ -78,8 +78,14 @@ impl StepBlitzTurn {
             SetupMechanic::new().pin_players_in_tacklezones_chain(game, &blitzing_team_id, true);
             // no-op: headless engine has no turn timer; stopTurnTimer/startTurnTimer are server-only
             game.start_turn();
-            // (Java bb2016's class also updates the player-state-dependent properties here; it
-            // is `step/bb2016/step_blitz_turn.rs`.)
+            // Java bb2016.StepBlitzTurn:106 `UtilServerGame.updatePlayerStateDependentProperties(this)`
+            // right after startTurn(); bb2025's class has no such call. BB2016 Blitz! kick-offs run
+            // this body until `step/bb2016/step_blitz_turn.rs` can be routed (it is coupled to the
+            // bb2016 END_FEEDING unit, see `driver.rs`), so without the call a Leader on the pitch
+            // was announced one turn late (BACKLOG §M phase 2: human_sk bb2016 seeds 4/7/13/18/19).
+            if game.rules == ffb_model::enums::Rules::Bb2016 {
+                UtilServerGame::update_player_state_dependent_properties(game);
+            }
             game.set_turn_mode(TurnMode::Blitz);
             // Java: pushCurrentStepOnStack(); Select.pushSequence(gameState, true)
             let self_seq = vec![SequenceStep::new(StepId::BlitzTurn)];

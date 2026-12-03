@@ -702,8 +702,12 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2016::block::step_block_ball_and_chain::StepBlockBallAndChain::new()),
             StepId::Wizard =>
                 return Box::new(crate::step::bb2016::step_wizard::StepWizard::new()),
-            StepId::BlitzTurn =>
-                return Box::new(crate::step::bb2016::step_blitz_turn::StepBlitzTurn::new()),
+            // BLITZ_TURN is NOT routed to `bb2016::step_blitz_turn` yet: Java's class leaves the
+            // BLITZ mode only on END_TURN and relies on bb2016 StepEndFeeding to push the next
+            // Select sequence of the blitz turn. END_FEEDING / INIT_FEEDING / END_INDUCEMENT are
+            // still served by the bb2025 classes for BB2016, and with them the routed class
+            // stalled at every Blitz! kick-off (gate twelve, seeds 4 and 19 of every bb2016
+            // cell). One unit with those three rows.
             StepId::BloodLust =>
                 return Box::new(crate::step::bb2016::step_blood_lust::StepBloodLust::new(String::new())),
             StepId::StandUp =>
@@ -712,6 +716,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2016::pass::step_pass_block::StepPassBlock::new()),
             StepId::MoveBallAndChain =>
                 return Box::new(crate::step::bb2016::move_::step_move_ball_and_chain::StepMoveBallAndChain::new()),
+            StepId::Bribes =>
+                return Box::new(crate::step::bb2016::foul::step_bribes::StepBribes::new(String::new())),
             StepId::PickUp =>
                 return Box::new(crate::step::bb2016::step_pick_up::StepPickUp::new(String::new())),
             // BB2016 Throw-Team-Mate landing: the bb2016 ThrowTeamMate generator adds RIGHT_STUFF with
