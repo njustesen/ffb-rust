@@ -42,10 +42,6 @@ pub struct StepPass {
     pub goto_label_on_missed_pass: String,
     /// Java: PassState.catcherId — set via CatcherId parameter
     pub catcher_id: Option<String>,
-    /// Java: usingModifyingSkill (Boolean tristate — null=not asked, true/false=answered)
-    pub using_modifying_skill: Option<bool>,
-    /// Java: usingSafePass (Boolean tristate — null=not asked, true/false=answered)
-    pub using_safe_pass: Option<bool>,
     /// Java: roll
     pub roll: i32,
     /// Java: minimumRoll
@@ -60,9 +56,6 @@ pub struct StepPass {
     // AbstractStepWithReRoll fields
     pub re_rolled_action: Option<String>,
     pub re_roll_source: Option<String>,
-    /// The passing distance this execution computed (`None` = out of range). Published as
-    /// Java's PASSING_DISTANCE -- see `with_passing_distance`.
-    pub computed_passing_distance: Option<PassingDistance>,
 }
 
 impl StepPass {
@@ -76,8 +69,6 @@ impl StepPass {
             goto_label_on_saved_fumble,
             goto_label_on_missed_pass,
             catcher_id: None,
-            using_modifying_skill: None,
-            using_safe_pass: None,
             roll: 0,
             minimum_roll: 0,
             pass_result: None,
@@ -85,23 +76,9 @@ impl StepPass {
             pass_skill_source: None,
             re_rolled_action: None,
             re_roll_source: None,
-            computed_passing_distance: None,
         }
     }
 
-    /// Java bb2020/bb2025 StepPass: `publishParameter(from(PASSING_DISTANCE, passingDistance))`
-    /// at the fresh accuracy roll. StepEndPassing reads it for Running Pass
-    /// (`allowMoverAfterPass = QUICK_PASS == passingDistance && canMoveAfterQuickPass`). Rust
-    /// never published it, so StepEndPassing always saw `None` and Running Pass could never
-    /// continue the thrower's move (BACKLOG §M phase 2: goblin_sk bb2020). The distance is fixed
-    /// for the whole pass, so publishing it on every outcome is equivalent; an out-of-range pass
-    /// (Java publishes null) publishes nothing, leaving the receiver's `None`. bb2016's Java
-    /// StepPass publishes no distance (and has no Running Pass), so it is skipped there.
-    fn with_passing_distance(&self, game: &Game, out: StepOutcome) -> StepOutcome {
-        // Java bb2016 StepPass publishes no PASSING_DISTANCE.
-        let _ = game;
-        out
-    }
 }
 
 
@@ -140,8 +117,7 @@ impl Step for StepPass {
         game.interceptor_chosen = false;
         game.pass_interceptor_id = None;
         game.pass_old_turn_mode = None;
-        let out = self.execute_step(game, rng);
-        self.with_passing_distance(game, out)
+        self.execute_step(game, rng)
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -162,24 +138,13 @@ impl Step for StepPass {
                 self.re_rolled_action = Some("PASS".into());
                 self.re_roll_source = if *use_skill { source } else { None };
             }
-            Action::UseSkill { skill_id, use_skill } => {
-                // Java: route by skill property: canAddStrengthToPass → usingModifyingSkill
-                //                                dontDropFumbles       → usingSafePass
-                use ffb_model::model::property::named_properties::NamedProperties;
-                if skill_id.properties().contains(&NamedProperties::DONT_DROP_FUMBLES) {
-                    self.using_safe_pass = Some(*use_skill);
-                } else {
-                    self.using_modifying_skill = Some(*use_skill);
-                }
-            }
             Action::UseReRoll { use_reroll: false } => {
                 // Player declined re-roll — keep re_rolled_action set so we don't re-offer.
                 self.re_roll_source = None;
             }
             _ => {}
         }
-        let out = self.execute_step(game, rng);
-        self.with_passing_distance(game, out)
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -237,53 +202,6 @@ impl StepPass {
         })
     }
 
-    /// Java `actingPlayer.statBasedModifier(canAddStrengthToPass)`: Strong Passing Game's
-    /// StatBasedRollModifier (the player's ST) while the skill is UNUSED, else null.
-    fn unused_strength_pass_skill(game: &Game) -> Option<(ffb_model::enums::SkillId, i32)> {
-        use ffb_model::model::property::named_properties::NamedProperties;
-        let pid = game.acting_player.player_id.as_deref()?;
-        let p = game.player(pid)?;
-        let skill = p.skill_id_with_property(NamedProperties::CAN_ADD_STRENGTH_TO_PASS)?;
-        if p.used_skills.contains(&skill) || game.acting_player.used_skills.contains(&skill) {
-            return None;
-        }
-        Some((skill, p.strength_with_modifiers() as i32))
-    }
-
-    /// Java `getModifyingSkill(mechanic, passingDistance, passModifiers, isBomb)` (bb2020 and
-    /// bb2025): when the thrower is the acting player and adding the unused stat modifier would
-    /// change the pass result, `addReport(new ReportModifiedPassResult(skill, modifiedResult))` and
-    /// return the skill. The report is a side effect of EVERY call, as in Java.
-    fn modifying_skill(
-        &self,
-        game: &mut Game,
-        passing_dist: Option<PassingDistance>,
-        pass_modifiers: &[PassModifier],
-        is_bomb: bool,
-    ) -> Option<ffb_model::enums::SkillId> {
-        use ffb_model::model::property::named_properties::NamedProperties;
-        let thrower_id = game.thrower_id.clone()?;
-        if game.acting_player.player_id.as_deref() != Some(thrower_id.as_str()) {
-            return None;
-        }
-        let dist = passing_dist?;
-        let stat = Self::unused_strength_pass_skill(game).map(|(skill, st)| {
-            ffb_mechanics::modifiers::stat_based_roll_modifier::StatBasedRollModifier::new(
-                skill.category_and_name_for(game.rules).1, st)
-        });
-        let thrower = game.player(&thrower_id)?;
-        let modified = crate::mechanic::pass_mechanic_for(game.rules)
-            .evaluate_pass(thrower, self.roll, dist, pass_modifiers, is_bomb, stat.as_ref());
-        if Some(modified) == self.pass_result {
-            return None;
-        }
-        let skill = thrower.skill_id_with_property(NamedProperties::CAN_ADD_STRENGTH_TO_PASS);
-        game.report_list.add(
-            ffb_model::report::mixed::report_modified_pass_result::ReportModifiedPassResult::new(
-                skill, modified.get_name().to_string()));
-        skill
-    }
-
     /// Java `UtilServerDialog.showDialog(gameState, new DialogSkillUseParameter(playerId, skill,
     /// minimumRoll, modifyingSkill / showNeverUse), stopTurnTimer)`.
     #[allow(clippy::too_many_arguments)]
@@ -310,15 +228,6 @@ impl StepPass {
             ),
             stop_turn_timer,
         );
-    }
-
-    /// Java `DialogSkillUseParameter(throwerId, modifyingSkill, …)`.
-    fn modifying_skill_prompt(game: &Game, skill: ffb_model::enums::SkillId) -> ffb_model::prompts::AgentPrompt {
-        ffb_model::prompts::AgentPrompt::SkillUse {
-            player_id: game.thrower_id.clone().unwrap_or_default(),
-            skill_id: skill as u16,
-            skill_name: format!("{:?}", skill),
-        }
     }
 
     /// Java (bb2020 + bb2025 `StepPass`), the failed-pass offers:
@@ -358,7 +267,6 @@ impl StepPass {
             return None;
         }
         if !already_rerolled && thrower_eligible_to_reroll(game) {
-            let modifying = None;
             if let Some(prompt) = self.pass_skill_offer(game) {
                 // Java: showDialog(new DialogSkillUseParameter(throwerId, passingReroll.getSkill(game),
                 //   minimumRoll, modificationSkill), actingTeam.hasPlayer(thrower))
@@ -372,7 +280,7 @@ impl StepPass {
                     } else {
                         game.team_away.has_player(t)
                     }).unwrap_or(false);
-                    Self::show_skill_use_dialog(game, thrower, skill, self.minimum_roll, modifying, false, acting_team_has);
+                    Self::show_skill_use_dialog(game, thrower, skill, self.minimum_roll, None, false, acting_team_has);
                 }
                 return Some(wrap(prompt));
             }
@@ -383,18 +291,11 @@ impl StepPass {
             // BLOCKER had rolled it (its team's TRR, the blocker's skill sources). Rust asked for
             // the thrower and offered nothing (dark_elf bb2020 seed 8 i=19: Java's RE_ROLL dialog
             // spent two draws Rust never did). bb2016 passes `game.getThrower()`.
-            let mut prompt = {
+            let prompt = {
                 let thrower = game.thrower_id.clone();
                 ask_for_reroll_if_available_for(
                     game, thrower.as_deref(), "PASS", self.minimum_roll, fumble)
             };
-            if prompt.is_some() && modifying.is_some() {
-                // Java: the same DialogReRollPropertiesParameter, carrying `modificationSkill`
-                // (`askForReRollIfAvailable(…, PASS, minimumRoll, fumble, modificationSkill, null)`).
-                let acting = game.acting_player.player_id.clone();
-                crate::step::util_server_re_roll::show_re_roll_properties_dialog(
-                    game, acting.as_deref(), "PASS", self.minimum_roll, fumble, None, modifying, Vec::new());
-            }
             if let Some(prompt) = prompt {
                 self.re_rolled_action = Some("PASS".into());
                 self.re_roll_source = Some("TRR".into());
@@ -424,26 +325,20 @@ impl StepPass {
         // have returned and skip just the duplicate report; the flow, the dice and the state are
         // untouched, so no parity verdict can move.
         let mut java_returned_before_report = false;
-        // Java: `else if (!useReRoll(...)) { if (usingModifyingSkill != null ||
-        // !showUseModifyingSkillDialog(...)) handleFailedPass(); return; }` — resolved below, once
-        // the passing distance and modifiers the dialog probe needs are known.
-        let mut reroll_unspent = false;
         // Java nests the whole consume under `if (usingModifyingSkill == null ||
         // !usingModifyingSkill)`: an ACCEPTED Strong Passing Game re-enters with the bb2020 source
         // still set (only bb2025 clears it) and must not spend it again -- Rust re-used Pass and
         // rolled a fresh die where Java added ST to the stored roll (Skrull Halfheight,
         // khemri_fumbbl v dwarf bb2020 seed 1).
-        if self.re_rolled_action.as_deref() == Some("PASS") && self.using_modifying_skill != Some(true) {
+        if self.re_rolled_action.as_deref() == Some("PASS") {
             let thrower_id = game.thrower_id.clone().unwrap_or_default();
             // Java's guard is `usingModifyingSkill == null || !usingModifyingSkill`: the
             // modifying-skill answer re-enters and DOES report again.
-            java_returned_before_report =
-                self.re_roll_source.is_none() && self.using_modifying_skill != Some(true);
+            java_returned_before_report = self.re_roll_source.is_none();
             if let Some(ref source_name) = self.re_roll_source.clone() {
                 let source = ReRollSource::new(source_name.as_str());
                 let used = use_reroll(game, &source, &thrower_id, rng);
-                java_returned_before_report = !used && self.using_modifying_skill != Some(true);
-                reroll_unspent = !used && self.using_modifying_skill.is_none();
+                java_returned_before_report = !used;
                 if used {
                     // Java: `roll = 0; setReRollSource(null);` -- the source is spent by ONE
                     // successful use. Without the clear, every later re-entry of this step (the
@@ -465,10 +360,8 @@ impl StepPass {
             }
         }
 
-        let is_bomb = matches!(
-            game.thrower_action,
-            Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)
-        );
+        // Java bb2016: `PlayerAction.THROW_BOMB == game.getThrowerAction()`.
+        let is_bomb = game.thrower_action == Some(PlayerAction::ThrowBomb);
 
         // Java: set ball/bomb moving flag
         if is_bomb {
@@ -497,7 +390,6 @@ impl StepPass {
         let passing_dist: Option<PassingDistance> =
             crate::mechanic::pass_mechanic_for(game.rules)
                 .find_passing_distance(game, thrower_coord, game.pass_coordinate, false);
-        self.computed_passing_distance = passing_dist;
 
         // Java: PassModifierFactory.findModifiers(new PassContext(game, thrower, passingDistance, false))
         //
@@ -536,9 +428,9 @@ impl StepPass {
 
 
         if std::env::var("FFB_TRACE").is_ok() {
-            eprintln!("RUST_STEPPASS thrower={:?} action={:?} pass_coord={:?} thrower_coord={:?} dist={:?} roll={} result={:?} safe={:?} rerolled={:?}/{:?}",
+            eprintln!("RUST_STEPPASS thrower={:?} action={:?} pass_coord={:?} thrower_coord={:?} dist={:?} roll={} result={:?} rerolled={:?}/{:?}",
                 game.thrower_id, game.thrower_action, game.pass_coordinate, thrower_coord, passing_dist, self.roll,
-                self.pass_result, self.using_safe_pass, self.re_rolled_action, self.re_roll_source);
+                self.pass_result, self.re_rolled_action, self.re_roll_source);
         }
         // Roll if not yet rolled (roll=0 means fresh)
         if self.roll == 0 {
@@ -571,40 +463,7 @@ impl StepPass {
         // Java: state.setResult(mechanic.evaluatePass(thrower, roll, passingDistance, passModifiers, isBomb))
         // A declined re-roll re-enters this step with the stored roll/result — only a
         // freshly evaluated roll counts as a newly resolved roll for event emission.
-        // Java (bb2020 + bb2025): `if (usingModifyingSkill != null && usingModifyingSkill) {
-        //   addReport(ReportSkillUse(thrower, modifyingSkill, true, ADD_STRENGTH_TO_ROLL));
-        //   statBasedRollModifier = actingPlayer.statBasedModifier(canAddStrengthToPass);
-        //   state.setResult(mechanic.evaluatePass(…, statBasedRollModifier));
-        //   actingPlayer.markSkillUsed(modifyingSkill); }` — on EVERY entry while the answer stands.
-        let mut stat_used: Option<(ffb_model::enums::SkillId, i32)> = None;
-        // Java bb2016 StepPass has no modifying skill (canAddStrengthToPass is a later edition's).
-        let using_modifying = false;
-        if using_modifying {
-            use ffb_model::model::property::named_properties::NamedProperties;
-            let skill = game.player(&thrower_id)
-                .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_ADD_STRENGTH_TO_PASS));
-            if let Some(skill) = skill {
-                game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
-                    Some(thrower_id.clone()), skill, true,
-                    ffb_model::model::skill_use::SkillUse::ADD_STRENGTH_TO_ROLL,
-                ));
-            }
-            stat_used = Self::unused_strength_pass_skill(game);
-            let stat = stat_used.map(|(s, st)| {
-                ffb_mechanics::modifiers::stat_based_roll_modifier::StatBasedRollModifier::new(
-                    s.category_and_name_for(game.rules).1, st)
-            });
-            let result = match (game.thrower(), passing_dist) {
-                (Some(thrower), Some(dist)) => crate::mechanic::pass_mechanic_for(game.rules)
-                    .evaluate_pass(thrower, self.roll, dist, &pass_modifiers, is_bomb, stat.as_ref()),
-                _ => PassResult::FUMBLE,
-            };
-            self.pass_result = Some(result);
-            if let Some(skill) = skill {
-                crate::step::util_server_steps::mark_skill_used(game, &thrower_id, skill);
-            }
-        }
-        let freshly_resolved = self.pass_result.is_none() || using_modifying;
+        let freshly_resolved = self.pass_result.is_none();
         if self.pass_result.is_none() {
             let result = if let Some(thrower) = game.thrower() {
                 if let Some(dist) = passing_dist {
@@ -635,15 +494,6 @@ impl StepPass {
             self.pass_result = Some(result);
         }
 
-        // Java `handleSafePass`: `else if (!usingSafePass) { state.setResult(PassResult.FUMBLE); }`
-        // -- a DECLINED Safe Pass turns the saved fumble into a real one, and the FUMBLE branch of
-        // `handleFailedPass` then runs (ball dropped, scatter, turnover). Rewriting the stored
-        // result here takes exactly that branch below; the roll is kept, and `already_rerolled`
-        // suppresses any second re-roll offer just as Java's `getReRolledAction() != null` does on
-        // its re-entry.
-        if self.pass_result == Some(PassResult::SAVED_FUMBLE) && self.using_safe_pass == Some(false) {
-            self.pass_result = Some(PassResult::FUMBLE);
-        }
         let result = self.pass_result.unwrap();
         let already_rerolled = self.re_rolled_action.is_some();
         // An OUT-OF-RANGE pass (findPassingDistance → None) is never thrown: no accuracy roll (roll=0
@@ -665,7 +515,7 @@ impl StepPass {
             // are where Accurate / Cannoneer / Disturbing Presence become visible (H.50).
             let dist_name = passing_dist.map(|d| d.name().to_string());
             let mod_names = pass_modifier_names.clone();
-            let mut report = ReportPassRoll::new(
+            let report = ReportPassRoll::new(
                 game.thrower_id.clone(),
                 successful,
                 self.roll,
@@ -678,9 +528,6 @@ impl StepPass {
                 false,
                 None,
             );
-            if let Some((skill, st)) = stat_used {
-                report = report.with_stat_value(skill.category_and_name_for(game.rules).1.to_string(), st);
-            }
             game.report_list.add(report);
         }
 
@@ -946,7 +793,7 @@ mod tests {
             step.roll = 3;
             step.pass_result = Some(PassResult::SAVED_FUMBLE);
             // bb2025 alone asks the Safe Pass dialog; answer it so both editions reach the routing.
-            step.using_safe_pass = Some(true);
+            // (no Safe Pass question in bb2016: the mechanic decides SAVED_FUMBLE)
 
             let out = step.start(&mut game, &mut GameRng::new(0));
             assert_eq!(out.action, StepAction::GotoLabel, "{rules:?}");
@@ -998,7 +845,7 @@ mod tests {
             step.roll = 3;
             step.re_rolled_action = Some("PASS".into()); // suppress the re-roll offer
             step.re_roll_source = None;
-            step.using_safe_pass = Some(true);
+            // (no Safe Pass question in bb2016: the mechanic decides SAVED_FUMBLE)
 
             step.start(&mut game, &mut GameRng::new(0));
             assert_eq!(step.pass_result == Some(PassResult::SAVED_FUMBLE), expect_saved,
@@ -1061,21 +908,6 @@ mod tests {
         let mut step = make_step();
         step.roll = 1;
         (game, step)
-    }
-
-    /// Java: `else if (!usingSafePass) { state.setResult(PassResult.FUMBLE); }` -- the decline is a
-    /// real fumble: PASS_FUMBLE true, DONT_DROP_FUMBLE false, ball at the thrower, turnover path.
-    #[test]
-    fn declining_safe_pass_is_a_real_fumble() {
-        let (mut game, mut step) = safe_pass_fixture();
-        step.start(&mut game, &mut GameRng::new(0));
-        let out = step.handle_command(
-            &Action::UseSkill { skill_id: ffb_model::enums::SkillId::SafePass, use_skill: false },
-            &mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::PassFumble(true))));
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DontDropFumble(false))));
-        assert!(game.acting_player.used_skills.is_empty(), "a declined skill is not marked used");
     }
 
     /// Java bb2020 `StepPass.handleFailedPass`: a SAVED_FUMBLE has NO dialog -- DONT_DROP_FUMBLE
