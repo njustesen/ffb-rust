@@ -36,4 +36,3 @@ SWOOP	bb2016	java=mixed/StepSwoop	rust=bb2025/StepSwoop
 SWOOP	bb2020	java=mixed/StepSwoop	rust=bb2025/StepSwoop
 WEATHER_MAGE	bb2020	java=mixed/StepWeatherMage	rust=bb2025/StepWeatherMage
 WEATHER_MAGE	bb2025	java=mixed/StepWeatherMage	rust=bb2025/StepWeatherMage
-WIZARD	bb2016	java=bb2016/StepWizard	rust=mixed/StepWizard
