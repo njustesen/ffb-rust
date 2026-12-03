@@ -30,6 +30,7 @@ ap.add_argument("--log", required=True)
 ap.add_argument("--seeds", default="1-20")
 ap.add_argument("--root", default="D:/ffb_scratch/star_seeds/gate")
 ap.add_argument("--until", type=int, default=7, help="stop when the local hour is this (and before 16)")
+ap.add_argument("env", nargs="*", help="NAME=VALUE for the harness (PARITY_CP=<frozen jar>), passed to gate.py")
 a = ap.parse_args()
 
 log = Path(a.log)
@@ -52,7 +53,7 @@ for ed, home, home_star, away, away_star in jobs:
     cell = f"{ed}:{home}:{away}"
     out = subprocess.run(
         [sys.executable, "-I", str(SCRIPTS / "gate.py"), "--exe", a.exe, "--root", a.root, "--seeds", a.seeds,
-         "--extra", f"--home-star {home_star} --away-star {away_star}", cell],
+         "--extra", f"--home-star {home_star} --away-star {away_star}"] + a.env + [cell],
         capture_output=True, text=True, errors="replace").stdout
     verdict = next((l for l in out.splitlines() if l.startswith(("ok ", "RED "))), "RED  no verdict line")
     detail = [l.strip() for l in out.splitlines() if "FAIL" in l or "DIFF" in l][:3]
