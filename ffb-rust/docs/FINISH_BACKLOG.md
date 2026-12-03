@@ -698,3 +698,29 @@ Findings not acted on:
   where Rust dispatches them (R4.4).
 - BB2020's END_INDUCEMENT twin still builds the bb2025 EndTurn sequence (it starts with
   FORGONE_STALLING, which Java's bb2020 generator does not have): sequence-shape work.
+
+### 2026-12-03 02:00 — R4.2 batches nine to eleven, R5.2 GUI bridge (audit items 1-4)
+
+Gated and pushed since the last entry: batch nine `60658a805` (42/42 cells) and ten
+`09f5ee5df` (42/42): bb2020 PICK_UP, CATCH_SCATTER_THROW_IN, END_PASSING,
+WISDOM_OF_THE_WHITE_DWARF, INIT_BOMB, PRAYERS, INIT_INDUCEMENT (card path not ported, R3.5),
+PASS, INIT_MOVING.
+
+**R5.2 / R5.10, GUI bridge** (`docs/GUI_COMMAND_AUDIT.md`; user reports from a played game):
+- 2026-12-02: a human's Blitz never opened the target selection (`BLITZ_MOVE` decoded to a
+  plain Move); the move-first declarations (foul, pass, hand-over, gaze, throw / kick
+  team-mate, punt) and the one-to-one menu actions were not mapped. Fixed in
+  `server_command_handler_factory.rs` (`blitz_declaration`, `player_action_to_choice`).
+- 2026-12-03 `0a68a5684`, gated 14/14 cells × 20 seeds, all three editions: audit items 1-4.
+  New engine actions `ChangePlayerAction`, `BlockKind`, `ThrowTeamMateCommand`; a deselect is
+  `EndPlayerAction` in the six init steps; `DriverGameState::current_step_id`. Tests from the
+  Java arms in each step. **Not played through the GUI yet**; `target/debug/ffb-server.exe`
+  was rebuilt with the fixes. Audit items 5-11 are open.
+
+R4.2 rows since batch ten (committed; gate eleven running when this was written): bb2020
+END_MOVING (`UtilPlayer::is_next_to_gaze_target` added), END_SELECTING, END_BLOCKING,
+BLOCK_ROLL. **Open rows: 40.** INIT_SELECTING bb2020 is next and is the large one: the Java
+classes differ in the stalling check (bb2020 has none), CHECK_FORGO, Incorporeal and Zoat.
+
+`replace_in_file.py`: `\n` is converted in NEW only, so an OLD that spans lines never
+matches. Use Edit for multi-line replacements.
