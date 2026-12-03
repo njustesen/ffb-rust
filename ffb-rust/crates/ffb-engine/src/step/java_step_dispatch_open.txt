@@ -5,8 +5,6 @@ APPLY_KICKOFF_RESULT	bb2020	java=bb2020/StepApplyKickoffResult	rust=bb2025/StepA
 BLITZ_TURN	bb2016	java=bb2016/StepBlitzTurn	rust=bb2025/StepBlitzTurn
 BLOCK_ROLL_MULTIPLE	bb2020	java=bb2020/StepBlockRollMultiple	rust=bb2025/StepBlockRollMultiple
 DISPATCH_SCATTER_PLAYER	bb2020	java=bb2020/StepDispatchScatterPlayer	rust=bb2025/StepDispatchScatterPlayer
-DROP_FALLING_PLAYERS	bb2016	java=action/StepDropFallingPlayers	rust=bb2025/StepDropFallingPlayers
-DROP_FALLING_PLAYERS	bb2020	java=action/StepDropFallingPlayers	rust=bb2025/StepDropFallingPlayers
 END_BOMB	bb2016	java=bb2016/StepEndBomb	rust=mixed/StepEndBomb
 END_FEEDING	bb2016	java=bb2016/StepEndFeeding	rust=bb2025/StepEndFeeding
 END_INDUCEMENT	bb2016	java=bb2016/StepEndInducement	rust=bb2025/StepEndInducement

@@ -547,6 +547,9 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // Java `mixed.kickoff.StepSwarming` (@RulesCollection BB2016 + BB2020).
             StepId::Swarming =>
                 return Box::new(crate::step::mixed::kickoff::step_swarming::StepSwarming::new()),
+            // Java `action.block.StepDropFallingPlayers` (@RulesCollection BB2016 + BB2020).
+            StepId::DropFallingPlayers =>
+                return Box::new(crate::step::action::block::step_drop_falling_players::StepDropFallingPlayers::new()),
             // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
             StepId::InitKickoff =>
                 return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),
@@ -736,6 +739,9 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // Java `mixed.kickoff.StepSwarming` (@RulesCollection BB2016 + BB2020).
             StepId::Swarming =>
                 return Box::new(crate::step::mixed::kickoff::step_swarming::StepSwarming::new()),
+            // Java `action.block.StepDropFallingPlayers` (@RulesCollection BB2016 + BB2020).
+            StepId::DropFallingPlayers =>
+                return Box::new(crate::step::action::block::step_drop_falling_players::StepDropFallingPlayers::new()),
             StepId::PickUp =>
                 return Box::new(crate::step::bb2016::step_pick_up::StepPickUp::new(String::new())),
             // BB2016 Throw-Team-Mate landing: the bb2016 ThrowTeamMate generator adds RIGHT_STUFF with

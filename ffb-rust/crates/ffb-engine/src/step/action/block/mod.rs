@@ -1,5 +1,6 @@
 pub mod step_block_statistics;
 pub mod step_dauntless;
+pub mod step_drop_falling_players;
 pub mod step_dump_off;
 pub mod step_horns;
 pub mod step_juggernaut;
