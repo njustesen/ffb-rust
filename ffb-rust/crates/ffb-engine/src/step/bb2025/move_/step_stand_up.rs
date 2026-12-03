@@ -153,14 +153,8 @@ impl StepStandUp {
                 // after away_02's own blitz reaches target selection at si=41), so away_02 can still
                 // blitz at i=39 where Rust offered it only Move.
                 // EDITION-SPECIFIC. bb2020/bb2025 `StepStandUp` call `handleFailedStandUp(...)` right
-                // here alongside `rollStandUp = false`; **bb2016 does NOT** — its pre-roll site only
-                // clears `rollStandUp`, so control falls to the trailing
-                // `if (!rollStandUp) { setPlayerState(PRONE, inactive); publish END_PLAYER_ACTION;
-                // GOTO failure; }` block and the per-action used-flag switch (which bb2016 keeps
-                // INLINE in the post-roll failure branch) never runs.
-                if game.rules == ffb_model::enums::Rules::Bb2016 {
-                    return self.end_stand_up_without_flags(game);
-                }
+                // here alongside `rollStandUp = false`; bb2016's class does not (it is
+                // `step/bb2016/step_stand_up.rs`).
                 return self.fail_stand_up(game);
             }
             // Roll was reset to 0 when the re-roll offer was issued; a fresh d6 is rolled below
@@ -258,20 +252,6 @@ impl StepStandUp {
             }
             self.fail_stand_up(game).with_event(roll_event)
         }
-    }
-
-    /// Java's trailing `if (!rollStandUp) { ... }` block ONLY: drop to PRONE + inactive, publish
-    /// END_PLAYER_ACTION, goto the failure label. Deliberately does NOT run `handle_failed_stand_up`
-    /// (the per-action used-flag switch), which in Java lives inside the ROLL's failure branch.
-    fn end_stand_up_without_flags(&self, game: &mut Game) -> StepOutcome {
-        if let Some(pid) = game.acting_player.player_id.clone() {
-            let current = game.field_model.player_state(&pid).unwrap_or_else(|| PlayerState::new(PS_PRONE));
-            let new_state = current.change_base(PS_PRONE).change_active(false);
-            game.field_model.set_player_state(&pid, new_state);
-        }
-        let label = self.goto_label_on_failure.clone();
-        StepOutcome::goto(&label)
-            .publish(StepParameter::EndPlayerAction(true))
     }
 
     fn fail_stand_up(&self, game: &mut Game) -> StepOutcome {
@@ -405,16 +385,8 @@ mod tests {
         assert!(game.turn_data_home.blitz_used,
             "bb2020/bb2025 call handleFailedStandUp at the pre-roll declined-re-roll site");
 
-        // bb2016: the same path must NOT consume the team's Blitz.
-        let (mut game, mut step) = setup();
-        game.rules = Rules::Bb2016;
-        step.re_roll_state.re_rolled_action =
-            Some(ffb_model::model::re_rolled_action::ReRolledAction::new("STAND_UP"));
-        step.re_roll_state.re_roll_source = None; // the harness declines
-        let _ = step.start(&mut game, &mut GameRng::new(0));
-        assert!(!game.turn_data_home.blitz_used,
-            "a DECLINED stand-up re-roll must not consume the team's Blitz");
         assert_eq!(game.field_model.player_state("tree").unwrap().base(), PS_PRONE);
+        // (bb2016's class does not consume it there: `step/bb2016/step_stand_up.rs`.)
 
         // No re-roll state at all → normal roll; on failure the flags DO get set (post-roll branch).
         let (mut game, mut step) = setup();
