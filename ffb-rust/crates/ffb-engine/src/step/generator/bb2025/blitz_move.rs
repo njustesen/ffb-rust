@@ -130,8 +130,12 @@ impl BlitzMove {
         seq.add(StepId::Shadowing, vec![]);
         // 21 FALL_DOWN
         seq.add(StepId::FallDown, vec![]);
-        // 22 PLACE_BALL
-        seq.add(StepId::PlaceBall, vec![]);
+        // 22 PLACE_BALL -- BB2025 ONLY. `generator/bb2020/BlitzMove.java:44-45` goes straight
+        // from FALL_DOWN to APOTHECARY(DEFENDER), as `generator/bb2020/Move.java` does (the Move
+        // generator here already leaves it out for BB2020).
+        if params.rules != ffb_model::enums::Rules::Bb2020 {
+            seq.add(StepId::PlaceBall, vec![]);
+        }
         // 23 APOTHECARY (DEFENDER)
         seq.add(StepId::Apothecary, vec![
             StepParameter::ApothecaryMode(ApothecaryMode::Defender),

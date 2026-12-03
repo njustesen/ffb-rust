@@ -60,12 +60,12 @@ mod tests {
         assert_eq!(differing, KNOWN, "\n{}", diffs.join("\n"));
     }
 
-    /// Measured 2026-12-03: 13 of 16 types differ (pass, multi_block and look_into_my_eyes
+    /// Measured 2026-12-03: 13 of 16 types differed, 12 are left (pass, multi_block and look_into_my_eyes
     /// agree). What the differences are, read off the two step lists:
     /// - block, blitz_block, throw_keg, throw_team_mate: the bb2025 generator keeps its
     ///   STEADY_FOOTING steps (and CHOMP) for a BB2020 game; the bb2020 port has FALL_DOWN /
     ///   DROP_FALLING_PLAYERS branches instead, and block / throw_team_mate a SET_DEFENDER.
-    /// - blitz_move: a PLACE_BALL after FALL_DOWN the bb2020 port does not have.
+    //// - blitz_move: FIXED 2026-12-03 (a PLACE_BALL after FALL_DOWN Java's bb2020 class lacks).
     /// - foul, move_, select: see the test output (activation and label differences).
     /// - treacherous, throw_keg, raiding_party, catch_of_the_day, baleful_hex: the bb2025
     ///   generator adds `GotoLabel, BoneHead[NEXT]` where the bb2020 port has a plain BoneHead.
@@ -74,7 +74,7 @@ mod tests {
     /// row is: read `generator/bb2020/X.java`, make the bb2020 module equal it, point the
     /// BB2020 steps at it, gate, remove the name here.
     const KNOWN: &[&str] = &[
-        "block", "blitz_block", "blitz_move", "foul", "move_", "select", "throw_team_mate",
+        "block", "blitz_block", "foul", "move_", "select", "throw_team_mate",
         "treacherous", "throw_keg", "raiding_party", "catch_of_the_day", "black_ink", "baleful_hex",
     ];
 }
