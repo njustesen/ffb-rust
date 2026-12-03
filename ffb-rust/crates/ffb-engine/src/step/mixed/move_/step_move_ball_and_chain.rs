@@ -115,12 +115,9 @@ impl StepMoveBallAndChain {
             // once per scatter, from self.coordinate_to).
 
             // Java: if (getReRollSource() == null) { ... askForReRoll? ... }
-            // Java bb2016's OWN StepMoveBallAndChain has no re-roll dialog at all — the offer
-            // exists only in this mixed (bb2020/bb2025) step. Rust routes bb2016 here too, so
-            // gate the offer on edition (enabling ALLOW_BALL_AND_CHAIN_RE_ROLL for the parity
-            // game otherwise broke bb2016: 10/10 → 5/10 on the spot check).
-            if game.rules != ffb_model::enums::Rules::Bb2016
-                && self.re_roll_state.re_roll_source.is_none() {
+            // (Java bb2016's own StepMoveBallAndChain has no re-roll dialog at all; it is
+            // `step/bb2016/move_/step_move_ball_and_chain.rs`.)
+            if self.re_roll_state.re_roll_source.is_none() {
                 if should_ask_for_reroll(self.re_roll_setting.as_deref(), game, new_coord) {
                     // Java: `ReRollSource reRollSource = UtilCards.getUnusedRerollSource(actingPlayer,
                     //   RE_ROLLED_ACTION); if (reRollSource != null) { showDialog(...); return; }
