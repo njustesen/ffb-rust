@@ -1195,9 +1195,9 @@ skill (Incorporeal). Lesson for R8: the star and skill suites run ONE seed per c
 
 Gates (20 seeds, steps and reports identical): 28 cells `ec6bd1784` (undead, necromantic,
 nurgle, khemri, vampire in bb2016 and bb2020), 24 cells `a7b9f344c` (goblin, ogre, halfling,
-snotling, underworld: throw and kick team-mate, swoop), 12 Grim Ironjaw cells `5374c08d9`
-(halfling v necromantic bb2020: 23 regeneration rolls and 63 apothecary reports on both
-sides).
+snotling, underworld: throw and kick team-mate, swoop), 8 Grim Ironjaw bb2020 cells
+`5374c08d9` (halfling v necromantic: 23 regeneration rolls and 63 apothecary reports on
+both sides; the ninth cell of that run, bb2025 dwarf, is the seed-17 difference above).
 
 Gates: 29 cells on `20e715dde`, 24 cells on `bcdd9b2d2`, 30 cells on `ab01aee0b` (three
 editions, 20 seeds, steps and reports identical).
