@@ -41,6 +41,7 @@ ALIASES = {
     "INJURY_TYPE": "INJURY_TYPE_NAME",
     "BALL_KNOCKED_LOSE": "BALL_KNOCKED_LOOSE",
     "CONSUME_PARAMETER": "PARAMETERS_TO_CONSUME",
+    "HAIL_MARY_PASS": "HAIL_MARY_PASS_FLAG",
 }
 # Rust variant -> the Java key it stands for (Java publishes the key with a null value).
 RUST_ALIASES = {"CATCH_SCATTER_THROW_IN_MODE_CLEARED": "CATCH_SCATTER_THROW_IN_MODE"}
@@ -50,7 +51,6 @@ KNOWN = {
     ("StepInitSelecting", "publish", "BALL_AND_CHAIN_RR_SETTING"): "R5.1: the client's move command carries the setting; Action::Move does not",
     ("StepInitSelecting", "publish", "NR_OF_DICE"): "R5.1: bb2016 CLIENT_KICK_TEAM_MATE numDice",
     ("StepInitSelecting", "publish", "USING_STAB"): "R5.1: bb2016 CLIENT_BLOCK usingStab (Rust has a Stab action)",
-    ("StepEndSelecting", "accept", "HAIL_MARY_PASS"): "R5.1: follows the INIT_SELECTING publish of the pass command",
     ("StepEndSelecting", "accept", "NR_OF_DICE"): "R5.1: follows the bb2016 INIT_SELECTING publish",
     ("StepApplyKickoffResult", "publish", "PLAYER_ENTERING_SQUARE"): "R3.3: Quick Snap player moves",
     ("StepBlockChoice", "accept", "BLOCK_ROLL_ID"): "R3.1: bb2016 Multiple Block",

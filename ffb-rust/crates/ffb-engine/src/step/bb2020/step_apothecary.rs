@@ -40,9 +40,6 @@ pub struct StepApothecary {
     pub attacker_poisoned: bool,
     /// Java: apothecaryType
     pub apothecary_type: Option<ApothecaryType>,
-    /// Set while the bb2025 failed-Regeneration re-roll offer (DialogReRollProperties) is up:
-    /// the casualty player whose regeneration may be re-rolled with a team re-roll.
-    regen_reroll_pending: Option<String>,
     /// §Q2.1: the (old, new) results of a shown DialogApothecaryChoiceParameter. Java answers that
     /// dialog with CLIENT_APOTHECARY_CHOICE(playerState, seriousInjury) -> handleApothecaryChoice;
     /// Rust's agents answer with `Action::UseApothecary` (true = take the new result).
@@ -65,7 +62,6 @@ impl StepApothecary {
             defender_poisoned: false,
             attacker_poisoned: false,
             apothecary_type: None,
-            regen_reroll_pending: None,
             apothecary_choice_pending: None,
         }
     }
@@ -197,8 +193,11 @@ impl StepApothecary {
                 let defender_id = self.injury_result.as_ref()
                     .and_then(|ir| ir.injury_context.defender_id.clone())
                     .unwrap_or_default();
+                let casualty_modifiers = self.injury_result.as_ref()
+                    .map(|ir| ir.injury_context.casualty_modifiers.iter().map(|m| m.name.to_string()).collect())
+                    .unwrap_or_default();
                 game.report_list.add(ReportApothecaryRoll::new(
-                    Some(defender_id.clone()), vec![], None, None, None, vec![],
+                    Some(defender_id.clone()), vec![], None, None, None, casualty_modifiers,
                 ));
                 pending_events.push(GameEvent::ApothecaryRoll {
                     player_id: defender_id,
@@ -281,118 +280,17 @@ impl StepApothecary {
         self.finish_tail(game, pending_events)
     }
 
-    /// Java `StepApothecary.java:382-407`: the `PlayerState.RIP` arm.
-    ///
-    /// ```java
-    /// } else if (playerState.getBase() == PlayerState.RIP) {
-    ///   Team raisingTeam = game.getOtherTeam(defender.getTeam());
-    ///   if (injuryMechanic.canRaiseDead(raisingTeam, raisingTeamResult, defender) ||
-    ///       injuryMechanic.canRaiseInfectedPlayers(raisingTeam, raisingTeamResult, attacker, defender)) {
-    ///     List<RosterPosition> raisePositions = injuryMechanic.raisePositions(raisingTeam);
-    ///     if (raisePositions.size() == 1) { raisePlayer(..., raisePositions.get(0)); }
-    ///     else if (raisePositions.size() > 1) { showDialog(SELECT_POSITION, RAISE_DEAD); CONTINUE; }
-    ///   }
-    /// }
-    /// ```
-    ///
-    /// Returns the raise events, or the RAISE_DEAD position prompt when the raising team has more
-    /// than one position to choose from (answered by `Action::PositionSelection`).
-    fn handle_rip_raise(&self, game: &mut Game) -> (Vec<GameEvent>, Option<AgentPrompt>) {
-        use ffb_model::enums::PS_RIP;
-
-        let ir = match &self.injury_result { Some(ir) => ir, None => return (vec![], None) };
-        let defender_id = match ir.injury_context.defender_id.clone() { Some(id) => id, None => return (vec![], None) };
-        // Java: `playerState` is the injury context's FINAL state, and the RIP arm is the `else` of
-        // `isSi() && attacker != null`.
-        let is_rip = ir.injury_context.injury.map(|ps| ps.base() == PS_RIP).unwrap_or(false);
-        if !is_rip {
-            return (vec![], None);
-        }
-        let is_si = game.field_model.player_state(&defender_id).map(|s| s.is_si()).unwrap_or(false);
-        if is_si && ir.injury_context.attacker_id.is_some() {
-            return (vec![], None);
-        }
-        let attacker_id = ir.injury_context.attacker_id.clone();
-        match raise_dead_positions(game, &defender_id, attacker_id.as_deref()) {
-            Some((_, positions)) if positions.len() == 1 => (raise_dead_player(game, &defender_id, &positions[0]), None),
-            Some((raising_team_id, positions)) if positions.len() > 1 => {
-                (vec![], Some(show_raise_dead_dialog(game, raising_team_id, &positions)))
-            }
-            _ => (vec![], None),
-        }
-    }
-
-    /// Java StepApothecary.executeStep tail — Getting Even + injury side effects. Split out so
-    /// the bb2025 regeneration re-roll answer (handle_command UseReRoll) can resume here without
-    /// re-running the status switches (which would double-report and re-apply).
+    /// Java executeStep tail: `UtilServerInjury.handleInjurySideEffects(this, fInjuryResult)`
+    /// (the roster-default raise and Pump Up the Crowd), then NEXT_STEP.
     fn finish_tail(&mut self, game: &mut Game, pending_events: Vec<GameEvent>) -> StepOutcome {
-        {
-            // Java StepApothecary.java:231-372 — Getting Even (Hatred). After the injury is
-            // applied, if the defender's final state is a Serious Injury caused by an attacker
-            // whose position carries a can-get-even-with keyword, Java pushes StepId.GETTING_EVEN
-            // (which rolls a d6). When >1 keyword qualifies it first shows a SELECT_KEYWORD dialog,
-            // but the chosen keyword only feeds the report / addHatred (client/model-only) and the
-            // parity harness answers that dialog via non-seeded RandomStrategy — consuming no seeded
-            // dice. So the d6 in StepGettingEven is the only game die, and we push the step directly.
-            // Java: `if (playerState.isSi() && attacker != null)` -- the keywords of the attacker's
-            // position the defender can get even with (see `getting_even_keywords`). One keyword
-            // pushes GETTING_EVEN (which rolls a d6) directly; several are put to the defender's
-            // coach in a SELECT_KEYWORD dialog (WAIT_FOR_GETTING_EVEN), answered in handle_command.
-            let getting_even: Option<(String, Vec<Keyword>)> = self.injury_result.as_ref().and_then(|ir| {
-                let defender_id = ir.injury_context.defender_id.clone()?;
-                let attacker_id = ir.injury_context.attacker_id.clone()?;
-                let is_si = game.field_model.player_state(&defender_id)
-                    .map(|s| s.is_si())
-                    .unwrap_or(false);
-                if !is_si {
-                    return None;
-                }
-                let keywords = getting_even_keywords(game, &attacker_id, &defender_id);
-                if keywords.is_empty() { None } else { Some((defender_id, keywords)) }
-            });
-
-            // Java StepApothecary.java:382-407 -- the `else if (playerState.getBase() ==
-            // PlayerState.RIP)` arm of the same if/else the Getting Even block opens. BB2025 raises
-            // the dead from `InjuryMechanic.raisePositions(raisingTeam)` -- a LIST of the roster's
-            // Lineman-keyword positions -- which is BB2025's replacement for BB2016/BB2020's single
-            // `raisedPositionId`. A roster that declares no raise position therefore still raises in
-            // BB2025 (khemri: `undead: true`, `Masters of Undeath` on the team spec, one Lineman
-            // position). It is BB2025's ONLY raise: bb2025 StepApothecary never calls
-            // `UtilServerInjury.handleInjurySideEffects`, so the roster-default `handleRaiseDead`
-            // route (BB2016/BB2020) does not run (see the side effects below).
-            let (raise_events, raise_prompt) = self.handle_rip_raise(game);
-
-            // Java: UtilServerInjury.handleInjurySideEffects(this, fInjuryResult)
-            let side_events = if let Some(ir) = &self.injury_result {
-                // bb2016/bb2020 StepApothecary: UtilServerInjury.handleInjurySideEffects (the
-                // roster-default raise + Pump Up the Crowd). bb2025 StepApothecary calls only
-                // handlePumpUp and raises from its RIP branch (handle_rip_raise): running the
-                // default raise as well raised a second player there (undead_sk bb2025 seed 10).
-                crate::step::util_server_injury::handle_injury_side_effects(game, ir)
-            } else {
-                vec![]
-            };
-            let mut out = StepOutcome::next();
-            match getting_even {
-                Some((defender_id, keywords)) if keywords.len() == 1 => {
-                    out = out.push_seq(getting_even_sequence(&defender_id, keywords[0]));
-                }
-                Some((defender_id, keywords)) => {
-                    out = StepOutcome::cont().with_prompt(show_getting_even_dialog(game, &defender_id, &keywords));
-                    if let Some(ir) = self.injury_result.as_mut() {
-                        ir.injury_context.apothecary_status = ApothecaryStatus::WaitForGettingEven;
-                    }
-                }
-                None => {}
-            }
-            if let Some(prompt) = raise_prompt {
-                out = StepOutcome::cont().with_prompt(prompt);
-            }
-            for ev in raise_events { out = out.with_event(ev); }
-            for ev in pending_events { out = out.with_event(ev); }
-            for ev in side_events { out = out.with_event(ev); }
-            out
-        }
+        let side_events = match &self.injury_result {
+            Some(ir) => crate::step::util_server_injury::handle_injury_side_effects(game, ir),
+            None => vec![],
+        };
+        let mut out = StepOutcome::next();
+        for ev in pending_events { out = out.with_event(ev); }
+        for ev in side_events { out = out.with_event(ev); }
+        out
     }
 
     /// Java: private boolean rollApothecary()
@@ -487,8 +385,12 @@ impl StepApothecary {
         }
 
         if !apothecary_choice {
-            // Java: curePoison() before modifying injury_result (cure_poison borrows self)
-            if player_state_base != PS_KNOCKED_OUT {
+            // Java: `if (KO && injuryType.canApoKoIntoStun()) STUNNED else { curePoison(); RESERVE }`
+            // (curePoison first: it borrows self).
+            let ko_into_stun = player_state_base == PS_KNOCKED_OUT
+                && crate::injury::can_apo_ko_into_stun(self.injury_result.as_ref()
+                    .and_then(|ir| ir.injury_context.injury_type_name.as_deref()));
+            if !ko_into_stun {
                 self.cure_poison(game);
             }
             // Java: fInjuryResult.injuryContext().setSeriousInjury(null)
@@ -556,136 +458,6 @@ impl Default for StepApothecary {
     fn default() -> Self { Self::new() }
 }
 
-/// Java bb2025 StepApothecary / StepApothecaryMultiple, Getting Even:
-/// `attacker.getPosition().getKeywords().filter(Keyword::isCanGetEvenWith)`, minus the keywords the
-/// defender already hates (`UtilCards.getSkillWithProperty(defender, canRerollSingleSkull)` ->
-/// `skill.evaluator().values(skill, defender)`), as a Set sorted by enum ORDINAL (`Keyword` is
-/// Comparable by declaration position).
-///
-/// The hated-keyword subtraction matters: the Old World Alliance Troll Slayer carries
-/// Hatred(troll), and a Renegade Troll put it in the SI box -- Rust once rolled a Getting Even d6
-/// Java never rolled (renegades_37733 vs old_world_alliance_treeman bb2025 seed 2 i=91, §I.7).
-pub(crate) fn getting_even_keywords(game: &Game, attacker_id: &str, defender_id: &str) -> Vec<Keyword> {
-    let mut keywords: Vec<Keyword> = game.player(attacker_id)
-        .map(|attacker| attacker.keywords.iter()
-            .map(|k| Keyword::for_name(k))
-            .filter(|k| k.is_can_get_even_with())
-            .collect::<Vec<_>>())
-        .unwrap_or_default();
-    if let Some(defender) = game.player(defender_id) {
-        if defender.has_skill_property_in(game.rules, ffb_model::model::property::named_properties::NamedProperties::CAN_REROLL_SINGLE_SKULL) {
-            let mut hated: Vec<String> = defender.temporary_skill_values(ffb_model::enums::SkillId::Hatred).into_iter().collect();
-            if let Some(v) = defender.skill_value_excluding_temporary_ones(ffb_model::enums::SkillId::Hatred) {
-                hated.push(v);
-            }
-            for v in hated {
-                let k = Keyword::for_name(&v);
-                keywords.retain(|kw| *kw != k);
-            }
-        }
-    }
-    keywords.sort_by_key(|k| *k as usize);
-    keywords.dedup();
-    keywords
-}
-
-/// Java `pushGettingEven(defenderId, keyword)`: a GETTING_EVEN step with PLAYER_ID and KEYWORD.
-pub(crate) fn getting_even_sequence(defender_id: &str, keyword: Keyword) -> Vec<SequenceStep> {
-    vec![SequenceStep::with_params(
-        StepId::GettingEven,
-        vec![
-            StepParameter::PlayerId(defender_id.to_string()),
-            StepParameter::Keyword(keyword.get_name().to_string()),
-        ],
-    )]
-}
-
-/// Java `showDialog(new DialogSelectKeywordParameter(defenderId, keywords, GETTING_EVEN, 1, 1),
-/// !game.getActingTeam().hasPlayer(defender))`.
-pub(crate) fn show_getting_even_dialog(game: &mut Game, defender_id: &str, keywords: &[Keyword]) -> AgentPrompt {
-    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
-    use ffb_model::dialog::dialog_select_keyword_parameter::DialogSelectKeywordParameter;
-    let names: Vec<String> = keywords.iter().map(|k| k.get_name().to_string()).collect();
-    let acting_has_defender = if game.home_playing { game.team_home.has_player(defender_id) } else { game.team_away.has_player(defender_id) };
-    crate::util::util_server_dialog::UtilServerDialog::show_dialog(game, DialogParameter::SelectKeyword(DialogSelectKeywordParameter {
-        keywords: names.clone(),
-        player_id: Some(defender_id.to_string()),
-        keyword_choice_mode: Some("GETTING_EVEN".to_string()),
-        min_select: 1,
-        max_select: 1,
-    }), !acting_has_defender);
-    AgentPrompt::SelectKeyword { player_id: defender_id.to_string(), keywords: names }
-}
-
-/// Java (bb2025): the raising team -- `game.getOtherTeam(defender.getTeam())` -- and its
-/// `injuryMechanic.raisePositions(raisingTeam)`, when `canRaiseDead || canRaiseInfectedPlayers`.
-pub(crate) fn raise_dead_positions(game: &Game, defender_id: &str, attacker_id: Option<&str>)
-    -> Option<(String, Vec<ffb_model::model::roster_position::RosterPosition>)>
-{
-    let defender = game.player(defender_id)?.clone();
-    let attacker = attacker_id.and_then(|id| game.player(id).cloned());
-    let raising_is_home = !game.team_home.has_player(defender_id);
-    let raising_team = if raising_is_home { &game.team_home } else { &game.team_away };
-    let raising_team_result = game.game_result.team_result(raising_is_home);
-    let mechanic = crate::step::util_server_injury::injury_mechanic_for(game.rules);
-    if !(mechanic.can_raise_dead(raising_team, raising_team_result, &defender)
-        || mechanic.can_raise_infected_players(raising_team, raising_team_result, attacker.as_ref(), &defender))
-    {
-        return None;
-    }
-    Some((raising_team.id.clone(), mechanic.raise_positions(raising_team, game.rules)))
-}
-
-/// Java `raisePlayer(...)`: `UtilServerInjury.raisePlayer` with `injuryMechanic.raiseType(raisingTeam)`
-/// (unlike `UtilServerInjury.handleRaiseDead`'s `hasVampireLord() ? THRALL : ZOMBIE`), then
-/// `sendRaisedPlayer(..., raiseType == ROTTER)` -- a Nurgle raise reports nurglesRot=true
-/// (high_elf_vs_nurgle bb2025 seed 1).
-pub(crate) fn raise_dead_player(
-    game: &mut Game,
-    defender_id: &str,
-    position: &ffb_model::model::roster_position::RosterPosition,
-) -> Vec<GameEvent> {
-    let defender_name = match game.player(defender_id) { Some(p) => p.name.clone(), None => return vec![] };
-    let raising_is_home = !game.team_home.has_player(defender_id);
-    let mechanic = crate::step::util_server_injury::injury_mechanic_for(game.rules);
-    let raise_type = mechanic.raise_type(if raising_is_home { &game.team_home } else { &game.team_away });
-    crate::step::util_server_injury::raise_player(
-        game, raising_is_home, defender_id, &defender_name, raise_type, position,
-        raise_type == ffb_model::util::raise_type::RaiseType::ROTTER,
-    )
-}
-
-/// Java CLIENT_POSITION_SELECTION: `teamById.getRoster().getPositionById(position[0])` -> raisePlayer.
-pub(crate) fn raise_dead_player_as(game: &mut Game, defender_id: &str, position_id: &str) -> Vec<GameEvent> {
-    let raising_is_home = !game.team_home.has_player(defender_id);
-    let mechanic = crate::step::util_server_injury::injury_mechanic_for(game.rules);
-    let raising_team = if raising_is_home { &game.team_home } else { &game.team_away };
-    let position = mechanic.raise_positions(raising_team, game.rules).into_iter().find(|p| p.id == position_id);
-    match position {
-        Some(position) => raise_dead_player(game, defender_id, &position),
-        None => vec![],
-    }
-}
-
-/// Java `showDialog(new DialogSelectPositionParameter(positionIds, RAISE_DEAD, 1, 1, raisingTeamId), true)`.
-pub(crate) fn show_raise_dead_dialog(
-    game: &mut Game,
-    raising_team_id: String,
-    positions: &[ffb_model::model::roster_position::RosterPosition],
-) -> AgentPrompt {
-    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
-    use ffb_model::dialog::dialog_select_position_parameter::DialogSelectPositionParameter;
-    let ids: Vec<String> = positions.iter().map(|p| p.id.clone()).collect();
-    crate::util::util_server_dialog::UtilServerDialog::show_dialog(game, DialogParameter::SelectPosition(DialogSelectPositionParameter {
-        positions: ids.iter().cloned().map(Some).collect(),
-        position_choice_mode: Some("RAISE_DEAD".to_string()),
-        min_select: 1,
-        max_select: 1,
-        team_id: Some(raising_team_id.clone()),
-    }), true);
-    AgentPrompt::SelectPosition { team_id: raising_team_id, available_positions: ids }
-}
-
 impl Step for StepApothecary {
     fn id(&self) -> StepId { StepId::Apothecary }
 
@@ -723,68 +495,6 @@ impl Step for StepApothecary {
                     self.injury_result.as_mut().unwrap().injury_context.apothecary_status = new_status;
                     return self.execute_step(game, rng);
                 }
-            }
-            // Java bb2025 CLIENT_USE_RE_ROLL (ReRolledActions.REGENERATION): an accepted TEAM
-            // re-roll spends via useReRoll (the Loner roll happens inside) and rolls a FRESH
-            // regeneration die; success clears the casualty (RESERVE via handleRegeneration) +
-            // seriousInjury and sets RESULT_CHOICE. Either way `passedRegeneration` — the step
-            // proceeds to its tail. Rust's folded flow reaches this AFTER the apothecary answer
-            // (Java rolls regen before its apo dialog), so the tail is all that remains; the two
-            // orders consume identical engine dice and agent draws (the apo handlers spend zero).
-            Action::UseReRoll { use_reroll } => {
-                if let Some(pid) = self.regen_reroll_pending.take() {
-                    if *use_reroll
-                        && crate::step::util_server_re_roll::use_reroll(
-                            game, &ffb_model::enums::ReRollSource::new("TRR"), &pid, rng)
-                    {
-                        let ctx_state = self.injury_result.as_ref()
-                            .and_then(|ir| ir.injury_context.injury)
-                            .or_else(|| game.field_model.player_state(&pid))
-                            .unwrap_or_default();
-                        let (regenerated, ev) = crate::step::util_server_injury::
-                            handle_regeneration_with_state(game, rng, &pid, ctx_state, true);
-                        if let Some(ev) = ev { self.pending_regeneration.push(ev); }
-                        if regenerated {
-                            if let Some(ir) = self.injury_result.as_mut() {
-                                if let Some(st) = game.field_model.player_state(&pid) {
-                                    ir.injury_context.set_injury(st);
-                                }
-                                ir.injury_context.serious_injury = None;
-                                ir.injury_context.apothecary_status = ApothecaryStatus::ResultChoice;
-                            }
-                        }
-                    }
-                    // Java: `fInjuryResult.passedRegeneration(); commandStatus = EXECUTE_STEP;` —
-                    // the pre-regeneration block is skipped and the apothecary switch runs (the
-                    // NO_APOTHECARY report, `applyTo`, side effects). With the ask now ahead of
-                    // the switch, jumping to the tail here skipped `applyTo` (undead bb2025 seed 3).
-                    if let Some(ir) = self.injury_result.as_mut() { ir.passed_regeneration(); }
-                    return self.execute_step(game, rng);
-                }
-            }
-            // Java CLIENT_KEYWORD_SELECTION (WAIT_FOR_GETTING_EVEN): hideDialog, one GETTING_EVEN
-            // per chosen keyword (pushed in reverse, so they run in the chosen order), NEXT_STEP.
-            Action::KeywordSelection { player_id, keywords }
-                if self.injury_result.as_ref().map(|ir| ir.injury_context.apothecary_status)
-                    == Some(ApothecaryStatus::WaitForGettingEven) =>
-            {
-                crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
-                let mut out = StepOutcome::next();
-                for keyword in keywords.iter().rev() {
-                    out = out.push_seq(getting_even_sequence(player_id, Keyword::for_name(keyword)));
-                }
-                return out;
-            }
-            // Java CLIENT_POSITION_SELECTION: hideDialog, raise the dead player as the chosen
-            // position of the selecting team, NEXT_STEP.
-            Action::PositionSelection { positions, .. } => {
-                crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
-                let mut out = StepOutcome::next();
-                let defender_id = self.injury_result.as_ref().and_then(|ir| ir.injury_context.defender_id.clone());
-                if let (Some(defender_id), Some(position_id)) = (defender_id, positions.first()) {
-                    for ev in raise_dead_player_as(game, &defender_id, position_id) { out = out.with_event(ev); }
-                }
-                return out;
             }
             // Java: CLIENT_APOTHECARY_CHOICE → handleApothecaryChoice(state, seriousInjury)
             Action::ApothecaryChoice { player_state, serious_injury } => {
@@ -868,53 +578,6 @@ mod tests {
         assert!(step.type_name().contains("::bb2020::step_apothecary::"));
     }
 
-    fn casualty_regen_game() -> Game {
-        use ffb_model::model::skill_def::SkillWithValue;
-        let mut game = make_game();
-        game.home_playing = true;
-        game.team_home.players.push(ffb_model::model::player::Player {
-            id: "troll".into(), name: "troll".into(), nr: 1, position_id: "p".into(),
-            movement: 4, strength: 5, agility: 1, passing: 0, armour: 10,
-            starting_skills: vec![SkillWithValue::new(ffb_model::enums::SkillId::Regeneration)],
-            ..Default::default()
-        });
-        game.field_model.set_player_state("troll",
-            ffb_model::enums::PlayerState::new(ffb_model::enums::PS_BADLY_HURT));
-        game.turn_data_home.rerolls = 1;
-        game
-    }
-
-    /// Java bb2025 StepApothecary CLIENT_USE_RE_ROLL(REGENERATION): the accepted team re-roll
-    /// SPENDS (useReRoll) and rolls a FRESH regeneration die (handleRegeneration rerolled=true).
-    #[test]
-    fn accepted_regen_reroll_spends_trr_and_rolls_fresh() {
-        let mut game = casualty_regen_game();
-        let mut step = StepApothecary::new();
-        step.regen_reroll_pending = Some("troll".into());
-        let mut rng = GameRng::new(0);
-        let before = rng.call_count;
-        let _ = step.handle_command(
-            &crate::action::Action::UseReRoll { use_reroll: true }, &mut game, &mut rng);
-        assert_eq!(game.turn_data_home.rerolls, 0, "the team re-roll is spent");
-        assert!(rng.call_count > before, "a fresh regeneration die is rolled");
-        assert!(step.regen_reroll_pending.is_none());
-    }
-
-    /// Java: the declined offer spends nothing and rolls nothing — passedRegeneration only.
-    #[test]
-    fn declined_regen_reroll_spends_nothing() {
-        let mut game = casualty_regen_game();
-        let mut step = StepApothecary::new();
-        step.regen_reroll_pending = Some("troll".into());
-        let mut rng = GameRng::new(0);
-        let before = rng.call_count;
-        let out = step.handle_command(
-            &crate::action::Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
-        assert_eq!(game.turn_data_home.rerolls, 1, "nothing spent on a decline");
-        assert_eq!(rng.call_count, before, "no dice rolled on a decline");
-        assert_eq!(out.action, StepAction::NextStep, "the step proceeds to its tail");
-    }
-
     fn make_ir(mode: ApothecaryMode, status: ApothecaryStatus) -> InjuryResult {
         let mut ir = InjuryResult::new(mode);
         ir.injury_context.apothecary_status = status;
@@ -966,75 +629,6 @@ mod tests {
         assert_eq!(run(false), 0, "eaten player (can_use_apo=false) must not roll Regeneration");
         // can_use_apo == true (normal casualty): the Regeneration die IS rolled.
         assert_eq!(run(true), 1, "a regenerating casualty with can_use_apo=true rolls one Regeneration d6");
-    }
-
-    /// Java `StepApothecary.java:382-407`: the `PlayerState.RIP` arm raises the dead player onto
-    /// the OTHER team from `InjuryMechanic.raisePositions(raisingTeam)` -- BB2025's replacement for
-    /// the single roster-level `raisedPositionId`.
-    ///
-    /// Regression (khemri bb2025 @1.0 seed 57): khemri declares no `raisedPositionId` in either
-    /// engine, so `UtilServerInjury.handleRaiseDead`'s roster-default route correctly raises
-    /// nothing -- and this branch was missing, so Rust raised nothing at all where Java added
-    /// `<deadId>R1` to the raising team. A raised player takes `maxPlayerNr + 1`, i.e. above 11,
-    /// which the state hash cannot see, so the extra player stayed invisible until it appeared in
-    /// the agent's eligible set and moved the sampler's choice.
-    ///
-    /// Asserts the SHAPE -- that a player is added to the raising team, with the raise position and
-    /// the `R1` id -- not a die count: this branch rolls no dice at all.
-    #[test]
-    fn a_bb2025_rip_raises_a_lineman_onto_the_other_team_but_bb2020_does_not() {
-        use ffb_model::enums::{PlayerType, PS_RIP};
-        use ffb_model::model::player::Player;
-        use ffb_model::types::FieldCoordinate;
-
-        fn run(rules: Rules) -> (usize, Option<String>) {
-            let mut home = test_team("home", 0);
-            // Java reads the raise positions off the raising team's ROSTER, and `canRaiseDead`
-            // requires the Masters of Undeath special rule on the TEAM (the khemri parity team spec
-            // carries `<rule>Masters of Undeath</rule>`; the roster itself carries only `undead`).
-            home.roster_id = "khemri.lrb6".into();
-            home.special_rules = vec!["Masters of Undeath".into()];
-            let away = test_team("away", 0);
-            let mut game = Game::new(home, away, rules);
-
-            // The dead player is on AWAY, so HOME is the raising team.
-            let mut d = Player { id: "d1".into(), name: "Dead One".into(), nr: 3, ..Default::default() };
-            d.strength = 3; // canRaiseDead: getStrengthWithModifiers() <= 4
-            game.team_away.players.push(d);
-            game.field_model.set_player_coordinate("d1", FieldCoordinate::new(5, 5));
-            game.field_model.set_player_state("d1", PlayerState::new(PS_RIP));
-
-            let before = game.team_home.players.len();
-            let max_nr_before = game.team_home.players.iter().map(|p| p.nr).max().unwrap_or(0);
-            let mut step = StepApothecary::default();
-            step.apothecary_mode = Some(ApothecaryMode::Defender);
-            let mut ir = InjuryResult::new(ApothecaryMode::Defender);
-            ir.injury_context.defender_id = Some("d1".into());
-            ir.injury_context.set_injury(PlayerState::new(PS_RIP));
-            ir.injury_context.apothecary_status = ApothecaryStatus::NoApothecary;
-            step.injury_result = Some(ir);
-
-            step.start(&mut game, &mut GameRng::new(0));
-            let added = game.team_home.players.len() - before;
-            let raised = game.team_home.players.iter().find(|p| p.id == "d1R1").map(|p| {
-                assert_eq!(p.player_type, PlayerType::RaisedFromDead);
-                // Java: raisedPlayer.setNr(necroTeam.getMaxPlayerNr() + 1). On a real 11-16 man
-                // squad that lands above 11, which is the hash's blind spot.
-                assert_eq!(p.nr, max_nr_before + 1, "raised player takes maxPlayerNr + 1");
-                p.position_id.clone()
-            });
-            (added, raised)
-        }
-
-        // BB2025: raisePositions is the roster's Lineman-keyword positions; khemri has exactly one.
-        let (added, raised) = run(Rules::Bb2025);
-        assert_eq!(added, 1, "BB2025 must raise the RIP'd player onto the other team");
-        assert_eq!(raised.as_deref(), Some("khemri.skeleton"),
-            "the raise position is khemri's single Lineman-keyword position");
-
-        // BB2020's raisePositions is Collections.emptyList(), and khemri declares no
-        // raisedPositionId, so nothing is raised.
-        assert_eq!(run(Rules::Bb2020), (0, None), "BB2020 raises only from the roster default");
     }
 
     #[test]
@@ -1212,6 +806,58 @@ mod tests {
         assert_eq!(ir.injury_context.serious_injury, Some(SeriousInjuryKind::HeadInjuryAv));
     }
 
+    /// Java bb2020/StepApothecary.executeStep ends in `handleInjurySideEffects` + NEXT_STEP: the
+    /// class has no Getting Even (a bb2025 skill) whatever keywords the attacker carries.
+    #[test]
+    fn a_serious_injury_pushes_no_getting_even_in_this_edition() {
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.team_home.players.push(Player { id: "d1".into(), ..Default::default() });
+        game.team_away.players.push(Player { id: "a1".into(), keywords: vec!["goblin".into(), "troll".into()], ..Default::default() });
+        game.field_model.set_player_coordinate("d1", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("d1", PlayerState::new(PS_SERIOUS_INJURY));
+        let mut step = StepApothecary::default();
+        step.apothecary_mode = Some(ApothecaryMode::Defender);
+        let mut ir = InjuryResult::new(ApothecaryMode::Defender);
+        ir.injury_context.defender_id = Some("d1".into());
+        ir.injury_context.attacker_id = Some("a1".into());
+        ir.injury_context.set_injury(PlayerState::new(PS_SERIOUS_INJURY));
+        ir.injury_context.apothecary_status = ApothecaryStatus::NoApothecary;
+        step.injury_result = Some(ir);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.prompt.is_none());
+        assert!(!out.pushes.iter().flatten().any(|s| s.step_id == StepId::GettingEven));
+    }
+
+    /// Java rollApothecary: `if (KO && injuryType.canApoKoIntoStun()) STUNNED else { curePoison();
+    /// RESERVE }` -- a knocked-out player the apothecary cannot merely stun (crowd push) goes to
+    /// the reserves AND loses the poison; one that is stunned keeps it.
+    #[test]
+    fn the_apothecary_cures_poison_unless_a_knock_out_becomes_a_stun() {
+        use ffb_model::enums::CardEffect;
+        use ffb_model::model::player::Player;
+        fn run(injury_type: Option<&str>) -> (u16, bool) {
+            let mut game = make_game();
+            game.team_home.players.push(Player { id: "d1".into(), ..Default::default() });
+            game.field_model.add_card_effect("d1", CardEffect::Poisoned);
+            let mut step = StepApothecary::default();
+            step.apothecary_mode = Some(ApothecaryMode::Defender);
+            step.defender_poisoned = true;
+            let mut ir = InjuryResult::new(ApothecaryMode::Defender);
+            ir.injury_context.defender_id = Some("d1".into());
+            ir.injury_context.injury_type_name = injury_type.map(|s| s.to_string());
+            ir.injury_context.set_injury(PlayerState::new(PS_KNOCKED_OUT));
+            step.injury_result = Some(ir);
+            step.roll_apothecary(&mut game, &mut GameRng::new(0));
+            let base = step.injury_result.as_ref().unwrap().injury_context.injury.unwrap().base();
+            (base as u16, game.field_model.has_card_effect("d1", CardEffect::Poisoned))
+        }
+        assert_eq!(run(None), (PS_STUNNED as u16, true), "stunned: still poisoned");
+        assert_eq!(run(Some("InjuryTypeCrowdPush")), (PS_RESERVE as u16, false), "reserve: cured");
+    }
+
     #[test]
     fn roll_apothecary_ko_sets_stunned() {
         let mut game = make_game();
@@ -1224,86 +870,6 @@ mod tests {
         step.roll_apothecary(&mut game, &mut GameRng::new(0));
         let result = step.injury_result.as_ref().unwrap().injury_context.injury.unwrap().base();
         assert_eq!(result, PS_STUNNED);
-    }
-
-    /// Regression (goblin seed 2 step ~165): a Serious Injury inflicted by an attacker whose position
-    /// carries a can-get-even-with keyword must push StepGettingEven (Java StepApothecary.java:231-372).
-    /// StepGettingEven rolls a d6, so omitting the push desynced the shared dice stream.
-    #[test]
-    fn a_defender_who_already_hates_the_attackers_keyword_gets_no_getting_even() {
-        // Java StepApothecary: the defender's Hatred values are REMOVED from the attacker's
-        // can-get-even-with keywords. Troll Slayer (Hatred(troll)) put in the SI box by a Troll:
-        // nothing left to gain, no GETTING_EVEN step, no d6.
-        use ffb_model::model::player::Player;
-        use ffb_model::model::skill_def::SkillWithValue;
-        use ffb_model::types::FieldCoordinate;
-        let mut game = make_game();
-        game.team_home.players.push(Player {
-            id: "d1".into(),
-            starting_skills: vec![SkillWithValue { skill_id: ffb_model::enums::SkillId::Hatred, value: Some("troll".into()) }],
-            ..Default::default()
-        });
-        game.team_away.players.push(Player { id: "a1".into(), keywords: vec!["Troll".into()], ..Default::default() });
-        game.field_model.set_player_coordinate("d1", FieldCoordinate::new(5, 5));
-        game.field_model.set_player_state("d1", PlayerState::new(PS_SERIOUS_INJURY));
-        let mut step = StepApothecary::default();
-        step.apothecary_mode = Some(ApothecaryMode::Defender);
-        let mut ir = InjuryResult::new(ApothecaryMode::Defender);
-        ir.injury_context.defender_id = Some("d1".into());
-        ir.injury_context.attacker_id = Some("a1".into());
-        ir.injury_context.set_injury(PlayerState::new(PS_SERIOUS_INJURY));
-        ir.injury_context.apothecary_status = ApothecaryStatus::NoApothecary;
-        step.injury_result = Some(ir);
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(!out.pushes.iter().flatten().any(|s| s.step_id == StepId::GettingEven),
-            "an already-hated keyword must not push StepGettingEven");
-    }
-
-    #[test]
-    fn serious_injury_with_hated_attacker_pushes_getting_even() {
-        use ffb_model::model::player::Player;
-        use ffb_model::types::FieldCoordinate;
-        let mut game = make_game();
-        game.team_home.players.push(Player { id: "d1".into(), ..Default::default() });
-        // Attacker on the away team with the "goblin" keyword (is_can_get_even_with == true).
-        game.team_away.players.push(Player { id: "a1".into(), keywords: vec!["goblin".into()], ..Default::default() });
-        game.field_model.set_player_coordinate("d1", FieldCoordinate::new(5, 5));
-        game.field_model.set_player_state("d1", PlayerState::new(PS_SERIOUS_INJURY));
-
-        let mut step = StepApothecary::default();
-        step.apothecary_mode = Some(ApothecaryMode::Defender);
-        let mut ir = InjuryResult::new(ApothecaryMode::Defender);
-        ir.injury_context.defender_id = Some("d1".into());
-        ir.injury_context.attacker_id = Some("a1".into());
-        ir.injury_context.set_injury(PlayerState::new(PS_SERIOUS_INJURY));
-        ir.injury_context.apothecary_status = ApothecaryStatus::NoApothecary;
-        step.injury_result = Some(ir);
-
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(
-            out.pushes.iter().flatten().any(|s| s.step_id == StepId::GettingEven),
-            "SI caused by a hated-keyword attacker must push StepGettingEven",
-        );
-
-        // A plain attacker (no can-get-even-with keyword) must NOT push it.
-        let mut game2 = make_game();
-        game2.team_home.players.push(Player { id: "d1".into(), ..Default::default() });
-        game2.team_away.players.push(Player { id: "a1".into(), keywords: vec!["Lineman".into()], ..Default::default() });
-        game2.field_model.set_player_coordinate("d1", FieldCoordinate::new(5, 5));
-        game2.field_model.set_player_state("d1", PlayerState::new(PS_SERIOUS_INJURY));
-        let mut step2 = StepApothecary::default();
-        step2.apothecary_mode = Some(ApothecaryMode::Defender);
-        let mut ir2 = InjuryResult::new(ApothecaryMode::Defender);
-        ir2.injury_context.defender_id = Some("d1".into());
-        ir2.injury_context.attacker_id = Some("a1".into());
-        ir2.injury_context.set_injury(PlayerState::new(PS_SERIOUS_INJURY));
-        ir2.injury_context.apothecary_status = ApothecaryStatus::NoApothecary;
-        step2.injury_result = Some(ir2);
-        let out2 = step2.start(&mut game2, &mut GameRng::new(0));
-        assert!(
-            !out2.pushes.iter().flatten().any(|s| s.step_id == StepId::GettingEven),
-            "an attacker with only the Lineman keyword must not push StepGettingEven",
-        );
     }
 
     #[test]
@@ -1427,46 +993,6 @@ mod tests {
         step.injury_result = Some(ir);
         step.roll_apothecary(&mut game, &mut GameRng::new(0));
         assert!(game.report_list.has_report(ReportId::APOTHECARY_ROLL));
-    }
-
-    /// Java bb2025 StepApothecary: an attacker with SEVERAL keywords the defender can get even
-    /// with -> DialogSelectKeywordParameter(GETTING_EVEN) to the defender's coach
-    /// (WAIT_FOR_GETTING_EVEN); the answer pushes one GETTING_EVEN per chosen keyword.
-    #[test]
-    fn several_getting_even_keywords_ask_the_defenders_coach() {
-        use ffb_model::model::player::Player;
-        use ffb_model::types::FieldCoordinate;
-        let mut game = make_game();
-        game.team_home.players.push(Player { id: "d1".into(), ..Default::default() });
-        game.team_away.players.push(Player { id: "a1".into(), keywords: vec!["Troll".into(), "Goblin".into()], ..Default::default() });
-        game.field_model.set_player_coordinate("d1", FieldCoordinate::new(5, 5));
-        game.field_model.set_player_state("d1", PlayerState::new(PS_SERIOUS_INJURY));
-        let mut step = StepApothecary::default();
-        step.apothecary_mode = Some(ApothecaryMode::Defender);
-        let mut ir = InjuryResult::new(ApothecaryMode::Defender);
-        ir.injury_context.defender_id = Some("d1".into());
-        ir.injury_context.attacker_id = Some("a1".into());
-        ir.injury_context.set_injury(PlayerState::new(PS_SERIOUS_INJURY));
-        ir.injury_context.apothecary_status = ApothecaryStatus::NoApothecary;
-        step.injury_result = Some(ir);
-
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, crate::step::framework::StepAction::Continue);
-        assert!(out.pushes.is_empty(), "nothing pushed before the coach answers");
-        // Java sorts the keyword Set by enum ordinal: GOBLIN before TROLL.
-        assert!(matches!(out.prompt, Some(AgentPrompt::SelectKeyword { ref player_id, ref keywords })
-            if player_id == "d1" && keywords == &vec!["Goblin".to_string(), "Troll".to_string()]), "{:?}", out.prompt);
-        assert!(matches!(game.dialog_parameter,
-            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SelectKeyword(_))));
-
-        let answer = Action::KeywordSelection { player_id: "d1".into(), keywords: vec!["Troll".into()] };
-        let out = step.handle_command(&answer, &mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, crate::step::framework::StepAction::NextStep);
-        assert!(game.dialog_parameter.is_none());
-        let pushed: Vec<_> = out.pushes.iter().flatten().collect();
-        assert_eq!(pushed.len(), 1);
-        assert_eq!(pushed[0].step_id, StepId::GettingEven);
-        assert!(pushed[0].params.iter().any(|p| matches!(p, StepParameter::Keyword(k) if k == "Troll")));
     }
 
 }

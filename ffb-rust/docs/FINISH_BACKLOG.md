@@ -1127,5 +1127,37 @@ found, all fixed in the table with a test (`bcdd9b2d2`, `6ad89085e`, `7592522e9`
   Block and On the Ball added (in a game Java consults only Grab's, the Side Step canceller's
   and Brawler's; the rest decide skill assignment).
 
-Gates: 29 cells on `20e715dde`, 24 cells on `bcdd9b2d2` (three editions, 20 seeds, steps and
-reports identical). The gate of `7592522e9` is in RESUME HERE.
+**R4.6, what the compiler and two scans found** (`ab01aee0b`, `759b7249f`, `602cae8b8`):
+- `unreachable_code` warnings: seven tails behind an early `return` / `continue`, all bb2025
+  code in a file that serves one edition now (bb2016 Pass, bb2020 ApothecaryMultiple,
+  RightStuff, ApplyKickoffResult, bb2025 ApplyKickoffResult's old Solid Defence,
+  bb2025 ApothecaryMultiple, MoveBallAndChain). The engine builds with none left.
+- Step parameters only Rust accepts, 146 → 117. Gone: six variants nothing ever built
+  (ARM_BAR_PLAYER_ID, DT_REROLL_ASKED, FEED_ON_PLAYER_CHOICE, ORIGINAL_BOMBARDIER,
+  SHADOWER_WAS_PREVIOUS_DEFENDER, USING_SHADOWING: step state in Java, never parameters) and
+  nine arms no step of the edition can feed (bb2025 DEFLECTION_SUCCESSFUL: only bb2020
+  `StepIntercept` sets the flag in Java; bb2016 IN_SELECT, OLD_PLAYER_STATE,
+  GOTO_LABEL_ON_SAVED_FUMBLE, USING_MODIFYING_SKILL; bb2020 USING_CHOMP, JUMPED); bb2025
+  InitScatterPlayer lost the BB2020 `deviate` / `crashLanding` code.
+- The 117 left are of three kinds, none a leftover: Java `PassState` / skill-behaviour state
+  that Rust carries as a parameter (PASS_RESULT, INTERCEPTOR_ID, USING_MODIFYING_SKILL, …),
+  END_TURN / END_PLAYER_ACTION that Java's `Init*` steps take through `AbstractStep`, and the
+  agents' folded commands (IN_SELECT, the USING_* kinds of EndMoving). A mistake to avoid: a
+  "Rust-only" key can be Java's key under another name (HAIL_MARY_PASS_FLAG = HAIL_MARY_PASS,
+  now an alias in the checker; known rows 28 → 25).
+- bb2016 / bb2020 `step_apothecary.rs` were the bb2025 step with its gates resolved, and so
+  still ran **Getting Even** (any serious injury by an attacker whose position has a keyword
+  the defender can get even with; inert only because the bb2016 / bb2020 rosters carry no
+  keywords), the bb2025 raise from `raisePositions`, and the Regeneration team re-roll
+  answer. Read against `bb2016/StepApothecary.java` and `bb2020/StepApothecary.java`: the
+  tail is `handleInjurySideEffects` + NEXT_STEP and nothing else; `rollApothecary` cures the
+  poison unless a knock-out becomes a stun (Rust skipped the cure for every KO, also the
+  crowd-push one that goes to the reserves); the bb2020 declined-apothecary report carries
+  the casualty modifiers. 290 lines less per file, tests from the Java. Open in both: the
+  Igor / Mortuary Assistant offer and `USE_IGOR` (R3.4), the apothecary type of the command
+  (R5.1).
+- Still to do in this vein: the same method-by-method read for the other twins that came
+  out of `resolve_edition_gates.py` (R4.2 step 1; the Log of 2026-12-03 03:40 lists them).
+
+Gates: 29 cells on `20e715dde`, 24 cells on `bcdd9b2d2`, 30 cells on `ab01aee0b` (three
+editions, 20 seeds, steps and reports identical).
