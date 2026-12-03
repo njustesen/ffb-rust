@@ -1191,6 +1191,16 @@ impl SkillId {
             // declared no-dodge move). With the union, bb2020 Gretchen declared the bb2025 move.
             (SkillId::Incorporeal, Rules::Bb2020) => &["canAddStrengthToDodge"],
             (SkillId::Incorporeal, Rules::Bb2025 | Rules::Common) => &["canAvoidDodging"],
+            // bb2016/BloodLust.java registers nothing; mixed/Bloodlust.java (BB2020, BB2025)
+            // registers the two properties `properties()` lists.
+            (SkillId::BloodLust, Rules::Bb2016) => &[],
+            // bb2020/special/ASneakyPair.java registers a modifier and no property; the property
+            // is bb2025/special/ASneakyPair.java's.
+            (SkillId::ASneakyPair, Rules::Bb2020) => &[],
+            // bb2020/special registers grantsTeamReRollWhenCausingCas, bb2025/special
+            // grantsTeamReRollWhenCausingBlockCas (`properties()` is the union).
+            (SkillId::PumpUpTheCrowd, Rules::Bb2020) => &["grantsTeamReRollWhenCausingCas"],
+            (SkillId::PumpUpTheCrowd, Rules::Bb2025 | Rules::Common) => &["grantsTeamReRollWhenCausingBlockCas"],
             _ => self.properties(),
         }
     }
@@ -1255,7 +1265,10 @@ impl SkillId {
             SkillId::SteadyFooting => &["canAvoidFallingDown"],
             SkillId::TakeRoot => &["becomesImmovable"],
             SkillId::Sprint => &["canMakeAnExtraGfi"],
-            SkillId::SureFeet => &["canMakeAnExtraGfiOnce"],
+            // Java {bb2016,bb2020,bb2025}/SureFeet.java register no property, only the re-roll
+            // source (GO_FOR_IT / SURE_FEET). `canMakeAnExtraGfiOnce` belongs to
+            // bb2020/special/BurstOfSpeed alone; with it here a Sure Feet player was offered a
+            // third rush and lost the skill (and its re-roll) by taking it.
             SkillId::Block => &["preventFallOnBothDown"],
             SkillId::Dodge => &["ignoreDefenderStumblesResult", "canRerollDodge"],
             SkillId::Fend => &["preventOpponentFollowingUp"],
@@ -1287,10 +1300,15 @@ impl SkillId {
                 "cancelsMakesJumpingHarder",
                 "cancelsCanAttemptToTackleJumpingPlayer",
             ],
+            // Java bb2025/Pogo.java:20-23: canLeap, ignoreTacklezonesWhenJumping,
+            // CancelSkillProperty(makesJumpingHarder), CancelSkillProperty(
+            // canAttemptToTackleJumpingPlayer) -- and NOT bb2020 Pogo Stick's
+            // failedRushForJumpAlwaysLandsInTargetSquare.
             SkillId::Pogo => &[
                 "canLeap",
                 "ignoreTacklezonesWhenJumping",
-                "failedRushForJumpAlwaysLandsInTargetSquare",
+                "cancelsMakesJumpingHarder",
+                "cancelsCanAttemptToTackleJumpingPlayer",
             ],
             // Java mixed/Juggernaut: canConvertBothDownToPush + 3 CancelSkillProperty registrations.
             SkillId::Juggernaut => &[
@@ -1832,6 +1850,31 @@ mod tests {
         // Everything else is unchanged by the edition view.
         assert_eq!(SkillId::Dodge.reroll_sources_for(Rules::Bb2020), SkillId::Dodge.reroll_sources());
         assert_eq!(SkillId::Catch.reroll_sources_for(Rules::Bb2016), SkillId::Catch.reroll_sources());
+    }
+
+    /// Found by `scripts/check_skill_properties.py` (every Java skill class against this table):
+    /// - `{bb2016,bb2020,bb2025}/SureFeet.java` register no property; `canMakeAnExtraGfiOnce` is
+    ///   `bb2020/special/BurstOfSpeed.java` alone.
+    /// - `bb2025/Pogo.java` cancels makesJumpingHarder and canAttemptToTackleJumpingPlayer and
+    ///   does not register bb2020 Pogo Stick's failedRushForJumpAlwaysLandsInTargetSquare.
+    /// - `bb2016/BloodLust.java` and `bb2020/special/ASneakyPair.java` register no property.
+    /// - Pump Up the Crowd: `...CausingCas` in bb2020, `...CausingBlockCas` in bb2025.
+    #[test]
+    fn the_property_table_matches_the_java_skill_classes_where_the_checker_found_it_off() {
+        use crate::enums::Rules;
+        for rules in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+            assert!(SkillId::SureFeet.properties_for(rules).is_empty(), "{rules:?}");
+        }
+        assert_eq!(SkillId::BurstOfSpeed.properties_for(Rules::Bb2020), &["canMakeAnExtraGfiOnce"]);
+        let pogo = SkillId::Pogo.properties_for(Rules::Bb2025);
+        assert!(pogo.contains(&"cancelsMakesJumpingHarder"));
+        assert!(pogo.contains(&"cancelsCanAttemptToTackleJumpingPlayer"));
+        assert!(!pogo.contains(&"failedRushForJumpAlwaysLandsInTargetSquare"));
+        assert!(SkillId::BloodLust.properties_for(Rules::Bb2016).is_empty());
+        assert!(SkillId::BloodLust.properties_for(Rules::Bb2020).contains(&"needsToRollForActionBlockingIsEasier"));
+        assert!(SkillId::ASneakyPair.properties_for(Rules::Bb2020).is_empty());
+        assert_eq!(SkillId::PumpUpTheCrowd.properties_for(Rules::Bb2020), &["grantsTeamReRollWhenCausingCas"]);
+        assert_eq!(SkillId::PumpUpTheCrowd.properties_for(Rules::Bb2025), &["grantsTeamReRollWhenCausingBlockCas"]);
     }
 
     #[test]

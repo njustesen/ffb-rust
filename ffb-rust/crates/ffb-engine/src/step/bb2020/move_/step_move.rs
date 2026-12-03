@@ -333,8 +333,8 @@ mod tests {
             id: "p1".into(), name: "p1".into(), nr: 1, position_id: "pos".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
             movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
-            // SureFeet has canMakeAnExtraGfiOnce
-            starting_skills: vec![SkillWithValue::new(SkillId::SureFeet)],
+            // Burst of Speed is the one skill with canMakeAnExtraGfiOnce (Sure Feet has no property)
+            starting_skills: vec![SkillWithValue::new(SkillId::BurstOfSpeed)],
             extra_skills: vec![], temporary_skills: vec![],
             used_skills: Default::default(),
             niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
@@ -365,7 +365,7 @@ mod tests {
             id: "p1".into(), name: "p1".into(), nr: 1, position_id: "pos".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
             movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
-            starting_skills: vec![SkillWithValue::new(SkillId::SureFeet)],
+            starting_skills: vec![SkillWithValue::new(SkillId::BurstOfSpeed)],
             extra_skills: vec![], temporary_skills: vec![],
             used_skills: Default::default(),
             niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
