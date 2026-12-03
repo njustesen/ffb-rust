@@ -22,8 +22,6 @@ INIT_SCATTER_PLAYER	bb2020	java=bb2020/StepInitScatterPlayer	rust=bb2025/StepIni
 INIT_SELECTING	bb2020	java=bb2020/StepInitSelecting	rust=bb2025/StepInitSelecting
 PASS	bb2016	java=bb2016/StepPass	rust=bb2025/StepPass
 RIGHT_STUFF	bb2020	java=bb2020/StepRightStuff	rust=bb2025/StepRightStuff
-SPECIAL_EFFECT	bb2016	java=bb2016/StepSpecialEffect	rust=bb2025/StepSpecialEffect
-SPECIAL_EFFECT	bb2020	java=bb2020/StepSpecialEffect	rust=bb2025/StepSpecialEffect
 SWARMING	bb2016	java=mixed/StepSwarming	rust=bb2025/StepSwarming
 SWARMING	bb2020	java=mixed/StepSwarming	rust=bb2025/StepSwarming
 SWOOP	bb2016	java=mixed/StepSwoop	rust=bb2025/StepSwoop

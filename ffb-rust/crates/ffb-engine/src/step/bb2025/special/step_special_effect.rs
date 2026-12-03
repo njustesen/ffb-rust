@@ -177,32 +177,17 @@ impl StepSpecialEffect {
                     game, rng, "InjuryTypeFireball",
                     None, &player_id, coord, None, None, ApothecaryMode::SpecialEffect,
                 );
-                // Java bb2020 / bb2016 StepSpecialEffect publish DIRECTLY (no SteadyFooting; their
-                // SpecialEffect sequences have no SteadyFooting step to consume a context):
-                //   publishParameter(INJURY_RESULT, handleInjury(new InjuryTypeFireball(), ...));
-                //   publishParameters(UtilServerInjury.dropPlayer(this, player, SPECIAL_EFFECT[, true]));
-                // (§Q3.2: a bought wizard's fireball in bb2020 -- the injury came one player late.)
-                if matches!(game.rules, ffb_model::enums::Rules::Bb2020 | ffb_model::enums::Rules::Bb2016) {
-                    let eject = game.rules == ffb_model::enums::Rules::Bb2020;
-                    outcome = outcome.publish(StepParameter::InjuryResult(Box::new(ir)));
-                    for p in crate::step::util_server_injury::drop_player_rng(
-                        game, rng, &player_id, eject, ApothecaryMode::SpecialEffect,
-                    ) {
-                        outcome = outcome.publish(p);
-                    }
-                } else {
-                    // Java bb2025: `new SteadyFootingContext(injuryResult,
-                    // Collections.singletonList(dropPlayerCommand))` -- bug fix: the deferred
-                    // `DropPlayerCommand` was previously dropped entirely, so nothing would run the
-                    // actual player-drop/injury-application logic when Steady Footing resolves.
-                    let commands: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> = vec![
-                        std::sync::Arc::new(DropPlayerCommand::new(
-                            player_id.clone(), ApothecaryMode::SpecialEffect, true,
-                        )),
-                    ];
-                    let ctx = SteadyFootingContext::from_injury_result_with_commands(ir, commands);
-                    outcome = outcome.publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
-                }
+                // Java bb2025: `new SteadyFootingContext(injuryResult,
+                // Collections.singletonList(dropPlayerCommand))` (the bb2020 and bb2016 classes
+                // publish INJURY_RESULT and dropPlayer's parameters directly; they are
+                // `step/bb2020/step_special_effect.rs` and `step/bb2016/step_special_effect.rs`).
+                let commands: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> = vec![
+                    std::sync::Arc::new(DropPlayerCommand::new(
+                        player_id.clone(), ApothecaryMode::SpecialEffect, true,
+                    )),
+                ];
+                let ctx = SteadyFootingContext::from_injury_result_with_commands(ir, commands);
+                outcome = outcome.publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
             }
             SpecialEffect::BOMB => {
                 // Java reads PassState.getOriginalBombardier() — whose Rust home is
@@ -235,11 +220,7 @@ impl StepSpecialEffect {
                 // default is TRUE, so the bb2025 suppression normally never fires). Applying the
                 // bb2025 gate to bb2020 turned every own-team bomb hit into a turnover Java does
                 // not have (goblin bb2020 seed 10 step 4: Java's away turn continues).
-                let apply_suppression = match game.rules {
-                    ffb_model::enums::Rules::Bb2016 => false,
-                    ffb_model::enums::Rules::Bb2020 => true,
-                    _ => !is_option_enabled(game, BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER),
-                };
+                let apply_suppression = !is_option_enabled(game, BOMB_TEAM_MATE_KNOCK_DOWN_CAUSES_TURNOVER);
                 if apply_suppression {
                     let has_ball = game.field_model.ball_coordinate
                         .map(|b| b == coord)
@@ -272,9 +253,7 @@ impl StepSpecialEffect {
                 // square away. Edition-gate here rather than routing bb2016 to its own twin -- that
                 // twin does not apply the blast at all, and routing it regressed the very first
                 // bomb (step 2, which this shared step already matched).
-                let injury_type_name = if game.rules == ffb_model::enums::Rules::Bb2016 {
-                    "InjuryTypeBomb"
-                } else if bombardier_gets_spp {
+                let injury_type_name = if bombardier_gets_spp {
                     "InjuryTypeBombWithModifierForSpp"
                 } else {
                     "InjuryTypeBombWithModifier"
@@ -284,65 +263,18 @@ impl StepSpecialEffect {
                     game, rng, injury_type_name,
                     attacker_id, &player_id, coord, None, None, ApothecaryMode::SpecialEffect,
                 );
-                if game.rules == ffb_model::enums::Rules::Bb2020 {
-                    // Java bb2020 StepSpecialEffect also publishes DIRECTLY (no SteadyFooting):
-                    //   publishParameter(INJURY_RESULT, handleInjury(new InjuryTypeBombWithModifier()));
-                    //   parameterSet = dropPlayer(player, SPECIAL_EFFECT, true);
-                    //   restore active on the non-bomber prone/stunned player;
-                    //   if (suppressEndTurn) parameterSet.remove(END_TURN);
-                    //   publishParameters(parameterSet);
-                    // The order matters exactly as in bb2016: the Ball & Chain chain injury is
-                    // published LAST and therefore APPLIED over the bomb's own result (goblin
-                    // bb2020 seed 10 step 4: the bombed Fanatics end Si/Bh from the chain's
-                    // casualty rolls in Java, not the shared-step Ko/Prone). The bb2020 Java class
-                    // has no ForSpp variant, so bombardier_gets_spp is not consulted.
-                    outcome = outcome.publish(StepParameter::InjuryResult(Box::new(ir)));
-                    let params = crate::step::util_server_injury::drop_player_rng(
-                        game, rng, &player_id, true, ApothecaryMode::SpecialEffect,
-                    );
-                    if let Some(new_state) = game.field_model.player_state(&player_id) {
-                        let is_orig_bomber = original_bombardier.as_deref()
-                            .map(|id| id.eq_ignore_ascii_case(&player_id))
-                            .unwrap_or(false);
-                        if !is_orig_bomber && new_state.is_prone_or_stunned() {
-                            game.field_model.set_player_state(&player_id, new_state.change_active(is_active));
-                        }
-                    }
-                    for p in params {
-                        if suppress_end_turn && matches!(p, StepParameter::EndTurn(_)) {
-                            continue;
-                        }
-                        outcome = outcome.publish(p);
-                    }
-                } else if game.rules == ffb_model::enums::Rules::Bb2016 {
-                    // Java bb2016 StepSpecialEffect publishes DIRECTLY, in this order:
-                    //   publishParameter(INJURY_RESULT, handleInjury(new InjuryTypeBomb(), ...));
-                    //   publishParameters(UtilServerInjury.dropPlayer(this, player, SPECIAL_EFFECT));
-                    // — no SteadyFooting, no deferred command. The order matters: dropPlayer's
-                    // Ball & Chain chain injury is published LAST, so the apothecary applies the
-                    // CHAIN result over the bomb's (goblin bb2016 seed 5 step 74: the bombed
-                    // Fanatic ends KO from the chain roll in Java; routing bb2016 through the
-                    // bb2025 SteadyFooting shape published the bomb injury last → Badly Hurt).
-                    outcome = outcome.publish(StepParameter::InjuryResult(Box::new(ir)));
-                    for p in crate::step::util_server_injury::drop_player_rng(
-                        game, rng, &player_id, false, ApothecaryMode::SpecialEffect,
-                    ) {
-                        outcome = outcome.publish(p);
-                    }
-                } else {
-                    // Java (bb2020+): `new SteadyFootingContext(injuryResult,
-                    // Collections.singletonList(command))` where `command =
-                    // new DropPlayerFromBombCommand(player.getId(), SPECIAL_EFFECT, true, isActive,
-                    // suppressEndTurn)`. Bug fix: this deferred command was previously dropped
-                    // entirely.
-                    let commands: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> = vec![
-                        std::sync::Arc::new(DropPlayerFromBombCommand::new(
-                            player_id.clone(), ApothecaryMode::SpecialEffect, true, is_active, suppress_end_turn,
-                        )),
-                    ];
-                    let ctx = SteadyFootingContext::from_injury_result_with_commands(ir, commands);
-                    outcome = outcome.publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
-                }
+                // Java (bb2020+): `new SteadyFootingContext(injuryResult,
+                // Collections.singletonList(command))` where `command =
+                // new DropPlayerFromBombCommand(player.getId(), SPECIAL_EFFECT, true, isActive,
+                // suppressEndTurn)`. Bug fix: this deferred command was previously dropped
+                // entirely.
+                let commands: Vec<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> = vec![
+                    std::sync::Arc::new(DropPlayerFromBombCommand::new(
+                        player_id.clone(), ApothecaryMode::SpecialEffect, true, is_active, suppress_end_turn,
+                    )),
+                ];
+                let ctx = SteadyFootingContext::from_injury_result_with_commands(ir, commands);
+                outcome = outcome.publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
             }
         }
 
@@ -353,17 +285,13 @@ impl StepSpecialEffect {
         // gates to bb2016 swallowed that turnover whenever the player hit was already prone:
         // goblin bb2016 seed 1 step 32, Java ends the away turn after the bomb caught its own
         // away_02, Rust kept activating.
-        let is_bb2016 = game.rules == ffb_model::enums::Rules::Bb2016;
-        if is_standing || is_bb2016 {
+        if is_standing {
             let acting_team_has_player = match game.turn_mode {
                 TurnMode::BombHome | TurnMode::BombHomeBlitz => game.team_home.has_player(&player_id),
                 TurnMode::BombAway | TurnMode::BombAwayBlitz => game.team_away.has_player(&player_id),
                 _ => game.active_team().has_player(&player_id),
             };
-            if effect != SpecialEffect::FIREBALL
-                && acting_team_has_player
-                && (is_bb2016 || !suppress_end_turn)
-            {
+            if effect != SpecialEffect::FIREBALL && acting_team_has_player && !suppress_end_turn {
                 outcome = outcome.publish(StepParameter::EndTurn(true));
             }
         }
@@ -569,26 +497,6 @@ mod tests {
         step.roll_for_effect = false;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
-    }
-
-    /// BB2016's StepSpecialEffect has no `isStanding` gate: a bomb that catches a PRONE player of
-    /// the acting team still ends the turn. The bb2020+ gate swallowed that turnover.
-    #[test]
-    fn bb2016_bomb_on_prone_own_team_player_still_publishes_end_turn() {
-        let mut game = make_game();
-        game.rules = ffb_model::enums::Rules::Bb2016;
-        game.home_playing = true;
-        add_home_player(&mut game, "p1");
-        game.field_model.set_player_state("p1", PlayerState::new(ffb_model::enums::PS_PRONE));
-        let mut step = StepSpecialEffect::new("fail".into());
-        step.player_id = Some("p1".into());
-        step.special_effect = Some(SpecialEffect::BOMB);
-        step.roll_for_effect = false;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(
-            out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))),
-            "bb2016: a bomb hitting the acting team's prone player must still end the turn"
-        );
     }
 
     #[test]
