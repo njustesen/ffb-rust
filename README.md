@@ -133,13 +133,13 @@ The Java engine is the oracle. Each test game is played twice, once by each engi
 | Java GUI client on the Rust server | plays whole games |
 | Unit tests | 15,000+ passing |
 
-The match and client-view rows are certification cert13 (2026-11-30): every suite on one frozen
-build, recorded in [cert_manifest.json](ffb-rust/docs/cert_manifest.json). Five of these games (four
-goblin mirror games, one underworld v dark elf game) end where stock Java throws an exception
-(JD-002, JD-001). Rust ports the defect and stops at the same state, and every step up to the stop is
-identical, so they count as matches; cert13 itself counted them as failures (329 / 330 and
-4,011 / 4,012), and those three cells were re-run on 2026-12-02 with the cert13 jar and a harness
-build that carries this verdict. The defects are tested apart from parity, see below.
+The match, skill and client-view rows are certification cert14 (frozen 2026-12-02, tallied
+2026-12-03): every suite on one frozen build, recorded in
+[cert_manifest.json](ffb-rust/docs/cert_manifest.json). A few of these games end where stock Java
+throws an exception (JD-002, JD-001). Rust ports the defect and stops at the same state, and every
+step up to the stop is identical, so they count as matches. The defects are tested apart from
+parity, see below. cert14 does not yet include the per-edition step and sequence dispatch of
+2026-12-02/03; cert15 certifies that build.
 See [docs/HISTORY.md](ffb-rust/docs/HISTORY.md) for how each number was reached.
 
 ## Java defects
