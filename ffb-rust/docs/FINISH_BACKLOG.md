@@ -949,7 +949,11 @@ editions that changed; cross, star and skill cells have not run on this build (c
 **Gate twenty-four `23e0fa571`: 43 / 43 (all 40 bb2020 rosters, 20 seeds), pushed.** Two more
 types off the agreement list: the BB2020 Foul and Move sequences list SET_DEFENDER
 unconditionally, as Java's bb2020 generators do (`ActivationSequenceBuilder::
-set_defender_always`). **Ten types left**: block, blitz_block, select, throw_team_mate,
+set_defender_always`). **Gate twenty-five `59d9d0152`: 17 / 17 at 30 seeds** (the bb2020
+rosters that throw team-mates): the BB2020 ThrowTeamMate sequence has the BB2020 activation;
+its builder had not been told the edition. **Gate twenty-six `6b08a9197`: 42 / 42** (all
+bb2020 rosters): the same for the BB2020 Block activation (block stays on the list for its
+tails). All pushed. **Nine types left**: block, blitz_block, select,
 treacherous, throw_keg, raiding_party, catch_of_the_day, black_ink, baleful_hex.
 `FFB_GEN_DIFF=<file>` on that test writes the two step lists of each. Of these, `select`'s
 extra FOUL_APPEARANCE is deliberate (it stands in for bb2020's SelectBlitzTarget sequence,
