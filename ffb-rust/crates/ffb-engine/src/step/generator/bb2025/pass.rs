@@ -31,6 +31,13 @@ impl Pass {
 
     /// Build the pass step sequence (Java `pushSequence`).
     pub fn build_sequence(params: &PassParams) -> Vec<SequenceStep> {
+        // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/Pass`.
+        if params.rules == ffb_model::enums::Rules::Bb2020 {
+            return crate::step::generator::bb2020::pass::Pass::build_sequence(
+                &crate::step::generator::bb2020::pass::PassParams {
+                    target_coordinate: params.target_coordinate,
+                });
+        }
         let mut seq = Sequence::new();
         let fl = labels::END_PASSING;
 

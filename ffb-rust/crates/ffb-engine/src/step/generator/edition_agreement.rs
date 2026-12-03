@@ -14,9 +14,19 @@ mod tests {
 
     fn shape(seq: &[SequenceStep]) -> Vec<String> {
         seq.iter()
-            .map(|s| match &s.label {
-                Some(l) => format!("{:?}[{}]", s.step_id, l),
-                None => format!("{:?}", s.step_id),
+            .map(|s| {
+                let id = match &s.label {
+                    Some(l) => format!("{:?}[{}]", s.step_id, l),
+                    None => format!("{:?}", s.step_id),
+                };
+                // `FFB_GEN_PARAMS=1`: compare the step parameters too (order-insensitive).
+                if std::env::var("FFB_GEN_PARAMS").is_ok() {
+                    let mut ps: Vec<String> = s.params.iter().map(|p| format!("{p:?}")).collect();
+                    ps.sort();
+                    format!("{id}({})", ps.join(","))
+                } else {
+                    id
+                }
             })
             .collect()
     }

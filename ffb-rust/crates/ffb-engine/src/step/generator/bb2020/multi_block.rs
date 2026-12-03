@@ -6,7 +6,8 @@ use crate::step::generator::sequence::{Sequence, SequenceStep, labels};
 
 #[derive(Debug, Clone, Default)]
 pub struct MultiBlockParams {
-    pub block_targets: Vec<String>,
+    /// Java `List<BlockTarget>`: the target id AND the block kind chosen for it.
+    pub block_targets: Vec<ffb_model::model::block_target::BlockTarget>,
 }
 
 pub struct MultiBlock;
@@ -40,17 +41,17 @@ impl MultiBlock {
         // FOUL_APPEARANCE_MULTIPLE
         seq.add(StepId::FoulAppearanceMultiple, vec![
             StepParameter::GotoLabelOnFailure(labels::END_BLOCKING.into()),
-            StepParameter::BlockTargets(params.block_targets.iter().cloned().map(ffb_model::model::block_target::BlockTarget::block).collect()),
+            StepParameter::BlockTargets(params.block_targets.clone()),
         ]);
         // DISPATCH_DUMP_OFF
         seq.add(StepId::DispatchDumpOff, vec![
-            StepParameter::BlockTargets(params.block_targets.iter().cloned().map(ffb_model::model::block_target::BlockTarget::block).collect()),
+            StepParameter::BlockTargets(params.block_targets.clone()),
         ]);
         // BLOCK_STATISTICS
         seq.add(StepId::BlockStatistics, vec![StepParameter::Increment(size)]);
         // MULTIPLE_BLOCK_FORK
         seq.add(StepId::MultipleBlockFork, vec![
-            StepParameter::BlockTargets(params.block_targets.iter().cloned().map(ffb_model::model::block_target::BlockTarget::block).collect()),
+            StepParameter::BlockTargets(params.block_targets.clone()),
         ]);
         // PLACE_BALL
         seq.add(StepId::PlaceBall, vec![]);

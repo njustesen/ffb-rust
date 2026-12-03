@@ -36,6 +36,15 @@ impl ThrowTeamMate {
     pub fn new() -> Self { Self }
 
     pub fn build_sequence(params: &ThrowTeamMateParams) -> Vec<SequenceStep> {
+        // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/ThrowTeamMate`.
+        if params.rules == ffb_model::enums::Rules::Bb2020 {
+            return crate::step::generator::bb2020::throw_team_mate::ThrowTeamMate::build_sequence(
+                &crate::step::generator::bb2020::throw_team_mate::ThrowTeamMateParams {
+                    thrown_player_id: params.thrown_player_id.clone(),
+                    is_kicked: params.is_kicked,
+                    target_coordinate: params.target_coordinate,
+                });
+        }
         let mut seq = Sequence::new();
         // 1 INIT_THROW_TEAM_MATE
         let mut init_p = vec![

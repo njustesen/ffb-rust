@@ -31,6 +31,14 @@ impl Foul {
 
     /// Build the foul step sequence (Java `pushSequence`).
     pub fn build_sequence(params: &FoulParams) -> Vec<SequenceStep> {
+        // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/Foul`.
+        if params.rules == ffb_model::enums::Rules::Bb2020 {
+            return crate::step::generator::bb2020::foul::Foul::build_sequence(
+                &crate::step::generator::bb2020::foul::FoulParams {
+                    foul_defender_id: params.fouled_defender_id.clone(),
+                    using_chainsaw: params.using_chainsaw,
+                });
+        }
         let mut seq = Sequence::new();
         let fl = labels::END_FOULING;
         let apothecary_attacker = labels::APOTHECARY_ATTACKER;

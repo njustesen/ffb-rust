@@ -11,6 +11,10 @@ impl FuriousOutburst {
     pub fn new() -> Self { Self }
 
     pub fn build_sequence(rules: ffb_model::enums::Rules) -> Vec<SequenceStep> {
+        // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/FuriousOutburst`.
+        if rules == ffb_model::enums::Rules::Bb2020 {
+            return crate::step::generator::bb2020::furious_outburst::FuriousOutburst::build_sequence();
+        }
         let mut seq = Sequence::new();
         // 1 INIT_FURIOUS_OUTBURST
         seq.add(StepId::InitFuriousOutburst, vec![

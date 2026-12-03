@@ -38,6 +38,17 @@ impl Move {
 
     /// Build the move step sequence (Java `pushSequence`).
     pub fn build_sequence(params: &MoveParams) -> Vec<SequenceStep> {
+        // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/Move`.
+        if params.rules == ffb_model::enums::Rules::Bb2020 {
+            return crate::step::generator::bb2020::move_::Move::build_sequence(
+                &crate::step::generator::bb2020::move_::MoveParams {
+                    move_stack: params.move_stack.clone(),
+                    gaze_victim_id: params.gaze_victim_id.clone(),
+                    move_start: params.move_start,
+                    ball_and_chain_rr_setting: params.ball_and_chain_rr_setting.clone(),
+                    bloodlust_action: params.bloodlust_action,
+                });
+        }
         let mut seq = Sequence::new();
         let fl = labels::END_MOVING;
 

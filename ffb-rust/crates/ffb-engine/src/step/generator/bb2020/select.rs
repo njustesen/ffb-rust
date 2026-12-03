@@ -60,14 +60,10 @@ impl Select {
             StepParameter::InSelect(true),
             StepParameter::ResetForFailedBlock(params.is_blitz_move),
         ]);
-        // END_SELECTING (with block_targets)
-        if params.block_targets.is_empty() {
-            seq.add(StepId::EndSelecting, vec![]);
-        } else {
-            seq.add(StepId::EndSelecting, vec![
-                StepParameter::BlockTargets(params.block_targets.clone()),
-            ]);
-        }
+        // END_SELECTING: Java always passes BLOCK_TARGETS (an empty list when there are none)
+        seq.add(StepId::EndSelecting, vec![
+            StepParameter::BlockTargets(params.block_targets.clone()),
+        ]);
 
         seq.build()
     }

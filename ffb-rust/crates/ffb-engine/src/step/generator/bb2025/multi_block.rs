@@ -26,6 +26,13 @@ impl MultiBlock {
     pub fn new() -> Self { Self }
 
     pub fn build_sequence(params: &MultiBlockParams) -> Vec<SequenceStep> {
+        // Java asks the game's SequenceGeneratorFactory: a BB2020 game builds `bb2020/MultiBlock`.
+        if params.rules == ffb_model::enums::Rules::Bb2020 {
+            return crate::step::generator::bb2020::multi_block::MultiBlock::build_sequence(
+                &crate::step::generator::bb2020::multi_block::MultiBlockParams {
+                    block_targets: params.block_targets.clone(),
+                });
+        }
         let mut seq = Sequence::new();
         let size = params.block_targets.len() as i32;
         // 0 [ACTIVATION(END_BLOCKING)]

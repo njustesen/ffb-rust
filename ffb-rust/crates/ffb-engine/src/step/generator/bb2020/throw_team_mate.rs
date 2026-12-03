@@ -43,9 +43,13 @@ impl ThrowTeamMate {
         seq.add(StepId::Apothecary, vec![StepParameter::ApothecaryMode(ApothecaryMode::AnimalSavagery)]);
         seq.add(StepId::CatchScatterThrowIn, vec![]);
         // SetDefender with block_defender_id=thrown_player_id (unconditional, matches Java)
-        seq.add(StepId::SetDefender, vec![StepParameter::BlockDefenderId(
-            params.thrown_player_id.clone().unwrap_or_default(),
-        )]);
+        // A null id is no parameter at all: StepSetDefender then clears the defender, as Java's
+        // does with `from(BLOCK_DEFENDER_ID, null)`. (An empty string would be stored as an id.)
+        let mut set_defender_params = vec![];
+        if let Some(ref id) = params.thrown_player_id {
+            set_defender_params.push(StepParameter::BlockDefenderId(id.clone()));
+        }
+        seq.add(StepId::SetDefender, set_defender_params);
         seq.add(StepId::GotoLabel, vec![
             StepParameter::GotoLabel(labels::NEXT.into()),
             StepParameter::AlternateGotoLabel(fl_s.clone()),
