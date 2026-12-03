@@ -344,13 +344,6 @@ impl Step for StepShadowing {
             StepParameter::CoordinateFrom(v)           => { self.coordinate_from = *v; true }
             StepParameter::DefenderPosition(v)         => { self.defender_position = Some(*v); true }
             StepParameter::UsingDivingTackle(v)        => { self.using_diving_tackle = *v; true }
-            StepParameter::Jumped(_)                   => {
-                if self.using_shadowing_before_jump.is_none() {
-                    self.using_shadowing_before_jump = Some(self.using_shadowing);
-                }
-                self.using_shadowing = Some(false);
-                true
-            }
             _ => false,
         }
     }
@@ -459,14 +452,6 @@ mod tests {
     }
 
     #[test]
-    fn jumped_parameter_sets_using_shadowing_false() {
-        let mut step = StepShadowing::new();
-        step.using_shadowing = Some(true);
-        assert!(step.set_parameter(&StepParameter::Jumped(true)));
-        assert_eq!(step.using_shadowing, Some(false));
-    }
-
-    #[test]
     fn select_player_sets_defender_id() {
         let mut game = make_game();
         let mut step = StepShadowing::new();
@@ -511,15 +496,6 @@ mod tests {
 
     /// Java: only bb2025 StepShadowing.setParameter handles JUMPED (`usingShadowing = false`);
     /// the bb2020 step has no such case, so a leaper is still offered to shadowers there.
-    #[test]
-    fn jumped_does_not_disable_shadowing_in_bb2020() {
-        let mut g20 = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
-        let mut s20 = StepShadowing::new();
-        s20.set_parameter(&StepParameter::Jumped(true));
-        let _ = s20.start(&mut g20, &mut GameRng::new(0));
-        assert_eq!(s20.using_shadowing, None, "bb2020 ignores JUMPED");
-    }
-
     #[test]
     fn shadowing_count_filter_excludes_exhausted_shadower() {
         use ffb_model::model::player::Player;

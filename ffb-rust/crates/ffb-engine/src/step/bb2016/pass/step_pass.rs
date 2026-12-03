@@ -192,8 +192,6 @@ impl Step for StepPass {
             StepParameter::GotoLabelOnMissedPass(v) => { self.goto_label_on_missed_pass = v.clone(); true }
             // Java init key GOTO_LABEL_ON_SAVED_FUMBLE maps to GotoLabelOnSuccess variant
             StepParameter::GotoLabelOnSuccess(v) => { self.goto_label_on_saved_fumble = v.clone(); true }
-            StepParameter::GotoLabelOnSavedFumble(v) => { self.goto_label_on_saved_fumble = v.clone(); true }
-            StepParameter::UsingModifyingSkill(v) => { self.using_modifying_skill = Some(*v); true }
             _ => false,
         }
     }
@@ -1032,13 +1030,6 @@ mod tests {
         let mut step = make_step();
         assert!(step.set_parameter(&StepParameter::GotoLabelOnMissedPass("mp".into())));
         assert_eq!(step.goto_label_on_missed_pass.as_str(), "mp");
-    }
-
-    #[test]
-    fn set_parameter_goto_label_on_saved_fumble_accepted() {
-        let mut step = make_step();
-        assert!(step.set_parameter(&StepParameter::GotoLabelOnSavedFumble("sf".into())));
-        assert_eq!(step.goto_label_on_saved_fumble.as_str(), "sf");
     }
 
     /// Helper: build a game with a thrower player that has specific PA stats

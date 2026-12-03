@@ -106,7 +106,6 @@ impl Step for StepEndPassing {
             }
             StepParameter::InterceptorId(v) => { self.interceptor_id = v.clone(); true }
             // Java bb2020: `PassState.isDeflectionSuccessful()` gates the interception block.
-            StepParameter::DeflectionSuccessful(v) => { self.deflection_successful = *v; true }
             StepParameter::CatcherId(v) => { self.catcher_id = v.clone(); true }
             StepParameter::PassAccurate(v) => { self.pass_accurate = *v; true }
             StepParameter::PassFumble(v) => { self.pass_fumble = *v; true }

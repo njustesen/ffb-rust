@@ -289,7 +289,6 @@ impl Step for StepFoulAppearance {
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
             StepParameter::GotoLabelOnFailure(v) => { self.goto_label_on_failure = v.clone(); true }
-            StepParameter::InSelect(v) => { self.in_select = *v; true }
             _ => false,
         }
     }

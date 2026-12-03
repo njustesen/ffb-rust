@@ -147,6 +147,7 @@ impl Step for StepEndSelecting {
             StepParameter::EndTurn(v) => { self.end_turn = *v; true }
             StepParameter::FoulDefenderId(v) => { self.foul_defender_id = Some(v.clone()); true }
             StepParameter::GazeVictimId(v) => { self.gaze_victim_id = v.clone(); true }
+            // Java: HAIL_MARY_PASS (published from a client command field, FINISH_BACKLOG R5.1).
             StepParameter::HailMaryPassFlag(v) => { self.hail_mary_pass = *v; true }
             StepParameter::MoveStart(v) => { self.move_start = Some(*v); true }
             StepParameter::MoveStack(v) => { self.move_stack = v.clone(); true }

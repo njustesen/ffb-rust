@@ -68,7 +68,6 @@ impl Step for StepResolvePass {
             StepParameter::PassAccurate(v) => { self.pass_accurate = *v; true }
             StepParameter::InterceptorId(v) => { self.interceptor_id = v.clone(); true }
             // BB2020 PassState.deflectionSuccessful / interceptionSuccessful (see execute_step).
-            StepParameter::DeflectionSuccessful(v) => { self.deflection_successful = *v; true }
             StepParameter::InterceptionSuccessful(v) => { self.interception_successful = *v; true }
             StepParameter::CatcherId(v) => { self.catcher_id = v.clone(); true }
             _ => false,

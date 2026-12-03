@@ -143,7 +143,6 @@ impl Step for StepEndMoving {
             StepParameter::UsingStab(v) => { self.block_command_kinds[0] = *v; true }
             StepParameter::UsingVomit(v) => { self.block_command_kinds[1] = *v; true }
             StepParameter::UsingBreatheFire(v) => { self.block_command_kinds[2] = *v; true }
-            StepParameter::UsingChomp(v) => { self.block_command_kinds[3] = *v; true }
             StepParameter::DispatchPlayerAction(v) => {
                 self.dispatch_player_action = *v; true
             }

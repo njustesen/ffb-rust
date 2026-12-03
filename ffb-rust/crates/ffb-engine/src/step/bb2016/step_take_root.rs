@@ -92,7 +92,6 @@ impl Step for StepTakeRoot {
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            StepParameter::OldPlayerState(v) => { self.old_player_state = Some(*v); true }
             _ => false,
         }
     }
@@ -426,14 +425,6 @@ mod tests {
     }
 
     /// set_parameter accepts OldPlayerState.
-    #[test]
-    fn set_parameter_old_player_state_accepted() {
-        let mut step = StepTakeRoot::new();
-        let state = PlayerState::new(PS_STANDING);
-        assert!(step.set_parameter(&StepParameter::OldPlayerState(state)));
-        assert!(step.old_player_state.is_some());
-    }
-
     /// Unrecognised parameter is rejected.
     #[test]
     fn set_parameter_returns_false_for_unknown() {
