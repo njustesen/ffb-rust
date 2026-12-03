@@ -301,7 +301,8 @@ mod tests {
     #[test]
     fn used_skill_is_excluded_and_other_candidate_returned() {
         // With Catch already used, the CATCH lookup must fall through to MonstrousMouth.
-        let mut game = make_game();
+        // Java: bb2016/MonstrousMouth and bb2020/MonstrousMouth register CATCH -> MONSTROUS_MOUTH.
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
         game.set_turn_mode(TurnMode::Regular);
         add_player_with_skills(&mut game, "p1", &[SkillId::Catch, SkillId::MonstrousMouth]);
         game.acting_player.player_id = Some("p1".into());
@@ -312,5 +313,18 @@ mod tests {
             .expect("MonstrousMouth must still offer a CATCH reroll");
         assert_eq!(source.name, "MonstrousMouth");
         assert_eq!(source.priority, 1);
+    }
+
+    #[test]
+    fn the_bb2025_monstrous_mouth_is_no_catch_reroll_source() {
+        // Java: bb2025/MonstrousMouth registers no re-roll source.
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        add_player_with_skills(&mut game, "p1", &[SkillId::Catch, SkillId::MonstrousMouth]);
+        game.acting_player.player_id = Some("p1".into());
+        if let Some(p) = game.team_home.player_mut("p1") {
+            p.used_skills.insert(SkillId::Catch);
+        }
+        assert!(find_skill_reroll_source(&game, "CATCH").is_none());
     }
 }

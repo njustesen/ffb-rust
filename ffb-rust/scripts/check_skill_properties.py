@@ -26,6 +26,17 @@ TABLE = ROOT / "crates/ffb-model/src/enums/skill_id.rs"
 EDS = {"BB2016": "Bb2016", "BB2020": "Bb2020", "BB2025": "Bb2025"}
 # Java class name -> SkillId variant, where Rust has one variant for two spellings.
 RENAMED = {"Bloodlust": "BloodLust", "Claws": "Claw"}
+# Java ReRolledActions constant -> the action string the Rust table uses.
+RR_NAMES = {"GO_FOR_IT": "GFI", "RUSH": "GFI", "PICK_UP": "PICKUP"}
+# Open, on purpose: (skill, edition, kind, name) -> why.
+KNOWN = {
+    ("Brawler", "Bb2020", "re-rolls", "SINGLE_BOTH_DOWN"),
+    ("Pro", "Bb2016", "re-rolls", "SINGLE_DIE_PER_ACTIVATION"),
+    ("Pro", "Bb2020", "re-rolls", "SINGLE_DIE_PER_ACTIVATION"),
+    ("LordOfChaos", "Bb2020", "re-rolls", "SINGLE_BLOCK_DIE"),
+}
+KNOWN_WHY = ("registered by the bb2025 class only; the bb2020 StepBlockRoll twin still resolves it "
+             "through the shared re-roll table (port bb2020/block/StepBlockRoll.java first, R4.2c)")
 
 
 def strip(text):
@@ -55,7 +66,21 @@ def rust_tables():
         for s in re.findall(r"SkillId::(\w+)", m.group(1)):
             base.setdefault(s, props)
     variants = set(re.findall(r"SkillId::(\w+)", text))
-    return per_ed, base, variants
+    # conflicting properties: per edition, default none
+    conflicts = {}
+    for m in re.finditer(r"\(\s*SkillId::(\w+)\s*,\s*([^)]*?)\)\s*=>\s*&\[([^\]]*)\]",
+                         fn_body(text, "conflicting_properties_for")):
+        for ed in re.findall(r"Rules::(\w+)", m.group(2)):
+            conflicts.setdefault((m.group(1), ed), set(re.findall(r'"(\w+)"', m.group(3))))
+    # re-roll sources: the re-rolled ACTION names, per edition falling back to the base table
+    rr_ed, rr_base = {}, {}
+    for m in re.finditer(r"\(\s*SkillId::(\w+)\s*,\s*([^)]*?)\)\s*=>\s*&\[([^\]]*)\]", fn_body(text, "reroll_sources_for")):
+        for ed in re.findall(r"Rules::(\w+)", m.group(2)):
+            rr_ed.setdefault((m.group(1), ed), set(re.findall(r'\("(\w+)"', m.group(3))))
+    for m in re.finditer(r"((?:SkillId::\w+\s*\|?\s*)+)=>\s*&\[([^\]]*)\]", fn_body(text, "reroll_sources")):
+        for s in re.findall(r"SkillId::(\w+)", m.group(1)):
+            rr_base.setdefault(s, set(re.findall(r'\("(\w+)"', m.group(2))))
+    return per_ed, base, variants, conflicts, rr_ed, rr_base
 
 
 def java_class(path):
@@ -77,7 +102,9 @@ def java_class(path):
         cancel = "CancelSkillProperty" in body
         for p in re.findall(r"NamedProperties\.(\w+)", body):
             props.add("cancels" + p[0].upper() + p[1:] if cancel else p)
-    return eds, props
+    conflicts = set(re.findall(r"registerConflictingProperty\s*\(\s*NamedProperties\.(\w+)", text))
+    rerolls = {RR_NAMES.get(r, r) for r in re.findall(r"registerRerollSource\s*\(\s*ReRolledActions\.(\w+)", text)}
+    return eds, props, conflicts, rerolls
 
 
 def main():
@@ -85,7 +112,7 @@ def main():
     ap.add_argument("--edition")
     ap.add_argument("--rust-only", action="store_true")
     a = ap.parse_args()
-    per_ed, base, variants = rust_tables()
+    per_ed, base, variants, r_conf, rr_ed, rr_base = rust_tables()
     n = bad = 0
     totals = defaultdict(int)
     unknown = []
@@ -93,7 +120,7 @@ def main():
         got = java_class(jf)
         if got is None:
             continue
-        eds, jprops = got
+        eds, jprops, jconf, jrr = got
         skill = RENAMED.get(jf.stem, jf.stem)
         rel = jf.relative_to(JAVA).as_posix()
         if skill not in variants:
@@ -113,6 +140,18 @@ def main():
             if only_r and a.rust_only:
                 rows.append("   only in Rust: " + ", ".join(only_r))
             totals["only in Rust"] += len(only_r)
+            for kind, j, r in (("conflicts", jconf, r_conf.get((skill, ed), set())),
+                               ("re-rolls", jrr, rr_ed.get((skill, ed), rr_base.get(skill, set())))):
+                if j - r:
+                    rows.append(f"   {kind} only in Java: " + ", ".join(sorted(j - r)))
+                    totals["only in Java"] += len(j - r)
+                    only_j = only_j or sorted(j - r)
+                extra = {x for x in r - j if (skill, ed, kind, x) not in KNOWN}
+                totals["known (only in Rust, tracked)"] += len(r - j) - len(extra)
+                if extra:
+                    totals["only in Rust"] += len(extra)
+                    if a.rust_only:
+                        rows.append(f"   {kind} only in Rust: " + ", ".join(sorted(extra)))
             if rows:
                 bad += bool(only_j)
                 print(f"{skill} [{ed.lower()}]  {rel}")

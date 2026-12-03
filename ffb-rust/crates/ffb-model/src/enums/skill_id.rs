@@ -1237,6 +1237,16 @@ impl SkillId {
             (SkillId::Shadowing, Rules::Bb2020) => &["movesRandomly"],
             (SkillId::EyeGouge, Rules::Bb2025 | Rules::Common) => &["movesRandomly"],
             (SkillId::HitAndRun, Rules::Bb2025 | Rules::Common) => &["movesRandomly"],
+            // The rest of Java's registerConflictingProperty calls (scripts/check_skill_properties.py).
+            // In a game only Grab's and Brawler's conflicts are consulted; the others decide which
+            // skills a player may be given.
+            (SkillId::Leap, Rules::Bb2025 | Rules::Common) => &["movesRandomly"],
+            (SkillId::Shadowing, Rules::Bb2025 | Rules::Common) => &["movesRandomly"],
+            (SkillId::SteadyFooting, Rules::Bb2025 | Rules::Common) => &["movesRandomly"],
+            (SkillId::DivingTackle, Rules::Bb2020 | Rules::Bb2025 | Rules::Common) => &["movesRandomly"],
+            (SkillId::Frenzy, Rules::Bb2020 | Rules::Bb2025 | Rules::Common) => &["canPushBackToAnySquare", "movesRandomly"],
+            (SkillId::MultipleBlock, Rules::Bb2020 | Rules::Bb2025 | Rules::Common) => &["movesRandomly"],
+            (SkillId::OnTheBall, Rules::Bb2020 | Rules::Bb2025 | Rules::Common) => &["movesRandomly"],
             _ => &[],
         }
     }
@@ -1819,6 +1829,19 @@ impl SkillId {
         match (self, rules) {
             // Java: bb2016/Swoop and bb2020/Swoop register NO re-roll source.
             (SkillId::Swoop, Rules::Bb2016 | Rules::Bb2020) => &[],
+            // Java: bb2016/MonstrousMouth and bb2020/MonstrousMouth register CATCH; the bb2025
+            // class registers no re-roll source.
+            (SkillId::MonstrousMouth, Rules::Bb2025 | Rules::Common) => &[],
+            // Java: bb2020/special/TheBallista registers PASS and THROW_TEAM_MATE; KICK_TEAM_MATE
+            // is added by the bb2025 class.
+            (SkillId::TheBallista, Rules::Bb2020) => &[("PASS", 2), ("THROW_TEAM_MATE", 2)],
+            // Java: only bb2025/Kick registers the punt re-rolls; mixed/Kick (BB2016, BB2020) none.
+            (SkillId::Kick, Rules::Bb2016 | Rules::Bb2020) => &[],
+            // NOT yet per edition, on purpose (scripts/check_skill_properties.py lists them):
+            // Brawler (SINGLE_BOTH_DOWN), Pro (SINGLE_DIE_PER_ACTIVATION) and Lord of Chaos
+            // (SINGLE_BLOCK_DIE) are registered by their bb2025 classes only, but the bb2020
+            // StepBlockRoll twin still finds them through this table. Port
+            // bb2020/block/StepBlockRoll.java's own lookups first (FINISH_BACKLOG R4.2c).
             _ => self.reroll_sources(),
         }
     }
