@@ -1212,6 +1212,21 @@ Tackle. Fixed in `bb2025/move_/step_move_dodge.rs` with a test (`2f4524cde`).
 Lesson for R8: the star and skill suites run ONE seed per cell. Six Grim Ironjaw bb2025
 cells are 20 / 20 on steps and reports on `5ec1da263`.
 
+**`scripts/star_seeds.py`, first sample (180 star cells × 20 seeds on the cert15 build):
+179 green, 1 red.** Renegades + Withergrasp Doubledrool v nippon bb2020 seed 15: Java's
+`WatchOutBehaviour` is the same `AbstractDodgingBehaviour` as Dodge, so a risky push (chain
+push, side line, own half on the first turn) asks the coach whether to use Watch Out!; Rust
+asked for Dodge only and applied Watch Out! silently. Fixed in `mixed/step_block_dodge.rs`
+with a test (`1f93359e9`; three Withergrasp cells 20 / 20). cert15 was frozen before this
+fix: a star cell with Withergrasp can be red there for this reason. A second sample (up to
+900 cells, same verdict log) runs on the head build until 07:00.
+
+Also after the freeze, gated green (20 + 10 cells): bb2020 `StepApplyKickoffResult` without
+Charge / Dodgy Snack / the bb2025 Solid Defence choice (`f5aefca85`); bb2016 `StepEndTurn`:
+the NO_PLAYERS_TO_FIELD drive, the bribes question put again after a failed bribe, no Star
+of the Show (`199a2b4f3`, `718c6ab8d`). bb2016 `StepEndTurn` still wants the full
+method-by-method read (its executeStep is restructured around measured parity facts).
+
 Gates (20 seeds, steps and reports identical): 28 cells `ec6bd1784` (undead, necromantic,
 nurgle, khemri, vampire in bb2016 and bb2020), 24 cells `a7b9f344c` (goblin, ogre, halfling,
 snotling, underworld: throw and kick team-mate, swoop), 8 Grim Ironjaw bb2020 cells
