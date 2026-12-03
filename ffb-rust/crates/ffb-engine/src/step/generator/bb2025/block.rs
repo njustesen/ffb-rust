@@ -72,10 +72,15 @@ impl Block {
         seq.add(StepId::InitBlocking, init_params);
 
         // 2 [ACTIVATION(END_BLOCKING; SET_DEFENDER)]
+        // `generator/bb2020/Block.java:30-39`: the hand-written activation has no
+        // STEADY_FOOTING and lists SET_DEFENDER(blockDefenderId) unconditionally. The builder
+        // was not told the edition here, so a BB2020 block got the BB2025 activation.
         ActivationSequenceBuilder::new()
+            .with_rules(params.rules)
             .with_failure_label(fl)
             .with_old_defender(params.block_defender_id.clone())
             .with_eventual_defender(params.block_defender_id.clone())
+            .set_defender_always(params.rules == Rules::Bb2020)
             .add_to(&mut seq);
 
         // 3 FOUL_APPEARANCE
