@@ -117,11 +117,6 @@ impl Step for StepBlockRoll {
                 self.re_roll_source = Some("Brawler".into());
                 self.re_rolled_action = Some("BLOCK".into());
             }
-            // Java: CLIENT_USE_HATRED
-            Action::UseHatred => {
-                self.re_roll_source = Some("Hatred".into());
-                self.re_rolled_action = Some("BLOCK".into());
-            }
             // Java: CLIENT_USE_PRO_RE_ROLL_FOR_BLOCK
             Action::UseProReRollForBlock { die_index } => {
                 self.re_rolled_action = Some("BLOCK".into());
@@ -204,12 +199,6 @@ fn canon_source(source: &str) -> &str {
 impl StepBlockRoll {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         if self.block_result.is_some() {
-            // Java: getGameState().removeAdditionalAssist(game.getActingTeam().getId())
-            if game.home_playing {
-                game.home_additional_assists = 0;
-            } else {
-                game.away_additional_assists = 0;
-            }
             let block_result = self.block_result.unwrap();
             // Coverage event: one BlockRoll per resolved block action, carrying the final
             // dice (post-reroll), the chosen die index (drives the Skull/BothDown/Pushback/
@@ -600,33 +589,6 @@ impl StepBlockRoll {
         }
     }
 
-    /// Java: handleImplicitReRollIndex(actingPlayer, BlockResult resultToReplace).
-    ///
-    /// Rolls one new block die, then finds the first die in block_roll that matches
-    /// resultToReplace and replaces it. BRAWLER uses BothDown; HATRED uses Skull.
-    fn handle_implicit_reroll_index(&mut self, game: &mut Game, rng: &mut GameRng, result_to_replace: BlockResult) {
-        let rerolled_die = rng.d6();
-        // Java: addReport(new ReportBlockReRoll(new int[]{rerolledDie}, player.getPlayerId(), getReRollSource()))
-        game.report_list.add(ReportBlockReRoll::new(
-            vec![rerolled_die],
-            game.acting_player.player_id.clone(),
-            self.re_roll_source.as_deref().map(ReRollSource::new),
-        ));
-        // Java: for (int i = 0; i < fBlockRoll.length; i++) { if (factory.forRoll(fBlockRoll[i]) == resultToReplace) { dieIndex = i; break; } }
-        for i in 0..self.block_roll.len() {
-            if block_result_for_roll(self.block_roll[i]) == result_to_replace {
-                self.die_index = i as i32;
-                break;
-            }
-        }
-        // Java: if (dieIndex >= 0) { fBlockRoll = Arrays.copyOf(...); fBlockRoll[dieIndex] = rerolledDie; }
-        if self.die_index >= 0 {
-            if let Some(slot) = self.block_roll.get_mut(self.die_index as usize) {
-                *slot = rerolled_die;
-            }
-        }
-    }
-
     /// Java: handleInitialRollAndReRollWithExplicitSelection(game, actingPlayer).
     ///
     /// Computes the number of block dice (if not yet set), then either performs a
@@ -710,9 +672,12 @@ impl StepBlockRoll {
                 }
                 self.re_rolled_dice_indexes.push(self.die_index);
             }
-        } else if canon_source(source) == "SavageBlow" && !self.dice_indexes.is_empty() {
-            // Java: markSkillUsed(canReRollAnyNumberOfBlockDice), roll diceIndexes.length dice,
-            // replace each position (bb2020 also records each in reRolledDiceIndexes).
+        } else if canon_source(source) == "SavageBlow" {
+            // Java: `else if (SAVAGE_BLOW) { if (diceIndexes != null) { .. } }` -- markSkillUsed(
+            // canReRollAnyNumberOfBlockDice), roll diceIndexes.length dice, replace each position
+            // and record it in reRolledDiceIndexes. The source is only ever set by the command
+            // that also sets the indexes, so they are never null here; an EMPTY selection marks
+            // the skill, rolls nothing and reports an empty re-roll -- never a fresh roll.
             let pid = game.acting_player.player_id.clone().unwrap_or_default();
             let skill = game.player(&pid)
                 .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE));
@@ -1050,32 +1015,6 @@ mod tests {
 
     // ── additional_assists cleared on result ──────────────────────────────────
 
-    #[test]
-    fn home_additional_assists_cleared_when_result_published() {
-        let mut step = StepBlockRoll::new();
-        step.block_result = Some(BlockResult::Pow);
-        step.block_roll = vec![6];
-        step.nr_of_dice = 1;
-        let mut game = make_game();
-        game.home_playing = true;
-        game.home_additional_assists = 1;
-        step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(game.home_additional_assists, 0);
-    }
-
-    #[test]
-    fn away_additional_assists_cleared_when_result_published() {
-        let mut step = StepBlockRoll::new();
-        step.block_result = Some(BlockResult::Pushback);
-        step.block_roll = vec![3];
-        step.nr_of_dice = 1;
-        let mut game = make_game();
-        game.home_playing = false;
-        game.away_additional_assists = 1;
-        step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(game.away_additional_assists, 0);
-    }
-
     /// Java StepFactory: a BB2020 game builds `bb2020.block.StepBlockRoll`.
     #[test]
     fn the_driver_builds_this_class_for_bb2020() {
@@ -1107,59 +1046,7 @@ mod tests {
         assert!((1..=6).contains(&step.block_roll[1]));
     }
 
-    #[test]
-    fn brawler_no_both_down_leaves_die_index_unchanged() {
-        let mut step = StepBlockRoll::new();
-        // No BothDown in roll
-        step.block_roll = vec![1, 6, 3];
-        step.nr_of_dice = 3;
-        step.die_index = -1;
-        // Simulate: Brawler re-roll path already reached handle_implicit_reroll_index
-        let mut rng = GameRng::new(5);
-        step.handle_implicit_reroll_index(&mut make_game(), &mut rng, BlockResult::BothDown);
-        // die_index should remain -1 since no BothDown found
-        assert_eq!(step.die_index, -1);
-        // block_roll should be unchanged
-        assert_eq!(step.block_roll, vec![1, 6, 3]);
-    }
-
-    #[test]
-    fn brawler_finds_first_both_down_when_multiple() {
-        let mut step = StepBlockRoll::new();
-        // Two BothDown dice: indices 0 and 2
-        step.block_roll = vec![2, 6, 2];
-        step.die_index = -1;
-        let mut rng = GameRng::new(3);
-        step.handle_implicit_reroll_index(&mut make_game(), &mut rng, BlockResult::BothDown);
-        // Should find the FIRST BothDown (index 0)
-        assert_eq!(step.die_index, 0);
-    }
-
     // ── Hatred implicit re-roll ───────────────────────────────────────────────
-
-    #[test]
-    fn hatred_finds_skull_die_and_rerolls_it() {
-        let mut step = StepBlockRoll::new();
-        // block_roll: [1=Skull, 6=Pow, 3=Pushback]
-        step.block_roll = vec![1, 6, 3];
-        step.die_index = -1;
-        let mut rng = GameRng::new(4);
-        step.handle_implicit_reroll_index(&mut make_game(), &mut rng, BlockResult::Skull);
-        assert_eq!(step.die_index, 0);
-        // block_roll[0] should be updated
-    }
-
-    #[test]
-    fn hatred_no_skull_leaves_roll_unchanged() {
-        let mut step = StepBlockRoll::new();
-        step.block_roll = vec![2, 6, 3];
-        step.die_index = -1;
-        let original = step.block_roll.clone();
-        let mut rng = GameRng::new(2);
-        step.handle_implicit_reroll_index(&mut make_game(), &mut rng, BlockResult::Skull);
-        assert_eq!(step.die_index, -1);
-        assert_eq!(step.block_roll, original);
-    }
 
     // ── Pro/Consummate single-die re-roll ─────────────────────────────────────
 
@@ -1204,21 +1091,19 @@ mod tests {
     }
 
     #[test]
-    fn savage_blow_empty_dice_indexes_does_fresh_roll() {
-        // If no dice_indexes, fall through to fresh roll
+    fn savage_blow_with_no_die_selected_rolls_nothing() {
+        // Java: the SAVAGE_BLOW arm never falls through to `rollBlockDice(fNrOfDice)`.
         let mut step = StepBlockRoll::new();
         step.block_roll = vec![1, 2, 3];
         step.nr_of_dice = 3;
         step.dice_indexes = vec![];
         step.re_roll_source = Some("SavageBlow".into());
-        let original = step.block_roll.clone();
         let mut game = make_game();
         game.acting_player.player_id = Some("p1".into());
         let mut rng = GameRng::new(7);
         step.handle_initial_roll_and_reroll_with_explicit_selection(&mut game, &mut rng);
-        // With empty dice_indexes the else branch fires → fresh roll of 3 dice
-        // (original may or may not match; just check length is preserved)
-        assert_eq!(step.block_roll.len(), original.len());
+        assert_eq!(step.block_roll, vec![1, 2, 3]);
+        assert!(step.re_rolled_dice_indexes.is_empty());
     }
 
     // ── fresh roll ────────────────────────────────────────────────────────────
