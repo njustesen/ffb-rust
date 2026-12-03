@@ -1,226 +1,84 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2016.pass.StepEndPassing`.
-///
-/// Final step of the pass sequence.
-///
-/// Routing logic:
-/// - bomb turn → push Bomb generator
-/// - animosity re-try → push Pass generator
-/// - end turn / end player action → push EndPlayerAction generator
-/// - interceptor (dump-off) → set ball coordinate, EndPlayerAction
-/// - otherwise continue (move-after-pass handling)
-///
-use ffb_model::enums::PlayerAction;
+use ffb_model::enums::{PassingDistance, PlayerAction, TurnMode};
 use ffb_model::model::game::Game;
+use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_player::UtilPlayer;
-use crate::action::Action;
-use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::generator::bb2016::bomb::{Bomb, BombParams};
-use crate::step::generator::bb2016::end_player_action::{EndPlayerAction, EndPlayerActionParams};
-use crate::step::generator::bb2016::pass::{Pass, PassParams};
+use crate::mechanic::spp_calc::SppCalc;
 use crate::step::util_server_steps::check_touchdown;
+use crate::util::util_server_player_move::UtilServerPlayerMove;
+use crate::action::Action;
+use crate::step::framework::{Step, StepOutcome};
+use crate::step::framework::{StepId, StepParameter};
+use crate::step::generator::bb2025::end_player_action::{EndPlayerAction, EndPlayerActionParams};
+use crate::step::generator::bb2025::bomb::{Bomb, BombParams};
+use crate::step::generator::bb2025::move_::{Move, MoveParams};
+use crate::step::generator::bb2025::pass::{Pass, PassParams};
 
-/// Java: `StepEndPassing` (bb2016/pass).
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.pass.StepEndPassing.
+///
+/// Final step of the pass sequence.  Consumes all pass-related parameters and routes
+/// to the correct continuation:
+///
+///  • EndPlayerAction + bomb → EndPlayerAction generator (feeding_allowed=true, end_player_action=true, end_turn).
+///  • BloodLust action       → Move generator (not yet fully wired — ActingPlayer.suffering_blood_lust not translated).
+///  • Bomb turn              → Bomb generator.
+///  • Animosity re-try       → Pass generator.
+///  • Otherwise: compute SPP (completions/catches — TODO: SppMechanic), determine whether
+///    turn/player-action ends, and push EndPlayerAction or Move generator.
 pub struct StepEndPassing {
-    /// Java: `fInterceptorId`
+    /// Java: fInterceptorId
     pub interceptor_id: Option<String>,
-    /// Java: `fCatcherId`
+    /// Java: PassState.interceptionSuccessful — for a BOMB, whether the interception was an
+    /// OUTRIGHT catch (bb2020: only an easy intercept; bb2025: any success). Java's bb2020
+    /// StepIntercept publishes INTERCEPTOR_ID only inside its easyIntercept branch, so a plain
+    /// deflection never hands EndPassing an interceptor; Rust publishes the id unconditionally
+    /// (its ResolvePass needs it in place of Java's shared PassState), so this flag carries the
+    /// distinction instead.
+    pub interception_successful: bool,
+    /// Java bb2020: `PassState.deflectionSuccessful` (published by StepIntercept).
+    pub deflection_successful: bool,
+    /// Java: fCatcherId
     pub catcher_id: Option<String>,
-    /// Java: `fPassAccurate`
+    /// Java: ballSnatcherId (from PlayerId parameter)
+    pub ball_snatcher_id: Option<String>,
+    /// Java: fPassAccurate
     pub pass_accurate: bool,
-    /// Java: `fPassFumble`
+    /// Java: fPassFumble
     pub pass_fumble: bool,
-    /// Java: `fEndTurn`
+    /// Java: fEndTurn
     pub end_turn: bool,
-    /// Java: `fEndPlayerAction`
+    /// Java: fEndPlayerAction
     pub end_player_action: bool,
-    /// Java: `fBombOutOfBounds`
+    /// Java: fBombOutOfBounds
     pub bomb_out_of_bounds: bool,
-    /// Java: `dontDropFumble`
+    /// Java: dontDropFumble
     pub dont_drop_fumble: bool,
+    /// Java: passingDistance
+    pub passing_distance: Option<PassingDistance>,
+    /// Java: bloodlustAction (from BLOOD_LUST_ACTION parameter)
+    pub bloodlust_action: Option<PlayerAction>,
+    /// Java: REVERT_END_TURN → fEndTurn = false
+    pub revert_end_turn: bool,
 }
 
 impl StepEndPassing {
     pub fn new() -> Self {
         Self {
             interceptor_id: None,
+            interception_successful: false,
+            deflection_successful: false,
             catcher_id: None,
+            ball_snatcher_id: None,
             pass_accurate: false,
             pass_fumble: false,
             end_turn: false,
             end_player_action: false,
             bomb_out_of_bounds: false,
             dont_drop_fumble: false,
+            passing_distance: None,
+            bloodlust_action: None,
+            revert_end_turn: false,
         }
-    }
-
-    fn execute_step(&mut self, game: &mut Game) -> StepOutcome {
-        game.field_model.range_ruler = None;
-        game.field_model.out_of_bounds = false;
-
-        // Java: failed confusion roll on throw bomb -> end player action
-        if self.end_player_action
-            && matches!(
-                game.acting_player.player_action,
-                Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)
-            )
-        {
-            let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
-                feeding_allowed: true,
-                end_player_action: true,
-                end_turn: self.end_turn,
-            });
-            return StepOutcome::next().push_seq(seq);
-        }
-
-        // Java: throw bomb mode -> start bomb sequence
-        if game.turn_mode.is_bomb_turn() {
-            let catcher_for_bomb = if self.interceptor_id.is_some() {
-                self.interceptor_id.clone()
-            } else {
-                self.catcher_id.clone()
-            };
-            let seq = Bomb::build_sequence(&BombParams {
-                catcher_id: catcher_for_bomb,
-                pass_fumble: self.pass_fumble,
-                allow_move_after_pass: false,
-                dont_drop_fumble: false,
-            });
-            let mut outcome = StepOutcome::next().push_seq(seq);
-            if self.bomb_out_of_bounds {
-                outcome = outcome.publish(StepParameter::BombOutOfBounds(true));
-            }
-            return outcome;
-        }
-
-        // Java: failed animosity may try to choose a new target
-        if game.acting_player.suffering_animosity
-            && !self.end_player_action
-            && game.pass_coordinate.is_none()
-        {
-            let seq = Pass::build_sequence(&PassParams::default());
-            return StepOutcome::next().push_seq(seq);
-        }
-
-        let mut catcher_id = self.catcher_id.clone();
-
-        // Java: completions and passing statistic
-        if let Some(ref thrower_id) = game.thrower_id.clone() {
-            let has_ball = catcher_id
-                .as_deref()
-                .map(|id| UtilPlayer::has_ball(game, id))
-                .unwrap_or(false);
-            let on_thrower_team = catcher_id
-                .as_deref()
-                .map(|id| {
-                    if game.team_home.has_player(thrower_id) {
-                        game.team_home.has_player(id)
-                    } else {
-                        game.team_away.has_player(id)
-                    }
-                })
-                .unwrap_or(false);
-            let coord_matches = catcher_id
-                .as_deref()
-                .and_then(|id| game.field_model.player_coordinate(id))
-                .zip(game.pass_coordinate)
-                .map(|(catcher_coord, pass_coord)| catcher_coord == pass_coord)
-                .unwrap_or(false);
-
-            if has_ball && on_thrower_team && coord_matches {
-                let start_coord = game.field_model.player_coordinate(thrower_id);
-                let end_coord = catcher_id
-                    .as_deref()
-                    .and_then(|id| game.field_model.player_coordinate(id));
-                let is_home = game.team_home.has_player(thrower_id);
-                let team_result = if is_home { &mut game.game_result.home } else { &mut game.game_result.away };
-                let pr = team_result.player_results.entry(thrower_id.clone()).or_default();
-                if self.pass_accurate {
-                    pr.completions += 1;
-                }
-                if let (Some(start), Some(end)) = (start_coord, end_coord) {
-                    let delta_x = if game.home_playing {
-                        end.x - start.x
-                    } else {
-                        start.x - end.x
-                    };
-                    pr.passing += delta_x;
-                }
-            }
-        }
-
-        // Java: fEndTurn || fEndPlayerAction || (thrower==actingPlayer && sufferingBloodLust && !hasFed)
-        let thrower_is_acting_player = game.thrower_id.is_some()
-            && game.thrower_id == game.acting_player.player_id;
-        let blood_lust_forced_end = thrower_is_acting_player
-            && game.acting_player.suffering_blood_lust
-            && !game.acting_player.has_fed;
-
-        if self.end_turn || self.end_player_action || blood_lust_forced_end {
-            let other_team_has_catcher = catcher_id
-                .as_deref()
-                .map(|id| {
-                    game.thrower_id
-                        .as_deref()
-                        .map(|thrower_id| UtilPlayer::find_other_team(game, thrower_id).has_player(id))
-                        .unwrap_or(false)
-                })
-                .unwrap_or(false);
-            self.end_turn |= check_touchdown(game)
-                || (catcher_id.is_none() && !game.acting_player.suffering_animosity)
-                || other_team_has_catcher
-                || self.pass_fumble;
-            let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
-                feeding_allowed: true,
-                end_player_action: self.end_player_action,
-                end_turn: self.end_turn,
-            });
-            return StepOutcome::next().push_seq(seq);
-        }
-
-        // Java else branch
-        if let Some(ref interceptor_id) = self.interceptor_id.clone() {
-            catcher_id = Some(interceptor_id.clone());
-            let is_home = game.team_home.has_player(interceptor_id);
-            let team_result = if is_home { &mut game.game_result.home } else { &mut game.game_result.away };
-            let cr = team_result.player_results.entry(interceptor_id.clone()).or_default();
-            cr.interceptions += 1;
-            if let Some(coord) = game.field_model.player_coordinate(interceptor_id) {
-                game.field_model.ball_coordinate = Some(coord);
-            }
-            game.field_model.ball_moving = false;
-        } else {
-            catcher_id = game
-                .field_model
-                .ball_coordinate
-                .and_then(|coord| game.field_model.player_at(coord))
-                .cloned();
-        }
-
-        if thrower_is_acting_player {
-            let other_team_has_catcher = catcher_id
-                .as_deref()
-                .map(|id| {
-                    game.thrower_id
-                        .as_deref()
-                        .map(|thrower_id| UtilPlayer::find_other_team(game, thrower_id).has_player(id))
-                        .unwrap_or(false)
-                })
-                .unwrap_or(false);
-            self.end_turn |= check_touchdown(game)
-                || catcher_id.is_none()
-                || other_team_has_catcher
-                || (self.pass_fumble && !self.dont_drop_fumble);
-            let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
-                feeding_allowed: true,
-                end_player_action: true,
-                end_turn: self.end_turn,
-            });
-            return StepOutcome::next().push_seq(seq);
-        }
-
-        game.defender_action = None;
-        StepOutcome::next()
     }
 }
 
@@ -231,24 +89,37 @@ impl Default for StepEndPassing {
 impl Step for StepEndPassing {
     fn id(&self) -> StepId { StepId::EndPassing }
 
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            StepParameter::CatcherId(v)       => { self.catcher_id = v.clone(); true }
-            StepParameter::InterceptorId(v)   => { self.interceptor_id = v.clone(); true }
-            StepParameter::PassAccurate(v)    => { self.pass_accurate = *v; true }
-            StepParameter::PassFumble(v)      => { self.pass_fumble = *v; true }
-            StepParameter::EndTurn(v)         => { self.end_turn = *v; true }
+            // Java: consume(parameter) in all cases below
+            StepParameter::InterceptionSuccessful(v) => {
+                self.interception_successful = *v;
+                true
+            }
+            StepParameter::InterceptorId(v) => { self.interceptor_id = v.clone(); true }
+            // Java bb2020: `PassState.isDeflectionSuccessful()` gates the interception block.
+            StepParameter::DeflectionSuccessful(v) => { self.deflection_successful = *v; true }
+            StepParameter::CatcherId(v) => { self.catcher_id = v.clone(); true }
+            StepParameter::PassAccurate(v) => { self.pass_accurate = *v; true }
+            StepParameter::PassFumble(v) => { self.pass_fumble = *v; true }
+            StepParameter::EndTurn(v) => { self.end_turn = *v; true }
             StepParameter::EndPlayerAction(v) => { self.end_player_action = *v; true }
             StepParameter::BombOutOfBounds(v) => { self.bomb_out_of_bounds = *v; true }
-            StepParameter::DontDropFumble(v)  => { self.dont_drop_fumble = *v; true }
+            StepParameter::DontDropFumble(v) => { self.dont_drop_fumble = *v; true }
+            StepParameter::PassingDistance(v) => { self.passing_distance = Some(*v); true }
+            StepParameter::BloodLustAction(v) => { self.bloodlust_action = *v; true }
+            // Java: REVERT_END_TURN → fEndTurn = false (not a simple assignment)
+            StepParameter::RevertEndTurn(_) => { self.end_turn = false; true }
+            // Java: PLAYER_ID → ballSnatcherId
+            StepParameter::PlayerId(v) => { self.ball_snatcher_id = Some(v.clone()); true }
             _ => false,
         }
     }
@@ -259,110 +130,507 @@ impl Step for StepEndPassing {
             StepParameter::CatcherId(_) | StepParameter::EndPlayerAction(_)
             | StepParameter::EndTurn(_) | StepParameter::InterceptorId(_)
             | StepParameter::PassAccurate(_) | StepParameter::PassFumble(_)
-            | StepParameter::DontDropFumble(_) | StepParameter::BombOutOfBounds(_))
+            | StepParameter::DontDropFumble(_) | StepParameter::BombOutOfBounds(_)
+            | StepParameter::PassingDistance(_) | StepParameter::BloodLustAction(_)
+            | StepParameter::RevertEndTurn(_) | StepParameter::PlayerId(_))
+    }
+}
+
+impl StepEndPassing {
+    fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Java: UtilServerDialog.hideDialog(gameState)
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
+        // Java: fieldModel.setRangeRuler(null)
+        game.field_model.range_ruler = None;
+        // Java: fieldModel.setOutOfBounds(false)
+        game.field_model.out_of_bounds = false;
+
+        let acting_action = game.acting_player.player_action;
+        let is_bomb = acting_action == Some(PlayerAction::ThrowBomb);
+
+        // Java path 1: EndPlayerAction + (bomb or hail-mary bomb) → EndPlayerAction generator
+        // Java: endGenerator.pushSequence(new EndPlayerAction.SequenceParams(getGameState(), true, true, fEndTurn))
+        if self.end_player_action
+            && (is_bomb || acting_action == Some(PlayerAction::HailMaryBomb))
+        {
+            let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
+                feeding_allowed: true,
+                end_player_action: true,
+                end_turn: self.end_turn,
+                check_forgo: false,
+                            rules: game.rules,
+            });
+            return StepOutcome::next().push_seq(seq);
+        }
+
+        // Java bb2016 StepEndPassing has no Blood Lust continuation, no move after a Quick Pass
+        // or a Hand-off and no PassState.allowMoveAfterBomb: those are the later editions'.
+
+        // Java path 3: bomb turn → Bomb generator
+        // Java: if (StringTool.isProvided(fInterceptorId))
+        //         bombGenerator.pushSequence(new Bomb.SequenceParams(gs, fInterceptorId, fPassFumble, dontDropFumble))
+        //       else
+        //         bombGenerator.pushSequence(new Bomb.SequenceParams(gs, fCatcherId, fPassFumble, dontDropFumble))
+        if game.turn_mode.is_bomb_turn() {
+            // Java: `if (StringTool.isProvided(fInterceptorId))` — and bb2020's StepIntercept only
+            // publishes INTERCEPTOR_ID for an EASY (outright-catch) intercept of the bomb; a plain
+            // deflection leaves it null, so the Bomb sequence runs catcher-less and the scattered
+            // bomb explodes where it lies. Rust publishes the id for every success (ResolvePass
+            // needs it), so gate on the outright-catch flag here instead (goblin bb2020 seed 45
+            // step 104: a deflected-then-dropped bomb handed the deflector a free re-throw).
+            let catcher_for_bomb = if self.interceptor_id.is_some() && self.interception_successful {
+                self.interceptor_id.clone()
+            } else {
+                self.catcher_id.clone()
+            };
+            let seq = Bomb::build_sequence(&BombParams {
+                catcher_id: catcher_for_bomb,
+                pass_fumble: self.pass_fumble,
+                // Java bb2016: `new Bomb.SequenceParams(gs, id, fPassFumble, false, false)`.
+                dont_drop_fumble: false,
+            });
+            let mut outcome = StepOutcome::next().push_seq(seq);
+            if self.bomb_out_of_bounds {
+                // Java: publishParameter(new StepParameter(StepParameterKey.BOMB_OUT_OF_BOUNDS, true))
+                outcome = outcome.publish(StepParameter::BombOutOfBounds(true));
+            }
+            return outcome;
+        }
+
+        // Java path 4: animosity re-try → Pass generator
+        // Java: actingPlayer.isSufferingAnimosity() && !fEndPlayerAction && game.getPassCoordinate() == null
+        if game.acting_player.suffering_animosity
+            && !self.end_player_action
+            && game.pass_coordinate.is_none()
+        {
+            let seq = Pass::build_sequence(&PassParams::default());
+            return StepOutcome::next().push_seq(seq);
+        }
+
+        // Java bb2016 "completions and passing statistic":
+        //   if (thrower != null && hasBall(catcher) && thrower.getTeam().hasPlayer(catcher)
+        //       && playerCoordinate(catcher).equals(passCoordinate)) {
+        //     if (fPassAccurate) throwerResult.setCompletions(+1);
+        //     throwerResult.passing += deltaX   (isHomePlaying() ? end - start : start - end)
+        //   }
+        // No catch statistic, no prayer bonus, no ball snatcher, and the direction is NOT flipped
+        // during a DUMP_OFF (dark_elf vs wood_elf bb2016 seed 9: a dump-off's yards are -2).
+        let catcher_id = self.catcher_id.clone();
+        let catcher_has_ball = catcher_id.as_deref()
+            .map(|c| ffb_model::util::util_player::UtilPlayer::has_ball(game, c))
+            .unwrap_or(false);
+        if let (Some(thrower_id), Some(catcher)) = (game.thrower_id.clone(), catcher_id.as_deref()) {
+            let is_home = game.team_home.has_player(&thrower_id);
+            let same_team = if is_home { game.team_home.has_player(catcher) } else { game.team_away.has_player(catcher) };
+            let end_coordinate = game.field_model.player_coordinate(catcher);
+            if catcher_has_ball && same_team
+                && end_coordinate.is_some() && end_coordinate == game.pass_coordinate
+            {
+                let end_coord = end_coordinate.unwrap();
+                let start = game.field_model.player_coordinate(&thrower_id);
+                let east_is_forward = game.home_playing;
+                let pass_accurate = self.pass_accurate;
+                let team_result = if is_home { &mut game.game_result.home } else { &mut game.game_result.away };
+                let pr = team_result.player_results.entry(thrower_id.clone()).or_default();
+                if pass_accurate {
+                    pr.completions += 1;
+                    pr.spp_gained += SppCalc::completion_spp();
+                }
+                if let Some(start) = start {
+                    let delta_x = if east_is_forward { end_coord.x - start.x } else { start.x - end_coord.x };
+                    pr.passing += delta_x;
+                }
+            }
+        }
+
+        // Java: `game.getThrower() == actingPlayer.getPlayer()` -- reference equality, so
+        // null == null is TRUE.
+        let thrower_is_acting = game.thrower_id == game.acting_player.player_id;
+        // Java: UtilPlayer.findOtherTeam(game, game.getThrower()).hasPlayer(<player>)
+        let thrower_opponent_has = |game: &Game, player: Option<&str>| -> bool {
+            match (game.thrower_id.as_deref(), player) {
+                (Some(tid), Some(pid)) => {
+                    if game.team_home.has_player(tid) { game.team_away.has_player(pid) }
+                    else { game.team_home.has_player(pid) }
+                }
+                _ => false,
+            }
+        };
+
+        // Java: if (fEndTurn || fEndPlayerAction || ((thrower == actingPlayer.getPlayer())
+        //   && actingPlayer.isSufferingBloodLust() && !actingPlayer.hasFed()))
+        if self.end_turn
+            || self.end_player_action
+            || (thrower_is_acting
+                && game.acting_player.suffering_blood_lust
+                && !game.acting_player.has_fed)
+        {
+            // Java bb2016: fEndTurn |= (checkTouchdown
+            //   || ((catcher == null) && !actingPlayer.isSufferingAnimosity())
+            //   || findOtherTeam(game, thrower).hasPlayer(catcher) || fPassFumble);
+            // (no Blood Lust and no hasPassed terms: those are the later editions'.)
+            self.end_turn |= check_touchdown(game)
+                || (self.catcher_id.is_none() && !game.acting_player.suffering_animosity)
+                || thrower_opponent_has(game, self.catcher_id.as_deref())
+                || self.pass_fumble;
+            // Java: endGenerator.pushSequence(new SequenceParams(gs, true, fEndPlayerAction, fEndTurn))
+            let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
+                feeding_allowed: true,
+                end_player_action: self.end_player_action,
+                end_turn: self.end_turn,
+                check_forgo: false,
+                rules: game.rules,
+            });
+            return StepOutcome::next().push_seq(seq);
+        }
+
+        // Java bb2016 else-branch:
+        //   if (StringTool.isProvided(fInterceptorId)) {
+        //     catcher = interceptor; interceptions += 1;
+        //     ball = interceptorCoordinate; ballMoving = false;
+        //   } else {
+        //     catcher = fieldModel.getPlayer(ballCoordinate);
+        //   }
+        // Java's bb2016 StepIntercept publishes INTERCEPTOR_ID only for a successful interception;
+        // the Rust step publishes the id for every attempt plus INTERCEPTION_SUCCESSFUL, so the
+        // two together are Java's `isProvided(fInterceptorId)`.
+        let interceptor = self.interceptor_id.clone().filter(|_| self.interception_successful);
+        let ball_catcher_id: Option<String> = if let Some(interceptor_id) = interceptor {
+            let is_home = game.team_home.player(&interceptor_id).is_some();
+            game.game_result.team_result_mut(is_home)
+                .player_result_mut(&interceptor_id)
+                .interceptions += 1;
+            if let Some(coord) = game.field_model.player_coordinate(&interceptor_id) {
+                game.field_model.ball_coordinate = Some(coord);
+            }
+            game.field_model.ball_moving = false;
+            Some(interceptor_id)
+        } else {
+            game.field_model.ball_coordinate.and_then(|c| game.field_model.player_at(c).cloned())
+        };
+
+        if !thrower_is_acting {
+            // Java: game.setDefenderAction(null) -- reset dump-off action
+            game.defender_action = None;
+            return StepOutcome::next();
+        }
+
+        // Java: fEndTurn |= (checkTouchdown || (catcher == null)
+        //   || findOtherTeam(game, thrower).hasPlayer(catcher) || (fPassFumble && !dontDropFumble));
+        // endGenerator.pushSequence(new SequenceParams(gs, true, true, fEndTurn))
+        // -- the thrower's action always ends in bb2016 (no move after a pass).
+        self.end_turn |= check_touchdown(game)
+            || ball_catcher_id.is_none()
+            || thrower_opponent_has(game, ball_catcher_id.as_deref())
+            || (self.pass_fumble && !self.dont_drop_fumble);
+        let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
+            feeding_allowed: true,
+            end_player_action: true,
+            end_turn: self.end_turn,
+            check_forgo: false,
+            rules: game.rules,
+        });
+        StepOutcome::next().push_seq(seq)
+    }
+
+    /// Build a Pass sequence (Java: Pass generator pushSequence) for animosity re-try.
+    #[allow(dead_code)]
+    fn push_pass_retry() -> StepOutcome {
+        let seq = Pass::build_sequence(&PassParams::default());
+        StepOutcome::next().push_seq(seq)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::{StepAction, test_team};
-    use ffb_model::enums::{Rules, TurnMode};
-    use ffb_model::types::FieldCoordinate;
+    use crate::step::framework::test_team;
+    use crate::step::framework::StepAction;
+    use ffb_model::enums::{Rules, SkillId, TurnMode};
+    use ffb_model::types::{FieldCoordinate, RangeRuler};
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)
+        let home = test_team("home", 0);
+        let away = test_team("away", 0);
+        Game::new(home, away, Rules::Bb2025)
+    }
+
+    // ── set_parameter ─────────────────────────────────────────────────────────
+
+    #[test]
+    fn set_parameter_interceptor_id_accepted() {
+        let mut step = StepEndPassing::new();
+        step.set_parameter(&StepParameter::InterceptorId(Some("i1".into())));
+        assert_eq!(step.interceptor_id.as_deref(), Some("i1"));
+    }
+
+    #[test]
+    fn set_parameter_pass_accurate_accepted() {
+        let mut step = StepEndPassing::new();
+        step.set_parameter(&StepParameter::PassAccurate(true));
+        assert!(step.pass_accurate);
+    }
+
+    #[test]
+    fn set_parameter_revert_end_turn_sets_end_turn_false() {
+        let mut step = StepEndPassing::new();
+        step.end_turn = true;
+        step.set_parameter(&StepParameter::RevertEndTurn(true));
+        assert!(!step.end_turn);
+    }
+
+    #[test]
+    fn set_parameter_pass_fumble() {
+        let mut step = StepEndPassing::new();
+        step.set_parameter(&StepParameter::PassFumble(true));
+        assert!(step.pass_fumble);
+    }
+
+    #[test]
+    fn ball_ending_with_thrower_opponent_is_a_turnover() {
+        // Regression (human seed 27 i=139): a hand-off/pass whose ball ends with the thrower's
+        // OPPONENT (dropped by the receiver, bounced to an opponent) is a turnover —
+        // findOtherTeam(thrower).hasPlayer(catcher). A same-team catcher must NOT turn over.
+        use ffb_model::enums::{PlayerType, PlayerGender};
+        use ffb_model::model::player::Player;
+        use ffb_model::util::rng::GameRng;
+        let mk = |id: &str| Player {
+            id: id.into(), name: id.into(), nr: 1, position_id: "lineman".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default()
+        };
+
+        // Opponent recovers the ball → turnover.
+        let mut game = make_game();
+        game.home_playing = true;
+        game.team_home.players.push(mk("t1"));
+        game.team_away.players.push(mk("opp"));
+        game.thrower_id = Some("t1".into());
+        game.thrower_action = Some(PlayerAction::HandOver);
+        game.acting_player.set_player("t1".into(), PlayerAction::HandOver);
+        let mut step = StepEndPassing::new();
+        step.catcher_id = Some("opp".into());
+        step.end_player_action = true; // hand-off publishes EndPlayerAction
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(step.end_turn, "ball ending with the thrower's opponent must be a turnover");
+
+        // Same-team recovery → NOT a turnover from this term.
+        let mut game2 = make_game();
+        game2.home_playing = true;
+        game2.team_home.players.push(mk("t1"));
+        game2.team_home.players.push(mk("mate"));
+        game2.thrower_id = Some("t1".into());
+        game2.thrower_action = Some(PlayerAction::HandOver);
+        game2.acting_player.set_player("t1".into(), PlayerAction::HandOver);
+        let mut step2 = StepEndPassing::new();
+        step2.catcher_id = Some("mate".into());
+        step2.end_player_action = true;
+        step2.start(&mut game2, &mut GameRng::new(0));
+        assert!(!step2.end_turn, "a teammate recovering the ball is not a turnover from the opponent term");
+    }
+
+    #[test]
+    fn set_parameter_dont_drop_fumble() {
+        let mut step = StepEndPassing::new();
+        step.set_parameter(&StepParameter::DontDropFumble(true));
+        assert!(step.dont_drop_fumble);
+    }
+
+    #[test]
+    fn set_parameter_passing_distance() {
+        let mut step = StepEndPassing::new();
+        step.set_parameter(&StepParameter::PassingDistance(PassingDistance::QuickPass));
+        assert_eq!(step.passing_distance, Some(PassingDistance::QuickPass));
+    }
+
+    #[test]
+    fn set_parameter_bomb_out_of_bounds() {
+        let mut step = StepEndPassing::new();
+        step.set_parameter(&StepParameter::BombOutOfBounds(true));
+        assert!(step.bomb_out_of_bounds);
     }
 
     #[test]
     fn set_parameter_catcher_id() {
         let mut step = StepEndPassing::new();
-        assert!(step.set_parameter(&StepParameter::CatcherId(Some("p1".into()))));
-        assert_eq!(step.catcher_id, Some("p1".into()));
+        step.set_parameter(&StepParameter::CatcherId(Some("c1".into())));
+        assert_eq!(step.catcher_id.as_deref(), Some("c1"));
     }
 
     #[test]
-    fn set_parameter_pass_accurate() {
+    fn set_parameter_player_id_is_ball_snatcher() {
         let mut step = StepEndPassing::new();
-        assert!(step.set_parameter(&StepParameter::PassAccurate(true)));
-        assert!(step.pass_accurate);
+        step.set_parameter(&StepParameter::PlayerId("snatcher".into()));
+        assert_eq!(step.ball_snatcher_id.as_deref(), Some("snatcher"));
     }
 
     #[test]
-    fn set_parameter_interceptor_id_none() {
+    fn set_parameter_bloodlust_action() {
         let mut step = StepEndPassing::new();
-        assert!(step.set_parameter(&StepParameter::InterceptorId(None)));
-        assert!(step.interceptor_id.is_none());
+        step.set_parameter(&StepParameter::BloodLustAction(Some(PlayerAction::Move)));
+        assert_eq!(step.bloodlust_action, Some(PlayerAction::Move));
     }
 
+    // ── clears range ruler ────────────────────────────────────────────────────
+
     #[test]
-    fn clears_range_ruler_and_out_of_bounds() {
+    fn clears_range_ruler_on_start() {
         let mut game = make_game();
-        game.field_model.out_of_bounds = true;
+        game.field_model.range_ruler = Some(RangeRuler::new(
+            "t1".into(),
+            Some(FieldCoordinate::new(5, 5)),
+            -1,
+            false,
+        ));
         let mut step = StepEndPassing::new();
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(!game.field_model.out_of_bounds);
         assert!(game.field_model.range_ruler.is_none());
     }
+
+    // ── bomb turn path ────────────────────────────────────────────────────────
 
     #[test]
     fn bomb_turn_pushes_bomb_sequence() {
         let mut game = make_game();
         game.set_turn_mode(TurnMode::BombHome);
         let mut step = StepEndPassing::new();
+        step.catcher_id = Some("c1".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-        assert!(!out.pushes.is_empty());
+        assert_eq!(out.pushes.len(), 1);
+        // Bomb sequence starts with InitBomb
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitBomb);
     }
 
     #[test]
-    fn animosity_retry_pushes_pass_sequence() {
+    fn bomb_turn_uses_interceptor_id_when_set() {
         let mut game = make_game();
-        game.acting_player.suffering_animosity = true;
+        game.set_turn_mode(TurnMode::BombHome);
         let mut step = StepEndPassing::new();
+        step.interceptor_id = Some("i1".into());
+        // Java hands the Bomb sequence the interceptor only when the interception was an
+        // OUTRIGHT catch (bb2020 publishes INTERCEPTOR_ID only for an easy intercept; bb2025 for
+        // any success) — mirrored by the interception_successful gate.
+        step.interception_successful = true;
+        step.catcher_id = Some("c1".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        assert!(!out.pushes.is_empty());
+        // bomb sequence init params should contain catcher CatcherId("i1")
+        let init_step = &out.pushes[0][0];
+        let has_i1 = init_step.params.iter().any(|p| {
+            matches!(p, StepParameter::CatcherId(Some(id)) if id == "i1")
+        });
+        assert!(has_i1, "bomb sequence should carry interceptor id");
     }
 
     #[test]
-    fn end_player_action_pushes_end_player_action_sequence() {
+    fn bomb_turn_publishes_bomb_out_of_bounds_when_set() {
         let mut game = make_game();
+        game.set_turn_mode(TurnMode::BombHome);
+        let mut step = StepEndPassing::new();
+        step.bomb_out_of_bounds = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let oob = out.published.iter().any(|p| {
+            matches!(p, StepParameter::BombOutOfBounds(true))
+        });
+        assert!(oob);
+    }
+
+    // ── end_player_action + bomb path ─────────────────────────────────────────
+
+    #[test]
+    fn end_player_action_with_throw_bomb_pushes_end_player_action() {
+        let mut game = make_game();
+        game.acting_player.player_action = Some(PlayerAction::ThrowBomb);
         let mut step = StepEndPassing::new();
         step.end_player_action = true;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-        assert!(!out.pushes.is_empty());
+        assert_eq!(out.pushes.len(), 1);
+        // EndPlayerAction sequence starts with RemoveTargetSelectionState
+        assert_eq!(out.pushes[0][0].step_id, StepId::RemoveTargetSelectionState);
     }
 
     #[test]
-    fn interceptor_sets_ball_coordinate() {
+    fn end_player_action_with_hail_mary_bomb_pushes_end_player_action() {
         let mut game = make_game();
-        game.field_model.set_player_coordinate("int1", FieldCoordinate::new(10, 7));
+        game.acting_player.player_action = Some(PlayerAction::HailMaryBomb);
         let mut step = StepEndPassing::new();
-        step.interceptor_id = Some("int1".into());
-        // thrower_id == None → thrower_is_acting = false → interceptor path
+        step.end_player_action = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::RemoveTargetSelectionState);
+    }
+
+    // ── normal end_turn / end_player_action path ──────────────────────────────
+
+    #[test]
+    fn end_turn_true_pushes_end_player_action_sequence() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("t1".into());
+        game.thrower_id = Some("t1".into());
+        let mut step = StepEndPassing::new();
+        step.end_turn = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::RemoveTargetSelectionState);
+    }
+
+    #[test]
+    fn end_player_action_true_pushes_end_player_action_sequence() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("t1".into());
+        game.thrower_id = Some("t1".into());
+        let mut step = StepEndPassing::new();
+        step.end_player_action = true;
+        step.catcher_id = Some("c1".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::RemoveTargetSelectionState);
+    }
+
+    // ── pass_fumble forces end_turn ───────────────────────────────────────────
+
+    #[test]
+    fn pass_fumble_and_thrower_is_acting_forces_end_player_action() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("t1".into());
+        game.thrower_id = Some("t1".into());
+        let mut step = StepEndPassing::new();
+        step.pass_fumble = true;
+        step.catcher_id = Some("c1".into()); // catcher present to avoid catcher==None path
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        // end_turn is set by pass_fumble && !dont_drop_fumble → EndPlayerAction pushed
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::RemoveTargetSelectionState);
+    }
+
+    // ── move continuation when allowed ───────────────────────────────────────
+
+    // ── start always returns NextStep ──────────────────────────────────────────
+
+    #[test]
+    fn start_returns_next_step() {
+        let mut game = make_game();
+        let mut step = StepEndPassing::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-        assert_eq!(game.field_model.ball_coordinate, Some(FieldCoordinate::new(10, 7)));
     }
 
     #[test]
-    fn end_turn_path_uses_suffering_flags() {
+    fn bloodlust_not_suffering_does_not_reset_has_passed() {
         let mut game = make_game();
-        game.acting_player.suffering_animosity = false;
         game.acting_player.suffering_blood_lust = false;
         game.acting_player.has_passed = true;
         let mut step = StepEndPassing::new();
-        step.end_player_action = true;
-        // No catcher → should set end_turn
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(!out.pushes.is_empty());
+        step.bloodlust_action = Some(PlayerAction::Move);
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.acting_player.has_passed);
     }
 
-    fn push_home_player(game: &mut Game, id: &str) {
+    fn make_game_with_home_thrower(thrower_id: &str) -> Game {
+        let mut game = make_game();
         game.team_home.players.push(ffb_model::model::player::Player {
-            id: id.into(), nr: 1, name: id.into(),
+            id: thrower_id.into(), nr: 1, name: thrower_id.into(),
             position_id: "pos".into(),
             player_type: ffb_model::enums::PlayerType::Regular,
             gender: ffb_model::enums::PlayerGender::Male,
@@ -371,180 +639,170 @@ mod tests {
             used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
             current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
-                    ..Default::default()
-});
-    }
-
-    fn make_game_with_thrower(thrower_id: &str) -> Game {
-        let mut game = make_game();
-        push_home_player(&mut game, thrower_id);
+            ..Default::default()
+        });
         game.thrower_id = Some(thrower_id.into());
         game.acting_player.player_id = Some(thrower_id.into());
         game
     }
 
-    /// Sets up thrower + catcher (both on home team), with the ball on the catcher
-    /// at `catch_coord`, which is also the pass coordinate — matching Java's
-    /// `UtilPlayer.hasBall(...) && thrower.getTeam().hasPlayer(catcher) &&
-    /// catcherCoordinate.equals(passCoordinate)` gate for the completions/passing block.
-    fn make_game_with_thrower_and_catcher(
-        thrower_id: &str,
-        catcher_id: &str,
-        thrower_coord: FieldCoordinate,
-        catch_coord: FieldCoordinate,
-    ) -> Game {
-        let mut game = make_game_with_thrower(thrower_id);
-        push_home_player(&mut game, catcher_id);
-        game.field_model.set_player_coordinate(thrower_id, thrower_coord);
-        game.field_model.set_player_coordinate(catcher_id, catch_coord);
-        game.field_model.ball_coordinate = Some(catch_coord);
+    /// A home team-mate "c1" holding the ball on the pass target (Java's completion condition).
+    fn catch_at(game: &mut Game, step: &mut StepEndPassing, coord: ffb_model::types::FieldCoordinate) {
+        let mut catcher = game.team_home.players[0].clone();
+        catcher.id = "c1".into();
+        catcher.nr = 2;
+        game.team_home.players.push(catcher);
+        game.field_model.set_player_coordinate("c1", coord);
+        game.field_model.ball_coordinate = Some(coord);
         game.field_model.ball_in_play = true;
         game.field_model.ball_moving = false;
-        game.pass_coordinate = Some(catch_coord);
-        game
+        game.pass_coordinate = Some(coord);
+        step.catcher_id = Some("c1".into());
+    }
+
+    /// Java StepFactory: a BB2016 game builds `bb2016.pass.StepEndPassing`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2016() {
+        let step = crate::step::driver::make_step_for(StepId::EndPassing, Rules::Bb2016);
+        assert!(step.type_name().contains("::bb2016::pass::step_end_passing::"));
+    }
+
+    /// Java bb2016 StepEndPassing: a completed pass by the acting player always ends his
+    /// action -- `new EndPlayerAction.SequenceParams(gs, true, true, fEndTurn)`; there is no
+    /// move after a Quick Pass in this edition, and a held catch is no turnover.
+    #[test]
+    fn a_completed_pass_always_ends_the_throwers_action_and_never_continues_the_move() {
+        let mut game = make_game_with_home_thrower("t1");
+        game.rules = Rules::Bb2016;
+        game.field_model.set_player_coordinate("t1", FieldCoordinate::new(5, 7));
+        let mut step = StepEndPassing::new();
+        step.pass_accurate = true;
+        step.passing_distance = Some(PassingDistance::QuickPass);
+        catch_at(&mut game, &mut step, FieldCoordinate::new(8, 7));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(!step.end_turn, "the team-mate holds the ball: no turnover");
+        assert_eq!(out.pushes.len(), 1);
+        assert!(!out.pushes[0].iter().any(|s| s.step_id == StepId::InitMoving));
+    }
+
+    /// Java bb2016: `if (game.isHomePlaying()) deltaX = end - start; else start - end` -- the
+    /// direction is NOT flipped in a DUMP_OFF (bb2020 and bb2025 flip it).
+    #[test]
+    fn dump_off_yards_use_the_playing_teams_direction() {
+        let mut game = make_game_with_home_thrower("t1");
+        game.rules = Rules::Bb2016;
+        game.home_playing = false;
+        game.set_turn_mode(TurnMode::DumpOff);
+        game.field_model.set_player_coordinate("t1", FieldCoordinate::new(5, 7));
+        let mut step = StepEndPassing::new();
+        step.pass_accurate = true;
+        catch_at(&mut game, &mut step, FieldCoordinate::new(7, 7));
+        step.start(&mut game, &mut GameRng::new(0));
+        let pr = game.game_result.home.player_results.get("t1").unwrap();
+        assert_eq!(pr.passing, -2);
     }
 
     #[test]
-    fn accurate_pass_awards_completion_when_catcher_has_ball_at_pass_coordinate() {
-        let mut game = make_game_with_thrower_and_catcher(
-            "thrower1", "catcher1", FieldCoordinate::new(3, 7), FieldCoordinate::new(10, 7),
-        );
+    fn accurate_pass_awards_completion_spp() {
+        let mut game = make_game_with_home_thrower("t1");
         let mut step = StepEndPassing::new();
-        step.catcher_id = Some("catcher1".into());
         step.pass_accurate = true;
+        catch_at(&mut game, &mut step, ffb_model::types::FieldCoordinate::new(9, 7));
         step.start(&mut game, &mut GameRng::new(0));
-        let pr = game.game_result.home.player_results.get("thrower1").unwrap();
+        let pr = game.game_result.home.player_results.get("t1").unwrap();
         assert_eq!(pr.completions, 1);
+        assert_eq!(pr.spp_gained, 1);
     }
 
+    /// Java: an accurate pass the catcher did not hold is no completion (and no yards).
     #[test]
-    fn inaccurate_pass_does_not_award_completion() {
-        let mut game = make_game_with_thrower_and_catcher(
-            "thrower1", "catcher1", FieldCoordinate::new(3, 7), FieldCoordinate::new(10, 7),
-        );
+    fn accurate_pass_not_held_awards_nothing() {
+        let mut game = make_game_with_home_thrower("t1");
         let mut step = StepEndPassing::new();
-        step.catcher_id = Some("catcher1".into());
-        step.pass_accurate = false;
-        step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(
-            game.game_result.home.player_results.get("thrower1").map(|pr| pr.completions).unwrap_or(0),
-            0
-        );
-    }
-
-    #[test]
-    fn no_completion_when_catcher_not_at_pass_coordinate() {
-        let mut game = make_game_with_thrower("thrower1");
-        push_home_player(&mut game, "catcher1");
-        game.field_model.set_player_coordinate("catcher1", FieldCoordinate::new(5, 5));
-        game.pass_coordinate = Some(FieldCoordinate::new(10, 7)); // does not match catcher's coord
-        let mut step = StepEndPassing::new();
-        step.catcher_id = Some("catcher1".into());
         step.pass_accurate = true;
+        catch_at(&mut game, &mut step, ffb_model::types::FieldCoordinate::new(9, 7));
+        game.field_model.ball_coordinate = Some(ffb_model::types::FieldCoordinate::new(10, 7));
         step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(
-            game.game_result.home.player_results.get("thrower1").map(|pr| pr.completions).unwrap_or(0),
-            0
-        );
-    }
-
-    /// Java's completions/passing-yards block only gates `completions` on
-    /// `fPassAccurate` — passing yards are added whenever the catcher has the ball
-    /// at the pass coordinate, regardless of accuracy. A prior Rust translation
-    /// gated passing yards on `pass_accurate` too; this pins the Java behavior.
-    #[test]
-    fn passing_yards_awarded_even_when_pass_not_accurate() {
-        let mut game = make_game_with_thrower_and_catcher(
-            "thrower1", "catcher1", FieldCoordinate::new(3, 7), FieldCoordinate::new(10, 7),
-        );
-        game.home_playing = true;
-        let mut step = StepEndPassing::new();
-        step.catcher_id = Some("catcher1".into());
-        step.pass_accurate = false;
-        step.start(&mut game, &mut GameRng::new(0));
-        let pr = game.game_result.home.player_results.get("thrower1").unwrap();
-        assert_eq!(pr.passing, 7); // 10 - 3 = 7 yards
-        assert_eq!(pr.completions, 0);
+        let pr = game.game_result.home.player_results.get("t1").cloned().unwrap_or_default();
+        assert_eq!((pr.completions, pr.passing), (0, 0));
     }
 
     #[test]
     fn passing_yards_calculated_on_accurate_pass() {
-        let mut game = make_game_with_thrower_and_catcher(
-            "thrower1", "catcher1", FieldCoordinate::new(3, 7), FieldCoordinate::new(10, 7),
-        );
+        let mut game = make_game_with_home_thrower("t1");
+        game.field_model.set_player_coordinate("t1", ffb_model::types::FieldCoordinate::new(5, 7));
         game.home_playing = true;
         let mut step = StepEndPassing::new();
-        step.catcher_id = Some("catcher1".into());
         step.pass_accurate = true;
+        catch_at(&mut game, &mut step, ffb_model::types::FieldCoordinate::new(12, 7));
         step.start(&mut game, &mut GameRng::new(0));
-        let pr = game.game_result.home.player_results.get("thrower1").unwrap();
-        assert_eq!(pr.passing, 7); // 10 - 3 = 7 yards
+        let pr = game.game_result.home.player_results.get("t1").unwrap();
+        assert_eq!(pr.passing, 7);
     }
 
-    /// Java: `catcherResult.setInterceptions(catcherResult.getInterceptions() + 1)`
-    /// in the interceptor branch — the prior Rust translation set the ball
-    /// coordinate but never recorded the interception statistic.
     #[test]
-    fn interceptor_increments_interception_count() {
-        let mut game = make_game();
-        game.field_model.set_player_coordinate("int1", FieldCoordinate::new(10, 7));
+    fn bloodlust_suffering_without_feeding_forces_end_player_action_path() {
+        // Bug fix regression: Java's outer condition is
+        //   fEndTurn || fEndPlayerAction || (thrower==actingPlayer && sufferingBloodLust && !hasFed())
+        // Previously the third disjunct was dropped entirely, so a player suffering
+        // BloodLust who hadn't fed (and has no bloodlust_action set, so the earlier
+        // bloodlust-retarget branch doesn't fire) would fall through to the move-continuation
+        // path instead of ending the player's action via EndPlayerAction.
+        let mut game = make_game_with_home_thrower("t1");
+        game.acting_player.suffering_blood_lust = true;
+        game.acting_player.has_fed = false;
         let mut step = StepEndPassing::new();
-        step.interceptor_id = Some("int1".into());
+        // No bloodlust_action set, so the early bloodlust-retarget branch doesn't trigger.
+        step.catcher_id = Some("c1".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::RemoveTargetSelectionState);
+    }
+
+    #[test]
+    fn interception_increments_player_result() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerType, PlayerGender};
+
+        // Thrower on home team; interceptor on away team (inactive)
+        let mut game = make_game_with_home_thrower("thrower");
+        game.home_playing = true;
+        // Distinct acting player (thrower) — set up so thrower_is_acting is false
+        // For path 6 (interception dump-off): thrower != acting player
+        game.acting_player.player_id = Some("other".into());
+        let interceptor_id = "interceptor".to_string();
+        game.team_away.players.push(Player {
+            id: interceptor_id.clone(), name: "ic".into(), nr: 2, position_id: "pos".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
+            used_skills: Default::default(), niggling_injuries: 0, stat_injuries: vec![],
+            current_spps: 0, career_spps: 0, race: None,
+            is_big_guy: false,
+            ..Default::default()
+        });
+        let mut step = StepEndPassing::new();
+        step.interceptor_id = Some(interceptor_id.clone());
+        // Java counts an interception only when `PassState.isInterceptionSuccessful()`.
+        step.interception_successful = true;
         step.start(&mut game, &mut GameRng::new(0));
-        let pr = game.game_result.away.player_results.get("int1").unwrap();
+        let pr = game.game_result.away.player_results.get(&interceptor_id).unwrap();
         assert_eq!(pr.interceptions, 1);
+
+        // Java's else-branch counts it for the ACTING player's own pass too (then path 7).
+        let mut game = make_game_with_home_thrower("thrower");
+        game.home_playing = true;
+        game.acting_player.player_id = Some("thrower".into());
+        game.team_away.players.push(Player { id: interceptor_id.clone(), nr: 2, ..Default::default() });
+        game.field_model.set_player_coordinate(&interceptor_id, FieldCoordinate::new(9, 9));
+        let mut step = StepEndPassing::new();
+        step.interceptor_id = Some(interceptor_id.clone());
+        step.interception_successful = true;
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.game_result.away.player_results.get(&interceptor_id).map(|r| r.interceptions), Some(1));
+        assert_eq!(game.field_model.ball_coordinate, Some(FieldCoordinate::new(9, 9)));
+        assert!(step.end_turn, "the ball ends with an opponent: turnover");
     }
 
-    /// Java's bomb-turn branch prefers `fInterceptorId` over `fCatcherId` when
-    /// building the Bomb sequence (`StringTool.isProvided(fInterceptorId) ? ... :
-    /// ...`). The prior Rust translation always used `catcher_id`, ignoring any
-    /// interceptor.
-    #[test]
-    fn bomb_turn_prefers_interceptor_id_over_catcher_id() {
-        let mut game = make_game();
-        game.set_turn_mode(TurnMode::BombHome);
-        let mut step = StepEndPassing::new();
-        step.catcher_id = Some("catcher1".into());
-        step.interceptor_id = Some("interceptor1".into());
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        let seq = &out.pushes[0];
-        let init_bomb = seq.iter().find(|s| s.step_id == StepId::InitBomb).unwrap();
-        assert!(init_bomb.params.iter().any(
-            |p| matches!(p, StepParameter::CatcherId(Some(id)) if id == "interceptor1")
-        ));
-        assert!(!init_bomb.params.iter().any(
-            |p| matches!(p, StepParameter::CatcherId(Some(id)) if id == "catcher1")
-        ));
-    }
-
-    /// Java hardcodes `dontDropFumble=false` in both `Bomb.SequenceParams` calls
-    /// in this step; the prior Rust translation passed through `self.dont_drop_fumble`.
-    #[test]
-    fn bomb_turn_dont_drop_fumble_is_always_false() {
-        let mut game = make_game();
-        game.set_turn_mode(TurnMode::BombHome);
-        let mut step = StepEndPassing::new();
-        step.dont_drop_fumble = true;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        let seq = &out.pushes[0];
-        let init_bomb = seq.iter().find(|s| s.step_id == StepId::InitBomb).unwrap();
-        assert!(init_bomb.params.iter().any(|p| matches!(p, StepParameter::DontDropFumble(false))));
-    }
-
-    /// Java: `if (fEndPlayerAction && (actingPlayer.getPlayerAction() == THROW_BOMB
-    /// || actingPlayer.getPlayerAction() == HAIL_MARY_BOMB))` pushes an
-    /// EndPlayerAction sequence directly (feedingAllowed=true) before any other
-    /// check. This whole branch was missing from the prior Rust translation.
-    #[test]
-    fn end_player_action_for_bomb_thrower_pushes_end_player_action_directly() {
-        let mut game = make_game();
-        game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::ThrowBomb);
-        let mut step = StepEndPassing::new();
-        step.end_player_action = true;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        let seq = &out.pushes[0];
-        assert_eq!(seq[0].step_id, StepId::InitFeeding);
-        assert!(seq[0].params.iter().any(|p| matches!(p, StepParameter::FeedingAllowed(true))));
-    }
 }

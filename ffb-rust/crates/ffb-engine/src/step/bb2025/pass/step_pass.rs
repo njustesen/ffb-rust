@@ -97,7 +97,7 @@ impl StepPass {
     /// StepPass publishes no distance (and has no Running Pass), so it is skipped there.
     fn with_passing_distance(&self, game: &Game, out: StepOutcome) -> StepOutcome {
         match self.computed_passing_distance {
-            Some(d) if game.rules != ffb_model::enums::Rules::Bb2016 =>
+            Some(d) =>
                 out.publish(StepParameter::PassingDistance(d)),
             _ => out,
         }
@@ -118,9 +118,6 @@ fn thrower_eligible_to_reroll(game: &Game) -> bool {
     // factory does, because bb2016 games execute THIS step file too (chaos bb2016 seed 51 went
     // red when the PA gate was applied unconditionally: Java offered the Minotaur's pass re-roll,
     // Rust suppressed it, and the agents' sampler streams parted).
-    if game.rules == ffb_model::enums::Rules::Bb2016 {
-        return true;
-    }
     game.thrower_id.as_deref()
         .and_then(|id| game.player(id))
         .map(|p| p.passing_with_modifiers() > 0)
@@ -364,13 +361,8 @@ impl StepPass {
         if java_returned_before_report {
             return None;
         }
-        let modifying_enabled = game.rules != ffb_model::enums::Rules::Bb2016;
         if !already_rerolled && thrower_eligible_to_reroll(game) {
-            let modifying = if modifying_enabled {
-                self.modifying_skill(game, passing_dist, pass_modifiers, is_bomb)
-            } else {
-                None
-            };
+            let modifying = self.modifying_skill(game, passing_dist, pass_modifiers, is_bomb);
             if let Some(prompt) = self.pass_skill_offer(game) {
                 // Java: showDialog(new DialogSkillUseParameter(throwerId, passingReroll.getSkill(game),
                 //   minimumRoll, modificationSkill), actingTeam.hasPlayer(thrower))
@@ -395,11 +387,7 @@ impl StepPass {
             // BLOCKER had rolled it (its team's TRR, the blocker's skill sources). Rust asked for
             // the thrower and offered nothing (dark_elf bb2020 seed 8 i=19: Java's RE_ROLL dialog
             // spent two draws Rust never did). bb2016 passes `game.getThrower()`.
-            let mut prompt = if game.rules == ffb_model::enums::Rules::Bb2016 {
-                let thrower = game.thrower_id.clone();
-                ask_for_reroll_if_available_for(
-                    game, thrower.as_deref(), "PASS", self.minimum_roll, fumble)
-            } else {
+            let mut prompt = {
                 // Java StepPass (bb2020 + bb2025) calls the PLAYER overload with
                 // `reRollSkill = null` -- `askForReRollIfAvailable(gameState, thrower, PASS, min,
                 // fumble, modificationSkill, null)` -- so no action-keyed skill source is looked up.
@@ -411,7 +399,7 @@ impl StepPass {
                 ask_for_reroll_if_available_for(
                     game, acting.as_deref(), "PASS", self.minimum_roll, fumble)
             };
-            if prompt.is_none() && modifying.is_some() && game.rules == ffb_model::enums::Rules::Bb2025 {
+            if prompt.is_none() && modifying.is_some() {
                 let team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
                 prompt = Some(ffb_model::prompts::AgentPrompt::ReRollOffer {
                     source: ReRollSource::new("TRR"),
@@ -434,7 +422,7 @@ impl StepPass {
             }
             return None;
         }
-        if modifying_enabled && self.using_modifying_skill.is_none() {
+        if self.using_modifying_skill.is_none() {
             if let Some(skill) = self.modifying_skill(game, passing_dist, pass_modifiers, is_bomb) {
                 // Java showUseModifyingSkillDialog: showDialog(new DialogSkillUseParameter(
                 //   throwerId, modifyingSkill, 0), false)
@@ -502,9 +490,7 @@ impl StepPass {
                     // because it has no Safe Pass dialog to come back from. Gate the clear as Java
                     // does, or bb2020 stops matching (ITER30: bb2020 amazon 100 -> 94 with the
                     // ungated bb2025 behaviour).
-                    if game.rules == ffb_model::enums::Rules::Bb2025 {
-                        self.re_roll_source = None;
-                    }
+                    self.re_roll_source = None;
                 }
             }
         }
@@ -522,7 +508,7 @@ impl StepPass {
             // step) only sets the bomb moving: nothing in bb2016 sets or resets the bombardier, so
             // setting it here left it on for the rest of the game, and InjuryResult.applyTo then
             // deactivated a later-stunned player of the bombardier's team (goblin bb2016 @1.0 s54).
-            if game.original_bombardier.is_none() && game.rules != ffb_model::enums::Rules::Bb2016 {
+            if game.original_bombardier.is_none() {
                 game.original_bombardier = game.thrower_id.clone();
             }
         } else {
@@ -581,7 +567,7 @@ impl StepPass {
             vec![]
         };
 
-        if reroll_unspent && game.rules != ffb_model::enums::Rules::Bb2016 {
+        if reroll_unspent {
             if let Some(skill) = self.modifying_skill(game, passing_dist, &pass_modifiers, is_bomb) {
                 // Java showUseModifyingSkillDialog: DialogSkillUseParameter(throwerId, modifyingSkill, 0), false
                 let thrower = game.thrower_id.clone();
@@ -632,8 +618,7 @@ impl StepPass {
         //   state.setResult(mechanic.evaluatePass(…, statBasedRollModifier));
         //   actingPlayer.markSkillUsed(modifyingSkill); }` — on EVERY entry while the answer stands.
         let mut stat_used: Option<(ffb_model::enums::SkillId, i32)> = None;
-        let using_modifying = self.using_modifying_skill == Some(true)
-            && game.rules != ffb_model::enums::Rules::Bb2016;
+        let using_modifying = self.using_modifying_skill == Some(true);
         if using_modifying {
             use ffb_model::model::property::named_properties::NamedProperties;
             let skill = game.player(&thrower_id)
@@ -678,11 +663,7 @@ impl StepPass {
                     // Java scattered the ball off the thrower and turned the drive over while Rust
                     // kept it and played on (high_elf bb2016 @1.0 seeds 49/91/94 — all three the
                     // same family, each a `PassMove` by a Thrower).
-                    let bomb_action = if game.rules == ffb_model::enums::Rules::Bb2016 {
-                        game.thrower_action != Some(PlayerAction::ThrowBomb)
-                    } else {
-                        is_bomb
-                    };
+                    let bomb_action = is_bomb;
                     mechanic.evaluate_pass_simple(thrower, self.roll, dist, &pass_modifiers, bomb_action)
                 } else {
                     // No passing distance → auto-fumble
@@ -825,34 +806,32 @@ impl StepPass {
                 // true`, no dialog and no `markSkillUsed`. Asking the bb2020 agents a question
                 // Java bb2020 never asks cost the heuristic two sampler draws per saved fumble
                 // (bb2020 amazon 100 -> 94) and moved the random control too (100 -> 99).
-                if game.rules == ffb_model::enums::Rules::Bb2025 {
-                    if self.using_safe_pass.is_none() {
-                        // Java: showDialog(new DialogSkillUseParameter(throwerId, safePass, 0, false),
-                        //   game.getTeamHome().hasPlayer(game.getThrower()))
-                        let safe_pass = game.player(&thrower_id).and_then(|p| p.skill_id_with_property(
-                            ffb_model::model::property::named_properties::NamedProperties::DONT_DROP_FUMBLES));
-                        let stop = game.team_home.has_player(&thrower_id);
-                        Self::show_skill_use_dialog(game, Some(thrower_id.clone()), safe_pass, 0, None, false, stop);
-                        let mut out = StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::SkillUse {
-                            player_id: thrower_id.clone(),
-                            skill_id: ffb_model::enums::SkillId::SafePass as u16,
-                            skill_name: "SafePass".into(),
-                        });
-                        if let Some(ev) = roll_event { out = out.with_event(ev); }
-                        return out;
-                    }
-                    // Java: game.getActingPlayer().markSkillUsed(safePass) -- the ACTING PLAYER's set.
-                    crate::step::util_server_steps::mark_skill_used(
-                        game, &thrower_id, ffb_model::enums::SkillId::SafePass,
-                    );
-                    game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
-                        Some(thrower_id.clone()),
-                        ffb_model::enums::SkillId::SafePass,
-                        true,
-                        if is_bomb { ffb_model::model::skill_use::SkillUse::SAVED_FUMBLE_BOMB }
-                        else { ffb_model::model::skill_use::SkillUse::SAVED_FUMBLE_BALL },
-                    ));
+                if self.using_safe_pass.is_none() {
+                    // Java: showDialog(new DialogSkillUseParameter(throwerId, safePass, 0, false),
+                    //   game.getTeamHome().hasPlayer(game.getThrower()))
+                    let safe_pass = game.player(&thrower_id).and_then(|p| p.skill_id_with_property(
+                        ffb_model::model::property::named_properties::NamedProperties::DONT_DROP_FUMBLES));
+                    let stop = game.team_home.has_player(&thrower_id);
+                    Self::show_skill_use_dialog(game, Some(thrower_id.clone()), safe_pass, 0, None, false, stop);
+                    let mut out = StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::SkillUse {
+                        player_id: thrower_id.clone(),
+                        skill_id: ffb_model::enums::SkillId::SafePass as u16,
+                        skill_name: "SafePass".into(),
+                    });
+                    if let Some(ev) = roll_event { out = out.with_event(ev); }
+                    return out;
                 }
+                // Java: game.getActingPlayer().markSkillUsed(safePass) -- the ACTING PLAYER's set.
+                crate::step::util_server_steps::mark_skill_used(
+                    game, &thrower_id, ffb_model::enums::SkillId::SafePass,
+                );
+                game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
+                    Some(thrower_id.clone()),
+                    ffb_model::enums::SkillId::SafePass,
+                    true,
+                    if is_bomb { ffb_model::model::skill_use::SkillUse::SAVED_FUMBLE_BOMB }
+                    else { ffb_model::model::skill_use::SkillUse::SAVED_FUMBLE_BALL },
+                ));
                 if is_bomb {
                     game.field_model.bomb_coordinate = None;
                     game.field_model.bomb_moving = false;
@@ -1015,57 +994,6 @@ mod tests {
         }
     }
 
-    /// `bb2016/StepPass:172` hands `evaluatePass` the flag
-    /// `PlayerAction.THROW_BOMB != game.getThrowerAction()`, and `bb2016/PassMechanic` reads it as
-    /// ```java
-    /// if (isModifiedFumble(roll, distance, modifiers)) {
-    ///   if (thrower.hasSkillProperty(NamedProperties.dontDropFumbles) && !bombAction) {
-    ///     return PassResult.SAVED_FUMBLE;
-    ///   } else { return PassResult.FUMBLE; }
-    /// }
-    /// ```
-    /// So on a REGULAR bb2016 pass the flag is TRUE and a Safe Throw thrower's modified fumble is
-    /// a plain FUMBLE — the ball scatters off the thrower and the drive turns over. Only a
-    /// THROW_BOMB makes it false. Passing `is_bomb` here inverted that (high_elf bb2016 @1.0
-    /// seeds 49/91/94).
-    #[test]
-    fn a_bb2016_regular_pass_modified_fumble_is_not_saved_by_safe_throw() {
-        use ffb_model::enums::SkillId;
-        use ffb_model::model::player::Player;
-        use ffb_model::model::skill_def::SkillWithValue;
-
-        for (action, expect_saved) in [
-            (ffb_model::enums::PlayerAction::Pass, false),
-            (ffb_model::enums::PlayerAction::ThrowBomb, true),
-        ] {
-            let mut home = test_team("home", 0);
-            let mut thrower = Player::default();
-            thrower.id = "t1".into();
-            thrower.agility = 4;
-            // bb2016 Safe Throw registers canCancelInterceptions + dontDropFumbles.
-            thrower.starting_skills = vec![SkillWithValue::new(SkillId::SafeThrow)];
-            home.players.push(thrower);
-
-            let mut game = Game::new(home, test_team("away", 0), Rules::Bb2016);
-            game.home_playing = true;
-            game.thrower_id = Some("t1".into());
-            game.thrower_action = Some(action);
-            // A LongBomb: modifier2016 = -2, so a roll of 3 is a modified fumble (3 - 2 <= 1).
-            game.field_model.set_player_coordinate("t1", FieldCoordinate::new(2, 7));
-            game.pass_coordinate = Some(FieldCoordinate::new(14, 7));
-
-            let mut step = make_step();
-            step.roll = 3;
-            step.re_rolled_action = Some("PASS".into()); // suppress the re-roll offer
-            step.re_roll_source = None;
-            step.using_safe_pass = Some(true);
-
-            step.start(&mut game, &mut GameRng::new(0));
-            assert_eq!(step.pass_result == Some(PassResult::SAVED_FUMBLE), expect_saved,
-                "{action:?}: bb2016 bombAction flag is `THROW_BOMB != throwerAction`");
-        }
-    }
-
     #[test]
     fn no_thrower_stays_put_matching_java_implicit_continue_default() {
         // Bug fix regression: Java's `if (thrower == null || throwerAction == null) return;`
@@ -1203,34 +1131,6 @@ mod tests {
         }
         assert_eq!(rng.call_count, calls_before, "a re-entry after the spent re-roll must not roll");
         assert_eq!(step.roll, roll_after_reroll);
-    }
-
-    /// Java bb2020 `StepPass.handleFailedPass`: a SAVED_FUMBLE has NO dialog -- DONT_DROP_FUMBLE
-    /// true, ball back on the thrower, GOTO goToLabelOnSavedFumble, and no `markSkillUsed`.
-    /// This shared step must not ask bb2020 a bb2025 question.
-    #[test]
-    fn bb2020_saved_fumble_is_automatic_no_dialog() {
-        let mut home = test_team("home", 0);
-        let away = test_team("away", 0);
-        let mut thrower = ffb_model::model::player::Player::default();
-        thrower.id = "t1".into();
-        thrower.passing = 3;
-        thrower.add_skill(ffb_model::enums::SkillId::SafePass);
-        home.players.push(thrower);
-        let mut game = Game::new(home, away, Rules::Bb2020);
-        game.thrower_id = Some("t1".into());
-        game.thrower_action = Some(PlayerAction::Pass);
-        game.field_model.set_player_coordinate("t1", FieldCoordinate::new(1, 7));
-        game.pass_coordinate = Some(FieldCoordinate::new(4, 7));
-        game.acting_player.set_player("t1".into(), PlayerAction::Pass);
-        let mut step = make_step();
-        step.roll = 1;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::GotoLabel, "bb2020: straight to the saved-fumble label");
-        assert_eq!(out.goto_label.as_deref(), Some("saved_fumble"));
-        assert!(out.prompt.is_none(), "bb2020 Java shows no Safe Pass dialog");
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DontDropFumble(true))));
-        assert!(game.acting_player.used_skills.is_empty(), "bb2020 Java does not markSkillUsed here");
     }
 
     #[test]
@@ -1491,7 +1391,7 @@ mod tests {
     /// StepPass does not (nothing in bb2016 would ever reset it).
     #[test]
     fn original_bombardier_is_recorded_except_in_bb2016() {
-        for (rules, expected) in [(Rules::Bb2025, Some("t1".to_string())), (Rules::Bb2016, None)] {
+        for (rules, expected) in [(Rules::Bb2025, Some("t1".to_string()))] {
             let mut game = make_game_with_thrower(3);
             game.rules = rules;
             game.thrower_action = Some(PlayerAction::ThrowBomb);

@@ -205,7 +205,7 @@ impl StepEndPassing {
         let acting_is_bombardier = game.acting_player.player_id.is_some()
             && game.acting_player.player_id == game.original_bombardier;
         // (bb2016 has no such field; bb2020 builds its own class.)
-        if game.rules == ffb_model::enums::Rules::Bb2025 && acting_is_bombardier {
+        if acting_is_bombardier {
             game.allow_move_after_bomb = allow_move_after_pass && !self.dont_drop_fumble;
         }
 
@@ -269,12 +269,8 @@ impl StepEndPassing {
                 let catcher_is_home = game.team_home.has_player(catcher);
                 let team_id = if catcher_is_home { game.team_home.id.clone() } else { game.team_away.id.clone() };
                 let teams = game.prayer_state.get_additional_catches_spp_teams().clone();
-                let rules = game.rules;
                 let pr = game.game_result.team_result_mut(catcher_is_home).player_result_mut(catcher);
-                match rules {
-                    ffb_model::enums::Rules::Bb2016 => ffb_mechanics::bb2016::spp_mechanic::SppMechanic::new().add_catch(&teams, pr, &team_id),
-                    _ => ffb_mechanics::bb2025::spp_mechanic::SppMechanic::new().add_catch(&teams, pr, &team_id),
-                }
+                ffb_mechanics::bb2025::spp_mechanic::SppMechanic::new().add_catch(&teams, pr, &team_id);
             }
         }
         let ball_was_snatched = self.ball_snatcher_id.as_deref().map(|s| !s.is_empty()).unwrap_or(false);
@@ -294,7 +290,7 @@ impl StepEndPassing {
                 // bb2020/bb2025 flip the direction during a DUMP_OFF; bb2016's StepEndPassing uses
                 // `isHomePlaying()` as is (§Q2.8: dark_elf vs wood_elf bb2016 seed 9, a dump-off's
                 // passing yards -2 in Java, +2 in Rust).
-                let east_is_forward = if game.turn_mode == TurnMode::DumpOff && game.rules != ffb_model::enums::Rules::Bb2016 {
+                let east_is_forward = if game.turn_mode == TurnMode::DumpOff {
                     !game.home_playing
                 } else {
                     game.home_playing
@@ -307,7 +303,7 @@ impl StepEndPassing {
                     // Java: spp.addCompletion(prayerState.getAdditionalCompletionSppTeams(), throwerResult)
                     pr.completions += 1;
                     pr.spp_gained += SppCalc::completion_spp();
-                    if has_prayer_bonus && rules != ffb_model::enums::Rules::Bb2016 {
+                    if has_prayer_bonus {
                         pr.completions_with_additional_spp += 1;
                         pr.spp_gained += SppCalc::additional_spp(rules);
                     }
