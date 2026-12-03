@@ -941,8 +941,10 @@ the BB2020 BlitzMove sequence lost a PLACE_BALL Java's class does not have.
 **Gate twenty-two `883835a28`: 31 / 31 cells at 30 seeds, pushed** (bb2020 goblin, snotling
 and goblin v ogre among them: the bb2020 bomb with the three-step sequence is green). It
 covers every R4.2g row above. A closing gate over all 29 bb2016 and 40 bb2020 rosters plus
-ten bb2025 ones (20 seeds) was started on the head at 05:45; its result is in the entry
-below, or, if there is none, in `D:/ffb_scratch/gate/*/gate.log`.
+ten bb2025 ones (20 seeds) ran on the head `a328a70e9`: **79 / 79 cells green**, steps and
+reports identical (one bb2025 cell ends a game at a stock-Java exception Rust mirrors, as
+before). That is the night's evidence for R4.2 + R4.2g on the mirror cells of the two
+editions that changed; cross, star and skill cells have not run on this build (cert15).
 
 **The 20 "branches" pairs, measured.** `step/generator/edition_agreement.rs` builds, per
 type, the bb2025 generator's sequence for `rules = Bb2020` and the bb2020 generator port's, and
