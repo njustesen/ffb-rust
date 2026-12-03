@@ -761,20 +761,6 @@ impl StepEndTurn {
         self.remove_used_secret_weapons(game);
     }
 
-    /// Java: `touchdownPlayer = fieldModel.getPlayer(ballCoordinate)` with an UNUSED
-    /// canGrantReRollAfterTouchdown skill (`UtilCards.hasUnusedSkillWithProperty`).
-    fn unused_star_of_the_show(game: &Game) -> Option<(String, ffb_model::enums::SkillId)> {
-        use ffb_model::model::property::named_properties::NamedProperties;
-        let ball = game.field_model.ball_coordinate?;
-        let pid = game.field_model.player_at(ball)?.clone();
-        let p = game.player(&pid)?;
-        if !p.has_unused_skill_with_property(NamedProperties::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN) {
-            return None;
-        }
-        let skill = p.skill_id_with_property(NamedProperties::CAN_GRANT_RE_ROLL_AFTER_TOUCHDOWN)?;
-        Some((pid, skill))
-    }
-
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: UtilServerDialog.hideDialog(getGameState())
         crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
@@ -1135,18 +1121,6 @@ impl StepEndTurn {
                 let team_id = if is_home { game.team_home.id.clone() } else { game.team_away.id.clone() };
                 self.pending_turn_end = Some(GameEvent::TurnEnd { team_id, turn_nr: self.turn_nr });
             }
-            // Java: `if ((fNewHalf || fTouchdown) && useStarOfTheShow) { turnData(isHomeTurnEnding)
-            //   .setReRolls(+1); setReRollShowStarOneDrive(+1);
-            //   addReport(new ReportShowStarReRoll(touchdownPlayerId)); }` — just before startTurn.
-            if (self.new_half || touchdown) && self.use_star_of_the_show == Some(true) {
-                let is_home = self.is_home_turn_ending.unwrap_or(game.home_playing);
-                let td = if is_home { &mut game.turn_data_home } else { &mut game.turn_data_away };
-                td.rerolls += 1;
-                td.reroll_show_star_one_drive += 1;
-                game.report_list.add(
-                    ffb_model::report::mixed::report_show_star_re_roll::ReportShowStarReRoll::new(
-                        self.touchdown_player_id.clone()));
-            }
             game.start_turn();
             // Java bb2016/StepEndTurn:407-408 and bb2020/StepEndTurn:514-515:
             // `game.startTurn(); UtilServerGame.updatePlayerStateDependentProperties(this);`
@@ -1305,20 +1279,8 @@ impl Step for StepEndTurn {
                 _ => return StepOutcome::cont().with_prompt(prompt),
             }
         }
-        if let Action::UseSkill { skill_id, use_skill } = action {
-            if let Some((player_id, skill)) = Self::unused_star_of_the_show(game) {
-                if skill == *skill_id {
-                    self.use_star_of_the_show = Some(*use_skill);
-                    if *use_skill {
-                        if let Some(p) = game.team_home.player_mut(&player_id)
-                            .or_else(|| game.team_away.player_mut(&player_id))
-                        {
-                            p.used_skills.insert(skill);
-                        }
-                    }
-                }
-            }
-        }
+        // (Java bb2016 handleCommand takes CLIENT_ARGUE_THE_CALL and CLIENT_USE_INDUCEMENT only: no
+        // Star of the Show, no Bribery and Corruption.)
         let out = self.execute_step(game, rng);
         match self.pending_turn_end.take() {
             Some(ev) => out.with_event(ev),
