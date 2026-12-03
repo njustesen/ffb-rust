@@ -644,8 +644,9 @@ impl StepEndTurn {
     }
 
     /// Java `useSecretWeaponBribes(team, playerIds)` -- the CLIENT_USE_INDUCEMENT (AVOID_BAN) answer.
-    fn use_secret_weapon_bribes(&mut self, game: &mut Game, rng: &mut GameRng, is_home: bool, player_ids: &[String]) {
-        use ffb_model::option::{game_option_id, util_game_option::is_option_enabled};
+    /// Returns Java's `allSuccessful`: false as soon as one bribe roll fails.
+    fn use_secret_weapon_bribes(&mut self, game: &mut Game, rng: &mut GameRng, is_home: bool, player_ids: &[String]) -> bool {
+        let mut all_successful = true;
         self.set_bribes_choice(is_home, !player_ids.is_empty());
         let bribes_type = Self::turn_data_of(game, is_home).inducement_set.for_usage(Usage::AVOID_BAN).map(str::to_owned);
         let n = player_ids.len() as i32;
@@ -666,9 +667,12 @@ impl StepEndTurn {
                 game.report_list.add(ffb_model::report::report_bribes_roll::ReportBribesRoll::new(pid.clone(), successful, roll));
                 if successful {
                     game.game_result.team_result_mut(is_home).player_result_mut(pid).has_used_secret_weapon = false;
+                } else {
+                    all_successful = false;
                 }
             }
         }
+        all_successful
     }
 
     /// The argue / bribes gates of Java `executeStep` (bb2020/bb2025 :428-471: argue AWAY, HOME,
@@ -749,7 +753,7 @@ impl StepEndTurn {
                     let first: Vec<String> = player_ids.into_iter().take(1).collect();
                     self.argue_the_call(game, rng, is_home, &first);
                 }
-                Some(ffb_model::prompts::AgentPrompt::Bribes { .. }) => self.use_secret_weapon_bribes(game, rng, is_home, &[]),
+                Some(ffb_model::prompts::AgentPrompt::Bribes { .. }) => { self.use_secret_weapon_bribes(game, rng, is_home, &[]); }
                 Some(_) => self.answer_natural_one(game, rng, is_home, None),
                 None => break,
             }
@@ -909,6 +913,18 @@ impl StepEndTurn {
                 // `resetSpecialSkillAtEndOfDrive` → below, in Java's `else if (fTouchdown)` arm.
             } else {
                 match game.turn_mode {
+                    // Java bb2016: a drive neither team could field players for costs both teams
+                    // two turns and ends like a touchdown drive (no score).
+                    TurnMode::NoPlayersToField => {
+                        game.turn_data_home.turn_nr += 2;
+                        game.turn_data_away.turn_nr += 2;
+                        if !self.half_started_early {
+                            self.new_half = Self::check_end_of_half(game);
+                        }
+                        game.set_turn_mode(TurnMode::Setup);
+                        game.setup_offense = false;
+                        self.touchdown = Some(true);
+                    }
                     TurnMode::Kickoff => {
                         game.home_playing = !game.home_playing;
                         game.turn_data_mut().turn_nr += 1;
@@ -1265,7 +1281,11 @@ impl Step for StepEndTurn {
                         .is_some_and(|i| i.has_usage(Usage::AVOID_BAN));
                     if avoid_ban {
                         self.within_secret_weapon_handling = true;
-                        self.use_secret_weapon_bribes(game, rng, is_home, player_ids);
+                        // Java bb2016: `if (!useSecretWeaponBribes(team, playerIds)) fBribesChoiceX =
+                        // null;` -- a failed bribe puts the question again (while bribes are left).
+                        if !self.use_secret_weapon_bribes(game, rng, is_home, player_ids) {
+                            if is_home { self.bribes_choice_home = None; } else { self.bribes_choice_away = None; }
+                        }
                     }
                 }
                 (Action::UseReRoll { use_reroll }, P::BriberyAndCorruption { .. }) => {
@@ -1353,6 +1373,23 @@ mod tests {
         game.turn_data_home.turn_nr = 1;
         game.turn_data_away.turn_nr = 1;
         game
+    }
+
+    /// Java bb2016 executeStep, `case NO_PLAYERS_TO_FIELD`: both turn counters go up by two, the
+    /// mode is SETUP for the kicking side and the drive ends like a touchdown drive (kick-off).
+    #[test]
+    fn a_drive_nobody_could_field_players_for_costs_two_turns_and_kicks_off_again() {
+        let mut game = make_game();
+        game.rules = Rules::Bb2016;
+        game.set_turn_mode(TurnMode::NoPlayersToField);
+        game.turn_data_home.turn_nr = 3;
+        game.turn_data_away.turn_nr = 2;
+        let mut step = StepEndTurn::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!((game.turn_data_home.turn_nr, game.turn_data_away.turn_nr), (5, 4));
+        assert_eq!(step.touchdown, Some(true));
+        assert!(game.game_result.home.score == 0 && game.game_result.away.score == 0);
+        assert!(out.pushes.iter().flatten().any(|s| s.step_id == StepId::InitKickoff), "a kick-off follows");
     }
 
     /// Java `removeReRollsLastingForDrive` zeroes the one-drive counters and subtracts their sum
