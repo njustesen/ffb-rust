@@ -698,6 +698,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2016::foul::step_eject_player::StepEjectPlayer::new()),
             StepId::FallDown =>
                 return Box::new(crate::step::bb2016::StepFallDown::new()),
+            StepId::BlockBallAndChain =>
+                return Box::new(crate::step::bb2016::block::step_block_ball_and_chain::StepBlockBallAndChain::new()),
             StepId::PickUp =>
                 return Box::new(crate::step::bb2016::step_pick_up::StepPickUp::new(String::new())),
             // BB2016 Throw-Team-Mate landing: the bb2016 ThrowTeamMate generator adds RIGHT_STUFF with

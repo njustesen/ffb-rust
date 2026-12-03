@@ -38,10 +38,12 @@ impl StepBlockBallAndChain {
             .unwrap_or(false);
 
         if attacker_has_property && self.old_defender_state.is_some() && old_prone_or_stunned {
+            // Java: publishParameters(UtilBlockSequence.initPushback(this));
+            //       setPlayerState(defender, fOldDefenderState.changeBase(PlayerState.FALLING));
+            let pushback_params = init_pushback(game);
             if let (Some(defender_id), Some(old)) = (game.defender_id.clone(), self.old_defender_state) {
                 game.field_model.set_player_state(&defender_id, old.change_base(PS_FALLING));
             }
-            let pushback_params = init_pushback(game);
             let mut outcome = StepOutcome::goto(&self.goto_label_on_pushback);
             outcome.published.extend(pushback_params);
             outcome
@@ -120,6 +122,64 @@ mod tests {
         let mut rng = GameRng::new(0);
         let outcome = step.start(&mut game, &mut rng);
         assert!(matches!(outcome.action, StepAction::NextStep));
+    }
+
+    /// Java StepFactory: a BB2016 game builds `bb2016.block.StepBlockBallAndChain`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2016() {
+        let step = crate::step::driver::make_step_for(StepId::BlockBallAndChain, Rules::Bb2016);
+        assert!(step.type_name().contains("::bb2016::block::step_block_ball_and_chain::"));
+    }
+
+    fn ball_and_chain_game() -> Game {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "att".into(), name: "att".into(), nr: 1, position_id: "pos".into(),
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::BallAndChain, value: None }],
+            ..Default::default()
+        });
+        game.team_away.players.push(ffb_model::model::player::Player {
+            id: "def".into(), name: "def".into(), nr: 1, position_id: "pos".into(),
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 4));
+        game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("def", PlayerState::new(PS_PRONE));
+        game.acting_player.player_id = Some("att".into());
+        game.defender_id = Some("def".into());
+        game
+    }
+
+    /// Java bb2016: a Ball and Chain player hitting a prone / stunned defender starts a pushback
+    /// and the defender is FALLING (the mixed class: HIT_ON_GROUND).
+    #[test]
+    fn a_prone_defender_is_set_falling_and_pushed() {
+        let mut step = StepBlockBallAndChain::new();
+        step.set_parameter(&StepParameter::GotoLabelOnPushback("push".into()));
+        step.set_parameter(&StepParameter::OldDefenderState(PlayerState::new(PS_PRONE)));
+        let mut game = ball_and_chain_game();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("push"));
+        assert_eq!(game.field_model.player_state("def").unwrap().base(), PS_FALLING);
+        assert!(!out.published.is_empty(), "initPushback's parameters are published");
+    }
+
+    /// Java bb2016 has no END_TURN case: the mixed class's "endTurn" branch (the attacker
+    /// falls) does not exist here.
+    #[test]
+    fn end_turn_is_not_taken() {
+        let mut step = StepBlockBallAndChain::new();
+        step.set_parameter(&StepParameter::GotoLabelOnPushback("push".into()));
+        assert!(!step.set_parameter(&StepParameter::EndTurn(true)));
+        step.set_parameter(&StepParameter::OldDefenderState(PlayerState::new(PS_STANDING)));
+        let mut game = ball_and_chain_game();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.field_model.player_state("att").unwrap().base(), PS_STANDING);
     }
 
     #[test]
