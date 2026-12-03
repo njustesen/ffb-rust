@@ -57,6 +57,15 @@ KNOWN = {
     ("StepBlockChoice", "accept", "SHOW_NAME_IN_REPORT"): "R3.1: bb2016 Multiple Block",
     ("StepBlockChoice", "accept", "SUPPRESS_EXTRA_EFFECT_HANDLING"): "R3.1: bb2016 Multiple Block",
     ("StepKickoffAnimation", "accept", "KICKED_PLAYER_COORDINATE"): "animation only: Java reads the kicker's square from this key, Rust from KickingPlayerCoordinate",
+    ("StepApothecary", "report", "REPORTINDUCEMENT"): "R3.4: the Igor / Plague Doctor use of CLIENT_USE_INDUCEMENT (Rust keeps a USE_IGOR status arm without the report)",
+    ("StepApplyKickoffResult", "report", "REPORTKICKOFFSEQUENCEACTIVATIONSEXHAUSTED"): "R3.3: Quick Snap / Blitz activation counts",
+    ("StepApplyKickoffResult", "report", "REPORTKICKOFFSEQUENCEACTIVATIONSCOUNT"): "R3.3: Quick Snap / Blitz activation counts",
+    ("StepInitSelecting", "report", "REPORTFUMBLEROOSKIE"): "R5.1: the fumblerooskie flag of the client's move command",
+    ("StepEndTurn", "report", "REPORTPRAYEREND"): "emitted by factory/mixed/prayer_handler_factory.rs (Java: inline)",
+    ("StepBuyInducements", "report", "REPORTDOUBLEHIREDSTAFF"): "emitted by mechanic/state_mechanic.rs (Java: inline)",
+    ("StepBuyCardsAndInducements", "report", "REPORTDOUBLEHIREDSTAFF"): "emitted by mechanic/state_mechanic.rs (Java: inline)",
+    ("StepCatchScatterThrowIn", "report", "REPORTLIST"): "a container, not a report",
+    ("StepQuickBite", "injury", "INJURYTYPEQUICKBITE"): "built by name: handle_injury_by_name(.., \"quickBite\", ..)",
 }
 # Rust-only transport of state that Java keeps in a shared object or a field of another class.
 RUST_ONLY = {"HOOK_STATE"}
@@ -159,6 +168,34 @@ def rust_sets(path):
     return accept - RUST_ONLY, publish - RUST_ONLY
 
 
+def java_names(path):
+    """Report and injury-type classes a Java step instantiates, sequence generators it pushes."""
+    text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
+    return (set(re.findall(r"\bnew\s+(Report\w+)\s*\(", text)),
+            set(re.findall(r"\bnew\s+(InjuryType\w+)\s*\(", text)),
+            set(re.findall(r"SequenceGenerator\.Type\.(\w+)", text)))
+
+
+def rust_names(path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    cut = re.search(r"^#\[cfg\(test\)\]\s*\n\s*(?:pub\s+)?mod \w+", text, flags=re.M)
+    if cut:
+        text = text[:cut.start()]
+    text = strip_comments(text)
+    w = re.search(r"Self\(\s*crate::step::((?:\w+::)+)Step\w+::(?:new|default)\s*\(", text)
+    if w and len(text) < 6000:
+        inner = RUST.joinpath(*w.group(1).rstrip(":").split("::")).with_suffix(".rs")
+        if inner.exists() and inner != path:
+            return rust_names(inner)
+    reports = set(re.findall(r"\b(Report[A-Z]\w+)\s*(?:::|\{)", text))
+    injuries = set(re.findall(r"\b(InjuryType[A-Z]\w+)\b", text))
+    gens = set(re.findall(r"\b([A-Z]\w+)(?:Gen)?::build_sequence", text))
+    gens |= {re.sub(r"Gen$", "", g) for g in re.findall(r"\b([A-Z]\w+Gen)::build_sequence", text)}
+    gens |= {"".join(p.capitalize() for p in g.rstrip("_").split("_"))
+             for g in re.findall(r"generator::\w+::(\w+)::", text)}
+    return reports, injuries, gens
+
+
 def rust_file(java_rel):
     parts = java_rel.split("/")
     name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", parts[-1][:-5]).lower() + ".rs"
@@ -179,7 +216,7 @@ def rust_file(java_rel):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--edition")
-    ap.add_argument("--kind", choices=["publish", "accept"])
+    ap.add_argument("--kind", choices=["publish", "accept", "report", "injury", "pushes"])
     ap.add_argument("--java-only", action="store_true", help="list only keys Java has and Rust lacks")
     ap.add_argument("steps", nargs="*")
     a = ap.parse_args()
@@ -209,10 +246,22 @@ def main():
             continue
         ja, jp = java_sets(jf)
         ra, rp = rust_sets(rf)
+        jr, ji, jg = java_names(jf)
+        rr, ri, rg = rust_names(rf)
         rows = []
-        for kind, j, r in (("accept", ja, ra), ("publish", jp, rp)):
+        # class names are compared without case (InjuryTypeKTMCrowd / InjuryTypeKtmCrowd), and a
+        # Rust alias such as `ReportCheeringFansBb2025` counts for its class
+        up = lambda s: {x.upper() for x in s}
+        jr, ji, jg = up(jr), up(ji), up(jg)
+        rr = up(rr) | {re.sub(r"BB20\d\d$", "", x) for x in up(rr)}
+        ri = up(ri) | {x.replace("_", "") for x in up(re.findall(r'"(InjuryType\w+)"', rf.read_text(encoding="utf-8", errors="replace")))}
+        rg = up(rg)
+        for kind, j, r in (("accept", ja, ra), ("publish", jp, rp),
+                           ("report", jr, rr), ("injury", ji, ri), ("pushes", jg, rg)):
             if a.kind and kind != a.kind:
                 continue
+            if kind == "pushes" and a.kind != "pushes":
+                continue  # the Rust side builds many sequences through step/sequences.rs helpers
             cls = rel.split("/")[-1][:-5]
             known = {k for k in j - r if (cls, kind, k) in KNOWN}
             totals["known (tracked elsewhere)"] += len(known)

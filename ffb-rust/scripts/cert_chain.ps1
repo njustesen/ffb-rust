@@ -15,8 +15,10 @@
 # the output dirs ../mirror_certN, ../cross_certN, ../starjobs_certN (scratch + sweep logs),
 # D:/ffb_star/{mirror_certN,cross_certN,certN} (game roots) and D:/ffb_sksweep/certN (skill).
 # (cert6 itself ran with the mirror dirs named mirror_cert6b; that run is complete.)
+# -startHour / -endHour move the window (user, 2026-12-03: the machine is free 16:00-09:00 on
+# weekdays; pass -startHour 16 -endHour 8 to use it and be done before 09:00).
 param([string[]]$suites = @("mirror","cross","star","skill"), [int]$maxRun = 4, [switch]$anytime,
-      [string]$name = "cert6")
+      [string]$name = "cert6", [int]$startHour = 21, [int]$endHour = 7)
 $suites = @($suites | ForEach-Object { $_ -split "," })
 $exe   = "D:/ffb_star/bin/ffb-parity-$name.exe"
 $repo  = "C:\Users\Admin\niels\ffb-rust\ffb-rust"
@@ -29,11 +31,11 @@ $env:PARITY_CP = "D:/ffb_star/bin/ffb-ai-$name.jar"
 if (-not (Test-Path $exe) -or -not (Test-Path $env:PARITY_CP)) { throw "frozen pair for $name missing: $exe / $env:PARITY_CP" }
 try { (Get-Process -Id $PID).ProcessorAffinity = [IntPtr]$mask } catch {}
 
-function InWindow { if ($anytime) { return $true }; $h = (Get-Date).Hour; return ($h -ge 21 -or $h -lt 7) }
+function InWindow { if ($anytime) { return $true }; $h = (Get-Date).Hour; return ($h -ge $startHour -or $h -lt $endHour) }
 while (-not (InWindow)) { Start-Sleep -Seconds 60 }
 
 foreach ($suite in $suites) {
-  if (-not (InWindow)) { "[" + (Get-Date) + "] outside 21:00-07:00, not starting $suite"; break }
+  if (-not (InWindow)) { "[" + (Get-Date) + "] outside ${startHour}:00-${endHour}:00, not starting $suite"; break }
   $jobs = @(); $tagp = "w"
   switch ($suite) {
     "mirror" { $scratch = "$outer\mirror_$name\scratch"; $script = "sweep_worker.ps1"; $root = "D:/ffb_star/mirror_$name"

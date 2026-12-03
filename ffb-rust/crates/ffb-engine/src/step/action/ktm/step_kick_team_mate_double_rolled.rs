@@ -39,12 +39,12 @@ impl Default for StepKickTeamMateDoubleRolled {
 impl Step for StepKickTeamMateDoubleRolled {
     fn id(&self) -> StepId { StepId::KickTeamMateDoubleRolled }
 
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -58,7 +58,7 @@ impl Step for StepKickTeamMateDoubleRolled {
 }
 
 impl StepKickTeamMateDoubleRolled {
-    fn execute_step(&self, game: &mut Game) -> StepOutcome {
+    fn execute_step(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let mut outcome = StepOutcome::next();
 
         // Java: if (kickedPlayer != null && coord != null && state.getId() > 0)
@@ -70,16 +70,23 @@ impl StepKickTeamMateDoubleRolled {
             if state.id() > 0 {
                 // Java: setPlayerCoordinate(kickedPlayer, coord); setPlayerState(defender, state)
                 game.field_model.set_player_coordinate(kicked_id, coord);
-                game.field_model.set_player_state(kicked_id, state);
+                // Java: `setPlayerState(game.getDefender(), fKickedPlayerState)` -- the DEFENDER
+                // (the kick sequence made the kicked player the defender), a no-op without one.
+                if let Some(defender_id) = game.defender_id.clone() {
+                    game.field_model.set_player_state(&defender_id, state);
+                }
                 game.defender_id = None;
 
-                // Java: InjuryTypeKTMCrowd — armor is auto-broken; injury = KNOCKED_OUT
-                let mut ctx = InjuryContext::new(ApothecaryMode::ThrownPlayer);
-                ctx.armor_broken = true;
-                ctx.injury_roll = None; // crowd injury, no dice roll
-                let mut injury = InjuryResult::new(ApothecaryMode::ThrownPlayer);
-                injury.injury_context = ctx;
-                injury.knocked_out = true;
+                // Java: InjuryResult injury = UtilServerInjury.handleInjury(this,
+                //   new InjuryTypeKTMCrowd(), null, kickedPlayer, fKickedPlayerCoordinate, null,
+                //   null, ApothecaryMode.THROWN_PLAYER);
+                // (the whole of handleInjury: the injury type's own outcome, then the context
+                // evaluation every injury gets -- not a hand-built result)
+                let mut injury_type =
+                    crate::injury::injuryType::injury_type_ktm_crowd::InjuryTypeKTMCrowd::new();
+                let injury = crate::step::util_server_injury::handle_injury(
+                    game, rng, &mut injury_type, None, kicked_id, coord, None, None,
+                    ApothecaryMode::ThrownPlayer);
 
                 outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury)));
 
