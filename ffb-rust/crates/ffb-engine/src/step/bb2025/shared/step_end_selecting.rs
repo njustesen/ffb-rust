@@ -230,10 +230,9 @@ impl StepEndSelecting {
                         if let Some(ref pid) = game.acting_player.player_id.clone() {
                             crate::step::util_server_steps::change_player_action(game, pid, dpa, jumping);
                         }
-                    } else if dpa == PlayerAction::Gaze && game.rules == Rules::Bb2025 {
-                        // Java bb2025 StepEndSelecting:261: fGazeVictimId = null. bb2020's
-                        // StepEndSelecting has no such arm, so a Blood-Lusted bb2020 gazer still
-                        // gazes its selected victim (§K bb2020 gaze, vampire seed 1 i=17).
+                    } else if dpa == PlayerAction::Gaze {
+                        // Java bb2025 StepEndSelecting:261: fGazeVictimId = null (bb2020's class
+                        // has no such arm; it is `step/bb2020/move_/step_end_selecting.rs`).
                         self.gaze_victim_id = None;
                     }
                     dpa
@@ -322,19 +321,6 @@ impl StepEndSelecting {
             PlayerAction::BlitzSelect => {
                 // Java: selectBlitzTarget.pushSequence(new SequenceGenerator.SequenceParams(getGameState()))
                 let seq = SelectBlitzTarget::build_sequence(game.rules);
-                StepOutcome::next().push_seq(seq)
-            }
-
-            // ── GAZE_SELECT ───────────────────────────────────────────────────
-            // Java: `bb2020/move/StepEndSelecting:270` pushes SelectGazeTarget for GAZE_SELECT.
-            // The gaze-target steps are `@RulesCollection(BB2020)` and BB2025 has no gaze-target
-            // path at all (only AutoGazeZoat), so this arm is edition-gated. The push lived ONLY in
-            // `step/bb2020/move_/step_end_selecting.rs`, which is DEAD — BB2020 and BB2025 both run
-            // THIS shared step — so `SelectGazeTarget`/`SelectGazeTargetEnd` were never pushed in any
-            // edition. Gated here rather than by routing BB2020 to its twin: whole-set routing has
-            // been measured worse twice (see `step/driver.rs`).
-            PlayerAction::GazeSelect if game.rules == Rules::Bb2020 => {
-                let seq = crate::step::generator::bb2020::SelectGazeTarget::build_sequence();
                 StepOutcome::next().push_seq(seq)
             }
 
@@ -453,12 +439,6 @@ impl StepEndSelecting {
                     StepParameter::GotoLabelOnFailure(labels::END_BLOCKING.into()),
                     StepParameter::InSelect(true),
                 ]);
-                // `bb2020/SelectBlitzTarget.java:36` DUMP_OFF follows FOUL_APPEARANCE, and
-                // `bb2020/BlitzBlock.java` has none of its own (blitz_block.rs drops it under
-                // BB2020), so the skipped select sequence's offer is restored here.
-                if game.rules == ffb_model::enums::Rules::Bb2020 {
-                    activation.add(StepId::DumpOff, vec![]);
-                }
                 let mut seq = activation.build();
                 seq.extend(BlitzBlock::build_sequence(&params));
                 StepOutcome::next().push_seq(seq)
@@ -959,28 +939,6 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(out.pushes.len(), 1);
         assert_eq!(out.pushes[0][0].step_id, StepId::SelectBlitzTarget);
-    }
-
-    /// Java `bb2020/move/StepEndSelecting:270` pushes SelectGazeTarget for GAZE_SELECT, and the
-    /// gaze-target steps are `@RulesCollection(BB2020)` — BB2025 has no gaze-target path at all.
-    /// The push lived only in the DEAD `step/bb2020/move_/step_end_selecting.rs` (BB2020 and BB2025
-    /// both run THIS shared step), so `SelectGazeTarget`/`SelectGazeTargetEnd` were never pushed in
-    /// any edition.
-    ///
-    /// Only BB2020 is asserted here: `GAZE_SELECT` is produced solely by
-    /// `bb2020/shared/StepInitSelecting`, so it cannot arise under BB2025, and forcing it there just
-    /// trips this step's unhandled-action invariant — which is the correct behaviour for a state
-    /// Java never constructs, not something to paper over.
-    #[test]
-    fn gaze_select_pushes_the_gaze_target_sequence_in_bb2020() {
-        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
-        let mut step = StepEndSelecting::new();
-        step.dispatch_player_action = Some(PlayerAction::GazeSelect);
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        assert!(out.pushes.iter()
-            .any(|seq| seq.first().map(|s| s.step_id) == Some(StepId::SelectGazeTarget)),
-            "BB2020 must push the gaze-target sequence");
     }
 
     #[test]

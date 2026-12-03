@@ -533,6 +533,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::move_::step_init_moving::StepInitMoving::new(String::new())),
             StepId::EndMoving =>
                 return Box::new(crate::step::bb2020::move_::step_end_moving::StepEndMoving::new()),
+            StepId::EndSelecting =>
+                return Box::new(crate::step::bb2020::move_::step_end_selecting::StepEndSelecting::new()),
             // Java `mixed.kickoff` classes (@RulesCollection BB2016 + BB2020).
             StepId::InitKickoff =>
                 return Box::new(crate::step::mixed::kickoff::step_init_kickoff::StepInitKickoff::new()),
