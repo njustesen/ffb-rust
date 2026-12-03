@@ -599,10 +599,17 @@ impl StepMoveDodge {
                         //     if (successful with minimumRollDodge(.., withDtAndBt, btStat)) {
                         //       fUsingBreakTackle = true; markSkillUsed(canAddStrengthToDodge);
                         //       publish USING_BREAK_TACKLE true; failsWithDt = false; } }
-                        // The skill asked for is the canAddStrengthToDodge one (Incorporeal), NOT
-                        // Break Tackle: a Break Tackle player gets no rescue here and is offered
-                        // the re-roll below.
-                        if let Some((skill, st)) = unused_strength_skill(game) {
+                        // `UtilCards.getUnusedSkillWithProperty(Player, ..)` returns an Optional,
+                        // which is never null: the block runs for EVERY player. With Break Tackle
+                        // the forced context adds its modifier, so a roll it saves sets
+                        // fUsingBreakTackle and skips the re-roll offer -- but
+                        // `markSkillUsed(canAddStrengthToDodge)` marks only a skill with that
+                        // property (Incorporeal), so Break Tackle itself stays unmarked
+                        // (dwarf v orc + Grim Ironjaw bb2025 seed 5: narrowing this to Incorporeal
+                        // offered a re-roll Java does not).
+                        {
+                            let strength_skill = unused_strength_skill(game);
+                            let st = strength_skill.map(|(_, st)| st).unwrap_or(0);
                             let sum_with_bt: i32 = {
                                 let acting = game.acting_player.clone();
                                 let ctx = DodgeContext::new_with_break_tackle(game, &acting, from, to, true);
@@ -612,7 +619,7 @@ impl StepMoveDodge {
                             let min_with_dt_bt = (dodge_agility + sum_with_bt + 2 - st).max(2);
                             if DiceInterpreter::is_skill_roll_successful(self.dodge_roll, min_with_dt_bt) {
                                 self.using_break_tackle = true;
-                                if let Some(pid) = player_id.as_deref() {
+                                if let (Some(pid), Some((skill, _))) = (player_id.as_deref(), strength_skill) {
                                     crate::step::util_server_steps::mark_skill_used(game, pid, skill);
                                 }
                                 fails_with_dt = false;
@@ -1137,6 +1144,27 @@ mod tests {
             .filter(|r| r.get_id() == ReportId::SKILL_USE).count();
         assert_eq!(would_not_help, 1, "Java: ReportSkillUse(null, Break Tackle, false, WOULD_NOT_HELP)");
         assert!(!step.using_break_tackle);
+    }
+
+    /// Java "try BT + DT before reroll": the guard `getUnusedSkillWithProperty(player,
+    /// canAddStrengthToDodge) != null` compares an Optional with null, so it holds for everyone.
+    /// A dodge that passes bare, would fail to a Diving Tackle and passes again with Break
+    /// Tackle sets fUsingBreakTackle and gets NO re-roll offer -- and Break Tackle is not marked
+    /// used (`markSkillUsed(canAddStrengthToDodge)` finds no such skill on the player).
+    #[test]
+    fn break_tackle_answers_a_diving_tackle_threat_without_being_marked_used() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let (mut game, mut step) = dt_threat_fixture(3);
+        game.team_home.players[0].starting_skills.push(SkillWithValue { skill_id: SkillId::BreakTackle, value: None });
+        // AG3, ST5: min 3 bare, 5 with Diving Tackle, 2 with Diving Tackle and Break Tackle.
+        step.dodge_roll = 3;
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
+        assert!(out.prompt.is_none(), "no re-roll offer: {:?}", out.prompt);
+        assert_eq!(out.action, crate::step::framework::StepAction::NextStep);
+        assert!(step.using_break_tackle);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingBreakTackle(true))));
+        assert!(!game.acting_player.used_skills.contains(&SkillId::BreakTackle));
     }
 
     /// Java: when the roll succeeds even WITHOUT Break Tackle, the modifier is dropped and BT is
