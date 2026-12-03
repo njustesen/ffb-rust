@@ -41,7 +41,11 @@ now hold the port to Java where no game reaches:
 - `python -I scripts/check_step_parameters.py --java-only`: for all 350 Java step classes,
   the parameters accepted and published, the reports and the injury types. 0 open, 28 tracked
   in the script's `KNOWN` table with the backlog item that owns each.
-Run both after any change to a generator or a step; a new row is a difference from Java.
+- `python -I scripts/check_skill_behaviours.py`: the 94 Java skill behaviours (0 open, 11
+  tracked). `python -I scripts/check_skill_properties.py --rust-only`: the skill tables
+  (properties, conflicts, re-roll sources) for 426 class × edition pairs (0 / 0).
+Run them after any change to a generator, a step or a skill; a new row is a difference from
+Java.
 
 **cert15** (frozen pair `D:/ffb_star/bin/*cert15*`, launchers in `D:/ffb_scratch/cert15/`)
 is the first certification of the routed build. If it is not finished, re-run the two .cmd
@@ -59,9 +63,9 @@ Next concrete steps, in order:
 3. `check_step_parameters.py` without `--java-only`: 146 keys only Rust accepts and 192 only
    Rust publishes. Many are Java skill behaviours that Rust carries inline; the rest are
    leftovers of the time one step served three editions (bb2025 InitScatterPlayer still takes
-   CRASH_LANDING / PASS_DEVIATES; bb2016 EndFeeding takes CHECK_FORGO; `StepRecheckExplodeSkill`
-   has no Java class at all and is no longer in any sequence: delete it with its StepId).
-   Belongs to R4.6.
+   CRASH_LANDING / PASS_DEVIATES; bb2016 EndFeeding takes CHECK_FORGO). Belongs to R4.6.
+   The same pattern to look for in step files: bb2025 code left unreachable behind an early
+   `return` in a bb2020 / bb2016 twin (found and cut in `bb2020/block/step_block_roll.rs`).
 4. R4.2a gate (a prayer fired in bb2025 and bb2020), then R4.3 (skill behaviours per edition).
 5. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open; item
    5 needs a parking StepInitSelecting for a GUI coach and is a design decision, not a patch.
@@ -1098,3 +1102,30 @@ Gates (20 seeds, steps and reports identical): BB2020 special actions on three s
 `8097256d4` (raidingParty 35 / 35, thrownKeg 22 / 22 reports on both sides); BB2020 Block /
 BlitzBlock on 20 cells `87dcfe3e9`; bb2016 Pass + the BB2020 hand-offs on 23 cells
 `2e354c3f0`; the bb2025 clean-up on 27 cells across the three editions `e6b85c4c2`.
+
+### 2026-12-03 17:30 — the skill tables against the Java skill classes (fourth checker)
+
+`python -I scripts/check_skill_properties.py --rust-only`: for each of the 426 (Java skill
+class, edition) pairs, what the class registers (`registerProperty`, cancelled properties,
+`registerConflictingProperty`, `registerRerollSource`) against the Rust tables in
+`ffb-model/src/enums/skill_id.rs` (`properties_for`, `conflicting_properties_for`,
+`reroll_sources_for`). **0 only in Java, 0 only in Rust, nothing tracked as known.** What it
+found, all fixed in the table with a test (`bcdd9b2d2`, `6ad89085e`, `7592522e9`):
+- **Sure Feet carried `canMakeAnExtraGfiOnce`**, which is Burst of Speed's property: a Sure
+  Feet player was offered a third rush and lost the skill by taking it. No roster of a cert
+  suite moves far enough with Sure Feet to have shown it.
+- bb2025 Pogo: cancels `makesJumpingHarder` and `canAttemptToTackleJumpingPlayer`, and has no
+  failed-rush property (that is Pogo Stick, bb2016 / bb2020).
+- bb2016 Blood Lust and bb2020 A Sneaky Pair register nothing; Pump Up the Crowd per edition.
+- Re-roll sources per edition: bb2025 Monstrous Mouth is no CATCH source (bb2016 / bb2020
+  are); bb2020 The Ballista has no KICK_TEAM_MATE; Kick's punt re-rolls, Brawler's
+  SINGLE_BOTH_DOWN, Pro's SINGLE_DIE_PER_ACTIVATION and Lord of Chaos' SINGLE_BLOCK_DIE are
+  bb2025 only. The bb2020 block roll names `ReRollSources.BRAWLER / PRO` directly, as
+  `bb2020/block/StepBlockRoll.java` does; its Rust file had the bb2025 dialog code sitting
+  unreachable behind early `return`s (230 lines), now deleted.
+- Conflicting properties of Leap, Shadowing, Steady Footing, Diving Tackle, Frenzy, Multiple
+  Block and On the Ball added (in a game Java consults only Grab's, the Side Step canceller's
+  and Brawler's; the rest decide skill assignment).
+
+Gates: 29 cells on `20e715dde`, 24 cells on `bcdd9b2d2` (three editions, 20 seeds, steps and
+reports identical). The gate of `7592522e9` is in RESUME HERE.

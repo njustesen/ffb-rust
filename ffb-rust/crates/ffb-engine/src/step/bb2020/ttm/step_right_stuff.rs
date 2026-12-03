@@ -497,16 +497,7 @@ impl StepRightStuff {
             out = out.publish(StepParameter::EndTurn(true));
         }
         if let Some(ev) = pending_right_stuff.take() { out = out.with_event(ev); }
-        return out.publish(StepParameter::ThrownPlayerCoordinate(None));
-
-        let commands: Vec<Arc<dyn DeferredCommand>> =
-            vec![Arc::new(RightStuffCommand::new(player_id.clone(), has_ball))];
-        let ctx = SteadyFootingContext::from_injury_result_with_commands(injury_result, commands);
-        let mut out = StepOutcome::next()
-            .publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
-        if let Some(ev) = pending_right_stuff.take() { out = out.with_event(ev); }
-        out
-            .publish(StepParameter::ThrownPlayerCoordinate(None))
+        out.publish(StepParameter::ThrownPlayerCoordinate(None))
     }
 }
 

@@ -515,21 +515,7 @@ impl StepApplyKickoffResult {
         game.report_list.add(
             ffb_model::report::bb2020::report_cheering_fans::ReportCheeringFans::new(
                 winner, available, roll_home, roll_away));
-        return out.with_event(GameEvent::CheeringFans { home_roll: roll_home, away_roll: roll_away });
-
-        // Java: winning team (or both on tie) gains 1 extra offensive block assist.
-        let mut winner_ids: Vec<String> = Vec::new();
-        if total_home >= total_away {
-            game.home_additional_assists += 1;
-            winner_ids.push(game.team_home.id.clone());
-        }
-        if total_away >= total_home {
-            game.away_additional_assists += 1;
-            winner_ids.push(game.team_away.id.clone());
-        }
-        game.report_list.add(ReportCheeringFansBb2025::new(winner_ids, roll_home, roll_away, rerolled));
-
-        StepOutcome::next().with_event(GameEvent::CheeringFans { home_roll: roll_home, away_roll: roll_away })
+        out.with_event(GameEvent::CheeringFans { home_roll: roll_home, away_roll: roll_away })
     }
 
     // ── BrilliantCoaching ─────────────────────────────────────────────────────

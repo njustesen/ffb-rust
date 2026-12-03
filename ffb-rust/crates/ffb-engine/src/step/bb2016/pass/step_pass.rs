@@ -118,11 +118,8 @@ fn thrower_eligible_to_reroll(game: &Game) -> bool {
     // factory does, because bb2016 games execute THIS step file too (chaos bb2016 seed 51 went
     // red when the PA gate was applied unconditionally: Java offered the Minotaur's pass re-roll,
     // Rust suppressed it, and the agents' sampler streams parted).
-    return true;
-    game.thrower_id.as_deref()
-        .and_then(|id| game.player(id))
-        .map(|p| p.passing_with_modifiers() > 0)
-        .unwrap_or(false)
+    let _ = game;
+    true
 }
 
 impl Step for StepPass {

@@ -434,61 +434,7 @@ impl StepApothecaryMultiple {
             }
         }
 
-        return StepOutcome::next();
-
-        // Java: an SI caused by an attacker whose position carries keywords the defender can get
-        // even with joins gettingEvenResults (keywords per result in availableKeyWordsMap).
-        use crate::step::bb2025::shared::step_apothecary as apo;
-        for ctx in &final_contexts {
-            let (Some(defender_id), Some(attacker_id)) = (ctx.defender_id.as_deref(), ctx.attacker_id.as_deref()) else { continue };
-            if !ctx.injury.map(|s| s.is_si()).unwrap_or(false) {
-                continue;
-            }
-            let keywords = apo::getting_even_keywords(game, attacker_id, defender_id);
-            if !keywords.is_empty() {
-                self.getting_even_results.push(defender_id.to_string());
-                self.available_keywords_map.insert(defender_id.to_string(), keywords);
-            }
-        }
-        // Java: a dead player gets no Getting Even; the first one per raising team that the team
-        // can raise joins deadResults.
-        let mut raising_teams: Vec<String> = Vec::new();
-        for ctx in &final_contexts {
-            let Some(defender_id) = ctx.defender_id.as_deref() else { continue };
-            if ctx.injury.map(|s| s.base()) != Some(PS_RIP) {
-                continue;
-            }
-            self.getting_even_results.retain(|id| !id.eq_ignore_ascii_case(defender_id));
-            if let Some((raising_team_id, _)) = apo::raise_dead_positions(game, defender_id, ctx.attacker_id.as_deref()) {
-                if !raising_teams.contains(&raising_team_id) {
-                    self.dead_results.push(defender_id.to_string());
-                    raising_teams.push(raising_team_id);
-                }
-            }
-        }
-        // Java: a single keyword needs no question -- push GETTING_EVEN for it right away.
-        let mut out = StepOutcome::next();
-        for defender_id in self.getting_even_results.clone() {
-            let keywords = self.available_keywords_map.get(&defender_id).cloned().unwrap_or_default();
-            if keywords.len() == 1 {
-                out = out.push_seq(apo::getting_even_sequence(&defender_id, keywords[0]));
-                self.getting_even_results.retain(|id| *id != defender_id);
-            }
-        }
-        if self.dead_results.is_empty() {
-            return self.check_getting_even(game, out);
-        }
-        // Java: a raising team with fewer than two positions needs no question (one: raised now).
-        for defender_id in self.dead_results.clone() {
-            let positions = Self::raise_positions_against(game, &defender_id);
-            if positions.len() < 2 {
-                self.dead_results.retain(|id| *id != defender_id);
-                if positions.len() == 1 {
-                    for ev in apo::raise_dead_player(game, &defender_id, &positions[0]) { out = out.with_event(ev); }
-                }
-            }
-        }
-        self.check_raise_dead(game, out)
+        StepOutcome::next()
     }
 
     /// Java `injuryMechanic.raisePositions(game.getOtherTeam(defender.getTeam()))`.

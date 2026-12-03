@@ -248,43 +248,6 @@ impl StepApothecaryMultiple {
                     _ => r.passed_regeneration(),
                 }
                 results_to_keep.push(r);
-                continue;
-                // Java `regenerationHandled`: `injuryContext.isCasualty() && handleRegeneration(this,
-                // player, injuryContext.getPlayerState())` -- the CONTEXT's state; the injury has
-                // not been applied to the field yet. Rust read the field state (not a casualty
-                // yet), so a multi-block casualty never rolled Regeneration (star tier: halfling
-                // vs necromantic bb2020, Grim Ironjaw's Multiple Block).
-                let ctx_state = r.injury_context().injury;
-                let regen_rolled = match (player_id.as_ref(), ctx_state) {
-                    (Some(pid), Some(state)) => crate::step::util_server_injury::handle_regeneration_with_state(
-                        game, rng, pid, state, false).0,
-                    _ => false,
-                };
-                if !regen_rolled {
-                    // Java: every result that is not regenerated calls passedRegeneration().
-                    let mut r = r;
-                    r.passed_regeneration();
-                    results_to_keep.push(r);
-                } else if let (Some(pid), Some(state)) = (player_id.as_deref(), ctx_state) {
-                    // Java bb2020 applies EVERY result (`injuryResult.applyTo(this)`: casualty and
-                    // RIP statistics, send-to-box fields, the blood spot) and only then rolls
-                    // `handleRegeneration`, whose success puts the player into the reserve box and
-                    // clears the serious injury. The die is the same one rolled above, so replay the
-                    // apply and then the regeneration outcome (necromantic bb2020 seed 13 i=83: a
-                    // Multiple-Block death regenerated, Java ripSuffered=1 + casualty + blood spot,
-                    // Rust none of them).
-                    r.apply_to_with_stats(game, true);
-                    game.field_model.set_player_state(pid, state.change_base(ffb_model::enums::PS_RESERVE));
-                    {
-                        let is_home = game.team_home.has_player(pid);
-                        let pr = game.game_result.team_result_mut(is_home).player_result_mut(pid);
-                        pr.serious_injury = None;
-                        pr.serious_injury_decay = None;
-                    }
-                    ffb_model::util::util_box::UtilBox::put_player_into_box(game, pid);
-                    ffb_model::util::util_box::UtilBox::refresh_boxes(game);
-                }
-                // regen succeeded → not kept for the apothecary phase
             }
             self.regeneration_failed_results = results_to_keep;
         }

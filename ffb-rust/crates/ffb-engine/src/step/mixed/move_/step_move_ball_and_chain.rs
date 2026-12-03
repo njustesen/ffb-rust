@@ -245,10 +245,8 @@ impl StepMoveBallAndChain {
                     .with_published(outcome.published);
             }
 
-            return outcome;
+            outcome
         }
-
-        StepOutcome::next()
     }
 }
 
