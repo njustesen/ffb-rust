@@ -41,6 +41,12 @@ impl Step for StepInitPunt {
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
             Action::EndTurn => { self.end_turn = true; }
+            // Java CLIENT_ACTING_PLAYER :82-91: with a player id `changePlayerAction(id, action,
+            // isJumping())`, without one `endPlayerAction = true`; EXECUTE_STEP.
+            Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
+            }
+            Action::EndPlayerAction => { self.end_player_action = true; }
             // Java CLIENT_PUNT_TO_CROWD: `puntToCrowd = command.isPuntToCrowd()`.
             Action::PuntToCrowd { punt_to_crowd } => { self.punt_to_crowd = Some(*punt_to_crowd); }
             Action::Punt { coord } => {
@@ -187,6 +193,17 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    // Java :87-90: CLIENT_ACTING_PLAYER without a player id -> endPlayerAction, EXECUTE_STEP.
+    #[test]
+    fn a_deselect_ends_the_player_action() {
+        let mut game = make_game();
+        let mut step = StepInitPunt::new("endLabel".into());
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("endLabel"));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
     }
 
     // 1. EndTurn command → GotoLabel + EndTurn + CheckForgo published

@@ -49,6 +49,14 @@ impl Step for StepInitFouling {
             Action::Foul { target_id } => {
                 self.foul_defender_id = Some(target_id.clone());
             }
+            // Java CLIENT_ACTING_PLAYER :101-110: with a player id `changePlayerAction(id,
+            // action, isJumping())`, without one `fEndPlayerAction = true`; EXECUTE_STEP.
+            Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
+            }
+            Action::EndPlayerAction => {
+                self.end_player_action = true;
+            }
             _ => {}
         }
         self.execute_step(game, rng)
@@ -180,6 +188,17 @@ mod tests {
         assert_eq!(out.goto_label.as_deref(), Some("endLabel"));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(true))));
+    }
+
+    // Java :106-109: CLIENT_ACTING_PLAYER without a player id -> fEndPlayerAction, EXECUTE_STEP.
+    #[test]
+    fn a_deselect_ends_the_player_action() {
+        let mut game = make_game();
+        let mut step = StepInitFouling::new("endLabel".into());
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("endLabel"));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
     }
 
     // 2. No acting player yet → NextStep (waiting for activation)

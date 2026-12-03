@@ -858,18 +858,35 @@ impl ServerCommandHandlerFactory {
         let acting_player_blitz_move = matches!(&client_command,
             AnyClientCommand::ClientActingPlayer(a)
                 if a.player_action == Some(ffb_model::enums::PlayerAction::BlitzMove));
-        let action = match decode_command(client_command, side) {
-            Ok(a) => a,
-            Err(e) => {
-                log::warn!("session {} decode error: {}", session_id, e);
-                return;
-            }
+        // CLIENT_ACTING_PLAYER as the wire carries it, for the step that is waiting (below).
+        let acting_player_command = match &client_command {
+            AnyClientCommand::ClientActingPlayer(a) => match (&a.player_id, a.player_action) {
+                (Some(id), Some(pa)) => Some((id.clone(), pa, a.jumping)),
+                _ => None,
+            },
+            _ => None,
         };
+        let decoded = decode_command(client_command, side);
 
         let mut gc = self.game_cache.lock().unwrap();
         let Some(gs) = gc.get_game_state_by_id_mut(game_id) else {
             log::warn!("session {} sent command but game {} not found", session_id, game_id);
             return;
+        };
+        // Java StepInitMoving :239-258 takes CLIENT_ACTING_PLAYER itself and runs
+        // `changePlayerAction(id, action, isJumping())`. Checked before the decode result: the
+        // menu actions `player_action_to_choice` has no declaration for (PASS, GAZE, PUNT, ...)
+        // are legal here.
+        let waiting_step = gs.driver.as_ref().and_then(|d| d.current_step_id());
+        let action = match acting_player_change(acting_player_command, waiting_step) {
+            Some(a) => a,
+            None => match decoded {
+                Ok(a) => a,
+                Err(e) => {
+                    log::warn!("session {} decode error: {}", session_id, e);
+                    return;
+                }
+            },
         };
         // Java bb2025 StepInitSelecting:114 `if (playerAction == BLITZ_MOVE && targetSelectionState
         // == null) fDispatchPlayerAction = BLITZ_SELECT` -- the declaration opens the blitz-target
@@ -1202,6 +1219,25 @@ pub fn blitz_declaration(action: Action, blitz_move: bool, no_target_selected: b
     }
 }
 
+/// Java bb2025 `StepInitMoving` :239-258: while that step waits, CLIENT_ACTING_PLAYER with a
+/// player id is `changePlayerAction(id, action, isJumping())`, not a new activation. `command`
+/// is the wire command's (playerId, playerAction, jumping); `None` leaves the decoded action.
+pub fn acting_player_change(
+    command: Option<(String, ffb_model::enums::PlayerAction, bool)>,
+    waiting_step: Option<ffb_engine::step::StepId>,
+) -> Option<Action> {
+    // bb2025 StepInitBlocking :166-175, StepInitFouling :101-110, StepInitPunt :82-91,
+    // StepInitThrowTeamMate :114-123 and mixed StepInitPassing :154-163 do the same.
+    use ffb_engine::step::StepId;
+    if !matches!(waiting_step,
+        Some(StepId::InitMoving) | Some(StepId::InitBlocking) | Some(StepId::InitFouling)
+        | Some(StepId::InitPunt) | Some(StepId::InitThrowTeamMate) | Some(StepId::InitPassing))
+    {
+        return None;
+    }
+    command.map(|(player_id, player_action, jumping)| Action::ChangePlayerAction { player_id, player_action, jumping })
+}
+
 // ── ClientCommand → Action decoder ───────────────────────────────────────────
 
 /// Decodes a Java-wire `AnyClientCommand` into an engine `Action`.
@@ -1238,9 +1274,22 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
             Ok(Action::ActivatePlayer { player_id, player_action, block_defender_id: None })
         }
 
-        AnyClientCommand::ClientBlock(b) => Ok(Action::Block {
-            defender_id: b.defender_id.ok_or_else(|| missing("defenderId"))?,
-        }),
+        // Java StepInitBlocking :132-145 reads the defender and the five block-kind flags.
+        AnyClientCommand::ClientBlock(b) => {
+            let defender_id = b.defender_id.ok_or_else(|| missing("defenderId"))?;
+            if b.using_stab || b.using_chainsaw || b.using_vomit || b.using_breathe_fire || b.using_chomp {
+                Ok(Action::BlockKind {
+                    defender_id,
+                    using_stab: b.using_stab,
+                    using_chainsaw: b.using_chainsaw,
+                    using_vomit: b.using_vomit,
+                    using_breathe_fire: b.using_breathe_fire,
+                    using_chomp: b.using_chomp,
+                })
+            } else {
+                Ok(Action::Block { defender_id })
+            }
+        }
         AnyClientCommand::ClientBlockChoice(b) => Ok(Action::BlockChoice {
             die_index: b.dice_index as usize,
             target_id: None,
@@ -1327,9 +1376,13 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
             })
         }
 
-        AnyClientCommand::ClientThrowTeamMate(t) => Ok(Action::ThrowTeamMate {
-            player_id: t.thrown_player_id.ok_or_else(|| missing("thrownPlayerId"))?,
-            coord: t.target_coordinate.ok_or_else(|| missing("targetCoordinate"))?,
+        // Java StepInitThrowTeamMate :101-113 / StepInitMoving :219-231: the client sends the
+        // thrown player and the square in two commands, and `kicked` for Kick Team-Mate. The
+        // step un-mirrors the away coach's square itself.
+        AnyClientCommand::ClientThrowTeamMate(t) => Ok(Action::ThrowTeamMateCommand {
+            thrown_player_id: t.thrown_player_id,
+            target_coordinate: t.target_coordinate,
+            kicked: t.kicked,
         }),
         // StepSwoop takes CLIENT_SWOOP as `Action::Swoop` (it un-mirrors the away coach's square
         // itself, as Java does). §Q3.7: this decoded to `Action::Pass`, which StepSwoop answered
@@ -1739,6 +1792,14 @@ mod tests {
             TeamSide::Home,
         );
         assert!(matches!(b, Ok(Action::Block { ref defender_id }) if defender_id == "d"));
+        // a block-kind flag travels with the defender (Java StepInitBlocking :137-141)
+        let s = decode(
+            serde_json::json!({"netCommandId": "clientBlock", "actingPlayerId": "a", "defenderId": "d",
+                "usingStab": true}),
+            TeamSide::Home,
+        );
+        assert!(matches!(s, Ok(Action::BlockKind { ref defender_id, using_stab: true, using_chainsaw: false,
+            using_vomit: false, using_breathe_fire: false, using_chomp: false }) if defender_id == "d"), "{s:?}");
         let c = decode(serde_json::json!({"netCommandId": "clientBlockChoice", "diceIndex": 2}), TeamSide::Home);
         assert!(matches!(c, Ok(Action::BlockChoice { die_index: 2, target_id: None })));
     }
@@ -1752,6 +1813,43 @@ mod tests {
             TeamSide::Home,
         );
         assert!(matches!(select, Ok(Action::ActivatePlayer { player_action: PlayerActionChoice::Block, .. })));
+    }
+
+    #[test]
+    fn acting_player_while_init_moving_waits_is_a_change_of_action() {
+        // Java bb2025 StepInitMoving :239-258: changePlayerAction(id, action, isJumping()).
+        use ffb_engine::step::StepId;
+        use ffb_model::enums::PlayerAction;
+        let cmd = || Some(("p".to_string(), PlayerAction::Pass, true));
+        let change = acting_player_change(cmd(), Some(StepId::InitMoving));
+        assert!(matches!(change, Some(Action::ChangePlayerAction {
+            ref player_id, player_action: PlayerAction::Pass, jumping: true }) if player_id == "p"));
+        // any other waiting step: the declaration path (StepInitSelecting) stays
+        assert!(acting_player_change(cmd(), Some(StepId::InitSelecting)).is_none());
+        assert!(acting_player_change(cmd(), None).is_none());
+        // a deselect (no player id) is not a change of action
+        assert!(acting_player_change(None, Some(StepId::InitMoving)).is_none());
+    }
+
+    #[test]
+    fn decode_throw_team_mate_takes_one_field_at_a_time_and_the_kick_flag() {
+        // Java StepInitThrowTeamMate :101-113: the GUI sends the thrown player, then the square.
+        let first = decode(
+            serde_json::json!({"netCommandId": "clientThrowTeamMate", "actingPlayerId": "a",
+                "thrownPlayerId": "t", "kicked": true}),
+            TeamSide::Home,
+        );
+        assert!(matches!(first, Ok(Action::ThrowTeamMateCommand {
+            thrown_player_id: Some(ref id), target_coordinate: None, kicked: true }) if id == "t"), "{first:?}");
+        let second = decode(
+            serde_json::json!({"netCommandId": "clientThrowTeamMate", "actingPlayerId": "a",
+                "targetCoordinate": [5, 6]}),
+            TeamSide::Away,
+        );
+        // the step un-mirrors the away coach's square, not the bridge
+        assert!(matches!(second, Ok(Action::ThrowTeamMateCommand {
+            thrown_player_id: None, target_coordinate: Some(c), kicked: false })
+            if c == ffb_model::types::FieldCoordinate::new(5, 6)), "{second:?}");
     }
 
     #[test]

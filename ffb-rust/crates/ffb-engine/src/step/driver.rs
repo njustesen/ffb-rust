@@ -1056,6 +1056,8 @@ impl DriverGameState {
 
     pub fn initial_state_hash(&self) -> &str { &self.initial_hash }
     pub fn current_prompt(&self) -> Option<&AgentPrompt> { self.pending_prompt.as_ref() }
+    /// Java: `GameState.getCurrentStep().getId()` -- the step a client command is handed to.
+    pub fn current_step_id(&self) -> Option<StepId> { self.current.as_ref().map(|e| e.step.id()) }
     pub fn take_events(&mut self) -> Vec<GameEvent> { std::mem::take(&mut self.events) }
     pub fn active_side(&self) -> TeamSide {
         if self.game.home_playing { TeamSide::Home } else { TeamSide::Away }

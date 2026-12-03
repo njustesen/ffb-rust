@@ -324,6 +324,16 @@ impl Step for StepInitPassing {
                 self.end_player_action = true;
                 self.execute_step(game)
             }
+            // Java CLIENT_ACTING_PLAYER :154-163 as the GUI bridge delivers it: with a player id
+            // `changePlayerAction(id, action, isJumping())`, without one `fEndPlayerAction = true`.
+            Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
+                self.execute_step(game)
+            }
+            Action::EndPlayerAction => {
+                self.end_player_action = true;
+                self.execute_step(game)
+            }
             _ => StepOutcome::cont(),
         }
     }
@@ -372,6 +382,19 @@ mod tests {
         let mut rng = GameRng::new(0);
         let out = step.start(&mut game, &mut rng);
         assert_eq!(out.action, StepAction::Continue);
+    }
+
+    #[test]
+    fn a_deselect_ends_the_player_action() {
+        // Java :159-162: CLIENT_ACTING_PLAYER without a player id -> fEndPlayerAction, EXECUTE_STEP.
+        let mut step = StepInitPassing::new();
+        step.goto_label_on_end = "end".into();
+        let mut game = make_game();
+        game.thrower_id = Some("p1".into());
+        game.thrower_action = Some(PlayerAction::Pass);
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
     }
 
     #[test]

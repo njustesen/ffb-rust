@@ -125,6 +125,29 @@ impl Step for StepInitThrowTeamMate {
                     self.thrown_player_id = Some(player_id.clone());
                 }
             }
+            // Java CLIENT_THROW_TEAM_MATE :101-113, as the GUI sends it (the thrown player first,
+            // the square in a second command):
+            //     if (target != null && StringTool.isProvided(thrownPlayerId)) {
+            //         targetCoordinate = game.isHomePlaying() ? target : target.transform();
+            //     } else { thrownPlayerId = command.getThrownPlayerId(); targetCoordinate = null; }
+            Action::ThrowTeamMateCommand { thrown_player_id, target_coordinate, .. } => {
+                match target_coordinate {
+                    Some(coord) if self.thrown_player_id.as_deref().is_some_and(|id| !id.is_empty()) => {
+                        self.target_coordinate = Some(if game.home_playing { *coord } else { coord.transform() });
+                    }
+                    _ => {
+                        self.thrown_player_id = thrown_player_id.clone();
+                        self.target_coordinate = None;
+                    }
+                }
+            }
+            // Java CLIENT_ACTING_PLAYER :114-123.
+            Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
+            }
+            Action::EndPlayerAction => {
+                self.end_player_action = true;
+            }
             Action::SelectPlayer { player_id
 } => {
                 // CLIENT_ACTING_PLAYER with playerId -> change action (not relevant for random agent)
@@ -269,6 +292,37 @@ mod tests {
         let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
         assert_eq!(out.goto_label.as_deref(), Some("end_label"));
+    }
+
+    #[test]
+    fn the_gui_command_gives_the_thrown_player_then_the_square() {
+        // Java :101-113: without a known thrown player the command's thrownPlayerId is taken
+        // (and targetCoordinate nulled); with one, its square, un-mirrored when away is playing.
+        let mut game = make_game();
+        game.home_playing = false;
+        let mut step = StepInitThrowTeamMate::new("end".into());
+        step.target_coordinate = Some(FieldCoordinate { x: 1, y: 1 });
+        step.handle_command(
+            &Action::ThrowTeamMateCommand { thrown_player_id: Some("p1".into()), target_coordinate: None, kicked: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(step.thrown_player_id.as_deref(), Some("p1"));
+        assert_eq!(step.target_coordinate, None);
+        let coord = FieldCoordinate { x: 5, y: 6 };
+        step.handle_command(
+            &Action::ThrowTeamMateCommand { thrown_player_id: None, target_coordinate: Some(coord), kicked: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(step.thrown_player_id.as_deref(), Some("p1"), "the square does not replace the player");
+        assert_eq!(step.target_coordinate, Some(coord.transform()));
+    }
+
+    #[test]
+    fn a_deselect_ends_the_player_action() {
+        // Java :119-122: CLIENT_ACTING_PLAYER without a player id -> endPlayerAction.
+        let mut game = make_game();
+        let mut step = StepInitThrowTeamMate::new("end_label".into());
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
     }
 
     #[test]

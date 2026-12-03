@@ -58,6 +58,9 @@ pub fn encode(action: Action, active_player_id: Option<&str>) -> Option<ClientCo
         // unrepresentable on the WIRE. Filed in BACKLOG E12; encoding it needs the protocol struct
         // to grow the `jumping` field Java has.
         Action::DeclareJump => None,
+        Action::ChangePlayerAction { .. } => None,
+        Action::BlockKind { .. } => None,
+        Action::ThrowTeamMateCommand { .. } => None,
 
         Action::EndTurn => Some(ClientCommand::ClientEndTurn(ClientEndTurn)),
 

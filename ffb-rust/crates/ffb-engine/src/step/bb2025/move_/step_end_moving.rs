@@ -62,6 +62,10 @@ pub struct StepEndMoving {
     pub block_defender_id: Option<String>,
     /// Java: thrownPlayerId
     pub thrown_player_id: Option<String>,
+    /// The other block-kind flags of the CLIENT_BLOCK that dispatched a blitz (stab, vomit,
+    /// breathe fire, chomp). Java replays that command into the block sequence's
+    /// StepInitBlocking; here they travel with `block_defender_id` into the sequence.
+    pub block_command_kinds: [bool; 4],
 }
 
 impl StepEndMoving {
@@ -78,6 +82,7 @@ impl StepEndMoving {
             bloodlust_action: None,
             block_defender_id: None,
             thrown_player_id: None,
+            block_command_kinds: [false; 4],
         }
     }
 }
@@ -142,6 +147,10 @@ impl Step for StepEndMoving {
             StepParameter::BloodLustAction(v) => { self.bloodlust_action = *v; true }
             StepParameter::BlockDefenderId(v) => { self.block_defender_id = Some(v.clone()); true }
             StepParameter::ThrownPlayerId(v) => { self.thrown_player_id = v.clone(); true }
+            StepParameter::UsingStab(v) => { self.block_command_kinds[0] = *v; true }
+            StepParameter::UsingVomit(v) => { self.block_command_kinds[1] = *v; true }
+            StepParameter::UsingBreatheFire(v) => { self.block_command_kinds[2] = *v; true }
+            StepParameter::UsingChomp(v) => { self.block_command_kinds[3] = *v; true }
             StepParameter::DispatchPlayerAction(v) => {
                 self.dispatch_player_action = *v; true
             }
@@ -396,6 +405,10 @@ impl StepEndMoving {
                 Some(BlitzBlock::build_sequence(&BlitzBlockParams {
                     block_defender_id,
                     using_chainsaw: self.using_chainsaw,
+                    using_stab: self.block_command_kinds[0],
+                    using_vomit: self.block_command_kinds[1],
+                    using_breathe_fire: self.block_command_kinds[2],
+                    using_chomp: self.block_command_kinds[3],
                     // The shared BB2025 BlitzBlock generator edition-gates two entries on this
                     // field (PICK_UP and the primary blitz's FOUL_APPEARANCE); its Default is
                     // BB2025, so omitting it silently gave a BB2020 blitz the BB2025 sequence.

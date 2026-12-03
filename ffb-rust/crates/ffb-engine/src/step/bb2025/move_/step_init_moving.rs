@@ -169,6 +169,31 @@ impl Step for StepInitMoving {
                 }
             }
 
+            // The same CLIENT_BLOCK arm with a block-kind flag set. Java publishes USING_CHAINSAW
+            // and USING_VOMIT and replays the command into the block sequence, whose
+            // StepInitBlocking reads all five flags; here they travel as parameters with the
+            // defender id (see the arm above).
+            Action::BlockKind { defender_id, using_stab, using_chainsaw, using_vomit, using_breathe_fire, using_chomp } => {
+                let is_blitz_dispatch = matches!(player_action,
+                    Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz)
+                    | Some(PlayerAction::PutridRegurgitationBlitz))
+                    && (!has_blocked || matches!(player_action, Some(PlayerAction::PutridRegurgitationBlitz)));
+                if is_blitz_dispatch {
+                    let dispatch = if player_action == Some(PlayerAction::KickEmBlitz) {
+                        PlayerAction::KickEmBlitz
+                    } else {
+                        PlayerAction::Blitz
+                    };
+                    return self.dispatch_player_action(dispatch)
+                        .publish(StepParameter::UsingChainsaw(*using_chainsaw))
+                        .publish(StepParameter::UsingVomit(*using_vomit))
+                        .publish(StepParameter::UsingStab(*using_stab))
+                        .publish(StepParameter::UsingBreatheFire(*using_breathe_fire))
+                        .publish(StepParameter::UsingChomp(*using_chomp))
+                        .publish(StepParameter::BlockDefenderId(defender_id.clone()));
+                }
+            }
+
             // Java: CLIENT_FOUL → dispatchPlayerAction(FOUL)
             // Guard: FOUL_MOVE && !hasFouled
             Action::Foul { target_id } => {
@@ -238,6 +263,18 @@ impl Step for StepInitMoving {
                     let pid = player_id.clone();
                     return self.dispatch_player_action(PlayerAction::KickTeamMate)
                         .publish(StepParameter::ThrownPlayerId(Some(pid)));
+                }
+            }
+
+            // The same Java arm :219-231 for the GUI's command: guard THROW_TEAM_MATE_MOVE ||
+            // KICK_TEAM_MATE_MOVE, publish THROWN_PLAYER_ID, dispatch by `isKicked()`.
+            Action::ThrowTeamMateCommand { thrown_player_id, kicked, .. } => {
+                if matches!(player_action,
+                    Some(PlayerAction::ThrowTeamMateMove) | Some(PlayerAction::KickTeamMateMove))
+                {
+                    let ttm_action = if *kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+                    return self.dispatch_player_action(ttm_action)
+                        .publish(StepParameter::ThrownPlayerId(thrown_player_id.clone()));
                 }
             }
 
@@ -313,6 +350,27 @@ impl Step for StepInitMoving {
                     if let Some(pa) = game.acting_player.player_action {
                         crate::step::util_server_steps::change_player_action(game, &pid, pa, true);
                     }
+                }
+                return self.execute_step(game, rng);
+            }
+
+            // Java :239-258: CLIENT_ACTING_PLAYER with a playerId.
+            //     commandStatus = EXECUTE_STEP;
+            //     UtilServerSteps.changePlayerAction(this, id, action, isJumping());
+            //     switch (actingPlayer.getPlayerAction()) {
+            //         case PUTRID_REGURGITATION_BLITZ: setTargetSelectionState(null); break;
+            //         case PUNT: commandStatus = dispatchPlayerAction(PUNT);
+            //     }
+            Action::ChangePlayerAction { player_id, player_action: new_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *new_action, *jumping);
+                match game.acting_player.player_action {
+                    Some(PlayerAction::PutridRegurgitationBlitz) => {
+                        game.field_model.target_selection_state = None;
+                    }
+                    Some(PlayerAction::Punt) => {
+                        return self.dispatch_player_action(PlayerAction::Punt);
+                    }
+                    _ => {}
                 }
                 return self.execute_step(game, rng);
             }
@@ -1034,6 +1092,72 @@ mod tests {
             "the declared action is re-asserted, not downgraded to MOVE");
         assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::Move { .. })),
             "the step waits again with a fresh move prompt, now over the jump squares");
+    }
+
+    fn acting_mover(action: PlayerAction) -> (Game, String) {
+        use ffb_model::enums::{PlayerState, PS_MOVING};
+        let mut game = make_game();
+        let pid = "home_01".to_string();
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: pid.clone(), name: pid.clone(), nr: 1, position_id: "pos".into(),
+            movement: 7, strength: 3, agility: 3, passing: 4, armour: 8,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate(&pid, FieldCoordinate::new(12, 7));
+        game.field_model.set_player_state(&pid, PlayerState::new(PS_MOVING).change_active(true));
+        game.home_playing = true;
+        game.acting_player.player_id = Some(pid.clone());
+        game.acting_player.player_action = Some(action);
+        (game, pid)
+    }
+
+    #[test]
+    fn an_acting_player_command_changes_the_action_and_the_jump_flag() {
+        // Java :239-258 CLIENT_ACTING_PLAYER with a playerId:
+        // `UtilServerSteps.changePlayerAction(this, id, action, isJumping())`, EXECUTE_STEP.
+        let (mut game, pid) = acting_mover(PlayerAction::PassMove);
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(
+            &Action::ChangePlayerAction { player_id: pid.clone(), player_action: PlayerAction::Pass, jumping: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Pass));
+        assert!(!game.acting_player.jumping);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(_))),
+            "only PUNT dispatches from this arm");
+
+        let (mut game, pid) = acting_mover(PlayerAction::Move);
+        let mut step = StepInitMoving::new("end".into());
+        step.handle_command(
+            &Action::ChangePlayerAction { player_id: pid, player_action: PlayerAction::Move, jumping: true },
+            &mut game, &mut GameRng::new(0));
+        assert!(game.acting_player.jumping, "the command's jumping flag is taken");
+    }
+
+    #[test]
+    fn an_acting_player_command_with_punt_dispatches_the_punt() {
+        // Java: `case PUNT: commandStatus = dispatchPlayerAction(actingPlayer.getPlayerAction());`
+        let (mut game, pid) = acting_mover(PlayerAction::PuntMove);
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(
+            &Action::ChangePlayerAction { player_id: pid, player_action: PlayerAction::Punt, jumping: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Punt));
+        assert!(out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Punt)))));
+    }
+
+    #[test]
+    fn an_acting_player_command_with_putrid_regurgitation_blitz_clears_the_target_selection() {
+        // Java: `case PUTRID_REGURGITATION_BLITZ: game.getFieldModel().setTargetSelectionState(null);`
+        let (mut game, pid) = acting_mover(PlayerAction::BlitzMove);
+        game.field_model.target_selection_state =
+            Some(ffb_model::model::target_selection_state::TargetSelectionState::new("away_01"));
+        let mut step = StepInitMoving::new("end".into());
+        step.handle_command(
+            &Action::ChangePlayerAction {
+                player_id: pid, player_action: PlayerAction::PutridRegurgitationBlitz, jumping: false },
+            &mut game, &mut GameRng::new(0));
+        assert!(game.field_model.target_selection_state.is_none());
     }
 
     #[test]

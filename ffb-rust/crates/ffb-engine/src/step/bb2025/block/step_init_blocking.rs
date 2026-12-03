@@ -68,6 +68,26 @@ impl Step for StepInitBlocking {
                     self.using_chomp = false;
                 }
             }
+            // Java CLIENT_BLOCK :132-145: the defender and the five block-kind flags.
+            Action::BlockKind { defender_id, using_stab, using_chainsaw, using_vomit, using_breathe_fire, using_chomp } => {
+                let is_multi_block_same = self.multi_block_defender_id.as_deref() == Some(defender_id.as_str());
+                if !is_multi_block_same {
+                    self.block_defender_id = Some(defender_id.clone());
+                    self.using_stab = *using_stab;
+                    self.using_chainsaw = *using_chainsaw;
+                    self.using_vomit = *using_vomit;
+                    self.using_breathe_fire = *using_breathe_fire;
+                    self.using_chomp = *using_chomp;
+                }
+            }
+            // Java CLIENT_ACTING_PLAYER :166-175: with a player id `changePlayerAction(id,
+            // action, isJumping())`, without one `fEndPlayerAction = true`; EXECUTE_STEP both ways.
+            Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
+            }
+            Action::EndPlayerAction => {
+                self.end_player_action = true;
+            }
             Action::Stab { defender_id } => {
                 self.block_defender_id = Some(defender_id.clone());
                 self.using_stab = true;
@@ -402,6 +422,50 @@ mod tests {
         );
         assert!(step.using_stab);
         assert_eq!(step.block_defender_id.as_deref(), Some("p3"));
+    }
+
+    #[test]
+    fn a_block_command_carries_all_five_block_kind_flags() {
+        // Java CLIENT_BLOCK :136-141: fUsingStab / usingChainsaw / usingVomit / usingBreatheFire /
+        // usingChomp are each taken from the command.
+        for kind in 0..5 {
+            let mut step = StepInitBlocking::new("end".into());
+            let mut game = make_game();
+            step.handle_command(
+                &Action::BlockKind {
+                    defender_id: "p3".into(),
+                    using_stab: kind == 0, using_chainsaw: kind == 1, using_vomit: kind == 2,
+                    using_breathe_fire: kind == 3, using_chomp: kind == 4,
+                },
+                &mut game, &mut GameRng::new(0));
+            assert_eq!(step.block_defender_id.as_deref(), Some("p3"));
+            assert_eq!(
+                [step.using_stab, step.using_chainsaw, step.using_vomit, step.using_breathe_fire, step.using_chomp],
+                [kind == 0, kind == 1, kind == 2, kind == 3, kind == 4]);
+        }
+    }
+
+    #[test]
+    fn a_deselect_ends_the_player_action() {
+        // Java CLIENT_ACTING_PLAYER :171-174 without a player id: fEndPlayerAction, EXECUTE_STEP.
+        let mut step = StepInitBlocking::new("end".into());
+        let mut game = make_game();
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+    }
+
+    #[test]
+    fn an_acting_player_command_changes_the_action() {
+        // Java CLIENT_ACTING_PLAYER :168-170 with a player id: changePlayerAction(id, action, jumping).
+        let mut step = StepInitBlocking::new("end".into());
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Block);
+        step.handle_command(
+            &Action::ChangePlayerAction { player_id: "p1".into(), player_action: PlayerAction::Move, jumping: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
     }
 
     /// Java `StepInitBlocking:220` calls `game.setDefenderId(defender.getId())`, so every later

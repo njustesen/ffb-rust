@@ -49,10 +49,35 @@ pub enum Action {
     /// the move that follows, so it is a separate `Action` here: the engine re-emits
     /// `AgentPrompt::Move` and the agent then answers with the jump destination.
     DeclareJump,
+    /// Java: `ClientCommandActingPlayer(playerId, playerAction, jumping)` received by
+    /// `StepInitMoving` while that player is already acting (bb2025 :239-258):
+    /// `UtilServerSteps.changePlayerAction(this, id, action, isJumping())`. The GUI's Jump,
+    /// Gaze, Punt, Pass / Hand-over / Throw Team-Mate toggles and the way back to `*_MOVE`.
+    ChangePlayerAction { player_id: PlayerId, player_action: ffb_model::enums::PlayerAction, jumping: bool },
 
     // ── Block ────────────────────────────────────────────────────────────────
     /// Declare a block against a target.
     Block { defender_id: PlayerId },
+    /// Java `ClientCommandBlock` with one of its block-kind flags set (`isUsingStab()`,
+    /// `isUsingChainsaw()`, `isUsingVomit()`, `isUsingBreatheFire()`, `isUsingChomp()`), as the
+    /// GUI's block-kind menu sends it. `StepInitBlocking` takes all five; `StepInitMoving`
+    /// (a blitz) dispatches and the command is replayed into the block sequence.
+    BlockKind {
+        defender_id: PlayerId,
+        using_stab: bool,
+        using_chainsaw: bool,
+        using_vomit: bool,
+        using_breathe_fire: bool,
+        using_chomp: bool,
+    },
+    /// Java `ClientCommandThrowTeamMate` as the GUI sends it: the thrown player and the target
+    /// square arrive in two commands, each with the other field null, and `isKicked()` says
+    /// Kick Team-Mate. (`ThrowTeamMate` / `KickTeamMate` are the agents' folded forms.)
+    ThrowTeamMateCommand {
+        thrown_player_id: Option<PlayerId>,
+        target_coordinate: Option<FieldCoordinate>,
+        kicked: bool,
+    },
     /// Stab an adjacent opponent (no block dice; direct armor/injury roll).
     Stab { defender_id: PlayerId },
     /// Declare Multiple Block against two adjacent targets (BB2020+, requires MultipleBlock skill).

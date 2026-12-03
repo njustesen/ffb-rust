@@ -14,6 +14,16 @@ move-first declarations (`FOUL_MOVE`, `PASS_MOVE`, `HAND_OVER_MOVE`, `GAZE_MOVE`
 `THROW/KICK_TEAM_MATE_MOVE`, `PUNT_MOVE`) plus the one-to-one menu actions. Not played through
 the GUI yet.
 
+Fixed 2026-12-03 (unit tests from the Java arms; not played through the GUI yet): items 1-4
+below. New engine actions `ChangePlayerAction` (taken by bb2025 `StepInitMoving`,
+`StepInitBlocking`, `StepInitFouling`, `StepInitPunt`, `StepInitThrowTeamMate` and mixed
+`StepInitPassing`, emitted when one of those steps is the waiting step), `BlockKind` (the five
+`CLIENT_BLOCK` flags; a blitz carries them through `StepEndMoving` into the block sequence) and
+`ThrowTeamMateCommand` (one field at a time, `kicked`). A deselect is `EndPlayerAction` in all
+six steps. Left open from item 1: Hail Mary Pass still decodes to `Pass` as a declaration, and
+bb2025 `StepEndMoving`'s own `CLIENT_ACTING_PLAYER(PUNT)` arm; from item 3: the Furious
+Outburst move steps and `StepInitKickTeamMate`.
+
 ## Open, most damaging first (all CONFIRMED by reading both sides unless marked)
 
 1. **Mid-activation `CLIENT_ACTING_PLAYER` is always `ActivatePlayer`; `jumping` is never read.**
