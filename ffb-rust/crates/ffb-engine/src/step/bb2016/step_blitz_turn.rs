@@ -67,22 +67,27 @@ impl StepBlitzTurn {
             }
             StepOutcome::next()
         } else {
-            // First entry: set up the blitz turn.
+            // First entry, in Java's order:
+            //     game.setTurnMode(TurnMode.BLITZ);
+            //     mechanic.pinPlayersInTacklezones(getGameState(), blitzingTeam);
+            //     (turn timer) game.startTurn();
+            //     UtilServerGame.updatePlayerStateDependentProperties(this);
+            //     pushCurrentStepOnStack(); Select.pushSequence(gameState, true)
+            game.set_turn_mode(TurnMode::Blitz);
             let blitzing_team_id = if game.home_playing {
                 game.team_home.id.clone()
             } else {
                 game.team_away.id.clone()
             };
-            SetupMechanic::new().pin_players_in_tacklezones_chain(game, &blitzing_team_id, true);
-            game.set_turn_mode(TurnMode::Blitz);
+            // the two-argument overload: pinBallAndChain = false (bb2025's class passes true)
+            SetupMechanic::new().pin_players_in_tacklezones(game, &blitzing_team_id);
             // no-op: headless engine has no turn timer; stopTurnTimer/startTurnTimer are server-only
             game.start_turn();
+            UtilServerGame::update_player_state_dependent_properties(game);
 
-            // Java: pushCurrentStepOnStack() — push self back; then push Select on top.
             // Push order: self first (bottom), Select on top (runs first).
             let self_seq = vec![SequenceStep::new(StepId::BlitzTurn)];
             let select_seq = Select::build_sequence(&SelectParams { update_persistence: true });
-            UtilServerGame::update_player_state_dependent_properties(game);
             StepOutcome::next()
                 .push_seq(self_seq)
                 .push_seq(select_seq)
@@ -154,6 +159,43 @@ mod tests {
         let mut step = StepBlitzTurn::new();
         assert!(step.set_parameter(&StepParameter::EndTurn(true)));
         assert!(step.end_turn);
+    }
+
+    /// Java StepFactory: a BB2016 game builds `bb2016.StepBlitzTurn`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2016() {
+        let step = crate::step::driver::make_step_for(StepId::BlitzTurn, Rules::Bb2016);
+        assert!(step.type_name().contains("::bb2016::step_blitz_turn::"));
+    }
+
+    /// Java bb2016 `mechanic.pinPlayersInTacklezones(gameState, blitzingTeam)`: the overload
+    /// without `pinBallAndChain`, so an unmarked Ball and Chain player stays active (bb2025's
+    /// class passes `true` and pins him wherever he stands).
+    #[test]
+    fn an_unmarked_ball_and_chain_player_stays_active() {
+        use ffb_model::enums::{PlayerState, SkillId, PS_STANDING};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.home_playing = true;
+        game.team_home.players.push(Player {
+            id: "fanatic".into(), name: "fanatic".into(), nr: 1,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::BallAndChain, value: None }],
+            ..Default::default()
+        });
+        game.team_home.players.push(Player { id: "line".into(), name: "line".into(), nr: 2, ..Default::default() });
+        game.team_away.players.push(Player { id: "opp".into(), name: "opp".into(), nr: 1, ..Default::default() });
+        let standing = PlayerState::new(PS_STANDING).change_active(true);
+        game.field_model.set_player_coordinate("fanatic", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("fanatic", standing);
+        game.field_model.set_player_coordinate("line", FieldCoordinate::new(12, 7));
+        game.field_model.set_player_state("line", standing);
+        game.field_model.set_player_coordinate("opp", FieldCoordinate::new(13, 6));
+        game.field_model.set_player_state("opp", standing);
+        StepBlitzTurn::new().start(&mut game, &mut GameRng::new(0));
+        assert!(!game.field_model.player_state("line").unwrap().is_active(), "a marked player is pinned");
+        assert!(game.field_model.player_state("fanatic").unwrap().is_active());
     }
 
     #[test]
