@@ -935,7 +935,14 @@ a test, in the commit after the red one; gate twenty-two covers it. **Lesson: a 
 the steps it lists are one unit, like the step units of 02:45.**
 
 Also in gate twenty-two: the shared END_KICKOFF step and the end-player-action helper ask
-`sequences::end_turn_sequence_for(rules, ..)` (BB2016 / BB2020: the single END_TURN).
+`sequences::end_turn_sequence_for(rules, ..)` (BB2016 / BB2020: the single END_TURN), and
+the BB2020 BlitzMove sequence lost a PLACE_BALL Java's class does not have.
+
+**Gate twenty-two `883835a28`: 31 / 31 cells at 30 seeds, pushed** (bb2020 goblin, snotling
+and goblin v ogre among them: the bb2020 bomb with the three-step sequence is green). It
+covers every R4.2g row above. A closing gate over all 29 bb2016 and 40 bb2020 rosters plus
+ten bb2025 ones (20 seeds) was started on the head at 05:45; its result is in the entry
+below, or, if there is none, in `D:/ffb_scratch/gate/*/gate.log`.
 
 **The 20 "branches" pairs, measured.** `step/generator/edition_agreement.rs` builds, per
 type, the bb2025 generator's sequence for `rules = Bb2020` and the bb2020 generator port's, and
