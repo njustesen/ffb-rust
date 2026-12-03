@@ -75,9 +75,11 @@ impl StepPassBlock {
     }
 
     /// Java (bb2016 only): `Move.pushSequence(new Move.SequenceParams(getGameState()))`.
-    fn move_seq(rules: ffb_model::enums::Rules) -> Vec<SequenceStep> {
-        crate::step::generator::bb2025::move_::Move::build_sequence(
-            &crate::step::generator::bb2025::move_::MoveParams { rules, ..Default::default() })
+    /// Java: Type.Move in a BB2016 game is `generator.bb2016.Move` (no FOUL_APPEARANCE, no
+    /// STEADY_FOOTING, no PLACE_BALL: the bb2025 generator only branches for BB2020).
+    fn move_seq(_rules: ffb_model::enums::Rules) -> Vec<SequenceStep> {
+        crate::step::generator::bb2016::move_::Move::build_sequence(
+            &crate::step::generator::bb2016::move_::MoveParams::default())
     }
 
     /// Java bb2016 `StepPassBlock`'s PASS_BLOCK branch (before the shared end-turn restore). It

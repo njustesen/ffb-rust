@@ -11,8 +11,8 @@ use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::generator::bb2025::end_player_action::{EndPlayerAction, EndPlayerActionParams};
 use crate::step::generator::bb2016::bomb::{Bomb, BombParams};
-use crate::step::generator::bb2025::move_::{Move, MoveParams};
-use crate::step::generator::bb2025::pass::{Pass, PassParams};
+// Java: Type.Pass in a BB2016 game is generator.bb2016.Pass.
+use crate::step::generator::bb2016::pass::{Pass, PassParams};
 
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.pass.StepEndPassing.
 ///

@@ -5,10 +5,10 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_steps::check_touchdown;
-use crate::step::generator::bb2025::{Pass, Select};
+use crate::step::generator::bb2025::Select;
+use crate::step::generator::bb2016::pass::{Pass, PassParams};
 // Java: Type.EndTurn in a BB2016 game is generator.mixed.EndTurn -- the single END_TURN step.
 use crate::step::generator::mixed::EndTurn;
-use crate::step::generator::bb2025::pass::PassParams;
 use crate::step::generator::bb2025::select::SelectParams;
 use crate::step::sequences::{inducement_sequence, inducement_sequence_with_check_forgo};
 use ffb_model::enums::InducementPhase;
@@ -98,10 +98,9 @@ impl StepEndFeeding {
             && game.thrower_id.is_some()
             && game.thrower_id == game.acting_player.player_id;
         if !self.end_player_action && thrower_passing {
-            let params = PassParams {
-                target_coordinate: game.pass_coordinate,
-                            rules: game.rules,
-            };
+            // Java: Type.Pass in a BB2016 game is `generator.bb2016.Pass`
+            // (`new Pass.SequenceParams(getGameState(), game.getPassCoordinate())`).
+            let params = PassParams { target_coordinate: game.pass_coordinate };
             let seq = Pass::build_sequence(&params);
             return StepOutcome::next().push_seq(seq);
         }

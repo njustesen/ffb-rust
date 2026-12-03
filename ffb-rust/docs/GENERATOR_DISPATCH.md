@@ -55,14 +55,14 @@ another package's generator, or from a hand-written equivalent in `step/sequence
 | Kickoff | bb2025 | `bb2025/Kickoff.java` | `step/generator/bb2025/kickoff.rs` | 0 |
 | LookIntoMyEyes | bb2020 | `bb2020/LookIntoMyEyes.java` | `step/generator/bb2020/look_into_my_eyes.rs` | 0 |
 | LookIntoMyEyes | bb2025 | `bb2025/LookIntoMyEyes.java` | `step/generator/bb2025/look_into_my_eyes.rs` | 2 |
-| Move | bb2016 | `bb2016/Move.java` | `step/generator/bb2016/move_.rs` | 5 |
+| Move | bb2016 | `bb2016/Move.java` | `step/generator/bb2016/move_.rs` | 7 |
 | Move | bb2020 | `bb2020/Move.java` | `step/generator/bb2020/move_.rs` | 3 |
-| Move | bb2025 | `bb2025/Move.java` | `step/generator/bb2025/move_.rs` | 26 |
+| Move | bb2025 | `bb2025/Move.java` | `step/generator/bb2025/move_.rs` | 23 |
 | MultiBlock | bb2020 | `bb2020/MultiBlock.java` | `step/generator/bb2020/multi_block.rs` | 0 |
 | MultiBlock | bb2025 | `bb2025/MultiBlock.java` | `step/generator/bb2025/multi_block.rs` | 2 |
-| Pass | bb2016 | `bb2016/Pass.java` | `step/generator/bb2016/pass.rs` | 6 |
+| Pass | bb2016 | `bb2016/Pass.java` | `step/generator/bb2016/pass.rs` | 8 |
 | Pass | bb2020 | `bb2020/Pass.java` | `step/generator/bb2020/pass.rs` | 0 |
-| Pass | bb2025 | `bb2025/Pass.java` | `step/generator/bb2025/pass.rs` | 17 |
+| Pass | bb2025 | `bb2025/Pass.java` | `step/generator/bb2025/pass.rs` | 14 |
 | PileDriver | bb2020 | `mixed/PileDriver.java` | `step/generator/mixed/pile_driver.rs` | 2 |
 | PileDriver | bb2025 | `mixed/PileDriver.java` | `step/generator/mixed/pile_driver.rs` | 2 |
 | Punt | bb2025 | `bb2025/Punt.java` | `step/generator/bb2025/punt.rs` | 1 |
@@ -122,8 +122,6 @@ unless the two Java generators are identical).
 | step package | builds | what the generator does for that edition | from files |
 |---|---|---|---|
 | bb2016 | `generator::bb2025::end_player_action` | delegates | `pass/step_end_passing.rs` |
-| bb2016 | `generator::bb2025::move_` | branches | `pass/step_end_passing.rs`, `pass/step_pass_block.rs` |
-| bb2016 | `generator::bb2025::pass` | branches | `pass/step_end_passing.rs`, `step_end_feeding.rs` |
 | bb2016 | `generator::bb2025::select` | delegates | `pass/step_pass_block.rs`, `step_end_feeding.rs`, `step_end_inducement.rs` |
 | bb2020 | `generator::bb2025::activation_sequence_builder` | branches | `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::baleful_hex` | branches | `move_/step_end_selecting.rs` |
@@ -148,4 +146,4 @@ unless the two Java generators are identical).
 | bb2020 | `generator::bb2025::throw_team_mate` | branches | `move_/step_end_moving.rs`, `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::treacherous` | branches | `move_/step_end_selecting.rs` |
 
-**26 (step package, generator) pairs: 1 none, 22 branches, 3 delegates.**
+**24 (step package, generator) pairs: 1 none, 20 branches, 3 delegates.**
