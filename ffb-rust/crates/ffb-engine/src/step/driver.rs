@@ -653,6 +653,19 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2016::StepKickoffResultRoll::new()),
             StepId::ApplyKickoffResult =>
                 return Box::new(crate::step::bb2016::StepApplyKickoffResult::new(String::new(), String::new())),
+            // The bb2016 turn-end unit, routed together: BLITZ_TURN leaves BLITZ mode only on the
+            // END_TURN parameter, which reaches it through bb2016 END_FEEDING ->
+            // Inducement(END_OF_OWN_TURN) -> bb2016 END_INDUCEMENT -> the EndTurn sequence.
+            StepId::BlitzTurn =>
+                return Box::new(crate::step::bb2016::step_blitz_turn::StepBlitzTurn::new()),
+            StepId::InitFeeding =>
+                return Box::new(crate::step::bb2016::step_init_feeding::StepInitFeeding::new()),
+            StepId::EndFeeding =>
+                return Box::new(crate::step::bb2016::step_end_feeding::StepEndFeeding::new()),
+            StepId::InitInducement =>
+                return Box::new(crate::step::bb2016::step_init_inducement::StepInitInducement::default()),
+            StepId::EndInducement =>
+                return Box::new(crate::step::bb2016::step_end_inducement::StepEndInducement::new(false)),
             StepId::CatchScatterThrowIn =>
                 return Box::new(crate::step::bb2016::StepCatchScatterThrowIn::new()),
             // BB2016 missed pass: 3× single-square scatter (d8 each) from the pass target, then

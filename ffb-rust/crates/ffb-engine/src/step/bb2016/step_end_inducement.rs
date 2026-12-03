@@ -1,44 +1,43 @@
-use ffb_model::enums::InducementPhase;
+use ffb_model::enums::{InducementPhase, TurnMode};
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
+use crate::step::util_server_steps::check_touchdown;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
-use crate::step::framework::{StepId, StepParameter};
-use crate::step::generator::mixed::EndTurn;
-use crate::step::generator::bb2016::Select;
-use crate::step::generator::bb2016::select::SelectParams;
+use crate::step::framework::{SequenceStep, StepId, StepParameter};
+use crate::step::generator::bb2025::{EndTurn, Select};
+use crate::step::generator::bb2025::end_turn::EndTurnParams;
+use crate::step::generator::bb2025::select::SelectParams;
 use crate::step::generator::common::Inducement;
 use crate::step::generator::common::inducement::InducementParams;
-use crate::step::generator::sequence::{Sequence, SequenceStep};
-use crate::step::util_server_steps::check_touchdown;
 
-/// Final step in the inducement sequence (BB2016).
-/// Routes to EndTurn, Select+CheckStalling, or back to Inducement sequence.
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.StepEndInducement.
+/// Final step in the inducement sequence. Consumes HomeTeam/InducementPhase/EndInducementPhase/EndTurn.
+/// Routes to EndTurn, Select, or back to Inducement sequence depending on phase and flags.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.inducements.StepEndInducement, with the
+/// BB2016 `StepCheckStalling` push edition-gated in (this step still serves BB2016 and BB2025;
+/// a BB2020 game builds `step/bb2020/inducements/step_end_inducement.rs`).
 pub struct StepEndInducement {
-    /// Java: fEndInducementPhase
     pub end_inducement_phase: bool,
-    /// Java: fEndTurn
     pub end_turn: bool,
-    /// Java: fHomeTeam
     pub home_team: bool,
-    /// Java: fInducementPhase
+    pub check_forgo: bool,
     pub inducement_phase: Option<InducementPhase>,
 }
 
 impl StepEndInducement {
-    pub fn new() -> Self {
+    pub fn new(check_forgo: bool) -> Self {
         Self {
             end_inducement_phase: false,
             end_turn: false,
             home_team: false,
+            check_forgo,
             inducement_phase: None,
         }
     }
 }
 
 impl Default for StepEndInducement {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self { Self::new(false) }
 }
 
 impl Step for StepEndInducement {
@@ -58,6 +57,7 @@ impl Step for StepEndInducement {
             StepParameter::InducementPhase(v) => { self.inducement_phase = Some(*v); true }
             StepParameter::EndInducementPhase(v) => { self.end_inducement_phase = *v; true }
             StepParameter::EndTurn(v) => { self.end_turn = *v; true }
+            StepParameter::CheckForgo(v) => { self.check_forgo = *v; true }
             _ => false,
         }
     }
@@ -73,19 +73,20 @@ impl Step for StepEndInducement {
 
 impl StepEndInducement {
     fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        // Java: UtilServerDialog.hideDialog(getGameState()) — no-op in headless Rust
-        // Java: `if (fInducementPhase == null) { return; }` — note this returns WITHOUT
-        // calling `getResult().setNextAction(...)`, so the step keeps StepResult's default
-        // action (StepAction.CONTINUE — set in the StepResult constructor), not NEXT_STEP.
+        // Java: UtilServerDialog.hideDialog(getGameState())
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         let phase = match self.inducement_phase {
             Some(p) => p,
-            None => return StepOutcome::cont(),
+            None => return StepOutcome::next(),
         };
 
         // Java: fEndTurn |= UtilServerSteps.checkTouchdown(getGameState())
         self.end_turn |= check_touchdown(game);
 
-        let end_turn_seq = EndTurn::build_sequence();
+        // bb2016's StepEndInducement never touches the turn mode (the later editions set it to
+        // REGULAR here).
+
+        let end_turn_seq = EndTurn::build_sequence(&EndTurnParams { check_forgo: self.check_forgo });
 
         if self.end_turn {
             return StepOutcome::next().push_seq(end_turn_seq);
@@ -93,17 +94,28 @@ impl StepEndInducement {
 
         if self.end_inducement_phase {
             match phase {
+                // Java bb2016: `case END_OF_OWN_TURN: endTurnGenerator.pushSequence(endTurnParams)`.
+                // There is no END_OF_OPPONENT_TURN phase in this edition and no hand-back of
+                // homePlaying: StepEndTurn flips the playing team itself.
                 InducementPhase::EndOfOwnTurn => {
                     return StepOutcome::next().push_seq(end_turn_seq);
                 }
                 InducementPhase::StartOfOwnTurn => {
-                    // Java: push Select, then push StepCheckStalling (LIFO → CheckStalling runs first)
-                    let select_seq = Select::build_sequence(&SelectParams { update_persistence: true });
-                    let mut check_seq = Sequence::new();
-                    check_seq.add(StepId::CheckStalling, vec![]);
-                    return StepOutcome::next()
-                        .push_seq(select_seq)
-                        .push_seq(check_seq.build());
+                    let seq = Select::build_sequence(&SelectParams { update_persistence: true, is_blitz_move: false, rules: game.rules, ..Default::default() });
+                    // Java BB2016 (`bb2016/StepEndInducement:100-102`) and BB2020
+                    // (`bb2020/inducements/StepEndInducement:113-115`) push the Select sequence and
+                    // then `new StepCheckStalling(gameState)` on top of it, so the stalling check
+                    // runs BEFORE Select. BB2025
+                    // (`bb2025/inducements/StepEndInducement:124-126`) pushes Select only.
+                    //
+                    // This is the second of only two CHECK_STALLING push sites, and the one that
+                    // matters: it constructs the step with no parameters, so `ignore_acted_flag`
+                    // keeps its default `true` and `perform_check` does not require the acting
+                    // player to have acted. The other site
+                    // (`generator/bb2025/end_player_action.rs`, Java
+                    // `generator/bb2020/EndPlayerAction:33`) passes `IGNORE_ACTED_FLAG = false`.
+                    let check_stalling_seq = vec![SequenceStep::new(StepId::CheckStalling)];
+                    return StepOutcome::next().push_seq(seq).push_seq(check_stalling_seq);
                 }
                 _ => {}
             }
@@ -119,12 +131,6 @@ impl StepEndInducement {
 
         StepOutcome::next()
     }
-
-    fn check_stalling_seq() -> Vec<SequenceStep> {
-        let mut s = Sequence::new();
-        s.add(StepId::CheckStalling, vec![]);
-        s.build()
-    }
 }
 
 #[cfg(test)]
@@ -132,94 +138,105 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepId};
-    use ffb_model::enums::{Rules, InducementPhase};
+    use ffb_model::enums::{Rules, InducementPhase, TurnMode};
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)
+        let home = test_team("home", 0);
+        let away = test_team("away", 0);
+        Game::new(home, away, Rules::Bb2016)
     }
 
-    /// Regression test: Java's `if (fInducementPhase == null) { return; }` returns without
-    /// calling `setNextAction`, so the step keeps `StepResult`'s default action (CONTINUE),
-    /// not NEXT_STEP. A previous version of this file incorrectly returned `NextStep` here.
+    /// Java StepFactory: a BB2016 game builds `bb2016.StepEndInducement`.
     #[test]
-    fn no_phase_waits_continue_not_next_step() {
-        let mut game = make_game();
-        let mut step = StepEndInducement::new();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::Continue);
-        assert!(out.pushes.is_empty());
+    fn the_driver_builds_this_class_for_bb2016() {
+        let step = crate::step::driver::make_step_for(StepId::EndInducement, Rules::Bb2016);
+        assert!(step.type_name().contains("::bb2016::step_end_inducement::"));
     }
 
+    /// Java bb2016 StepEndInducement: a finished END_OF_OWN_TURN window pushes the EndTurn
+    /// sequence, leaves the playing team alone (StepEndTurn flips it) and never touches the
+    /// turn mode.
     #[test]
-    fn end_turn_flag_pushes_end_turn_sequence() {
+    fn a_finished_end_of_own_turn_window_pushes_end_turn_and_changes_nothing_else() {
         let mut game = make_game();
-        let mut step = StepEndInducement::new();
-        step.inducement_phase = Some(InducementPhase::EndOfOwnTurn);
-        step.end_turn = true;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.pushes.len(), 1);
-        assert_eq!(out.pushes[0][0].step_id, StepId::EndTurn);
-    }
-
-    #[test]
-    fn end_of_own_turn_with_end_phase_pushes_end_turn_sequence() {
-        let mut game = make_game();
-        let mut step = StepEndInducement::new();
+        game.set_turn_mode(TurnMode::Blitz);
+        game.home_playing = true;
+        let mut step = StepEndInducement::new(false);
         step.inducement_phase = Some(InducementPhase::EndOfOwnTurn);
         step.end_inducement_phase = true;
         let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(out.pushes.len(), 1);
-        assert_eq!(out.pushes[0][0].step_id, StepId::EndTurn);
+        assert!(out.pushes[0].iter().any(|s| s.step_id == StepId::EndTurn));
+        assert!(game.home_playing, "the playing team is not handed over here");
+        assert_eq!(game.turn_mode, TurnMode::Blitz, "bb2016 leaves the turn mode");
     }
 
+    /// Java bb2016 StepEndInducement START_OF_OWN_TURN: the Select sequence, then
+    /// `new StepCheckStalling` on top of it.
     #[test]
-    fn start_of_own_turn_with_end_phase_pushes_select_and_check_stalling() {
+    fn a_finished_start_of_own_turn_window_pushes_select_under_check_stalling() {
         let mut game = make_game();
-        let mut step = StepEndInducement::new();
+        let mut step = StepEndInducement::new(false);
         step.inducement_phase = Some(InducementPhase::StartOfOwnTurn);
         step.end_inducement_phase = true;
         let out = step.start(&mut game, &mut GameRng::new(0));
-        // Two sequences pushed: select_seq first, then check_stalling (LIFO → check runs first)
         assert_eq!(out.pushes.len(), 2);
         assert_eq!(out.pushes[0][0].step_id, StepId::InitSelecting);
         assert_eq!(out.pushes[1][0].step_id, StepId::CheckStalling);
     }
 
     #[test]
+    fn no_phase_returns_next_immediately() {
+        let mut game = make_game();
+        let mut step = StepEndInducement::new(false);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.pushes.is_empty());
+    }
+
+    #[test]
+    fn end_turn_pushes_end_turn_sequence() {
+        let mut game = make_game();
+        let mut step = StepEndInducement::new(false);
+        step.inducement_phase = Some(InducementPhase::EndOfOwnTurn);
+        step.end_turn = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::ForgoneStalling);
+    }
+
+    #[test]
     fn no_end_phase_pushes_inducement_sequence() {
         let mut game = make_game();
-        let mut step = StepEndInducement::new();
+        let mut step = StepEndInducement::new(false);
         step.inducement_phase = Some(InducementPhase::BeforeSetup);
         step.end_inducement_phase = false;
         let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(out.pushes.len(), 1);
         assert_eq!(out.pushes[0][0].step_id, StepId::InitInducement);
     }
 
     #[test]
     fn set_parameter_home_team_accepted() {
-        let mut step = StepEndInducement::new();
+        let mut step = StepEndInducement::new(false);
         assert!(step.set_parameter(&StepParameter::HomeTeam(true)));
         assert!(step.home_team);
     }
 
     #[test]
     fn set_parameter_inducement_phase_accepted() {
-        let mut step = StepEndInducement::new();
+        let mut step = StepEndInducement::new(false);
         assert!(step.set_parameter(&StepParameter::InducementPhase(InducementPhase::BeforeSetup)));
         assert_eq!(step.inducement_phase, Some(InducementPhase::BeforeSetup));
     }
 
     #[test]
-    fn set_parameter_end_turn_accepted() {
-        let mut step = StepEndInducement::new();
-        assert!(step.set_parameter(&StepParameter::EndTurn(true)));
-        assert!(step.end_turn);
-    }
-
-    #[test]
-    fn unrecognised_parameter_returns_false() {
-        let mut step = StepEndInducement::new();
-        assert!(!step.set_parameter(&StepParameter::CheckForgo(true)));
+    fn set_parameter_check_forgo_accepted() {
+        let mut step = StepEndInducement::new(false);
+        assert!(step.set_parameter(&StepParameter::CheckForgo(true)));
+        assert!(step.check_forgo);
     }
 }

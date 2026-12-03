@@ -1,32 +1,22 @@
 use ffb_model::enums::InducementPhase;
+use ffb_model::inducement::usage::Usage;
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::generator::common::wizard::Wizard;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.StepInitInducement.
-///
-/// Initialises an inducement activation sequence. Shows a dialog listing
-/// available spells (by InducementType with SPELL usage) and playable cards.
-/// On CLIENT_USE_INDUCEMENT:
-///   - if type/card null → end inducement phase
-///   - if type has SPELL usage → push Wizard sequence
-///   - if card → push Card sequence
-///   - else → end
-///
-/// Init: mandatory INDUCEMENT_PHASE, HOME_TEAM.
-/// Sets: HOME_TEAM, INDUCEMENT_PHASE, END_INDUCEMENT_PHASE for all steps on the stack.
+/// Initializes the inducement sequence: checks which inducements can be used at the given
+/// phase, shows the use-inducement dialog, then routes the chosen type to the Wizard sequence,
+/// the Weather Mage step or the Throw a Rock sequence (§Q3.2).
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.inducements.StepInitInducement`.
 pub struct StepInitInducement {
-    /// Java: fInducementPhase (mandatory)
+    /// Java: fInducementPhase (init param)
     pub inducement_phase: Option<InducementPhase>,
-    /// Java: fHomeTeam (mandatory, default false)
+    /// Java: fHomeTeam (init param)
     pub home_team: bool,
-    /// Java: fInducementType (from CLIENT_USE_INDUCEMENT)
+    /// Java: fInducementType (InducementType) — stored as name until InducementType is ported
     pub inducement_type: Option<String>,
-    /// Java: fCard (from CLIENT_USE_INDUCEMENT)
-    pub card: Option<String>,
     /// Java: fEndInducementPhase (transient)
     pub end_inducement_phase: bool,
     /// Java: fTouchdownOrEndOfHalf (transient)
@@ -34,12 +24,11 @@ pub struct StepInitInducement {
 }
 
 impl StepInitInducement {
-    pub fn new() -> Self {
+    pub fn new(inducement_phase: InducementPhase, home_team: bool) -> Self {
         Self {
-            inducement_phase: None,
-            home_team: false,
+            inducement_phase: Some(inducement_phase),
+            home_team,
             inducement_type: None,
-            card: None,
             end_inducement_phase: false,
             touchdown_or_end_of_half: false,
         }
@@ -47,7 +36,15 @@ impl StepInitInducement {
 }
 
 impl Default for StepInitInducement {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self {
+            inducement_phase: None,
+            home_team: false,
+            inducement_type: None,
+            end_inducement_phase: false,
+            touchdown_or_end_of_half: false,
+        }
+    }
 }
 
 impl Step for StepInitInducement {
@@ -58,107 +55,138 @@ impl Step for StepInitInducement {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: CLIENT_USE_INDUCEMENT
-        //   fInducementType = useInducementCommand.getInducementType()
-        //   fCard = useInducementCommand.getCard()
-        //   fEndInducementPhase = (type == null && card == null)
-        if let Action::PlayCard { card_id, target_player_id: _ } = action {
-            // card_id == "" treated as cancel (null in Java)
-            if card_id.is_empty() {
-                self.inducement_type = None;
-                self.card = None;
-                self.end_inducement_phase = true;
-            } else {
-                self.card = Some(card_id.clone());
-                self.inducement_type = None;
-                self.end_inducement_phase = false;
-            }
-        }
-        // Java: CLIENT_USE_INDUCEMENT
-        //   fInducementType = useInducementCommand.getInducementType()
-        //   fCard = useInducementCommand.getCard()
-        //   fEndInducementPhase = ((fInducementType == null) && (fCard == null))
-        // NOTE: card_id must be handled here too — Action::UseInducement is the direct
-        // mirror of ClientCommandUseInducement and can carry a card_id (see
-        // `use_inducement_with_card_round_trips`). Previously only `inducement_type` was
-        // read, silently dropping card plays routed through this action and never
-        // setting end_inducement_phase on cancellation (both fields None).
-        if let Action::UseInducement { inducement_type, card_id, player_ids: _ } = action {
-            self.inducement_type = inducement_type.clone();
-            self.card = card_id.clone();
-            self.end_inducement_phase = inducement_type.is_none() && card_id.is_none();
-        }
-        // Java: CLIENT_USE_INDUCEMENT with spell type (wizard)
-        if let Action::WizardSpell { spell: _, coord: _ } = action {
-            // Treat as a spell-type inducement — push Wizard sequence
-            self.inducement_type = Some("SPELL".to_string());
+        // Java: CLIENT_USE_INDUCEMENT — `fInducementType = command.getInducementType();
+        // fEndInducementPhase = fInducementType == null`. The agents' decline (Acknowledge) is
+        // Java's null type.
+        if let Action::UseInducement { inducement_type: Some(itype), .. } = action {
+            self.inducement_type = Some(itype.clone());
             self.end_inducement_phase = false;
+        } else {
+            self.inducement_type = None;
+            self.end_inducement_phase = true;
         }
         self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            StepParameter::InducementPhase(phase) => {
-                self.inducement_phase = Some(*phase);
-                true
-            }
-            StepParameter::HomeTeam(v) => {
-                self.home_team = *v;
-                true
-            }
+            StepParameter::InducementPhase(v) => { self.inducement_phase = Some(*v); true }
+            StepParameter::HomeTeam(v) => { self.home_team = *v; true }
             _ => false,
         }
     }
 }
 
 impl StepInitInducement {
-    fn execute_step(&mut self, _game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+    fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         let phase = match self.inducement_phase {
             Some(p) => p,
-            None => return self.leave_step(true),
+            None => return StepOutcome::next(),
         };
-
         if self.end_inducement_phase {
-            // Java: leaveStep(true)
-            return self.leave_step(true);
+            return self.leave_step(phase, true);
         }
-
-        if self.card.is_none() && self.inducement_type.is_none() {
+        let Some(inducement_type) = self.inducement_type.clone() else {
             // Java: fTouchdownOrEndOfHalf = UtilServerSteps.checkTouchdown(getGameState())
-            // Java: find playable cards + useable inducements
-            // Java: if any → show dialog; else → leaveStep(true)
-            // client-only: checkTouchdown + card/inducement dialog lookup — headless always leaves (no inducements triggered without dialog)
-            return self.leave_step(true);
+            self.touchdown_or_end_of_half = crate::step::util_server_steps::check_touchdown(game);
+            let useable = self.find_useable_inducements(game, phase);
+            if useable.is_empty() {
+                return self.leave_step(phase, true);
+            }
+            // Java: game.setDialogParameter(new DialogUseInducementParameter(teamId, useable)).
+            let team_id = if self.home_team { game.team_home.id.clone() } else { game.team_away.id.clone() };
+            crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                game,
+                ffb_model::dialog::dialog_parameter_factory::DialogParameter::UseInducement(
+                    ffb_model::dialog::dialog_use_inducement_parameter::DialogUseInducementParameter {
+                        team_id: Some(team_id.clone()),
+                        inducement_types: useable.iter().cloned().map(Some).collect(),
+                        cards: Vec::new(),
+                        player_id: None,
+                    },
+                ),
+                false,
+            );
+            return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::UseInducement {
+                team_id,
+                inducement_types: useable,
+            });
+        };
+        let usages = ffb_model::factory::inducement_type_factory::for_name_in(game.rules, &inducement_type)
+            .map(|t| t.usages)
+            .unwrap_or_default();
+        if usages.contains(&Usage::SPELL) {
+            // Java: Wizard.pushSequence(...); leaveStep(false)
+            let seq = crate::step::generator::common::wizard::Wizard::build_sequence();
+            self.leave_step(phase, false).push_seq(seq)
+        } else if usages.contains(&Usage::CHANGE_WEATHER) {
+            // Java: getStepStack().push(new StepWeatherMage(gameState)); leaveStep(false)
+            let seq = vec![crate::step::framework::SequenceStep::new(StepId::WeatherMage)];
+            self.leave_step(phase, false).push_seq(seq)
+        } else {
+            self.leave_step(phase, true)
         }
-
-        if self.inducement_type.as_deref() == Some("SPELL") {
-            // Java: push Wizard sequence
-            let seq = Wizard::build_sequence();
-            return self.leave_step(false).push_seq(seq);
-        }
-
-        if self.card.is_some() {
-            // Java: push Card sequence
-            // no-op: Card sequence generator (PlayCard) not ported — headless skips card play
-            return self.leave_step(false);
-        }
-
-        self.leave_step(true)
     }
 
-    fn leave_step(&self, end_inducement_phase: bool) -> StepOutcome {
-        // Java: publishParameter(END_INDUCEMENT_PHASE, ...)
-        // Java: publishParameter(HOME_TEAM, ...)
-        // Java: publishParameter(INDUCEMENT_PHASE, ...)
-        // Java: getResult().setNextAction(StepAction.NEXT_STEP)
-        let mut out = StepOutcome::next()
+    /// Java `leaveStep(boolean pEndInducementPhase)`.
+    fn leave_step(&self, phase: InducementPhase, end_inducement_phase: bool) -> StepOutcome {
+        StepOutcome::next()
             .publish(StepParameter::EndInducementPhase(end_inducement_phase))
-            .publish(StepParameter::HomeTeam(self.home_team));
-        if let Some(phase) = self.inducement_phase {
-            out = out.publish(StepParameter::InducementPhase(phase));
+            .publish(StepParameter::HomeTeam(self.home_team))
+            .publish(StepParameter::InducementPhase(phase))
+    }
+
+    /// Java `findUseableInducements()`, sorted by name (Java collects into a HashSet). Its side
+    /// effects are load-bearing: the END_OF_OWN/OPPONENT_TURN windows set BETWEEN_TURNS, and the
+    /// END_OF_OPPONENT_TURN window hands home_playing to the window's own team (dropping them
+    /// collapsed the three-flip turn-handover chain into a double flip).
+    fn find_useable_inducements(&self, game: &mut Game, phase: InducementPhase) -> Vec<String> {
+        let mut useable: Vec<String> = Vec::new();
+        let (spells, spells_and_rocks, weather_mages) = {
+            let turn_data = if self.home_team { &game.turn_data_home } else { &game.turn_data_away };
+            let set = &turn_data.inducement_set;
+            let of_usage = |usage_ok: &dyn Fn(&ffb_model::inducement::inducement::Inducement) -> bool| -> Vec<String> {
+                set.get_inducements().into_iter()
+                    .filter(|i| usage_ok(i) && set.has_uses_left(&i.type_id))
+                    .map(|i| i.type_id)
+                    .collect()
+            };
+            (
+                of_usage(&|i| i.has_usage(Usage::SPELL)),
+                of_usage(&|i| i.has_usage(Usage::SPELL) || i.has_usage(Usage::THROW_ROCK)),
+                of_usage(&|i| i.has_usage(Usage::CHANGE_WEATHER)),
+            )
+        };
+        if matches!(phase, InducementPhase::EndOfOwnTurn | InducementPhase::EndOfOpponentTurn)
+            && !self.touchdown_or_end_of_half
+        {
+            // bb2025 offers SPELL and THROW_ROCK; bb2020's StepInitInducement SPELL only.
+            useable = spells.clone();
+            // bb2016's StepInitInducement has no turn-mode change (lastTurnMode stays KICKOFF for
+            // the client); the home_playing handover below is Rust's shared turn chain and stays.
+            if phase == InducementPhase::EndOfOpponentTurn && self.home_team != game.home_playing {
+                game.home_playing = !game.home_playing;
+            }
+        } else if phase == InducementPhase::StartOfOwnTurn {
+            useable = weather_mages;
         }
-        out
+        // This step serves all three editions (bb2020 cards are §Q3.3 -- none can be bought yet,
+        // so none are playable). bb2016's own StepInitInducement.findUseableInducements offers the
+        // SPELL types at END_OF_OWN_TURN (no touchdown) and at START_OF_OWN_TURN -- never at
+        // END_OF_OPPONENT_TURN -- and has no Weather Mage or Throw a Rock (§Q3.2).
+        useable = if (phase == InducementPhase::EndOfOwnTurn && !self.touchdown_or_end_of_half)
+            || phase == InducementPhase::StartOfOwnTurn
+        {
+            spells
+        } else {
+            Vec::new()
+        };
+        useable.sort();
+        if std::env::var_os("FFB_TRACE").is_some() {
+            eprintln!("RUST_INDUCEMENT_WINDOW phase={phase:?} home={} td={} mode={:?} useable={useable:?}",
+                self.home_team, self.touchdown_or_end_of_half, game.turn_mode);
+        }
+        useable
     }
 }
 
@@ -167,107 +195,86 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
-    use ffb_model::enums::{InducementPhase, Rules};
+    use ffb_model::enums::{Rules, InducementPhase};
 
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2016)
+        Game::new(home, away, Rules::Bb2025)
     }
 
     #[test]
-    fn inducement_phase_parameter_accepted() {
-        let mut step = StepInitInducement::new();
-        let ok = step.set_parameter(&StepParameter::InducementPhase(InducementPhase::EndOfOwnTurn));
-        assert!(ok);
-        assert_eq!(step.inducement_phase, Some(InducementPhase::EndOfOwnTurn));
+    fn start_returns_next_and_publishes_phase() {
+        let mut game = make_game();
+        let mut step = StepInitInducement::new(InducementPhase::EndOfOwnTurn, true);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::InducementPhase(_))));
     }
 
     #[test]
-    fn home_team_parameter_accepted() {
-        let mut step = StepInitInducement::new();
-        let ok = step.set_parameter(&StepParameter::HomeTeam(true));
-        assert!(ok);
+    fn publishes_home_team_flag() {
+        let mut game = make_game();
+        let mut step = StepInitInducement::new(InducementPhase::StartOfOwnTurn, false);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::HomeTeam(false))));
+    }
+
+    /// Java: a spell is offered only at END_OF_OWN/OPPONENT_TURN, not at the start of the turn; a
+    /// used-up inducement is not offered at all.
+    #[test]
+    fn a_used_up_wizard_is_not_offered() {
+        use ffb_model::inducement::inducement::Inducement;
+        let mut game = make_game();
+        let mut wizard = Inducement::new("wizard", 1, vec![Usage::SPELL]);
+        wizard.set_uses(1);
+        game.turn_data_home.inducement_set.add_inducement(wizard);
+        let mut step = StepInitInducement::new(InducementPhase::EndOfOwnTurn, true);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndInducementPhase(true))));
+    }
+
+    #[test]
+    fn handle_command_sets_end_inducement_phase() {
+        let mut game = make_game();
+        let mut step = StepInitInducement::new(InducementPhase::EndOfOwnTurn, true);
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
+        assert!(step.end_inducement_phase);
+        assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    #[test]
+    fn publishes_end_inducement_phase_true() {
+        let mut game = make_game();
+        let mut step = StepInitInducement::new(InducementPhase::BeforeSetup, true);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndInducementPhase(true))));
+    }
+
+    #[test]
+    fn set_parameter_inducement_phase_accepted() {
+        let mut step = StepInitInducement::default();
+        assert!(step.set_parameter(&StepParameter::InducementPhase(InducementPhase::StartOfOwnTurn)));
+        assert_eq!(step.inducement_phase, Some(InducementPhase::StartOfOwnTurn));
+    }
+
+    #[test]
+    fn set_parameter_home_team_accepted() {
+        let mut step = StepInitInducement::default();
+        assert!(step.set_parameter(&StepParameter::HomeTeam(true)));
         assert!(step.home_team);
     }
 
     #[test]
-    fn end_inducement_phase_published_on_start() {
-        let mut step = StepInitInducement::new();
-        step.inducement_phase = Some(InducementPhase::EndOfOwnTurn);
-        step.home_team = true;
+    fn default_with_set_parameter_publishes_correctly() {
         let mut game = make_game();
+        let mut step = StepInitInducement::default();
+        step.set_parameter(&StepParameter::InducementPhase(InducementPhase::StartOfOwnTurn));
+        step.set_parameter(&StepParameter::HomeTeam(false));
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-        let has_end = out.published.iter().any(|p| matches!(p, StepParameter::EndInducementPhase(_)));
-        assert!(has_end);
-    }
-
-    #[test]
-    fn home_team_published_on_leave() {
-        let mut step = StepInitInducement::new();
-        step.inducement_phase = Some(InducementPhase::StartOfOwnTurn);
-        step.home_team = false;
-        let mut game = make_game();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        let published_home = out.published.iter().any(|p| matches!(p, StepParameter::HomeTeam(false)));
-        assert!(published_home);
-    }
-
-    #[test]
-    fn inducement_phase_published_on_leave() {
-        let mut step = StepInitInducement::new();
-        step.inducement_phase = Some(InducementPhase::BeforeSetup);
-        let mut game = make_game();
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        let published_phase = out.published.iter().any(|p| {
-            matches!(p, StepParameter::InducementPhase(InducementPhase::BeforeSetup))
-        });
-        assert!(published_phase);
-    }
-
-    #[test]
-    fn cancel_play_card_sets_end_inducement_phase() {
-        let mut step = StepInitInducement::new();
-        step.inducement_phase = Some(InducementPhase::EndOfOwnTurn);
-        let mut game = make_game();
-        let action = Action::PlayCard { card_id: "".to_string(), target_player_id: None };
-        step.handle_command(&action, &mut game, &mut GameRng::new(0));
-        assert!(step.end_inducement_phase);
-    }
-
-    #[test]
-    fn use_inducement_action_with_card_id_records_the_card() {
-        // Java: ClientCommandUseInducement.getCard() sets fCard even when routed through
-        // the single CLIENT_USE_INDUCEMENT command. Before the fix, Action::UseInducement
-        // completely ignored card_id, silently dropping the card play.
-        let mut step = StepInitInducement::new();
-        step.inducement_phase = Some(InducementPhase::EndOfOwnTurn);
-        let mut game = make_game();
-        let action = Action::UseInducement {
-            inducement_type: None,
-            card_id: Some("distract".to_string()),
-            player_ids: vec![],
-        };
-        step.handle_command(&action, &mut game, &mut GameRng::new(0));
-        assert_eq!(step.card.as_deref(), Some("distract"), "card_id must be recorded");
-        assert!(!step.end_inducement_phase, "playing a card must not end the inducement phase");
-    }
-
-    #[test]
-    fn use_inducement_action_with_both_fields_none_ends_inducement_phase() {
-        // Java: fEndInducementPhase = ((fInducementType == null) && (fCard == null)).
-        // Before the fix, Action::UseInducement with inducement_type=None left
-        // end_inducement_phase untouched instead of setting it to true.
-        let mut step = StepInitInducement::new();
-        step.inducement_phase = Some(InducementPhase::EndOfOwnTurn);
-        let mut game = make_game();
-        let action = Action::UseInducement {
-            inducement_type: None,
-            card_id: None,
-            player_ids: vec![],
-        };
-        step.handle_command(&action, &mut game, &mut GameRng::new(0));
-        assert!(step.end_inducement_phase, "both fields None must end the inducement phase");
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndInducementPhase(true))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::InducementPhase(InducementPhase::StartOfOwnTurn))));
     }
 }

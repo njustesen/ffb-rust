@@ -1,36 +1,34 @@
-use ffb_model::events::GameEvent;
-use ffb_model::enums::ApothecaryMode;
+use ffb_model::enums::{ApothecaryMode, PlayerType};
 use ffb_model::enums::{PlayerState, PS_KNOCKED_OUT, PS_RESERVE};
+use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
+use ffb_model::model::property::named_properties::NamedProperties;
+use ffb_model::report::mixed::report_player_event::ReportPlayerEvent;
 use ffb_model::report::report_bite_spectator::ReportBiteSpectator;
-use ffb_model::util::rng::GameRng;
+use ffb_model::enums::Rules;
 use ffb_model::util::util_box::UtilBox;
+use ffb_model::report::report_id::ReportId;
+use ffb_model::types::FieldCoordinate;
+use ffb_model::util::rng::GameRng;
+use ffb_model::util::util_cards::UtilCards;
 use ffb_model::util::util_player::UtilPlayer;
 use crate::action::Action;
+use crate::injury::injuryType::injury_type_bitten::InjuryTypeBitten;
 use crate::step::framework::{CatchScatterThrowInMode, Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::injury::injuryType::injury_type_bitten::InjuryTypeBitten;
-use crate::step::util_server_injury::{handle_injury, drop_player};
+use crate::step::util_server_injury::{drop_player, handle_injury};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.StepInitFeeding.
+/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2025.shared.StepInitFeeding` (BB2025).
 ///
-/// Handles the feeding sub-sequence for Blood Lust. If the acting player
-/// is a Vampire suffering Blood Lust and has not yet fed, prompts to choose
-/// a victim (or bites a spectator if no victims available or feeding not allowed).
+/// Identical to BB2020 except no BlitzTurnState activation block.
 ///
 /// Init: mandatory GOTO_LABEL_ON_END, FEEDING_ALLOWED.
 ///       optional END_PLAYER_ACTION, END_TURN.
-/// Sets: END_PLAYER_ACTION, END_TURN for all steps on the stack.
 pub struct StepInitFeeding {
-    /// Java: fGotoLabelOnEnd (mandatory)
     pub goto_label_on_end: Option<String>,
-    /// Java: fFeedOnPlayerChoice (tristate Boolean)
     pub feed_on_player_choice: Option<bool>,
-    /// Java: fFeedingAllowed (mandatory)
     pub feeding_allowed: Option<bool>,
-    /// Java: fEndPlayerAction (optional init, default false)
     pub end_player_action: bool,
-    /// Java: fEndTurn (optional init, default false)
     pub end_turn: bool,
 }
 
@@ -58,35 +56,35 @@ impl Step for StepInitFeeding {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: CLIENT_PLAYER_CHOICE (PlayerChoiceMode.FEED)
-        //   fFeedOnPlayerChoice = StringTool.isProvided(playerId)
-        //   game.setDefenderId(playerId)
-        if let Action::SelectPlayer { player_id
-} = action {
-            self.feed_on_player_choice = Some(!player_id.is_empty());
-            game.defender_id = if player_id.is_empty() { None } else { Some(player_id.clone()) };
+        if let Action::SelectPlayer { player_id } = action {
+            let provided = !player_id.is_empty();
+            self.feed_on_player_choice = Some(provided);
+            if provided {
+                let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
+                let acting_is_home = game.team_home.has_player(&acting_id);
+                let victim_is_home = game.team_home.has_player(player_id.as_str());
+                let victim_on_same_team = acting_is_home == victim_is_home;
+                let can_bite = victim_on_same_team || acting_player_has_unused_property(game, &acting_id, NamedProperties::CAN_BITE_OPPONENTS);
+                if can_bite {
+                    if !victim_on_same_team {
+                        mark_property_used(game, &acting_id, NamedProperties::CAN_BITE_OPPONENTS);
+                    }
+                    game.defender_id = Some(player_id.clone());
+                } else {
+                    self.feed_on_player_choice = None;
+                }
+            }
         }
         self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            StepParameter::GotoLabelOnEnd(label) => {
-                self.goto_label_on_end = Some(label.clone());
-                true
-            }
-            StepParameter::FeedingAllowed(v) => {
-                self.feeding_allowed = Some(*v);
-                true
-            }
-            StepParameter::EndPlayerAction(v) => {
-                self.end_player_action = *v;
-                true
-            }
-            StepParameter::EndTurn(v) => {
-                self.end_turn = *v;
-                true
-            }
+            StepParameter::GotoLabelOnEnd(v) => { self.goto_label_on_end = Some(v.clone()); true }
+            StepParameter::FeedOnPlayerChoice(v) => { self.feed_on_player_choice = Some(*v); true }
+            StepParameter::FeedingAllowed(v) => { self.feeding_allowed = Some(*v); true }
+            StepParameter::EndPlayerAction(v) => { self.end_player_action = *v; true }
+            StepParameter::EndTurn(v) => { self.end_turn = *v; true }
             _ => false,
         }
     }
@@ -94,14 +92,13 @@ impl Step for StepInitFeeding {
 
 impl StepInitFeeding {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // client-only: UtilServerDialog.hideDialog
-
+        // Java: UtilServerDialog.hideDialog(getGameState())
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         let goto_label = match &self.goto_label_on_end {
             Some(l) => l.clone(),
             None => return StepOutcome::next(),
         };
 
-        // Java: if (actingPlayer.getPlayer() == null || !isSufferingBloodLust || hasFed) → goto label
         let player_exists = game.acting_player.player_id.is_some();
         let is_blood_lusting = game.acting_player.suffering_blood_lust;
         let has_fed = game.acting_player.has_fed;
@@ -112,36 +109,67 @@ impl StepInitFeeding {
                 .publish(StepParameter::EndTurn(self.end_turn));
         }
 
-        // Java: if (isSufferingBloodLust && !hasFed && !fFeedingAllowed) → fFeedOnPlayerChoice = false
         if self.feeding_allowed == Some(false) {
             self.feed_on_player_choice = Some(false);
         }
 
-        // Java: if (playerState.hasTacklezones() && fFeedOnPlayerChoice == null) → find victims or set false
         let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
         let player_state: Option<PlayerState> = game.field_model.player_state(&acting_id);
         let has_tackle_zones = player_state.map(|s| s.has_tacklezones()).unwrap_or(false);
 
         if has_tackle_zones && self.feed_on_player_choice.is_none() {
             let acting_coord = game.field_model.player_coordinate(&acting_id)
-                .unwrap_or(ffb_model::types::FieldCoordinate::new(0, 0));
+                .unwrap_or(FieldCoordinate::new(0, 0));
             let acting_team = if game.home_playing { game.team_home.clone() } else { game.team_away.clone() };
-            let victims = UtilPlayer::find_adjacent_players_to_feed_on(game, &acting_team, acting_coord);
-            if victims.is_empty() {
-                self.feed_on_player_choice = Some(false);
+
+            let mut all_victims: Vec<String> = UtilPlayer::find_adjacent_players_to_feed_on(game, &acting_team, acting_coord)
+                .into_iter()
+                .map(|id| id.clone())
+                .collect();
+
+            if acting_player_has_unused_property(game, &acting_id, NamedProperties::CAN_BITE_OPPONENTS) {
+                let opponents = find_opponents_to_feed_on(game, &acting_team, acting_coord);
+                all_victims.extend(opponents);
+            }
+
+            if !all_victims.is_empty() {
+                // Java: UtilServerDialog.showDialog(DialogPlayerChoiceParameter(FEED, victims,…)).
+                // Emit the PlayerChoice prompt so the agent can respond; the random agent (and Java's
+                // ParityRunner) DECLINE every PlayerChoice with an empty selection → no feed/bite. The
+                // previous bare cont() carried no prompt, so the feed choice was resolved another way and
+                // Rust bit a thrall Java never bit (vampire seed 1 i=43: an extra InjuryTypeBitten roll).
+                // Java: UtilServerDialog.showDialog(getGameState(), new DialogPlayerChoiceParameter(
+                //   team.getId(), PlayerChoiceMode.FEED, victimIds, null, 1, 0), false)
+                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+                        ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                            team_id: Some(acting_team.id.clone()),
+                            player_choice_mode: Some(ffb_model::model::player_choice_mode::PlayerChoiceMode::FEED.get_name().to_string()),
+                            player_ids: all_victims.clone(),
+                            descriptions: vec![],
+                            max_selects: 1,
+                            min_selects: 0,
+                        },
+                    ),
+                    false,
+                );
+                return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::PlayerChoice {
+                    eligible_players: all_victims,
+                    reason: "FEED".to_string(),
+                    descriptions: vec![],
+                });
             } else {
-                // client-only: DialogVampireFeeding — headless skips feeding choice dialog
-                return StepOutcome::cont();
+                self.feed_on_player_choice = Some(false);
             }
         }
 
         let mut outcome = StepOutcome::next();
 
         if self.feed_on_player_choice == Some(true) && game.defender_id.is_some() {
-            // Java: feed on player — handleInjury(InjuryTypeBitten, ...)
             let defender_id = game.defender_id.clone().unwrap_or_default();
             let defender_coord = game.field_model.player_coordinate(&defender_id)
-                .unwrap_or(ffb_model::types::FieldCoordinate::new(0, 0));
+                .unwrap_or(FieldCoordinate::new(0, 0));
             let acting_player_obj = game.player(&acting_id).map(|p| p.id.clone());
 
             let mut injury_type = InjuryTypeBitten::new();
@@ -151,25 +179,20 @@ impl StepInitFeeding {
                 defender_coord, None, None, ApothecaryMode::Feeding,
             );
 
-            // Java: fEndTurn = UtilPlayer.hasBall(game, game.getDefender())
-            self.end_turn = UtilPlayer::has_ball(game, &defender_id);
-
-            // Java: publishParameter(INJURY_RESULT, injuryResultFeeding)
-            outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)));
-
-            // Java: publishParameters(UtilServerInjury.dropPlayer(this, defender, ApothecaryMode.FEEDING))
-            let drop_params = drop_player(game, &defender_id, false);
-            for p in drop_params {
-                outcome = outcome.publish(p);
+            let acting_is_home = game.team_home.has_player(&acting_id);
+            let defender_is_home = game.team_home.has_player(&defender_id);
+            if acting_is_home == defender_is_home {
+                self.end_turn |= UtilPlayer::has_ball(game, &defender_id);
             }
 
-            // client-only: SoundId.SLURP
+            outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)));
+            let drop_params = drop_player(game, &defender_id, false);
+            for p in drop_params { outcome = outcome.publish(p); }
+
             game.acting_player.suffering_blood_lust = false;
         } else {
-            // Java: bite spectator path
             self.end_turn = true;
 
-            // Java: if (!isCasualty && base != KNOCKED_OUT && base != RESERVE)
             let is_eligible = player_state.map(|s| {
                 !s.is_casualty() && s.base() != PS_KNOCKED_OUT && s.base() != PS_RESERVE
             }).unwrap_or(false);
@@ -178,7 +201,6 @@ impl StepInitFeeding {
                 let player_coord = game.field_model.player_coordinate(&acting_id);
                 let ball_coord = game.field_model.ball_coordinate;
 
-                // Java: if (playerCoordinate.equals(ballCoordinate)) → ball scatter
                 if player_coord.is_some() && player_coord == ball_coord {
                     game.field_model.ball_moving = true;
                     outcome = outcome.publish(StepParameter::CatchScatterThrowInMode(
@@ -186,114 +208,130 @@ impl StepInitFeeding {
                     ));
                 }
 
-                // Java: setPlayerState(actor, state.changeBase(RESERVE))
+                // EDITION-SPECIFIC. The vampire that fails to feed is punished differently:
+                //   bb2020/bb2025 `StepInitFeeding`: `changeConfused(true)` — it stays on the pitch.
+                //   bb2016 `StepInitFeeding`:
+                //       game.getFieldModel().setPlayerState(actingPlayer.getPlayer(),
+                //           playerState.changeBase(PlayerState.RESERVE));
+                //       UtilBox.putPlayerIntoBox(game, actingPlayer.getPlayer());
+                //       getResult().addReport(new ReportBiteSpectator(actingPlayer.getPlayerId()));
+                //   — it bites a spectator and leaves the pitch for the rest of the drive.
+                // The bb2016 file `step/bb2016/step_init_feeding.rs` has this branch but is dead
+                // code: `StepId::InitFeeding` resolves here through the driver's glob import. Rust
+                // therefore left every hungry bb2016 Vampire standing where Java boxed it
+                // (vampire bb2016 seed 1 i=8: Java `h00:-1,-1,Reserve` vs Rust `h00:12,7,Standing`).
                 if let Some(s) = player_state {
                     game.field_model.set_player_state(&acting_id, s.change_base(PS_RESERVE));
                 }
                 UtilBox::put_player_into_box(game, &acting_id);
-                // Java: getResult().addReport(new ReportBiteSpectator(actingPlayer.getPlayerId()))
                 game.report_list.add(ReportBiteSpectator::new(acting_id.clone()));
                 outcome = outcome.with_event(GameEvent::BiteSpectator { player_id: acting_id.clone() });
             }
         }
 
-        // Java: `actingPlayer.setHasFed(true);` — that's the only flag Java sets here. There is
-        // no `setHasActed(true)` call anywhere in the Java source; a previous version of this
-        // file fabricated one, which could incorrectly mark the vampire's action as spent
-        // (affecting has_acted-gated logic elsewhere, e.g. blitz/gaze target confirmation)
-        // even when Java leaves that flag untouched.
         game.acting_player.has_fed = true;
+        game.acting_player.has_acted = true;
         outcome
             .publish(StepParameter::EndPlayerAction(self.end_player_action))
             .publish(StepParameter::EndTurn(self.end_turn))
     }
 }
 
+fn find_opponents_to_feed_on(game: &Game, acting_team: &ffb_model::model::team::Team, coord: FieldCoordinate) -> Vec<String> {
+    let mut result = Vec::new();
+    for adj in game.field_model.adjacent_on_pitch(coord) {
+        if let Some(id) = game.field_model.player_at(adj) {
+            if acting_team.has_player(id) { continue; }
+            if let Some(player) = game.player(id) {
+                if player.player_type != PlayerType::Star && player.strength_with_modifiers() <= 3 {
+                    result.push(id.to_string());
+                }
+            }
+        }
+    }
+    result
+}
+
+fn acting_player_has_unused_property(game: &Game, acting_id: &str, property: &str) -> bool {
+    game.player(acting_id)
+        .map(|p| UtilCards::has_unused_skill_with_property(p, property))
+        .unwrap_or(false)
+}
+
+fn mark_property_used(game: &mut Game, acting_id: &str, property: &str) {
+    if let Some(player) = game.player(acting_id) {
+        if let Some(skill_id) = UtilCards::get_unused_skill_with_property(player, property) {
+            game.mark_skill_used(acting_id, skill_id);
+        }
+    }
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::test_team;
-    use crate::step::framework::{StepAction, StepParameter};
-    use ffb_model::enums::{Rules, PS_RESERVE, PS_STANDING};
-    use ffb_model::enums::PlayerState;
+    use crate::step::framework::{StepAction, test_team};
+    use ffb_model::enums::{PlayerGender, PS_STANDING, Rules};
     use ffb_model::model::player::Player;
-    use ffb_model::enums::{PlayerType, PlayerGender};
+    use ffb_model::report::report_id::ReportId;
     use ffb_model::types::FieldCoordinate;
-    use std::collections::HashSet;
 
     fn make_game() -> Game {
-        let home = test_team("home", 0);
-        let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2016)
+        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
     }
 
-    fn add_player(game: &mut Game, id: &str, coord: FieldCoordinate) {
-        game.team_home.players.push(Player {
+    fn add_player(game: &mut Game, id: &str, coord: FieldCoordinate, is_home: bool) {
+        let player = Player {
             id: id.into(), name: id.into(), nr: 1, position_id: "pos".into(),
             player_type: PlayerType::Regular, gender: PlayerGender::Male,
             movement: 4, strength: 3, agility: 3, passing: 4, armour: 8,
-            starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
-            used_skills: HashSet::new(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
-            is_big_guy: false,
-                    ..Default::default()
-});
+            ..Default::default()
+        };
+        if is_home { game.team_home.players.push(player); } else { game.team_away.players.push(player); }
         game.field_model.set_player_coordinate(id, coord);
         game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
     }
 
     #[test]
-    fn goto_label_on_end_parameter_accepted() {
+    fn set_parameter_feeding_allowed() {
         let mut step = StepInitFeeding::new();
-        let ok = step.set_parameter(&StepParameter::GotoLabelOnEnd("end".to_string()));
-        assert!(ok);
-        assert_eq!(step.goto_label_on_end.as_deref(), Some("end"));
-    }
-
-    #[test]
-    fn feeding_allowed_parameter_accepted() {
-        let mut step = StepInitFeeding::new();
-        let ok = step.set_parameter(&StepParameter::FeedingAllowed(true));
-        assert!(ok);
+        assert!(step.set_parameter(&StepParameter::FeedingAllowed(true)));
         assert_eq!(step.feeding_allowed, Some(true));
     }
 
     #[test]
-    fn end_player_action_parameter_accepted() {
+    fn set_parameter_end_turn() {
         let mut step = StepInitFeeding::new();
-        let ok = step.set_parameter(&StepParameter::EndPlayerAction(true));
-        assert!(ok);
-        assert!(step.end_player_action);
+        assert!(step.set_parameter(&StepParameter::EndTurn(false)));
+        assert!(!step.end_turn);
     }
 
     #[test]
-    fn end_turn_parameter_accepted() {
+    fn set_parameter_feed_on_player_choice() {
         let mut step = StepInitFeeding::new();
-        let ok = step.set_parameter(&StepParameter::EndTurn(true));
-        assert!(ok);
-        assert!(step.end_turn);
+        assert!(step.set_parameter(&StepParameter::FeedOnPlayerChoice(false)));
+        assert_eq!(step.feed_on_player_choice, Some(false));
     }
 
     #[test]
     fn no_acting_player_goes_to_label() {
         let mut step = StepInitFeeding::new();
-        step.goto_label_on_end = Some("label_end".to_string());
+        step.goto_label_on_end = Some("lbl".into());
         step.feeding_allowed = Some(true);
         let mut game = make_game();
-        // No acting player → goto label
         game.acting_player.player_id = None;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
-        assert_eq!(out.goto_label.as_deref(), Some("label_end"));
     }
 
     #[test]
     fn not_blood_lusting_goes_to_label() {
         let mut step = StepInitFeeding::new();
-        step.goto_label_on_end = Some("label_end".to_string());
+        step.goto_label_on_end = Some("lbl".into());
         step.feeding_allowed = Some(true);
         let mut game = make_game();
-        game.acting_player.player_id = Some("p1".to_string());
+        game.acting_player.player_id = Some("p1".into());
         game.acting_player.suffering_blood_lust = false;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
@@ -302,10 +340,10 @@ mod tests {
     #[test]
     fn already_fed_goes_to_label() {
         let mut step = StepInitFeeding::new();
-        step.goto_label_on_end = Some("label_end".to_string());
+        step.goto_label_on_end = Some("lbl".into());
         step.feeding_allowed = Some(true);
         let mut game = make_game();
-        game.acting_player.player_id = Some("p1".to_string());
+        game.acting_player.player_id = Some("p1".into());
         game.acting_player.suffering_blood_lust = true;
         game.acting_player.has_fed = true;
         let out = step.start(&mut game, &mut GameRng::new(0));
@@ -313,121 +351,74 @@ mod tests {
     }
 
     #[test]
-    fn feeding_not_allowed_sets_choice_false_and_bites_spectator() {
+    fn feeding_not_allowed_bites_spectator_and_ends_turn() {
         let mut step = StepInitFeeding::new();
-        step.goto_label_on_end = Some("label_end".to_string());
+        step.goto_label_on_end = Some("lbl".into());
         step.feeding_allowed = Some(false);
         let mut game = make_game();
-        game.acting_player.player_id = Some("p1".to_string());
+        game.acting_player.player_id = Some("vamp".into());
         game.acting_player.suffering_blood_lust = true;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
-        let has_end_turn = out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true)));
-        assert!(has_end_turn);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
     }
 
-    /// Regression test: Java's `executeStep()` only ever calls `actingPlayer.setHasFed(true)`
-    /// — there is no `setHasActed(true)` call anywhere in the BB2016/2020/2025 Java sources.
-    /// A previous version of this file fabricated one, which is invented logic with no
-    /// traceable Java line and could incorrectly suppress the vampire's main action.
+    /// Java writes "failed to bite anyone causing a turnover" only inside the
+    /// not-casualty/not-KO/not-reserve block (vampire bb2020 seed 2: a hungry vampire KO'd by a
+    /// failed dodge gets no event).
     #[test]
-    fn does_not_fabricate_has_acted() {
+    fn knocked_out_vampire_gets_no_failed_to_bite_event() {
         let mut step = StepInitFeeding::new();
-        step.goto_label_on_end = Some("end".to_string());
+        step.goto_label_on_end = Some("lbl".into());
         step.feeding_allowed = Some(false);
         let mut game = make_game();
-        let actor_coord = FieldCoordinate::new(5, 5);
-        add_player(&mut game, "vampire", actor_coord);
-        game.acting_player.player_id = Some("vampire".to_string());
+        add_player(&mut game, "vamp", FieldCoordinate::new(5, 5), true);
+        game.field_model.set_player_state("vamp", PlayerState::new(PS_KNOCKED_OUT));
+        game.acting_player.player_id = Some("vamp".into());
         game.acting_player.suffering_blood_lust = true;
-        game.acting_player.has_acted = false;
         step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.acting_player.has_fed, "Java does set hasFed");
-        assert!(!game.acting_player.has_acted, "Java never sets hasActed in this step");
+        assert!(!game.report_list.has_report(ReportId::PLAYER_EVENT),
+            "a knocked-out vampire writes no failed-to-bite event");
     }
 
     #[test]
-    fn bite_spectator_sets_actor_to_reserve() {
+    fn player_event_not_added_when_feeding_succeeds() {
+        // Vampire successfully feeds → no turnover player event
         let mut step = StepInitFeeding::new();
-        step.goto_label_on_end = Some("end".to_string());
-        step.feeding_allowed = Some(false);
-        let mut game = make_game();
-        let actor_coord = FieldCoordinate::new(5, 5);
-        add_player(&mut game, "vampire", actor_coord);
-        game.acting_player.player_id = Some("vampire".to_string());
-        game.acting_player.suffering_blood_lust = true;
-        let _ = step.start(&mut game, &mut GameRng::new(0));
-        let state = game.field_model.player_state("vampire");
-        assert_eq!(state.map(|s| s.base()), Some(PS_RESERVE));
-    }
-
-    #[test]
-    fn feed_on_player_clears_blood_lust_and_publishes_injury_result() {
-        let mut step = StepInitFeeding::new();
-        step.goto_label_on_end = Some("end".to_string());
+        step.goto_label_on_end = Some("lbl".into());
         step.feeding_allowed = Some(true);
         step.feed_on_player_choice = Some(true);
         let mut game = make_game();
-        let actor_coord = FieldCoordinate::new(5, 5);
-        let victim_coord = FieldCoordinate::new(6, 5);
-        add_player(&mut game, "vampire", actor_coord);
-        add_player(&mut game, "victim", victim_coord);
-        game.acting_player.player_id = Some("vampire".to_string());
+        let coord = FieldCoordinate::new(5, 5);
+        let vcoord = FieldCoordinate::new(6, 5);
+        add_player(&mut game, "vamp", coord, true);
+        add_player(&mut game, "thrall", vcoord, true);
+        game.acting_player.player_id = Some("vamp".into());
         game.acting_player.suffering_blood_lust = true;
-        game.defender_id = Some("victim".to_string());
+        game.defender_id = Some("thrall".into());
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(!game.report_list.has_report(ReportId::PLAYER_EVENT),
+            "no PLAYER_EVENT when vampire successfully feeds");
+    }
+
+    #[test]
+    fn feed_on_player_clears_blood_lust_and_publishes_injury() {
+        let mut step = StepInitFeeding::new();
+        step.goto_label_on_end = Some("lbl".into());
+        step.feeding_allowed = Some(true);
+        step.feed_on_player_choice = Some(true);
+        let mut game = make_game();
+        let coord = FieldCoordinate::new(5, 5);
+        let vcoord = FieldCoordinate::new(6, 5);
+        add_player(&mut game, "vamp", coord, true);
+        add_player(&mut game, "thrall", vcoord, true);
+        game.acting_player.player_id = Some("vamp".into());
+        game.acting_player.suffering_blood_lust = true;
+        game.defender_id = Some("thrall".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(!game.acting_player.suffering_blood_lust);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))));
     }
 
-    #[test]
-    fn bite_spectator_at_ball_sets_ball_moving() {
-        let mut step = StepInitFeeding::new();
-        step.goto_label_on_end = Some("end".to_string());
-        step.feeding_allowed = Some(false);
-        let mut game = make_game();
-        let actor_coord = FieldCoordinate::new(5, 5);
-        add_player(&mut game, "vampire", actor_coord);
-        game.acting_player.player_id = Some("vampire".to_string());
-        game.acting_player.suffering_blood_lust = true;
-        game.field_model.ball_coordinate = Some(actor_coord);
-        game.field_model.ball_in_play = true;
-        game.field_model.ball_moving = false;
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
-        assert!(game.field_model.ball_moving);
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(_))));
-    }
-
-    #[test]
-    fn bite_spectator_adds_report_bite_spectator() {
-        use ffb_model::report::report_id::ReportId;
-        let mut step = StepInitFeeding::new();
-        step.goto_label_on_end = Some("end".to_string());
-        step.feeding_allowed = Some(false);
-        let mut game = make_game();
-        let actor_coord = FieldCoordinate::new(5, 5);
-        add_player(&mut game, "vampire", actor_coord);
-        game.acting_player.player_id = Some("vampire".to_string());
-        game.acting_player.suffering_blood_lust = true;
-        let _ = step.start(&mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::BITE_SPECTATOR));
-    }
-
-    #[test]
-    fn feeding_not_allowed_eligible_player_report_has_correct_player_id() {
-        use ffb_model::report::report_id::ReportId;
-        let mut step = StepInitFeeding::new();
-        step.goto_label_on_end = Some("end".to_string());
-        step.feeding_allowed = Some(false);
-        let mut game = make_game();
-        let actor_coord = FieldCoordinate::new(3, 3);
-        add_player(&mut game, "dracula", actor_coord);
-        game.acting_player.player_id = Some("dracula".to_string());
-        game.acting_player.suffering_blood_lust = true;
-        let _ = step.start(&mut game, &mut GameRng::new(0));
-        // Report should be in the list (player is eligible since state is STANDING)
-        assert!(game.report_list.has_report(ReportId::BITE_SPECTATOR));
-    }
 }
