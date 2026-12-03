@@ -187,6 +187,18 @@ pub fn end_turn_sequence(check_forgo: bool) -> Vec<SequenceStep> {
     ]
 }
 
+/// Java `factory.forName(SequenceGenerator.Type.EndTurn.name())`: `generator.bb2025.EndTurn`
+/// for a BB2025 game (the six steps above), `generator.mixed.EndTurn` for BB2016 and BB2020
+/// -- the single END_TURN step. Shared steps (END_KICKOFF, the end-player-action helper) must
+/// ask this, not `end_turn_sequence`.
+pub fn end_turn_sequence_for(rules: ffb_model::enums::Rules, check_forgo: bool) -> Vec<SequenceStep> {
+    match rules {
+        ffb_model::enums::Rules::Bb2016 | ffb_model::enums::Rules::Bb2020 =>
+            crate::step::generator::mixed::EndTurn::build_sequence(),
+        _ => end_turn_sequence(check_forgo),
+    }
+}
+
 /// Mirrors Java `com.fumbbl.ffb.server.step.generator.bb2025.EndGame.pushSequence`.
 pub fn end_game_sequence(admin_mode: bool) -> Vec<SequenceStep> {
     end_game_sequence_for(ffb_model::enums::Rules::Bb2025, admin_mode)

@@ -34,7 +34,7 @@ impl Step for StepEndKickoff {
 
 impl StepEndKickoff {
     fn execute_step(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        let end_turn_seq = end_turn_sequence(false);
+        let end_turn_seq = crate::step::sequences::end_turn_sequence_for(game.rules, false);
         let inducement_seq = inducement_sequence(InducementPhase::AfterKickoffToOpponent, game.home_playing);
         StepOutcome::next().push_seq(end_turn_seq).push_seq(inducement_seq)
     }
@@ -49,6 +49,21 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    /// Java: `factory.forName(Type.EndTurn)` -- `generator.mixed.EndTurn` (the single END_TURN
+    /// step) for BB2016 and BB2020, `generator.bb2025.EndTurn` (FORGONE_STALLING first, END_TURN
+    /// last of six) for BB2025.
+    #[test]
+    fn the_end_turn_sequence_is_the_editions() {
+        for (rules, len) in [(Rules::Bb2016, 1usize), (Rules::Bb2020, 1), (Rules::Bb2025, 6)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            let out = StepEndKickoff::new().start(&mut game, &mut GameRng::new(0));
+            let end_turn = &out.pushes[0];
+            assert_eq!(end_turn.len(), len, "{rules:?}");
+            assert_eq!(end_turn.last().unwrap().step_id, StepId::EndTurn, "{rules:?}");
+            assert_eq!(end_turn[0].step_id == StepId::ForgoneStalling, rules == Rules::Bb2025, "{rules:?}");
+        }
     }
 
     #[test]

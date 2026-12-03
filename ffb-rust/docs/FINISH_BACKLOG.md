@@ -94,10 +94,18 @@ Next concrete steps, in order:
 
 ## R0 — Close what is running
 
-- [ ] **R0.1 cert14.** `python -I scripts/cert_tally.py cert14`, `docs/cert_manifest.json`, README
+- [~] **R0.1 cert14.** `python -I scripts/cert_tally.py cert14`, `docs/cert_manifest.json`, README
   results table, skill ledger (`skill_ledger.py run`, default kinds plus `--kinds skill`).
   Done: every number in the README comes from one frozen exe + jar named in the manifest (today
   the README says 330 / 4,012 and the manifest 329 / 4,011).
+  **Tally 2026-12-03 05:15** (frozen pair `D:/ffb_star/bin/ffb-parity-cert14.exe` +
+  `ffb-ai-cert14.jar`, 2026-12-02 16:34; parity chain finished 04:21): **mirror 330 / 330,
+  cross 4,012 / 4,012, star 4,012 / 4,012, skill 121 / 121, 0 red** (cert13's two Java-crash
+  reds are gone). Client view: mirror 330 / 330 and star 4,012 / 4,012 green with coverage
+  OK; **cross 1,667 / 4,012 judged, 0 red, still running** (about 12 jobs a minute; it is
+  resumable). Left: the rest of view-cross (a night job), the skill ledger for cert14
+  (`D:/ffb_ledger/cert14` does not exist yet), then the manifest and the README table in one
+  commit. The manifest still names cert13 on purpose until all of that is in.
 - [~] **R0.2 Ledger hygiene, one pass.** Done: no doc contradicts the code or another doc.
   **Done 2026-12-02 (see Log), all but:** the README results table and manifest (R0.1, after
   cert14), and classifying the 86 non-GUI `○` rows of the tracker (owned by R4.3 for the 34 skill

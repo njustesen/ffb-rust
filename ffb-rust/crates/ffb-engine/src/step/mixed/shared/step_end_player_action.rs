@@ -67,7 +67,7 @@ impl StepEndPlayerAction {
 
         // Short-circuit: if end_turn push the EndTurn sequence (no feeding needed).
         if self.end_turn {
-            return StepOutcome::next().push_seq(end_turn_sequence(self.check_forgo));
+            return StepOutcome::next().push_seq(crate::step::sequences::end_turn_sequence_for(game.rules, self.check_forgo));
         }
 
         // Default: push the EndPlayerAction (feeding) sequence.
