@@ -632,6 +632,34 @@ impl UtilPlayer {
             .collect()
     }
 
+    /// 1:1 translation of isNextToGazeTarget (bb2020 `StepEndMoving`): an adjacent opponent
+    /// with tacklezones that `is_adjacent_gaze_target`.
+    pub fn is_next_to_gaze_target(game: &Game, player_id: &str) -> bool {
+        let Some(coord) = game.field_model.player_coordinate(player_id) else { return false };
+        let other_team = Self::find_other_team(game, player_id);
+        Self::find_adjacent_players_with_tacklezones(game, other_team, coord, false)
+            .iter()
+            .any(|adjacent| Self::is_adjacent_gaze_target(game, adjacent.as_str()))
+    }
+
+    /// 1:1 translation of isAdjacentGazeTarget: the SELECTED target of the target selection
+    /// state, standing next to the acting player.
+    pub fn is_adjacent_gaze_target(game: &Game, player_id: &str) -> bool {
+        let fm = &game.field_model;
+        match fm.target_selection_state.as_ref() {
+            Some(tss) if tss.is_selected() => {
+                let is_targeted_player = tss.get_selected_player_id()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(player_id));
+                let is_adjacent = game.acting_player.player_id.as_deref()
+                    .and_then(|id| fm.player_coordinate(id))
+                    .zip(fm.player_coordinate(player_id))
+                    .is_some_and(|(a, b)| a.is_adjacent(b));
+                is_targeted_player && is_adjacent
+            }
+            _ => false,
+        }
+    }
+
     /// 1:1 translation of hasAdjacentGazeTarget.
     pub fn has_adjacent_gaze_target(game: &Game, player_id: &str) -> bool {
         if let Some(coord) = game.field_model.player_coordinate(player_id) {
