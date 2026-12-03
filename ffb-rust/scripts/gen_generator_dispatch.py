@@ -132,7 +132,13 @@ def main():
               "A `step/bb2016/..` file building `generator::bb2025::..` is a BB2016 game getting the",
               "BB2025 sequence (with a `rules` field deciding inside the generator), where Java asks",
               "the factory and gets the bb2016 or mixed class.", "",
-              "| step package | builds | from files |", "|---|---|---|"]
+              "`what the generator does for that edition`: **delegates** = the built generator hands",
+              "the call to the edition's own module when `rules` says so (same sequence as Java: the",
+              "row is a rename); **branches** = it decides on `rules` inside (read both Java",
+              "generators); **none** = it builds one sequence whatever the edition (a real difference",
+              "unless the two Java generators are identical).", "",
+              "| step package | builds | what the generator does for that edition | from files |",
+              "|---|---|---|---|"]
     work = defaultdict(lambda: defaultdict(set))
     for (pkg, mod), files in refs.items():
         for path in files:
@@ -143,13 +149,27 @@ def main():
             if owner in ("bb2016", "bb2020") and pkg not in (owner, "mixed", "common", "sequence"):
                 work[owner][(pkg, mod)].add("/".join(parts[2:]))
     total = 0
+    tally = defaultdict(int)
     for owner in sorted(work):
         for (pkg, mod), files in sorted(work[owner].items()):
             total += 1
             shown = ", ".join("`%s`" % f for f in sorted(files)[:4])
             more = "" if len(files) <= 4 else " +%d" % (len(files) - 4)
-            lines.append("| %s | `generator::%s::%s` | %s%s |" % (owner, pkg, mod, shown, more))
-    lines += ["", "**%d (step package, generator) pairs.**" % total, ""]
+            gen_file = RUST_GEN / pkg / (mod + ".rs")
+            kind = "?"
+            if gen_file.exists():
+                code = strip_tests(gen_file.read_text(encoding="utf-8", errors="replace"))
+                code = "\n".join(l for l in code.split("\n") if not l.lstrip().startswith("//"))
+                if re.search(r"generator::%s::%s\b" % (owner, mod), code):
+                    kind = "delegates"
+                elif re.search(r"\brules\b", code):
+                    kind = "branches"
+                else:
+                    kind = "**none**"
+            tally[kind] += 1
+            lines.append("| %s | `generator::%s::%s` | %s | %s%s |" % (owner, pkg, mod, kind, shown, more))
+    lines += ["", "**%d (step package, generator) pairs: %s.**" % (
+        total, ", ".join("%d %s" % (n, k.strip("*")) for k, n in sorted(tally.items()))), ""]
     OUT.write_text("\n".join(lines), encoding="utf-8", newline="\n")
     print("%d table rows, %d never-built ports, %d worklist pairs -> %s" % (rows, len(never), total, OUT))
     return 0
