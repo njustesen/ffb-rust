@@ -240,7 +240,6 @@ impl StepEndTurn {
             // on-pitch player (amazon bb2016 seed20: half-2 kickoff, Java rolled 22 heatExhaust
             // d6s, Rust rolled 0 via the d3 path → 17-die desync at the transition). Edition-gate:
             // bb2016 → per-player heatExhaust; bb2020+ → the d3-count block, unchanged.
-            let is_bb2016 = game.rules == ffb_model::enums::Rules::Bb2016;
             let sweltering = game.field_model.weather == Weather::SwelteringHeat;
             let all_player_ids: Vec<String> = game.team_home.players.iter()
                 .chain(game.team_away.players.iter())
@@ -303,27 +302,17 @@ impl StepEndTurn {
                 // Java mixed/bb2025: `EXHAUSTED || SETUP_PREVENTED` -> RESERVE (a Keen Player kept
                 // off the pitch by UtilServerGame.prepareForSetup is available again; the next
                 // prepareForSetup decides anew). bb2016/StepEndTurn:290 resets EXHAUSTED only.
-                if base == PS_EXHAUSTED || (!is_bb2016 && base == PS_SETUP_PREVENTED) {
+                if base == PS_EXHAUSTED || base == PS_SETUP_PREVENTED {
                     game.field_model.set_player_state(player_id, player_state.change_base(PS_RESERVE));
                 }
                 // BB2016: per on-pitch player, roll one rollKnockoutRecovery d6 → faint on
                 // isExhausted (Java bb2016.StepEndTurn heatExhaust). Interleaved here to match the
                 // Java per-player loop order exactly.
-                if is_bb2016 && sweltering && on_pitch_before {
-                    let roll = rng.d6();
-                    let exhausted = DiceInterpreter::is_exhausted(roll);
-                    if exhausted {
-                        game.field_model.set_player_state(player_id, player_state.change_base(PS_EXHAUSTED));
-                        UtilBox::put_player_into_box(game, player_id);
-                    }
-                    // Java bb2016 heatExhaust: one entry per ROLLED player, with the real flag.
-                    heat_exhaustions.push(HeatExhaustion::with_exhausted(player_id.clone(), exhausted, roll));
-                }
             }
             // BB2020+ (mixed/bb2025): AFTER KO recovery, roll ONE d3 fainting COUNT and pick that
             // many random on-pitch players per team (one rollDice(onPitch.size()) per faint, the
             // list shrinking as each is removed). NOT used for bb2016 (handled per-player above).
-            if !is_bb2016 && sweltering {
+            if sweltering {
                 fainting_count = rng.d3();
                 for is_home in [true, false] {
                     let team = if is_home { &game.team_home } else { &game.team_away };
@@ -360,37 +349,13 @@ impl StepEndTurn {
         // driver.rs:393), so gate the ONE differing thing here rather than the whole step:
         // bb2016 games were writing a `heatRoll` key Java never emits, on the single
         // highest-volume report in the sweep (1.14M turnEnds).
-        if game.rules == ffb_model::enums::Rules::Bb2016 {
-            // Java bb2016 StepEndTurn: `if (fNewHalf) { ... else stateMechanic.startHalf(this,
-            // half + 1); }` (line 320, for the end of half 1; OVERTIME is off in parity games)
-            // runs BEFORE `addReport(new ReportTurnEnd(...))` (line 352).
-            // §Q3.1: bb2016 also starts half 3 here when a drawn half 2 goes to OVERTIME (line 313).
-            if self.new_half && !self.half_started_early
-                && (game.half == 1 || (game.half == 2 && draw_with_overtime(game))) {
-                use crate::mechanic::bb2025::state_mechanic::StateMechanic;
-                use crate::mechanic::state_mechanic::StateMechanic as StateMechanicTrait;
-                self.early_half_events = StateMechanic::new().start_half(game, game.half + 1);
-                // Java mixed startHalf: the bb2016 Master Chef rolls (half < 3).
-                self.early_half_events.extend(
-                    crate::step::bb2025::start::step_master_chef::StepMasterChef::chef_rolls_at_start_of_half(game, rng));
-                self.half_started_early = true;
-            }
-            use ffb_model::report::bb2016::report_turn_end::ReportTurnEnd as ReportTurnEndBb2016;
-            game.report_list.add(ReportTurnEndBb2016::new(
-                td_player_id,
-                ko_recoveries,
-                heat_exhaustions,
-                vec![],
-            ));
-        } else {
-            game.report_list.add(ReportTurnEnd::new(
-                td_player_id,
-                ko_recoveries,
-                heat_exhaustions,
-                vec![],
-                fainting_count,
-            ));
-        }
+        game.report_list.add(ReportTurnEnd::new(
+            td_player_id,
+            ko_recoveries,
+            heat_exhaustions,
+            vec![],
+            fainting_count,
+        ));
     }
 
     fn report_secret_weapons_used(&mut self, game: &mut Game, rng: &mut GameRng) {
@@ -465,7 +430,6 @@ impl StepEndTurn {
     fn secret_weapon_player_ids(game: &mut Game, is_home: bool) -> Vec<String> {
         use ffb_model::enums::PS_BANNED;
         use ffb_model::model::property::named_properties::NamedProperties;
-        let bb2016 = game.rules == Rules::Bb2016;
         let ids: Vec<String> = {
             let t = if is_home { &game.team_home } else { &game.team_away };
             t.players.iter().map(|p| p.id.clone()).collect()
@@ -476,12 +440,12 @@ impl StepEndTurn {
                 continue;
             }
             let removed = game.field_model.player_state(&pid)
-                .map(|s| if bb2016 { s.base() == PS_BANNED } else { s.is_casualty() || s.base() == PS_BANNED })
+                .map(|s| s.is_casualty() || s.base() == PS_BANNED)
                 .unwrap_or(true);
             if removed {
                 continue;
             }
-            let ignore_skill = if bb2016 { None } else {
+            let ignore_skill = {
                 game.player(&pid).and_then(|p| p.all_skill_ids().find(|sk|
                     sk.properties().contains(&NamedProperties::IGNORE_FIRST_SECRET_WEAPON_SENT_OFF)
                         && !p.used_skills.contains(sk)))
@@ -525,9 +489,8 @@ impl StepEndTurn {
             return false;
         }
         let team_id = Self::team_id_of(game, is_home);
-        let bb2016 = game.rules == Rules::Bb2016;
-        let friends = !bb2016 && game.prayer_state.is_friends_with_ref(&team_id);
-        let biased_refs = if bb2016 { 0 } else { Self::turn_data_of(game, is_home).inducement_set.value(Usage::ADD_TO_ARGUE_ROLL) };
+        let friends = game.prayer_state.is_friends_with_ref(&team_id);
+        let biased_refs = Self::turn_data_of(game, is_home).inducement_set.value(Usage::ADD_TO_ARGUE_ROLL);
         let stop_timer = game.home_playing != is_home;
         crate::util::util_server_dialog::UtilServerDialog::show_dialog(game,
             ffb_model::dialog::dialog_parameter_factory::DialogParameter::ArgueTheCall(
@@ -546,11 +509,7 @@ impl StepEndTurn {
     /// Java `askForSecretWeaponBribes(team)`: DialogBribesParameter(team, usesLeft, players) when the
     /// team holds an AVOID_BAN inducement with a use left.
     fn ask_for_secret_weapon_bribes(&mut self, game: &mut Game, is_home: bool) -> bool {
-        let player_ids = if game.rules == Rules::Bb2016 {
-            Self::secret_weapon_player_ids(game, is_home)
-        } else {
-            self.players_for_bribe(game, is_home)
-        };
+        let player_ids = self.players_for_bribe(game, is_home);
         if player_ids.is_empty() {
             return false;
         }
@@ -590,21 +549,16 @@ impl StepEndTurn {
     /// answers once per team, rolls the plain die and writes its own report class.
     fn argue_the_call(&mut self, game: &mut Game, rng: &mut GameRng, is_home: bool, player_ids: &[String]) {
         use ffb_model::report::mixed::report_argue_the_call_roll::ReportArgueTheCallRoll;
-        let bb2016 = game.rules == Rules::Bb2016;
         let provided = !player_ids.is_empty();
-        if bb2016 {
+        self.player_ids_argued.extend(player_ids.iter().cloned());
+        if self.players_for_argue(game, is_home).is_empty() || !provided {
             self.set_argue_choice(is_home, provided);
-        } else {
-            self.player_ids_argued.extend(player_ids.iter().cloned());
-            if self.players_for_argue(game, is_home).is_empty() || !provided {
-                self.set_argue_choice(is_home, provided);
-            }
         }
         if !provided {
             return;
         }
         let team_id = Self::team_id_of(game, is_home);
-        let friends = !bb2016 && game.prayer_state.is_friends_with_ref(&team_id);
+        let friends = game.prayer_state.is_friends_with_ref(&team_id);
         let bribery: Option<String> = Self::turn_data_of(game, is_home).inducement_set
             .for_usage(Usage::REROLL_ARGUE).map(str::to_owned);
         for pid in player_ids {
@@ -613,19 +567,6 @@ impl StepEndTurn {
                 continue;
             }
             let roll = rng.d6();
-            if bb2016 {
-                let successful = DiceInterpreter::is_argue_the_call_successful(roll);
-                let coach_banned = DiceInterpreter::is_coach_banned(roll);
-                game.report_list.add(ffb_model::report::bb2016::report_argue_the_call_roll::ReportArgueTheCallRoll::new(
-                    pid.clone(), successful, coach_banned, roll));
-                if successful {
-                    game.game_result.team_result_mut(is_home).player_result_mut(pid).has_used_secret_weapon = false;
-                }
-                if coach_banned {
-                    Self::turn_data_of(game, is_home).coach_banned = true;
-                }
-                continue;
-            }
             let mut modified = if friends && roll > 1 { roll + 1 } else { roll };
             let biased_ref_bonus = Self::turn_data_of(game, is_home).inducement_set.value(Usage::ADD_TO_ARGUE_ROLL);
             modified += biased_ref_bonus;
@@ -723,10 +664,6 @@ impl StepEndTurn {
     /// Java `useSecretWeaponBribes(team, playerIds)` -- the CLIENT_USE_INDUCEMENT (AVOID_BAN) answer.
     fn use_secret_weapon_bribes(&mut self, game: &mut Game, rng: &mut GameRng, is_home: bool, player_ids: &[String]) {
         use ffb_model::option::{game_option_id, util_game_option::is_option_enabled};
-        let bb2016 = game.rules == Rules::Bb2016;
-        if bb2016 {
-            self.set_bribes_choice(is_home, !player_ids.is_empty());
-        }
         let bribes_type = Self::turn_data_of(game, is_home).inducement_set.for_usage(Usage::AVOID_BAN).map(str::to_owned);
         let n = player_ids.len() as i32;
         let enough = bribes_type.as_deref()
@@ -746,12 +683,12 @@ impl StepEndTurn {
                 game.report_list.add(ffb_model::report::report_bribes_roll::ReportBribesRoll::new(pid.clone(), successful, roll));
                 if successful {
                     game.game_result.team_result_mut(is_home).player_result_mut(pid).has_used_secret_weapon = false;
-                } else if !bb2016 && is_option_enabled(game, game_option_id::ONLY_ONE_BRIBE_PER_SEND_OFF) {
+                } else if is_option_enabled(game, game_option_id::ONLY_ONE_BRIBE_PER_SEND_OFF) {
                     self.player_ids_failed_bribes.insert(pid.clone());
                 }
             }
         }
-        if !bb2016 && (self.players_for_bribe(game, is_home).is_empty() || player_ids.is_empty()) {
+        if (self.players_for_bribe(game, is_home).is_empty() || player_ids.is_empty()) {
             self.set_bribes_choice(is_home, !player_ids.is_empty());
             self.player_ids_failed_bribes.clear();
         }
@@ -761,50 +698,29 @@ impl StepEndTurn {
     /// then bribes AWAY, HOME; bb2016 :371-398: bribes first, then argue). Each is asked only at a
     /// drive end that is not the end of the game (`ask`). Returns true while a dialog waits.
     fn secret_weapon_gates(&mut self, game: &mut Game, rng: &mut GameRng, ask: bool) -> bool {
-        if game.rules == Rules::Bb2016 {
-            if self.bribes_choice_away.is_none() {
-                self.bribes_choice_away = Some(false);
-                if ask && self.ask_for_secret_weapon_bribes(game, false) { self.bribes_choice_away = None; }
-            }
-            if self.bribes_choice_home.is_none() && self.bribes_choice_away.is_some() {
-                self.bribes_choice_home = Some(false);
-                if ask && self.ask_for_secret_weapon_bribes(game, true) { self.bribes_choice_home = None; }
-            }
-            if self.bribes_choice_home.is_some() && self.bribes_choice_away.is_some() && self.argue_the_call_choice_away.is_none() {
-                self.argue_the_call_choice_away = Some(false);
-                if ask && self.ask_for_argue_the_call(game, false) { self.argue_the_call_choice_away = None; }
-            }
-            if self.bribes_choice_home.is_some() && self.bribes_choice_away.is_some()
-                && self.argue_the_call_choice_home.is_none() && self.argue_the_call_choice_away.is_some()
-            {
-                self.argue_the_call_choice_home = Some(false);
-                if ask && self.ask_for_argue_the_call(game, true) { self.argue_the_call_choice_home = None; }
-            }
-        } else {
-            if self.argue_the_call_choice_away.is_none() {
-                self.argue_the_call_choice_away = Some(false);
-                if ask && self.ask_for_argue_the_call(game, false) { self.argue_the_call_choice_away = None; }
-            }
-            if self.re_roll_argue_failures(game, rng) {
-                return true;
-            }
-            if self.argue_the_call_choice_home.is_none() && self.argue_the_call_choice_away.is_some() {
-                self.argue_the_call_choice_home = Some(false);
-                if ask && self.ask_for_argue_the_call(game, true) { self.argue_the_call_choice_home = None; }
-            }
-            if self.re_roll_argue_failures(game, rng) {
-                return true;
-            }
-            if self.bribes_choice_away.is_none() && self.argue_the_call_choice_home.is_some() && self.argue_the_call_choice_away.is_some() {
-                self.bribes_choice_away = Some(false);
-                if ask && self.ask_for_secret_weapon_bribes(game, false) { self.bribes_choice_away = None; }
-            }
-            if self.bribes_choice_home.is_none() && self.bribes_choice_away.is_some()
-                && self.argue_the_call_choice_home.is_some() && self.argue_the_call_choice_away.is_some()
-            {
-                self.bribes_choice_home = Some(false);
-                if ask && self.ask_for_secret_weapon_bribes(game, true) { self.bribes_choice_home = None; }
-            }
+        if self.argue_the_call_choice_away.is_none() {
+            self.argue_the_call_choice_away = Some(false);
+            if ask && self.ask_for_argue_the_call(game, false) { self.argue_the_call_choice_away = None; }
+        }
+        if self.re_roll_argue_failures(game, rng) {
+            return true;
+        }
+        if self.argue_the_call_choice_home.is_none() && self.argue_the_call_choice_away.is_some() {
+            self.argue_the_call_choice_home = Some(false);
+            if ask && self.ask_for_argue_the_call(game, true) { self.argue_the_call_choice_home = None; }
+        }
+        if self.re_roll_argue_failures(game, rng) {
+            return true;
+        }
+        if self.bribes_choice_away.is_none() && self.argue_the_call_choice_home.is_some() && self.argue_the_call_choice_away.is_some() {
+            self.bribes_choice_away = Some(false);
+            if ask && self.ask_for_secret_weapon_bribes(game, false) { self.bribes_choice_away = None; }
+        }
+        if self.bribes_choice_home.is_none() && self.bribes_choice_away.is_some()
+            && self.argue_the_call_choice_home.is_some() && self.argue_the_call_choice_away.is_some()
+        {
+            self.bribes_choice_home = Some(false);
+            if ask && self.ask_for_secret_weapon_bribes(game, true) { self.bribes_choice_home = None; }
         }
         self.prompt.is_some()
     }
@@ -832,11 +748,10 @@ impl StepEndTurn {
             return;
         }
         game.game_result.team_result_mut(is_home).player_result_mut(pid).has_used_secret_weapon = false;
-        let is_bb2016_sw = game.rules == Rules::Bb2016;
         let removed = game.field_model.player_state(pid)
             // bb2016 has no guard at all: a player already sent off for a foul is re-banned and
             // the reason becomes SECRET_WEAPON_BAN (Java bb2016 StepEndTurn.removeUsedSecretWeapons).
-            .map(|s| if is_bb2016_sw { false } else { s.is_casualty() || s.base() == PS_BANNED })
+            .map(|s| s.is_casualty() || s.base() == PS_BANNED)
             .unwrap_or(true);
         if removed { return; }
         // Java removeUsedSecretWeapon: setPlayerState(playerState.changeBase(BANNED)), the
@@ -927,7 +842,7 @@ impl StepEndTurn {
         // (star tier: Count Luthor von Drakenborg, khemri vs lizardman bb2025 seed 2 — Java's
         // coach accepted, the team got the one-drive re-roll and two extra draws).
         if self.use_star_of_the_show.is_none() {
-            let skill = if touchdown && game.rules != ffb_model::enums::Rules::Bb2016 {
+            let skill = if touchdown {
                 Self::unused_star_of_the_show(game)
             } else {
                 None
@@ -1145,13 +1060,6 @@ impl StepEndTurn {
         // bb2016 `StepEndTurn` calls `recoverKnockout` (line 281) BEFORE `reportSecretWeaponsUsed`
         // (364) and the argue asks (387/395); bb2025 does the reverse. Both consume game rng, so the
         // block must move with the edition.
-        if game.rules == ffb_model::enums::Rules::Bb2016
-            && !self.ko_recovery_done
-            && (self.new_half || touchdown)
-        {
-            self.ko_recovery_done = true;
-            self.recover_knockouts_and_fainting(game, rng, touchdown);
-        }
         if std::env::var_os("FFB_TRACE").is_some() {
             eprintln!("RETGATE new_half={} td={} half={} choiceA={:?} eog={} mode={:?}",
                 self.new_half, touchdown, game.half, self.argue_the_call_choice_away, is_end_of_game, game.turn_mode);
@@ -1184,10 +1092,8 @@ impl StepEndTurn {
             // Java bb2020/bb2025 StepEndTurn: `getGameState().restoreWeather(fNewHalf || fTouchdown)`
             // before the fainting / KO-recovery block (a Weather Mage's weather lasts one turn, or
             // until the end of the drive). bb2016's StepEndTurn has no such call.
-            if game.rules != ffb_model::enums::Rules::Bb2016 {
-                crate::step::mixed::inducements::step_weather_mage::restore_weather(
-                    game, self.new_half || touchdown);
-            }
+            crate::step::mixed::inducements::step_weather_mage::restore_weather(
+                game, self.new_half || touchdown);
             // Java StepEndTurn:489-495: `getFaintingCount` (the KO-recovery / fainting dice) and
             // `ReportTurnEnd` come BEFORE `deactivateEffectsAndPrayers` and
             // `removeReRollsLastingForDrive`; Rust ran them after, so the lost-re-roll reports
@@ -1243,17 +1149,15 @@ impl StepEndTurn {
                     // one-drive re-roll back. Rust routes every edition's EndTurn to this shared
                     // step, and the mixed `handle_pump_up` (which BB2016 uses) DOES fill the
                     // pump-up counter, so without this gate BB2016 would lose a re-roll Java keeps.
-                    if game.rules != ffb_model::enums::Rules::Bb2016 {
-                        Self::remove_rerolls_lasting_for_drive(game, true, self.new_half);
-                        Self::remove_rerolls_lasting_for_drive(game, false, self.new_half);
-                        // Java mixed/bb2025 StepEndTurn (bb2020 :494, bb2025 :508):
-                        // `UtilServerGame.prepareForSetup(game)` closes this block, AFTER
-                        // getFaintingCount (KO recovery + the SETUP_PREVENTED -> RESERVE reset)
-                        // ran above. A Keen Player (canJoinTeamIfLessThanEleven) goes back to
-                        // SETUP_PREVENTED while >= 11 other players are in reserve. bb2016's
-                        // StepEndTurn has no such call; StepInitKickoff covers the first drive.
-                        crate::util::util_server_game::UtilServerGame::prepare_for_setup(game);
-                    }
+                    Self::remove_rerolls_lasting_for_drive(game, true, self.new_half);
+                    Self::remove_rerolls_lasting_for_drive(game, false, self.new_half);
+                    // Java mixed/bb2025 StepEndTurn (bb2020 :494, bb2025 :508):
+                    // `UtilServerGame.prepareForSetup(game)` closes this block, AFTER
+                    // getFaintingCount (KO recovery + the SETUP_PREVENTED -> RESERVE reset)
+                    // ran above. A Keen Player (canJoinTeamIfLessThanEleven) goes back to
+                    // SETUP_PREVENTED while >= 11 other players are in reserve. bb2016's
+                    // StepEndTurn has no such call; StepInitKickoff covers the first drive.
+                    crate::util::util_server_game::UtilServerGame::prepare_for_setup(game);
                 }
                 // Java gates UNTIL_END_OF_HALF on `if (fNewHalf)` ALONE (`StepEndTurn.java:502-506`),
                 // NOT on `fNewHalf || fTouchdown` like the drive-duration block above. (The
@@ -1264,7 +1168,7 @@ impl StepEndTurn {
                     // updatePlayerStateDependentProperties(this)` before the UNTIL_END_OF_HALF
                     // deactivation: the boxed leader drops the team's Leader re-roll and reports
                     // `leader: none` (Lord Borak, chaos_dwarf vs elf bb2025 seed 2).
-                    if game.rules == ffb_model::enums::Rules::Bb2025 && game.half <= 1 {
+                    if game.half <= 1 {
                         crate::util::util_server_game::UtilServerGame::update_player_state_dependent_properties(game);
                     }
                     PrayerHandlerFactory::deactivate_prayers_for_duration(
@@ -1304,9 +1208,6 @@ impl StepEndTurn {
             // Java bb2016/StepEndTurn:407-408 and bb2020/StepEndTurn:514-515:
             // `game.startTurn(); UtilServerGame.updatePlayerStateDependentProperties(this);`
             // (bb2025's StepEndTurn has no such call).
-            if game.rules != ffb_model::enums::Rules::Bb2025 {
-                crate::util::util_server_game::UtilServerGame::update_player_state_dependent_properties(game);
-            }
 
             // Java: endGenerator.pushSequence / kickoffGenerator
             use ffb_model::enums::InducementPhase;
@@ -1323,14 +1224,9 @@ impl StepEndTurn {
             // those labels, so it keeps the lighter shared sequence unchanged. Coin/receive toss is
             // game-start only → with_coin_choice=false.
             let kickoff_seq = |game: &Game| {
-                if game.rules == ffb_model::enums::Rules::Bb2016 {
-                    crate::step::generator::mixed::kickoff::Kickoff::build_sequence(
-                        &crate::step::generator::mixed::kickoff::KickoffParams { with_coin_choice: false })
-                } else {
-                    let mut seq = h2_kickoff_sequence_for(game.rules);
-                    crate::step::sequences::apply_ask_for_kick_after_roll(&mut seq, game);
-                    seq
-                }
+                let mut seq = h2_kickoff_sequence_for(game.rules);
+                crate::step::sequences::apply_ask_for_kick_after_roll(&mut seq, game);
+                seq
             };
             let mut outcome = StepOutcome::next();
             for ev in pending_events { outcome = outcome.with_event(ev); }
@@ -1366,10 +1262,7 @@ impl StepEndTurn {
                     // Kickoff.SequenceParams(gameState, withCoinChoice = true) -- COIN_CHOICE and
                     // RECEIVE_CHOICE first, then the same kickoff.
                     if overtime {
-                        let seq = if game.rules == ffb_model::enums::Rules::Bb2016 {
-                            crate::step::generator::mixed::kickoff::Kickoff::build_sequence(
-                                &crate::step::generator::mixed::kickoff::KickoffParams { with_coin_choice: true })
-                        } else {
+                        let seq = {
                             let mut seq = kickoff_seq(game);
                             seq.insert(0, crate::step::framework::SequenceStep::new(StepId::ReceiveChoice));
                             seq.insert(0, crate::step::framework::SequenceStep::new(StepId::CoinChoice));
@@ -1737,11 +1630,6 @@ mod tests {
             assert_eq!(rng.call_count, 1, "{rules:?}: no inducement, no re-roll");
             assert_eq!(game.field_model.player_state("ko").unwrap().base(), PS_KNOCKED_OUT);
         }
-        // bb2016 resets EXHAUSTED only (bb2016/StepEndTurn:290).
-        let (mut game, mut step) = setup(Rules::Bb2016, false);
-        let mut rng = GameRng::new(seed);
-        step.recover_knockouts_and_fainting(&mut game, &mut rng, false);
-        assert_eq!(game.field_model.player_state("keen").unwrap().base(), PS_SETUP_PREVENTED);
     }
 
     /// Java's `getPlayerIds` eligibility filter is EDITION-SPECIFIC, and this step is shared:
@@ -1766,16 +1654,6 @@ mod tests {
             game.game_result.team_result_mut(true).player_result_mut("sw").has_used_secret_weapon = true;
             (game, StepEndTurn::new())
         }
-
-        // bb2016: the casualty is argued for — one d6 consumed — and then banned.
-        let (mut game, mut step) = setup(Rules::Bb2016);
-        let mut rng = GameRng::new(0);
-        let before = rng.call_count;
-        step.report_secret_weapons_used(&mut game, &mut rng);
-        step.argue_and_remove_secret_weapons(&mut game, &mut rng);
-        assert_eq!(rng.call_count - before, 1, "bb2016 rolls exactly one argue d6 for the casualty SW");
-        assert_eq!(game.field_model.player_state("sw").unwrap().base(), PS_BANNED,
-            "bb2016 removeUsedSecretWeapons has no removed-from-play guard");
 
         // bb2025: the casualty is skipped entirely — no die, still a casualty.
         let (mut game, mut step) = setup(Rules::Bb2025);
@@ -2022,39 +1900,6 @@ mod tests {
             .filter(|p| game.field_model.player_state(&p.id).map(|s| s.base() == PS_EXHAUSTED).unwrap_or(false))
             .count();
         assert!(exhausted >= 2, "sweltering heat should faint at least one player per team, got {exhausted}");
-    }
-
-    #[test]
-    fn bb2016_sweltering_heat_rolls_one_die_per_on_pitch_player() {
-        use ffb_model::enums::{Weather, Rules};
-        // BB2016 (bb2016.StepEndTurn heatExhaust) rolls ONE rollKnockoutRecovery d6 PER on-pitch
-        // player at a drive end under Sweltering Heat — NOT the BB2020+ single d3 fainting count.
-        // With 12 on-pitch players and no KO'd players, exactly 12 dice must be consumed here (amazon
-        // bb2016 seed20: Rust rolled a d3 where Java rolled 12+ d6, desyncing the half-2 kickoff).
-        let home = test_team("home", 0);
-        let away = test_team("away", 0);
-        let mut game = Game::new(home, away, Rules::Bb2016);
-        game.set_turn_mode(TurnMode::Regular);
-        game.home_playing = true;
-        game.field_model.weather = Weather::SwelteringHeat;
-        for i in 0..6 {
-            let hid = format!("hh{i}");
-            let aid = format!("aa{i}");
-            game.team_home.players.push(make_player(&hid));
-            game.team_away.players.push(make_player(&aid));
-            game.field_model.set_player_coordinate(&hid, FieldCoordinate::new(4 + i, 5));
-            game.field_model.set_player_state(&hid, PlayerState::new(PS_STANDING));
-            game.field_model.set_player_coordinate(&aid, FieldCoordinate::new(20 - i, 5));
-            game.field_model.set_player_state(&aid, PlayerState::new(PS_STANDING));
-        }
-        game.turn_data_home.turn_nr = 8;
-        game.turn_data_away.turn_nr = 8;
-        let mut step = StepEndTurn::new();
-        let mut rng = GameRng::new(3);
-        let before = rng.call_count;
-        step.start(&mut game, &mut rng);
-        let dice = rng.call_count - before;
-        assert_eq!(dice, 12, "bb2016 Sweltering Heat must roll one d6 per on-pitch player (12), got {dice}");
     }
 
     #[test]
@@ -2308,13 +2153,6 @@ mod tests {
                 matches!(r.d6(), 2..=5) && matches!(r.d6(), 2..=5)
             })
             .expect("some seed yields two mid d6");
-
-        let (mut game, mut step) = setup(Rules::Bb2016);
-        let mut rng = GameRng::new(seed);
-        let before = rng.call_count;
-        step.argue_and_remove_secret_weapons(&mut game, &mut rng);
-        assert_eq!(rng.call_count - before, 1,
-            "bb2016 argues ONCE per team, for the single player the client names");
 
         let (mut game, mut step) = setup(Rules::Bb2025);
         let mut rng = GameRng::new(seed);
