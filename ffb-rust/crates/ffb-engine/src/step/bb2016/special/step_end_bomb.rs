@@ -151,6 +151,34 @@ mod tests {
         game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
     }
 
+    /// Java StepFactory: a BB2016 game builds `bb2016.special.StepEndBomb`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2016() {
+        let step = crate::step::driver::make_step_for(StepId::EndBomb, Rules::Bb2016);
+        assert!(step.type_name().contains("::bb2016::special::step_end_bomb::"));
+    }
+
+    /// Java bb2016 StepEndBomb has no `changePlayerAction(originalBomber, THROW_BOMB)`: when the
+    /// bomb sequence ends with the last catcher as acting player, he stays the acting player
+    /// (the mixed class hands the slot back to the original bombardier here).
+    #[test]
+    fn the_acting_player_is_not_handed_back_to_the_original_bombardier() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::BombHome);
+        add_player(&mut game, "home", "bomber");
+        add_player(&mut game, "away", "catcher");
+        game.original_bombardier = Some("bomber".into());
+        game.acting_player.player_id = Some("catcher".into());
+        game.acting_player.player_action = Some(PlayerAction::ThrowBomb);
+        let mut step = StepEndBomb::new();
+        step.bomb_exploded = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("catcher"));
+        assert!(game.home_playing, "BOMB_HOME restores the home team as playing");
+        assert_eq!(game.turn_mode, TurnMode::Regular);
+    }
+
     #[test]
     fn no_catcher_pushes_end_player_action() {
         let mut game = make_game();
