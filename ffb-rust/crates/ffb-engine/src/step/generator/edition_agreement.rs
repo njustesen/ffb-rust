@@ -65,14 +65,22 @@ mod tests {
     /// - block, blitz_block, throw_keg, throw_team_mate: the bb2025 generator keeps its
     ///   STEADY_FOOTING steps (and CHOMP) for a BB2020 game; the bb2020 port has FALL_DOWN /
     ///   DROP_FALLING_PLAYERS branches instead, and block / throw_team_mate a SET_DEFENDER.
-    //// - blitz_move: FIXED 2026-12-03 (a PLACE_BALL after FALL_DOWN Java's bb2020 class lacks).
+    /// - blitz_move: FIXED 2026-12-03 (a PLACE_BALL after FALL_DOWN Java's bb2020 class lacks).
     /// - foul, move_, select: see the test output (activation and label differences).
     /// - treacherous, throw_keg, raiding_party, catch_of_the_day, baleful_hex: the bb2025
     ///   generator adds `GotoLabel, BoneHead[NEXT]` where the bb2020 port has a plain BoneHead.
     /// - black_ink: the bb2020 port has a FOUL_APPEARANCE step the other lacks.
-    /// Which side is Java is NOT decided by this test: the bb2020 ports were never run. Each
-    /// row is: read `generator/bb2020/X.java`, make the bb2020 module equal it, point the
-    /// BB2020 steps at it, gate, remove the name here.
+    /// Checked against Java on 2026-12-03, the bb2020 PORT is the Java side in each of these:
+    /// - `generator/bb2020/Treacherous.java`: a plain BONE_HEAD, no GOTO_LABEL before it.
+    /// - `generator/bb2020/BlackInk.java`: FOUL_APPEARANCE after BLOOD_LUST. A BB2020 Black Ink
+    ///   against a Foul Appearance player rolls it in Java and not in Rust.
+    /// - `generator/bb2020/{Block,Foul,Move,ThrowTeamMate}.java`: SET_DEFENDER is added
+    ///   UNCONDITIONALLY (with a null id it clears the defender); the bb2025 builder adds it
+    ///   only when a defender is given, as Java's bb2025 ActivationSequenceBuilder does.
+    /// Not checked: the block tails. So do not assume: each row is "read
+    /// `generator/bb2020/X.java`, make the bb2020 module equal it (step parameters too: this
+    /// test compares ids and labels only), point the BB2020 steps at it, gate with a roster
+    /// that uses it, remove the name here".
     const KNOWN: &[&str] = &[
         "block", "blitz_block", "foul", "move_", "select", "throw_team_mate",
         "treacherous", "throw_keg", "raiding_party", "catch_of_the_day", "black_ink", "baleful_hex",
