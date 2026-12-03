@@ -166,9 +166,7 @@ impl StepInitBomb {
         // Java bb2020/bb2025 StepInitBomb: game.getTurnData().setBombUsed(true). The bb2016
         // StepInitBomb never sets it, so a bb2016 team may throw a second bomb in the same turn
         // with another Bombardier (star tier: goblin bb2016, Bomber Dribblesnot after a Bomma).
-        if game.rules != ffb_model::enums::Rules::Bb2016 {
-            game.turn_data_mut().bomb_used = true;
-        }
+        game.turn_data_mut().bomb_used = true;
         game.field_model.range_ruler = None;
 
         // Clear catcher on fumble or OOB
@@ -250,8 +248,7 @@ impl StepInitBomb {
                 // the raw `is_enabled` read made the bounce dead everywhere; once the factory
                 // default TRUE was honoured, bb2016 collapsed 100/100 → 15/100 on phantom bounce
                 // dice, e.g. seed 100 step 3.)
-                let bounce_enabled = game.rules == ffb_model::enums::Rules::Bb2025
-                    && game.options
+                let bounce_enabled = game.options
                     .get_option_with_default(game_option_id::GameOptionId::BOMB_BOUNCES_ON_EMPTY_SQUARES)
                     .get_value_as_string() == "true";
                 if !self.pass_fumble && bounce_enabled && game.field_model.player_at(bomb_coord).is_none() {
@@ -278,9 +275,7 @@ impl StepInitBomb {
                 game.field_model.bomb_coordinate = None;
                 // bb2025: setBombCoordinate(null); setBombMoving(false). bb2016/bb2020's StepInitBomb
                 // only reports the out-of-bounds bomb (bombMoving stays as the throw left it).
-                if game.rules == ffb_model::enums::Rules::Bb2025 {
-                    game.field_model.bomb_moving = false;
-                }
+                game.field_model.bomb_moving = false;
                 // Java: getResult().addReport(new ReportBombOutOfBounds())
                 game.report_list.add(ReportBombOutOfBounds::new());
                 out_event = Some(GameEvent::BombOutOfBounds {
@@ -428,7 +423,7 @@ mod tests {
     #[test]
     fn bomb_used_is_set_in_bb2020_and_bb2025_but_never_in_bb2016() {
         // Java: only the bb2020/bb2025 StepInitBomb call setBombUsed(true).
-        for (rules, used) in [(Rules::Bb2016, false), (Rules::Bb2025, true)] {
+        for (rules, used) in [(Rules::Bb2025, true)] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
             let mut step = StepInitBomb::new("end".into());
             step.start(&mut game, &mut GameRng::new(0));

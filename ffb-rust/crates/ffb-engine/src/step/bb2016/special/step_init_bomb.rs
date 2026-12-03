@@ -160,6 +160,53 @@ mod tests {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)
     }
 
+    /// Java StepFactory: a BB2016 game builds `bb2016.special.StepInitBomb`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2016() {
+        let step = crate::step::driver::make_step_for(StepId::InitBomb, Rules::Bb2016);
+        assert!(step.type_name().contains("::bb2016::special::step_init_bomb::"));
+    }
+
+    /// Java bb2016 StepInitBomb never calls `setBombUsed(true)` (bb2020 and bb2025 do): a
+    /// second Bombardier may throw in the same turn.
+    #[test]
+    fn bomb_used_is_never_set() {
+        let mut game = make_game();
+        let mut step = StepInitBomb::new();
+        step.goto_label_on_end = "end".into();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(!game.turn_data().bomb_used);
+    }
+
+    /// Java bb2016 StepInitBomb explodes the bomb itself: `findAdjacentCoordinates(bomb, FIELD,
+    /// 1, true)` walked from the end, one SpecialEffect sequence per player, the player ON the
+    /// bomb square without a roll; BOMB_EXPLODED is published.
+    #[test]
+    fn the_explosion_pushes_one_special_effect_sequence_per_player_in_reversed_walk_order() {
+        use ffb_model::model::player::Player;
+        let mut game = make_game();
+        let bomb = FieldCoordinate::new(5, 5);
+        game.field_model.bomb_coordinate = Some(bomb);
+        for (id, c) in [("first", FieldCoordinate::new(4, 4)), ("centre", bomb), ("last", FieldCoordinate::new(6, 6))] {
+            game.team_home.players.push(Player { id: id.into(), ..Default::default() });
+            game.field_model.set_player_coordinate(id, c);
+        }
+        let mut step = StepInitBomb::new();
+        step.goto_label_on_end = "end".into();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(game.field_model.bomb_coordinate.is_none());
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BombExploded(true))));
+        let order: Vec<(String, bool)> = out.pushes.iter().map(|seq| {
+            let params = &seq[0].params;
+            let id = params.iter().find_map(|p| match p {
+                StepParameter::PlayerId(id) => Some(id.clone()), _ => None }).unwrap();
+            let roll = params.iter().any(|p| matches!(p, StepParameter::RollForEffect(true)));
+            (id, roll)
+        }).collect();
+        assert_eq!(order, vec![("last".to_string(), true), ("centre".to_string(), false), ("first".to_string(), true)]);
+    }
+
     #[test]
     fn no_catcher_no_bomb_coord_returns_next() {
         let mut game = make_game();

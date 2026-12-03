@@ -116,14 +116,6 @@ impl StepEndBomb {
                     if let Some(ps) = pre_state {
                         if ps.is_prone_or_stunned() {
                             game.field_model.set_player_state(&orig, ps.change_active(false));
-                        } else if game.rules == ffb_model::enums::Rules::Bb2016 && !ps.is_standing() {
-                            // bb2016 ONLY: its apothecary applies the injury via the AcceptInjury
-                            // answer BEFORE this step runs, so change_player_action's MOVING stamp
-                            // erased a fresh KO (goblin bb2016 seed 29 step 34 — the bomber's own
-                            // bomb KO'd him and he retired STANDING in the box). bb2020/bb2025's
-                            // ordering never has an applied KO here and measured GREEN without the
-                            // write-back (adding it unconditionally regressed both).
-                            game.field_model.set_player_state(&orig, ps);
                         }
                     }
                 }
@@ -241,13 +233,7 @@ impl StepEndBomb {
         // target square (goblin bb2016 seed 3 step 6: both engines scattered the inaccurate
         // re-throw to the empty (18,6), then Rust's ResolvePass reset bomb_coordinate to (21,6)
         // and rolled a catch for the player standing there).
-        let seq = if game.rules == ffb_model::enums::Rules::Bb2016 {
-            crate::step::generator::bb2016::pass::Pass::build_sequence(
-                &crate::step::generator::bb2016::pass::PassParams { target_coordinate: None },
-            )
-        } else {
-            Pass::build_sequence(&PassParams { target_coordinate: None, rules: game.rules })
-        };
+        let seq = Pass::build_sequence(&PassParams { target_coordinate: None, rules: game.rules });
 
         // Java: removePassCoordinate stays true so passCoordinate is cleared again here
         if remove_pass_coordinate {
