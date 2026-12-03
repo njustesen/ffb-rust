@@ -30,15 +30,24 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-2026-12-02 night: **R4.2 is the item in work** (edition classes dispatched as Java does), one
-StepId × edition row at a time from `docs/DISPATCH_WORKLIST.md`; the method is under R4.2 and
-in the Log. R0.2 and R4.1 are done. cert14 was still running when this was written (see
-`HARDENING_BACKLOG.md` RESUME HERE): no Maven and no edits to `scripts/view_suite.py` /
+2026-12-03 morning: **the R4.2 step-dispatch table is closed** (allow-list empty, 0 open rows,
+see the 03:40 Log entry for the gates and for which twins are ports and which are gate-resolved
+copies). R0.2 and R4.1 are done. cert14 was still running at 03:40 (mirror, job files 5 and 6
+of 6, see `cert14_chain.log`): no Maven and no edits to `scripts/view_suite.py` /
 `client_view_check.py` until it ends; **R0.1 (tally cert14) is owed as soon as it does.**
+Note that cert14 certifies the build it froze, not the R4.2 work: a cert15 on the routed
+build is part of R8.
 
-Next concrete step: read the tail of the Log for the last gated commit and the rows left, run
-`python -I scripts/dispatch_worklist.py`, take the top open row, and for a file that serves
-several editions start with `python -I scripts/resolve_edition_gates.py`.
+Next concrete steps, in order:
+1. R0.1 when cert14 ends: `python -I scripts/cert_tally.py cert14`, manifest, README numbers.
+2. **R4.2g**: the same table + test + worklist for `SequenceGeneratorFactory` (which
+   generator class Java builds per edition). The step classes are per edition now; several
+   still build the bb2025 generator with a `rules` field, and `generator/bb2016/*` and
+   `generator/bb2020/scatter_player.rs` are mostly never built. The "gate-resolved only" list
+   of the 03:40 entry is the first worklist.
+3. R4.2a gate (a prayer fired in bb2025 and bb2020), then R4.3 (skill behaviours per edition).
+4. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open; item
+   5 needs a parking StepInitSelecting for a GUI coach and is a design decision, not a patch.
 
 ## Decisions (user)
 
@@ -263,12 +272,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   - [~] **R4.2a StepPrayer** (2026-12-02, see Log): the one row where a **BB2025** game built
     another edition's class. Each edition has its own class now; gate pending (needs a prayer to
     fire in bb2025: `FFB_INDUCEMENT_CASH` + `--coverage-bias`, and bb2020 Cheering Fans).
-  - [ ] **R4.2b The 14 shared-class rows** (DROP_FALLING_PLAYERS, HAND_OVER: Java `action/`;
+  - [x] **R4.2b The 14 shared-class rows** — done 2026-12-03 (Log 02:00, 02:45, 03:40).
+    Original text: (DROP_FALLING_PLAYERS, HAND_OVER: Java `action/`;
     INIT_KICKOFF, KICKOFF, SWARMING, SWOOP: Java `mixed/` for bb2016 + bb2020 next to a bb2025
     class; WEATHER_MAGE: Java `mixed/` for bb2020 + bb2025). For each: is the Rust `bb2025/` file
     a port of the shared Java class or of the bb2025 one, and does a Rust `action/` or `mixed/`
     twin exist (`action/pass/step_hand_over.rs` does)? Diff, port, route.
-  - [ ] **R4.2c…** the 104 edition rows, by family, in the order above. Start with the smallest
+  - [~] **R4.2c…** the 104 edition rows: **all routed 2026-12-03, allow-list empty** (Log
+    03:40). Left under this item: the "gate-resolved only" twins listed there are the
+    edition's certified behaviour in the shared step's structure, not yet read line by line
+    against their Java class; that reading belongs with R4.2g, because what still differs is
+    which generator they build. Original text: by family, in the order above. Start with the smallest
     Java-to-Java diffs (classes that, like StepPrayer, differ in a report or a factory): they
     shrink the list fast and prove the method before the large ones (StepEndTurn, StepMoveDodge,
     StepInitSelecting, StepApplyKickoffResult).
@@ -770,7 +784,134 @@ Differences seen and not applied (each is Java-traceable, none reached by the su
 - bb2016 INTERCEPT: Java returns without a next action when there is no thrower; Rust gotos
   the failure label.
 
-New scripts: `drop_lines.py FILE TEXT..` (remove every line whose stripped text equals TEXT;
+### 2026-12-03 03:40 — R4.2: the dispatch allow-list is empty (20 → 0 open rows)
+
+`python -I scripts/dispatch_worklist.py` reports 0 rows and
+`step/java_step_dispatch_open.txt` is empty: for every StepId × edition, `make_step_for`
+builds the class of the package Java's StepFactory builds. 8,133 engine unit tests pass.
+
+Gates (20 seeds a cell unless noted, heuristic agents, steps and reports identical):
+- gate fifteen `d5bc1e6fd` 22/22 cells: mixed SWARMING, action/block DROP_FALLING_PLAYERS.
+- gate sixteen `d662c6a17` 20/20 real cells (three more cells were roster names that do not
+  exist, `shambling_undead` / `necromantic_horror`: step 0, java=None rust=None; the rosters are
+  `undead` and `necromantic` and ran in gate seventeen): WEATHER_MAGE, bb2020
+  END_THROW_TEAM_MATE and INIT_SELECTING, APOTHECARY bb2016 + bb2020.
+- gate seventeen `e0fcd85db` 23/23: bb2020 BLOCK_ROLL_MULTIPLE, APOTHECARY_MULTIPLE,
+  APPLY_KICKOFF_RESULT.
+- gate eighteen `f1423a386` 25/25 (12 bb2016 cells): bb2020 END_TURN; the bb2016 turn-end unit
+  (BLITZ_TURN, INIT_FEEDING, END_FEEDING, INIT_INDUCEMENT, END_INDUCEMENT) and bb2016 END_TURN.
+- gate nineteen `d801f4655` 22/22 at **30 seeds** (14 bb2016 cells): the bb2016 pass unit
+  (PASS, END_PASSING) and bomb unit (INIT_BOMB, END_BOMB). The mechanics fired, with equal
+  counts on both sides (`python -I scripts/report_counts.py D:/ffb_scratch/gate/goblin_vs_goblin_bb2016_1.0`,
+  30 games): passRoll 172 / 172, spellEffectRoll 197 / 197 (the bomb's effect rolls),
+  interceptionRoll 31 / 31, argueTheCall 76 / 76, turnEnd 1017 / 1017.
+- gate twenty `076f2d065` 20/20 at 30 seeds: the bb2020 scatter-player unit, the bomb
+  clean-up, and the first R4.2g row (bb2016 SpecialEffect sequence).
+
+**The four "coupled units" of the 02:45 entry, and what each turned out to need:**
+- **bb2016 turn end.** Routed as one change. END_FEEDING and END_INDUCEMENT are shaped by hand
+  to Java's classes: one END_OF_OWN_TURN window for every turn mode but PASS_BLOCK, which chains
+  into the EndTurn sequence; no END_OF_OPPONENT_TURN window, no PICK_ME_UP, no hand-over of the
+  playing team in END_INDUCEMENT (StepEndTurn flips it, as it always did), no turn-mode write,
+  the defender id kept. With that chain BLITZ_TURN receives its END_TURN and the 02:45 stall is
+  gone (seeds 4 and 19 of every bb2016 cell green).
+- **bb2016 bomb.** The open question was where Java's bb2016 chain hands the acting player back
+  to the bombardier. It does not, and does not need to: `UtilActingPlayer.changeActingPlayer`
+  retires an outgoing THROW_BOMB player inactive only if he owns the Bombardier skill and has
+  used it, so the catcher who re-threw stays active without any hand-back. The Rust port of
+  that function has the carve-out since the goblin campaign, which made the hand-back in the
+  shared END_BOMB redundant for BB2016. END_BOMB is the 1:1 port; INIT_BOMB explodes the bomb
+  itself (Java's reversed `findAdjacentCoordinates` walk, the same as bb2025 RESOLVE_BOMB) and
+  bb2016 END_PASSING pushes the three-step bb2016 Bomb sequence.
+- **bb2016 pass.** END_PASSING is ported from the Java class (no Blood Lust continuation, no
+  move after a pass, interceptor from INTERCEPTOR_ID, yards by the playing team even in a
+  dump-off). PASS is the shared step with its gates resolved for BB2016.
+- **bb2020 Throw Team-Mate.** The four scatter-player classes are the shared steps with their
+  gates resolved for BB2020, routed together.
+
+**Not every row is a re-port. Three kinds of twin exist now; the difference matters for R4.4 /
+R4.6 and is not visible in the dispatch test:**
+1. *Ported from the Java class* (read against it, differences applied, tests from the Java):
+   the rows of the earlier entries, plus bb2016 END_FEEDING, END_INDUCEMENT, END_PASSING,
+   END_BOMB, INIT_BOMB, BLITZ_TURN.
+2. *Gate-resolved and then read against the Java diff, ungated differences applied by hand:*
+   bb2020 END_TURN (no stalling / additional-assist / shadower reset, no Dodgy Snack removal),
+   bb2016 END_TURN (dead later-edition code cut), APOTHECARY ×2, APPLY_KICKOFF_RESULT,
+   BLOCK_ROLL_MULTIPLE (each class its own `generate_block_evaluation_sequence`).
+3. *Gate-resolved only* (behaviour of the edition as the suites certify it, structure still the
+   shared step's): bb2016 PASS, INIT_FEEDING, INIT_INDUCEMENT; bb2020 APOTHECARY_MULTIPLE,
+   DISPATCH_SCATTER_PLAYER, INIT_SCATTER_PLAYER, END_SCATTER_PLAYER, RIGHT_STUFF. Known
+   differences from the Java class that these still carry:
+   - bb2016 PASS: Java's ACCURATE branch publishes the catch mode itself and continues with
+     NEXT_STEP (the bb2016 Pass sequence has no label jump there); the twin follows the shared
+     sequence.
+   - bb2020 END_SCATTER_PLAYER: Java takes CRASH_LANDING and publishes no OLD_DEFENDER_STATE;
+     the twin is still the bb2025 class and builds the bb2025 ScatterPlayer generator
+     (`generator/bb2020/scatter_player.rs` has the Java shape and is not built by anything).
+   - bb2020 DISPATCH_SCATTER_PLAYER: `hasSkillProperty` (Java) against the usable-skill test,
+     and the USING_BULLSEYE / OLD_DEFENDER_STATE publishes Java does not make here (the comment
+     in the file records why they were kept: ogre bb2020 seeds 5 and 55).
+   - the mixed SWOOP twin still publishes USING_SWOOP for the scatter chain.
+   These are the content of **R4.2g** (the sequence-generator table): the step classes are
+   dispatched per edition, the generators that feed them are not yet.
+
+**Also found:**
+- `resolve_edition_gates.py` stopped at the first `#[cfg(test)]`, which in `step_end_turn.rs`
+  is a test-only helper in the middle of the file: half the gates were silently left alone. It
+  now cuts at the test module.
+- The resolver substitutes a local alias (`let bb2025 = game.rules == ..`) by name inside the
+  alias's block and so rewrites a path like `crate::step::bb2025::..` in that block. It leaves
+  a `/*GATE*/` literal there, so grep for it after every run.
+- Rebuilding a twin from the serving file deletes whatever else lived in the old twin: the old
+  bb2020 `step_block_roll_multiple.rs` held the `generate_block_evaluation_sequence` both
+  editions called. Check `cargo check` before the tests, and `git show HEAD:<twin>` for
+  functions other files import.
+- Each rebuilt twin carried the other edition's tests. They are split per file; where a test
+  compared editions in one loop, each file keeps its own half. Tests that existed only for the
+  other edition are dropped from the twin, not rewritten.
+
+Scripts added earlier this night: `drop_lines.py FILE TEXT..` (remove every line whose stripped text equals TEXT;
 do not use it on a line that ends a statement chain), and `cargo_quiet.py` /
 `replace_in_file.py` no longer die on a cp1252 console (they hid test failures behind a
 UnicodeEncodeError).
+
+### 2026-12-03 04:10 — R4.2g started: sequence generators per edition
+
+Java picks the generator class by edition through `SequenceGeneratorFactory`, as it picks
+steps. Rust has no factory: each step names a generator module, most of them the bb2025 one
+with a `rules` field. Two tools make that visible (both read-only):
+
+- `python -I scripts/gen_generator_dispatch.py` → `docs/GENERATOR_DISPATCH.md`: the table
+  Type × edition → Java class (93 rows) with the Rust file and how many non-test lines build
+  it, and the worklist of bb2016 / bb2020 step files that build another package's generator,
+  each marked **delegates** (the bb2025 generator hands over to the edition's module: a
+  rename), **branches** (decides on `rules` inside) or **none** (one sequence for every
+  edition: a real difference).
+- `python -I scripts/find_edition_default_params.py`: push sites that build an edition-switched
+  params struct without `rules` (its `Default` is BB2025).
+
+Rows done (committed; gate twenty-one running when this was written, see RESUME HERE):
+- **SpecialEffect, bb2016:** INIT_BOMB and WIZARD built bb2025's / bb2020's sequence (with
+  PLACE_BALL, and STEADY_FOOTING for the bomb); now `generator::bb2016::special_effect`
+  (SPECIAL_EFFECT, APOTHECARY, NEXT_STEP). Gated in gate twenty.
+- **EndTurn, bb2016 + bb2020:** Java builds `generator.mixed.EndTurn`, the single END_TURN
+  step. Four classes built bb2025's FORGONE_STALLING, STEADY_FOOTING, PLACE_BALL,
+  APOTHECARY(HIT_PLAYER), CATCH_SCATTER_THROW_IN, END_TURN for those editions.
+- **Bomb, bb2020:** END_PASSING built bb2025's six steps; now the three-step bb2020 sequence.
+- **ScatterPlayer, bb2020:** the bb2020 generator (no STEADY_FOOTING; PASS_DEVIATES and
+  CRASH_LANDING to INIT_SCATTER_PLAYER). **The bb2020 crash landing was never implemented**
+  (the field was stored and unused): a player thrown without tackle zones who comes down in
+  an empty square is dropped and scatters once more. Ported in INIT_SCATTER_PLAYER,
+  DISPATCH_SCATTER_PLAYER (`CRASH_LANDING = !oldPlayerState.hasTacklezones()`, the plain Swoop
+  property test, no Bullseye) and END_SCATTER_PLAYER, with tests. No suite throws such a
+  player today, so the gate can only show it broke nothing: it needs a squad (R3.7).
+- **Move, Pass, bb2016:** PASS_BLOCK, END_FEEDING and END_PASSING built the bb2025 generators,
+  which branch for BB2020 only, so BB2016 got the BB2025 shape; now `generator::bb2016`.
+- **Five sites without the edition:** bb2020 END_PASSING (animosity re-try), bb2020
+  END_SELECTING (parameter-less foul, rooted-gaze Select), bb2020 LOOK_INTO_MY_EYES, mixed
+  SELECT_BLITZ_TARGET_END ×2. Seven sites are left, all in classes only BB2025 builds.
+
+Left on the worklist: 24 pairs, 22 of them bb2020 classes on bb2025 generators that branch on
+`rules` (read each pair of Java generators before touching one); the three bb2020
+generator files nothing builds for a type bb2020 has (`blitz_block`, `block`, `foul`, `pass`,
+`throw_team_mate`, ... see the table's `built = 0` rows) are the other side of the same work.
