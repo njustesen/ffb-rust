@@ -64,13 +64,18 @@ impl StepModifierTrait for TakeRootPushbackStepModifier {
             return false;
         }
         // Java: doPush = true; pushbackStack.clear(); publish STARTING_PUSHBACK_SQUARE(null),
-        // FOLLOWUP_CHOICE(false), BALL_KNOCKED_LOSE(false), CATCH_SCATTER_THROW_IN_MODE(null) —
-        // the same plumbing (and the same two unported publishes) as StandFirm's accepted branch.
+        // FOLLOWUP_CHOICE(false), BALL_KNOCKED_LOSE(false), CATCH_SCATTER_THROW_IN_MODE(null).
         state.do_push = true;
         state.pushback_squares.clear();
         state.clear_pushback_stack = true;
         state.starting_pushback_square = None;
         state.published.push(crate::step::framework::StepParameter::FollowupChoice(false));
+        // `skillbehaviour/bb2025/TakeRootBehaviour.java:106-107`; the bb2020 class stops at
+        // FOLLOWUP_CHOICE.
+        if game.rules == ffb_model::enums::Rules::Bb2025 {
+            state.published.push(crate::step::framework::StepParameter::BallKnockedLoose(false));
+            state.published.push(crate::step::framework::StepParameter::CatchScatterThrowInModeCleared);
+        }
         // Java: if (UtilPlayer.hasBall(game, defender)) addReport(ReportEvent("Strip ball is
         // prevented as the player is rooted."))
         // BB2020's twin (`skillbehaviour/bb2020/TakeRootBehaviour`) stops at FOLLOWUP_CHOICE: no

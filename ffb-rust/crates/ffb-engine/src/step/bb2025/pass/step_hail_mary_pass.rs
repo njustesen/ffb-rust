@@ -426,15 +426,19 @@ impl StepHailMaryPass {
         let is_bomb = game.thrower_action == Some(ffb_model::enums::PlayerAction::HailMaryBomb);
         let label = self.goto_label_on_failure.clone();
         let out = if is_fumble && self.saved_fumble {
+            let mut out = StepOutcome::goto(&label)
+                .publish(StepParameter::PassFumble(false));
             if is_bomb {
                 game.field_model.bomb_coordinate = None;
                 game.field_model.bomb_moving = false;
+                // Java PassBehaviour :193-194: CATCHER_ID null, CATCH_SCATTER_THROW_IN_MODE null.
+                out = out.publish(StepParameter::CatcherId(None))
+                    .publish(StepParameter::CatchScatterThrowInModeCleared);
             } else {
                 game.field_model.ball_coordinate = thrower_coord;
                 game.field_model.ball_moving = false;
             }
-            StepOutcome::goto(&label)
-                .publish(StepParameter::PassFumble(false))
+            out
         } else if is_fumble {
             if is_bomb {
                 game.field_model.bomb_coordinate = thrower_coord;

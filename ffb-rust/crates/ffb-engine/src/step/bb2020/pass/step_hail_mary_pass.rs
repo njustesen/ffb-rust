@@ -292,9 +292,12 @@ impl StepHailMaryPass {
         // it (HeuristicDriver.useSkill "Pass" w=0.50, two sampler draws) and can DECLINE —
         // elf bb2025 seed 51: Java declines the fumbled HMP's Pass re-roll (JSKILL idx=1)
         // while Rust silently re-rolled. Prompt like StepPass.pass_skill_offer instead.
-        // (BB2025 also runs this cascade for a SAVED_FUMBLE and then asks Safe Pass; this
-        // edition's class has neither.)
-        if (is_fumble || wildly) && !self.saved_fumble && self.re_rolled_action.is_none() {
+        // `skillbehaviour/bb2020/PassBehaviour.java:148-184`: the cascade runs for FUMBLE,
+        // WILDLY_INACCURATE **and SAVED_FUMBLE**. A saved fumble is offered the Pass-skill
+        // re-roll first; without one it takes the SAVED_FUMBLE arm (lines 162-173) and no team
+        // re-roll is asked.
+        let mut saved_fumble_arm = false;
+        if (is_fumble || wildly) && self.re_rolled_action.is_none() {
             if !self.pass_skill_used {
                 if let Some(source) = crate::step::abstract_step_with_re_roll::find_skill_reroll_source(game, REROLLED_ACTION_PASS) {
                     // Java: state.passSkillUsed = true; showDialog(DialogSkillUseParameter(
@@ -337,7 +340,11 @@ impl StepHailMaryPass {
             // Java bb2025 PassBehaviour: askForReRollIfAvailable(gameState, actingPlayer, PASS,
             // minimumRoll, false, modificationSkill) -- `fumble` only feeds the dialog.
             // DEVIATION: modificationSkill not ported here (see the pass-skill dialog above).
-            if let Some(prompt) = ask_for_reroll_if_available(game, REROLLED_ACTION_PASS, self.minimum_roll, false) {
+            if self.saved_fumble {
+                // Java :150 `step.setReRolledAction(PASS)`, then the SAVED_FUMBLE arm.
+                self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
+                saved_fumble_arm = true;
+            } else if let Some(prompt) = ask_for_reroll_if_available(game, REROLLED_ACTION_PASS, self.minimum_roll, false) {
                 self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
                 self.re_roll_source = Some("TRR".into());
                 return StepOutcome::cont().with_prompt(prompt);
@@ -367,15 +374,34 @@ impl StepHailMaryPass {
         let is_bomb = game.thrower_action == Some(ffb_model::enums::PlayerAction::HailMaryBomb);
         let label = self.goto_label_on_failure.clone();
         let out = if is_fumble && self.saved_fumble {
+            // Java bb2020 PassBehaviour, a SAVED_FUMBLE, read literally:
+            //   lines 162-173 (first pass only): a bomb is cleared and CATCHER_ID null,
+            //     CATCH_SCATTER_THROW_IN_MODE null, DONT_DROP_FUMBLE true are published; a ball
+            //     goes back to the thrower, not moving; next action GOTO failure label.
+            //   `doNextStep` is still true, so lines 186-205 run as well: PASS_FUMBLE false, and
+            //     because the result is not FUMBLE the "else" arm puts a bomb on the thrower's
+            //     square (not moving) and the BALL ON THE PASS COORDINATE, and sets NEXT_STEP,
+            //     which replaces the GOTO.
+            // So a saved Hail Mary fumble continues like a missed one. The bb2025 class has a
+            // separate SAVED_FUMBLE arm with the GOTO; this edition's does not.
+            let mut out = StepOutcome::next();
+            if saved_fumble_arm {
+                if is_bomb {
+                    out = out.publish(StepParameter::CatcherId(None))
+                        .publish(StepParameter::CatchScatterThrowInModeCleared)
+                        .publish(StepParameter::DontDropFumble(true));
+                } else {
+                    game.field_model.ball_moving = false;
+                }
+            }
             if is_bomb {
-                game.field_model.bomb_coordinate = None;
+                game.field_model.bomb_coordinate = thrower_coord;
                 game.field_model.bomb_moving = false;
             } else {
-                game.field_model.ball_coordinate = thrower_coord;
-                game.field_model.ball_moving = false;
+                game.field_model.ball_coordinate = game.pass_coordinate;
             }
-            StepOutcome::goto(&label)
-                .publish(StepParameter::PassFumble(false))
+            out.publish(StepParameter::PassFumble(false))
+                .publish(StepParameter::PassResultParam(PassOutcome::Inaccurate))
         } else if is_fumble {
             if is_bomb {
                 game.field_model.bomb_coordinate = thrower_coord;
@@ -504,6 +530,44 @@ mod tests {
         assert_eq!(out.goto_label.as_deref(), Some("fail"));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::PassFumble(true))),
             "expected PassFumble(true) for natural 1");
+    }
+
+    /// `skillbehaviour/bb2020/PassBehaviour.java:162-205`, a SAVED_FUMBLE (Safe Pass) read
+    /// literally: the SAVED_FUMBLE arm sets GOTO, but `doNextStep` is still true, so the final
+    /// block runs too and its "not a FUMBLE" arm puts the ball on the pass coordinate and sets
+    /// NEXT_STEP. No team re-roll is offered.
+    #[test]
+    fn a_saved_hail_mary_fumble_goes_on_like_a_missed_pass() {
+        use ffb_model::enums::{PlayerAction, SkillId};
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+        let run = |bomb: bool| {
+            let mut game = make_game_with_thrower(2);
+            game.team_home.players[0].starting_skills.push(SkillWithValue::new(SkillId::SafePass));
+            game.field_model.set_player_coordinate("thrower", FieldCoordinate::new(3, 7));
+            game.pass_coordinate = Some(FieldCoordinate::new(20, 7));
+            game.acting_player.set_player("thrower".into(), PlayerAction::HailMaryPass);
+            game.thrower_action = Some(if bomb { PlayerAction::HailMaryBomb } else { PlayerAction::HailMaryPass });
+            game.turn_data_mut().rerolls = 3;
+            let mut step = StepHailMaryPass::new("fail".into());
+            step.roll = 1;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert!(step.saved_fumble, "Safe Pass turns the natural 1 into a SAVED_FUMBLE");
+            assert_eq!(out.action, StepAction::NextStep, "bomb={bomb}");
+            assert!(out.prompt.is_none(), "no team re-roll offer for a saved fumble");
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::PassFumble(false))));
+            (game, out)
+        };
+        let (game, out) = run(false);
+        assert_eq!(game.field_model.ball_coordinate, Some(FieldCoordinate::new(20, 7)));
+        assert!(!game.field_model.ball_moving);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DontDropFumble(_))));
+        let (game, out) = run(true);
+        assert_eq!(game.field_model.bomb_coordinate, Some(FieldCoordinate::new(3, 7)));
+        assert!(!game.field_model.bomb_moving);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DontDropFumble(true))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CatcherId(None))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInModeCleared)));
     }
 
     #[test]

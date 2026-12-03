@@ -141,10 +141,6 @@ impl StepModifierTrait for StandFirmStepModifier {
         // nothing, splitting the streams. Park the offer exactly like the bb2020 twin (dark_elf
         // ITER2); StepPushback raises the prompt and files the answer into `standing_firm`.
         //
-        // NOTE (deferred, no Rust plumbing yet): Java bb2025 additionally publishes
-        // BALL_KNOCKED_LOSE=false and CATCH_SCATTER_THROW_IN_MODE=null and reports a strip-ball
-        // prevention event in the accepted branch; no StepParameter variants exist for the first
-        // two. Recorded in docs/HISTORY.md (formerly PARITY_DWARF_CAMPAIGN.md).
         if !state.standing_firm.contains_key(&defender_id) {
             // Java: UtilServerDialog.showDialog(step.getGameState(),
             //   new DialogSkillUseParameter(state.defender.getId(), skill, 0), true)
@@ -178,6 +174,11 @@ impl StepModifierTrait for StandFirmStepModifier {
         // stood firm but the blitzer still "followed up").
         use crate::step::framework::StepParameter;
         state.published.push(StepParameter::FollowupChoice(false));
+        // Java: `publishParameter(BALL_KNOCKED_LOSE, false)` and
+        // `publishParameter(CATCH_SCATTER_THROW_IN_MODE, null)`: the defender did not move, so a
+        // Strip Ball that was about to knock the ball loose is called off.
+        state.published.push(StepParameter::BallKnockedLoose(false));
+        state.published.push(StepParameter::CatchScatterThrowInModeCleared);
 
         // Java: addReport(ReportSkillUse(id, skill, true, AVOID_PUSH))
         game.report_list.add(ReportSkillUse::new(
@@ -354,6 +355,15 @@ mod tests {
         assert!(hs.do_push, "do_push should be true after stand firm");
         assert!(hs.starting_pushback_square.is_none(), "starting square should be cleared");
         assert!(hs.pushback_squares.is_empty(), "pushback squares should be cleared");
+        // `StandFirmBehaviour.java:73-75`: FOLLOWUP_CHOICE false, BALL_KNOCKED_LOSE false,
+        // CATCH_SCATTER_THROW_IN_MODE null, in that order.
+        use crate::step::framework::StepParameter;
+        let published: Vec<String> = hs.published.iter().map(|p| format!("{p:?}")).collect();
+        assert_eq!(published, vec![
+            format!("{:?}", StepParameter::FollowupChoice(false)),
+            format!("{:?}", StepParameter::BallKnockedLoose(false)),
+            format!("{:?}", StepParameter::CatchScatterThrowInModeCleared),
+        ]);
     }
 
     #[test]

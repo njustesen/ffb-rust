@@ -60,11 +60,11 @@ impl StepModifierTrait for MonstrousMouthStepModifier {
         // Java: step.publishParameter(STARTING_PUSHBACK_SQUARE, null); FOLLOWUP_CHOICE=false;
         // BALL_KNOCKED_LOSE=false; CATCH_SCATTER_THROW_IN_MODE=null. FOLLOWUP_CHOICE=false is what
         // stops the attacker following up into the chomped defender's (unvacated) square.
-        // (BALL_KNOCKED_LOSE has no Rust parameter; the null CATCH_SCATTER_THROW_IN_MODE maps to
-        // CatchScatterThrowInModeCleared -- same subset the bb2025 Stand Firm hook publishes.)
+        // (the null CATCH_SCATTER_THROW_IN_MODE is CatchScatterThrowInModeCleared)
         use crate::step::framework::StepParameter;
         state.published.push(StepParameter::StartingPushbackSquare(None));
         state.published.push(StepParameter::FollowupChoice(false));
+        state.published.push(StepParameter::BallKnockedLoose(false));
         state.published.push(StepParameter::CatchScatterThrowInModeCleared);
 
         // Java: if (defender has ball) addReport("Strip ball is prevented as the player is chomped.")
