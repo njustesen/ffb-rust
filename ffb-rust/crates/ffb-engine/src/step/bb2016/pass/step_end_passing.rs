@@ -335,13 +335,6 @@ impl StepEndPassing {
         });
         StepOutcome::next().push_seq(seq)
     }
-
-    /// Build a Pass sequence (Java: Pass generator pushSequence) for animosity re-try.
-    #[allow(dead_code)]
-    fn push_pass_retry() -> StepOutcome {
-        let seq = Pass::build_sequence(&PassParams::default());
-        StepOutcome::next().push_seq(seq)
-    }
 }
 
 #[cfg(test)]

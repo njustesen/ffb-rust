@@ -153,6 +153,7 @@ impl StepSelectBlitzTargetEnd {
                 let seq = Select::build_sequence(&SelectParams {
                     update_persistence: false,
                     is_blitz_move: false,
+                    rules: game.rules,
                     ..Default::default()
                 });
                 return StepOutcome::next().push_seq(seq);
@@ -176,6 +177,7 @@ impl StepSelectBlitzTargetEnd {
                 let seq = Select::build_sequence(&SelectParams {
                     update_persistence: false,
                     is_blitz_move: false,
+                    rules: game.rules,
                     ..Default::default()
                 });
                 game.turn_data_mut().blitz_used = true;

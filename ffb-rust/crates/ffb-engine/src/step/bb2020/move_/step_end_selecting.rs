@@ -285,7 +285,7 @@ impl StepEndSelecting {
             .unwrap_or(false);
         if player_action == PlayerAction::Move && pinned_and_can_gaze && can_gaze {
             // Java: game.getFieldModel().clearMultiBlockTargets()
-            let seq = Select::build_sequence(&SelectParams { update_persistence: false, is_blitz_move: false, ..Default::default() });
+            let seq = Select::build_sequence(&SelectParams { update_persistence: false, is_blitz_move: false, rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 
@@ -487,7 +487,8 @@ impl StepEndSelecting {
                                             rules: game.rules,
                     }
                 } else {
-                    FoulParams::default()
+                    // (`FoulParams::default()` carries `rules: Bb2025`.)
+                    FoulParams { rules: game.rules, ..Default::default() }
                 };
                 let seq = Foul::build_sequence(&params);
                 StepOutcome::next().push_seq(seq)

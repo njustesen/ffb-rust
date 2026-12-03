@@ -236,7 +236,9 @@ impl StepEndPassing {
             && !self.end_player_action
             && game.pass_coordinate.is_none()
         {
-            let seq = Pass::build_sequence(&PassParams::default());
+            // `PassParams::default()` carries `rules: Bb2025`: the re-try of a BB2020 animosity
+            // pass was built as the BB2025 sequence (its hook steps are chosen by edition).
+            let seq = Pass::build_sequence(&PassParams { rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 
@@ -459,13 +461,6 @@ impl StepEndPassing {
         }
         UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
         let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
-        StepOutcome::next().push_seq(seq)
-    }
-
-    /// Build a Pass sequence (Java: Pass generator pushSequence) for animosity re-try.
-    #[allow(dead_code)]
-    fn push_pass_retry() -> StepOutcome {
-        let seq = Pass::build_sequence(&PassParams::default());
         StepOutcome::next().push_seq(seq)
     }
 }

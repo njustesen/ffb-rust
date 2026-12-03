@@ -235,6 +235,8 @@ impl StepLookIntoMyEyes {
         if self.push_select {
             let seq = Select::build_sequence(&SelectParams {
                 update_persistence: true,
+                // This is the BB2020 class; the params default is BB2025.
+                rules: ffb_model::enums::Rules::Bb2020,
                 ..Default::default()
             });
             StepOutcome::next().push_seq(seq)
