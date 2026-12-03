@@ -361,6 +361,24 @@ impl StepInitScatterPlayer {
             // The inline `dropPlayer` runs AFTER the always-published block below, exactly
             // where Java has it — that is what makes its INJURY_RESULT the surviving one.
             bb2020_inline_drop = Some(hit_player_id.clone());
+            self.crash_landing = false;
+        } else if self.crash_landing {
+            // Java bb2020 `else if (crashLanding)`: a player thrown without tackle zones (the
+            // dispatch step sets CRASH_LANDING = !oldPlayerState.hasTacklezones()) who comes down
+            // in an EMPTY square does not land: he is dropped, and the non-null coordinate makes
+            // END_SCATTER_PLAYER push one more scatter sequence (no throw scatter, no crash
+            // landing) from this square.
+            //   crashLanding = false;
+            //   publishParameter(DROP_THROWN_PLAYER, true);
+            //   publishParameter(THROWN_PLAYER_COORDINATE, endCoordinate);
+            //   publishParameter(CRASH_LANDING, crashLanding);
+            //   publishParameter(PLAYER_ENTERING_SQUARE, thrownPlayerId);
+            self.crash_landing = false;
+            outcome = outcome
+                .publish(StepParameter::DropThrownPlayer(true))
+                .publish(StepParameter::ThrownPlayerCoordinate(Some(end_coord)))
+                .publish(StepParameter::CrashLanding(false))
+                .publish(StepParameter::PlayerEnteringSquare(thrown_player_id.to_string()));
         } else {
             // Java: put thrown player in target coordinate; end loop
             game.field_model.set_player_coordinate(thrown_player_id, end_coord);
@@ -609,6 +627,39 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(game.field_model.player_coordinate("p1"), Some(pass_coord));
+    }
+
+    /// Java StepFactory: a BB2020 game builds `bb2020.ttm.StepInitScatterPlayer`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::InitScatterPlayer, ffb_model::enums::Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::ttm::step_init_scatter_player::"));
+    }
+
+    /// Java bb2020 `else if (crashLanding)`: in an EMPTY square a crash-landing player is not
+    /// placed; DROP_THROWN_PLAYER, the landing coordinate (so END_SCATTER_PLAYER scatters him
+    /// once more) and CRASH_LANDING = false are published. Without the flag the loop ends
+    /// (THROWN_PLAYER_COORDINATE = null) and nothing is dropped.
+    #[test]
+    fn a_crash_landing_in_an_empty_square_drops_the_player_and_keeps_the_scatter_loop_going() {
+        for crash in [true, false] {
+            let mut game = make_game();
+            add_player(&mut game, "p1", FieldCoordinate::new(13, 7));
+            let mut step = StepInitScatterPlayer::new();
+            step.thrown_player_id = Some("p1".into());
+            step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+            step.crash_landing = crash;
+            let out = step.handle_landing(&mut game, &mut GameRng::new(0), "p1", FieldCoordinate::new(10, 5));
+            let dropped = out.published.iter().any(|p| matches!(p, StepParameter::DropThrownPlayer(true)));
+            let coord = out.published.iter().find_map(|p| match p {
+                StepParameter::ThrownPlayerCoordinate(c) => Some(*c), _ => None }).unwrap();
+            assert_eq!(dropped, crash, "crash={crash}");
+            assert_eq!(coord, if crash { Some(FieldCoordinate::new(10, 5)) } else { None }, "crash={crash}");
+            if crash {
+                assert!(out.published.iter().any(|p| matches!(p, StepParameter::CrashLanding(false))));
+                assert!(!step.crash_landing, "the flag is spent");
+            }
+        }
     }
 
     #[test]

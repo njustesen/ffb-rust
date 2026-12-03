@@ -7,8 +7,7 @@ use ffb_model::report::mixed::report_kick_team_mate_fumble::ReportKickTeamMateFu
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepAction, StepId, StepParameter};
-use crate::step::generator::bb2025::ScatterPlayer;
-use crate::step::generator::bb2025::scatter_player::ScatterPlayerParams;
+use crate::step::generator::bb2020::scatter_player::{ScatterPlayer, ScatterPlayerParams};
 
 /// Dispatches the scatter-player sequence after a TTM throw.
 ///
@@ -117,13 +116,13 @@ impl StepDispatchScatterPlayer {
         //   && thrownPlayer.hasUsableSkillProperty(ttmScattersInSingleDirection, oldPlayerState)
         // hasUsableSkillProperty = hasSkillProperty && state.isStanding() && !state.isDistracted()
         // isDistracted() = isConfused() || isHypnotized() — NOT confused alone.
+        // Java bb2020: `thrownPlayer != null && thrownPlayer.hasSkillProperty(
+        // ttmScattersInSingleDirection)` -- the plain property test; the usable-in-this-state
+        // test (standing and not distracted) is the bb2025 class's.
         let scatters_single_direction = self.thrown_player_id.as_deref()
             .and_then(|id| game.player(id))
             .map(|p| p.has_skill_property(NamedProperties::TTM_SCATTERS_IN_SINGLE_DIRECTION))
-            .unwrap_or(false)
-            && self.old_player_state
-                .map(|s| s.is_standing() && !s.is_distracted())
-                .unwrap_or(false);
+            .unwrap_or(false);
 
         // Java: throwScatter / scattersSingleDirection reset based on passResult
         // Java: FUMBLE → throwScatter=false, scattersSingleDirection=false
@@ -136,13 +135,17 @@ impl StepDispatchScatterPlayer {
         let (throw_scatter, has_swoop, deviates) = match self.pass_result {
             PassOutcome::Fumble => (false, false, false),
             PassOutcome::WildlyInaccurate => (false, false, true),
-            PassOutcome::Inaccurate | PassOutcome::Complete => {
-                if self.using_bullseye { (false, false, false) }
-                else { (true, scatters_single_direction, false) }
-            }
+            // Java bb2020 has no Bullseye here (a bb2025 skill).
+            PassOutcome::Inaccurate | PassOutcome::Complete => (true, scatters_single_direction, false),
             _ => (false, false, false),
         };
 
+        // Java bb2020: `new ScatterPlayer.SequenceParams(gs, thrownPlayerId, thrownPlayerState,
+        //   thrownPlayerHasBall, throwerCoordinate, scattersSingleDirection, throwScatter, deviate,
+        //   !oldPlayerState.hasTacklezones())` -- the last argument is CRASH_LANDING: a player
+        // thrown without tackle zones crash-lands in an empty square. The bb2020 generator has no
+        // STEADY_FOOTING step.
+        let crash_landing = self.old_player_state.map(|s| !s.has_tacklezones()).unwrap_or(false);
         let seq = ScatterPlayer::build_sequence(&ScatterPlayerParams {
             thrown_player_id: self.thrown_player_id.clone(),
             thrown_player_state: self.thrown_player_state,
@@ -151,7 +154,7 @@ impl StepDispatchScatterPlayer {
             throw_scatter,
             has_swoop,
             deviates,
-            is_kicked: self.is_kicked_player,
+            crash_landing,
         });
 
         // Java bb2025 StepDispatchScatterPlayer:129-131 publishes USING_BULLSEYE,
@@ -264,12 +267,18 @@ mod tests {
         assert_eq!(out.pushes[0][0].step_id, StepId::InitScatterPlayer);
     }
 
-    /// Regression test: Java `hasUsableSkillProperty` requires `!state.isDistracted()`,
-    /// where `isDistracted() = isConfused() || isHypnotized()`. A hypnotized-but-not-confused
-    /// thrown player must still be treated as "not usable" (no single-direction scatter /
-    /// no Swoop step), matching Java exactly.
+    /// Java StepFactory: a BB2020 game builds `bb2020.ttm.StepDispatchScatterPlayer`.
     #[test]
-    fn hypnotized_not_confused_thrown_player_is_still_distracted() {
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::DispatchScatterPlayer, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::ttm::step_dispatch_scatter_player::"));
+    }
+
+    /// Java bb2020: `thrownPlayer.hasSkillProperty(ttmScattersInSingleDirection)` -- the plain
+    /// property, so a hypnotised Swoop player still swoops (bb2025 asks `hasUsableSkillProperty`
+    /// and does not).
+    #[test]
+    fn a_hypnotised_swoop_player_still_scatters_in_a_single_direction() {
         use ffb_model::model::player::Player;
         use ffb_model::enums::{SkillId, PlayerState as PS};
         let mut game = make_game();
@@ -281,14 +290,46 @@ mod tests {
         let mut step = StepDispatchScatterPlayer::new();
         step.pass_result = PassOutcome::Complete;
         step.thrown_player_id = Some("swooper".into());
-        // Hypnotized but NOT confused: Java still treats this as "distracted" -> not usable.
         step.old_player_state = Some(PS::new(ffb_model::enums::PS_STANDING).change_hypnotized(true));
 
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.pushes.len(), 1);
-        // No Swoop step should be pushed: scatters_single_direction must be false.
-        assert_eq!(out.pushes[0][0].step_id, StepId::InitScatterPlayer,
-            "hypnotized thrown player must not trigger single-direction Swoop scatter");
+        assert_eq!(out.pushes[0][0].step_id, StepId::Swoop);
+    }
+
+    /// Java bb2020: the ScatterPlayer sequence gets `CRASH_LANDING = !oldPlayerState
+    /// .hasTacklezones()`, and the bb2020 generator has no STEADY_FOOTING step.
+    #[test]
+    fn crash_landing_is_set_for_a_player_thrown_without_tackle_zones() {
+        use ffb_model::enums::PlayerState as PS;
+        for (state, expect) in [
+            (PS::new(ffb_model::enums::PS_STANDING), false),
+            (PS::new(ffb_model::enums::PS_STANDING).change_hypnotized(true), true),
+            (PS::new(ffb_model::enums::PS_PRONE), true),
+        ] {
+            let mut game = make_game();
+            let mut step = StepDispatchScatterPlayer::new();
+            step.pass_result = PassOutcome::Complete;
+            step.old_player_state = Some(state);
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let seq = &out.pushes[0];
+            let init = seq.iter().find(|s| s.step_id == StepId::InitScatterPlayer).unwrap();
+            assert!(init.params.iter().any(|p| matches!(p, StepParameter::CrashLanding(v) if *v == expect)),
+                "{state:?}");
+            assert!(!seq.iter().any(|s| s.step_id == StepId::SteadyFooting));
+        }
+    }
+
+    /// Java bb2020 has no Bullseye: an accurate throw always scatters.
+    #[test]
+    fn an_accurate_throw_scatters_whatever_using_bullseye_says() {
+        let mut game = make_game();
+        let mut step = StepDispatchScatterPlayer::new();
+        step.pass_result = PassOutcome::Complete;
+        step.using_bullseye = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let init = out.pushes[0].iter().find(|s| s.step_id == StepId::InitScatterPlayer).unwrap();
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::ThrowScatter(true))));
     }
 
     #[test]

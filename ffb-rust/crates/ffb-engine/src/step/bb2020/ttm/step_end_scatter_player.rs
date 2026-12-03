@@ -5,8 +5,7 @@ use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepAction, StepId, StepParameter};
-use crate::step::generator::bb2025::ScatterPlayer;
-use crate::step::generator::bb2025::scatter_player::ScatterPlayerParams;
+use crate::step::generator::bb2020::scatter_player::{ScatterPlayer, ScatterPlayerParams};
 
 /// Finalises the scattered-player position. If the player still has a non-null coordinate
 /// (landing was blocked by an obstacle), pushes a new ScatterPlayer sequence to continue
@@ -43,6 +42,8 @@ pub struct StepEndScatterPlayer {
     pub thrown_player_coordinate: Option<FieldCoordinate>,
     /// Java: fIsKickedPlayer
     pub is_kicked_player: bool,
+    /// Java bb2020: crashLanding
+    pub crash_landing: bool,
 }
 
 impl StepEndScatterPlayer {
@@ -54,6 +55,7 @@ impl StepEndScatterPlayer {
             old_player_state: None,
             thrown_player_coordinate: None,
             is_kicked_player: false,
+            crash_landing: false,
         }
     }
 }
@@ -87,6 +89,8 @@ impl Step for StepEndScatterPlayer {
             StepParameter::ThrownPlayerCoordinate(v) => { self.thrown_player_coordinate = *v; true }
             StepParameter::KickedPlayerCoordinate(v) => { self.thrown_player_coordinate = *v; true }
             StepParameter::IsKickedPlayer(v) => { self.is_kicked_player = *v; true }
+            // Java bb2020: `case CRASH_LANDING: crashLanding = ...; return true;` (not consumed)
+            StepParameter::CrashLanding(v) => { self.crash_landing = *v; true }
             _ => false,
         }
     }
@@ -121,7 +125,9 @@ impl StepEndScatterPlayer {
                 has_swoop: false,
                 // Re-scatter after a bounce is never a deviate: the deviate is the throw itself.
                 deviates: false,
-                is_kicked: self.is_kicked_player,
+                // Java bb2020: `..., false, false, false, crashLanding)` -- the value
+                // INIT_SCATTER_PLAYER published (always false after a landing).
+                crash_landing: self.crash_landing,
             });
             let mut outcome = StepOutcome::next().push_seq(seq);
             if self.is_kicked_player {
