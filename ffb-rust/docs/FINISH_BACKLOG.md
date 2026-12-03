@@ -32,19 +32,22 @@ class. If the audit was wrong, close the item with the evidence.
 
 2026-12-03 morning: **the R4.2 step-dispatch table is closed** (allow-list empty, 0 open rows,
 see the 03:40 Log entry for the gates and for which twins are ports and which are gate-resolved
-copies). R0.2 and R4.1 are done. cert14 was still running at 03:40 (mirror, job files 5 and 6
-of 6, see `cert14_chain.log`): no Maven and no edits to `scripts/view_suite.py` /
-`client_view_check.py` until it ends; **R0.1 (tally cert14) is owed as soon as it does.**
+copies). R0.2 and R4.1 are done. **cert14 has ended and is green in every suite, client view
+included** (tally of 2026-12-03 09:13 under R0.1). The loop was stopped by the user at 07:11;
+at 09:13 nothing of this campaign was running (no suite, no build, no wakeup) and the tree
+was clean and pushed.
 Note that cert14 certifies the build it froze, not the R4.2 work: a cert15 on the routed
 build is part of R8.
 
 Next concrete steps, in order:
-1. R0.1 when cert14 ends: `python -I scripts/cert_tally.py cert14`, manifest, README numbers.
+1. R0.1, what is left: the skill ledger for cert14 (`D:/ffb_ledger/cert14` does not exist; a
+   night job), then `docs/cert_manifest.json` and the README results table in one commit.
 2. **R4.2g** (started, Log 04:10): which generator class Java builds per edition.
    `docs/GENERATOR_DISPATCH.md` is the worklist (`python -I scripts/gen_generator_dispatch.py`),
    `python -I scripts/find_edition_default_params.py` the check for sites that forget the
-   edition, and the test `step::generator::edition_agreement` the list of the 13 generator
-   types whose BB2020 sequence differs between the bb2025 generator and the bb2020 port. Take a
+   edition, and the test `step::generator::edition_agreement` the list of the 9 generator
+   types (of 16; `KNOWN` in that file) whose BB2020 sequence still differs between the bb2025
+   generator and the bb2020 port. Take a
    type from that list: read `generator/bb2020/X.java`, make `generator/bb2020/x.rs` equal it
    (params too: the test compares step ids and labels only), point the BB2020 steps at it,
    gate **with a roster that uses it** (the special actions need star cells), remove the name
@@ -115,6 +118,10 @@ Next concrete steps, in order:
   **07:11:** view-cross 3,165 / 4,012, 0 red, about 29 jobs a minute, so it should end by
   itself before 08:00 (left running; `D:/ffb_view_cert14_cross/STOP` stops it if it does not).
   Re-run `cert_tally.py cert14` to confirm 4,012 / 4,012 and the coverage line.
+  **09:13: confirmed.** view-cross ended by itself, 4,012 / 4,012 green, coverage OK;
+  `cert_tally.py cert14` prints "ALL SUITES GREEN (incl. client view)": mirror 330, cross
+  4,012, star 4,012, skill 121, view-mirror 330, view-cross 4,012, view-star 4,012, 0 red.
+  Left: the skill ledger, then manifest + README table in one commit.
 - [~] **R0.2 Ledger hygiene, one pass.** Done: no doc contradicts the code or another doc.
   **Done 2026-12-02 (see Log), all but:** the README results table and manifest (R0.1, after
   cert14), and classifying the 86 non-GUI `○` rows of the tracker (owned by R4.3 for the 34 skill
