@@ -140,7 +140,68 @@ impl StepBlockRollMultiple {
         }
     }
 
+    /// Java `getSingleDieReRollSource(actingPlayer)`: the re-roll source of the acting player's
+    /// UNUSED canRerollSingleDieOncePerPeriod skill (`skill.getRerollSource(SINGLE_DIE)`).
+    fn single_die_re_roll_source(game: &Game) -> Option<ReRollSource> {
+        let player = game.player(game.acting_player.player_id.as_deref()?)?;
+        let skill = player.all_skill_ids().find(|id| {
+            id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD)
+                && !player.used_skills.contains(id)
+                && !game.acting_player.used_skills.contains(id)
+        })?;
+        Some(ReRollSource::new(skill.category_and_name_for(game.rules).1))
+    }
+
+    /// Java `handleBrawler(player, blockRoll)`: one die, reported, replaces the first BOTH_DOWN
+    /// that was not re-rolled yet; its index goes to the FRONT of the re-rolled indexes.
+    fn handle_brawler(game: &mut Game, rng: &mut GameRng, player_id: &str, roll: &mut BlockRoll) {
+        let re_rolled_die = rng.d6();
+        game.report_list.add(ReportBlockReRoll::new(
+            vec![re_rolled_die], Some(player_id.to_string()), Some(ReRollSource::new("Brawler"))));
+        let mut brawler_index = -1;
+        for i in 0..roll.get_nr_of_dice() as usize {
+            let value = roll.get_block_roll().get(i).copied().unwrap_or(0);
+            if block_result_for_roll(value) == BlockResult::BothDown && !roll.index_was_re_rolled(i as i32) {
+                let mut updated = roll.get_block_roll().to_vec();
+                updated[i] = re_rolled_die;
+                roll.set_block_roll(updated);
+                brawler_index = i as i32;
+                break;
+            }
+        }
+        if brawler_index >= 0 {
+            let mut idxs = vec![brawler_index];
+            idxs.extend_from_slice(roll.get_re_roll_dice_indexes());
+            roll.set_re_roll_dice_indexes(idxs);
+        }
+    }
+
+    /// Java `adjustRollForIndexedReRoll(roll, actingPlayer, propertyToMark)`: the skill is
+    /// marked used, one die is rolled and reported and replaces the die at the Pro index; with
+    /// no BOTH_DOWN left in the roll the Brawler source goes.
+    fn adjust_roll_for_indexed_re_roll(game: &mut Game, rng: &mut GameRng, player_id: &str, roll: &mut BlockRoll,
+                                       source: &ReRollSource, property_to_mark: &str) {
+        if let Some(skill) = game.player(player_id).and_then(|p| p.skill_id_with_property(property_to_mark)) {
+            crate::step::util_server_steps::mark_skill_used(game, player_id, skill);
+        }
+        let re_rolled = rng.d6();
+        game.report_list.add(ReportBlockReRoll::new(
+            vec![re_rolled], Some(player_id.to_string()), Some(source.clone())));
+        let pro_index = roll.get_pro_index();
+        let mut updated = roll.get_block_roll().to_vec();
+        updated[pro_index as usize] = re_rolled;
+        roll.set_block_roll(updated);
+        let mut idxs = roll.get_re_roll_dice_indexes().to_vec();
+        idxs.push(pro_index);
+        roll.set_re_roll_dice_indexes(idxs);
+        if !roll.get_block_roll().iter().any(|v| block_result_for_roll(*v) == BlockResult::BothDown) {
+            roll.remove_re_roll_source(&ReRollSource::new("Brawler"));
+        }
+    }
+
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java: ReRollSource singleDieReRollSource = getSingleDieReRollSource(actingPlayer);
+        let single_die_source = Self::single_die_re_roll_source(game);
         if self.first_run {
             self.first_run = false;
             // Java's BlockRolls carry originalPlayerState from the BlockTarget objects the
@@ -174,12 +235,6 @@ impl StepBlockRollMultiple {
             let brawler_available = game.player(&acting_player_id)
                 .map(|p| p.has_skill_property(NamedProperties::CAN_REROLL_SINGLE_BOTH_DOWN))
                 .unwrap_or(false);
-            let hatred_available = game.player(&acting_player_id)
-                .map(|p| p.has_skill_property(NamedProperties::CAN_REROLL_SINGLE_SKULL))
-                .unwrap_or(false);
-            let single_die_source: Option<ReRollSource> = game.player(&acting_player_id)
-                .filter(|p| p.has_skill_property(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
-                .map(|_| ReRollSource::new("Consummate Professional"));
 
             for roll in &mut self.block_rolls {
                 // Java :183: ServerUtilBlock.findNrOfBlockDice(gameState, attacker, defender,
@@ -229,7 +284,6 @@ impl StepBlockRollMultiple {
                 if single_use_reroll { roll.add_re_roll_source(ReRollSource::new("Lord of Chaos")); }
                 if pro_reroll { roll.add_re_roll_source(ReRollSource::new("Pro")); }
                 if brawler_available { roll.add_re_roll_source(ReRollSource::new("Brawler")); }
-                if hatred_available { roll.add_re_roll_source(ReRollSource::new("Hatred")); }
                 if let Some(ref src) = single_die_source { roll.add_re_roll_source(src.clone()); }
             }
 
@@ -245,69 +299,37 @@ impl StepBlockRollMultiple {
                             if let Some(tid) = roll.target_id.clone() {
                                 game.report_list.add(ReportBlock::new(tid));
                             }
-                            let implicit_result = match source_name.as_str() {
-                                "Brawler" => Some(BlockResult::BothDown),
-                                "Hatred" => Some(BlockResult::Skull),
-                                _ => None,
-                            };
-                            if let Some(result_to_replace) = implicit_result {
-                                // Java: handleImplicitReRollIndex → addReport(new ReportBlockReRoll([reRolledDie], player.getId(), source))
-                                let new_die = rng.d6();
-                                game.report_list.add(ReportBlockReRoll::new(
-                                    vec![new_die],
-                                    Some(acting_player_id.clone()),
-                                    Some(source.clone()),
-                                ));
-                                let nr = roll.get_nr_of_dice() as usize;
-                                for i in 0..nr {
-                                    let val = roll.get_block_roll().get(i).copied().unwrap_or(0);
-                                    if block_result_for_roll(val) == result_to_replace && !roll.index_was_re_rolled(i as i32) {
-                                        let mut updated = roll.get_block_roll().to_vec();
-                                        updated[i] = new_die;
-                                        roll.set_block_roll(updated);
-                                        let mut idxs = roll.get_re_roll_dice_indexes().to_vec();
-                                        idxs.push(i as i32);
-                                        roll.set_re_roll_dice_indexes(idxs);
-                                        break;
-                                    }
+                            // Rust's `use_reroll` knows Java's TEAM_RE_ROLL as "TRR".
+                            let spend_source = if source_name == "Team ReRoll" { ReRollSource::new("TRR") } else { source.clone() };
+                            if source_name == "Brawler" {
+                                // Java: handleBrawler(actingPlayer.getPlayer(), roll)
+                                Self::handle_brawler(game, rng, &acting_player_id, roll);
+                            } else if use_reroll(game, &spend_source, &acting_player_id, rng) {
+                                // Java: roll(roll, true, actingPlayer, singleDieReRollSource)
+                                if source_name == "Pro" {
+                                    Self::adjust_roll_for_indexed_re_roll(game, rng, &acting_player_id, roll, &source,
+                                        NamedProperties::CAN_REROLL_ONCE_PER_TURN);
+                                } else if single_die_source.as_ref() == Some(&source) {
+                                    Self::adjust_roll_for_indexed_re_roll(game, rng, &acting_player_id, roll, &source,
+                                        NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
+                                } else {
+                                    roll.clear_re_roll_sources();
+                                    let n = roll.get_nr_of_dice() as usize;
+                                    let fresh: Vec<i32> = (0..n).map(|_| rng.d6()).collect();
+                                    roll.set_block_roll(fresh);
                                 }
-                                roll.clear_re_roll_sources();
                             } else if source_name == "Pro" {
-                                // Java: adjustRollForIndexedReRoll → addReport(new ReportBlockReRoll([reRolledDie], playerId, source))
-                                let new_die = rng.d6();
-                                game.report_list.add(ReportBlockReRoll::new(
-                                    vec![new_die],
-                                    Some(acting_player_id.clone()),
-                                    Some(source.clone()),
-                                ));
-                                let pro_idx = roll.get_pro_index();
-                                let old_roll = roll.get_block_roll().to_vec();
-                                let mut updated = old_roll;
-                                if (pro_idx as usize) < updated.len() { updated[pro_idx as usize] = new_die; }
-                                roll.set_block_roll(updated);
+                                // Java: a failed Pro roll still uses up its die.
                                 let mut idxs = roll.get_re_roll_dice_indexes().to_vec();
-                                idxs.push(pro_idx);
+                                idxs.push(roll.get_pro_index());
                                 roll.set_re_roll_dice_indexes(idxs);
-                                if roll.get_re_roll_dice_indexes().len() == roll.get_nr_of_dice() as usize {
-                                    roll.clear_re_roll_sources();
-                                } else {
-                                    roll.remove_re_roll_source(&source);
-                                    roll.remove_re_roll_source(&ReRollSource::new("Team ReRoll"));
-                                    roll.remove_re_roll_source(&ReRollSource::new("Lord of Chaos"));
-                                }
-                            } else if use_reroll(game, &source, &acting_player_id, rng) {
-                                let n = roll.get_nr_of_dice() as usize;
-                                let fresh: Vec<i32> = (0..n).map(|_| rng.d6()).collect();
-                                roll.set_block_roll(fresh);
-                                if roll.get_nr_of_dice() as usize == roll.get_re_roll_dice_indexes().len() {
-                                    roll.clear_re_roll_sources();
-                                } else {
-                                    roll.remove_re_roll_source(&source);
-                                    roll.remove_re_roll_source(&ReRollSource::new("Team ReRoll"));
-                                    roll.remove_re_roll_source(&ReRollSource::new("Lord of Chaos"));
-                                }
-                            } else {
+                            }
+                            if roll.get_re_roll_dice_indexes().len() == roll.get_nr_of_dice() as usize {
                                 roll.clear_re_roll_sources();
+                            } else {
+                                roll.remove_re_roll_source(&source);
+                                roll.remove_re_roll_source(&ReRollSource::new("Team ReRoll"));
+                                roll.remove_re_roll_source(&ReRollSource::new("Lord of Chaos"));
                             }
                             // Java: getResult().addReport(new ReportBlockRoll(defender.getTeam().getId(), roll.getBlockRoll(), roll.getTargetId()))
                             let team_id = roll.target_id.as_deref()
@@ -351,23 +373,25 @@ impl StepBlockRollMultiple {
             .map(|p| UtilServerReRoll::is_pro_re_roll_available(game, p))
             .unwrap_or(false);
 
+        // Java: singleDieReRollSkill = getSkillWithProperty(player, canRerollSingleDieOncePerPeriod);
+        // singleDieReRollAvailable = present && !actingPlayer.isSkillUsed(skill).
+        let single_die_skill = game.player(&acting_player_id)
+            .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD));
+        let single_die_gone: Option<ReRollSource> = single_die_skill
+            .filter(|skill| game.acting_player.used_skills.contains(skill))
+            .map(|skill| ReRollSource::new(skill.category_and_name_for(game.rules).1));
+
         for roll in &mut self.block_rolls {
             if !team_reroll { roll.remove_re_roll_source(&ReRollSource::new("Team ReRoll")); }
             if !single_use  { roll.remove_re_roll_source(&ReRollSource::new("Lord of Chaos")); }
             if !pro         { roll.remove_re_roll_source(&ReRollSource::new("Pro")); }
+            if let Some(ref source) = single_die_gone { roll.remove_re_roll_source(source); }
 
             // Brawler: valid only when an un-re-rolled BOTH_DOWN die exists.
             let both_down_present = roll.get_block_roll().iter().enumerate()
                 .any(|(i, &val)| !roll.index_was_re_rolled(i as i32) && block_result_for_roll(val) == BlockResult::BothDown);
             if !both_down_present {
                 roll.remove_re_roll_source(&ReRollSource::new("Brawler"));
-            }
-
-            // BB2025 Hatred: valid only when an un-re-rolled SKULL die exists.
-            let skull_present = roll.get_block_roll().iter().enumerate()
-                .any(|(i, &val)| !roll.index_was_re_rolled(i as i32) && block_result_for_roll(val) == BlockResult::Skull);
-            if !skull_present {
-                roll.remove_re_roll_source(&ReRollSource::new("Hatred"));
             }
         }
 
@@ -486,7 +510,6 @@ impl Step for StepBlockRollMultiple {
         // Java handles:
         //   CLIENT_BLOCK_OR_RE_ROLL_CHOICE_FOR_TARGET → selectedTarget + roll indexes → execute
         //   CLIENT_USE_BRAWLER → reRollSource=BRAWLER; selectedTarget → execute
-        //   CLIENT_USE_HATRED → reRollSource=HATRED; selectedTarget → execute
         match action {
             Action::BlockChoice { die_index, target_id } => {
                 // CLIENT_BLOCK_OR_RE_ROLL_CHOICE_FOR_TARGET: use target_id to find correct roll.
@@ -517,13 +540,6 @@ impl Step for StepBlockRollMultiple {
                         self.block_rolls.iter().find(|r| r.needs_selection())
                             .and_then(|r| r.target_id.clone())
                     });
-            }
-            // BB2025 addition: Hatred re-roll
-            Action::UseHatred => {
-                self.re_roll_source = Some("Hatred".into()); // Java ReRollSources.HATRED name
-                if let Some(roll) = self.block_rolls.iter().find(|r| r.needs_selection()) {
-                    self.selected_target = roll.target_id.clone();
-                }
             }
             _ => {}
         }
@@ -758,18 +774,6 @@ mod tests {
     }
 
     #[test]
-    fn use_hatred_sets_source() {
-        let mut game = make_game();
-        let mut step = StepBlockRollMultiple::new();
-        step.set_parameter(&StepParameter::BlockTargets(vec!["p1".into()]));
-        step.start(&mut game, &mut GameRng::new(0));
-        step.handle_command(&Action::UseHatred, &mut game, &mut GameRng::new(0));
-        // The re-roll is applied at once (Java ReRollSources.BRAWLER / HATRED): ReportBlock.
-        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::BLOCK));
-        assert!(step.re_roll_source.is_none(), "consumed");
-    }
-
-    #[test]
     fn handle_command_returns_next_step() {
         let mut game = make_game();
         let mut step = StepBlockRollMultiple::new();
@@ -797,24 +801,96 @@ mod tests {
         assert!(game.report_list.has_report(ReportId::BLOCK_RE_ROLL));
     }
 
+    /// A step past its first run with one open roll against "p1" and the given re-roll chosen.
+    fn re_rolling(dice: Vec<i32>, sources: &[&str], chosen: &str) -> StepBlockRollMultiple {
+        let mut step = StepBlockRollMultiple::new();
+        step.first_run = false;
+        let mut roll = BlockRoll::new_with("p1", None, 0);
+        roll.set_nr_of_dice(dice.len() as i32);
+        roll.set_block_roll(dice);
+        for s in sources {
+            roll.add_re_roll_source(ReRollSource::new(*s));
+        }
+        step.block_rolls.push(roll);
+        step.selected_target = Some("p1".into());
+        step.re_roll_source = Some(chosen.into());
+        step
+    }
+
+    fn sources(step: &StepBlockRollMultiple) -> Vec<String> {
+        let mut names: Vec<String> = step.block_rolls[0].re_roll_sources.iter().map(|s| s.name.to_string()).collect();
+        names.sort();
+        names
+    }
+
+    /// Java handleBrawler + the block after it: the BOTH_DOWN that was not re-rolled yet is
+    /// replaced and its index goes to the FRONT of the re-rolled indexes; with a die still
+    /// untouched only BRAWLER, TEAM_RE_ROLL and LORD_OF_CHAOS leave the roll.
     #[test]
-    fn hatred_reroll_adds_block_and_block_roll_reports() {
+    fn brawler_replaces_the_first_fresh_both_down_and_keeps_the_other_skill_sources() {
+        let mut game = make_game();
+        let mut step = re_rolling(vec![2, 5, 2], &["Team ReRoll", "Lord of Chaos", "Brawler", "Savage Blow"], "Brawler");
+        step.block_rolls[0].set_re_roll_dice_indexes(vec![1]);
+        let mut rng = GameRng::new(4);
+        let die = GameRng::new(4).d6();
+        step.execute_step(&mut game, &mut rng);
+        let roll = &step.block_rolls[0];
+        assert_eq!(roll.get_block_roll(), &[die, 5, 2]);
+        assert_eq!(roll.get_re_roll_dice_indexes(), &[0, 1]);
+        assert_eq!(sources(&step), vec!["Savage Blow".to_string()]);
+    }
+
+    /// Java roll(roll, true, ..), the team re-roll arm: `roll.clearReRollSources()` and all the
+    /// dice again -- nothing can be re-rolled after a team re-roll.
+    #[test]
+    fn a_team_re_roll_rolls_every_die_again_and_leaves_no_source() {
         use ffb_model::report::report_id::ReportId;
         let mut game = make_game();
-        let mut step = StepBlockRollMultiple::new();
-        step.set_parameter(&StepParameter::BlockTargets(vec!["p1".into()]));
-        step.start(&mut game, &mut GameRng::new(0));
-        step.first_run = false;
-        step.selected_target = Some("p1".into());
-        step.re_roll_source = Some("Hatred".into());
-        if let Some(roll) = step.block_rolls.iter_mut().find(|r| r.target_id.as_deref() == Some("p1")) {
-            roll.set_block_roll(vec![1]); // Skull
-            roll.set_nr_of_dice(1);
-        }
-        step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
-        assert!(game.report_list.has_report(ReportId::BLOCK));
-        assert!(game.report_list.has_report(ReportId::BLOCK_RE_ROLL));
+        add_player(&mut game, true, "att", 3);
+        game.home_playing = true;
+        game.acting_player.player_id = Some("att".into());
+        game.turn_data_home.rerolls = 1;
+        let mut step = re_rolling(vec![1, 2], &["Team ReRoll", "Brawler", "Savage Blow"], "Team ReRoll");
+        step.execute_step(&mut game, &mut GameRng::new(3));
+        assert_eq!(game.turn_data_home.rerolls, 0);
+        assert!(sources(&step).is_empty());
+        assert!(step.block_rolls[0].get_re_roll_dice_indexes().is_empty());
         assert!(game.report_list.has_report(ReportId::BLOCK_ROLL));
+    }
+
+    /// Java: `else if (UtilServerReRoll.useReRoll(this, PRO, player)) roll(..) else if (PRO)
+    /// reRollDiceIndexes += proIndex` -- Pro is a roll of its own (3+ in BB2020). A failed one
+    /// rolls no block die and still uses up the die it was aimed at; a passed one replaces it.
+    #[test]
+    fn a_pro_re_roll_needs_its_own_roll() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::report::report_id::ReportId;
+        let (mut failed, mut passed) = (false, false);
+        for seed in 0..40u64 {
+            let pro_roll = GameRng::new(seed).d6();
+            let mut game = make_game();
+            add_player(&mut game, true, "att", 3);
+            game.team_home.players[0].starting_skills.push(SkillWithValue { skill_id: SkillId::Pro, value: None });
+            game.home_playing = true;
+            game.acting_player.player_id = Some("att".into());
+            let mut step = re_rolling(vec![1, 2], &["Pro", "Brawler"], "Pro");
+            step.block_rolls[0].set_pro_index(0);
+            step.execute_step(&mut game, &mut GameRng::new(seed));
+            let roll = &step.block_rolls[0];
+            assert!(game.report_list.has_report(ReportId::RE_ROLL), "seed {seed}: the Pro roll is reported");
+            assert_eq!(roll.get_re_roll_dice_indexes(), &[0], "seed {seed}");
+            if pro_roll < 3 {
+                failed = true;
+                assert_eq!(roll.get_block_roll(), &[1, 2], "seed {seed}: no die re-rolled");
+                assert!(!game.report_list.has_report(ReportId::BLOCK_RE_ROLL), "seed {seed}");
+            } else {
+                passed = true;
+                assert!(game.report_list.has_report(ReportId::BLOCK_RE_ROLL), "seed {seed}");
+                assert_eq!(roll.get_block_roll()[1], 2, "seed {seed}: the other die stays");
+            }
+        }
+        assert!(failed && passed);
     }
 
 }
