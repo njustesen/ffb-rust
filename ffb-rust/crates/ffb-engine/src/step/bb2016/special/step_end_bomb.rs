@@ -4,9 +4,12 @@ use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::generator::bb2016::{EndPlayerAction, Pass};
-use crate::step::generator::bb2016::end_player_action::EndPlayerActionParams;
+use crate::step::generator::bb2016::Pass;
 use crate::step::generator::bb2016::pass::PassParams;
+// The EndPlayerAction sequence every live BB2016 step builds (the shared generator, told the
+// edition), not the never-run `generator::bb2016` copy.
+use crate::step::generator::bb2025::EndPlayerAction;
+use crate::step::generator::bb2025::end_player_action::EndPlayerActionParams;
 use crate::step::util_server_steps::{change_player_action, check_touchdown};
 
 /// Final step of the bomb sequence (BB2016).
@@ -63,7 +66,13 @@ impl StepEndBomb {
                 feeding_allowed: false,
                 end_player_action: true,
                 end_turn: self.end_turn,
+                check_forgo: false,
+                rules: game.rules,
             });
+            // Java bb2016 StepEndBomb does NOT hand the acting player back to the original
+            // bombardier (the mixed class does). The activation that ends here is the last
+            // thrower's, and `changeActingPlayer`'s bomb carve-out keeps a catcher who re-threw
+            // ACTIVE: THROW_BOMB without an owned, used Bombardier skill is no activation.
             game.thrower_id = None;
             game.thrower_action = None;
             StepOutcome::next().push_seq(seq)
