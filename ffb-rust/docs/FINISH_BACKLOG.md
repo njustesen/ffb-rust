@@ -1189,9 +1189,21 @@ committed Break Tackle right after the roll; Java's `dodge()` commits it at its 
 only for SUCCESS, i.e. AFTER the pre-emptive "Diving Tackle can make this dodge fail" re-roll
 offer has returned. The re-rolled die was judged with the skill already used and without
 Java's WOULD_NOT_HELP report; a later dodge of the same activation would have had no Break
-Tackle. Fixed in `bb2025/move_/step_move_dodge.rs` with a test; the "Break Tackle + Diving
-Tackle" rescue there asked for Break Tackle where Java asks for the canAddStrengthToDodge
-skill (Incorporeal). Lesson for R8: the star and skill suites run ONE seed per cell.
+Tackle. Fixed in `bb2025/move_/step_move_dodge.rs` with a test (`2f4524cde`).
+- A wrong turn on the way, kept here so it is not taken again: Java's "try BT + DT before
+  reroll" guard reads `getUnusedSkillWithProperty(player, canAddStrengthToDodge) != null`,
+  and that overload returns an `Optional`, never null. So the check runs for EVERY player: a
+  roll Break Tackle saves from the Diving Tackle sets `fUsingBreakTackle`, gets no re-roll
+  offer, and Break Tackle is NOT marked used (the mark goes by property and finds only
+  Incorporeal). Narrowing it to Incorporeal, as the line reads, made dwarf v orc + Grim seed 5
+  red (a re-roll offer Java does not make; found by `gate_worktree.py --commit` bisect,
+  fixed `07b24e80c`).
+- Same cell, seed 18, also older than tonight: bb2025 `StepApothecaryMultiple` builds
+  `regenerationFailedResults` from two groups, the players who cannot roll to save from an
+  injury first, then those who can. Rust kept the block order, so with a Troll and a Black
+  Orc down the cas-roll reports came in the other order (`5ec1da263`).
+Lesson for R8: the star and skill suites run ONE seed per cell. Six Grim Ironjaw bb2025
+cells are 20 / 20 on steps and reports on `5ec1da263`.
 
 Gates (20 seeds, steps and reports identical): 28 cells `ec6bd1784` (undead, necromantic,
 nurgle, khemri, vampire in bb2016 and bb2020), 24 cells `a7b9f344c` (goblin, ogre, halfling,
