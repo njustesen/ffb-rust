@@ -5,8 +5,9 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_steps::check_touchdown;
-use crate::step::generator::bb2025::{EndTurn, Pass, Select};
-use crate::step::generator::bb2025::end_turn::EndTurnParams;
+use crate::step::generator::bb2025::{Pass, Select};
+// Java: Type.EndTurn in a BB2016 game is generator.mixed.EndTurn -- the single END_TURN step.
+use crate::step::generator::mixed::EndTurn;
 use crate::step::generator::bb2025::pass::PassParams;
 use crate::step::generator::bb2025::select::SelectParams;
 use crate::step::sequences::{inducement_sequence, inducement_sequence_with_check_forgo};
@@ -70,7 +71,7 @@ impl StepEndFeeding {
         if self.end_turn {
             if game.turn_mode == TurnMode::PassBlock {
                 // Java: EndTurn.pushSequence(new EndTurn.SequenceParams(getGameState(), false))
-                let seq = EndTurn::build_sequence(&EndTurnParams { check_forgo: false });
+                let seq = EndTurn::build_sequence();
                 return StepOutcome::next().push_seq(seq);
             }
             // Java: every other turn mode (REGULAR, BLITZ, KICKOFF_RETURN, ..) --

@@ -5,8 +5,9 @@ use crate::step::util_server_steps::check_touchdown;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{SequenceStep, StepId, StepParameter};
-use crate::step::generator::bb2025::{EndTurn, Select};
-use crate::step::generator::bb2025::end_turn::EndTurnParams;
+use crate::step::generator::bb2025::Select;
+// Java: Type.EndTurn in a BB2016 game is generator.mixed.EndTurn -- the single END_TURN step.
+use crate::step::generator::mixed::EndTurn;
 use crate::step::generator::bb2025::select::SelectParams;
 use crate::step::generator::common::Inducement;
 use crate::step::generator::common::inducement::InducementParams;
@@ -86,7 +87,7 @@ impl StepEndInducement {
         // bb2016's StepEndInducement never touches the turn mode (the later editions set it to
         // REGULAR here).
 
-        let end_turn_seq = EndTurn::build_sequence(&EndTurnParams { check_forgo: self.check_forgo });
+        let end_turn_seq = EndTurn::build_sequence();
 
         if self.end_turn {
             return StepOutcome::next().push_seq(end_turn_seq);
@@ -204,7 +205,9 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(out.pushes.len(), 1);
-        assert_eq!(out.pushes[0][0].step_id, StepId::ForgoneStalling);
+        // Java generator.mixed.EndTurn (BB2016 + BB2020): the single END_TURN step.
+        assert_eq!(out.pushes[0].len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::EndTurn);
     }
 
     #[test]

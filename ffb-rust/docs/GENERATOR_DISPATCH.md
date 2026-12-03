@@ -26,8 +26,8 @@ another package's generator, or from a hand-written equivalent in `step/sequence
 | Block | bb2020 | `bb2020/Block.java` | `step/generator/bb2020/block.rs` | 0 |
 | Block | bb2025 | `bb2025/Block.java` | `step/generator/bb2025/block.rs` | 8 |
 | Bomb | bb2016 | `bb2016/Bomb.java` | `step/generator/bb2016/bomb.rs` | 1 |
-| Bomb | bb2020 | `bb2020/Bomb.java` | `step/generator/bb2020/bomb.rs` | 0 |
-| Bomb | bb2025 | `bb2025/Bomb.java` | `step/generator/bb2025/bomb.rs` | 2 |
+| Bomb | bb2020 | `bb2020/Bomb.java` | `step/generator/bb2020/bomb.rs` | 1 |
+| Bomb | bb2025 | `bb2025/Bomb.java` | `step/generator/bb2025/bomb.rs` | 1 |
 | Card | bb2016 | `mixed/Card.java` | `step/generator/mixed/card.rs` | 0 |
 | Card | bb2020 | `mixed/Card.java` | `step/generator/mixed/card.rs` | 0 |
 | CatchOfTheDay | bb2020 | `bb2020/CatchOfTheDay.java` | `step/generator/bb2020/catch_of_the_day.rs` | 0 |
@@ -38,9 +38,9 @@ another package's generator, or from a hand-written equivalent in `step/sequence
 | EndPlayerAction | bb2016 | `bb2016/EndPlayerAction.java` | `step/generator/bb2016/end_player_action.rs` | 9 |
 | EndPlayerAction | bb2020 | `bb2020/EndPlayerAction.java` | `step/generator/bb2020/end_player_action.rs` | 4 |
 | EndPlayerAction | bb2025 | `bb2025/EndPlayerAction.java` | `step/generator/bb2025/end_player_action.rs` | 42 |
-| EndTurn | bb2016 | `mixed/EndTurn.java` | `step/generator/mixed/end_turn.rs` | 0 |
-| EndTurn | bb2020 | `mixed/EndTurn.java` | `step/generator/mixed/end_turn.rs` | 0 |
-| EndTurn | bb2025 | `bb2025/EndTurn.java` | `step/generator/bb2025/end_turn.rs` | 12 |
+| EndTurn | bb2016 | `mixed/EndTurn.java` | `step/generator/mixed/end_turn.rs` | 4 |
+| EndTurn | bb2020 | `mixed/EndTurn.java` | `step/generator/mixed/end_turn.rs` | 4 |
+| EndTurn | bb2025 | `bb2025/EndTurn.java` | `step/generator/bb2025/end_turn.rs` | 4 |
 | Foul | bb2016 | `bb2016/Foul.java` | `step/generator/bb2016/foul.rs` | 2 |
 | Foul | bb2020 | `bb2020/Foul.java` | `step/generator/bb2020/foul.rs` | 0 |
 | Foul | bb2025 | `bb2025/Foul.java` | `step/generator/bb2025/foul.rs` | 4 |
@@ -105,7 +105,7 @@ another package's generator, or from a hand-written equivalent in `step/sequence
 | Wizard | bb2020 | `common/Wizard.java` | `step/generator/common/wizard.rs` | 3 |
 | Wizard | bb2025 | `common/Wizard.java` | `step/generator/common/wizard.rs` | 3 |
 
-**93 rows; 26 have a Rust port that nothing builds.**
+**93 rows; 23 have a Rust port that nothing builds.**
 
 ## Worklist: step files that build another package's generator
 
@@ -122,7 +122,6 @@ unless the two Java generators are identical).
 | step package | builds | what the generator does for that edition | from files |
 |---|---|---|---|
 | bb2016 | `generator::bb2025::end_player_action` | delegates | `pass/step_end_passing.rs` |
-| bb2016 | `generator::bb2025::end_turn` | **none** | `step_end_feeding.rs`, `step_end_inducement.rs` |
 | bb2016 | `generator::bb2025::move_` | branches | `pass/step_end_passing.rs`, `pass/step_pass_block.rs` |
 | bb2016 | `generator::bb2025::pass` | branches | `pass/step_end_passing.rs`, `step_end_feeding.rs` |
 | bb2016 | `generator::bb2025::select` | delegates | `pass/step_pass_block.rs`, `step_end_feeding.rs`, `step_end_inducement.rs` |
@@ -132,10 +131,8 @@ unless the two Java generators are identical).
 | bb2020 | `generator::bb2025::blitz_block` | branches | `block/step_end_blocking.rs`, `move_/step_end_moving.rs`, `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::blitz_move` | branches | `move_/step_end_moving.rs`, `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::block` | branches | `block/step_end_blocking.rs`, `move_/step_end_moving.rs`, `move_/step_end_selecting.rs` |
-| bb2020 | `generator::bb2025::bomb` | **none** | `pass/step_end_passing.rs` |
 | bb2020 | `generator::bb2025::catch_of_the_day` | branches | `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::end_player_action` | delegates | `block/step_end_blocking.rs`, `foul/step_end_fouling.rs`, `move_/step_end_moving.rs`, `move_/step_end_selecting.rs` +5 |
-| bb2020 | `generator::bb2025::end_turn` | **none** | `inducements/step_end_inducement.rs`, `shared/step_end_feeding.rs` |
 | bb2020 | `generator::bb2025::foul` | branches | `move_/step_end_moving.rs`, `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::furious_outburst` | branches | `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::look_into_my_eyes` | branches | `move_/step_end_selecting.rs` |
@@ -151,4 +148,4 @@ unless the two Java generators are identical).
 | bb2020 | `generator::bb2025::throw_team_mate` | branches | `move_/step_end_moving.rs`, `move_/step_end_selecting.rs` |
 | bb2020 | `generator::bb2025::treacherous` | branches | `move_/step_end_selecting.rs` |
 
-**29 (step package, generator) pairs: 4 none, 22 branches, 3 delegates.**
+**26 (step package, generator) pairs: 1 none, 22 branches, 3 delegates.**

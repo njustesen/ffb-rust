@@ -10,7 +10,9 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::generator::bb2025::end_player_action::{EndPlayerAction, EndPlayerActionParams};
-use crate::step::generator::bb2025::bomb::{Bomb, BombParams};
+// Java: Type.Bomb in a BB2020 game is generator.bb2020.Bomb -- INIT_BOMB,
+// CATCH_SCATTER_THROW_IN, END_BOMB (no RECHECK_EXPLODE_SKILL, no RESOLVE_BOMB).
+use crate::step::generator::bb2020::bomb::{Bomb, BombParams};
 use crate::step::generator::bb2025::move_::{Move, MoveParams};
 use crate::step::generator::bb2025::pass::{Pass, PassParams};
 
