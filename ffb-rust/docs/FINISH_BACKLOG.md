@@ -724,3 +724,53 @@ classes differ in the stalling check (bb2020 has none), CHECK_FORGO, Incorporeal
 
 `replace_in_file.py`: `\n` is converted in NEW only, so an OLD that spans lines never
 matches. Use Edit for multi-line replacements.
+
+### 2026-12-03 02:45 — R4.2 gates eleven to fourteen, 40 → 20 open rows
+
+Gated green and pushed (20 seeds a cell, heuristic agents, all classes):
+- gate eleven `74029e7bf` 20/20 cells: bb2020 END_MOVING, END_SELECTING.
+- gate thirteen `03d1b285d` 19/19: bb2020 END_BLOCKING, BLOCK_ROLL; bb2016
+  BLOCK_BALL_AND_CHAIN, WIZARD, BLOOD_LUST, STAND_UP, PASS_BLOCK, MOVE_BALL_AND_CHAIN, BRIBES.
+- gate fourteen `141463323` 19/19: bb2016 INTERCEPT; bb2016 + bb2020 SPECIAL_EFFECT; mixed
+  SWOOP (bb2016 + bb2020).
+
+Committed, gate fifteen running when this was written: mixed SWARMING and action/block
+DROP_FALLING_PLAYERS (bb2016 + bb2020 each), WEATHER_MAGE moved to `mixed/inducements` (the
+never-built bb2020 copy deleted), bb2020 END_THROW_TEAM_MATE, bb2020 INIT_SELECTING.
+
+**Gate twelve was red and is the night's one retraction:** bb2016 BLITZ_TURN routed to its own
+class stalled every Blitz! kick-off (seeds 4 and 19 of every bb2016 cell failed at step 0,
+others at the last turn of a half with TurnMode left in BLITZ). Java's class leaves BLITZ only
+on END_TURN, which reaches it through bb2016 END_FEEDING → Inducement(END_OF_OWN_TURN) →
+bb2016 END_INDUCEMENT → the bb2016 EndTurn sequence. Those are still the bb2025 classes for a
+BB2016 game, so the row is un-routed again (the ported file stays, with its tests).
+
+Units that must be routed together (do not take a row of one alone):
+- **bb2016 turn end:** BLITZ_TURN, END_FEEDING, INIT_FEEDING, END_INDUCEMENT, INIT_INDUCEMENT,
+  END_TURN. Java's bb2016 END_FEEDING pushes ONE inducement window (END_OF_OWN_TURN) for every
+  turn mode but PASS_BLOCK; Rust runs the bb2025 shape (opponent window, own window, PickMeUp).
+- **bb2016 bomb:** INIT_BOMB, END_BOMB. Java's bb2016 END_BOMB has no hand-back of the acting
+  player to the original bombardier, yet Rust needs one for parity (goblin bb2016 seed 4), so
+  the hand-back lives somewhere else in Java's bb2016 chain: find it first.
+- **bb2016 pass:** PASS, END_PASSING (INTERCEPT is routed; its twin is the gate-resolved
+  shared file, the interceptor is still published the bb2025 way).
+- **bb2020 Throw Team-Mate:** INIT_SCATTER_PLAYER, DISPATCH_SCATTER_PLAYER,
+  END_SCATTER_PLAYER, RIGHT_STUFF, with a bb2020 `ScatterPlayer` generator (CRASH_LANDING, no
+  STEADY_FOOTING step). The mixed SWOOP twin still publishes USING_SWOOP for the bb2025
+  INIT_SCATTER_PLAYER; drop that with this unit.
+
+Single rows left: bb2020 END_TURN (a 2,300-line shared file, about twenty edition gates, half
+of them in forms `resolve_edition_gates.py` does not resolve), BLOCK_ROLL_MULTIPLE,
+APOTHECARY, APOTHECARY_MULTIPLE, APPLY_KICKOFF_RESULT; bb2016 APOTHECARY.
+
+Differences seen and not applied (each is Java-traceable, none reached by the suites):
+- bb2020 INIT_SELECTING: `onlyMarkedAsStandingUp` is `isStandingUp() && currentMove ==
+  MINIMUM_MOVE_TO_STAND_UP` (bb2025: `hasOnlyStandingUpMove()`); a Throw Team-Mate is refused
+  on `isPassUsed()` (bb2025: `isTtmUsed()`). The folded Rust activation has neither test.
+- bb2016 INTERCEPT: Java returns without a next action when there is no thrower; Rust gotos
+  the failure label.
+
+New scripts: `drop_lines.py FILE TEXT..` (remove every line whose stripped text equals TEXT;
+do not use it on a line that ends a statement chain), and `cargo_quiet.py` /
+`replace_in_file.py` no longer die on a cp1252 console (they hid test failures behind a
+UnicodeEncodeError).
