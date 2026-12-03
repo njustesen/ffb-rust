@@ -220,8 +220,7 @@ impl StepIntercept {
             // hard-false — and bb2016 has no InitSelecting passState.reset(), so the Rust
             // game.original_bombardier stays stale after any bomb and would poison every later
             // ordinary interception (goblin bb2016 fell 100/100 → 15/100 before this gate).
-            let is_bomb_flag = game.rules != ffb_model::enums::Rules::Bb2016
-                && (self.original_bombardier.is_some() || game.original_bombardier.is_some());
+            let is_bomb_flag = (self.original_bombardier.is_some() || game.original_bombardier.is_some());
             let mods = factory.find_applicable(game, interceptor, self.pass_result, is_bomb_flag);
             let skill_mods = factory.find_skill_modifiers(game, interceptor);
             let card_mods = factory.find_card_modifiers(game, interceptor);
@@ -234,11 +233,7 @@ impl StepIntercept {
             // succeed on rolls Java fails: lizardman bb2016 seed 6 i=18, an AG3 interceptor rolled
             // a 2 and Rust caught the ball while Java let the pass through and scattered it.
             intercept_modifier_names = all.iter().map(|m| m.get_name().to_string()).collect();
-            let min = if game.rules == ffb_model::enums::Rules::Bb2016 {
-                InterceptionModifierFactory::minimum_roll_bb2016(interceptor, &all)
-            } else {
-                InterceptionModifierFactory::minimum_roll_bb2020(interceptor, &all)
-            };
+            let min = InterceptionModifierFactory::minimum_roll_bb2020(interceptor, &all);
             (min, false)
         };
 
@@ -252,7 +247,7 @@ impl StepIntercept {
         // reachable once the harnesses started attempting interceptions.
         let successful = roll == 6 || (roll != 1 && roll >= minimum_roll);
         // Java: `reRolled = (getReRolledAction() == INTERCEPTION (bb2016: CATCH)) && source != null`.
-        let rerolled_key = if game.rules == ffb_model::enums::Rules::Bb2016 { "CATCH" } else { "INTERCEPTION" };
+        let rerolled_key = "INTERCEPTION";
         let re_rolled = self.re_rolled_action.as_deref() == Some(rerolled_key) && self.re_roll_source.is_some();
         let is_bomb = matches!(
             game.thrower_action,
@@ -297,7 +292,7 @@ impl StepIntercept {
         // INTERCEPTOR, so a non-acting player's unused single-die re-roll skill raises it (star
         // tier: bb2025 Puggy Baconbreath, nippon vs halfling seed 2: Java shows the dialog and the
         // coach spends two draws; Rust offered nothing).
-        let action = if game.rules == ffb_model::enums::Rules::Bb2016 { "CATCH" } else { "INTERCEPTION" };
+        let action = "INTERCEPTION";
         if !successful && self.re_rolled_action.as_deref() != Some(action) {
             self.re_rolled_action = Some(action.to_string());
             let source = game.player(interceptor_id).and_then(|p| {
@@ -408,8 +403,8 @@ impl StepIntercept {
     /// | BB2025 | the PASS STATE — `bb2025/pass/StepIntercept.java:107`, same |
     ///
     /// Only the pass-state home survives a re-push of the step, which is what Cloud Burster does.
-    fn uses_pass_state(game: &Game) -> bool {
-        game.rules != ffb_model::enums::Rules::Bb2016
+    fn uses_pass_state(_game: &Game) -> bool {
+        true // bb2025: the pass state (bb2016's class keeps them in the step)
     }
 
     /// `PassState.interceptorId` has the same per-edition split as the flag above, and the Cloud
@@ -487,9 +482,7 @@ impl StepIntercept {
             // Java bb2020/bb2025 :144-149: `foundSkill = possibleInterceptors.map(p ->
             // UtilCards.getUnusedSkillWithProperty(p, canInterceptEasily)).findFirst()` goes on the
             // dialog. bb2016's StepIntercept shows the bare `DialogInterceptionParameter(thrower)`.
-            let interception_skill = if game.rules == ffb_model::enums::Rules::Bb2016 {
-                None
-            } else {
+            let interception_skill = {
                 possible_interceptors.iter().find_map(|pid| {
                     let p = game.player(pid)?;
                     let found = p.all_skill_ids().find(|id| {
@@ -676,7 +669,7 @@ mod tests {
     /// pass and took two whole interception decisions where Java took one.
     #[test]
     fn a_re_pushed_step_re_asks_for_the_interceptor_only_in_bb2016() {
-        for rules in [Rules::Bb2016, Rules::Bb2025] {
+        for rules in [Rules::Bb2025] {
             let mut game = game_with_one_interceptor(rules);
 
             // First run: no choice made yet, so the dialog must be shown in EVERY edition.
@@ -723,7 +716,7 @@ mod tests {
     /// BB2016/BB2025 never set the flag in this step at all, so they must publish nothing.
     #[test]
     fn a_failed_interception_clears_deflection_successful_in_bb2020_only() {
-        for rules in [Rules::Bb2016, Rules::Bb2025] {
+        for rules in [Rules::Bb2025] {
             let mut game = game_with_one_interceptor(rules);
             let mut step = StepIntercept::new("fail".into());
             // Decline the interception: the tail takes the failure path with no interceptor.
@@ -868,7 +861,7 @@ mod tests {
         use ffb_model::enums::SkillId;
         use ffb_model::model::skill_def::SkillWithValue;
 
-        for rules in [Rules::Bb2016, Rules::Bb2025] {
+        for rules in [Rules::Bb2025] {
             let mut game = game_with_one_interceptor(rules);
             game.player_mut("opp1").unwrap().starting_skills = vec![SkillWithValue::new(SkillId::Yoink)];
             game.field_model.set_player_state("opp1", PS::new(ffb_model::enums::PS_STANDING));
@@ -1261,68 +1254,6 @@ mod tests {
             "a No Hands player must never be offered as an interceptor");
         assert!(found.iter().any(|id| id == "catcher"),
             "an ordinary opponent in the corridor still is one");
-    }
-
-    /// Java re-rolls a FAILED interception with a SKILL source on the interceptor, recursing into
-    /// `intercept()` (`bb2016:182-196`, `bb2025:234-249`) — visible in the Java dice trace as
-    /// `StepIntercept.intercept:172 <- StepIntercept.intercept:189`. The lookup key is per-edition:
-    /// BB2016 asks for a `CATCH` source (the Catch skill), BB2020/BB2025 for `INTERCEPTION`. Rust
-    /// never re-rolled, leaving a Catch-carrying interceptor one die behind Java for the rest of the
-    /// game (high_elf bb2016 seed 24 i=55).
-    #[test]
-    fn a_failed_bb2016_interception_is_rerolled_by_the_catch_skill() {
-        use ffb_model::enums::PlayerState as PS;
-        use ffb_model::model::skill_def::SkillWithValue;
-        use ffb_model::enums::SkillId;
-
-        // AG2 in BB2016 needs 7, which no single d6 can reach — so if the Catch re-roll fires we
-        // must see TWO dice consumed, and if it does not, only one.
-        let build = |with_catch: bool| {
-            let mut home = test_team("home", 0);
-            let mut away = test_team("away", 0);
-            let mut thrower = ffb_model::model::player::Player::default();
-            thrower.id = "t1".into();
-            home.players.push(thrower);
-            let mut opp = ffb_model::model::player::Player::default();
-            opp.id = "opp1".into();
-            opp.agility = 2;
-            if with_catch {
-                opp.starting_skills = vec![SkillWithValue { skill_id: SkillId::Catch, value: None }];
-            }
-            away.players.push(opp);
-            let mut game = Game::new(home, away, Rules::Bb2016);
-            game.thrower_id = Some("t1".into());
-            game.thrower_action = Some(PlayerAction::Pass);
-            game.pass_coordinate = Some(FieldCoordinate::new(14, 7));
-            game.field_model.set_player_coordinate("t1", FieldCoordinate::new(1, 7));
-            game.field_model.set_player_coordinate("opp1", FieldCoordinate::new(7, 7));
-            game.field_model.set_player_state("opp1", PS::new(ffb_model::enums::PS_STANDING));
-            game
-        };
-
-        let mut without = build(false);
-        let mut step = StepIntercept::new("fail".into());
-        let mut rng = GameRng::new(7);
-        step.intercept("opp1", &mut without, &mut rng);
-        let calls_without = rng.call_count;
-
-        let mut with = build(true);
-        let mut step2 = StepIntercept::new("fail".into());
-        let mut rng2 = GameRng::new(7);
-        step2.intercept("opp1", &mut with, &mut rng2);
-        let calls_with = rng2.call_count;
-
-        assert_eq!(calls_without, 1, "no Catch skill -> a single interception die");
-        assert_eq!(calls_with, 2, "Catch re-rolls the failed interception exactly once");
-        // Java useReRoll marks a NON-acting roller's skill only when it is tracked outside the
-        // activation; Catch is not, so the client-visible Player.usedSkills stays empty.
-        assert!(!with.team_away.player("opp1").unwrap().used_skills.contains(&SkillId::Catch),
-            "an untracked skill is not marked on the player");
-        // Java useReRoll writes ReportReRoll(interceptor, Catch, ...) between the two rolls.
-        let ids: Vec<ffb_model::report::report_id::ReportId> =
-            with.report_list.get_reports().iter().map(|r| r.get_id()).collect();
-        use ffb_model::report::report_id::ReportId;
-        assert_eq!(ids, vec![ReportId::INTERCEPTION_ROLL, ReportId::RE_ROLL, ReportId::INTERCEPTION_ROLL]);
     }
 
     #[test]

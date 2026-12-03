@@ -12,6 +12,7 @@ import sys
 
 
 def main():
+    sys.stdout.reconfigure(errors="replace")  # a cp1252 console cannot print every OLD text
     path, pairs = sys.argv[1], sys.argv[2:]
     if len(pairs) % 2:
         print("OLD NEW pairs expected")

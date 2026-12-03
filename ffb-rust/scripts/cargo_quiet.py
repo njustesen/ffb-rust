@@ -13,6 +13,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent  # ffb-rust/ (the workspace)
+# A cp1252 console cannot print the arrows in test names and panic messages; without this the
+# script died on `print` and hid the failures it was about to show.
+sys.stdout.reconfigure(errors="replace")
 args = sys.argv[1:]
 target = None
 env = dict(os.environ)
