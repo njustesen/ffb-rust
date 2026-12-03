@@ -10,7 +10,6 @@ END_FEEDING	bb2016	java=bb2016/StepEndFeeding	rust=bb2025/StepEndFeeding
 END_INDUCEMENT	bb2016	java=bb2016/StepEndInducement	rust=bb2025/StepEndInducement
 END_PASSING	bb2016	java=bb2016/StepEndPassing	rust=bb2025/StepEndPassing
 END_SCATTER_PLAYER	bb2020	java=bb2020/StepEndScatterPlayer	rust=bb2025/StepEndScatterPlayer
-END_THROW_TEAM_MATE	bb2020	java=bb2020/StepEndThrowTeamMate	rust=bb2025/StepEndThrowTeamMate
 END_TURN	bb2016	java=bb2016/StepEndTurn	rust=bb2025/StepEndTurn
 END_TURN	bb2020	java=bb2020/StepEndTurn	rust=bb2025/StepEndTurn
 INIT_BOMB	bb2016	java=bb2016/StepInitBomb	rust=bb2025/StepInitBomb

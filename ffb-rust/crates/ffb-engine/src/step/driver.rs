@@ -541,6 +541,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::block::step_block_roll::StepBlockRoll::new()),
             StepId::SpecialEffect =>
                 return Box::new(crate::step::bb2020::step_special_effect::StepSpecialEffect::new(String::new())),
+            StepId::EndThrowTeamMate =>
+                return Box::new(crate::step::bb2020::ttm::step_end_throw_team_mate::StepEndThrowTeamMate::new()),
             // Java `mixed.ttm.StepSwoop` (@RulesCollection BB2016 + BB2020).
             StepId::Swoop =>
                 return Box::new(crate::step::mixed::ttm::step_swoop::StepSwoop::new(String::new())),
