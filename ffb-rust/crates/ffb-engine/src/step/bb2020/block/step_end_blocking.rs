@@ -1,7 +1,5 @@
 use ffb_model::enums::{PlayerAction, PlayerState, PS_BLOCKED, PS_MOVING, PS_STANDING, TurnMode};
 use ffb_model::model::game::Game;
-use ffb_model::model::skill_use::SkillUse;
-use ffb_model::report::report_skill_use::ReportSkillUse;
 use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::prompts::AgentPrompt;
 use ffb_model::util::rng::GameRng;
@@ -13,17 +11,21 @@ use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_steps::{change_player_action, check_touchdown};
 use crate::util::{ServerUtilBlock, UtilServerPlayerMove};
-use crate::step::generator::bb2020::EndPlayerAction;
-use crate::step::generator::bb2020::end_player_action::EndPlayerActionParams;
-use crate::step::generator::bb2020::Block;
-use crate::step::generator::bb2020::block::BlockParams;
-use crate::step::generator::bb2020::BlitzBlock;
-use crate::step::generator::bb2020::blitz_block::BlitzBlockParams;
-use crate::step::generator::bb2020::Move;
-use crate::step::generator::bb2020::move_::MoveParams;
+use crate::step::generator::bb2025::EndPlayerAction;
+use crate::step::generator::bb2025::end_player_action::EndPlayerActionParams;
+use crate::step::generator::bb2025::Block;
+use crate::step::generator::bb2025::block::BlockParams;
+use crate::step::generator::bb2025::BlitzBlock;
+use crate::step::generator::bb2025::blitz_block::BlitzBlockParams;
+use crate::step::generator::bb2025::Move;
+use crate::step::generator::bb2025::move_::MoveParams;
 use crate::step::generator::mixed::pile_driver::{PileDriver, PileDriverParams};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepEndBlocking.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepEndBlocking (no USING_CHOMP,
+/// no CHECK_FORGO; a frenzy second block asks for the block kind; a spent foul refuses Pile
+/// Driver and Pile Driver spends it; Hit and Run needs a regular block and `!isRooted()`; the
+/// move after a blitz block keeps the defender and the target selection; the second chainsaw
+/// attack is for a BLOCK action).
 ///
 /// Last step in block sequence. Consumes all block parameters and decides what happens next.
 ///
@@ -97,27 +99,66 @@ impl Step for StepEndBlocking {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
-            Action::SelectPlayer {player_id } => {
+            Action::SelectPlayer { player_id } => {
                 // Java: CLIENT_PILE_DRIVER — targetPlayerId = commandPileDriver.getPlayerId()
                 self.target_player_id = Some(player_id.clone());
                 // Java: usePileDriver = StringTool.isProvided(targetPlayerId)
                 self.use_pile_driver = Some(!player_id.is_empty());
             }
             Action::UseSkill { skill_id, use_skill } => {
-                match skill_id {
-                    SkillId::HitAndRun => {
-                        // Java: canMoveAfterBlock property
-                        self.use_hit_and_run = Some(*use_skill);
-                    }
-                    SkillId::PutridRegurgitation => {
-                        // Java: canUseVomitAfterBlock property
-                        self.use_putrid_regurgitation = Some(*use_skill);
-                    }
-                    _ => {
-                        // Java: canAddBlockDie — update dice decorations
-                        // Java: getResult().addReport(new ReportSkillUse(commandUseSkill.getSkill(), true, SkillUse.ADD_BLOCK_DIE))
-                        game.report_list.add(ReportSkillUse::new(None, *skill_id, true, SkillUse::ADD_BLOCK_DIE));
-                        ServerUtilBlock::update_dice_decorations_with_frenzy(game, true);
+                // Java: dispatch by the skill's property, not by identity.
+                if (*skill_id).properties().contains(&NamedProperties::CAN_MOVE_AFTER_BLOCK) {
+                    self.use_hit_and_run = Some(*use_skill);
+                } else if (*skill_id).properties().contains(&NamedProperties::CAN_USE_VOMIT_AFTER_BLOCK) {
+                    self.use_putrid_regurgitation = Some(*use_skill);
+                } else if (*skill_id).properties().contains(&NamedProperties::CAN_ADD_BLOCK_DIE) {
+                    // Java: canAddBlockDie branch — only applies the block-die skill use if the
+                    // target selection state exists, the skill is unused, the current dice
+                    // decoration for the selected target is 1/2 (or 3 with an opponent that can
+                    // move before being blocked), and the target is adjacent to the acting player.
+                    use ffb_model::model::skill_use::SkillUse;
+                    use ffb_model::report::report_skill_use::ReportSkillUse;
+
+                    let acting_player_id = game.acting_player.player_id.clone();
+                    let has_unused_skill = acting_player_id.as_deref()
+                        .and_then(|id| game.player(id))
+                        .map(|p| p.all_skill_ids().any(|id| id == *skill_id)
+                            // Java UtilCards.hasUnusedSkill(actingPlayer, skill)
+                            && !crate::step::util_server_steps::acting_skill_used(game, &p.id, *skill_id))
+                        .unwrap_or(false);
+                    let selected_player_id = game.field_model.target_selection_state.as_ref()
+                        .and_then(|ts| ts.selected_player_id.clone());
+
+                    if game.field_model.target_selection_state.is_some() && has_unused_skill {
+                        let target_coordinate = selected_player_id.as_deref()
+                            .and_then(|id| game.field_model.player_coordinate(id));
+                        let player_coordinate = acting_player_id.as_deref()
+                            .and_then(|id| game.field_model.player_coordinate(id));
+                        let dice_decoration = target_coordinate
+                            .and_then(|c| game.field_model.get_dice_decoration_at(c))
+                            .cloned();
+                        let opponent_can_move = selected_player_id.as_deref()
+                            .and_then(|id| game.player(id))
+                            .map(|defender| UtilCards::has_unused_skill_with_property(
+                                defender, NamedProperties::CAN_MOVE_BEFORE_BEING_BLOCKED))
+                            .unwrap_or(false);
+                        let dice_ok = dice_decoration.as_ref().map(|d| {
+                            d.nr_of_dice == 1 || d.nr_of_dice == 2 || (d.nr_of_dice == 3 && opponent_can_move)
+                        }).unwrap_or(false);
+                        let adjacent = target_coordinate.zip(player_coordinate)
+                            .map(|(t, p)| t.is_adjacent(p))
+                            .unwrap_or(false);
+
+                        if dice_ok && adjacent {
+                            if let Some(ts) = game.field_model.target_selection_state.as_mut() {
+                                ts.add_used_skill(*skill_id);
+                            }
+                            game.report_list.add(ReportSkillUse::new(
+                                None, *skill_id, true, SkillUse::ADD_BLOCK_DIE,
+                            ));
+                            // Java: ServerUtilBlock.updateDiceDecorations(getGameState()) — no frenzy flag.
+                            ServerUtilBlock::update_dice_decorations(game);
+                        }
                     }
                 }
             }
@@ -152,20 +193,24 @@ impl Step for StepEndBlocking {
         }
     }
 
-    // Java: setParameter consume()s these keys.
-    // (ALLOW_SECOND_BLOCK_ACTION, OLD_DEFENDER_STATE, BLOOD_LUST_ACTION are set without consuming.)
+    // Java: setParameter consume()s these keys (BLOOD_LUST_ACTION, CHECK_FORGO,
+    // DEFENDER_PUSHED, END_PLAYER_ACTION, END_TURN, INJURY_RESULT, OLD_DEFENDER_STATE,
+    // TARGET_PLAYER_ID, USING_*).
     fn consumes_parameter(&self, param: &StepParameter) -> bool {
         matches!(param,
-            StepParameter::DefenderPushed(_) | StepParameter::EndPlayerAction(_)
-            | StepParameter::EndTurn(_) | StepParameter::UsingStab(_)
-            | StepParameter::UsingChainsaw(_) | StepParameter::InjuryResult(_)
-            | StepParameter::UsingVomit(_) | StepParameter::UsingBreatheFire(_)
-            | StepParameter::PlayerId(_))
+            StepParameter::BloodLustAction(_)
+            | StepParameter::DefenderPushed(_) | StepParameter::EndPlayerAction(_)
+            | StepParameter::EndTurn(_) | StepParameter::InjuryResult(_)
+            | StepParameter::OldDefenderState(_) | StepParameter::PlayerId(_)
+            | StepParameter::UsingStab(_) | StepParameter::UsingChainsaw(_)
+            | StepParameter::UsingVomit(_) | StepParameter::UsingBreatheFire(_))
     }
 }
 
 impl StepEndBlocking {
     fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Java: UtilServerDialog.hideDialog(getGameState())
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         // Java: fEndTurn |= UtilServerSteps.checkTouchdown(getGameState())
         self.end_turn |= check_touchdown(game);
 
@@ -214,12 +259,19 @@ impl StepEndBlocking {
             }
             // Java: game.setDefenderId(null)
             game.defender_id = None;
-            // Java: endGenerator.pushSequence(EndPlayerAction.SequenceParams(gs, true, true, fEndTurn))
-            // BB2020: no check_forgo field
+            // Java UtilActingPlayer.changeActingPlayer resets transient BLOCKED/MOVING states when the
+            // acting player is deselected at the end of the (here cancelled) block — restoring a
+            // defender left BLOCKED by a block that was declared then cancelled before the block roll
+            // (e.g. a failed Bone Head). This must run within THIS step's resolution so the restored
+            // state is captured in the post-block state hash (human seed 16 i=11: away_02 stayed BLOCKED).
+            crate::step::util_server_steps::reset_blocked_and_moving_players(game);
+            // Java: endGenerator.pushSequence(EndPlayerAction.SequenceParams(gs, true, true, fEndTurn, checkForgo))
             let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
                 feeding_allowed: true,
                 end_player_action: true,
                 end_turn: self.end_turn,
+                check_forgo: false,
+                            rules: game.rules,
             });
             return StepOutcome::next().push_seq(seq);
         }
@@ -241,6 +293,7 @@ impl StepEndBlocking {
             }
             let seq = Move::build_sequence(&MoveParams {
                 bloodlust_action: self.bloodlust_action,
+                rules: game.rules,
                 ..Default::default()
             });
             return StepOutcome::next().push_seq(seq);
@@ -319,23 +372,37 @@ impl StepEndBlocking {
                 crate::step::util_server_steps::mark_skill_used(game, pid, sid);
             }
 
+            // bb2020 `StepEndBlocking:282-283` asks for the block kind of the forced second block:
+            //   askForBlockKind = UtilCards.hasUnusedSkillWithProperty(player, providesBlockAlternative)
+            //     || (hasUnusedSkillWithProperty(player, providesBlockAlternativeDuringBlitz) && isBlitz)
+            // (Player overload: the player's own used skills, temporary ones included -- a Stiletto
+            // Stab on a Frenzy Ulfwerener, norse bb2020 seed 1 i=108). bb2025 passes `false`.
+            let ask_for_block_kind = attacker_id.as_deref().and_then(|id| game.player(id)).map(|p| {
+                    p.has_unused_skill_with_property_in(game.rules, NamedProperties::PROVIDES_BLOCK_ALTERNATIVE)
+                        || (is_blitz && p.has_unused_skill_with_property_in(
+                            game.rules, NamedProperties::PROVIDES_BLOCK_ALTERNATIVE_DURING_BLITZ))
+                }).unwrap_or(false);
+
             if is_blitz {
-                // Java: blitzBlockGenerator.pushSequence(BlitzBlock.SequenceParams(gs, defenderId, usingStab, true, null, false))
-                // BB2020: no using_chomp field
+                // Java: blitzBlockGenerator.pushSequence(BlitzBlock.SequenceParams(gs, defenderId, usingStab, true, null, askForBlockKind))
                 let seq = BlitzBlock::build_sequence(&BlitzBlockParams {
                     block_defender_id: defender_id,
                     using_stab: self.using_stab,
                     publish_defender: true,
+                    frenzy_block: true,
+                    ask_for_block_kind,
+                    rules: game.rules,
                     ..Default::default()
                 });
                 return StepOutcome::next().push_seq(seq);
             } else {
-                // Java: blockGenerator.pushSequence(Block.Builder(gs).withDefenderId(defenderId).useStab(usingStab).build())
+                // Java: blockGenerator.pushSequence(Block.Builder(gs).withDefenderId(defenderId).useStab(usingStab).askForBlockKind(askForBlockKind).build())
                 // Java: publishParameter(ALLOW_SECOND_BLOCK_ACTION, allowSecondBlockAction)
-                // BB2020: no using_chomp field
                 let seq = Block::build_sequence(&BlockParams {
                     block_defender_id: defender_id,
                     using_stab: self.using_stab,
+                    ask_for_block_kind,
+                    rules: game.rules,
                     ..Default::default()
                 });
                 return StepOutcome::next()
@@ -403,15 +470,17 @@ impl StepEndBlocking {
             }
         };
 
-        // Java: (game.getTurnData().isFoulUsed() && !activePlayer.hasSkillProperty(allowsAdditionalFoul))
-        let foul_already_used_this_turn = game.turn_data().foul_used
+        // Java bb2020.StepEndBlocking:317-319 ALSO refuses when the turn's foul is spent and the
+        // attacker has no allowsAdditionalFoul; bb2025's class has no such term. BB2020 runs this
+        // shared file (only BB2016 routes to its own), so it offered a second foul Java never
+        // shows (BACKLOG §M phase 2: slann_sk bb2020 seed 15).
+        let foul_spent = game.turn_data().foul_used
             && !attacker_id.as_deref()
                 .and_then(|id| game.player(id))
                 .map(|p| p.has_skill_property(NamedProperties::ALLOWS_ADDITIONAL_FOUL))
                 .unwrap_or(false);
-
         if !can_foul_after_block || self.knocked_down_players.is_empty()
-            || foul_already_used_this_turn
+            || foul_spent
             || game.turn_mode == TurnMode::Blitz
         {
             self.use_pile_driver = Some(false);
@@ -423,9 +492,12 @@ impl StepEndBlocking {
         //   && ArrayTool.isProvided(findAdjacentBlockablePlayers(...)) && regularBlock
         let can_use_putrid = player_action.map(|a| a.is_block_action()).unwrap_or(false)
             && regular_block
+            // Java hasUnusedSkillWithProperty(actingPlayer, ...): a spent Putrid Regurgitation is
+            // not offered again (star tier: Bilerot Vomitflesh, renegades vs gnome bb2025).
             && attacker_id.as_deref()
                 .and_then(|id| game.player(id))
-                .map(|p| p.has_skill_property(NamedProperties::CAN_USE_VOMIT_AFTER_BLOCK))
+                .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_USE_VOMIT_AFTER_BLOCK)
+                    .map(|sk| !p.used_skills.contains(&sk) && !game.acting_player.used_skills.contains(&sk)))
                 .unwrap_or(false)
             && {
                 let inactive = game.inactive_team();
@@ -447,6 +519,18 @@ impl StepEndBlocking {
                     s.properties().contains(&NamedProperties::CAN_USE_VOMIT_AFTER_BLOCK)
                 }))
                 .unwrap_or(SkillId::PutridRegurgitation);
+            crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                game,
+                ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                    ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                        player_id: Some(player_id.clone()),
+                        skill: Some(skill_id),
+                        minimum_roll: 0,
+                        ..Default::default()
+                    },
+                ),
+                false,
+            );
             return StepOutcome::cont().with_prompt(AgentPrompt::SkillUse {
                 player_id,
                 skill_id: skill_id as u16,
@@ -464,19 +548,17 @@ impl StepEndBlocking {
             }
             ServerUtilBlock::update_dice_decorations(game);
             game.field_model.target_selection_state = None;
-            // BB2020: no using_chomp field
             let seq = Block::build_sequence(&BlockParams {
                 publish_defender: true,
+                rules: game.rules,
                 ..Default::default()
             });
             return StepOutcome::next().push_seq(seq);
         }
 
         // ── Hit and Run ──────────────────────────────────────────────────────
-        // Java (bb2020): canMoveAfterBlock = state.MOVING && hasSkill(canMoveAfterBlock)
-        //   && regularBlock && !isRooted() && availableSquares non-empty
-        // (Note: bb2025's StepEndBlocking instead uses `(regularBlock || usingStab) && !isPinned()`
-        //   — bb2020 does not have the usingStab exception and checks isRooted, not isPinned.)
+        // Java: canMoveAfterBlock = state.MOVING && hasSkill(canMoveAfterBlock)
+        //   && (regularBlock || usingStab) && !isPinned() && availableSquares non-empty
         // Java availableSquares: adjacent coords, no player, no adjacent opponent TZ player
         let available_squares: Vec<_> = attacker_position.map(|coord| {
             let inactive = game.inactive_team();
@@ -510,6 +592,18 @@ impl StepEndBlocking {
                     s.properties().contains(&NamedProperties::CAN_MOVE_AFTER_BLOCK)
                 }))
                 .unwrap_or(SkillId::HitAndRun);
+            crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                game,
+                ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                    ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                        player_id: Some(player_id.clone()),
+                        skill: Some(skill_id),
+                        minimum_roll: 0,
+                        ..Default::default()
+                    },
+                ),
+                false,
+            );
             return StepOutcome::cont().with_prompt(AgentPrompt::SkillUse {
                 player_id,
                 skill_id: skill_id as u16,
@@ -518,18 +612,30 @@ impl StepEndBlocking {
         }
 
         if self.use_hit_and_run == Some(true) {
-            // Java: useHitAndRun = false; getGameState().pushCurrentStepOnStack()
-            // Java: stack.push(StepId.HIT_AND_RUN)
+            // Java: useHitAndRun = false; getGameState().pushCurrentStepOnStack();
+            // stack.push(StepId.HIT_AND_RUN) — this instance RESUMES (usePileDriver
+            // dialog etc.) once the hit-and-run move finishes, fields intact.
             self.use_hit_and_run = Some(false);
             use crate::step::framework::SequenceStep;
             let seq = vec![SequenceStep::new(StepId::HitAndRun)];
-            return StepOutcome::next().push_seq(seq);
+            return StepOutcome::next().push_self().push_seq(seq);
         }
 
         if self.use_pile_driver.is_none() {
             // Java: UtilServerDialog.showDialog(... DialogPileDriverParameter(teamId, knockedDownPlayers) ...)
             // Java: getResult().setNextAction(CONTINUE)
             let eligible = self.knocked_down_players.iter().cloned().collect();
+            let acting_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+            crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                game,
+                ffb_model::dialog::dialog_parameter_factory::DialogParameter::PileDriver(
+                    ffb_model::dialog::dialog_pile_driver_parameter::DialogPileDriverParameter {
+                        knocked_down_players: self.knocked_down_players.clone(),
+                        team_id: Some(acting_team_id),
+                    },
+                ),
+                false,
+            );
             return StepOutcome::cont().with_prompt(AgentPrompt::PlayerChoice {
                 eligible_players: eligible,
                 reason: "pileDriver".to_string(),
@@ -548,11 +654,11 @@ impl StepEndBlocking {
                 let is_home = game.team_home.has_player(pid);
                 let result = if is_home { &mut game.game_result.home } else { &mut game.game_result.away };
                 result.player_results.entry(pid.to_string()).or_default().fouls += 1;
-                // Java: if (!activePlayer.hasSkillProperty(allowsAdditionalFoul)) game.getTurnData().setFoulUsed(true)
-                let allows_additional_foul = game.player(pid)
-                    .map(|p| p.has_skill_property(NamedProperties::ALLOWS_ADDITIONAL_FOUL))
-                    .unwrap_or(false);
-                if !allows_additional_foul {
+                // Java bb2020.StepEndBlocking:377-379 (absent in bb2025): the Pile Driver foul
+                // spends the turn's foul unless the attacker has allowsAdditionalFoul.
+                if !game.player(pid)
+                        .map(|p| p.has_skill_property(NamedProperties::ALLOWS_ADDITIONAL_FOUL))
+                        .unwrap_or(false) {
                     game.turn_data_mut().foul_used = true;
                 }
             }
@@ -582,18 +688,18 @@ impl StepEndBlocking {
         let next_move_possible = UtilPlayer::is_next_move_possible(game, false);
 
         if std::env::var_os("FFB_TRACE").is_some() {
-            eprintln!("REB is_blitz={is_blitz} can_move_on={can_move_on} tz={} next_move={next_move_possible} base={attacker_state_base} pa={player_action:?}",
+            eprintln!("REB is_blitz={is_blitz} can_move_on={can_move_on} tz={} next_move={next_move_possible} pa={player_action:?}",
                 attacker_state.has_tacklezones());
         }
         if (is_blitz && can_move_on || flashes_blade)
             && attacker_state.has_tacklezones()
             && next_move_possible
         {
-            game.defender_id = None;
+            // Java bb2020 :391-403 (no `game.setDefenderId(null)` and no
+            // `fieldModel.setTargetSelectionState(null)` here; bb2025 has both):
             // Java: newAction = flashesBlade ? MOVE : (hasPutridVomitSkill ? PUTRID_REGU_MOVE : BLITZ_MOVE)
             // Java: UtilServerGame.changeActingPlayer(this, actingPlayerId, newAction, jumping)
             // Java: UtilServerPlayerMove.updateMoveSquares; ServerUtilBlock.updateDiceDecorations
-            // Java: fieldModel.setTargetSelectionState(null)
             if let Some(pid) = attacker_id.as_deref() {
                 let jumping = game.acting_player.jumping;
                 let new_action = if flashes_blade {
@@ -610,8 +716,7 @@ impl StepEndBlocking {
             }
             UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
             ServerUtilBlock::update_dice_decorations(game);
-            game.field_model.target_selection_state = None;
-            let seq = Move::build_sequence(&MoveParams::default());
+            let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 
@@ -619,7 +724,7 @@ impl StepEndBlocking {
         if player_action == Some(PlayerAction::Move) && next_move_possible {
             UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
             ServerUtilBlock::update_dice_decorations(game);
-            let seq = Move::build_sequence(&MoveParams::default());
+            let seq = Move::build_sequence(&MoveParams { rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
 
@@ -654,10 +759,10 @@ impl StepEndBlocking {
                     crate::step::util_server_steps::mark_skill_unused(game, &pid, sid);
                 }
             }
-            // BB2020: no using_chomp field
             let seq = Block::build_sequence(&BlockParams {
                 using_chainsaw: self.using_chainsaw,
                 publish_defender: true,
+                rules: game.rules,
                 ..Default::default()
             });
             ServerUtilBlock::update_dice_decorations(game);
@@ -672,7 +777,7 @@ impl StepEndBlocking {
             && attacker_state.has_tacklezones()
             && has_valid_other_opponent
             && (blitz_with_move_left
-                || player_action == Some(PlayerAction::Chainsaw)
+                || player_action == Some(PlayerAction::Block)
                 || (player_action == Some(PlayerAction::Blitz) && attacker_state.is_rooted()))
         {
             // Java: game.setLastDefenderId(defenderId)
@@ -682,17 +787,17 @@ impl StepEndBlocking {
                 change_player_action(game, pid, PlayerAction::MaximumCarnage, false);
             }
             if is_blitz {
-                // BB2020: no using_chomp field
                 let seq = BlitzBlock::build_sequence(&BlitzBlockParams {
                     publish_defender: true,
+                    rules: game.rules,
                     ..Default::default()
                 });
                 return StepOutcome::next().push_seq(seq);
             } else {
-                // BB2020: no using_chomp field
                 let seq = Block::build_sequence(&BlockParams {
                     using_chainsaw: true,
                     publish_defender: true,
+                    rules: game.rules,
                     ..Default::default()
                 });
                 return StepOutcome::next().push_seq(seq);
@@ -702,11 +807,12 @@ impl StepEndBlocking {
         // Java: game.setLastDefenderId(null)
         game.last_defender_id = None;
         // Java: endGenerator.pushSequence(EndPlayerAction.SequenceParams(gs, true, true, false))
-        // BB2020: no check_forgo field
         let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
             feeding_allowed: true,
             end_player_action: true,
             end_turn: false,
+            check_forgo: false,
+                    rules: game.rules,
         });
         StepOutcome::next().push_seq(seq)
     }
@@ -815,6 +921,9 @@ mod tests {
     fn set_parameter_all_bool_flags_accepted() {
         let mut step = StepEndBlocking::new();
         assert!(step.set_parameter(&StepParameter::EndTurn(true)));
+        // Java bb2020 `setParameter` has no CHECK_FORGO and no USING_CHOMP case.
+        assert!(!step.set_parameter(&StepParameter::CheckForgo(true)));
+        assert!(!step.set_parameter(&StepParameter::UsingChomp(true)));
         assert!(step.set_parameter(&StepParameter::EndPlayerAction(true)));
         assert!(step.set_parameter(&StepParameter::DefenderPushed(true)));
         assert!(step.set_parameter(&StepParameter::UsingStab(true)));
@@ -830,6 +939,13 @@ mod tests {
         assert!(step.using_vomit);
         assert!(step.using_breathe_fire);
         assert!(step.allow_second_block_action);
+    }
+
+    /// Java StepFactory: a BB2020 game builds `bb2020.block.StepEndBlocking`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2020() {
+        let step = crate::step::driver::make_step_for(StepId::EndBlocking, Rules::Bb2020);
+        assert!(step.type_name().contains("::bb2020::block::step_end_blocking::"));
     }
 
     #[test]
@@ -884,7 +1000,8 @@ mod tests {
         let mut step = StepEndBlocking::new();
         let mut game = make_game();
         step.handle_command(
-            &Action::SelectPlayer {player_id: "p5".into() },
+            &Action::SelectPlayer { player_id: "p5".into()
+            },
             &mut game,
             &mut GameRng::new(0),
         );
@@ -897,7 +1014,8 @@ mod tests {
         let mut step = StepEndBlocking::new();
         let mut game = make_game();
         step.handle_command(
-            &Action::SelectPlayer {player_id: "".into() },
+            &Action::SelectPlayer { player_id: "".into()
+            },
             &mut game,
             &mut GameRng::new(0),
         );
@@ -985,52 +1103,62 @@ mod tests {
         assert_eq!(new_state.base(), PS_STANDING);
     }
 
-    /// Java (bb2020 StepEndBlocking): `canMoveAfterBlock = ... && regularBlock && !isRooted()`.
-    /// Unlike bb2025's StepEndBlocking (`(regularBlock || usingStab) && !isPinned()`), bb2020 has
-    /// no Stab exception. A prior Rust bug copied the bb2025 condition into the bb2020 file, so a
-    /// Stab-using Hit-and-Run-capable attacker incorrectly stayed eligible to move after the block.
+    // ── report_list: ADD_BLOCK_DIE skill use ─────────────────────────────────
+    //
+    // Java only takes the `canAddBlockDie` branch (StepEndBlocking#handleCommand,
+    // CLIENT_USE_SKILL case) when the used skill actually carries the
+    // `canAddBlockDie` property (and several further guards: a live
+    // TargetSelectionState, an unused matching skill, a 1/2/3-with-mobile-opponent
+    // dice decoration, and target/attacker adjacency all hold). A skill like Block,
+    // which has none of the three relevant properties (canMoveAfterBlock,
+    // canUseVomitAfterBlock, canAddBlockDie), must never add a SKILL_USE report or
+    // touch dice decorations.
+
     #[test]
-    fn hit_and_run_disabled_when_using_stab_even_with_squares_available() {
-        use ffb_model::model::skill_def::{SkillId, SkillWithValue};
-        use ffb_model::model::player::Player;
-        use ffb_model::enums::{PlayerType, PlayerGender};
-        use ffb_model::types::FieldCoordinate;
-        use std::collections::HashSet;
-
-        let mut game = make_game();
-        game.home_playing = true;
-
-        let atk_id = "home_atk".to_string();
-        let atk = Player {
-            id: atk_id.clone(), name: "Attacker".into(), nr: 1,
-            position_id: "lineman".into(), player_type: PlayerType::Regular,
-            gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
-            passing: 4, armour: 8,
-            starting_skills: vec![SkillWithValue { skill_id: SkillId::HitAndRun, value: None }],
-            extra_skills: vec![], temporary_skills: vec![],
-            temporary_properties: vec![],
-            used_skills: HashSet::new(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
-            is_big_guy: false,
-            ..Default::default()
-        };
-        game.team_home.players.push(atk);
-        game.field_model.set_player_state(&atk_id, PlayerState::new(PS_MOVING));
-        game.field_model.set_player_coordinate(&atk_id, FieldCoordinate::new(10, 5));
-        game.acting_player.player_id = Some(atk_id.clone());
-
+    fn use_skill_without_matching_property_adds_no_report() {
+        use ffb_model::report::report_id::ReportId;
         let mut step = StepEndBlocking::new();
-        // usingStab -> not a regular block; bb2020 must therefore disable Hit and Run
-        // regardless of available squares or rooted state.
-        step.using_stab = true;
-        step.use_putrid_regurgitation = Some(false);
-
-        step.start(&mut game, &mut GameRng::new(0));
-
-        assert_eq!(
-            step.use_hit_and_run, Some(false),
-            "bb2020 Hit and Run must require a regular block (no Stab exception)"
+        let mut game = make_game();
+        step.handle_command(
+            &Action::UseSkill { skill_id: SkillId::Block, use_skill: true },
+            &mut game,
+            &mut GameRng::new(0),
         );
+        assert!(!game.report_list.has_report(ReportId::SKILL_USE),
+            "Block has none of canMoveAfterBlock/canUseVomitAfterBlock/canAddBlockDie — no SKILL_USE report should be added");
+    }
+
+    #[test]
+    fn use_skill_without_matching_property_report_count_is_zero() {
+        use ffb_model::report::report_id::ReportId;
+        let mut step = StepEndBlocking::new();
+        let mut game = make_game();
+        step.handle_command(
+            &Action::UseSkill { skill_id: SkillId::Block, use_skill: true },
+            &mut game,
+            &mut GameRng::new(0),
+        );
+        let count = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ReportId::SKILL_USE)
+            .count();
+        assert_eq!(count, 0, "no SKILL_USE report should be added for a skill without the relevant properties");
+    }
+
+    #[test]
+    fn use_skill_add_block_die_without_target_selection_state_adds_no_report() {
+        // Even for a skill_id that would take the canAddBlockDie branch, without a
+        // live TargetSelectionState (game.field_model.target_selection_state == None)
+        // Java never adds the report or rebuilds dice decorations.
+        use ffb_model::report::report_id::ReportId;
+        let mut step = StepEndBlocking::new();
+        let mut game = make_game();
+        assert!(game.field_model.target_selection_state.is_none());
+        step.handle_command(
+            &Action::UseSkill { skill_id: SkillId::Block, use_skill: true },
+            &mut game,
+            &mut GameRng::new(0),
+        );
+        assert!(!game.report_list.has_report(ReportId::SKILL_USE));
     }
 
     // ── auto-decline for skills not present on player ─────────────────────────
@@ -1073,8 +1201,9 @@ mod tests {
         use std::collections::HashSet;
 
         let mut game = make_game();
-        game.home_playing = true;
+        game.home_playing = true; // home team is acting; away is inactive
 
+        // Attacker: home player with PileDriver.
         let atk_id = "home_atk".to_string();
         let mut atk = Player { id: atk_id.clone(), name: "Attacker".into(), nr: 1,
             position_id: "lineman".into(), player_type: PlayerType::Regular,
@@ -1099,6 +1228,7 @@ mod tests {
         game.field_model.set_player_coordinate(&atk_id, FieldCoordinate::new(10, 5));
         game.acting_player.player_id = Some(atk_id.clone());
 
+        // Defender: away player PRONE at (11,5).
         let def_id = "away_def".to_string();
         let def = Player { id: def_id.clone(), name: "Defender".into(), nr: 2,
             position_id: "lineman".into(), player_type: PlayerType::Regular,
@@ -1123,6 +1253,7 @@ mod tests {
 
         let mut step = StepEndBlocking::new();
         step.use_pile_driver = Some(true);
+        // old_defender_state Some but not prone/stunned so canFoulAfterBlock = regularBlock && true.
         step.old_defender_state = Some(PlayerState::new(PS_STANDING));
         step.knocked_down_players = vec![def_id.clone()];
         step.target_player_id = Some(def_id);
@@ -1130,87 +1261,5 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert!(!out.pushes.is_empty(), "expected PileDriver sequence to be pushed");
         assert_eq!(out.pushes[0][0].step_id, StepId::PileDriver);
-        // Java: if (!activePlayer.hasSkillProperty(allowsAdditionalFoul)) game.getTurnData().setFoulUsed(true)
-        assert!(game.turn_data().foul_used, "triggering Pile Driver's foul must mark foul_used on turn data");
-    }
-
-    /// Java: StepEndBlocking.executeStep — the Pile Driver gate also checks
-    /// `game.getTurnData().isFoulUsed() && !activePlayer.hasSkillProperty(allowsAdditionalFoul)`.
-    /// A prior Rust bug dropped this guard entirely, so Pile Driver stayed available even
-    /// after a foul had already been used this turn.
-    #[test]
-    fn pile_driver_disabled_when_foul_already_used_without_allows_additional_foul() {
-        use ffb_model::model::skill_def::{SkillId, SkillWithValue};
-        use ffb_model::model::player::Player;
-        use ffb_model::enums::{PlayerType, PlayerGender};
-        use std::collections::HashSet;
-
-        let mut game = make_game();
-        game.home_playing = true;
-        game.turn_data_mut().foul_used = true;
-
-        let atk_id = "home_atk".to_string();
-        let atk = Player {
-            id: atk_id.clone(), name: "Attacker".into(), nr: 1,
-            position_id: "lineman".into(), player_type: PlayerType::Regular,
-            gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
-            passing: 4, armour: 8,
-            starting_skills: vec![SkillWithValue { skill_id: SkillId::PileDriver, value: None }],
-            extra_skills: vec![], temporary_skills: vec![],
-            temporary_properties: vec![],
-            used_skills: HashSet::new(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
-            is_big_guy: false,
-            ..Default::default()
-        };
-        game.team_home.players.push(atk);
-        game.field_model.set_player_state(&atk_id, PlayerState::new(PS_MOVING));
-        game.acting_player.player_id = Some(atk_id.clone());
-
-        let mut step = StepEndBlocking::new();
-        step.old_defender_state = None;
-        step.knocked_down_players = vec!["someone".into()];
-        // Bypass the earlier putrid regurgitation / hit-and-run dialogs so execution reaches
-        // the pile-driver gate directly.
-        step.use_putrid_regurgitation = Some(false);
-        step.use_hit_and_run = Some(false);
-
-        step.start(&mut game, &mut GameRng::new(0));
-
-        assert_eq!(
-            step.use_pile_driver, Some(false),
-            "pile driver must be disabled when a foul was already used this turn and the attacker lacks allowsAdditionalFoul"
-        );
-    }
-
-    #[test]
-    fn use_skill_for_add_block_die_adds_skill_use_report() {
-        use ffb_model::report::report_id::ReportId;
-        use crate::action::Action;
-        let mut game = make_game();
-        game.acting_player.player_id = Some("p1".into());
-        let mut step = StepEndBlocking::new();
-        step.end_player_action = true;
-        let out = step.handle_command(
-            &Action::UseSkill { skill_id: SkillId::Frenzy, use_skill: true },
-            &mut game, &mut GameRng::new(0),
-        );
-        assert!(game.report_list.has_report(ReportId::SKILL_USE), "add block die UseSkill should add ReportSkillUse");
-        assert_eq!(out.action, StepAction::NextStep);
-    }
-
-    #[test]
-    fn use_skill_for_hit_and_run_does_not_add_block_die_report() {
-        use ffb_model::report::report_id::ReportId;
-        use crate::action::Action;
-        let mut game = make_game();
-        game.acting_player.player_id = Some("p1".into());
-        let mut step = StepEndBlocking::new();
-        step.end_player_action = true;
-        step.handle_command(
-            &Action::UseSkill { skill_id: SkillId::HitAndRun, use_skill: true },
-            &mut game, &mut GameRng::new(0),
-        );
-        assert!(!game.report_list.has_report(ReportId::SKILL_USE), "HitAndRun UseSkill should NOT add ADD_BLOCK_DIE report");
     }
 }

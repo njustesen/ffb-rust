@@ -375,17 +375,8 @@ impl StepEndBlocking {
                 crate::step::util_server_steps::mark_skill_used(game, pid, sid);
             }
 
-            // bb2020 `StepEndBlocking:282-283` asks for the block kind of the forced second block:
-            //   askForBlockKind = UtilCards.hasUnusedSkillWithProperty(player, providesBlockAlternative)
-            //     || (hasUnusedSkillWithProperty(player, providesBlockAlternativeDuringBlitz) && isBlitz)
-            // (Player overload: the player's own used skills, temporary ones included -- a Stiletto
-            // Stab on a Frenzy Ulfwerener, norse bb2020 seed 1 i=108). bb2025 passes `false`.
-            let ask_for_block_kind = game.rules == ffb_model::enums::Rules::Bb2020
-                && attacker_id.as_deref().and_then(|id| game.player(id)).map(|p| {
-                    p.has_unused_skill_with_property_in(game.rules, NamedProperties::PROVIDES_BLOCK_ALTERNATIVE)
-                        || (is_blitz && p.has_unused_skill_with_property_in(
-                            game.rules, NamedProperties::PROVIDES_BLOCK_ALTERNATIVE_DURING_BLITZ))
-                }).unwrap_or(false);
+            // Java bb2025 passes `false` (bb2020's class asks for the block kind here).
+            let ask_for_block_kind = false;
 
             if is_blitz {
                 // Java: blitzBlockGenerator.pushSequence(BlitzBlock.SequenceParams(gs, defenderId, usingStab, true, null, askForBlockKind))
@@ -478,16 +469,7 @@ impl StepEndBlocking {
         // attacker has no allowsAdditionalFoul; bb2025's class has no such term. BB2020 runs this
         // shared file (only BB2016 routes to its own), so it offered a second foul Java never
         // shows (BACKLOG §M phase 2: slann_sk bb2020 seed 15).
-        let foul_spent = game.rules == ffb_model::enums::Rules::Bb2020
-            && game.turn_data().foul_used
-            && !attacker_id.as_deref()
-                .and_then(|id| game.player(id))
-                .map(|p| p.has_skill_property(NamedProperties::ALLOWS_ADDITIONAL_FOUL))
-                .unwrap_or(false);
-        if !can_foul_after_block || self.knocked_down_players.is_empty()
-            || foul_spent
-            || game.turn_mode == TurnMode::Blitz
-        {
+        if !can_foul_after_block || self.knocked_down_players.is_empty() || game.turn_mode == TurnMode::Blitz {
             self.use_pile_driver = Some(false);
         }
 
@@ -661,13 +643,6 @@ impl StepEndBlocking {
                 result.player_results.entry(pid.to_string()).or_default().fouls += 1;
                 // Java bb2020.StepEndBlocking:377-379 (absent in bb2025): the Pile Driver foul
                 // spends the turn's foul unless the attacker has allowsAdditionalFoul.
-                if game.rules == ffb_model::enums::Rules::Bb2020
-                    && !game.player(pid)
-                        .map(|p| p.has_skill_property(NamedProperties::ALLOWS_ADDITIONAL_FOUL))
-                        .unwrap_or(false)
-                {
-                    game.turn_data_mut().foul_used = true;
-                }
             }
             // Java: pileDriver.pushSequence(new PileDriver.SequenceParams(getGameState(), targetPlayerId))
             let seq = PileDriver::build_sequence(&PileDriverParams {

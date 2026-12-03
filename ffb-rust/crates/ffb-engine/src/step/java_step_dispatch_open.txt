@@ -11,7 +11,6 @@ BRIBES	bb2016	java=bb2016/StepBribes	rust=bb2025/StepBribes
 DISPATCH_SCATTER_PLAYER	bb2020	java=bb2020/StepDispatchScatterPlayer	rust=bb2025/StepDispatchScatterPlayer
 DROP_FALLING_PLAYERS	bb2016	java=action/StepDropFallingPlayers	rust=bb2025/StepDropFallingPlayers
 DROP_FALLING_PLAYERS	bb2020	java=action/StepDropFallingPlayers	rust=bb2025/StepDropFallingPlayers
-END_BLOCKING	bb2020	java=bb2020/StepEndBlocking	rust=bb2025/StepEndBlocking
 END_BOMB	bb2016	java=bb2016/StepEndBomb	rust=mixed/StepEndBomb
 END_FEEDING	bb2016	java=bb2016/StepEndFeeding	rust=bb2025/StepEndFeeding
 END_INDUCEMENT	bb2016	java=bb2016/StepEndInducement	rust=bb2025/StepEndInducement
