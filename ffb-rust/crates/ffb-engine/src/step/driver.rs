@@ -169,7 +169,7 @@ pub fn make_step(id: StepId) -> Box<dyn Step> {
         StepId::InitInducement         => Box::new(step_init_inducement::StepInitInducement::default()),
         StepId::EndInducement          => Box::new(step_end_inducement::StepEndInducement::new(false)),
         StepId::ThrowARock             => Box::new(step_throw_a_rock::StepThrowARock::new(false)),
-        StepId::WeatherMage            => Box::new(step_weather_mage::StepWeatherMage::new()),
+        StepId::WeatherMage            => Box::new(crate::step::mixed::inducements::step_weather_mage::StepWeatherMage::new()),
         // ── Multi-block ──────────────────────────────────────────────────────
         StepId::MultipleBlockFork      => Box::new(step_multiple_block_fork::StepMultipleBlockFork::new(vec![])),
         StepId::BlockRollMultiple      => Box::new(step_block_roll_multiple::StepBlockRollMultiple::new()),

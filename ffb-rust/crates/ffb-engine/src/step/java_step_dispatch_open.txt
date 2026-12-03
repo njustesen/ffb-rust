@@ -20,5 +20,3 @@ INIT_SCATTER_PLAYER	bb2020	java=bb2020/StepInitScatterPlayer	rust=bb2025/StepIni
 INIT_SELECTING	bb2020	java=bb2020/StepInitSelecting	rust=bb2025/StepInitSelecting
 PASS	bb2016	java=bb2016/StepPass	rust=bb2025/StepPass
 RIGHT_STUFF	bb2020	java=bb2020/StepRightStuff	rust=bb2025/StepRightStuff
-WEATHER_MAGE	bb2020	java=mixed/StepWeatherMage	rust=bb2025/StepWeatherMage
-WEATHER_MAGE	bb2025	java=mixed/StepWeatherMage	rust=bb2025/StepWeatherMage

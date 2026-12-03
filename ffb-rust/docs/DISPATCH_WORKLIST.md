@@ -7,39 +7,23 @@ Every step and edition where `make_step_for` builds another class than Java's `S
 that edition and the Java class whose port serves it today; `twin` = the Rust file of the edition's
 class with its code lines against the Java class's.
 
-**40 open rows: 0 with identical Java code, 1 that differ by 1-20 lines, 39 larger; 4 have no Rust twin file.**
+**22 open rows: 0 with identical Java code, 1 that differ by 1-20 lines, 21 larger; 0 have no Rust twin file.**
 
 | java diff | step | edition | Java class | served today by the port of | Rust twin | twin / Java lines |
 |---:|---|---|---|---|---|---:|
 | 15 | END_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepEndScatterPlayer.java` | `bb2025/ttm/StepEndScatterPlayer.java` | `bb2020/ttm/step_end_scatter_player.rs` | 83 / 98 |
-| 22 | BLOCK_BALL_AND_CHAIN | bb2016 | `bb2016/block/StepBlockBallAndChain.java` | `mixed/block/StepBlockBallAndChain.java` | `bb2016/block/step_block_ball_and_chain.rs` | 55 / 72 |
-| 23 | WIZARD | bb2016 | `bb2016/StepWizard.java` | `mixed/StepWizard.java` | `bb2016/step_wizard.rs` | 148 / 146 |
-| 27 | SPECIAL_EFFECT | bb2020 | `bb2020/StepSpecialEffect.java` | `bb2025/special/StepSpecialEffect.java` | `bb2020/step_special_effect.rs` | 178 / 143 |
 | 28 | DISPATCH_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepDispatchScatterPlayer.java` | `bb2025/ttm/StepDispatchScatterPlayer.java` | `bb2020/ttm/step_dispatch_scatter_player.rs` | 84 / 113 |
 | 30 | END_FEEDING | bb2016 | `bb2016/StepEndFeeding.java` | `bb2025/shared/StepEndFeeding.java` | `bb2016/step_end_feeding.rs` | 79 / 76 |
 | 37 | BLITZ_TURN | bb2016 | `bb2016/StepBlitzTurn.java` | `bb2025/kickoff/StepBlitzTurn.java` | `bb2016/step_blitz_turn.rs` | 63 / 76 |
 | 37 | END_INDUCEMENT | bb2016 | `bb2016/StepEndInducement.java` | `bb2025/inducements/StepEndInducement.java` | `bb2016/step_end_inducement.rs` | 97 / 90 |
-| 39 | SWOOP | bb2016 | `mixed/ttm/StepSwoop.java` | `bb2025/ttm/StepSwoop.java` | `mixed/ttm/step_swoop.rs` | 107 / 162 |
-| 39 | SWOOP | bb2020 | `mixed/ttm/StepSwoop.java` | `bb2025/ttm/StepSwoop.java` | `mixed/ttm/step_swoop.rs` | 107 / 162 |
-| 40 | SPECIAL_EFFECT | bb2016 | `bb2016/StepSpecialEffect.java` | `bb2025/special/StepSpecialEffect.java` | `bb2016/step_special_effect.rs` | 172 / 126 |
-| 41 | PASS_BLOCK | bb2016 | `bb2016/pass/StepPassBlock.java` | `mixed/pass/StepPassBlock.java` | `bb2016/pass/step_pass_block.rs` | 70 / 236 |
 | 48 | END_THROW_TEAM_MATE | bb2020 | `bb2020/ttm/StepEndThrowTeamMate.java` | `bb2025/ttm/StepEndThrowTeamMate.java` | `bb2020/ttm/step_end_throw_team_mate.rs` | 127 / 138 |
 | 51 | INIT_FEEDING | bb2016 | `bb2016/StepInitFeeding.java` | `bb2025/shared/StepInitFeeding.java` | `bb2016/step_init_feeding.rs` | 147 / 146 |
 | 52 | END_BOMB | bb2016 | `bb2016/special/StepEndBomb.java` | `mixed/special/StepEndBomb.java` | `bb2016/special/step_end_bomb.rs` | 81 / 80 |
-| 54 | BLOOD_LUST | bb2016 | `bb2016/StepBloodLust.java` | `bb2025/shared/StepBloodLust.java` | `bb2016/step_blood_lust.rs` | 126 / 57 |
 | 54 | RIGHT_STUFF | bb2020 | `bb2020/ttm/StepRightStuff.java` | `bb2025/ttm/StepRightStuff.java` | `bb2020/ttm/step_right_stuff.rs` | 243 / 182 |
 | 60 | INIT_INDUCEMENT | bb2016 | `bb2016/StepInitInducement.java` | `bb2025/inducements/StepInitInducement.java` | `bb2016/step_init_inducement.rs` | 103 / 141 |
 | 61 | INIT_SELECTING | bb2020 | `bb2020/shared/StepInitSelecting.java` | `bb2025/shared/StepInitSelecting.java` | `bb2020/shared/step_init_selecting.rs` | 187 / 442 |
-| 84 | STAND_UP | bb2016 | `bb2016/StepStandUp.java` | `bb2025/move/StepStandUp.java` | `bb2016/step_stand_up.rs` | 161 / 131 |
-| 86 | MOVE_BALL_AND_CHAIN | bb2016 | `bb2016/move/StepMoveBallAndChain.java` | `mixed/move/StepMoveBallAndChain.java` | `bb2016/move_/step_move_ball_and_chain.rs` | 150 / 119 |
 | 94 | INIT_BOMB | bb2016 | `bb2016/special/StepInitBomb.java` | `bb2025/special/StepInitBomb.java` | `bb2016/special/step_init_bomb.rs` | 86 / 134 |
-| 97 | BRIBES | bb2016 | `bb2016/foul/StepBribes.java` | `bb2025/foul/StepBribes.java` | `bb2016/foul/step_bribes.rs` | 136 / 152 |
-| 100 | INTERCEPT | bb2016 | `bb2016/pass/StepIntercept.java` | `bb2025/pass/StepIntercept.java` | `bb2016/pass/step_intercept.rs` | 244 / 155 |
-| 105 | SWARMING | bb2016 | `mixed/kickoff/StepSwarming.java` | `bb2025/kickoff/StepSwarming.java` | `mixed/kickoff/step_swarming.rs` | 201 / 81 |
-| 105 | SWARMING | bb2020 | `mixed/kickoff/StepSwarming.java` | `bb2025/kickoff/StepSwarming.java` | `mixed/kickoff/step_swarming.rs` | 201 / 81 |
 | 107 | END_PASSING | bb2016 | `bb2016/pass/StepEndPassing.java` | `bb2025/pass/StepEndPassing.java` | `bb2016/pass/step_end_passing.rs` | 217 / 169 |
-| 110 | DROP_FALLING_PLAYERS | bb2016 | `action/block/StepDropFallingPlayers.java` | `bb2025/shared/StepDropFallingPlayers.java` | **none** | 0 / 67 |
-| 110 | DROP_FALLING_PLAYERS | bb2020 | `action/block/StepDropFallingPlayers.java` | `bb2025/shared/StepDropFallingPlayers.java` | **none** | 0 / 67 |
 | 162 | END_TURN | bb2020 | `bb2020/StepEndTurn.java` | `bb2025/StepEndTurn.java` | `bb2020/step_end_turn.rs` | 312 / 823 |
 | 203 | INIT_SCATTER_PLAYER | bb2020 | `bb2020/ttm/StepInitScatterPlayer.java` | `bb2025/ttm/StepInitScatterPlayer.java` | `bb2020/ttm/step_init_scatter_player.rs` | 229 / 232 |
 | 266 | PASS | bb2016 | `bb2016/pass/StepPass.java` | `bb2025/pass/StepPass.java` | `bb2016/pass/step_pass.rs` | 251 / 235 |
@@ -49,5 +33,3 @@ class with its code lines against the Java class's.
 | 385 | APPLY_KICKOFF_RESULT | bb2020 | `bb2020/StepApplyKickoffResult.java` | `bb2025/kickoff/StepApplyKickoffResult.java` | `bb2020/step_apply_kickoff_result.rs` | 625 / 614 |
 | 567 | APOTHECARY_MULTIPLE | bb2020 | `bb2020/multiblock/StepApothecaryMultiple.java` | `bb2025/mutliblock/StepApothecaryMultiple.java` | `bb2020/multiblock/step_apothecary_multiple.rs` | 237 / 367 |
 | 582 | END_TURN | bb2016 | `bb2016/StepEndTurn.java` | `bb2025/StepEndTurn.java` | `bb2016/step_end_turn.rs` | 298 / 549 |
-| ? | WEATHER_MAGE | bb2020 | `mixed/inducements/StepWeatherMage.java` | `?` | **none** | 0 / 86 |
-| ? | WEATHER_MAGE | bb2025 | `mixed/inducements/StepWeatherMage.java` | `?` | **none** | 0 / 86 |

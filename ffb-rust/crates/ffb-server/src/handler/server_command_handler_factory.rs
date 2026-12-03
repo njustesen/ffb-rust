@@ -1511,7 +1511,7 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
         AnyClientCommand::ClientSelectWeather(w) => {
             let name = w.weather_name.ok_or_else(|| missing("weatherName"))?;
             let weather = ffb_model::enums::Weather::all().iter().copied()
-                .find(|x| ffb_engine::step::bb2025::inducements::step_weather_mage::java_weather_constant(*x) == name)
+                .find(|x| ffb_engine::step::mixed::inducements::step_weather_mage::java_weather_constant(*x) == name)
                 .ok_or_else(|| DecodeError::NotImplemented(format!("weather {name}")))?;
             Ok(Action::SelectWeather { weather })
         }

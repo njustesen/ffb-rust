@@ -1558,7 +1558,7 @@ impl Agent for RandomAgent {
             // §Q3.2 Weather Mage choice: the option whose Java constant name (the dialog's key)
             // sorts first, zero draws (ParityRunner SELECT_WEATHER arm, same rule).
             Some(AgentPrompt::SelectWeather { options }) => {
-                use crate::step::bb2025::inducements::step_weather_mage::java_weather_constant;
+                use crate::step::mixed::inducements::step_weather_mage::java_weather_constant;
                 match options.iter().min_by_key(|w| java_weather_constant(**w)) {
                     Some(w) => Action::SelectWeather { weather: *w },
                     None => Action::Acknowledge,
