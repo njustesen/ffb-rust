@@ -142,15 +142,12 @@ impl Step for StepSwoop {
                     .unwrap_or(game.home_playing);
                 let to = if is_home_player { *coord } else { coord.transform() };
                 self.coordinate_to = Some(to);
-                if game.rules == Rules::Bb2025 {
-                    // Java bb2025 StepSwoop: executeSwoop() → bb2025 SwoopBehaviour hook.
-                    return self.execute_swoop_bb2025(game, rng);
-                }
-                return self.execute_swoop(game, rng, to);
+                // Java bb2025 StepSwoop: executeSwoop() → bb2025 SwoopBehaviour hook.
+                return self.execute_swoop_bb2025(game, rng);
             }
             // Java bb2025 StepSwoop CLIENT_USE_RE_ROLL: reRollSource / reRolledAction from the
             // command, then executeSwoop(). A declined offer carries no source.
-            Action::UseReRoll { use_reroll } if game.rules == Rules::Bb2025 => {
+            Action::UseReRoll { use_reroll } => {
                 self.re_rolled_action = Some("SWOOP_DIRECTION".into());
                 if !*use_reroll {
                     self.re_roll_source = None;
@@ -218,39 +215,6 @@ impl StepSwoop {
         }
     }
 
-    /// Java `bb2020/SwoopBehaviour.handleExecuteStepHook` (the bb2016 twin is the same shape): the
-    /// chosen square only picks the TEMPLATE direction — the actual deflection is a throw-in
-    /// direction roll interpreted against it, so a swoop still spreads over three directions.
-    fn execute_swoop(
-        &mut self, game: &mut Game, rng: &mut GameRng, to: ffb_model::types::FieldCoordinate,
-    ) -> StepOutcome {
-        use ffb_mechanics::throw_in_mechanic::ThrowInMechanic;
-        let player_id = match self.thrown_player_id.as_deref() {
-            Some(id) => id.to_string(),
-            None => return StepOutcome::next(),
-        };
-        let from = game.field_model.player_coordinate(&player_id)
-            .unwrap_or(self.coordinate_from.unwrap_or(to));
-        self.coordinate_from = Some(from);
-
-        // Java: rollThrowInDirection() — a d6, drawn BEFORE the direction is interpreted.
-        let roll = rng.d6();
-        let template = if from.x < to.x {
-            Direction::East
-        } else if from.x > to.x {
-            Direction::West
-        } else if from.y < to.y {
-            Direction::South
-        } else {
-            Direction::North
-        };
-        // Any edition's impl serves: the Direction-template interpretation is defined once on the
-        // trait and is identical across rulesets.
-        let mechanic = ffb_mechanics::bb2020::throw_in_mechanic::ThrowInMechanic::new();
-        let direction = mechanic.interpret_throw_in_direction_roll_with_template(template, roll);
-        StepOutcome::next().publish(StepParameter::Direction(direction))
-    }
-
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: thrownPlayer = game.getPlayerById(state.thrownPlayerId)
         // Java: if (thrownPlayer == null || state.thrownPlayerCoordinate == null) -> NEXT_STEP
@@ -278,10 +242,6 @@ impl StepSwoop {
         // declined and moved on while Java sat waiting for a square that never came, spinning until
         // the harness abandoned the game (`STUCK_STEP: SWOOP`, goblin bb2020 seeds 9/29/31/...,
         // reachable only once BB2020 could throw a Doom Diver at all).
-        let legacy_swoop = game.rules != Rules::Bb2025;
-        if legacy_swoop {
-            self.using_swoop = Some(true);
-        }
         if self.using_swoop.is_none() {
             // Java shows the dialog UNCONDITIONALLY (thrownPlayer.getSkillWithProperty(
             // ttmScattersInSingleDirection)); the step is only pushed for Swoop players, so the
