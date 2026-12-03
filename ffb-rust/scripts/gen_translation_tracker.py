@@ -186,6 +186,15 @@ def driver_verdict(crate: str, rust_path: str) -> str:
     parent, name = module.rsplit("::", 1)
     if module in driver or (parent in globbed and re.search(rf"\b{name}::", driver)):
         return "live"
+    # The driver also names a step by its re-exported struct: `crate::step::bb2016::StepPushback`,
+    # or a bare `StepMasterChef::new()` under a glob import of the folder (or of a parent folder).
+    struct = "".join(p.capitalize() for p in name.split("_"))
+    parts = parent.split("::")
+    ancestors = ["::".join(parts[:k]) for k in range(len(parts), 0, -1)]
+    if any(re.search(rf"\b{re.escape(a)}::{struct}\b", driver) for a in ancestors):
+        return "live"
+    if any(a in globbed for a in ancestors) and re.search(rf"(?<![:\w]){struct}::", driver):
+        return "live"
     return "dead twin"
 
 
