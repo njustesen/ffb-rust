@@ -22,10 +22,10 @@ use ffb_model::util::rng::GameRng;
 use ffb_model::report::report_bomb_out_of_bounds::ReportBombOutOfBounds;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-// The SpecialEffect sequence every live edition builds (the shared generator), not the
-// never-run `generator::bb2016` copy.
-use crate::step::generator::bb2025::SpecialEffect as SpecialEffectGenerator;
-use crate::step::generator::bb2025::special_effect::SpecialEffectParams;
+// Java: `factory.forName(SequenceGenerator.Type.SpecialEffect.name())` in a BB2016 game is
+// `generator.bb2016.SpecialEffect` (SPECIAL_EFFECT, APOTHECARY, NEXT_STEP; no PLACE_BALL, no
+// STEADY_FOOTING).
+use crate::step::generator::bb2016::special_effect::{SpecialEffect as SpecialEffectGenerator, SpecialEffectParams};
 
 /// Java: `StepInitBomb` (bb2016/special).
 pub struct StepInitBomb {
@@ -104,8 +104,8 @@ impl StepInitBomb {
                     // (no roll); only players on adjacent squares roll for effect.
                     let roll_for_effect = player_coord != coord;
                     let seq = SpecialEffectGenerator::build_sequence(&SpecialEffectParams {
-                        special_effect_key: "BOMB".into(),
-                        player_id,
+                        special_effect: Some("BOMB".to_string()),
+                        player_id: Some(player_id),
                         roll_for_effect,
                     });
                     out = out.push_seq(seq);

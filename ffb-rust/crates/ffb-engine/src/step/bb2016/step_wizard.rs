@@ -26,11 +26,8 @@ use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
 use crate::action::{Action, WizardSpellChoice};
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::generator::bb2020::special_effect::{
-    SpecialEffect as SeGen2020, SpecialEffectParams as SeParams2020,
-};
-use crate::step::generator::bb2025::special_effect::{
-    SpecialEffect as SeGen2025, SpecialEffectParams as SeParams2025,
+use crate::step::generator::bb2016::special_effect::{
+    SpecialEffect as SeGen2016, SpecialEffectParams as SeParams2016,
 };
 use crate::step::generator::sequence::SequenceStep;
 
@@ -189,20 +186,15 @@ impl StepWizard {
     }
 }
 
-/// Build the edition-specific SpecialEffect step sequence.
-fn build_spell_seq(rules: Rules, spell_name: &str, player_id: &str) -> Vec<SequenceStep> {
-    match rules {
-        Rules::Bb2025 => SeGen2025::build_sequence(&SeParams2025 {
-            special_effect_key: spell_name.to_string(),
-            player_id: player_id.to_string(),
-            roll_for_effect: true,
-        }),
-        _ => SeGen2020::build_sequence(&SeParams2020 {
-            special_effect_key: spell_name.to_string(),
-            player_id: player_id.to_string(),
-            roll_for_effect: true,
-        }),
-    }
+/// Java: `factory.forName(SequenceGenerator.Type.SpecialEffect.name())` in a BB2016 game is
+/// `generator.bb2016.SpecialEffect`: SPECIAL_EFFECT, APOTHECARY(SPECIAL_EFFECT), NEXT_STEP.
+/// No PLACE_BALL and no STEADY_FOOTING (those are the bb2020 / bb2025 generators').
+fn build_spell_seq(_rules: Rules, spell_name: &str, player_id: &str) -> Vec<SequenceStep> {
+    SeGen2016::build_sequence(&SeParams2016 {
+        special_effect: Some(spell_name.to_string()),
+        player_id: Some(player_id.to_string()),
+        roll_for_effect: true,
+    })
 }
 
 impl Default for StepWizard {
