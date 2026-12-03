@@ -1,7 +1,5 @@
-APOTHECARY_MULTIPLE	bb2020	java=bb2020/StepApothecaryMultiple	rust=bb2025/StepApothecaryMultiple
 APPLY_KICKOFF_RESULT	bb2020	java=bb2020/StepApplyKickoffResult	rust=bb2025/StepApplyKickoffResult
 BLITZ_TURN	bb2016	java=bb2016/StepBlitzTurn	rust=bb2025/StepBlitzTurn
-BLOCK_ROLL_MULTIPLE	bb2020	java=bb2020/StepBlockRollMultiple	rust=bb2025/StepBlockRollMultiple
 DISPATCH_SCATTER_PLAYER	bb2020	java=bb2020/StepDispatchScatterPlayer	rust=bb2025/StepDispatchScatterPlayer
 END_BOMB	bb2016	java=bb2016/StepEndBomb	rust=mixed/StepEndBomb
 END_FEEDING	bb2016	java=bb2016/StepEndFeeding	rust=bb2025/StepEndFeeding

@@ -165,14 +165,8 @@ impl StepApothecaryMultiple {
     fn apothecary_types(game: &Game, player_id: &str, state: Option<PlayerState>) -> Vec<ffb_model::enums::ApothecaryType> {
         use ffb_mechanics::apothecary_mechanic::ApothecaryMechanic as _;
         match (game.player(player_id), state) {
-            (Some(defender), Some(ps)) => match game.rules {
-                ffb_model::enums::Rules::Bb2016 => ffb_mechanics::bb2016::apothecary_mechanic::ApothecaryMechanic::new()
-                    .apothecary_types(game, defender, ps),
-                ffb_model::enums::Rules::Bb2020 => ffb_mechanics::bb2020::apothecary_mechanic::ApothecaryMechanic::new()
-                    .apothecary_types(game, defender, ps),
-                _ => ffb_mechanics::bb2025::apothecary_mechanic::ApothecaryMechanic::new()
-                    .apothecary_types(game, defender, ps),
-            },
+            (Some(defender), Some(ps)) => ffb_mechanics::bb2025::apothecary_mechanic::ApothecaryMechanic::new()
+                .apothecary_types(game, defender, ps),
             _ => Vec::new(),
         }
     }
@@ -215,7 +209,6 @@ impl StepApothecaryMultiple {
         // Phase 1: Regeneration — for each injury, roll Regeneration if player has the skill.
         // Successful regeneration: remove from injury_results (injury nullified).
         // Failed: move to regeneration_failed_results for apothecary processing.
-        let bb2025 = game.rules == ffb_model::enums::Rules::Bb2025;
         let first_pass = !self.regeneration_done;
         self.regeneration_done = true;
         if first_pass {
@@ -224,76 +217,38 @@ impl StepApothecaryMultiple {
             // setAlreadyReported(false) so the post-regeneration pass reports the cas part.
             // Missing, a multi-block's knockdowns wrote no injury reports at all (Grim Ironjaw,
             // dwarf vs slann_fumbbl bb2025 seed 1).
-            if bb2025 {
-                for r in self.injury_results.iter_mut() {
-                    r.report(game);
-                    r.set_already_reported(false);
-                }
-            } else {
-                // Java bb2020/multiblock/StepApothecaryMultiple.executeStep groups by status and
-                // reports the DO_REQUEST group (`injuryResult.report(this)` before the apothecary
-                // question), then the NO_APOTHECARY group — both ahead of the regeneration roll
-                // (halfling vs necromantic bb2020 seed 2: Grim Ironjaw's two POWs).
-                for r in self.injury_results.iter_mut() {
-                    if r.injury_context().apothecary_status == ApothecaryStatus::DoRequest {
-                        r.report(game);
-                    }
-                }
-                // With an apothecary left Java shows DialogUseApothecariesParameter and returns;
-                // the declined answer re-runs executeStep, whose DO_NOT_USE_APOTHECARY group adds
-                // `ReportApothecaryRoll(defender, null, null, null, null, casualtyModifiers)` before
-                // the NO_APOTHECARY reports (Grim Ironjaw vs a halfling team with an apothecary,
-                // old_world_alliance_ogre vs halfling bb2020 seed 2). Headless declines.
-                let apos_left = self.team_id.as_ref().map(|t| {
-                    let total = if *t == game.team_home.id { game.team_home.apothecaries } else { game.team_away.apothecaries };
-                    total - self.apos_used > 0
-                }).unwrap_or(false);
-                if apos_left {
-                    let declined: Vec<(Option<String>, Vec<String>)> = self.injury_results.iter()
-                        .filter(|r| r.injury_context().apothecary_status == ApothecaryStatus::DoRequest)
-                        .map(|r| (r.injury_context().defender_id.clone(),
-                                  r.injury_context().casualty_modifiers.iter().map(|m| m.name.to_string()).collect()))
-                        .collect();
-                    for (defender, mods) in declined {
-                        game.report_list.add(ReportApothecaryRoll::new(defender, vec![], None, None, None, mods));
-                    }
-                }
-                for r in self.injury_results.iter_mut() {
-                    if r.injury_context().apothecary_status == ApothecaryStatus::NoApothecary {
-                        r.report(game);
-                    }
-                }
+            for r in self.injury_results.iter_mut() {
+                r.report(game);
+                r.set_already_reported(false);
             }
             let mut results_to_keep = Vec::new();
             let drained: Vec<Box<InjuryResult>> = self.injury_results.drain(..).collect();
             for r in drained {
                 let player_id = r.injury_context().defender_id.clone();
-                if bb2025 {
-                    // Java bb2025 regenerationHandled: results are grouped by
-                    // `canRollToSaveFromInjury && injuryType.canUseApo()`; the others pass
-                    // regeneration untouched. A casualty that regenerates is cured; one that fails
-                    // with a re-roll (Regeneration inducement or team re-roll) left stays
-                    // PRE-regeneration for the re-roll question below; any other passes.
-                    let mut r = r;
-                    let can_regen = player_id.as_deref().and_then(|id| game.player(id))
-                        .map(|p| p.has_skill_property(ffb_model::model::property::named_properties::NamedProperties::CAN_ROLL_TO_SAVE_FROM_INJURY))
-                        .unwrap_or(false) && r.injury_context().can_use_apo;
-                    let ctx_state = r.injury_context().injury;
-                    let is_casualty = ctx_state.map(|s| s.is_casualty()).unwrap_or(false);
-                    match (player_id.as_deref(), ctx_state) {
-                        (Some(pid), Some(state)) if can_regen && is_casualty => {
-                            if crate::step::util_server_injury::handle_regeneration_with_state(game, rng, pid, state, false).0 {
-                                continue; // regenerated: the injury is nullified
-                            }
-                            if !self.regeneration_re_rolls_available(game, pid) {
-                                r.passed_regeneration();
-                            }
+                // Java bb2025 regenerationHandled: results are grouped by
+                // `canRollToSaveFromInjury && injuryType.canUseApo()`; the others pass
+                // regeneration untouched. A casualty that regenerates is cured; one that fails
+                // with a re-roll (Regeneration inducement or team re-roll) left stays
+                // PRE-regeneration for the re-roll question below; any other passes.
+                let mut r = r;
+                let can_regen = player_id.as_deref().and_then(|id| game.player(id))
+                    .map(|p| p.has_skill_property(ffb_model::model::property::named_properties::NamedProperties::CAN_ROLL_TO_SAVE_FROM_INJURY))
+                    .unwrap_or(false) && r.injury_context().can_use_apo;
+                let ctx_state = r.injury_context().injury;
+                let is_casualty = ctx_state.map(|s| s.is_casualty()).unwrap_or(false);
+                match (player_id.as_deref(), ctx_state) {
+                    (Some(pid), Some(state)) if can_regen && is_casualty => {
+                        if crate::step::util_server_injury::handle_regeneration_with_state(game, rng, pid, state, false).0 {
+                            continue; // regenerated: the injury is nullified
                         }
-                        _ => r.passed_regeneration(),
+                        if !self.regeneration_re_rolls_available(game, pid) {
+                            r.passed_regeneration();
+                        }
                     }
-                    results_to_keep.push(r);
-                    continue;
+                    _ => r.passed_regeneration(),
                 }
+                results_to_keep.push(r);
+                continue;
                 // Java `regenerationHandled`: `injuryContext.isCasualty() && handleRegeneration(this,
                 // player, injuryContext.getPlayerState())` -- the CONTEXT's state; the injury has
                 // not been applied to the field yet. Rust read the field state (not a casualty
@@ -342,15 +297,13 @@ impl StepApothecaryMultiple {
 
         // Java bb2025 `if (!regenerationHandled()) { CONTINUE; return; }`: a failed Regeneration
         // that can still be re-rolled is put to the coach first.
-        if bb2025 {
-            if let Some(out) = self.ask_for_regeneration_re_rolls(game) {
-                return out;
-            }
+        if let Some(out) = self.ask_for_regeneration_re_rolls(game) {
+            return out;
         }
 
         // Java bb2025 executeStep: `regenerationFailedResults.forEach(result -> result.report(this))`
         // — "only report cas rolls" (preRegeneration is now false: EVERYTHING_BUT_CAS).
-        if bb2025 && !self.post_regeneration_reported {
+        if !self.post_regeneration_reported {
             self.post_regeneration_reported = true;
             for r in self.injury_results.iter_mut() {
                 r.report(game);
@@ -423,10 +376,9 @@ impl StepApothecaryMultiple {
             || status == ApothecaryStatus::ResultChoice;
         // bb2025 `applyTo(this, false)`; bb2020 `injuryResult.applyTo(this)` -- WITH the
         // statistics, casualty SPPs and the blood spot.
-        let update_stats = game.rules != ffb_model::enums::Rules::Bb2025;
         for r in &self.injury_results {
             if applied(r.injury_context().apothecary_status) {
-                r.apply_to_with_stats(game, update_stats);
+                r.apply_to_with_stats(game, false);
             }
         }
         // Java walks `regenerationFailedResults` for Getting Even and Raise Dead after applying.
@@ -449,11 +401,7 @@ impl StepApothecaryMultiple {
                 // from the bb2020 sibling which uses PlayerState.RESERVE here.
                 let player_id = self.injury_results[0].injury_context().defender_id.clone().unwrap_or_default();
                 if let Some(ps) = game.field_model.player_state(&player_id) {
-                    let base = if game.rules == ffb_model::enums::Rules::Bb2020 {
-                        ffb_model::enums::PS_RESERVE
-                    } else {
-                        PS_PRONE
-                    };
+                    let base = PS_PRONE;
                     game.field_model.set_player_state(&player_id, ps.change_base(base));
                 }
                 {
@@ -488,9 +436,6 @@ impl StepApothecaryMultiple {
             }
         }
 
-        if !bb2025 {
-            return StepOutcome::next();
-        }
 
         // Java: an SI caused by an attacker whose position carries keywords the defender can get
         // even with joins gettingEvenResults (keywords per result in availableKeyWordsMap).

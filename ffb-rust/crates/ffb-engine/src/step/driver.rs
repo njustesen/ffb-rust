@@ -484,6 +484,10 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
                 return Box::new(crate::step::bb2020::shared::step_blood_lust::StepBloodLust::new(String::new())),
             StepId::MultipleBlockFork =>
                 return Box::new(crate::step::bb2020::multiblock::step_multiple_block_fork::StepMultipleBlockFork::new(vec![])),
+            StepId::BlockRollMultiple =>
+                return Box::new(crate::step::bb2020::multiblock::step_block_roll_multiple::StepBlockRollMultiple::new()),
+            StepId::ApothecaryMultiple =>
+                return Box::new(crate::step::bb2020::multiblock::step_apothecary_multiple::StepApothecaryMultiple::default()),
             StepId::Followup =>
                 return Box::new(crate::step::bb2020::block::step_followup::StepFollowup::new()),
             StepId::HailMaryPass =>

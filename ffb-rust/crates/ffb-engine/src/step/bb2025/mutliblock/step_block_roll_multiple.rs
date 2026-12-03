@@ -40,7 +40,70 @@ use ffb_model::report::report_block_roll::ReportBlockRoll;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::step::framework::{Step, StepId, StepOutcome, StepParameter};
-use crate::step::bb2020::multiblock::step_block_roll_multiple::generate_block_evaluation_sequence;
+use crate::step::framework::SequenceStep;
+use crate::step::generator::sequence::{Sequence, labels};
+
+/// Java: bb2025 `StepBlockRollMultiple.generateBlockEvaluationSequence(BlockRoll)`.
+///
+/// Builds the per-target block evaluation step sequence and returns the sequence steps plus
+/// the parameters to publish. STEADY_FOOTING(DEFENDER) and STEADY_FOOTING(ATTACKER) sit
+/// between DROP_FALLING_PLAYERS and HANDLE_DROP_PLAYER_CONTEXT (the bb2020 class has neither).
+pub fn generate_block_evaluation_sequence(roll: &BlockRoll, params_to_consume: &[std::mem::Discriminant<StepParameter>]) -> (Vec<SequenceStep>, Vec<StepParameter>) {
+    use ffb_model::enums::ApothecaryMode;
+    let mut seq = Sequence::new();
+
+    seq.add(StepId::SetDefender, vec![
+        StepParameter::BlockDefenderId(roll.target_id.clone().unwrap_or_default()),
+    ]);
+
+    seq.add(StepId::BlockChoice, vec![
+        StepParameter::GotoLabelOnDodge(labels::DODGE_BLOCK.into()),
+        StepParameter::GotoLabelOnJuggernaut(labels::BOTH_DOWN.into()),
+        StepParameter::GotoLabelOnPushback(labels::PUSHBACK.into()),
+        StepParameter::SuppressExtraEffectHandling(true),
+        StepParameter::BlockRollId(roll.get_id()),
+        StepParameter::ShowNameInReport(true),
+    ]);
+    seq.jump(labels::DROP_FALLING_PLAYERS);
+
+    seq.add_labelled(StepId::BothDown, labels::BOTH_DOWN, vec![]);
+    seq.add(StepId::Wrestle, vec![]);
+    seq.jump(labels::DROP_FALLING_PLAYERS);
+
+    seq.add_labelled(StepId::BlockDodge, labels::DODGE_BLOCK, vec![]);
+    seq.add_labelled(StepId::Pushback, labels::PUSHBACK, vec![]);
+
+    seq.add_labelled(StepId::DropFallingPlayers, labels::DROP_FALLING_PLAYERS, vec![]);
+    seq.add(StepId::SteadyFooting, vec![StepParameter::ApothecaryMode(ApothecaryMode::Defender)]);
+    seq.add(StepId::SteadyFooting, vec![StepParameter::ApothecaryMode(ApothecaryMode::Attacker)]);
+    seq.add(StepId::HandleDropPlayerContext, vec![]);
+    // Java: sequence.add(StepId.CONSUME_PARAMETER, from(CONSUME_PARAMETER, parameterToConsume))
+    if !params_to_consume.is_empty() {
+        seq.add(StepId::ConsumeParameter, vec![StepParameter::ParametersToConsume(params_to_consume.to_vec())]);
+    }
+
+    // Java: publishParameter calls — downstream steps consume these.
+    let selected_idx = roll.get_selected_index().max(0) as usize;
+    let block_result = roll.get_block_roll()
+        .get(selected_idx)
+        .copied()
+        .map(block_result_for_roll);
+
+    let mut params = vec![
+        StepParameter::TargetPlayerId(roll.target_id.clone()),
+        StepParameter::NrOfDice(roll.get_nr_of_dice()),
+        StepParameter::BlockRoll(roll.get_block_roll().to_vec()),
+        StepParameter::DiceIndex(selected_idx),
+    ];
+    if let Some(old_state) = roll.get_old_player_state() {
+        params.push(StepParameter::OldDefenderState(old_state));
+    }
+    if let Some(result) = block_result {
+        params.push(StepParameter::BlockResult(result));
+    }
+
+    (seq.build(), params)
+}
 use crate::step::util_server_re_roll::use_reroll;
 use crate::util::server_util_block::ServerUtilBlock;
 use crate::util::util_server_re_roll::UtilServerReRoll;
@@ -337,24 +400,22 @@ impl StepBlockRollMultiple {
         let acting_home = game.home_playing;
         let team_id = if attacker == acting_home { game.team_home.id.clone() } else { game.team_away.id.clone() };
         let rolls: Vec<&BlockRoll> = self.block_rolls.iter().filter(|r| attacker || !r.is_own_choice()).collect();
-        if game.rules == ffb_model::enums::Rules::Bb2025 {
-            let properties: Vec<ffb_model::model::block_roll_properties::BlockRollProperties> =
-                rolls.iter().map(|r| Self::block_roll_properties(r)).collect();
-            let dialog = if attacker {
-                ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollBlockForTargetsProperties(
-                    ffb_model::dialog::dialog_re_roll_block_for_targets_properties_parameter::DialogReRollBlockForTargetsPropertiesParameter {
-                        player_id: game.acting_player.player_id.clone(),
-                        block_rolls: properties,
-                    })
-            } else {
-                ffb_model::dialog::dialog_parameter_factory::DialogParameter::OpponentBlockSelectionProperties(
-                    ffb_model::dialog::dialog_opponent_block_selection_properties_parameter::DialogOpponentBlockSelectionPropertiesParameter {
-                        team_id: Some(team_id.clone()),
-                        block_rolls: properties,
-                    })
-            };
-            crate::util::util_server_dialog::UtilServerDialog::show_dialog(game, dialog, !attacker);
-        }
+        let properties: Vec<ffb_model::model::block_roll_properties::BlockRollProperties> =
+            rolls.iter().map(|r| Self::block_roll_properties(r)).collect();
+        let dialog = if attacker {
+            ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollBlockForTargetsProperties(
+                ffb_model::dialog::dialog_re_roll_block_for_targets_properties_parameter::DialogReRollBlockForTargetsPropertiesParameter {
+                    player_id: game.acting_player.player_id.clone(),
+                    block_rolls: properties,
+                })
+        } else {
+            ffb_model::dialog::dialog_parameter_factory::DialogParameter::OpponentBlockSelectionProperties(
+                ffb_model::dialog::dialog_opponent_block_selection_properties_parameter::DialogOpponentBlockSelectionPropertiesParameter {
+                    team_id: Some(team_id.clone()),
+                    block_rolls: properties,
+                })
+        };
+        crate::util::util_server_dialog::UtilServerDialog::show_dialog(game, dialog, !attacker);
         let targets = rolls.iter()
             .filter_map(|r| r.target_id.clone().map(|t| (t, r.needs_selection())))
             .collect();
@@ -403,7 +464,7 @@ impl StepBlockRollMultiple {
 
     /// Java: nextStep() — reverse rolls, push evaluation sequence for each. `rules` picks the
     /// edition's sequence (bb2020 games are routed to this file too).
-    fn next_step(&mut self, rules: ffb_model::enums::Rules) -> StepOutcome {
+    fn next_step(&mut self, _rules: ffb_model::enums::Rules) -> StepOutcome {
         // Java: Collections.reverse(state.blockRolls); state.blockRolls.forEach(generate...)
         // — each generate call PUSHES its evaluation sequence and THEN publishes that roll's
         // parameters, so the publish is scoped to the just-pushed sequence (it stops at that
@@ -416,7 +477,7 @@ impl StepBlockRollMultiple {
         // order the evaluation order, which this iteration preserves directly.
         if let Some(roll) = self.block_rolls.get(self.eval_index).cloned() {
             self.eval_index += 1;
-            let (seq, params) = generate_block_evaluation_sequence(&roll, &self.parameter_to_consume, rules);
+            let (seq, params) = generate_block_evaluation_sequence(&roll, &self.parameter_to_consume);
             let mut outcome = StepOutcome::next();
             outcome.push_self = true;
             outcome = outcome.push_seq(seq);
@@ -543,6 +604,26 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    /// Java bb2025/mutliblock/StepBlockRollMultiple.generateBlockEvaluationSequence adds
+    /// STEADY_FOOTING(DEFENDER), STEADY_FOOTING(ATTACKER) between DROP_FALLING_PLAYERS and
+    /// HANDLE_DROP_PLAYER_CONTEXT (Grim Ironjaw, dwarf vs slann_fumbbl bb2025 seed 1: the
+    /// knocked-down targets were never resolved).
+    #[test]
+    fn bb2025_evaluation_sequence_runs_steady_footing_for_defender_then_attacker() {
+        use ffb_model::enums::ApothecaryMode;
+        let mut roll = BlockRoll::new_with("target1", None, 0);
+        roll.set_block_roll(vec![6]);
+        roll.set_selected_index(0);
+        roll.set_nr_of_dice(1);
+        let (seq, _) = generate_block_evaluation_sequence(&roll, &[]);
+        let ids: Vec<StepId> = seq.iter().map(|s| s.step_id).collect();
+        let drop = ids.iter().position(|s| *s == StepId::DropFallingPlayers).unwrap();
+        assert_eq!(&ids[drop..drop + 4], &[StepId::DropFallingPlayers, StepId::SteadyFooting,
+            StepId::SteadyFooting, StepId::HandleDropPlayerContext]);
+        assert!(seq[drop + 1].params.iter().any(|p| matches!(p, StepParameter::ApothecaryMode(ApothecaryMode::Defender))));
+        assert!(seq[drop + 2].params.iter().any(|p| matches!(p, StepParameter::ApothecaryMode(ApothecaryMode::Attacker))));
     }
 
     fn add_player(game: &mut Game, home: bool, id: &str, strength: i32) {
