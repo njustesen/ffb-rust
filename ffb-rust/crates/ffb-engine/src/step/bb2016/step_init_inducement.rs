@@ -121,11 +121,9 @@ impl StepInitInducement {
             // Java: Wizard.pushSequence(...); leaveStep(false)
             let seq = crate::step::generator::common::wizard::Wizard::build_sequence();
             self.leave_step(phase, false).push_seq(seq)
-        } else if usages.contains(&Usage::CHANGE_WEATHER) {
-            // Java: getStepStack().push(new StepWeatherMage(gameState)); leaveStep(false)
-            let seq = vec![crate::step::framework::SequenceStep::new(StepId::WeatherMage)];
-            self.leave_step(phase, false).push_seq(seq)
         } else {
+            // (Java: `else if (fCard != null)` pushes the Card sequence -- playing a card is
+            // FINISH_BACKLOG R3.5; bb2016 has no Weather Mage.)
             self.leave_step(phase, true)
         }
     }
@@ -143,40 +141,28 @@ impl StepInitInducement {
     /// END_OF_OPPONENT_TURN window hands home_playing to the window's own team (dropping them
     /// collapsed the three-flip turn-handover chain into a double flip).
     fn find_useable_inducements(&self, game: &mut Game, phase: InducementPhase) -> Vec<String> {
-        let mut useable: Vec<String> = Vec::new();
-        let (spells, spells_and_rocks, weather_mages) = {
+        // Java: availableTypes = the SPELL inducements with uses left.
+        let spells: Vec<String> = {
             let turn_data = if self.home_team { &game.turn_data_home } else { &game.turn_data_away };
             let set = &turn_data.inducement_set;
-            let of_usage = |usage_ok: &dyn Fn(&ffb_model::inducement::inducement::Inducement) -> bool| -> Vec<String> {
-                set.get_inducements().into_iter()
-                    .filter(|i| usage_ok(i) && set.has_uses_left(&i.type_id))
-                    .map(|i| i.type_id)
-                    .collect()
-            };
-            (
-                of_usage(&|i| i.has_usage(Usage::SPELL)),
-                of_usage(&|i| i.has_usage(Usage::SPELL) || i.has_usage(Usage::THROW_ROCK)),
-                of_usage(&|i| i.has_usage(Usage::CHANGE_WEATHER)),
-            )
+            set.get_inducements().into_iter()
+                .filter(|i| i.has_usage(Usage::SPELL) && set.has_uses_left(&i.type_id))
+                .map(|i| i.type_id)
+                .collect()
         };
-        if matches!(phase, InducementPhase::EndOfOwnTurn | InducementPhase::EndOfOpponentTurn)
+        // Not in Java's step: the END_OF_OPPONENT_TURN window hands `home_playing` to the window's
+        // own team. This is Rust's turn-handover chain (Java flips the side in StepEndTurn);
+        // dropping it collapses the three-flip chain into a double flip.
+        if phase == InducementPhase::EndOfOpponentTurn
             && !self.touchdown_or_end_of_half
+            && self.home_team != game.home_playing
         {
-            // bb2025 offers SPELL and THROW_ROCK; bb2020's StepInitInducement SPELL only.
-            useable = spells.clone();
-            // bb2016's StepInitInducement has no turn-mode change (lastTurnMode stays KICKOFF for
-            // the client); the home_playing handover below is Rust's shared turn chain and stays.
-            if phase == InducementPhase::EndOfOpponentTurn && self.home_team != game.home_playing {
-                game.home_playing = !game.home_playing;
-            }
-        } else if phase == InducementPhase::StartOfOwnTurn {
-            useable = weather_mages;
+            game.home_playing = !game.home_playing;
         }
-        // This step serves all three editions (bb2020 cards are §Q3.3 -- none can be bought yet,
-        // so none are playable). bb2016's own StepInitInducement.findUseableInducements offers the
-        // SPELL types at END_OF_OWN_TURN (no touchdown) and at START_OF_OWN_TURN -- never at
-        // END_OF_OPPONENT_TURN -- and has no Weather Mage or Throw a Rock (§Q3.2).
-        useable = if (phase == InducementPhase::EndOfOwnTurn && !self.touchdown_or_end_of_half)
+        // Java bb2016 findUseableInducements: the SPELL types at END_OF_OWN_TURN (no touchdown)
+        // and at START_OF_OWN_TURN -- never at END_OF_OPPONENT_TURN; no Weather Mage, no Throw a
+        // Rock (later editions).
+        let mut useable = if (phase == InducementPhase::EndOfOwnTurn && !self.touchdown_or_end_of_half)
             || phase == InducementPhase::StartOfOwnTurn
         {
             spells

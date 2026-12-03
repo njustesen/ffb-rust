@@ -1157,7 +1157,47 @@ found, all fixed in the table with a test (`bcdd9b2d2`, `6ad89085e`, `7592522e9`
   Igor / Mortuary Assistant offer and `USE_IGOR` (R3.4), the apothecary type of the command
   (R5.1).
 - Still to do in this vein: the same method-by-method read for the other twins that came
-  out of `resolve_edition_gates.py` (R4.2 step 1; the Log of 2026-12-03 03:40 lists them).
+  out of `resolve_edition_gates.py` (R4.2 step 1; the next Log entry has the worklist).
+
+### 2026-12-03 18:15 — R4.2 step 1: the twins read against their Java class
+
+`python -I scripts/twin_similarity.py` is the worklist: for each bb2016 / bb2020 step file
+with a bb2025 file of the same name it compares how similar the two RUST files are with how
+similar the two JAVA classes are. A twin far closer to the bb2025 Rust file than its Java
+class is to the bb2025 Java class is the bb2025 step with its gates resolved, not a port.
+152 twins; at a gap of 0.2 it listed seven. Done tonight, each with tests from the Java:
+
+| twin | what was not the edition's class |
+|---|---|
+| bb2020 `StepApothecaryMultiple` (`03a0eb1cf`, `5374c08d9`) | Regeneration was rolled up front (bb2025); Java applies each result and THEN rolls, a failed roll of a regular player waits for the Mortuary Assistant (`DialogUseMortuaryAssistantsParameter`, CLIENT_USE_IGORS). The declined-apothecary report was written before the coach had answered. `handleInjurySideEffects` never ran (no raise after a multi-block kill). Getting Even, position-choice raise and the team re-roll of a Regeneration are bb2025. |
+| bb2020 `StepBlockRollMultiple` (`753063868`) | Pro was re-rolled without its own roll (`useReRoll(PRO)`: 3+ in BB2020; a failed one uses up the die); after a team re-roll every source is gone; Brawler keeps the other skill sources; the single-die source is the UNUSED skill's; Hatred is bb2025. |
+| bb2020 `StepInitScatterPlayer` (`a7b9f344c`) | Rewritten from the Java: a kicked player with a throw scatter walks to the target first (`kickPlayer`; over the line = crowd), a swoop needs only its direction, the thrown player stands on the last pitch square also when he goes to the crowd; Bullseye, SPP injury types, swoop re-roll, USING_SWOOP, OLD_DEFENDER_STATE are bb2025. |
+| bb2020 `StepBlockRoll` (`7592522e9`, `f57dfa152`) | The dialog code of bb2025 behind early returns, the Hatred command, `removeAdditionalAssist`; the Savage Blow arm never falls through to a fresh roll. |
+| bb2016 / bb2020 `StepApothecary` (`ec6bd1784`) | See the entry above. |
+| bb2016 `StepIntercept` (`6ceb2b6a7`) | A success clears `outOfBounds` and leaves the ball in flight (stopping it is bb2020 / bb2025); the report's bomb flag is THROW_BOMB only; CATCH re-roll source from the edition's table. |
+| bb2016 `StepPass` (`c0f76a36f`) | Read line by line: the live logic already was the bb2016 class's (the out-of-range pass, the inverted `bombAction`, one report per roll are measured parity facts and stay). Removed: modifying skill, Safe Pass answer, PASSING_DISTANCE publish. |
+
+Left on the list (gap ≥ 0.15): bb2016 `StepEndTurn` (0.88 / 0.61, 550 Java lines), bb2020
+`StepApplyKickoffResult` (0.92 / 0.73, 615), bb2016 `StepInitInducement`, `StepStandUp`.
+None of the corrected branches is reached by a cert suite (no Pro on a multi-block, no Igor,
+no kick over the side line), so they are closed by unit test; they are candidates for the
+R3 "options" suite.
+
+**A report difference older than tonight, found by gating a star cell on 20 seeds instead of
+the suite's one:** dwarf + Grim Ironjaw bb2025 seed 17 (cert14's build shows it too). Rust
+committed Break Tackle right after the roll; Java's `dodge()` commits it at its very end and
+only for SUCCESS, i.e. AFTER the pre-emptive "Diving Tackle can make this dodge fail" re-roll
+offer has returned. The re-rolled die was judged with the skill already used and without
+Java's WOULD_NOT_HELP report; a later dodge of the same activation would have had no Break
+Tackle. Fixed in `bb2025/move_/step_move_dodge.rs` with a test; the "Break Tackle + Diving
+Tackle" rescue there asked for Break Tackle where Java asks for the canAddStrengthToDodge
+skill (Incorporeal). Lesson for R8: the star and skill suites run ONE seed per cell.
+
+Gates (20 seeds, steps and reports identical): 28 cells `ec6bd1784` (undead, necromantic,
+nurgle, khemri, vampire in bb2016 and bb2020), 24 cells `a7b9f344c` (goblin, ogre, halfling,
+snotling, underworld: throw and kick team-mate, swoop), 12 Grim Ironjaw cells `5374c08d9`
+(halfling v necromantic bb2020: 23 regeneration rolls and 63 apothecary reports on both
+sides).
 
 Gates: 29 cells on `20e715dde`, 24 cells on `bcdd9b2d2`, 30 cells on `ab01aee0b` (three
 editions, 20 seeds, steps and reports identical).

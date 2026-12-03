@@ -505,14 +505,9 @@ impl StepMoveDodge {
         } else {
             (minimum_roll, mod_names, total_all)
         };
-        if bt_saved_it {
-            self.using_break_tackle = true;
-            if let Some(pid) = player_id.as_deref() {
-                // Java actingPlayer.markSkillUsed(btSkill): the activation set (the dodge-modifier
-                // gate reads ActingPlayer.isSkillUsed); Break Tackle is not tracked outside it.
-                crate::step::util_server_steps::mark_skill_used(game, pid, ffb_model::enums::SkillId::BreakTackle);
-            }
-        }
+        // (Break Tackle is committed at the END of Java's dodge(), and only when the status is
+        // SUCCESS -- see the success branch below. A pre-emptive Diving Tackle re-roll offer
+        // returns before that, so the skill is still unused when the re-rolled die is judged.)
         let successful = DiceInterpreter::is_skill_roll_successful(self.dodge_roll, minimum_roll);
         self.last_minimum_roll = minimum_roll;
         if std::env::var_os("FFB_TRACE").is_some() {
@@ -596,32 +591,29 @@ impl StepMoveDodge {
                     let mut fails_with_dt =
                         !DiceInterpreter::is_skill_roll_successful(self.dodge_roll, min_with_dt);
                     if fails_with_dt && !self.using_break_tackle {
-                        // Java: an UNUSED canAddStrengthToDodge that makes minWithDtBt succeed is
-                        // consumed on the spot (fUsingBreakTackle + markSkillUsed + publish).
-                        let bt_mod = player_id.as_deref().and_then(|pid| game.player(pid)).and_then(|p| {
-                            use ffb_model::enums::SkillId;
-                            if p.has_skill(SkillId::BreakTackle)
-                                && !p.used_skills.contains(&SkillId::BreakTackle)
-                                && !game.acting_player.used_skills.contains(&SkillId::BreakTackle)
-                            {
-                                let st = p.strength_with_modifiers();
-                                Some(if st >= 5 { -3 } else if st == 4 { -2 } else { -1 })
-                            } else {
-                                None
-                            }
-                        });
-                        if let Some(bt) = bt_mod {
-                            // Java: `minimumWithDtBt = mechanic.minimumRollDodge(game, player,
-                            // withDtAndBt, btStat)` = max(2, agility + sum + 2 - btStat). Same
-                            // clamp-once rule as `min_with_dt` above; `bt` is the already-negated
-                            // strength modifier (-3/-2/-1).
-                            let min_with_dt_bt = (dodge_agility + dodge_total + 2 + bt).max(2);
+                        // Java ("try BT + DT before reroll"):
+                        //   if (!fUsingBreakTackle && getUnusedSkillWithProperty(player,
+                        //       canAddStrengthToDodge) != null) {
+                        //     withDtAndBt = findModifiers(new DodgeContext(.., true)) + DIVING_TACKLE;
+                        //     btStat = actingPlayer.statBasedModifier(canAddStrengthToDodge);
+                        //     if (successful with minimumRollDodge(.., withDtAndBt, btStat)) {
+                        //       fUsingBreakTackle = true; markSkillUsed(canAddStrengthToDodge);
+                        //       publish USING_BREAK_TACKLE true; failsWithDt = false; } }
+                        // The skill asked for is the canAddStrengthToDodge one (Incorporeal), NOT
+                        // Break Tackle: a Break Tackle player gets no rescue here and is offered
+                        // the re-roll below.
+                        if let Some((skill, st)) = unused_strength_skill(game) {
+                            let sum_with_bt: i32 = {
+                                let acting = game.acting_player.clone();
+                                let ctx = DodgeContext::new_with_break_tackle(game, &acting, from, to, true);
+                                factory.find_applicable(&ctx).iter().map(|m| m.get_modifier()).sum::<i32>()
+                                    + factory.find_skill_modifiers(&ctx).iter().map(|m| m.get_modifier()).sum::<i32>()
+                            };
+                            let min_with_dt_bt = (dodge_agility + sum_with_bt + 2 - st).max(2);
                             if DiceInterpreter::is_skill_roll_successful(self.dodge_roll, min_with_dt_bt) {
                                 self.using_break_tackle = true;
                                 if let Some(pid) = player_id.as_deref() {
-                                    // Java actingPlayer.markSkillUsed(btSkill)
-                                    crate::step::util_server_steps::mark_skill_used(
-                                        game, pid, ffb_model::enums::SkillId::BreakTackle);
+                                    crate::step::util_server_steps::mark_skill_used(game, pid, skill);
                                 }
                                 fails_with_dt = false;
                             }
@@ -677,6 +669,20 @@ impl StepMoveDodge {
                     }
                     // Reaching here: DT can't flip it, BT saved it, or no re-roll available —
                     // the DT usage decision itself follows in StepDivingTackle.
+                }
+            }
+            // Java, the end of dodge(): `if (btSkill.isPresent() && dodgeModifiers.stream()
+            // .anyMatch(DodgeModifier::isUseStrength) && status == SUCCESS) { fUsingBreakTackle =
+            // true; actingPlayer.markSkillUsed(btSkill); publish USING_BREAK_TACKLE }` -- the
+            // modifier is still in the set only when the roll needed it (`bt_saved_it`). ONE Break
+            // Tackle per activation (dwarf bb2025 seed 43). It used to be committed right after
+            // the roll, before the Diving Tackle re-roll offer could return: the re-rolled die
+            // was then judged with the skill already used, without Java's WOULD_NOT_HELP report
+            // (dwarf + Grim Ironjaw bb2025 seed 17).
+            if bt_saved_it {
+                self.using_break_tackle = true;
+                if let Some(pid) = player_id.as_deref() {
+                    crate::step::util_server_steps::mark_skill_used(game, pid, ffb_model::enums::SkillId::BreakTackle);
                 }
             }
             StepOutcome::next()
@@ -1104,6 +1110,33 @@ mod tests {
         assert!(game.acting_player.used_skills.contains(&SkillId::BreakTackle),
             "BT must be marked used (one per activation)");
         assert!(!game.player("dodger").unwrap().used_skills.contains(&SkillId::BreakTackle));
+    }
+
+    /// Java dodge(): Break Tackle is committed at the very END and only for `status == SUCCESS`.
+    /// A dodge it saved but a Diving Tackler can still flip returns WAITING_FOR_RE_ROLL first
+    /// ("Diving Tackle can make this dodge fail. Reroll the dodge now?"), so the skill is still
+    /// unused when the re-rolled die is judged -- and a die it cannot save gets the
+    /// WOULD_NOT_HELP report (dwarf + Grim Ironjaw bb2025 seed 17: Java 514 reports, Rust 513).
+    #[test]
+    fn break_tackle_is_not_spent_before_the_diving_tackle_re_roll() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::report::report_id::ReportId;
+        let (mut game, mut step) = dt_threat_fixture(4);
+        game.team_home.players[0].starting_skills.push(SkillWithValue { skill_id: SkillId::BreakTackle, value: None });
+        // AG4, ST5: min 4 bare, 2 with Break Tackle (-3), 3 with Break Tackle and Diving Tackle.
+        step.dodge_roll = 2;
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
+        assert!(out.prompt.is_some(), "the Diving Tackle re-roll is offered");
+        assert!(!step.using_break_tackle, "not committed: the status is WAITING_FOR_RE_ROLL");
+        assert!(!game.acting_player.used_skills.contains(&SkillId::BreakTackle));
+        // Accept, on a seed whose fresh die is a 1: Break Tackle cannot save that.
+        let seed = (0..200u64).find(|s| GameRng::new(*s).d6() == 1).expect("a seed rolling 1");
+        step.handle_command(&Action::UseReRoll { use_reroll: true }, &mut game, &mut GameRng::new(seed));
+        let would_not_help = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ReportId::SKILL_USE).count();
+        assert_eq!(would_not_help, 1, "Java: ReportSkillUse(null, Break Tackle, false, WOULD_NOT_HELP)");
+        assert!(!step.using_break_tackle);
     }
 
     /// Java: when the roll succeeds even WITHOUT Break Tackle, the modifier is dropped and BT is
