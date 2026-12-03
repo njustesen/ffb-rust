@@ -7,7 +7,7 @@ use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::util_server_injury::drop_player_no_sph;
+use crate::step::util_server_injury::drop_player_rng;
 use crate::util::UtilServerPlayerMove;
 
 /// Java: `StepDropDivingTackler` (bb2016).
@@ -23,7 +23,7 @@ impl StepDropDivingTackler {
         Self { using_diving_tackle: false, coordinate_from: None }
     }
 
-    fn execute_step(&self, game: &mut Game) -> StepOutcome {
+    fn execute_step(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let mut outcome = StepOutcome::next();
 
         if self.using_diving_tackle {
@@ -36,7 +36,7 @@ impl StepDropDivingTackler {
                         game.field_model.update_player_and_ball_position(&defender_id, coord);
                     }
 
-                    let params = drop_player_no_sph(game, &defender_id);
+                    let params = drop_player_rng(game, rng, &defender_id, false, ffb_model::enums::ApothecaryMode::Defender);
                     for p in params {
                         outcome = outcome.publish(p);
                     }
@@ -63,12 +63,12 @@ impl Default for StepDropDivingTackler {
 impl Step for StepDropDivingTackler {
     fn id(&self) -> StepId { StepId::DropDivingTackler }
 
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {

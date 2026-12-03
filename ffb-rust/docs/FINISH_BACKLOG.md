@@ -30,33 +30,44 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-2026-12-03 morning: **the R4.2 step-dispatch table is closed** (allow-list empty, 0 open rows,
-see the 03:40 Log entry for the gates and for which twins are ports and which are gate-resolved
-copies). R0.2 and R4.1 are done. **cert14 has ended and is green in every suite, client view
-included** (tally of 2026-12-03 09:13 under R0.1). The loop was stopped by the user at 07:11;
-at 09:13 nothing of this campaign was running (no suite, no build, no wakeup) and the tree
-was clean and pushed.
-Note that cert14 certifies the build it froze, not the R4.2 work: a cert15 on the routed
-build is part of R8.
+2026-12-03 evening. **Machine hours (user, 2026-12-03): 16:00–09:00 on weekdays; nothing
+runs 09:00–16:00.** This replaces the 08:00–20:00 / 21:00–07:00 wording further down.
+
+State: R0 is done (cert14 manifest + README, Log "evening"). The R4.2 step table is closed and
+**R4.2g is closed but for one generator** (`bb2025/Select`, see below). Two source checkers
+now hold the port to Java where no game reaches:
+- `python -I scripts/check_generator_ports.py`: every sequence generator against its Java
+  class, statement by statement (step, label, parameter keys). 76 of 77 equal, 1 known.
+- `python -I scripts/check_step_parameters.py --java-only`: for all 350 Java step classes,
+  the parameters accepted and published, the reports and the injury types. 0 open, 28 tracked
+  in the script's `KNOWN` table with the backlog item that owns each.
+Run both after any change to a generator or a step; a new row is a difference from Java.
+
+**cert15** (frozen pair `D:/ffb_star/bin/*cert15*`, launchers in `D:/ffb_scratch/cert15/`)
+is the first certification of the routed build. If it is not finished, re-run the two .cmd
+files (they resume) inside the machine hours, then `python -I scripts/cert_tally.py cert15`.
 
 Next concrete steps, in order:
-1. R0.1, what is left: the skill ledger for cert14 (`D:/ffb_ledger/cert14` does not exist; a
-   night job), then `docs/cert_manifest.json` and the README results table in one commit.
-2. **R4.2g** (started, Log 04:10): which generator class Java builds per edition.
-   `docs/GENERATOR_DISPATCH.md` is the worklist (`python -I scripts/gen_generator_dispatch.py`),
-   `python -I scripts/find_edition_default_params.py` the check for sites that forget the
-   edition, and the test `step::generator::edition_agreement` the list of the 9 generator
-   types (of 16; `KNOWN` in that file) whose BB2020 sequence still differs between the bb2025
-   generator and the bb2020 port. Take a
-   type from that list: read `generator/bb2020/X.java`, make `generator/bb2020/x.rs` equal it
-   (params too: the test compares step ids and labels only), point the BB2020 steps at it,
-   gate **with a roster that uses it** (the special actions need star cells), remove the name
-   from the list. A generator and the steps it lists are one unit: check that the edition's
-   step classes do what the edition's sequence expects of them (the bb2020 bomb, gate
-   twenty-one).
-3. R4.2a gate (a prayer fired in bb2025 and bb2020), then R4.3 (skill behaviours per edition).
-4. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open; item
+1. cert15: tally, fix reds (Rust only), ledger (`skill_ledger.py run`, then `--kinds skill`,
+   then `report`), manifest + README.
+2. **The single-command blitz** (the last R4.2g row and the reason `bb2025/Select` lists a
+   FOUL_APPEARANCE that Java does not): Java resolves a blitz in two commands
+   (CLIENT_ACTING_PLAYER → SELECT_BLITZ_TARGET sequence, then CLIENT_BLOCK → BlitzBlock); the
+   agents' folded command skips the first, and `step/bb20xx/../step_end_selecting.rs` rebuilds
+   its activation by hand ("Rust bridging"). Make both agents send Java's two commands in the
+   three editions, delete the bridge and the IN_SELECT copy, re-cert.
+3. `check_step_parameters.py` without `--java-only`: 146 keys only Rust accepts and 192 only
+   Rust publishes. Many are Java skill behaviours that Rust carries inline; the rest are
+   leftovers of the time one step served three editions (bb2025 InitScatterPlayer still takes
+   CRASH_LANDING / PASS_DEVIATES; bb2016 EndFeeding takes CHECK_FORGO; `StepRecheckExplodeSkill`
+   has no Java class at all and is no longer in any sequence: delete it with its StepId).
+   Belongs to R4.6.
+4. R4.2a gate (a prayer fired in bb2025 and bb2020), then R4.3 (skill behaviours per edition).
+5. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open; item
    5 needs a parking StepInitSelecting for a GUI coach and is a design decision, not a patch.
+   The checker's R5.1 rows (BALL_AND_CHAIN_RE_ROLL_SETTING, bb2016 NR_OF_DICE / USING_STAB,
+   the fumblerooskie flag, HAIL_MARY_PASS) are fields of client commands the engine's `Action`
+   does not carry yet.
 
 ## Decisions (user)
 
@@ -103,7 +114,10 @@ Next concrete steps, in order:
 
 ## R0 — Close what is running
 
-- [~] **R0.1 cert14.** `python -I scripts/cert_tally.py cert14`, `docs/cert_manifest.json`, README
+- [x] **R0.1 cert14.** Done 2026-12-03 evening: ledger run on the cert14 exe (8,354 + 121
+  jobs), `skill_parity_check.py` 410 / 411 (bb2016 Multiple Block, R3.1), manifest and README
+  name cert14. Original text and the tally notes:
+  `python -I scripts/cert_tally.py cert14`, `docs/cert_manifest.json`, README
   results table, skill ledger (`skill_ledger.py run`, default kinds plus `--kinds skill`).
   Done: every number in the README comes from one frozen exe + jar named in the manifest (today
   the README says 330 / 4,012 and the manifest 329 / 4,011).
@@ -989,3 +1003,67 @@ bb2020 goblin v ogre, 30 games: throwTeamMateRoll 115, rightStuffRoll 104, scatt
 prayerRoll 9, kickoffOfficiousRef 2. Not fired by any gate tonight, so closed by unit test
 only: the bb2020 crash landing, the bb2016 wizard's SpecialEffect sequence (no wizard was
 cast in bb2016 human v halfling), bb2016 Kick-off Return, Pass Block moves.
+
+### 2026-12-03 evening — R0 closed, R4.2g closed but for Select, two source checkers
+
+**R0.1.** cert14 view-cross ended 4,012 / 4,012; the skill ledger ran on the cert14 exe
+(8,354 mirror / cross / star jobs + 121 skill squads); `skill_parity_check.py`: 410 / 411
+ruleset skills fire, bb2016 Multiple Block missing (R3.1), as in cert13. Manifest and README
+name cert14 (`f65cf18ae`).
+
+**R4.2g, the generators.** Every BB2020 sequence is now built by the port of Java's bb2020
+generator class, and the bb2025 generators carry no BB2020 branch (a BB2020 game is handed to
+the bb2020 module at the top of `build_sequence`, as Java's factory would). What that changed
+in a BB2020 game: Treacherous / Raiding Party / Baleful Hex / Catch of the Day / Throw Keg
+have a plain BONE_HEAD (no GOTO_LABEL before it); Black Ink rolls FOUL_APPEARANCE; Block and
+BlitzBlock have the FALL_DOWN / DROP_FALLING_PLAYERS tails and no STEADY_FOOTING or CHOMP
+step; Look Into My Eyes' BLOOD_LUST has no failure label; a null defender id is no parameter
+(the ports passed an empty string, which StepSetDefender stores as an id). The ports were
+fixed where they were not Java: the second DROP_FALLING_PLAYERS of Block / BlitzBlock carries
+its label (the ball-and-chain GO_FOR_IT of BlitzBlock jumps to it), MultiBlock passes the
+block targets with their kind, Select always passes BLOCK_TARGETS.
+- **bb2016 Pass**: the sequence is Java's (no RESOLVE_PASS step; GOTO_LABEL_ON_END =
+  END_PASSING) and `bb2016/pass/step_pass.rs` picks the catch mode of an accurate pass
+  itself, sends a saved fumble to the end label and publishes PASS_DEVIATES, as
+  `bb2016/StepPass.java`.
+- **bb2025, found by the checker**: the Bomb sequence had a RECHECK_EXPLODE_SKILL step and
+  InitBomb published SKIP for it; neither exists in the Java this project is measured
+  against (removed from the sequence; the step file is dead and owed to R4.6). ScatterPlayer
+  passed PASS_DEVIATES and the TTM dispatch could deviate (bb2020 leftovers; Java bb2025 does
+  neither). EndPlayerAction did not pass RESET_FOR_FAILED_BLOCK. Block / BlitzBlock passed a
+  MULTI_BLOCK_DEFENDER_ID nobody set.
+- `scripts/check_generator_ports.py` compares every generator with its Java class from
+  source: **76 of 77 equal**. The one left is `bb2025/Select` (RESUME HERE, step 2).
+  `step::generator::edition_agreement` stays as the guard on the hand-off (`KNOWN = select`).
+
+**R4.2c, the steps.** `scripts/check_step_parameters.py` reads all 350 Java step classes of
+the dispatch table and their Rust files and compares the parameters accepted (`setParameter`
+and `init`) and published, the report classes and the injury types. Keys only Java had, all
+ported with a test from the Java lines:
+- bb2025 Steady Footing: a ball carrier who keeps their feet clears the pending catch mode
+  (`removeCatchMode && hasBall`); it was left as "deferred".
+- RightStuff (bb2020, bb2025) publishes THROWN_PLAYER_STATE after restoring the state.
+- CatchScatterThrowIn (bb2020, bb2025): with the Spiked Ball option (or
+  droppedBallCausesArmourRoll) Java rolls `InjuryTypeStab(true)` for the player under a
+  dropped ball, drops them on a broken armour and publishes INJURY_RESULT. Rust pushed the
+  apothecary sequence and rolled nothing. (bb2016 already had it.)
+- bb2020 StallingPlayer drops the player itself and publishes INJURY_RESULT; it published a
+  SteadyFootingContext, which no BB2020 sequence consumes.
+- EndBlocking (bb2020, bb2025) took the multi-block targets from PLAYER_ID; Java (and Rust's
+  own BlockRollMultiple) use TARGET_PLAYER_ID, so the list was never filled and any stray
+  PLAYER_ID was swallowed.
+- KickTeamMateDoubleRolled built an InjuryResult by hand; it runs
+  `handleInjury(InjuryTypeKTMCrowd)` now and restores the DEFENDER's state, as Java.
+- bb2020 InitBomb: the dead SKIP publish is gone.
+28 differences are recorded in the script's `KNOWN` table with their owner: R5.1 (fields of
+client commands the engine's `Action` lacks), R3.3 (Quick Snap moves), R3.1 (bb2016 Multiple
+Block), R3.4 (Igor), and four that are the same thing under another name. None of the ported
+branches is reached by a cert suite (no Spiked Ball, no stalling check, no multi-block pile
+driver, no steady-footing ball carrier in the right order), which is why the certs were
+green without them: they are closed by unit test, and are candidates for the R3 "options"
+suite.
+
+Gates (20 seeds, steps and reports identical): BB2020 special actions on three star cells
+`8097256d4` (raidingParty 35 / 35, thrownKeg 22 / 22 reports on both sides); BB2020 Block /
+BlitzBlock on 20 cells `87dcfe3e9`; bb2016 Pass + the BB2020 hand-offs on 23 cells
+`2e354c3f0`; the bb2025 clean-up on 27 cells across the three editions `e6b85c4c2`.

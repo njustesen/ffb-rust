@@ -196,6 +196,27 @@ def rust_names(path):
     return reports, injuries, gens
 
 
+def java_rolls(path):
+    """Does the Java step roll dice itself (DiceRoller, an injury, a drop)?"""
+    text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
+    return bool(re.search(r"getDiceRoller\(\)|UtilServerInjury\.(handleInjury|dropPlayer|stunPlayer)\(", text))
+
+
+def rust_rolls(path):
+    """Does the Rust step use its rng (a draw, or handing it to a helper)?"""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    cut = re.search(r"^#\[cfg\(test\)\]\s*\n\s*(?:pub\s+)?mod \w+", text, flags=re.M)
+    if cut:
+        text = text[:cut.start()]
+    text = strip_comments(text)
+    w = re.search(r"Self\(\s*crate::step::((?:\w+::)+)Step\w+::(?:new|default)\s*\(", text)
+    if w and len(text) < 6000:
+        inner = RUST.joinpath(*w.group(1).rstrip(":").split("::")).with_suffix(".rs")
+        if inner.exists() and inner != path:
+            return rust_rolls(inner)
+    return bool(re.search(r"\brng\s*\.\s*\w+\(|[(,]\s*rng\s*[,)]|Some\(rng\)|&mut \*rng", text))
+
+
 def rust_file(java_rel):
     parts = java_rel.split("/")
     name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", parts[-1][:-5]).lower() + ".rs"
@@ -216,7 +237,7 @@ def rust_file(java_rel):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--edition")
-    ap.add_argument("--kind", choices=["publish", "accept", "report", "injury", "pushes"])
+    ap.add_argument("--kind", choices=["publish", "accept", "report", "injury", "pushes", "dice"])
     ap.add_argument("--java-only", action="store_true", help="list only keys Java has and Rust lacks")
     ap.add_argument("steps", nargs="*")
     a = ap.parse_args()
@@ -271,6 +292,10 @@ def main():
             if r - j and not a.java_only:
                 rows.append(f"   {kind:7} only in Rust: {', '.join(sorted(r - j))}")
                 totals[kind + " only in Rust"] += len(r - j)
+        if (not a.kind or a.kind == "dice") and java_rolls(jf) and not rust_rolls(rf):
+            if ("%s" % rel.split("/")[-1][:-5], "dice", "") not in KNOWN:
+                rows.append("   dice    Java rolls in this class (DiceRoller / handleInjury / dropPlayer); Rust never uses its rng")
+                totals["dice only in Java"] += 1
         if rows:
             differ += 1
             eds = ",".join(sorted({e for _, e in classes[rel]}))

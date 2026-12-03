@@ -8,7 +8,7 @@ use ffb_model::types::FieldCoordinateBounds;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::util_server_injury::drop_player;
+use crate::step::util_server_injury::drop_player_rng;
 
 /// Java: `StepDropActingPlayer` (mixed, BB2020 + BB2025).
 pub struct StepDropActingPlayer;
@@ -24,19 +24,19 @@ impl Default for StepDropActingPlayer {
 impl Step for StepDropActingPlayer {
     fn id(&self) -> StepId { StepId::DropActingPlayer }
 
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, _param: &StepParameter) -> bool { false }
 }
 
 impl StepDropActingPlayer {
-    fn execute_step(&self, game: &mut Game) -> StepOutcome {
+    fn execute_step(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let player_id = match game.acting_player.player_id.clone() {
             Some(id) => id,
             None => return StepOutcome::next(),
@@ -49,7 +49,7 @@ impl StepDropActingPlayer {
 
         let mut outcome = StepOutcome::next();
         if in_bounds && not_stunned {
-            let params = drop_player(game, &player_id, true);
+            let params = drop_player_rng(game, rng, &player_id, true, ffb_model::enums::ApothecaryMode::DroppedByOwnPlayer);
             for p in params {
                 outcome = outcome.publish(p);
             }
