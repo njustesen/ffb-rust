@@ -24,6 +24,18 @@ six steps. Left open from item 1: Hail Mary Pass still decodes to `Pass` as a de
 bb2025 `StepEndMoving`'s own `CLIENT_ACTING_PLAYER(PUNT)` arm; from item 3: the Furious
 Outburst move steps and `StepInitKickTeamMate`.
 
+Also fixed 2026-12-03 (decode tests): from item 6 `CLIENT_USE_FUMBLEROOSKIE` and
+`CLIENT_WIZARD_SPELL` with a null spell (cancel); item 8, the skill re-roll button
+(`CLIENT_USE_SKILL` of a `canRerollSingleDieOncePerPeriod` skill with a `reRolledAction` is
+`UseSkillReRoll`, Java `AbstractStepWithReRoll` :61-68).
+
+**Item 5 needs a decision of design, not a patch.** The specials are declared in two commands
+(`ACTING_PLAYER(MOVE)`, then `CLIENT_USE_SKILL`) and Java takes both in `StepInitSelecting`,
+which parks after the first. Rust's `StepInitSelecting` takes the agents' folded one-command
+form and has already dispatched the Move when the second command arrives. The port that matches
+Java is a parking `StepInitSelecting` for a GUI coach (dispatch on the first concrete command);
+anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
+
 ## Open, most damaging first (all CONFIRMED by reading both sides unless marked)
 
 1. **Mid-activation `CLIENT_ACTING_PLAYER` is always `ActivatePlayer`; `jumping` is never read.**

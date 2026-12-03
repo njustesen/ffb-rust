@@ -1343,8 +1343,25 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
         AnyClientCommand::ClientUseSkill(s) => {
             let name = s.skill_name.ok_or_else(|| missing("skill"))?;
             let skill_id = parse_skill_id(&name).ok_or_else(|| DecodeError::UnknownSkill(name.clone()))?;
-            Ok(Action::UseSkill { skill_id, use_skill: s.skill_used })
+            // Java AbstractStepWithReRoll :61-68: CLIENT_USE_SKILL with `isSkillUsed()` and a
+            // skill that has `canRerollSingleDieOncePerPeriod` is the skill re-roll button of
+            // the re-roll dialog: `setReRolledAction(command.getReRolledAction());
+            // setReRollSource(skill.getRerollSource(SINGLE_DIE))`. The client fills
+            // `reRolledAction` for that button only.
+            let single_die_re_roll = s.skill_used
+                && s.re_rolled_action.is_some()
+                && skill_id.properties().contains(
+                    &ffb_model::model::property::named_properties::NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
+            if single_die_re_roll {
+                Ok(Action::UseSkillReRoll { skill_id })
+            } else {
+                Ok(Action::UseSkill { skill_id, use_skill: s.skill_used })
+            }
         }
+        // Java bb2025 StepInitMoving :270-279 CLIENT_USE_FUMBLEROOSKIE: the command has no
+        // fields; the step's arm is `UseSkill { Fumblerooskie, true }`.
+        AnyClientCommand::ClientUseFumblerooskie(_) =>
+            Ok(Action::UseSkill { skill_id: SkillId::Fumblerooskie, use_skill: true }),
 
         AnyClientCommand::ClientUseApothecary(a) => Ok(Action::UseApothecary {
             player_id: a.player_id.ok_or_else(|| missing("playerId"))?,
@@ -1504,6 +1521,9 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
             use ffb_engine::action::WizardSpellChoice;
             use ffb_model::model::SpecialEffect;
             let spell = match w.wizard_spell {
+                // Java StepWizard: `if (wizardSpellCommand.getWizardSpell() == null) { // cancel
+                // spellcasting  fEndInducement = true; }` -- the step's `Acknowledge` arm.
+                None => return Ok(Action::Acknowledge),
                 Some(SpecialEffect::LIGHTNING) => WizardSpellChoice::Lightning,
                 Some(SpecialEffect::FIREBALL) => WizardSpellChoice::Fireball,
                 Some(SpecialEffect::ZAP) => WizardSpellChoice::Zap,
@@ -1829,6 +1849,28 @@ mod tests {
         assert!(acting_player_change(cmd(), None).is_none());
         // a deselect (no player id) is not a change of action
         assert!(acting_player_change(None, Some(StepId::InitMoving)).is_none());
+    }
+
+    #[test]
+    fn decode_fumblerooskie_wizard_cancel_and_the_skill_re_roll_button() {
+        // Java bb2025 StepInitMoving CLIENT_USE_FUMBLEROOSKIE.
+        let f = decode(serde_json::json!({"netCommandId": "clientUseFumblerooskie"}), TeamSide::Home);
+        assert!(matches!(f, Ok(Action::UseSkill { skill_id: SkillId::Fumblerooskie, use_skill: true })), "{f:?}");
+        // Java StepWizard: a null spell cancels the spellcasting.
+        let w = decode(serde_json::json!({"netCommandId": "clientWizardSpell"}), TeamSide::Home);
+        assert!(matches!(w, Ok(Action::Acknowledge)), "{w:?}");
+        // Java AbstractStepWithReRoll: CLIENT_USE_SKILL of a canRerollSingleDieOncePerPeriod
+        // skill with a reRolledAction is the re-roll with that skill as its source.
+        let r = decode(serde_json::json!({"netCommandId": "clientUseSkill", "skill": "Consummate Professional",
+            "skillUsed": true, "reRolledAction": "Dodge"}), TeamSide::Home);
+        assert!(matches!(r, Ok(Action::UseSkillReRoll { skill_id: SkillId::ConsummateProfessional })), "{r:?}");
+        // declined, or without a re-rolled action: the plain skill answer
+        let d = decode(serde_json::json!({"netCommandId": "clientUseSkill", "skill": "Consummate Professional",
+            "skillUsed": false, "reRolledAction": "Dodge"}), TeamSide::Home);
+        assert!(matches!(d, Ok(Action::UseSkill { skill_id: SkillId::ConsummateProfessional, use_skill: false })), "{d:?}");
+        let p = decode(serde_json::json!({"netCommandId": "clientUseSkill", "skill": "Dodge", "skillUsed": true}),
+            TeamSide::Home);
+        assert!(matches!(p, Ok(Action::UseSkill { skill_id: SkillId::Dodge, use_skill: true })), "{p:?}");
     }
 
     #[test]
