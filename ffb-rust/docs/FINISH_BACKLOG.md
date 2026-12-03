@@ -40,11 +40,17 @@ build is part of R8.
 
 Next concrete steps, in order:
 1. R0.1 when cert14 ends: `python -I scripts/cert_tally.py cert14`, manifest, README numbers.
-2. **R4.2g**: the same table + test + worklist for `SequenceGeneratorFactory` (which
-   generator class Java builds per edition). The step classes are per edition now; several
-   still build the bb2025 generator with a `rules` field, and `generator/bb2016/*` and
-   `generator/bb2020/scatter_player.rs` are mostly never built. The "gate-resolved only" list
-   of the 03:40 entry is the first worklist.
+2. **R4.2g** (started, Log 04:10): which generator class Java builds per edition.
+   `docs/GENERATOR_DISPATCH.md` is the worklist (`python -I scripts/gen_generator_dispatch.py`),
+   `python -I scripts/find_edition_default_params.py` the check for sites that forget the
+   edition, and the test `step::generator::edition_agreement` the list of the 13 generator
+   types whose BB2020 sequence differs between the bb2025 generator and the bb2020 port. Take a
+   type from that list: read `generator/bb2020/X.java`, make `generator/bb2020/x.rs` equal it
+   (params too: the test compares step ids and labels only), point the BB2020 steps at it,
+   gate **with a roster that uses it** (the special actions need star cells), remove the name
+   from the list. A generator and the steps it lists are one unit: check that the edition's
+   step classes do what the edition's sequence expects of them (the bb2020 bomb, gate
+   twenty-one).
 3. R4.2a gate (a prayer fired in bb2025 and bb2020), then R4.3 (skill behaviours per edition).
 4. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open; item
    5 needs a parking StepInitSelecting for a GUI coach and is a design decision, not a patch.
@@ -919,7 +925,31 @@ Rows done (committed; gate twenty-one running when this was written, see RESUME 
   END_SELECTING (parameter-less foul, rooted-gaze Select), bb2020 LOOK_INTO_MY_EYES, mixed
   SELECT_BLITZ_TARGET_END ×2. Seven sites are left, all in classes only BB2025 builds.
 
-Left on the worklist: 24 pairs, 22 of them bb2020 classes on bb2025 generators that branch on
-`rules` (read each pair of Java generators before touching one); the three bb2020
-generator files nothing builds for a type bb2020 has (`blitz_block`, `block`, `foul`, `pass`,
-`throw_team_mate`, ... see the table's `built = 0` rows) are the other side of the same work.
+**Gate twenty-one (`73a6d0f67`, 30 seeds) was red on two cells and is the second retraction
+of the night:** bb2020 goblin and snotling 0 / 30, every game at its first THROW_BOMB; the
+other 24 cells green. Cause: the bb2020 Bomb generator was switched while the Rust bb2020
+`StepInitBomb` still left the explosion to BB2025's RESOLVE_BOMB step, which the three-step
+sequence does not have. Java's bb2020 class explodes the bomb itself. Fixed by porting that
+(blood spot, bb2020 SpecialEffect sequences in the reversed adjacent walk, BOMB_EXPLODED) with
+a test, in the commit after the red one; gate twenty-two covers it. **Lesson: a generator and
+the steps it lists are one unit, like the step units of 02:45.**
+
+Also in gate twenty-two: the shared END_KICKOFF step and the end-player-action helper ask
+`sequences::end_turn_sequence_for(rules, ..)` (BB2016 / BB2020: the single END_TURN).
+
+**The 20 "branches" pairs, measured.** `step/generator/edition_agreement.rs` builds, per
+type, the bb2025 generator's sequence for `rules = Bb2020` and the bb2020 generator port's, and
+compares step ids and labels: **13 of 16 types differ** (pass, multi_block, look_into_my_eyes
+agree). The bb2025 generators keep STEADY_FOOTING / CHOMP steps for BB2020 in block,
+blitz_block, throw_keg, throw_team_mate; blitz_move has a PLACE_BALL the port lacks; five
+special-action generators differ in the activation's BoneHead label; black_ink in a
+FOUL_APPEARANCE. The test carries the list and fails when a type leaves or joins it. It does
+not say which side is Java (the bb2020 ports never ran): each row is "read
+`generator/bb2020/X.java`, make the bb2020 module equal it, point the BB2020 steps at it,
+gate". Extra steps that no-op are invisible to the parity gate, which is how these survived.
+
+Evidence that the routed mechanics fire (`scripts/report_counts.py`, equal on both sides):
+bb2020 goblin v ogre, 30 games: throwTeamMateRoll 115, rightStuffRoll 104, scatterPlayer 334,
+prayerRoll 9, kickoffOfficiousRef 2. Not fired by any gate tonight, so closed by unit test
+only: the bb2020 crash landing, the bb2016 wizard's SpecialEffect sequence (no wizard was
+cast in bb2016 human v halfling), bb2016 Kick-off Return, Pass Block moves.
