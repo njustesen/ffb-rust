@@ -352,8 +352,10 @@ impl StepSteadyFooting {
 
         // Java: if (removeCatchMode && UtilPlayer.hasBall(game, player))
         //         publishParameter(CATCH_SCATTER_THROW_IN_MODE, null)
-        // Requires StepParameter::CatchScatterThrowInMode(Option<...>) — type change deferred.
-        let _ = UtilPlayer::has_ball(game, player_id); // suppress unused warning; wiring deferred
+        // (a null mode is `CatchScatterThrowInModeCleared`, as StepPlaceBall publishes it)
+        if self.remove_catch_mode && UtilPlayer::has_ball(game, player_id) {
+            out = out.publish(StepParameter::CatchScatterThrowInModeCleared);
+        }
 
         // Java: if (oldDefenderState != null) setPlayerState(player, oldDefenderState)
         let new_state = if let Some(ods) = self.old_defender_state {
@@ -723,6 +725,39 @@ mod tests {
             }
         }
         panic!("no seed rolls 6");
+    }
+
+    /// `StepSteadyFooting.java:223-225`: on success, `if (removeCatchMode && hasBall(player))
+    /// publishParameter(CATCH_SCATTER_THROW_IN_MODE, null)` -- the ball carrier kept their feet,
+    /// so the scatter a drop had announced is called off. PUSHED_ON_BALL / BALL_KNOCKED_LOSE = true
+    /// turn `removeCatchMode` off.
+    #[test]
+    fn success_clears_the_catch_mode_for_a_ball_carrier_unless_the_ball_was_knocked_loose() {
+        use ffb_model::types::FieldCoordinate;
+        let seed = (0..1000u64).find(|s| GameRng::new(*s).d6() == 6).expect("a seed rolling 6");
+        let run = |has_ball: bool, knocked_loose: Option<bool>| {
+            let mut g = make_game();
+            add_player_with_steady_footing(&mut g, "p1");
+            g.acting_player.player_id = Some("p1".into());
+            let at = FieldCoordinate::new(10, 7);
+            g.field_model.set_player_coordinate("p1", at);
+            g.field_model.ball_coordinate = Some(if has_ball { at } else { FieldCoordinate::new(3, 3) });
+            g.field_model.ball_moving = false;
+            g.field_model.ball_in_play = true;
+            let mut s = StepSteadyFooting::new(String::new(), String::new());
+            s.context = Some(make_context("p1"));
+            s.player_id = Some("p1".into());
+            s.use_skill = Some(true);
+            if let Some(v) = knocked_loose {
+                assert!(s.set_parameter(&StepParameter::BallKnockedLoose(v)));
+            }
+            let out = s.start(&mut g, &mut GameRng::new(seed));
+            out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInModeCleared))
+        };
+        assert!(run(true, None), "ball carrier, default removeCatchMode = true");
+        assert!(run(true, Some(false)), "BALL_KNOCKED_LOSE false keeps removeCatchMode");
+        assert!(!run(true, Some(true)), "BALL_KNOCKED_LOSE true: the mode stays");
+        assert!(!run(false, None), "no ball, nothing to clear");
     }
 
     /// set_parameter: OldDefenderState accepted only when apothecary_mode == Defender.

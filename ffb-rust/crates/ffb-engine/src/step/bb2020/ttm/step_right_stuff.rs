@@ -180,7 +180,28 @@ impl Step for StepRightStuff {
 }
 
 impl StepRightStuff {
+    /// Java `executeStep`. `StepRightStuff.java` publishes THROWN_PLAYER_STATE = oldPlayerState
+    /// right after it restores the thrown player's state, i.e. on every pass that gets beyond the
+    /// "fell / left the pitch" return (a repeated pass publishes it again, as Java's REPEAT does).
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let restores_state = self.thrown_player_id.as_deref()
+            .filter(|id| game.player(id).is_some())
+            .map(|id| {
+                let falling = game.field_model.player_state(id).unwrap_or_default().base() == PS_FALLING;
+                let boxed = game.field_model.player_coordinate(id)
+                    .map(|c| c.is_box_coordinate()).unwrap_or(false);
+                !(falling || boxed)
+            })
+            .unwrap_or(false);
+        let old_state = self.old_player_state.unwrap_or_default();
+        let mut out = self.execute_step_body(game, rng);
+        if restores_state {
+            out.published.insert(0, StepParameter::ThrownPlayerState(old_state));
+        }
+        out
+    }
+
+    fn execute_step_body(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let mut pending_right_stuff: Option<ffb_model::events::GameEvent> = None;
         // Java: thrownPlayer = game.getPlayerById(fThrownPlayerId)
         let player_id = match self.thrown_player_id.as_deref() {

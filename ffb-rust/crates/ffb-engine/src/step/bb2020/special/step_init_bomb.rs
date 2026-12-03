@@ -252,7 +252,6 @@ impl StepInitBomb {
             if self.bomb_coordinate.is_none() && !self.dont_drop_fumble {
                 bomb_out = true;
             }
-            let catch_bomb = false;
             // Java bb2020 StepInitBomb explodes the bomb ITSELF (the bb2020 Bomb sequence has no
             // RESOLVE_BOMB step):
             //   setBombCoordinate(null); add(new BloodSpot(coord, HIT_BY_BOMB));
@@ -320,14 +319,6 @@ impl StepInitBomb {
                 outcome = outcome.publish(StepParameter::BombExploded(true));
             }
             outcome = outcome.publish(StepParameter::CatcherId(None));
-            if catch_bomb {
-                outcome = outcome.publish(StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchBomb));
-                // Java: `if (explodeSkill != null) { publishParameter(new StepParameter(SKIP, false)); }`
-                // — tells the downstream StepRecheckExplodeSkill not to skip the explode re-offer.
-                if has_explode_skill {
-                    outcome = outcome.publish(StepParameter::Skip(false));
-                }
-            }
             if let Some(ev) = out_event {
                 outcome = outcome.with_event(ev);
             }

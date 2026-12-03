@@ -885,8 +885,12 @@ impl StepPass {
                 } else {
                     ffb_model::enums::PassOutcome::Inaccurate
                 };
+                // Java `bb2016/StepPass.handleFailedPass`: CATCHER_ID null, then
+                // `PASS_DEVIATES = (WILDLY_INACCURATE == state.result)`.
                 StepOutcome::goto(&label)
                     .publish(StepParameter::CatcherId(None))
+                    .publish(StepParameter::PassDeviates(
+                        self.pass_result == Some(PassResult::WILDLY_INACCURATE)))
                     .publish(StepParameter::PassResultParam(outcome_param))
             }
         };

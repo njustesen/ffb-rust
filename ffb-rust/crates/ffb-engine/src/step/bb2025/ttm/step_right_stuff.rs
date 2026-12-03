@@ -184,7 +184,28 @@ impl Step for StepRightStuff {
 }
 
 impl StepRightStuff {
+    /// Java `executeStep`. `StepRightStuff.java` publishes THROWN_PLAYER_STATE = oldPlayerState
+    /// right after it restores the thrown player's state, i.e. on every pass that gets beyond the
+    /// "fell / left the pitch" return (a repeated pass publishes it again, as Java's REPEAT does).
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let restores_state = self.thrown_player_id.as_deref()
+            .filter(|id| game.player(id).is_some())
+            .map(|id| {
+                let falling = game.field_model.player_state(id).unwrap_or_default().base() == PS_FALLING;
+                let boxed = game.field_model.player_coordinate(id)
+                    .map(|c| c.is_box_coordinate()).unwrap_or(false);
+                !(falling || boxed)
+            })
+            .unwrap_or(false);
+        let old_state = self.old_player_state.unwrap_or_default();
+        let mut out = self.execute_step_body(game, rng);
+        if restores_state {
+            out.published.insert(0, StepParameter::ThrownPlayerState(old_state));
+        }
+        out
+    }
+
+    fn execute_step_body(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let mut pending_right_stuff: Option<ffb_model::events::GameEvent> = None;
         // Java: thrownPlayer = game.getPlayerById(fThrownPlayerId)
         let player_id = match self.thrown_player_id.as_deref() {
@@ -558,6 +579,30 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerCoordinate(None))));
+        // `StepRightStuff.java:173-177` returns before the state is restored: no THROWN_PLAYER_STATE.
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerState(_))));
+    }
+
+    /// `StepRightStuff.java:179-180`: `setPlayerState(thrownPlayer, oldPlayerState);
+    /// publishParameter(from(THROWN_PLAYER_STATE, oldPlayerState))`.
+    #[test]
+    fn a_landing_player_publishes_its_restored_state() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PS_MOVING, PS_STANDING, PlayerState};
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        let mut p = Player::default();
+        p.id = "p1".into();
+        game.team_home.players.push(p);
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_MOVING));
+        let mut step = StepRightStuff::new("success".into());
+        step.thrown_player_id = Some("p1".into());
+        step.old_player_state = Some(PlayerState::new(PS_STANDING));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.published.first(),
+            Some(StepParameter::ThrownPlayerState(s)) if *s == PlayerState::new(PS_STANDING)),
+            "{:?}", out.published);
     }
 
     /// Java asks `askForReRollIfAvailable(gameState, thrownPlayer, RIGHT_STUFF, …)`: the THROWN

@@ -5,7 +5,6 @@ use ffb_model::report::mixed::report_throw_at_stalling_player::ReportThrowAtStal
 use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
-use crate::drop_player_context::{DropPlayerContext, SteadyFootingContext};
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
 use crate::step::util_server_injury::handle_injury_by_name;
 
@@ -129,7 +128,17 @@ impl StepStallingPlayer {
 
             // Java: StepParameterSet pParameterSet = UtilServerInjury.dropPlayer(this, player, ApothecaryMode.HIT_PLAYER, true)
             // Java: pParameterSet.remove(StepParameterKey.END_TURN)
-            // Java: publishParameters(pParameterSet) — implemented below via DropPlayerContext.
+            // Java: publishParameters(pParameterSet)
+            // BB2020 drops the player HERE: its sequences have no STEADY_FOOTING step, so a
+            // SteadyFootingContext (what the bb2025 class publishes) would have no consumer.
+            let mut out = StepOutcome::next().with_event(stalling_event);
+            for param in crate::step::util_server_injury::drop_player_rng(
+                game, rng, &player_id, true, ApothecaryMode::HitPlayer)
+            {
+                if !matches!(param, StepParameter::EndTurn(_)) {
+                    out = out.publish(param);
+                }
+            }
 
             // Java: publishParameter(new StepParameter(StepParameterKey.INJURY_RESULT,
             //   UtilServerInjury.handleInjury(this, new InjuryTypeThrowARockStalling(),
@@ -140,24 +149,7 @@ impl StepStallingPlayer {
                 player_coord, None, None,
                 ApothecaryMode::HitPlayer,
             );
-
-            // BB2020 Java publishes INJURY_RESULT directly (StepParameter(INJURY_RESULT, injuryResult))
-            // and handles the player drop via the SteadyFooting pipeline in subsequent steps.
-            // We publish via SteadyFootingContext wrapping a DropPlayerContext (consistent with BB2025).
-            let dpc = DropPlayerContext {
-                injury_result: Some(Box::new(injury_result)),
-                end_turn: false,
-                eligible_for_safe_pair_of_hands: true,
-                label: None,
-                player_id: Some(player_id),
-                apothecary_mode: Some(ApothecaryMode::HitPlayer),
-                requires_armour_break: false,
-                ..DropPlayerContext::new()
-            };
-            let ctx = SteadyFootingContext::from_drop_player(dpc);
-            return StepOutcome::next()
-                .with_event(stalling_event)
-                .publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
+            return out.publish(StepParameter::InjuryResult(Box::new(injury_result)));
         }
 
         // Java: getResult().setNextAction(StepAction.NEXT_STEP)
@@ -239,7 +231,7 @@ mod tests {
                 let out = step.start(&mut game, &mut GameRng::new(seed));
                 assert_eq!(out.action, StepAction::NextStep);
                 assert!(
-                    !out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))),
+                    !out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))),
                     "seed={seed} roll={roll}: should NOT publish SteadyFootingContext on miss"
                 );
                 return;
@@ -268,9 +260,15 @@ mod tests {
                 let out = step.start(&mut game, &mut GameRng::new(seed));
                 assert_eq!(out.action, StepAction::NextStep);
                 assert!(
-                    out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))),
-                    "seed={seed} roll={roll}: expected SteadyFootingContext on successful hit"
+                    out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))),
+                    "seed={seed} roll={roll}: expected INJURY_RESULT on successful hit"
                 );
+                // Java drops the player in this step (`UtilServerInjury.dropPlayer`), with END_TURN
+                // removed from what it publishes, and publishes no SteadyFootingContext.
+                assert!(!game.field_model.player_state("staller").unwrap().is_standing(),
+                    "seed={seed}: the hit player is dropped here");
+                assert!(!out.published.iter().any(|p| matches!(p,
+                    StepParameter::EndTurn(_) | StepParameter::SteadyFootingContext(_))));
                 return;
             }
         }
@@ -298,7 +296,7 @@ mod tests {
                 let out = step.start(&mut game, &mut GameRng::new(seed));
                 assert_eq!(out.action, StepAction::NextStep);
                 // Just verify we get a result without panic
-                assert!(out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))));
+                assert!(out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))));
                 return;
             }
         }
@@ -323,7 +321,7 @@ mod tests {
                 step.player_id = Some("staller".into());
                 let out = step.start(&mut game, &mut GameRng::new(seed));
                 assert_eq!(out.action, StepAction::NextStep);
-                assert!(out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))));
+                assert!(out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))));
                 return;
             }
         }

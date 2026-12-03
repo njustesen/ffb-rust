@@ -340,11 +340,11 @@ impl StepCatchScatterThrowIn {
             Some(CatchScatterThrowInMode::FailedDeflectionConversion) => {
                 deflected_pass = true;
                 // fall through to failed catch
-                self.handle_failed_catch(game, deflected_pass, &player_under_ball);
+                self.handle_failed_catch(game, rng, deflected_pass, &player_under_ball);
             }
             Some(CatchScatterThrowInMode::FailedCatch)
             | Some(CatchScatterThrowInMode::FailedPickUp) => {
-                self.handle_failed_catch(game, deflected_pass, &player_under_ball);
+                self.handle_failed_catch(game, rng, deflected_pass, &player_under_ball);
             }
             Some(CatchScatterThrowInMode::ScatterBall) => {
                 self.bomb_mode = false;
@@ -568,7 +568,7 @@ impl StepCatchScatterThrowIn {
     }
 
     /// Java: handle FAILED_CATCH / FAILED_PICK_UP / FAILED_DEFLECTION_CONVERSION
-    fn handle_failed_catch(&mut self, game: &mut Game, deflected_pass: bool, player_under_ball: &Option<String>) {
+    fn handle_failed_catch(&mut self, game: &mut Game, rng: &mut GameRng, deflected_pass: bool, player_under_ball: &Option<String>) {
         self.bomb_mode = false;
         let ball_in_play = game.field_model.ball_in_play;
 
@@ -578,12 +578,32 @@ impl StepCatchScatterThrowIn {
             && (game.options.is_enabled(game_option_id::SPIKED_BALL)
                 || game.is_active(NamedProperties::DROPPED_BALL_CAUSES_ARMOUR_ROLL))
         {
+            // Java: `handleInjury(this, new InjuryTypeStab(true), null, playerUnderBall,
+            // ballCoordinate, null, null, ApothecaryMode.CATCHER)`; push the SpikedBallApo
+            // sequence; `if (armorBroken) publishParameters(dropPlayer(this, playerUnderBall,
+            // CATCHER))`; `publishParameter(INJURY_RESULT, injuryResultCatcher)`.
+            let cid = player_under_ball.clone().expect("checked above");
+            let ball_coord = game.field_model.ball_coordinate.unwrap_or(FieldCoordinate::new(0, 0));
+            let mut injury_type = crate::injury::injuryType::injury_type_stab::InjuryTypeStab::new(true);
+            let injury_result = crate::step::util_server_injury::handle_injury(
+                game, rng, &mut injury_type, None, &cid,
+                ball_coord, None, None, ffb_model::enums::ApothecaryMode::Catcher,
+            );
+            let armor_broken = injury_result.injury_context().is_armor_broken();
             self.pending_spiked_ball = true;
             self.catch_scatter_throw_in_mode = if deflected_pass {
                 Some(CatchScatterThrowInMode::ThreeSquareScatter)
             } else {
                 Some(CatchScatterThrowInMode::ScatterBall)
             };
+            if armor_broken {
+                for param in crate::step::util_server_injury::drop_player_rng(
+                    game, rng, &cid, false, ffb_model::enums::ApothecaryMode::Catcher)
+                {
+                    self.pending_published.push(param);
+                }
+            }
+            self.pending_published.push(StepParameter::InjuryResult(Box::new(injury_result)));
             return;
         }
 
@@ -1513,7 +1533,7 @@ mod tests {
 
         // Should push sequences (SpikedBallApo + CatchScatterThrowIn) and return NextStep
         assert_eq!(out.action, StepAction::NextStep);
-        assert_eq!(out.pushes.len(), 2, "expected 2 pushed sequences (scatter + spiked_ball_apo)");
+        assert_eq!(out.pushes.len(), 2, "expected 2 pushed sequences (scatter + spiked_ball_apo)"); assert!(out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))), "Java rolls InjuryTypeStab for the player under the ball and publishes INJURY_RESULT");
     }
 
     #[test]

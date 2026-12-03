@@ -1,0 +1,235 @@
+"""R4.2c: does each Rust step accept and publish the step parameters its Java class does?
+
+    python -I scripts/check_step_parameters.py [--edition bb2020] [--kind publish|accept] [STEP_ID ...]
+
+For every row of `crates/ffb-engine/src/step/java_step_dispatch.tsv` (StepId x edition -> the
+Java class the factory builds) this reads the Java class and the Rust file of the same folder and
+name as SOURCE and compares two sets of StepParameterKey names:
+
+    accept   Java: `case KEY:` in `setParameter` and `init`      Rust: `StepParameter::Key(` in `set_parameter`
+    publish  Java: StepParameterKey.KEY inside `publishParameter(..)` / `publishParameters(..)`
+             Rust: `StepParameter::Key(` inside `.publish(..)`
+
+It is a first read, not a verdict:
+  * Java skill behaviours publish from `StepModifier`s that live in other files; Rust steps often
+    carry that code inline, so a key "only in Rust" may be a behaviour's publish.
+  * Rust carries some state as parameters where Java shares an object (PassState): see RUST_ONLY.
+  * a key a class inherits is not seen.
+A key "only in Java" under `publish` is the kind worth opening the two files for.
+
+Output: one block per Java class that differs (editions sharing a class are folded), then counts.
+Exit code 0 always; this is a worklist generator, not a gate.
+"""
+import argparse
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+JAVA = ROOT.parent / "ffb-java/ffb/ffb-server/src/main/java/com/fumbbl/ffb/server/step"
+RUST = ROOT / "crates/ffb-engine/src/step"
+TABLE = RUST / "java_step_dispatch.tsv"
+
+# Java key -> Rust variant (upper snake), where the camel-cased name differs.
+ALIASES = {
+    "BALL_AND_CHAIN_RE_ROLL_SETTING": "BALL_AND_CHAIN_RR_SETTING",
+    "RETAIN_MODEL_DATA": "RETAIN",
+    "SPECIAL_EFFECT": "SPECIAL_EFFECT_KEY",
+    "CARD": "CARD_ID",
+    "PASS_RESULT": "PASS_RESULT_PARAM",
+    "INJURY_TYPE": "INJURY_TYPE_NAME",
+    "BALL_KNOCKED_LOSE": "BALL_KNOCKED_LOOSE",
+    "CONSUME_PARAMETER": "PARAMETERS_TO_CONSUME",
+}
+# Rust variant -> the Java key it stands for (Java publishes the key with a null value).
+RUST_ALIASES = {"CATCH_SCATTER_THROW_IN_MODE_CLEARED": "CATCH_SCATTER_THROW_IN_MODE"}
+# Open work that is recorded elsewhere, so the list below stays a list of unread differences.
+# (Java class path, kind, key) -> where it is tracked.
+KNOWN = {
+    ("StepInitSelecting", "publish", "BALL_AND_CHAIN_RR_SETTING"): "R5.1: the client's move command carries the setting; Action::Move does not",
+    ("StepInitSelecting", "publish", "NR_OF_DICE"): "R5.1: bb2016 CLIENT_KICK_TEAM_MATE numDice",
+    ("StepInitSelecting", "publish", "USING_STAB"): "R5.1: bb2016 CLIENT_BLOCK usingStab (Rust has a Stab action)",
+    ("StepEndSelecting", "accept", "HAIL_MARY_PASS"): "R5.1: follows the INIT_SELECTING publish of the pass command",
+    ("StepEndSelecting", "accept", "NR_OF_DICE"): "R5.1: follows the bb2016 INIT_SELECTING publish",
+    ("StepApplyKickoffResult", "publish", "PLAYER_ENTERING_SQUARE"): "R3.3: Quick Snap player moves",
+    ("StepBlockChoice", "accept", "BLOCK_ROLL_ID"): "R3.1: bb2016 Multiple Block",
+    ("StepBlockChoice", "accept", "SHOW_NAME_IN_REPORT"): "R3.1: bb2016 Multiple Block",
+    ("StepBlockChoice", "accept", "SUPPRESS_EXTRA_EFFECT_HANDLING"): "R3.1: bb2016 Multiple Block",
+    ("StepKickoffAnimation", "accept", "KICKED_PLAYER_COORDINATE"): "animation only: Java reads the kicker's square from this key, Rust from KickingPlayerCoordinate",
+}
+# Rust-only transport of state that Java keeps in a shared object or a field of another class.
+RUST_ONLY = {"HOOK_STATE"}
+
+
+def snake(name):
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).upper()
+
+
+def strip_comments(text):
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def block_after(text, start):
+    """Text of the brace block that opens at or after `start`."""
+    i = text.find("{", start)
+    if i < 0:
+        return ""
+    depth, j = 1, i + 1
+    while j < len(text) and depth:
+        depth += {"{": 1, "}": -1}.get(text[j], 0)
+        j += 1
+    return text[i + 1:j - 1]
+
+
+def call_body(text, open_paren):
+    depth = 0
+    for i in range(open_paren, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_paren + 1:i]
+    return text[open_paren + 1:]
+
+
+def java_sets(path):
+    text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
+    accept, publish = set(), set()
+    for m in re.finditer(r"\b(?:boolean\s+setParameter|void\s+init)\s*\(", text):
+        body = block_after(text, m.end())
+        accept |= set(re.findall(r"\bcase\s+([A-Z][A-Z0-9_]+)\s*:", body))
+        accept |= set(re.findall(r"StepParameterKey\.([A-Z][A-Z0-9_]+)\s*==", body))
+        accept |= set(re.findall(r"==\s*StepParameterKey\.([A-Z][A-Z0-9_]+)", body))
+    for m in re.finditer(r"\bpublishParameters?\s*\(", text):
+        publish |= set(re.findall(r"StepParameterKey\.([A-Z][A-Z0-9_]+)", call_body(text, m.end() - 1)))
+    norm = lambda s: {ALIASES.get(k, k) for k in s}
+    return norm(accept), norm(publish)
+
+
+def rust_sets(path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    cut = re.search(r"^#\[cfg\(test\)\]\s*\n\s*(?:pub\s+)?mod \w+", text, flags=re.M)
+    if cut:
+        text = text[:cut.start()]
+    text = strip_comments(text)
+    accept, publish = set(), set()
+    accept_spans = []
+    # A twin that wraps another edition's step (`pub struct StepX(bb2025::..::StepX)`) accepts and
+    # publishes what the wrapped step does.
+    w = re.search(r"Self\(\s*crate::step::((?:\w+::)+)Step\w+::(?:new|default)\s*\(", text)
+    if w and len(text) < 6000:
+        inner = RUST.joinpath(*w.group(1).rstrip(":").split("::")).with_suffix(".rs")
+        if inner.exists() and inner != path:
+            return rust_sets(inner)
+    for m in re.finditer(r"\bfn\s+(?:set_parameter|init_parameter)\s*\(", text):
+        body = block_after(text, m.end())
+        start = text.find("{", m.end())
+        accept_spans.append((start, start + len(body) + 2))
+        accept |= {snake(k) for k in re.findall(r"StepParameter::(\w+)", body)}
+    # A parameter is published when a `StepParameter::X(..)` VALUE is built outside set_parameter
+    # (`.publish(..)`, `params.push(..)`, a vec literal). Patterns are not values: skip `X(..) =>`,
+    # `X(..) |`, `let X(..) =`, and anything inside `matches!(..)`.
+    for m in re.finditer(r"StepParameter::(\w+)(\s*\()?", text):
+        if any(a <= m.start() < b for a, b in accept_spans):
+            continue
+        # a unit variant (`CatchScatterThrowInModeCleared`) has no argument list
+        end = m.end() - 1 + len(call_body(text, m.end() - 1)) + 2 if m.group(2) else m.end()
+        after = text[end:end + 12].lstrip()
+        if after.startswith(("=>", "|", "if ")):
+            continue
+        before = text[max(0, m.start() - 12):m.start()]
+        if re.search(r"\blet\s+$", before) or re.search(r"\|\s*$", before):
+            continue
+        back = text[max(0, m.start() - 400):m.start()]
+        k = back.rfind("matches!(")
+        if k >= 0:
+            depth, closed = 0, False
+            for ch in back[k + len("matches!"):]:
+                depth += {"(": 1, ")": -1}.get(ch, 0)
+                if depth == 0:
+                    closed = True
+                    break
+            if not closed:
+                continue
+        publish.add(snake(m.group(1)))
+    publish = {RUST_ALIASES.get(k, k) for k in publish}
+    return accept - RUST_ONLY, publish - RUST_ONLY
+
+
+def rust_file(java_rel):
+    parts = java_rel.split("/")
+    name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", parts[-1][:-5]).lower() + ".rs"
+    top = RUST / parts[0] if len(parts) > 1 else RUST
+    exact = top.joinpath(*[("move_" if p == "move" else p) for p in parts[1:-1]], name)
+    if exact.exists():
+        return exact
+    # `StepThenIStartedBlastin` -> step_then_i_started_blastin.rs (a one-letter word)
+    name2 = re.sub(r"(?<!^)(?=[A-Z])", "_", parts[-1][:-5]).lower() + ".rs"
+    for n in (name, name2):
+        hits = sorted(top.rglob(n)) if len(parts) > 1 else [RUST / n]
+        hits = [h for h in hits if h.exists()]
+        if hits:
+            return hits[0]
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--edition")
+    ap.add_argument("--kind", choices=["publish", "accept"])
+    ap.add_argument("--java-only", action="store_true", help="list only keys Java has and Rust lacks")
+    ap.add_argument("steps", nargs="*")
+    a = ap.parse_args()
+
+    classes = defaultdict(list)  # java rel path -> [(step id, edition)]
+    for line in TABLE.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        sid, _name, ed, rel = line.split("\t")
+        if a.edition and ed != a.edition:
+            continue
+        if a.steps and sid not in a.steps:
+            continue
+        classes[rel].append((sid, ed))
+
+    n = differ = missing_rust = 0
+    totals = defaultdict(int)
+    for rel in sorted(classes):
+        jf = JAVA / rel
+        rf = rust_file(rel)
+        if not jf.exists():
+            continue
+        n += 1
+        if rf is None:
+            missing_rust += 1
+            print(f"NO RUST FILE  {rel}")
+            continue
+        ja, jp = java_sets(jf)
+        ra, rp = rust_sets(rf)
+        rows = []
+        for kind, j, r in (("accept", ja, ra), ("publish", jp, rp)):
+            if a.kind and kind != a.kind:
+                continue
+            cls = rel.split("/")[-1][:-5]
+            known = {k for k in j - r if (cls, kind, k) in KNOWN}
+            totals["known (tracked elsewhere)"] += len(known)
+            if j - r - known:
+                rows.append(f"   {kind:7} only in Java: {', '.join(sorted(j - r - known))}")
+                totals[kind + " only in Java"] += len(j - r - known)
+            if r - j and not a.java_only:
+                rows.append(f"   {kind:7} only in Rust: {', '.join(sorted(r - j))}")
+                totals[kind + " only in Rust"] += len(r - j)
+        if rows:
+            differ += 1
+            eds = ",".join(sorted({e for _, e in classes[rel]}))
+            print(f"{classes[rel][0][0]}  [{eds}]  {rel}  <->  {rf.relative_to(RUST).as_posix()}")
+            print("\n".join(rows))
+    print(f"\n{n} Java step classes, {differ} differ, {missing_rust} without a Rust file")
+    for k in sorted(totals):
+        print(f"   {totals[k]:4}  {k}")
+
+
+main()

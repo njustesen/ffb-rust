@@ -190,7 +190,11 @@ impl Step for StepEndBlocking {
                 true
             }
             // Java: TARGET_PLAYER_ID — add to targetsRegularMultibLock (consumed)
-            StepParameter::PlayerId(v) => { self.targets_regular_multi_block.push(v.clone()); true }
+            // (StepBlockRollMultiple publishes it; Java accepts no PLAYER_ID here.)
+            StepParameter::TargetPlayerId(v) => {
+                if let Some(id) = v { self.targets_regular_multi_block.push(id.clone()); }
+                true
+            }
             _ => false,
         }
     }
@@ -203,7 +207,7 @@ impl Step for StepEndBlocking {
             StepParameter::BloodLustAction(_) | StepParameter::CheckForgo(_)
             | StepParameter::DefenderPushed(_) | StepParameter::EndPlayerAction(_)
             | StepParameter::EndTurn(_) | StepParameter::InjuryResult(_)
-            | StepParameter::OldDefenderState(_) | StepParameter::PlayerId(_)
+            | StepParameter::OldDefenderState(_) | StepParameter::TargetPlayerId(_)
             | StepParameter::UsingStab(_) | StepParameter::UsingChainsaw(_)
             | StepParameter::UsingVomit(_) | StepParameter::UsingBreatheFire(_)
             | StepParameter::UsingChomp(_))
@@ -936,7 +940,8 @@ mod tests {
     #[test]
     fn set_parameter_target_player_id_adds_to_multi_block_list() {
         let mut step = StepEndBlocking::new();
-        step.set_parameter(&StepParameter::PlayerId("p99".into()));
+        step.set_parameter(&StepParameter::TargetPlayerId(Some("p99".into())));
+        assert!(!step.set_parameter(&StepParameter::PlayerId("p98".into())), "Java accepts no PLAYER_ID");
         assert!(step.targets_regular_multi_block.contains(&"p99".to_string()));
     }
 
