@@ -216,7 +216,6 @@ impl Step for StepShadowing {
             StepParameter::CoordinateFrom(c)     => { self.coordinate_from = *c; true }
             StepParameter::DefenderPosition(c)   => { self.defender_position = Some(*c); true }
             StepParameter::UsingDivingTackle(v)  => { self.using_diving_tackle = *v; true }
-            StepParameter::UsingShadowing(v)     => { self.using_shadowing = *v; true }
             _ => false,
         }
     }
@@ -442,10 +441,4 @@ mod tests {
         assert!(step.re_roll_source.is_none());
     }
 
-    #[test]
-    fn set_parameter_using_shadowing_accepted() {
-        let mut step = StepShadowing::new();
-        assert!(step.set_parameter(&StepParameter::UsingShadowing(Some(true))));
-        assert_eq!(step.using_shadowing, Some(true));
-    }
 }

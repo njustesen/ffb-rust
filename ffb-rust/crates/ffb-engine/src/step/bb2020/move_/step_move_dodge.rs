@@ -203,8 +203,6 @@ impl Step for StepMoveDodge {
             StepParameter::UsingBreakTackle(v) => { self.using_break_tackle = *v; true }
             StepParameter::ReRollUsed(v) => { self.re_roll_used = *v; true }
             StepParameter::UsingModifyingSkill(v) => { self.using_modifying_skill = Some(*v); true }
-            StepParameter::ArmBarPlayerId(v) => { self.arm_bar_player_id = v.clone(); true }
-            StepParameter::DtRerollAsked(v) => { self.dt_reroll_asked = *v; true }
             _ => false,
         }
     }

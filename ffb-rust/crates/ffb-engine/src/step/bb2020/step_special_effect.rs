@@ -82,7 +82,6 @@ impl Step for StepSpecialEffect {
                 self.special_effect = SpecialEffect::for_name(&v.to_lowercase());
                 true
             }
-            StepParameter::OriginalBombardier(v) => { self.original_bombardier = v.clone(); true }
             _ => false,
         }
     }
@@ -469,20 +468,6 @@ mod tests {
         step.roll_for_effect = false;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
-    }
-
-    #[test]
-    fn set_parameter_original_bombardier_accepted() {
-        let mut step = StepSpecialEffect::default();
-        assert!(step.set_parameter(&StepParameter::OriginalBombardier(Some("bomb1".into()))));
-        assert_eq!(step.original_bombardier.as_deref(), Some("bomb1"));
-    }
-
-    #[test]
-    fn set_parameter_original_bombardier_none_accepted() {
-        let mut step = StepSpecialEffect::default();
-        assert!(step.set_parameter(&StepParameter::OriginalBombardier(None)));
-        assert!(step.original_bombardier.is_none());
     }
 
     #[test]

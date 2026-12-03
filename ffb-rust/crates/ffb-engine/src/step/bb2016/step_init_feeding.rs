@@ -83,7 +83,6 @@ impl Step for StepInitFeeding {
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
             StepParameter::GotoLabelOnEnd(v) => { self.goto_label_on_end = Some(v.clone()); true }
-            StepParameter::FeedOnPlayerChoice(v) => { self.feed_on_player_choice = Some(*v); true }
             StepParameter::FeedingAllowed(v) => { self.feeding_allowed = Some(*v); true }
             StepParameter::EndPlayerAction(v) => { self.end_player_action = *v; true }
             StepParameter::EndTurn(v) => { self.end_turn = *v; true }
@@ -338,13 +337,6 @@ mod tests {
         let mut step = StepInitFeeding::new();
         assert!(step.set_parameter(&StepParameter::EndTurn(false)));
         assert!(!step.end_turn);
-    }
-
-    #[test]
-    fn set_parameter_feed_on_player_choice() {
-        let mut step = StepInitFeeding::new();
-        assert!(step.set_parameter(&StepParameter::FeedOnPlayerChoice(false)));
-        assert_eq!(step.feed_on_player_choice, Some(false));
     }
 
     #[test]

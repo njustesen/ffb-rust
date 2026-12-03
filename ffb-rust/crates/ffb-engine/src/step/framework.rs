@@ -316,10 +316,8 @@ pub enum StepParameter {
     UsingDivingTackle(bool),
     UsingModifyingSkill(bool),
     UsingPilingOn(bool),
-    UsingShadowing(Option<bool>),
     UsingSwoop(bool),
     UsingVomit(bool),
-    DtRerollAsked(bool),
     SuccessfulDauntless(bool),
     SuccessfulPro(bool),
     // ── card / inducement parameters ─────────────────────────────────────────
@@ -332,7 +330,6 @@ pub enum StepParameter {
     AdminMode(bool),
     AlternateGotoLabel(String),
     UseAlternateLabel(bool),
-    ArmBarPlayerId(Option<String>),
     ChoosingTeamId(Option<String>),
     Direction(ffb_model::enums::Direction),
     Increment(i32),
@@ -342,14 +339,12 @@ pub enum StepParameter {
     PlayerEnteringSquare(String),
     PlayerWasPushed(bool),
     FeedingAllowed(bool),
-    FeedOnPlayerChoice(bool),
     SpecialEffectKey(String),
     SteadyFootingContext(Box<crate::drop_player_context::SteadyFootingContext>),
     BloodLustAction(Option<ffb_model::enums::PlayerAction>),
     /// Java: RESET_PLAYER_ACTION — when set, StepResetToMove clears the stack and pushes
     /// a Move sequence with the given action. The parameter is consumed by the step.
     ResetPlayerAction(ffb_model::enums::PlayerAction),
-    ShadowerWasPreviousDefender(bool),
     GotoLabelOnBlitz(String),
     GotoLabelOnDodge(String),
     GotoLabelOnFallDown(String),
@@ -372,8 +367,6 @@ pub enum StepParameter {
     KtmModifier(ffb_model::model::kick_team_mate_range::KickTeamMateRange),
     BallKnockedLoose(bool),
     IgnoreActedFlag(bool),
-    /// Java: ORIGINAL_BOMBARDIER — PassState.originalBombardier (player ID of the bomb thrower).
-    OriginalBombardier(Option<String>),
     /// PassState.deflectionSuccessful — threaded to StepCloudBurster (Java `StepHook.HookPoint.PASS_INTERCEPT`).
     DeflectionSuccessful(bool),
     /// Java: `PassState.interceptionSuccessful` (BB2020) — set true only for a successful

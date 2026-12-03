@@ -9,12 +9,10 @@
 ///  - SteadyFootingContext — published for hit-player scenarios (implemented).
 ///  - SppMechanic — grants SPP on TTM hit for skilled players (wired: addCasualty for lethalSpp+violentSpp).
 ///  - Always uses `InjuryTypeCrowdPush` (no InjuryTypeKTMCrowd) for OOB.
-///  - `crashLanding` is BB2020-only; `deviate` is set only by BB2020 (see the field docs).
 ///  - Publishes `USING_SWOOP` and `OLD_DEFENDER_STATE` from `handleLanding`.
 use std::sync::Arc;
 use ffb_mechanics::bb2025::spp_mechanic::SppMechanic as SppMechanic2025;
 use ffb_mechanics::mechanics::scatter_coordinate;
-use ffb_model::report::report_pass_deviate::ReportPassDeviate;
 use ffb_mechanics::spp_mechanic::SppMechanic as SppMechanicTrait;
 use ffb_model::enums::{ApothecaryMode, Direction, PS_IN_THE_AIR, PS_PICKED_UP, PlayerState, Rules};
 use ffb_model::events::GameEvent;
@@ -60,12 +58,6 @@ pub struct StepInitScatterPlayer {
     using_swoop: bool,
     /// Java: swoopDirection
     swoop_direction: Option<Direction>,
-    /// Java (bb2020): crashLanding — init param CRASH_LANDING (bb2020 edition only; stored,
-    /// bb2020-specific crash-landing logic not yet wired into the shared step).
-    pub crash_landing: bool,
-    /// Java (bb2020 only): `PASS_DEVIATES`. Set for a WILDLY_INACCURATE throw — a pass result the
-    /// BB2025 rules never produce, so this stays false under BB2025.
-    pub deviate: bool,
     // AbstractStepWithReRoll: fReRolledAction / fReRollSource (SWOOP_DISTANCE, bb2025).
     re_rolled_action: Option<String>,
     re_roll_source: Option<String>,
@@ -87,8 +79,6 @@ impl StepInitScatterPlayer {
             using_bullseye: false,
             using_swoop: false,
             swoop_direction: None,
-            crash_landing: false,
-            deviate: false,
             re_rolled_action: None,
             re_roll_source: None,
             swoop_result: None,
@@ -128,14 +118,7 @@ impl StepInitScatterPlayer {
         }
 
         let mut start_coord = thrown_player_coord;
-        // BB2020 only: a WILDLY_INACCURATE throw DEVIATES from the thrower's square (d8 direction +
-        // d6 distance) instead of throw-scattering from the target square. BB2025 has no such pass
-        // result, so `deviate` is always false there. Keeping the start coordinate at the thrown
-        // player's square is deliberate — Java's bb2020 twin skips the pass-coordinate assignment on
-        // this path.
-        if self.deviate {
-            // Java: setRangeRuler(null); clearMoveSquares() — client-side display only.
-        } else if self.throw_scatter {
+        if self.throw_scatter {
             // Java: setRangeRuler(null); clearMoveSquares(); startCoordinate = game.passCoordinate
             // Range ruler / move squares are client-side only.
             if let Some(pc) = game.pass_coordinate {
@@ -145,9 +128,7 @@ impl StepInitScatterPlayer {
 
         let scatter_result: ScatterResult;
         let mut swoop_event: Option<GameEvent> = None;
-        if self.deviate {
-            scatter_result = self.deviate_scatter(game, rng, thrown_player_coord);
-        } else if swooping {
+        if swooping {
             // Java: doRoll = reRolledAction != SWOOP_DISTANCE || (reRollSource != null && useReRoll)
             let do_roll = self.re_rolled_action.as_deref() != Some("SWOOP_DISTANCE")
                 || match self.re_roll_source.clone() {
@@ -437,35 +418,6 @@ impl StepInitScatterPlayer {
     /// Java: swoop(FieldCoordinate throwerCoordinate, Direction direction, int distanceOption)
     ///
     /// distanceOption == 0 → roll D6; else use distanceOption directly.
-    /// Java (bb2020): `StepInitScatterPlayer.deviate(game, throwerCoordinate)` — a WILDLY_INACCURATE
-    /// throw sends the player deviating from the THROWER's square: d8 direction then d6 distance, in
-    /// that order, walking back to the last on-pitch square if it runs off the field. The die order
-    /// is part of the parity contract: getting it backwards desyncs every roll that follows.
-    fn deviate_scatter(&mut self, game: &mut Game, rng: &mut GameRng, thrower_coord: FieldCoordinate) -> ScatterResult {
-        let direction_roll = rng.d8();
-        let distance_roll = rng.d6();
-        let direction = Direction::for_roll(direction_roll).expect("d8 is 1..=8");
-
-        let (ex, ey) = scatter_coordinate(thrower_coord.x, thrower_coord.y, direction, distance_roll);
-        let coord_end = FieldCoordinate::new(ex, ey);
-
-        let mut last_valid = coord_end;
-        let mut valid_dist = distance_roll;
-        while !last_valid.is_on_pitch() && valid_dist > 0 {
-            valid_dist -= 1;
-            let (vx, vy) = scatter_coordinate(thrower_coord.x, thrower_coord.y, direction, valid_dist);
-            last_valid = FieldCoordinate::new(vx, vy);
-        }
-
-        // Java: publishParameter(THROWN_PLAYER_COORDINATE, lastValidCoordinate)
-        self.thrown_player_coordinate = Some(last_valid);
-        // Java: addReport(new ReportPassDeviate(coordinateEnd, direction, directionRoll, distanceRoll, true))
-        game.report_list.add(ReportPassDeviate::new(
-            coord_end, direction, direction_roll, distance_roll, true));
-
-        ScatterResult::new(last_valid, coord_end.is_on_pitch())
-    }
-
     fn swoop_scatter(&mut self, game: &mut Game, rng: &mut GameRng, start_coord: FieldCoordinate) -> ScatterResult {
         let direction = self.swoop_direction.expect("swoop_direction is set");
 
@@ -553,8 +505,6 @@ impl Step for StepInitScatterPlayer {
             StepParameter::UsingSwoop(v)             => { self.using_swoop = *v; true }
             StepParameter::OldDefenderState(v)       => { self.old_player_state = Some(*v); true }
             // bb2020 Java init(): CRASH_LANDING, PASS_DEVIATES
-            StepParameter::CrashLanding(v)           => { self.crash_landing = *v; true }
-            StepParameter::PassDeviates(v)           => { self.deviate = *v; true }
             _ => false,
         }
     }

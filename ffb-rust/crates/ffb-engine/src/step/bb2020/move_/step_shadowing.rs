@@ -351,12 +351,6 @@ impl Step for StepShadowing {
                 self.using_shadowing = Some(false);
                 true
             }
-            StepParameter::UsingShadowing(v)           => {
-                self.using_shadowing_before_jump = None;
-                self.using_shadowing = *v;
-                true
-            }
-            StepParameter::ShadowerWasPreviousDefender(v) => { self.shadower_was_previous_defender = *v; true }
             _ => false,
         }
     }
@@ -470,13 +464,6 @@ mod tests {
         step.using_shadowing = Some(true);
         assert!(step.set_parameter(&StepParameter::Jumped(true)));
         assert_eq!(step.using_shadowing, Some(false));
-    }
-
-    #[test]
-    fn shadower_was_previous_defender_parameter_accepted() {
-        let mut step = StepShadowing::new();
-        assert!(step.set_parameter(&StepParameter::ShadowerWasPreviousDefender(true)));
-        assert!(step.shadower_was_previous_defender);
     }
 
     #[test]
