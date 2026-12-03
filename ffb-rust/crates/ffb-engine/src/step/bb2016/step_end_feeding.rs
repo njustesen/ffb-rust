@@ -14,7 +14,9 @@ use crate::step::sequences::{inducement_sequence, inducement_sequence_with_check
 use ffb_model::enums::InducementPhase;
 
 /// Final step of the feed sequence. Consumes EndPlayerAction/EndTurn/CheckForgo.
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.shared.StepEndFeeding.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.StepEndFeeding.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.shared.StepEndFeeding` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 pub struct StepEndFeeding {
     pub end_player_action: bool,
     pub end_turn: bool,

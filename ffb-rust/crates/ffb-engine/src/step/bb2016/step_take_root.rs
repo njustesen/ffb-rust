@@ -21,7 +21,9 @@ pub struct StepTakeRootHookState {
     pub updated_re_roll_source: Option<String>,
 }
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.shared.StepTakeRoot
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.StepTakeRoot
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.shared.StepTakeRoot` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 /// + com.fumbbl.ffb.server.skillbehaviour.bb2025.TakeRootBehaviour.
 ///
 /// The Java step body is entirely delegated to `executeStepHooks(this, state)`.

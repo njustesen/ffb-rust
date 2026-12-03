@@ -8,7 +8,9 @@ use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::util::util_server_pushback::UtilServerPushback;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.block.StepBlockChoice.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepBlockChoice.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.block.StepBlockChoice` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 /// Routes block die result to dodge/juggernaut/pushback sequence labels.
 pub struct StepBlockChoice {
     pub goto_label_on_dodge: String,

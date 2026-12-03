@@ -109,7 +109,9 @@ fn roll_apothecary_for_injury(result: &mut Box<InjuryResult>, rng: &mut GameRng,
     None
 }
 
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.mutliblock.StepApothecaryMultiple`.
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.multiblock.StepApothecaryMultiple`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.mutliblock.StepApothecaryMultiple` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 pub struct StepApothecaryMultiple {
     /// Java: teamId (resolved from init param ACTING_TEAM at start())
     pub team_id: Option<String>,

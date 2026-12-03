@@ -5,7 +5,9 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.pass.StepResolvePass.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.pass.StepResolvePass.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.pass.StepResolvePass` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Sets animation, syncs game model, then routes ball/bomb placement based on whether
 /// the pass was intercepted, accurate, or missed.

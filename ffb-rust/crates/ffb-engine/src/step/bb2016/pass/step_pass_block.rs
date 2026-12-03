@@ -1,4 +1,6 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.mixed.pass.StepPassBlock`.
+/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2016.pass.StepPassBlock`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.mixed.pass.StepPassBlock` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Handles the BB2020/BB2025 pass-interference window ("On The Ball",
 /// `canMoveWhenOpponentPasses`): when a pass action is announced, the opposing

@@ -9,7 +9,9 @@ use crate::step::framework::{StepId, StepParameter};
 /// Initializes the inducement sequence: checks which inducements can be used at the given
 /// phase, shows the use-inducement dialog, then routes the chosen type to the Wizard sequence,
 /// the Weather Mage step or the Throw a Rock sequence (§Q3.2).
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.inducements.StepInitInducement`.
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2016.StepInitInducement`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.inducements.StepInitInducement` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 pub struct StepInitInducement {
     /// Java: fInducementPhase (init param)
     pub inducement_phase: Option<InducementPhase>,

@@ -14,7 +14,9 @@ use ffb_mechanics::modifiers::jump_modifier_factory::JumpModifierFactory;
 use ffb_mechanics::modifiers::jump_context::JumpContext;
 use crate::util::util_server_player_move::UtilServerPlayerMove;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.move.StepJump.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.move.StepJump.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.move.StepJump` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Resolves a jump (Leap / VLL): agility roll with tackle-zone modifiers.
 /// On success: clears jumping flag, publishes JUMPED(true), NEXT_STEP.

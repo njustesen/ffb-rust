@@ -11,7 +11,9 @@ use crate::step::util_server_injury::{
     drop_player_rng, handle_injury_by_name, injury_type_causes_turnover,
 };
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.move.StepFallDown.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.move.StepFallDown.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.move.StepFallDown` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Drops the acting player after a failed dodge/GFI/jump.
 ///

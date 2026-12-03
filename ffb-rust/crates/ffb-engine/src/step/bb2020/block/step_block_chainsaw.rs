@@ -31,7 +31,9 @@ fn causes_turn_over_chainsaw(player_has_ball: bool, chainsaw_option: &str, armor
     }
 }
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.block.StepBlockChainsaw.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepBlockChainsaw.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.block.StepBlockChainsaw` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Handles the Chainsaw skill during blocks (roll d6 ≥ 4 = hit).
 /// - Attacker has no `blocksLikeChainsaw` or `usingChainsaw = false` → NEXT_STEP (normal block).

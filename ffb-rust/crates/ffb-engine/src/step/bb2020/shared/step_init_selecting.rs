@@ -24,7 +24,9 @@ use crate::step::util_server_steps;
 ///     else → GotoLabel(end)
 ///   otherwise → Continue (waiting for command)
 ///
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.shared.StepInitSelecting`.
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.shared.StepInitSelecting`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.shared.StepInitSelecting` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 pub struct StepInitSelecting {
     /// Java: fGotoLabelOnEnd (init param)
     pub goto_label_on_end: String,

@@ -74,7 +74,9 @@ use crate::util::util_server_catch_scatter_throw_in::UtilServerCatchScatterThrow
 ///   `CATCHER_ID`/`SKIP` the way the Java version does — wiring this correctly spans both step files
 ///   and is left for a follow-up rather than invented here.
 ///
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.special.StepInitBomb`.
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.special.StepInitBomb`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.special.StepInitBomb` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 pub struct StepInitBomb {
     /// Java: fGotoLabelOnEnd (mandatory init param)
     pub goto_label_on_end: String,

@@ -12,7 +12,9 @@ use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 use ffb_mechanics::modifiers::go_for_it_modifier_factory::GoForItModifierFactory;
 use ffb_mechanics::modifiers::go_for_it_context::GoForItContext;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.move.StepGoForIt.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.move.StepGoForIt.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.move.StepGoForIt` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Resolves a Go-For-It (rush): roll d6, minimum 2 (with modifiers); on failure
 /// publishes END_TURN + STEADY_FOOTING_CONTEXT and GoTos failure label.

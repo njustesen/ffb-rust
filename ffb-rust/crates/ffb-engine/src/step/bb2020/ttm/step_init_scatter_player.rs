@@ -1,4 +1,6 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2025.ttm.StepInitScatterPlayer`.
+/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.ttm.StepInitScatterPlayer`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.ttm.StepInitScatterPlayer` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Scatters the thrown/kicked player to their landing square (BB2025).
 ///

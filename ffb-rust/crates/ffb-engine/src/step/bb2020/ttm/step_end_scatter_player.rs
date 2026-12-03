@@ -28,7 +28,9 @@ use crate::step::generator::bb2020::scatter_player::{ScatterPlayer, ScatterPlaye
 ///   TODO: ScatterPlayer sequence generator (SequenceGenerator.ScatterPlayer.pushSequence)
 ///   TODO: game.getPlayerById (player lookup)
 ///
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.ttm.StepEndScatterPlayer`.
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.ttm.StepEndScatterPlayer`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.ttm.StepEndScatterPlayer` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 pub struct StepEndScatterPlayer {
     /// Java: fThrownPlayerId (consumed)
     pub thrown_player_id: Option<String>,

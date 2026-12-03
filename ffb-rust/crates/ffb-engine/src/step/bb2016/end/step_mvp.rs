@@ -14,7 +14,9 @@ const MVP_NOMINATIONS_OPTION: &str = "mvpNominations";
 /// illegal concession. When MVP_NOMINATIONS > 0 and not in admin mode, defers to a
 /// player-choice dialog per team (headless: waits for `Action::SelectPlayer`); otherwise
 /// auto-rolls a random eligible player per MVP slot.
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.end.StepMvp`.
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2016.end.StepMvp`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.end.StepMvp` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 pub struct StepMvp {
     /// Java: fNrOfHomeMvps
     nr_of_home_mvps: i32,

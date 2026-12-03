@@ -1,4 +1,6 @@
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.StepLookIntoMyEyes (BB2025).
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.StepLookIntoMyEyes (BB2025).
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.StepLookIntoMyEyes` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Resolves the Look Into My Eyes skill: roll to steal the ball from the defender (2+ success).
 ///

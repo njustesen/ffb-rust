@@ -3,7 +3,9 @@
 /// behaviour's failure path is bb2016's own (hasBlocked + turnStarted + goto, nothing else).
 /// Rebuilt from the mixed port with its bb2016 branches (FINISH_BACKLOG §R4.2). The description
 /// below is the mixed file's:
-/// 1:1 translation of `com.fumbbl.ffb.server.step.mixed.StepFoulAppearance` (BB2020 + BB2025).
+/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2016.StepFoulAppearance` (BB2020 + BB2025).
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.mixed.StepFoulAppearance` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Handles the Foul Appearance skill in the block/attack sequence.
 /// Needs `GOTO_LABEL_ON_FAILURE` initialisation parameter.

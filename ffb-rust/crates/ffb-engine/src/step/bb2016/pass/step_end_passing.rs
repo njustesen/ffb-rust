@@ -14,7 +14,9 @@ use crate::step::generator::bb2016::bomb::{Bomb, BombParams};
 // Java: Type.Pass in a BB2016 game is generator.bb2016.Pass.
 use crate::step::generator::bb2016::pass::{Pass, PassParams};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.pass.StepEndPassing.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.pass.StepEndPassing.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.pass.StepEndPassing` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Final step of the pass sequence.  Consumes all pass-related parameters and routes
 /// to the correct continuation:

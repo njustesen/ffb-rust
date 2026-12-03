@@ -1,4 +1,6 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2025.mutliblock.StepBlockRollMultiple`.
+/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.multiblock.StepBlockRollMultiple`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.mutliblock.StepBlockRollMultiple` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Rolls block dice for each target in a multiple-block action and manages the
 /// per-target re-roll / die-selection dialogs.

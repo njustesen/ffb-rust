@@ -12,7 +12,9 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.pass.StepIntercept.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.pass.StepIntercept.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.pass.StepIntercept` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Interception roll step.  Flow:
 ///  1. Guard: no thrower, or HailMaryPass/HailMaryBomb → `goto_label_on_failure`.

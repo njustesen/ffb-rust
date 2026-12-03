@@ -1,4 +1,6 @@
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.StepRaidingParty (BB2025).
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.StepRaidingParty (BB2025).
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.StepRaidingParty` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Resolves the Raiding Party skill: move an open teammate to an adjacent square beside an opponent.
 ///

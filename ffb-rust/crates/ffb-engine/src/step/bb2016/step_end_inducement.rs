@@ -14,7 +14,9 @@ use crate::step::generator::common::inducement::InducementParams;
 
 /// Final step in the inducement sequence. Consumes HomeTeam/InducementPhase/EndInducementPhase/EndTurn.
 /// Routes to EndTurn, Select, or back to Inducement sequence depending on phase and flags.
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.inducements.StepEndInducement, with the
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.StepEndInducement, with the
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.inducements.StepEndInducement` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 /// BB2016 `StepCheckStalling` push edition-gated in (this step still serves BB2016 and BB2025;
 /// a BB2020 game builds `step/bb2020/inducements/step_end_inducement.rs`).
 pub struct StepEndInducement {

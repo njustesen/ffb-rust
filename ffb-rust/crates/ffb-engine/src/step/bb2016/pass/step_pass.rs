@@ -18,7 +18,9 @@ use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, ask_for_reroll_if_available_for, use_reroll};
 use crate::step::abstract_step_with_re_roll::find_skill_reroll_source;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.pass.StepPass.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.pass.StepPass.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.pass.StepPass` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Main pass step: sets ball/bomb moving, computes passing distance, rolls agility (PA),
 /// handles Safe Pass dialog, re-roll prompts, and routes to accurate/fumble/missed labels.

@@ -9,7 +9,9 @@ use crate::step::framework::StepId;
 /// Calculates and sets each team's winnings at the end of the game.
 /// Formula: (score + 1 unless stalled) + attendance share, × 10,000 gp.
 /// On illegal concession the winning team receives all attendance.
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.end.StepWinnings`.
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.end.StepWinnings`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.end.StepWinnings` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 pub struct StepWinnings;
 
 impl Step for StepWinnings {

@@ -8,7 +8,9 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.pass.StepMissedPass.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.pass.StepMissedPass.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.pass.StepMissedPass` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Scatters the ball for an inaccurate pass.  Flow:
 ///  1. Initialise coordinateStart from game.pass_coordinate (once only).

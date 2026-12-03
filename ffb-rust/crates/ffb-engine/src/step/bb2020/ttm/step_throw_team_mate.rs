@@ -3,7 +3,9 @@
 /// throw, through the acting-player overload and without bb2025's re-roll messages. Rebuilt from
 /// the bb2025 port plus those differences (FINISH_BACKLOG §R4.2); it keeps the shared chain's
 /// parameter interface. The description below is the bb2025 file's:
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2025.ttm.StepThrowTeamMate`.
+/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.ttm.StepThrowTeamMate`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.ttm.StepThrowTeamMate` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Step in the TTM/KTM sequence to perform the actual throw/kick roll. Logic is
 /// inlined from `ThrowTeamMateBehaviour.handleExecuteStepHook()` (BB2025 hook).

@@ -13,7 +13,9 @@ use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_re_roll::use_reroll_with_events;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepBlockRoll.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.block.StepBlockRoll` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 /// Rolls block dice (1, 2, or 3), handles all re-roll variants (Brawler, Hatred, Pro,
 /// Consummate Professional, Savage Blow, single-die, multi-die), then publishes
 /// NrOfDice / BlockRoll / DiceIndex / BlockResult.

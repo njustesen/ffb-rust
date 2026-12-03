@@ -14,7 +14,9 @@ use crate::util::util_server_player_move::UtilServerPlayerMove;
 /// or `addShadower`, and a minimum roll of `max(6 - (shadower MA - mover MA), 2)` where bb2025
 /// has a flat 4. Rebuilt from the bb2025 port plus those differences (FINISH_BACKLOG §R4.2).
 /// The description below is the bb2025 file's:
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.move.StepShadowing +
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.move.StepShadowing +
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.move.StepShadowing` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 /// inline of com.fumbbl.ffb.server.skillbehaviour.bb2025.ShadowingBehaviour.
 ///
 /// BB2025 differences vs BB2020:

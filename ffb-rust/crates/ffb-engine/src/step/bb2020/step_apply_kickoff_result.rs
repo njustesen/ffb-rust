@@ -65,7 +65,9 @@ use crate::util::util_server_catch_scatter_throw_in::UtilServerCatchScatterThrow
 ///
 /// Mandatory init params: `GOTO_LABEL_ON_END` and `GOTO_LABEL_ON_BLITZ`.
 ///
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.kickoff.StepApplyKickoffResult`.
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.StepApplyKickoffResult`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.kickoff.StepApplyKickoffResult` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 pub struct StepApplyKickoffResult {
     /// Java: fGotoLabelOnEnd — mandatory init param.
     pub goto_label_on_end: String,

@@ -37,7 +37,9 @@ use crate::step::generator::bb2020::scatter_player::{ScatterPlayer, ScatterPlaye
 ///   TODO: game.actingPlayer.getPlayer() / fieldModel.getPlayerCoordinate
 ///   TODO: ReportKickTeamMateFumble
 ///
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.ttm.StepDispatchScatterPlayer`.
+/// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.ttm.StepDispatchScatterPlayer`.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.ttm.StepDispatchScatterPlayer` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 pub struct StepDispatchScatterPlayer {
     /// Java: thrownPlayerId
     pub thrown_player_id: Option<String>,

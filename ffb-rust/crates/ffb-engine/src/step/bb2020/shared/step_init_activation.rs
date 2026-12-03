@@ -4,7 +4,9 @@ use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.shared.StepInitActivation.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.shared.StepInitActivation.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.shared.StepInitActivation` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Recovers tackle zones and clears eye gouge on the acting player's state at activation start.
 /// If a TargetSelectionState exists on the field model, records the old player state on it.

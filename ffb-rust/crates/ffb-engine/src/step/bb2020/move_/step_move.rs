@@ -11,7 +11,9 @@ use crate::step::framework::{StepId, StepParameter};
 use crate::util::UtilServerPlayerMove;
 use crate::util::server_util_block::ServerUtilBlock;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.move.StepMove.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.move.StepMove.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.move.StepMove` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Physically moves the acting player one square: updates the field model,
 /// increments currentMove (×2 for jumping), optionally moves the ball if carried,

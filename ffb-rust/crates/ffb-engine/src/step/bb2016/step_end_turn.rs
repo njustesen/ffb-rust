@@ -1,4 +1,6 @@
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.StepEndTurn (BB2025).
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.StepEndTurn (BB2025).
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.StepEndTurn` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Ends the current turn and drives the turn/half/game state machine:
 /// - TurnMode skip guard (BLITZ/KICKOFF_RETURN/etc.) → publish END_TURN + NEXT_STEP

@@ -18,7 +18,9 @@ use crate::step::framework::{CatchScatterThrowInMode, Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_injury::{drop_player, handle_injury};
 
-/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2025.shared.StepInitFeeding` (BB2025).
+/// 1:1 translation of `com.fumbbl.ffb.server.step.bb2016.StepInitFeeding` (BB2025).
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.shared.StepInitFeeding` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Identical to BB2020 except no BlitzTurnState activation block.
 ///

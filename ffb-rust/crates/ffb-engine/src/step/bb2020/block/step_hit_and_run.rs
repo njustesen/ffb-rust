@@ -16,7 +16,9 @@ use crate::step::sequences::pick_up_catch_scatter_sequence;
 use crate::util::UtilServerPlayerMove;
 use crate::util::server_util_block::ServerUtilBlock;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.block.StepHitAndRun.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.block.StepHitAndRun.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.block.StepHitAndRun` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 /// After a block, the attacker may move one adjacent empty square with no opponent tackle zones.
 pub struct StepHitAndRun {
     pub end_player_action: bool,

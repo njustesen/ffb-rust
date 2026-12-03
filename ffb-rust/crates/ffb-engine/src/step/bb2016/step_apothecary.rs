@@ -1,4 +1,6 @@
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.StepApothecary.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.StepApothecary.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2020.StepApothecary` with its
+/// edition gates resolved for BB2016; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Handles apothecary use after an injury. Driven by ApothecaryStatus state machine:
 ///   DO_REQUEST → show UseApothecary prompt → WAIT_FOR_APOTHECARY_USE (Continue)

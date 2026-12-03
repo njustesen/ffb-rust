@@ -12,7 +12,9 @@ use crate::step::util_server_re_roll::{ask_for_reroll_if_available, ask_for_rero
 use ffb_mechanics::modifiers::dodge_modifier_factory::DodgeModifierFactory;
 use ffb_mechanics::modifiers::dodge_context::DodgeContext;
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.move.StepMoveDodge.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2020.move.StepMoveDodge.
+/// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.move.StepMoveDodge` with its
+/// edition gates resolved for BB2020; docs/FINISH_BACKLOG.md says which twins were then read against Java.)
 ///
 /// Resolves a dodge roll when leaving a tackle zone.  On failure → GoTo failure label
 /// (Java: failDodge → GOTO_LABEL with STEADY_FOOTING_CONTEXT).  On success → NEXT_STEP
