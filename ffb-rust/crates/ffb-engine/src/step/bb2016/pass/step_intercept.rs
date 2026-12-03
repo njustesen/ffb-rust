@@ -250,10 +250,8 @@ impl StepIntercept {
         // Java: `reRolled = (getReRolledAction() == INTERCEPTION (bb2016: CATCH)) && source != null`.
         let rerolled_key = "CATCH";
         let re_rolled = self.re_rolled_action.as_deref() == Some(rerolled_key) && self.re_roll_source.is_some();
-        let is_bomb = matches!(
-            game.thrower_action,
-            Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)
-        );
+        // Java bb2016: `(PlayerAction.THROW_BOMB == game.getThrowerAction())`.
+        let is_bomb = game.thrower_action == Some(PlayerAction::ThrowBomb);
 
         // Java: if (easyIntercept && !reRolled) addReport(new ReportSkillUse(..., SkillUse.EASY_INTERCEPT))
         if easy_intercept && !re_rolled {
@@ -299,7 +297,7 @@ impl StepIntercept {
             let source = game.player(interceptor_id).and_then(|p| {
                 p.all_skill_ids()
                     .filter(|id| !p.used_skills.contains(id))
-                    .filter_map(|id| id.reroll_sources().iter()
+                    .filter_map(|id| id.reroll_sources_for(game.rules).iter()
                         .find(|(a, _)| *a == action)
                         .map(|(_, priority)| (id, *priority)))
                     .min_by_key(|(id, priority)| (*priority, *id as i32))
@@ -514,18 +512,11 @@ impl StepIntercept {
             if let Some(prompt) = self.pending_prompt.take() {
                 return StepOutcome::cont().with_prompt(prompt);
             }
-            // Java: game.getFieldModel().setBallMoving(false) / setBombMoving(false)
-            let stops_the_ball = success;
-            if stops_the_ball {
-                let is_bomb = matches!(
-                    game.thrower_action,
-                    Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)
-                );
-                if is_bomb {
-                    game.field_model.bomb_moving = false;
-                } else {
-                    game.field_model.ball_moving = false;
-                }
+            // Java bb2016 intercept(): `if (successful) game.getFieldModel().setOutOfBounds(false)`
+            // and nothing else -- the ball keeps moving (StepPass, the next step either way, sets
+            // it moving itself); stopping it here is the bb2020 / bb2025 class.
+            if success {
+                game.field_model.out_of_bounds = false;
             }
             success
         } else {
@@ -1087,63 +1078,41 @@ mod tests {
         assert!(any_success, "intercept() never returned true for AG2 with FUMBLE pass (min_roll=2)");
     }
 
-    /// BB2020 splits what BB2025 fuses. `bb2020/pass/StepIntercept:179` sets
-    /// `deflectionSuccessful` and stops the ball ONLY inside the `easyIntercept` branch, while
-    /// `bb2025:179` sets `interceptionSuccessful` and stops it on every success. A BB2020
-    /// deflection therefore leaves the ball MOVING on the interceptor's square so RESOLVE_PASS can
-    /// scatter it. This shared step runs for BOTH editions (`step/bb2020/pass/step_intercept.rs`
-    /// is dead), so without the gate a BB2020 deflection stopped the ball dead and the whole
-    /// scatter chain was skipped (high_elf bb2020 seed 61 i=3: ball at 12,7 vs Java's 14,7).
+    /// Java bb2016 intercept(): a success sets `outOfBounds = false` and nothing else. The ball
+    /// keeps moving (stopping it is bb2020 / bb2025), INTERCEPTOR_ID is published and the next
+    /// step follows.
     #[test]
-    fn a_successful_bb2020_interception_deflects_while_bb2025_catches() {
+    fn a_successful_bb2016_interception_leaves_the_ball_in_flight() {
         use ffb_model::enums::PlayerState as PS;
-        for (rules, ball_should_stop) in [(Rules::Bb2025, true)] {
-            // Find a seed whose roll succeeds, then assert what the success DID.
-            let mut proved = false;
-            for seed in 0u64..40 {
-                let mut home = test_team("home", 0);
-                let mut away = test_team("away", 0);
-                let mut thrower = ffb_model::model::player::Player::default();
-                thrower.id = "t1".into();
-                home.players.push(thrower);
-                let mut opp = ffb_model::model::player::Player::default();
-                opp.id = "opp1".into();
-                opp.agility = 2;
-                away.players.push(opp);
-                let mut game = Game::new(home, away, rules);
-                game.thrower_id = Some("t1".into());
-                game.thrower_action = Some(PlayerAction::Pass);
-                game.pass_coordinate = Some(FieldCoordinate::new(14, 7));
-                game.field_model.set_player_coordinate("t1", FieldCoordinate::new(1, 7));
-                game.field_model.set_player_coordinate("opp1", FieldCoordinate::new(7, 7));
-                game.field_model.set_player_state("opp1", PS::new(ffb_model::enums::PS_STANDING));
-                game.field_model.ball_moving = true;
-
-                let mut step = StepIntercept::new("fail".into());
-                step.interceptor_id = Some("opp1".into());
-                // BB2020/BB2025 read the interceptor off the PASS STATE too -- Java's fixture equivalent is passState.setInterceptorId(..).
-                game.pass_interceptor_id = Some("opp1".into());
-                step.interceptor_chosen = true;
-                // BB2020/BB2025 read the flag off the PASS STATE, so the fixture must set it there too -- Java's equivalent is passState.setInterceptorChosen(true).
-                game.interceptor_chosen = true;
-                step.pass_result = PassResult::FUMBLE;
-
-                let out = step.execute_step(&mut game, &mut GameRng::new(seed));
-                if out.action != StepAction::NextStep {
-                    continue; // the roll failed for this seed
-                }
-                assert_eq!(!game.field_model.ball_moving, ball_should_stop,
-                    "{rules:?}: a plain (non-easy) success must {} the ball",
-                    if ball_should_stop { "stop" } else { "leave moving" });
-                let deflection = out.published.iter().any(|p|
-                    matches!(p, StepParameter::DeflectionSuccessful(true)));
-                assert_eq!(deflection, rules == Rules::Bb2020,
-                    "{rules:?}: DeflectionSuccessful is a BB2020-only concept");
-                proved = true;
-                break;
+        let mut proved = false;
+        for seed in 0u64..60 {
+            let mut home = test_team("home", 0);
+            let mut away = test_team("away", 0);
+            home.players.push(ffb_model::model::player::Player { id: "t1".into(), ..Default::default() });
+            away.players.push(ffb_model::model::player::Player { id: "opp1".into(), agility: 4, ..Default::default() });
+            let mut game = Game::new(home, away, Rules::Bb2016);
+            game.thrower_id = Some("t1".into());
+            game.thrower_action = Some(PlayerAction::Pass);
+            game.pass_coordinate = Some(FieldCoordinate::new(14, 7));
+            game.field_model.set_player_coordinate("t1", FieldCoordinate::new(1, 7));
+            game.field_model.set_player_coordinate("opp1", FieldCoordinate::new(7, 7));
+            game.field_model.set_player_state("opp1", PS::new(ffb_model::enums::PS_STANDING));
+            game.field_model.ball_moving = true;
+            game.field_model.out_of_bounds = true;
+            let mut step = StepIntercept::new("fail".into());
+            step.interceptor_id = Some("opp1".into());
+            step.interceptor_chosen = true;
+            let out = step.execute_step(&mut game, &mut GameRng::new(seed));
+            if out.action != StepAction::NextStep {
+                continue; // the roll failed for this seed
             }
-            assert!(proved, "{rules:?}: no seed produced a successful interception");
+            assert!(game.field_model.ball_moving, "seed {seed}: the ball is still in flight");
+            assert!(!game.field_model.out_of_bounds, "seed {seed}");
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::InterceptorId(Some(id)) if id == "opp1")));
+            proved = true;
+            break;
         }
+        assert!(proved, "no seed produced a successful interception");
     }
 
     /// Java `DiceInterpreter.isSkillRollSuccessful(roll, min)` is
