@@ -220,26 +220,18 @@ impl StepInitFeeding {
                 // code: `StepId::InitFeeding` resolves here through the driver's glob import. Rust
                 // therefore left every hungry bb2016 Vampire standing where Java boxed it
                 // (vampire bb2016 seed 1 i=8: Java `h00:-1,-1,Reserve` vs Rust `h00:12,7,Standing`).
-                if game.rules == Rules::Bb2016 {
-                    if let Some(s) = player_state {
-                        game.field_model.set_player_state(&acting_id, s.change_base(PS_RESERVE));
-                    }
-                    UtilBox::put_player_into_box(game, &acting_id);
-                    game.report_list.add(ReportBiteSpectator::new(acting_id.clone()));
-                } else {
-                    if let Some(s) = player_state {
-                        game.field_model.set_player_state(&acting_id, s.change_confused(true));
-                    }
-                    // Java bb2020/bb2025: the "failed to bite anyone causing a turnover" event sits
-                    // INSIDE this not-casualty/not-KO/not-reserve block, after changeConfused. A
-                    // vampire that fell and was knocked out or injured gets no event (vampire
-                    // bb2020 seed 2 @0: a failed dodge KO'd the hungry vampire). bb2016 writes no
-                    // such event — its only report on this branch is ReportBiteSpectator, above.
-                    game.report_list.add(ReportPlayerEvent::new(
-                        game.acting_player.player_id.clone(),
-                        Some("failed to bite anyone causing a turnover".into()),
-                    ));
+                if let Some(s) = player_state {
+                    game.field_model.set_player_state(&acting_id, s.change_confused(true));
                 }
+                // Java bb2020/bb2025: the "failed to bite anyone causing a turnover" event sits
+                // INSIDE this not-casualty/not-KO/not-reserve block, after changeConfused. A
+                // vampire that fell and was knocked out or injured gets no event (vampire
+                // bb2020 seed 2 @0: a failed dodge KO'd the hungry vampire). bb2016 writes no
+                // such event — its only report on this branch is ReportBiteSpectator, above.
+                game.report_list.add(ReportPlayerEvent::new(
+                    game.acting_player.player_id.clone(),
+                    Some("failed to bite anyone causing a turnover".into()),
+                ));
                 outcome = outcome.with_event(GameEvent::BiteSpectator { player_id: acting_id.clone() });
             }
         }
@@ -493,10 +485,6 @@ mod tests {
             let st = game.field_model.player_state("v1").unwrap();
             (st.base(), st.is_confused())
         };
-
-        let (base16, confused16) = run(Rules::Bb2016);
-        assert_eq!(base16, PS_RESERVE, "bb2016 boxes the vampire that failed to feed");
-        assert!(!confused16, "bb2016 does not confuse it — it leaves the pitch");
 
         let (base25, confused25) = run(Rules::Bb2025);
         assert_ne!(base25, PS_RESERVE, "bb2025 leaves the vampire on the pitch");

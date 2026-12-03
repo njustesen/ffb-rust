@@ -67,9 +67,7 @@ impl StepEndFeeding {
         // StepEndFeeding has no such line: after a foul the fouled player stays the client's
         // defender until the next block/foul/gaze sets or clears it (amazon bb2016 seed 10 i=23,
         // Java defenderId=home_02 after away_09's foul, Rust null).
-        if game.rules != ffb_model::enums::Rules::Bb2016 {
-            game.defender_id = None;
-        }
+        game.defender_id = None;
 
         // Java: markSkillsTrackedOutsideOfActivationAndRemoveEffects(game)
         crate::step::util_server_steps::mark_skills_tracked_outside_of_activation_and_remove_effects(game);
@@ -108,14 +106,6 @@ impl StepEndFeeding {
                 TurnMode::KickoffReturn => {
                     let seq = EndTurn::build_sequence(&EndTurnParams { check_forgo: false });
                     return StepOutcome::next().push_seq(seq);
-                }
-                TurnMode::Blitz if game.rules == ffb_model::enums::Rules::Bb2016 => {
-                    // Java bb2016 StepEndFeeding pushes `Inducement(END_OF_OWN_TURN, homePlaying)` for
-                    // every non-PASS_BLOCK turn end, the Blitz! kick-off turn included -- the window in
-                    // which the kicking team may cast a bought wizard (§Q3.2, human vs halfling bb2016
-                    // seed 4). Rust's bb2016 blitz turn then continues as before.
-                    let seq_own = inducement_sequence(InducementPhase::EndOfOwnTurn, game.home_playing);
-                    return StepOutcome::next().push_seq(seq_own);
                 }
                 _ => {
                     // Other turn modes: just next

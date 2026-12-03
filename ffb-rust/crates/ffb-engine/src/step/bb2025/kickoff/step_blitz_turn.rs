@@ -83,9 +83,6 @@ impl StepBlitzTurn {
             // this body until `step/bb2016/step_blitz_turn.rs` can be routed (it is coupled to the
             // bb2016 END_FEEDING unit, see `driver.rs`), so without the call a Leader on the pitch
             // was announced one turn late (BACKLOG §M phase 2: human_sk bb2016 seeds 4/7/13/18/19).
-            if game.rules == ffb_model::enums::Rules::Bb2016 {
-                UtilServerGame::update_player_state_dependent_properties(game);
-            }
             game.set_turn_mode(TurnMode::Blitz);
             // Java: pushCurrentStepOnStack(); Select.pushSequence(gameState, true)
             let self_seq = vec![SequenceStep::new(StepId::BlitzTurn)];

@@ -83,10 +83,8 @@ impl StepEndInducement {
         // Java: fEndTurn |= UtilServerSteps.checkTouchdown(getGameState())
         self.end_turn |= check_touchdown(game);
 
-        // bb2020/bb2025 only: bb2016's StepEndInducement never touches the turn mode.
         match phase {
-            InducementPhase::EndOfOwnTurn | InducementPhase::EndOfOpponentTurn
-                if game.rules != ffb_model::enums::Rules::Bb2016 => {
+            InducementPhase::EndOfOwnTurn | InducementPhase::EndOfOpponentTurn => {
                 game.set_turn_mode(TurnMode::Regular);
             }
             _ => {}
@@ -118,10 +116,6 @@ impl StepEndInducement {
                     // player to have acted. The other site
                     // (`generator/bb2025/end_player_action.rs`, Java
                     // `generator/bb2020/EndPlayerAction:33`) passes `IGNORE_ACTED_FLAG = false`.
-                    if game.rules != ffb_model::enums::Rules::Bb2025 {
-                        let check_stalling_seq = vec![SequenceStep::new(StepId::CheckStalling)];
-                        return StepOutcome::next().push_seq(seq).push_seq(check_stalling_seq);
-                    }
                     return StepOutcome::next().push_seq(seq);
                 }
                 _ => {}
@@ -233,7 +227,7 @@ mod tests {
     fn start_of_own_turn_pushes_check_stalling_before_select_except_in_bb2025() {
         for (rules, expect_stalling) in [
             // (a BB2020 game builds bb2020/inducements/step_end_inducement.rs)
-            (Rules::Bb2016, true),
+            // (and a BB2016 game bb2016/step_end_inducement.rs, which pushes CheckStalling)
             (Rules::Bb2025, false),
         ] {
             let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);

@@ -293,6 +293,37 @@ mod tests {
         game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
     }
 
+    /// Java StepFactory: a BB2016 game builds `bb2016.StepInitFeeding`.
+    #[test]
+    fn the_driver_builds_this_class_for_bb2016() {
+        let step = crate::step::driver::make_step_for(StepId::InitFeeding, Rules::Bb2016);
+        assert!(step.type_name().contains("::bb2016::step_init_feeding::"));
+    }
+
+    /// Java bb2016 StepInitFeeding: a Vampire that fails to feed bites a spectator --
+    /// `changeBase(RESERVE)`, `UtilBox.putPlayerIntoBox`, `ReportBiteSpectator` -- and leaves the
+    /// pitch; it is not confused (the later editions confuse it and leave it standing).
+    /// vampire bb2016 seed 1 i=8.
+    #[test]
+    fn a_failed_feed_boxes_the_vampire_and_does_not_confuse_it() {
+        use ffb_model::enums::PS_RESERVE;
+        let mut game = make_game();
+        game.rules = Rules::Bb2016;
+        add_player(&mut game, "v1", FieldCoordinate::new(5, 5), true);
+        game.home_playing = true;
+        game.acting_player.player_id = Some("v1".into());
+        game.acting_player.suffering_blood_lust = true;
+        let mut step = StepInitFeeding::new();
+        step.goto_label_on_end = Some("lbl".into());
+        step.feeding_allowed = Some(true);
+        // No adjacent team-mate to feed on: the failure branch.
+        step.feed_on_player_choice = Some(false);
+        let _ = step.start(&mut game, &mut GameRng::new(0));
+        let st = game.field_model.player_state("v1").unwrap();
+        assert_eq!(st.base(), PS_RESERVE);
+        assert!(!st.is_confused());
+    }
+
     #[test]
     fn set_parameter_feeding_allowed() {
         let mut step = StepInitFeeding::new();

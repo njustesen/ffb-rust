@@ -123,7 +123,7 @@ impl StepInitInducement {
             // Java: getStepStack().push(new StepWeatherMage(gameState)); leaveStep(false)
             let seq = vec![crate::step::framework::SequenceStep::new(StepId::WeatherMage)];
             self.leave_step(phase, false).push_seq(seq)
-        } else if usages.contains(&Usage::THROW_ROCK) && game.rules == ffb_model::enums::Rules::Bb2025 {
+        } else if usages.contains(&Usage::THROW_ROCK) {
             // Java: ThrowARock.pushSequence(new ThrowARock.SequenceParams(gameState, fHomeTeam)); leaveStep(false)
             let seq = crate::step::generator::bb2025::throw_a_rock::ThrowARock::build_sequence(
                 &crate::step::generator::bb2025::throw_a_rock::ThrowARockParams { home_team: self.home_team });
@@ -166,12 +166,10 @@ impl StepInitInducement {
             && !self.touchdown_or_end_of_half
         {
             // bb2025 offers SPELL and THROW_ROCK; bb2020's StepInitInducement SPELL only.
-            useable = if game.rules == ffb_model::enums::Rules::Bb2025 { spells_and_rocks } else { spells.clone() };
+            useable = spells_and_rocks;
             // bb2016's StepInitInducement has no turn-mode change (lastTurnMode stays KICKOFF for
             // the client); the home_playing handover below is Rust's shared turn chain and stays.
-            if game.rules != ffb_model::enums::Rules::Bb2016 {
-                game.set_turn_mode(ffb_model::enums::TurnMode::BetweenTurns);
-            }
+            game.set_turn_mode(ffb_model::enums::TurnMode::BetweenTurns);
             if phase == InducementPhase::EndOfOpponentTurn && self.home_team != game.home_playing {
                 game.home_playing = !game.home_playing;
             }
@@ -182,15 +180,6 @@ impl StepInitInducement {
         // so none are playable). bb2016's own StepInitInducement.findUseableInducements offers the
         // SPELL types at END_OF_OWN_TURN (no touchdown) and at START_OF_OWN_TURN -- never at
         // END_OF_OPPONENT_TURN -- and has no Weather Mage or Throw a Rock (§Q3.2).
-        if game.rules == ffb_model::enums::Rules::Bb2016 {
-            useable = if (phase == InducementPhase::EndOfOwnTurn && !self.touchdown_or_end_of_half)
-                || phase == InducementPhase::StartOfOwnTurn
-            {
-                spells
-            } else {
-                Vec::new()
-            };
-        }
         useable.sort();
         if std::env::var_os("FFB_TRACE").is_some() {
             eprintln!("RUST_INDUCEMENT_WINDOW phase={phase:?} home={} td={} mode={:?} useable={useable:?}",
