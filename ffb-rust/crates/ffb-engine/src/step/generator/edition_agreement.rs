@@ -48,14 +48,11 @@ mod tests {
         compare!(diffs, pass, Pass, PassParams);
         compare!(diffs, select, Select, SelectParams);
         compare!(diffs, throw_team_mate, ThrowTeamMate, ThrowTeamMateParams);
-        compare!(diffs, treacherous, Treacherous, TreacherousParams);
-        compare!(diffs, throw_keg, ThrowKeg, ThrowKegParams);
-        compare!(diffs, raiding_party, RaidingParty, RaidingPartyParams);
         compare!(diffs, multi_block, MultiBlock, MultiBlockParams);
         compare!(diffs, look_into_my_eyes, LookIntoMyEyes, LookIntoMyEyesParams);
-        compare!(diffs, catch_of_the_day, CatchOfTheDay, CatchOfTheDayParams);
-        compare!(diffs, black_ink, BlackInk, BlackInkParams);
-        compare!(diffs, baleful_hex, BalefulHex, BalefulHexParams);
+        // treacherous, throw_keg, raiding_party, catch_of_the_day, black_ink, baleful_hex: since
+        // 2026-12-03 the BB2020 StepEndSelecting builds the `generator::bb2020` module itself
+        // (each read against its Java class), so there is nothing left to compare.
         // `FFB_GEN_DIFF=<file>` writes the two step lists of every differing type to that file.
         if let Ok(path) = std::env::var("FFB_GEN_DIFF") {
             std::fs::write(path, diffs.join("\n")).expect("write FFB_GEN_DIFF");
@@ -87,6 +84,5 @@ mod tests {
     /// that uses it, remove the name here".
     const KNOWN: &[&str] = &[
         "block", "blitz_block", "select",
-        "treacherous", "throw_keg", "raiding_party", "catch_of_the_day", "black_ink", "baleful_hex",
     ];
 }

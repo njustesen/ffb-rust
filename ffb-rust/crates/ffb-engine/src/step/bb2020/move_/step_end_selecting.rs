@@ -6,12 +6,12 @@ use ffb_model::util::util_player::UtilPlayer;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::generator::bb2025::baleful_hex::{BalefulHex, BalefulHexParams};
-use crate::step::generator::bb2025::black_ink::{BlackInk, BlackInkParams};
+use crate::step::generator::bb2020::baleful_hex::{BalefulHex, BalefulHexParams};
+use crate::step::generator::bb2020::black_ink::{BlackInk, BlackInkParams};
 use crate::step::generator::bb2025::blitz_block::{BlitzBlock, BlitzBlockParams};
 use crate::step::generator::bb2025::blitz_move::{BlitzMove, BlitzMoveParams};
 use crate::step::generator::bb2025::block::{Block, BlockParams};
-use crate::step::generator::bb2025::catch_of_the_day::{CatchOfTheDay, CatchOfTheDayParams};
+use crate::step::generator::bb2020::catch_of_the_day::{CatchOfTheDay, CatchOfTheDayParams};
 use crate::step::generator::bb2025::end_player_action::{EndPlayerAction, EndPlayerActionParams};
 use crate::step::generator::bb2025::foul::{Foul, FoulParams};
 use crate::step::generator::bb2025::furious_outburst::FuriousOutburst;
@@ -19,13 +19,13 @@ use crate::step::generator::bb2025::look_into_my_eyes::{LookIntoMyEyes, LookInto
 use crate::step::generator::bb2025::move_::{Move, MoveParams};
 use crate::step::generator::bb2025::multi_block::{MultiBlock, MultiBlockParams};
 use crate::step::generator::bb2025::pass::{Pass, PassParams};
-use crate::step::generator::bb2025::raiding_party::{RaidingParty, RaidingPartyParams};
+use crate::step::generator::bb2020::raiding_party::{RaidingParty, RaidingPartyParams};
 use crate::step::generator::bb2025::select::{Select, SelectParams};
 use crate::step::generator::bb2025::select_blitz_target::SelectBlitzTarget;
 use crate::step::generator::bb2025::then_i_started_blastin::ThenIStartedBlastin as ThenIStartedBlastinGen;
-use crate::step::generator::bb2025::throw_keg::{ThrowKeg, ThrowKegParams};
+use crate::step::generator::bb2020::throw_keg::{ThrowKeg, ThrowKegParams};
 use crate::step::generator::bb2025::throw_team_mate::{ThrowTeamMate, ThrowTeamMateParams};
-use crate::step::generator::bb2025::treacherous::{Treacherous, TreacherousParams};
+use crate::step::generator::bb2020::treacherous::{Treacherous, TreacherousParams};
 use crate::step::generator::bb2025::activation_sequence_builder::ActivationSequenceBuilder;
 use crate::step::generator::sequence::{Sequence, labels};
 use ffb_model::enums::Rules;
@@ -576,7 +576,6 @@ impl StepEndSelecting {
                 let select_seq = Select::build_sequence(&select_params);
                 let treacherous_seq = Treacherous::build_sequence(&TreacherousParams {
                     failure_label: labels::END_SELECTING.into(),
-                                    rules: game.rules,
                 });
                 // Push order mirrors Java LITERALLY: selectGenerator.pushSequence first, the
                 // special second — the stack is LIFO (driver drains outcome.pushes in order,
@@ -598,7 +597,6 @@ impl StepEndSelecting {
                 let raiding_seq = RaidingParty::build_sequence(&RaidingPartyParams {
                     failure_label: labels::END_SELECTING.into(),
                     success_label: String::new(),
-                                    rules: game.rules,
                 });
                 StepOutcome::next()
                     .push_seq(select_seq)
@@ -624,7 +622,6 @@ impl StepEndSelecting {
                 // Java: ThrowKeg.pushSequence(new ThrowKeg.SequenceParams(getGameState(), targetPlayerId))
                 let seq = ThrowKeg::build_sequence(&ThrowKegParams {
                     player_id: self.target_player_id.clone(),
-                                    rules: game.rules,
                 });
                 StepOutcome::next().push_seq(seq)
             }
@@ -647,7 +644,6 @@ impl StepEndSelecting {
                 let select_seq = Select::build_sequence(&select_params);
                 let baleful_seq = BalefulHex::build_sequence(&BalefulHexParams {
                     failure_label: labels::END_SELECTING.into(),
-                                    rules: game.rules,
                 });
                 StepOutcome::next()
                     .push_seq(select_seq)
@@ -662,7 +658,6 @@ impl StepEndSelecting {
                 let black_ink_seq = BlackInk::build_sequence(&BlackInkParams {
                     failure_label: labels::END_SELECTING.into(),
                     old_player_state: player_state,
-                                    rules: game.rules,
                 });
                 StepOutcome::next()
                     .push_seq(select_seq)
@@ -676,7 +671,6 @@ impl StepEndSelecting {
                 let select_seq = Select::build_sequence(&select_params);
                 let cotd_seq = CatchOfTheDay::build_sequence(&CatchOfTheDayParams {
                     failure_label: labels::END_SELECTING.into(),
-                                    rules: game.rules,
                 });
                 StepOutcome::next()
                     .push_seq(select_seq)
@@ -774,6 +768,32 @@ mod tests {
             "the select sequence must be pushed FIRST (runs after the special)");
         assert!(out.pushes[1].iter().any(|s| s.step_id == StepId::Treacherous),
             "the special sequence must be pushed LAST so it runs FIRST");
+    }
+
+    /// Java `generator/bb2020/{Treacherous,RaidingParty,BalefulHex,CatchOfTheDay,ThrowKeg}.java`
+    /// list a plain BONE_HEAD (no GOTO_LABEL before it, no NEXT label), and
+    /// `generator/bb2020/BlackInk.java` lists FOUL_APPEARANCE before BLACK_INK. The bb2025
+    /// generators these arms used to build do neither.
+    #[test]
+    fn the_special_actions_build_the_bb2020_generators() {
+        for action in [PlayerAction::Treacherous, PlayerAction::RaidingParty, PlayerAction::BalefulHex,
+                       PlayerAction::CatchOfTheDay, PlayerAction::ThrowKeg] {
+            let mut game = make_game();
+            let mut step = StepEndSelecting::new();
+            step.dispatch_player_action = Some(action);
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let special = out.pushes.last().unwrap();
+            let bone = special.iter().find(|s| s.step_id == StepId::BoneHead).unwrap();
+            assert_eq!(bone.label, None, "{action:?}: BONE_HEAD has no label in BB2020");
+            assert!(!special.iter().any(|s| s.step_id == StepId::GotoLabel), "{action:?}");
+        }
+        let mut game = make_game();
+        let mut step = StepEndSelecting::new();
+        step.dispatch_player_action = Some(PlayerAction::BlackInk);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let ids: Vec<StepId> = out.pushes.last().unwrap().iter().map(|s| s.step_id).collect();
+        let n = ids.len();
+        assert_eq!(&ids[n - 2..], &[StepId::FoulAppearance, StepId::BlackInk]);
     }
 
     #[test]
