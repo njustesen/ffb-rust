@@ -396,6 +396,8 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // resolved for BB2020, and the bb2025 file holds the BB2025 branches only.
             StepId::ApplyKickoffResult =>
                 return Box::new(crate::step::bb2020::step_apply_kickoff_result::StepApplyKickoffResult::new(String::new(), String::new())),
+            StepId::EndTurn =>
+                return Box::new(crate::step::bb2020::step_end_turn::StepEndTurn::new()),
             StepId::Prayer =>
                 return Box::new(crate::step::bb2020::StepPrayer::default()),
             // `STALLING_PLAYER` names two ENTIRELY DIFFERENT Java classes, not two versions of one:

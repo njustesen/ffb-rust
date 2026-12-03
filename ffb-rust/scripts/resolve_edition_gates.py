@@ -330,7 +330,9 @@ def main():
     src = src.replace("\r\n", "\n")
     # Only the code is resolved. In the test module `rules` is usually a loop variable over the
     # editions, not the game's edition: those tests are split by hand.
-    tests_at = src.find("#[cfg(test)]")
+    # (the test MODULE: a `#[cfg(test)]` helper fn in the middle of the code is still code)
+    tm = re.search(r"#\[cfg\(test\)\]\s*\n\s*(?:pub\s+)?mod\s", src)
+    tests_at = tm.start() if tm else -1
     tests = "" if tests_at < 0 else src[tests_at:]
     if tests_at >= 0:
         src = src[:tests_at]
