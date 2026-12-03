@@ -25,9 +25,15 @@ TARGET = (REPO.parent / "target-gate").resolve()
 
 if not WT.exists():
     sys.exit(f"no worktree at {WT}: git worktree add -f --detach ../ffb-gate-wt HEAD")
-head = subprocess.check_output(["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True).strip()
+# `--commit <rev>` gates that commit instead of HEAD (bisecting a red).
+rev = "HEAD"
+if "--commit" in sys.argv:
+    at = sys.argv.index("--commit")
+    rev = sys.argv[at + 1]
+    del sys.argv[at:at + 2]
+head = subprocess.check_output(["git", "-C", str(REPO), "rev-parse", rev], text=True).strip()
 subprocess.check_call(["git", "-C", str(WT), "checkout", "-q", "--detach", head])
-print(f"gating commit {head[:9]} ({subprocess.check_output(['git', '-C', str(REPO), 'log', '-1', '--format=%s'], text=True).strip()[:90]})", flush=True)
+print(f"gating commit {head[:9]} ({subprocess.check_output(['git', '-C', str(REPO), 'log', '-1', '--format=%s', head], text=True).strip()[:90]})", flush=True)
 
 env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
 log = TARGET / "build.log"
