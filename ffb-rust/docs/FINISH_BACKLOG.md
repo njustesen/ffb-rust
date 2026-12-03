@@ -1063,6 +1063,37 @@ driver, no steady-footing ball carrier in the right order), which is why the cer
 green without them: they are closed by unit test, and are candidates for the R3 "options"
 suite.
 
+**R4.5.** The checker's dice column (Java rolls in the class, Rust never uses its rng) found
+the three rng-less `drop_player` sites of that item: DropDivingTackler (bb2016 and mixed) and
+DropActingPlayer use the full `dropPlayer` port now (a Ball and Chain player takes its injury
+roll instead of being placed prone).
+
+**R4.3, a third checker.** `python -I scripts/check_skill_behaviours.py`: for each of the 94
+Java skill behaviours with step hooks, what it publishes, reports, injures with and whether
+it rolls, against the Rust behaviour file plus the Rust file of the hooked step. 0 open, 11
+tracked (bb2016 Swoop, R3.7; the canAddStrengthToPass offer on a Hail Mary Pass). Ported:
+- bb2025 Stand Firm, Take Root and Monstrous Mouth publish BALL_KNOCKED_LOSE false and a null
+  catch mode when the push is avoided (marked "deferred, no Rust plumbing" until now): a
+  Strip Ball against a player who stands firm no longer leaves the scatter pending.
+- A saved Hail Mary BOMB fumble publishes CATCHER_ID null and clears the mode (bb2025).
+- bb2020 Hail Mary Pass, saved fumble: Java's bb2020 PassBehaviour offers the Pass-skill
+  re-roll, asks no team re-roll, and then (its SAVED_FUMBLE arm sets GOTO but the closing
+  block still runs) puts the ball on the PASS coordinate and goes on like a missed pass.
+  Rust jumped to the failure label with the ball at the thrower. Ported literally; if this
+  is a Java defect it belongs in JAVA_DEFECTS.md with a fix flag, not in a silent deviation.
+42 of the 94 behaviours have no Rust file of their own in their edition's package (the
+logic sits in the step or in another edition's behaviour file): that is the file-per-edition
+half of R4.3, still open; what they DO is now checked.
+
+**R4.6, a measured size.** `python -I scripts/method_census.py --write` →
+`docs/METHOD_CENSUS.md`: of the 6,166 non-trivial methods of the 2,531 Java classes that
+have a Rust file, 67 % have a Rust `fn` of the same name (79 % weighted by statements; steps
+87 %, handlers 96 %, client state and reports 99 %, `server/util` 46 %, `server/admin` 26 %,
+`server/net` 45 %, `GameState` 4 %). A missing name is not proof of missing logic (helpers
+get folded into callers), so it is a worklist ordered by size, not a verdict; its top rows
+that are real are the R3.3 kick-off placements (`handleSolidDefense`, `handleExtraReRoll`),
+`AbstractStep.handleConcedeGame` (R3.6) and the server classes of R5.
+
 Gates (20 seeds, steps and reports identical): BB2020 special actions on three star cells
 `8097256d4` (raidingParty 35 / 35, thrownKeg 22 / 22 reports on both sides); BB2020 Block /
 BlitzBlock on 20 cells `87dcfe3e9`; bb2016 Pass + the BB2020 hand-offs on 23 cells

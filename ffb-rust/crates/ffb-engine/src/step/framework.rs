@@ -93,7 +93,7 @@ pub enum StepId {
     InitPassing, Pass, DispatchPassing, Intercept, ResolvePass, HandOver, MissedPass,
     EndPassing, PickUp, CatchScatterThrowIn,
     // common / end
-    Apothecary, EndPlayerAction, EndTurn, EndGame, Mvp,
+    Apothecary, EndTurn, EndGame, Mvp,
     // common / misc
     NoOp,
     // control
@@ -125,7 +125,7 @@ pub enum StepId {
     InitKickTeamMate, EndKickTeamMate, KickTeamMate, KickTeamMateDoubleRolled,
     // end of game / scoring
     AssignTouchdowns, InitEndGame, Winnings, PlayerLoss, FanFactor, DedicatedFans,
-    MasterChef, RiotousRookies, Prayer, Prayers, PrayerRoll,
+    MasterChef, RiotousRookies, Prayer, Prayers,
     // punt
     InitPunt, PuntDirection, PuntDistance, EndPunt,
     // bomb / special actions
@@ -141,14 +141,14 @@ pub enum StepId {
     // misc special
     SpecialEffect, ConsumeParameter, SetActingPlayerAndTeam, SetActingTeam,
     StateMultipleRolls, SteadyFooting, PickMeUp, PileDriver, CatchOfTheDay,
-    RecheckExplodeSkill, DropActingPlayer, DropDivingTackler,
+    DropActingPlayer, DropDivingTackler,
     ThenIStartedBlastin, EndThenIStartedBlastin,
     ThrowKeg, EndThrowKeg,
     BlockStatistics, SelectBlitzTarget, SelectBlitzTargetEnd,
     RemoveTargetSelectionState, ResetToMove,
     PenaltyShootout, TrapDoor,
     // blitz
-    Pro, RevertEndTurn,
+    Pro,
     // blood lust / cards
     BloodLust, PlayCard,
     // pass special (BB2020)
@@ -236,12 +236,9 @@ pub enum StepParameter {
     // ── scoring / end parameters ─────────────────────────────────────────────
     Touchdowns(i32),
     TeamId(String),
-    TouchdownPlayerId(Option<String>),
     HomeTeam(bool),
     TvHome(i32),
     TvAway(i32),
-    NewHalf(bool),
-    EndGame(bool),
     // ── block parameters ─────────────────────────────────────────────────────
     BlockResult(ffb_model::enums::BlockResult),
     BlockRoll(Vec<i32>),
@@ -249,7 +246,6 @@ pub enum StepParameter {
     /// own `BlockKind`. Modelling this as `Vec<String>` silently discarded the kind, which is
     /// what BB2020's multiple-block STAB group is grouped by (see docs/DEAD_STEP_INVENTORY.md).
     BlockTargets(Vec<ffb_model::model::block_target::BlockTarget>),
-    NrOfDice2(i32),
     NumDice(i32),
     AskForBlockKind(bool),
     FollowupChoice(bool),
@@ -303,28 +299,8 @@ pub enum StepParameter {
     PassFumble(bool),
     PassingDistance(ffb_model::enums::PassingDistance),
     CatcherId(Option<String>),
-    /// Java: `StepParameterKey.SKIP` — carries a boolean (e.g. `StepInitBomb` publishes
-    /// `SKIP=false` when a bomb is caught mid-bounce, so `StepRecheckExplodeSkill` re-offers
-    /// the explode choice instead of skipping straight through).
-    Skip(bool),
     InterceptorId(Option<String>),
     HailMaryPassFlag(bool),
-    FailedCatch(bool),
-    FailedPickUp(bool),
-    FailedDeflectionConversion(bool),
-    CatchAccuratePass(bool),
-    CatchAccuratePassEmptySquare(bool),
-    CatchHandOff(bool),
-    CatchMissedPass(bool),
-    CatchScatter(bool),
-    CatchThrowIn(bool),
-    CatchKickoff(bool),
-    CatchBomb(bool),
-    CatchAccurateBomb(bool),
-    CatchAccurateBombEmptySquare(bool),
-    CatchPunt(bool),
-    DeflectedBomb(bool),
-    Deflected(bool),
     // ── kickoff parameters ────────────────────────────────────────────────────
     KickoffBounds(ffb_model::types::FieldCoordinateBounds),
     KickoffStartCoordinate(ffb_model::types::FieldCoordinate),
@@ -344,14 +320,12 @@ pub enum StepParameter {
     UsingSwoop(bool),
     UsingVomit(bool),
     DtRerollAsked(bool),
-    Dauntless(bool),
     SuccessfulDauntless(bool),
     SuccessfulPro(bool),
     // ── card / inducement parameters ─────────────────────────────────────────
     /// Java: `StepParameterKey.CARD` — carries the full `Card` object (not just its name),
     /// matching Java's `fCard: Card` field on `StepPlayCard`.
     CardId(Option<ffb_model::inducement::card::Card>),
-    PlayCard(bool),
     BombExploded(bool),
     BombOutOfBounds(bool),
     // ── misc parameters ───────────────────────────────────────────────────────
@@ -367,12 +341,9 @@ pub enum StepParameter {
     InSelect(bool),
     PlayerEnteringSquare(String),
     PlayerWasPushed(bool),
-    PlayerLoss(bool),
-    RiotousRookies(bool),
     FeedingAllowed(bool),
     FeedOnPlayerChoice(bool),
     SpecialEffectKey(String),
-    StateMultipleRolls(bool),
     SteadyFootingContext(Box<crate::drop_player_context::SteadyFootingContext>),
     BloodLustAction(Option<ffb_model::enums::PlayerAction>),
     /// Java: RESET_PLAYER_ACTION — when set, StepResetToMove clears the stack and pushes
@@ -396,7 +367,6 @@ pub enum StepParameter {
     PrayersBoughtAway(i32),
     UpdatePersistence(bool),
     ParametersToConsume(Vec<std::mem::Discriminant<StepParameter>>),
-    ConsumeParameter(bool),
     DispatchPlayerAction(Option<ffb_model::enums::PlayerAction>),
     RollForEffect(bool),
     KtmModifier(ffb_model::model::kick_team_mate_range::KickTeamMateRange),

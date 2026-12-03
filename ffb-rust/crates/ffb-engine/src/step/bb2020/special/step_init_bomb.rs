@@ -66,13 +66,6 @@ use crate::util::util_server_catch_scatter_throw_in::UtilServerCatchScatterThrow
 ///   ✓ reports: ReportScatterBall, ReportBombOutOfBounds, ReportSkillUse — implemented.
 ///   ✓ CATCH_BOMB mode publish — implemented.
 ///
-///   Known remaining gap (cross-step, out of scope for this file): Java additionally publishes
-///   `StepParameter::SKIP = false` when the bomb is caught mid-bounce (`catch_bomb`) *and* the acting
-///   player still holds an unused `canForceBombExplosion` skill, so the downstream
-///   `StepRecheckExplodeSkill` re-offers the explode choice. That `SKIP` parameter is not modeled in
-///   this crate's `StepParameter` enum, and `StepRecheckExplodeSkill`'s own Rust port does not consume
-///   `CATCHER_ID`/`SKIP` the way the Java version does — wiring this correctly spans both step files
-///   and is left for a follow-up rather than invented here.
 ///
 /// Mirrors Java `com.fumbbl.ffb.server.step.bb2020.special.StepInitBomb`.
 /// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.special.StepInitBomb` with its

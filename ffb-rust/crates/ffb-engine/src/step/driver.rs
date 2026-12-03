@@ -89,7 +89,7 @@ pub fn make_step(id: StepId) -> Box<dyn Step> {
     use crate::step::mixed::multiblock::step_dispatch_dump_off::StepDispatchDumpOff;
     use crate::step::mixed::multiblock::step_double_strength::StepDoubleStrength;
     use crate::step::mixed::shared::step_consume_parameter::StepConsumeParameter;
-    use crate::step::mixed::shared::step_end_player_action::StepEndPlayerAction;
+
     use crate::step::mixed::shared::step_set_defender::StepSetDefender;
     use crate::step::mixed::start::step_spectators::StepSpectators;
     use crate::step::phase::kickoff::step_coin_choice::StepCoinChoice;
@@ -224,7 +224,7 @@ pub fn make_step(id: StepId) -> Box<dyn Step> {
         StepId::PlayerLoss             => Box::new(step_player_loss::StepPlayerLoss),
         // ── Special (bomb) ────────────────────────────────────────────────────
         StepId::InitBomb               => Box::new(step_init_bomb::StepInitBomb::new(String::new())),
-        StepId::RecheckExplodeSkill    => Box::new(StepRecheckExplodeSkill::new()),
+
         StepId::ResolveBomb            => Box::new(step_resolve_bomb::StepResolveBomb::new()),
         StepId::SpecialEffect          => Box::new(step_special_effect::StepSpecialEffect::new(String::new())),
         // ── Start of game inducements ─────────────────────────────────────────
@@ -271,7 +271,7 @@ pub fn make_step(id: StepId) -> Box<dyn Step> {
         // ── Mixed shared ────────────────────────────────────────────────────
         StepId::BothDown               => Box::new(StepBothDown::new()),
         StepId::ConsumeParameter       => Box::new(StepConsumeParameter::new()),
-        StepId::EndPlayerAction        => Box::new(StepEndPlayerAction::new()),
+
         StepId::SetDefender            => Box::new(StepSetDefender::new()),
         // ── Control / framework ──────────────────────────────────────────────
         StepId::GotoLabel              => Box::new(StepGotoLabel::new()),
@@ -2256,7 +2256,7 @@ mod tests {
             FallDown, EndMoving, InitBlocking, BlockRoll, BlockChoice, BlockDodge, Pushback, Followup,
             BothDown, EndBlocking, DropFallingPlayers, PlaceBall, InitFouling, Foul, Referee, Bribes,
             EjectPlayer, EndFouling, InitPassing, Pass, DispatchPassing, Intercept, ResolvePass, HandOver,
-            MissedPass, EndPassing, PickUp, CatchScatterThrowIn, Apothecary, EndPlayerAction, EndTurn,
+            MissedPass, EndPassing, PickUp, CatchScatterThrowIn, Apothecary, EndTurn,
             EndGame, Mvp, NoOp, GotoLabel, NextStep, AlwaysHungry, DispatchScatterPlayer, EndScatterPlayer,
             EndThrowTeamMate, InitScatterPlayer, InitThrowTeamMate, RightStuff, ThrowTeamMate, FumbleTtmPass,
             InitKickoff, KickoffScatterRollAskAfter, KickoffAnimation, KickoffReturn, BuyCardsAndInducements,
@@ -2270,17 +2270,17 @@ mod tests {
             HailMaryPass, PassBlock, DumpOff, DispatchDumpOff, InitInducement, EndInducement, WeatherMage,
             Wizard, ThrowARock, InitKickTeamMate, EndKickTeamMate, KickTeamMate, KickTeamMateDoubleRolled,
             AssignTouchdowns, InitEndGame, Winnings, PlayerLoss, FanFactor, DedicatedFans, MasterChef,
-            RiotousRookies, Prayer, Prayers, PrayerRoll, InitPunt, PuntDirection, PuntDistance, EndPunt,
+            RiotousRookies, Prayer, Prayers, InitPunt, PuntDirection, PuntDistance, EndPunt,
             InitBomb, EndBomb, ResolveBomb, Bombardier2, SelectGazeTarget, SelectGazeTargetEnd, LookIntoMyEyes,
             InitLookIntoMyEyes, ApothecaryMultiple, BlockRollMultiple, MultipleBlockFork, ReportStabInjury, NextStepAndRepeat,
             InitFeeding, EndFeeding, EatTeamMate, AllYouCanEat, InitFuriousOutburst, FirstMoveFuriousOutburst,
             SecondMoveFuriousOutburst, EndFuriousOutburst, SpecialEffect, ConsumeParameter, SetActingPlayerAndTeam,
-            SetActingTeam, StateMultipleRolls, SteadyFooting, PickMeUp, PileDriver, CatchOfTheDay, RecheckExplodeSkill,
+            SetActingTeam, StateMultipleRolls, SteadyFooting, PickMeUp, PileDriver, CatchOfTheDay,
             DropActingPlayer, DropDivingTackler, ThenIStartedBlastin, EndThenIStartedBlastin, ThrowKeg,
             EndThrowKeg, BlockStatistics, SelectBlitzTarget, SelectBlitzTargetEnd, RemoveTargetSelectionState,
-            ResetToMove, PenaltyShootout, TrapDoor, Pro, RevertEndTurn, BloodLust, PlayCard, CloudBurster,
+            ResetToMove, PenaltyShootout, TrapDoor, Pro, BloodLust, PlayCard, CloudBurster,
         ];
-        assert_eq!(ids.len(), 200, "StepId variant count changed - update this list and pin");
+        assert_eq!(ids.len(), 196, "StepId variant count changed - update this list and pin");
         for id in ids {
             assert_eq!(make_step(id).id(), id, "make_step({id:?}) built a step with a mismatched id");
         }

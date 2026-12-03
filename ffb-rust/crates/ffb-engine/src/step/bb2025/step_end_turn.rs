@@ -2107,7 +2107,7 @@ mod tests {
     fn set_parameter_returns_false() {
         let mut step = StepEndTurn::new();
         assert!(!step.set_parameter(&StepParameter::EndTurn(true)));
-        assert!(!step.set_parameter(&StepParameter::EndGame(true)));
+        assert!(!step.set_parameter(&StepParameter::AdminMode(true)));
     }
 
     #[test]

@@ -317,65 +317,6 @@ pub fn h2_kickoff_sequence() -> Vec<SequenceStep> {
     ]
 }
 
-pub fn move_sequence() -> Vec<SequenceStep> {
-    vec![
-        SequenceStep::new(StepId::InitMoving),
-        SequenceStep::new(StepId::PickUp),
-        SequenceStep::new(StepId::EndMoving),
-        SequenceStep::new(StepId::EndPlayerAction),
-    ]
-}
-
-pub fn blitz_sequence() -> Vec<SequenceStep> {
-    vec![
-        SequenceStep::new(StepId::BlockRoll),
-        SequenceStep::new(StepId::EndPlayerAction),
-    ]
-}
-
-pub fn block_sequence() -> Vec<SequenceStep> {
-    vec![
-        SequenceStep::new(StepId::BlockRoll),
-        SequenceStep::new(StepId::EndPlayerAction),
-    ]
-}
-
-pub fn standup_end_sequence() -> Vec<SequenceStep> {
-    vec![
-        SequenceStep::new(StepId::EndPlayerAction),
-    ]
-}
-
-pub fn pass_sequence() -> Vec<SequenceStep> {
-    vec![
-        SequenceStep::new(StepId::PickUp),
-        SequenceStep::new(StepId::Intercept),
-        SequenceStep::new(StepId::Pass),
-        SequenceStep::new(StepId::EndPlayerAction),
-    ]
-}
-
-pub fn handoff_sequence() -> Vec<SequenceStep> {
-    vec![
-        SequenceStep::new(StepId::HandOver),
-        SequenceStep::new(StepId::EndPlayerAction),
-    ]
-}
-
-pub fn foul_sequence() -> Vec<SequenceStep> {
-    vec![
-        SequenceStep::new(StepId::Foul),
-        SequenceStep::new(StepId::EndPlayerAction),
-    ]
-}
-
-pub fn standup_blitz_sequence() -> Vec<SequenceStep> {
-    vec![
-        SequenceStep::new(StepId::BlockRoll),
-        SequenceStep::new(StepId::EndPlayerAction),
-    ]
-}
-
 /// Mirrors Java `com.fumbbl.ffb.server.step.generator.common.Inducement.pushSequence`
 /// with the 3-arg `SequenceParams` constructor (`checkForgo` defaults to `false`).
 pub fn inducement_sequence(phase: InducementPhase, home_team: bool) -> Vec<SequenceStep> {

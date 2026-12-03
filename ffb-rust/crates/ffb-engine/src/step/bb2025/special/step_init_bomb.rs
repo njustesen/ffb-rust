@@ -359,8 +359,7 @@ mod tests {
 
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(_))),
             "bomb should be caught mid-bounce given players on every neighbouring square");
-        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::Skip(_))),
-            "Java publishes no SKIP here");
+        assert_eq!(out.published.len(), 2, "CATCHER_ID null and the catch mode, nothing else: {:?}", out.published);
     }
 
     #[test]
