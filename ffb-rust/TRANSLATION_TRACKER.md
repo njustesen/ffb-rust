@@ -27,8 +27,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 |--------|-------|
 | Rust file found, done (✓) | 2100 |
 | Rust file found (~) | 432 |
-| No Rust file (○) | 348 |
-| Not translated (—) | 69 |
+| No Rust file (○) | 176 |
+| Not translated (—) | 241 |
 | Step files: live / dead twin | 351 / 0 |
 
 ---
@@ -2798,227 +2798,227 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
 | `client/ActionKey.java` | `ffb-client` | `src/client/action_key.rs` | ✓ |  |
-| `client/ActionKeyAction.java` | `ffb-client` | `src/client/action_key_action.rs` | ○ |  |
-| `client/ActionKeyBindings.java` | `ffb-client` | `src/client/action_key_bindings.rs` | ○ |  |
-| `client/ActionKeyGroup.java` | `ffb-client` | `src/client/action_key_group.rs` | ○ |  |
-| `client/ActionKeyMultiAction.java` | `ffb-client` | `src/client/action_key_multi_action.rs` | ○ |  |
+| `client/ActionKeyAction.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ActionKeyBindings.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ActionKeyGroup.java` | `ffb-client` | `src/client/action_key_group.rs` | ○ | GUI audit / R5: client logic |
+| `client/ActionKeyMultiAction.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ClientData.java` | `ffb-client` | `src/client/client_data.rs` | ✓ |  |
 | `client/ClientLayout.java` | `ffb-client` | `src/client/client_layout.rs` | ~ |  |
 | `client/ClientParameters.java` | `ffb-client` | `src/client/client_parameters.rs` | ✓ |  |
-| `client/ClientReplayer.java` | `ffb-client` | `src/client/client_replayer.rs` | ○ |  |
+| `client/ClientReplayer.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/Component.java` | `ffb-client` | `src/client/component.rs` | ~ |  |
-| `client/CoordinateConverter.java` | `ffb-client` | `src/client/coordinate_converter.rs` | ○ |  |
-| `client/DimensionProvider.java` | `ffb-client` | `src/client/dimension_provider.rs` | ○ |  |
-| `client/DugoutDimensionProvider.java` | `ffb-client` | `src/client/dugout_dimension_provider.rs` | ○ |  |
+| `client/CoordinateConverter.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/DimensionProvider.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/DugoutDimensionProvider.java` | `ffb-client` | `src/client/dugout_dimension_provider.rs` | ○ | GUI audit / R5: client logic |
 | `client/FantasyFootballClient.java` | `ffb-client` | `src/client/fantasy_football_client.rs` | ~ |  |
-| `client/FieldComponent.java` | `ffb-client` | `src/client/field_component.rs` | ○ |  |
-| `client/FontCache.java` | `ffb-client` | `src/client/font_cache.rs` | ○ |  |
-| `client/GameTitle.java` | `ffb-client` | `src/client/game_title.rs` | ○ |  |
-| `client/IconCache.java` | `ffb-client` | `src/client/icon_cache.rs` | ○ |  |
+| `client/FieldComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/FontCache.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/GameTitle.java` | `ffb-client` | `src/client/game_title.rs` | ○ | GUI audit / R5: client logic |
+| `client/IconCache.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/IProgressListener.java` | `ffb-client` | `src/client/i_progress_listener.rs` | ✓ |  |
-| `client/LayoutSettings.java` | `ffb-client` | `src/client/layout_settings.rs` | ○ |  |
+| `client/LayoutSettings.java` | `ffb-client` | `src/client/layout_settings.rs` | ○ | GUI audit / R5: client logic |
 | `client/ParagraphStyle.java` | `ffb-client` | `src/client/paragraph_style.rs` | ~ |  |
-| `client/PitchDimensionProvider.java` | `ffb-client` | `src/client/pitch_dimension_provider.rs` | ○ |  |
-| `client/PlayerIconFactory.java` | `ffb-client` | `src/client/player_icon_factory.rs` | ○ |  |
-| `client/RenderContext.java` | `ffb-client` | `src/client/render_context.rs` | ○ |  |
-| `client/ReplayControl.java` | `ffb-client` | `src/client/replay_control.rs` | ○ |  |
+| `client/PitchDimensionProvider.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/PlayerIconFactory.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/RenderContext.java` | `ffb-client` | `src/client/render_context.rs` | ○ | GUI audit / R5: client logic |
+| `client/ReplayControl.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/StatusReport.java` | `ffb-client` | `src/client/status_report.rs` | ~ |  |
-| `client/StyleProvider.java` | `ffb-client` | `src/client/style_provider.rs` | ○ |  |
+| `client/StyleProvider.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/TextStyle.java` | `ffb-client` | `src/client/text_style.rs` | ~ |  |
-| `client/UiDimensionProvider.java` | `ffb-client` | `src/client/ui_dimension_provider.rs` | ○ |  |
-| `client/UserInterface.java` | `ffb-client` | `src/client/user_interface.rs` | ○ |  |
-| `client/UtilStyle.java` | `ffb-client` | `src/client/util_style.rs` | ○ |  |
+| `client/UiDimensionProvider.java` | `ffb-client` | `src/client/ui_dimension_provider.rs` | ○ | GUI audit / R5: client logic |
+| `client/UserInterface.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/UtilStyle.java` | `ffb-client` | `src/client/util_style.rs` | ○ | GUI audit / R5: client logic |
 
 ### client/animation/ (14 files)
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `client/animation/AnimationFrame.java` | `ffb-client` | `src/client/animation/animation_frame.rs` | ○ |  |
-| `client/animation/AnimationProjector.java` | `ffb-client` | `src/client/animation/animation_projector.rs` | ○ |  |
-| `client/animation/AnimationSequenceCard.java` | `ffb-client` | `src/client/animation/animation_sequence_card.rs` | ○ |  |
-| `client/animation/AnimationSequenceChained.java` | `ffb-client` | `src/client/animation/animation_sequence_chained.rs` | ○ |  |
-| `client/animation/AnimationSequenceFactory.java` | `ffb-client` | `src/client/animation/animation_sequence_factory.rs` | ○ |  |
-| `client/animation/AnimationSequenceKickoff.java` | `ffb-client` | `src/client/animation/animation_sequence_kickoff.rs` | ○ |  |
-| `client/animation/AnimationSequenceMovingEffect.java` | `ffb-client` | `src/client/animation/animation_sequence_moving_effect.rs` | ○ |  |
-| `client/animation/AnimationSequenceSpecialEffect.java` | `ffb-client` | `src/client/animation/animation_sequence_special_effect.rs` | ○ |  |
-| `client/animation/AnimationSequenceThrowing.java` | `ffb-client` | `src/client/animation/animation_sequence_throwing.rs` | ○ |  |
-| `client/animation/CoordinateBasedSteppingStrategy.java` | `ffb-client` | `src/client/animation/coordinate_based_stepping_strategy.rs` | ○ |  |
-| `client/animation/IAnimationListener.java` | `ffb-client` | `src/client/animation/i_animation_listener.rs` | ○ |  |
-| `client/animation/IAnimationSequence.java` | `ffb-client` | `src/client/animation/i_animation_sequence.rs` | ○ |  |
-| `client/animation/SteppingStrategy.java` | `ffb-client` | `src/client/animation/stepping_strategy.rs` | ○ |  |
-| `client/animation/TimerBasedSteppingStrategy.java` | `ffb-client` | `src/client/animation/timer_based_stepping_strategy.rs` | ○ |  |
+| `client/animation/AnimationFrame.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/animation/AnimationProjector.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/animation/AnimationSequenceCard.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/animation/AnimationSequenceChained.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/animation/AnimationSequenceFactory.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/animation/AnimationSequenceKickoff.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/animation/AnimationSequenceMovingEffect.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/animation/AnimationSequenceSpecialEffect.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/animation/AnimationSequenceThrowing.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/animation/CoordinateBasedSteppingStrategy.java` | `ffb-client` | `src/client/animation/coordinate_based_stepping_strategy.rs` | ○ | GUI audit / R5: client logic |
+| `client/animation/IAnimationListener.java` | `ffb-client` | `src/client/animation/i_animation_listener.rs` | ○ | GUI audit / R5: client logic |
+| `client/animation/IAnimationSequence.java` | `ffb-client` | `src/client/animation/i_animation_sequence.rs` | ○ | GUI audit / R5: client logic |
+| `client/animation/SteppingStrategy.java` | `ffb-client` | `src/client/animation/stepping_strategy.rs` | ○ | GUI audit / R5: client logic |
+| `client/animation/TimerBasedSteppingStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 
 ### client/dialog/ (167 files)
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `client/dialog/AbstractDialogBlock.java` | `ffb-client` | `src/client/dialog/abstract_dialog_block.rs` | ○ |  |
-| `client/dialog/AbstractDialogMultiBlock.java` | `ffb-client` | `src/client/dialog/abstract_dialog_multi_block.rs` | ○ |  |
-| `client/dialog/AbstractDialogMultiBlockProperties.java` | `ffb-client` | `src/client/dialog/abstract_dialog_multi_block_properties.rs` | ○ |  |
-| `client/dialog/CommonPropertyCheckList.java` | `ffb-client` | `src/client/dialog/common_property_check_list.rs` | ○ |  |
-| `client/dialog/CommonPropertyCheckListItem.java` | `ffb-client` | `src/client/dialog/common_property_check_list_item.rs` | ○ |  |
-| `client/dialog/CreditEntry.java` | `ffb-client` | `src/client/dialog/credit_entry.rs` | ○ |  |
+| `client/dialog/AbstractDialogBlock.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/AbstractDialogMultiBlock.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/AbstractDialogMultiBlockProperties.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/CommonPropertyCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/CommonPropertyCheckListItem.java` | `ffb-client` | `src/client/dialog/common_property_check_list_item.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/CreditEntry.java` | `ffb-client` | `src/client/dialog/credit_entry.rs` | ○ | GUI audit / R5: client logic |
 | `client/dialog/Dialog.java` | `ffb-client` | `src/client/dialog/dialog.rs` | ~ |  |
-| `client/dialog/DialogAbout.java` | `ffb-client` | `src/client/dialog/dialog_about.rs` | ○ |  |
-| `client/dialog/DialogAboutHandler.java` | `ffb-client` | `src/client/dialog/dialog_about_handler.rs` | ○ |  |
-| `client/dialog/DialogApothecaryChoice.java` | `ffb-client` | `src/client/dialog/dialog_apothecary_choice.rs` | ○ |  |
-| `client/dialog/DialogApothecaryChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_apothecary_choice_handler.rs` | ○ |  |
-| `client/dialog/DialogArgueTheCall.java` | `ffb-client` | `src/client/dialog/dialog_argue_the_call.rs` | ○ |  |
-| `client/dialog/DialogArgueTheCallHandler.java` | `ffb-client` | `src/client/dialog/dialog_argue_the_call_handler.rs` | ○ |  |
-| `client/dialog/DialogAutoMarking.java` | `ffb-client` | `src/client/dialog/dialog_auto_marking.rs` | ○ |  |
-| `client/dialog/DialogBlockRoll.java` | `ffb-client` | `src/client/dialog/dialog_block_roll.rs` | ○ |  |
-| `client/dialog/DialogBlockRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_handler.rs` | ○ |  |
-| `client/dialog/DialogBlockRollPartialReRoll.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_partial_re_roll.rs` | ○ |  |
-| `client/dialog/DialogBlockRollPartialReRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_partial_re_roll_handler.rs` | ○ |  |
-| `client/dialog/DialogBlockRollProperties.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_properties.rs` | ○ |  |
-| `client/dialog/DialogBlockRollPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_properties_handler.rs` | ○ |  |
-| `client/dialog/DialogBloodlustAction.java` | `ffb-client` | `src/client/dialog/dialog_bloodlust_action.rs` | ○ |  |
-| `client/dialog/DialogBloodlustActionHandler.java` | `ffb-client` | `src/client/dialog/dialog_bloodlust_action_handler.rs` | ○ |  |
-| `client/dialog/DialogBriberyAndCorruption.java` | `ffb-client` | `src/client/dialog/dialog_bribery_and_corruption.rs` | ○ |  |
-| `client/dialog/DialogBriberyAndCorruptionHandler.java` | `ffb-client` | `src/client/dialog/dialog_bribery_and_corruption_handler.rs` | ○ |  |
-| `client/dialog/DialogBribes.java` | `ffb-client` | `src/client/dialog/dialog_bribes.rs` | ○ |  |
-| `client/dialog/DialogBribesHandler.java` | `ffb-client` | `src/client/dialog/dialog_bribes_handler.rs` | ○ |  |
-| `client/dialog/DialogChangeList.java` | `ffb-client` | `src/client/dialog/dialog_change_list.rs` | ○ |  |
-| `client/dialog/DialogChatCommands.java` | `ffb-client` | `src/client/dialog/dialog_chat_commands.rs` | ○ |  |
-| `client/dialog/DialogCoinChoice.java` | `ffb-client` | `src/client/dialog/dialog_coin_choice.rs` | ○ |  |
-| `client/dialog/DialogCoinChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_coin_choice_handler.rs` | ○ |  |
-| `client/dialog/DialogConcedeGame.java` | `ffb-client` | `src/client/dialog/dialog_concede_game.rs` | ○ |  |
-| `client/dialog/DialogConfirmEndAction.java` | `ffb-client` | `src/client/dialog/dialog_confirm_end_action.rs` | ○ |  |
-| `client/dialog/DialogConfirmEndActionHandler.java` | `ffb-client` | `src/client/dialog/dialog_confirm_end_action_handler.rs` | ○ |  |
-| `client/dialog/DialogCredits.java` | `ffb-client` | `src/client/dialog/dialog_credits.rs` | ○ |  |
-| `client/dialog/DialogDefenderActionHandler.java` | `ffb-client` | `src/client/dialog/dialog_defender_action_handler.rs` | ○ |  |
-| `client/dialog/DialogEndTurn.java` | `ffb-client` | `src/client/dialog/dialog_end_turn.rs` | ○ |  |
-| `client/dialog/DialogExtensionMascot.java` | `ffb-client` | `src/client/dialog/dialog_extension_mascot.rs` | ○ |  |
-| `client/dialog/DialogFollowupChoice.java` | `ffb-client` | `src/client/dialog/dialog_followup_choice.rs` | ○ |  |
-| `client/dialog/DialogFollowupChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_followup_choice_handler.rs` | ○ |  |
-| `client/dialog/DialogGameChoice.java` | `ffb-client` | `src/client/dialog/dialog_game_choice.rs` | ○ |  |
-| `client/dialog/DialogGameConcessionHandler.java` | `ffb-client` | `src/client/dialog/dialog_game_concession_handler.rs` | ○ |  |
-| `client/dialog/DialogGameStatistics.java` | `ffb-client` | `src/client/dialog/dialog_game_statistics.rs` | ○ |  |
-| `client/dialog/DialogGameStatisticsHandler.java` | `ffb-client` | `src/client/dialog/dialog_game_statistics_handler.rs` | ○ |  |
-| `client/dialog/DialogHandler.java` | `ffb-client` | `src/client/dialog/dialog_handler.rs` | ○ |  |
-| `client/dialog/DialogInformation.java` | `ffb-client` | `src/client/dialog/dialog_information.rs` | ○ |  |
-| `client/dialog/DialogInformationOkayHandler.java` | `ffb-client` | `src/client/dialog/dialog_information_okay_handler.rs` | ○ |  |
-| `client/dialog/DialogInterception.java` | `ffb-client` | `src/client/dialog/dialog_interception.rs` | ○ |  |
-| `client/dialog/DialogInterceptionHandler.java` | `ffb-client` | `src/client/dialog/dialog_interception_handler.rs` | ○ |  |
-| `client/dialog/DialogInvalidSolidDefenceHandler.java` | `ffb-client` | `src/client/dialog/dialog_invalid_solid_defence_handler.rs` | ○ |  |
-| `client/dialog/DialogJoinHandler.java` | `ffb-client` | `src/client/dialog/dialog_join_handler.rs` | ○ |  |
-| `client/dialog/DialogJourneymen.java` | `ffb-client` | `src/client/dialog/dialog_journeymen.rs` | ○ |  |
-| `client/dialog/DialogJourneymenHandler.java` | `ffb-client` | `src/client/dialog/dialog_journeymen_handler.rs` | ○ |  |
-| `client/dialog/DialogKeyBindings.java` | `ffb-client` | `src/client/dialog/dialog_key_bindings.rs` | ○ |  |
-| `client/dialog/DialogKickOffResult.java` | `ffb-client` | `src/client/dialog/dialog_kick_off_result.rs` | ○ |  |
-| `client/dialog/DialogKickOffResultHandler.java` | `ffb-client` | `src/client/dialog/dialog_kick_off_result_handler.rs` | ○ |  |
-| `client/dialog/DialogKickoffReturnHandler.java` | `ffb-client` | `src/client/dialog/dialog_kickoff_return_handler.rs` | ○ |  |
-| `client/dialog/DialogKickSkillHandler.java` | `ffb-client` | `src/client/dialog/dialog_kick_skill_handler.rs` | ○ |  |
-| `client/dialog/DialogLeaveGame.java` | `ffb-client` | `src/client/dialog/dialog_leave_game.rs` | ○ |  |
-| `client/dialog/DialogLicense.java` | `ffb-client` | `src/client/dialog/dialog_license.rs` | ○ |  |
-| `client/dialog/DialogLogin.java` | `ffb-client` | `src/client/dialog/dialog_login.rs` | ○ |  |
-| `client/dialog/DialogManager.java` | `ffb-client` | `src/client/dialog/dialog_manager.rs` | ○ |  |
-| `client/dialog/DialogOpponentBlockSelection.java` | `ffb-client` | `src/client/dialog/dialog_opponent_block_selection.rs` | ○ |  |
-| `client/dialog/DialogOpponentBlockSelectionHandler.java` | `ffb-client` | `src/client/dialog/dialog_opponent_block_selection_handler.rs` | ○ |  |
-| `client/dialog/DialogOpponentBlockSelectionProperties.java` | `ffb-client` | `src/client/dialog/dialog_opponent_block_selection_properties.rs` | ○ |  |
-| `client/dialog/DialogOpponentBlockSelectionPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_opponent_block_selection_properties_handler.rs` | ○ |  |
-| `client/dialog/DialogPassBlockHandler.java` | `ffb-client` | `src/client/dialog/dialog_pass_block_handler.rs` | ○ |  |
-| `client/dialog/DialogPenaltyShootout.java` | `ffb-client` | `src/client/dialog/dialog_penalty_shootout.rs` | ○ |  |
-| `client/dialog/DialogPenaltyShootoutHandler.java` | `ffb-client` | `src/client/dialog/dialog_penalty_shootout_handler.rs` | ○ |  |
-| `client/dialog/DialogPettyCash.java` | `ffb-client` | `src/client/dialog/dialog_petty_cash.rs` | ○ |  |
-| `client/dialog/DialogPettyCashHandler.java` | `ffb-client` | `src/client/dialog/dialog_petty_cash_handler.rs` | ○ |  |
-| `client/dialog/DialogPickUpChoice.java` | `ffb-client` | `src/client/dialog/dialog_pick_up_choice.rs` | ○ |  |
-| `client/dialog/DialogPickUpChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_pick_up_choice_handler.rs` | ○ |  |
-| `client/dialog/DialogPileDriver.java` | `ffb-client` | `src/client/dialog/dialog_pile_driver.rs` | ○ |  |
-| `client/dialog/DialogPileDriverHandler.java` | `ffb-client` | `src/client/dialog/dialog_pile_driver_handler.rs` | ○ |  |
-| `client/dialog/DialogPilingOn.java` | `ffb-client` | `src/client/dialog/dialog_piling_on.rs` | ○ |  |
-| `client/dialog/DialogPilingOnHandler.java` | `ffb-client` | `src/client/dialog/dialog_piling_on_handler.rs` | ○ |  |
-| `client/dialog/DialogPlayerChoice.java` | `ffb-client` | `src/client/dialog/dialog_player_choice.rs` | ○ |  |
-| `client/dialog/DialogPlayerChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_player_choice_handler.rs` | ○ |  |
-| `client/dialog/DialogProgressBar.java` | `ffb-client` | `src/client/dialog/dialog_progress_bar.rs` | ○ |  |
-| `client/dialog/DialogPuntToCrowd.java` | `ffb-client` | `src/client/dialog/dialog_punt_to_crowd.rs` | ○ |  |
-| `client/dialog/DialogPuntToCrowdHandler.java` | `ffb-client` | `src/client/dialog/dialog_punt_to_crowd_handler.rs` | ○ |  |
-| `client/dialog/DialogReceiveChoice.java` | `ffb-client` | `src/client/dialog/dialog_receive_choice.rs` | ○ |  |
-| `client/dialog/DialogReceiveChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_receive_choice_handler.rs` | ○ |  |
-| `client/dialog/DialogReplayModeChoice.java` | `ffb-client` | `src/client/dialog/dialog_replay_mode_choice.rs` | ○ |  |
-| `client/dialog/DialogReRoll.java` | `ffb-client` | `src/client/dialog/dialog_re_roll.rs` | ○ |  |
-| `client/dialog/DialogReRollBlockForTargets.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_block_for_targets.rs` | ○ |  |
-| `client/dialog/DialogReRollBlockForTargetsHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_block_for_targets_handler.rs` | ○ |  |
-| `client/dialog/DialogReRollBlockForTargetsProperties.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_block_for_targets_properties.rs` | ○ |  |
-| `client/dialog/DialogReRollBlockForTargetsPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_block_for_targets_properties_handler.rs` | ○ |  |
-| `client/dialog/DialogReRollForTargets.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_for_targets.rs` | ○ |  |
-| `client/dialog/DialogReRollForTargetsHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_for_targets_handler.rs` | ○ |  |
-| `client/dialog/DialogReRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_handler.rs` | ○ |  |
-| `client/dialog/DialogReRollProperties.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_properties.rs` | ○ |  |
-| `client/dialog/DialogReRollPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_properties_handler.rs` | ○ |  |
-| `client/dialog/DialogReRollRegenerationMultiple.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_regeneration_multiple.rs` | ○ |  |
-| `client/dialog/DialogReRollRegenerationMultipleHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_regeneration_multiple_handler.rs` | ○ |  |
-| `client/dialog/DialogScalingFactor.java` | `ffb-client` | `src/client/dialog/dialog_scaling_factor.rs` | ○ |  |
-| `client/dialog/DialogSelectBlitzTargetHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_blitz_target_handler.rs` | ○ |  |
-| `client/dialog/DialogSelectGazeTargetHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_gaze_target_handler.rs` | ○ |  |
-| `client/dialog/DialogSelectKeyword.java` | `ffb-client` | `src/client/dialog/dialog_select_keyword.rs` | ○ |  |
-| `client/dialog/DialogSelectKeywordHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_keyword_handler.rs` | ○ |  |
-| `client/dialog/DialogSelectLocalStoredProperties.java` | `ffb-client` | `src/client/dialog/dialog_select_local_stored_properties.rs` | ○ |  |
-| `client/dialog/DialogSelectPosition.java` | `ffb-client` | `src/client/dialog/dialog_select_position.rs` | ○ |  |
-| `client/dialog/DialogSelectPositionHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_position_handler.rs` | ○ |  |
-| `client/dialog/DialogSelectSkill.java` | `ffb-client` | `src/client/dialog/dialog_select_skill.rs` | ○ |  |
-| `client/dialog/DialogSelectSkillHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_skill_handler.rs` | ○ |  |
-| `client/dialog/DialogSelectTarget.java` | `ffb-client` | `src/client/dialog/dialog_select_target.rs` | ○ |  |
-| `client/dialog/DialogSelectWeather.java` | `ffb-client` | `src/client/dialog/dialog_select_weather.rs` | ○ |  |
-| `client/dialog/DialogSelectWeatherHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_weather_handler.rs` | ○ |  |
-| `client/dialog/DialogSetupError.java` | `ffb-client` | `src/client/dialog/dialog_setup_error.rs` | ○ |  |
-| `client/dialog/DialogSetupErrorHandler.java` | `ffb-client` | `src/client/dialog/dialog_setup_error_handler.rs` | ○ |  |
-| `client/dialog/DialogSkillUse.java` | `ffb-client` | `src/client/dialog/dialog_skill_use.rs` | ○ |  |
-| `client/dialog/DialogSkillUseHandler.java` | `ffb-client` | `src/client/dialog/dialog_skill_use_handler.rs` | ○ |  |
-| `client/dialog/DialogSoundVolume.java` | `ffb-client` | `src/client/dialog/dialog_sound_volume.rs` | ○ |  |
-| `client/dialog/DialogStartGame.java` | `ffb-client` | `src/client/dialog/dialog_start_game.rs` | ○ |  |
-| `client/dialog/DialogStartGameHandler.java` | `ffb-client` | `src/client/dialog/dialog_start_game_handler.rs` | ○ |  |
-| `client/dialog/DialogSwarmingErrorParameterHandler.java` | `ffb-client` | `src/client/dialog/dialog_swarming_error_parameter_handler.rs` | ○ |  |
-| `client/dialog/DialogSwarmingPlayersHandler.java` | `ffb-client` | `src/client/dialog/dialog_swarming_players_handler.rs` | ○ |  |
-| `client/dialog/DialogTeamChoice.java` | `ffb-client` | `src/client/dialog/dialog_team_choice.rs` | ○ |  |
-| `client/dialog/DialogTeamSetup.java` | `ffb-client` | `src/client/dialog/dialog_team_setup.rs` | ○ |  |
-| `client/dialog/DialogTeamSetupHandler.java` | `ffb-client` | `src/client/dialog/dialog_team_setup_handler.rs` | ○ |  |
-| `client/dialog/DialogThreeWayChoice.java` | `ffb-client` | `src/client/dialog/dialog_three_way_choice.rs` | ○ |  |
-| `client/dialog/DialogTouchbackHandler.java` | `ffb-client` | `src/client/dialog/dialog_touchback_handler.rs` | ○ |  |
-| `client/dialog/DialogUseApothecaries.java` | `ffb-client` | `src/client/dialog/dialog_use_apothecaries.rs` | ○ |  |
-| `client/dialog/DialogUseApothecariesHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_apothecaries_handler.rs` | ○ |  |
-| `client/dialog/DialogUseApothecary.java` | `ffb-client` | `src/client/dialog/dialog_use_apothecary.rs` | ○ |  |
-| `client/dialog/DialogUseApothecaryHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_apothecary_handler.rs` | ○ |  |
-| `client/dialog/DialogUseChainsaw.java` | `ffb-client` | `src/client/dialog/dialog_use_chainsaw.rs` | ○ |  |
-| `client/dialog/DialogUseChainsawHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_chainsaw_handler.rs` | ○ |  |
-| `client/dialog/DialogUseIgor.java` | `ffb-client` | `src/client/dialog/dialog_use_igor.rs` | ○ |  |
-| `client/dialog/DialogUseIgorHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_igor_handler.rs` | ○ |  |
-| `client/dialog/DialogUseIgorsHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_igors_handler.rs` | ○ |  |
-| `client/dialog/DialogUseMortuaryAssistant.java` | `ffb-client` | `src/client/dialog/dialog_use_mortuary_assistant.rs` | ○ |  |
-| `client/dialog/DialogUseMortuaryAssistantHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_mortuary_assistant_handler.rs` | ○ |  |
-| `client/dialog/DialogUseMortuaryAssistantsHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_mortuary_assistants_handler.rs` | ○ |  |
-| `client/dialog/DialogWinningsReRoll.java` | `ffb-client` | `src/client/dialog/dialog_winnings_re_roll.rs` | ○ |  |
-| `client/dialog/DialogWinningsReRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_winnings_re_roll_handler.rs` | ○ |  |
-| `client/dialog/DialogWizardSpell.java` | `ffb-client` | `src/client/dialog/dialog_wizard_spell.rs` | ○ |  |
-| `client/dialog/DialogWizardSpellHandler.java` | `ffb-client` | `src/client/dialog/dialog_wizard_spell_handler.rs` | ○ |  |
-| `client/dialog/IDialog.java` | `ffb-client` | `src/client/dialog/i_dialog.rs` | ○ |  |
-| `client/dialog/IDialogCloseListener.java` | `ffb-client` | `src/client/dialog/i_dialog_close_listener.rs` | ○ |  |
-| `client/dialog/inducements/AbstractBuyInducementsDialog.java` | `ffb-client` | `src/client/dialog/inducements/abstract_buy_inducements_dialog.rs` | ○ |  |
-| `client/dialog/inducements/DialogBuyCards.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_cards.rs` | ○ |  |
-| `client/dialog/inducements/DialogBuyCardsAndInducements.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_cards_and_inducements.rs` | ○ |  |
-| `client/dialog/inducements/DialogBuyCardsAndInducementsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_cards_and_inducements_handler.rs` | ○ |  |
-| `client/dialog/inducements/DialogBuyCardsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_cards_handler.rs` | ○ |  |
-| `client/dialog/inducements/DialogBuyInducements.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_inducements.rs` | ○ |  |
-| `client/dialog/inducements/DialogBuyInducementsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_inducements_handler.rs` | ○ |  |
-| `client/dialog/inducements/DialogBuyPrayersAndInducements.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_prayers_and_inducements.rs` | ○ |  |
-| `client/dialog/inducements/DialogBuyPrayersAndInducementsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_prayers_and_inducements_handler.rs` | ○ |  |
-| `client/dialog/inducements/DialogUseInducement.java` | `ffb-client` | `src/client/dialog/inducements/dialog_use_inducement.rs` | ○ |  |
-| `client/dialog/inducements/DialogUseInducementHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_use_inducement_handler.rs` | ○ |  |
-| `client/dialog/inducements/DropDownPanel.java` | `ffb-client` | `src/client/dialog/inducements/drop_down_panel.rs` | ○ |  |
-| `client/dialog/inducements/InfamousStaffTable.java` | `ffb-client` | `src/client/dialog/inducements/infamous_staff_table.rs` | ○ |  |
-| `client/dialog/inducements/InfamousStaffTableModel.java` | `ffb-client` | `src/client/dialog/inducements/infamous_staff_table_model.rs` | ○ |  |
-| `client/dialog/inducements/MercenaryTable.java` | `ffb-client` | `src/client/dialog/inducements/mercenary_table.rs` | ○ |  |
-| `client/dialog/inducements/MercenaryTableModel.java` | `ffb-client` | `src/client/dialog/inducements/mercenary_table_model.rs` | ○ |  |
-| `client/dialog/inducements/StarPlayerTable.java` | `ffb-client` | `src/client/dialog/inducements/star_player_table.rs` | ○ |  |
-| `client/dialog/inducements/StarPlayerTableModel.java` | `ffb-client` | `src/client/dialog/inducements/star_player_table_model.rs` | ○ |  |
-| `client/dialog/KeywordCheckList.java` | `ffb-client` | `src/client/dialog/keyword_check_list.rs` | ○ |  |
-| `client/dialog/KeywordCheckListItem.java` | `ffb-client` | `src/client/dialog/keyword_check_list_item.rs` | ○ |  |
-| `client/dialog/PlayerCheckList.java` | `ffb-client` | `src/client/dialog/player_check_list.rs` | ○ |  |
-| `client/dialog/PlayerCheckListItem.java` | `ffb-client` | `src/client/dialog/player_check_list_item.rs` | ○ |  |
-| `client/dialog/PositionCheckList.java` | `ffb-client` | `src/client/dialog/position_check_list.rs` | ○ |  |
-| `client/dialog/PositionCheckListItem.java` | `ffb-client` | `src/client/dialog/position_check_list_item.rs` | ○ |  |
-| `client/dialog/SkillCheckList.java` | `ffb-client` | `src/client/dialog/skill_check_list.rs` | ○ |  |
-| `client/dialog/SkillCheckListItem.java` | `ffb-client` | `src/client/dialog/skill_check_list_item.rs` | ○ |  |
+| `client/dialog/DialogAbout.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogAboutHandler.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogApothecaryChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogApothecaryChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_apothecary_choice_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogArgueTheCall.java` | `ffb-client` | `src/client/dialog/dialog_argue_the_call.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogArgueTheCallHandler.java` | `ffb-client` | `src/client/dialog/dialog_argue_the_call_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogAutoMarking.java` | `ffb-client` | `src/client/dialog/dialog_auto_marking.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBlockRoll.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogBlockRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBlockRollPartialReRoll.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogBlockRollPartialReRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_partial_re_roll_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBlockRollProperties.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogBlockRollPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_properties_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBloodlustAction.java` | `ffb-client` | `src/client/dialog/dialog_bloodlust_action.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBloodlustActionHandler.java` | `ffb-client` | `src/client/dialog/dialog_bloodlust_action_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBriberyAndCorruption.java` | `ffb-client` | `src/client/dialog/dialog_bribery_and_corruption.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBriberyAndCorruptionHandler.java` | `ffb-client` | `src/client/dialog/dialog_bribery_and_corruption_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBribes.java` | `ffb-client` | `src/client/dialog/dialog_bribes.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBribesHandler.java` | `ffb-client` | `src/client/dialog/dialog_bribes_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogChangeList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogChatCommands.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogCoinChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogCoinChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_coin_choice_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogConcedeGame.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/dialog/DialogConfirmEndAction.java` | `ffb-client` | `src/client/dialog/dialog_confirm_end_action.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogConfirmEndActionHandler.java` | `ffb-client` | `src/client/dialog/dialog_confirm_end_action_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogCredits.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogDefenderActionHandler.java` | `ffb-client` | `src/client/dialog/dialog_defender_action_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogEndTurn.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogExtensionMascot.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogFollowupChoice.java` | `ffb-client` | `src/client/dialog/dialog_followup_choice.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogFollowupChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_followup_choice_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogGameChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogGameConcessionHandler.java` | `ffb-client` | `src/client/dialog/dialog_game_concession_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogGameStatistics.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogGameStatisticsHandler.java` | `ffb-client` | `src/client/dialog/dialog_game_statistics_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogHandler.java` | `ffb-client` | `src/client/dialog/dialog_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogInformation.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogInformationOkayHandler.java` | `ffb-client` | `src/client/dialog/dialog_information_okay_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogInterception.java` | `ffb-client` | `src/client/dialog/dialog_interception.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogInterceptionHandler.java` | `ffb-client` | `src/client/dialog/dialog_interception_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogInvalidSolidDefenceHandler.java` | `ffb-client` | `src/client/dialog/dialog_invalid_solid_defence_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogJoinHandler.java` | `ffb-client` | `src/client/dialog/dialog_join_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogJourneymen.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogJourneymenHandler.java` | `ffb-client` | `src/client/dialog/dialog_journeymen_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogKeyBindings.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogKickOffResult.java` | `ffb-client` | `src/client/dialog/dialog_kick_off_result.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogKickOffResultHandler.java` | `ffb-client` | `src/client/dialog/dialog_kick_off_result_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogKickoffReturnHandler.java` | `ffb-client` | `src/client/dialog/dialog_kickoff_return_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogKickSkillHandler.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/dialog/DialogLeaveGame.java` | `ffb-client` | `src/client/dialog/dialog_leave_game.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogLicense.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogLogin.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogManager.java` | `ffb-client` | `src/client/dialog/dialog_manager.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogOpponentBlockSelection.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/dialog/DialogOpponentBlockSelectionHandler.java` | `ffb-client` | `src/client/dialog/dialog_opponent_block_selection_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogOpponentBlockSelectionProperties.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/dialog/DialogOpponentBlockSelectionPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_opponent_block_selection_properties_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPassBlockHandler.java` | `ffb-client` | `src/client/dialog/dialog_pass_block_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPenaltyShootout.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogPenaltyShootoutHandler.java` | `ffb-client` | `src/client/dialog/dialog_penalty_shootout_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPettyCash.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogPettyCashHandler.java` | `ffb-client` | `src/client/dialog/dialog_petty_cash_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPickUpChoice.java` | `ffb-client` | `src/client/dialog/dialog_pick_up_choice.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPickUpChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_pick_up_choice_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPileDriver.java` | `ffb-client` | `src/client/dialog/dialog_pile_driver.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPileDriverHandler.java` | `ffb-client` | `src/client/dialog/dialog_pile_driver_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPilingOn.java` | `ffb-client` | `src/client/dialog/dialog_piling_on.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPilingOnHandler.java` | `ffb-client` | `src/client/dialog/dialog_piling_on_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPlayerChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogPlayerChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_player_choice_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogProgressBar.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogPuntToCrowd.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/dialog/DialogPuntToCrowdHandler.java` | `ffb-client` | `src/client/dialog/dialog_punt_to_crowd_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReceiveChoice.java` | `ffb-client` | `src/client/dialog/dialog_receive_choice.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReceiveChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_receive_choice_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReplayModeChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogReRoll.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogReRollBlockForTargets.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogReRollBlockForTargetsHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_block_for_targets_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReRollBlockForTargetsProperties.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogReRollBlockForTargetsPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_block_for_targets_properties_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReRollForTargets.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogReRollForTargetsHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_for_targets_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReRollProperties.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogReRollPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_properties_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReRollRegenerationMultiple.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogReRollRegenerationMultipleHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_regeneration_multiple_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogScalingFactor.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogSelectBlitzTargetHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_blitz_target_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSelectGazeTargetHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_gaze_target_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSelectKeyword.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogSelectKeywordHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_keyword_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSelectLocalStoredProperties.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogSelectPosition.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogSelectPositionHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_position_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSelectSkill.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogSelectSkillHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_skill_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSelectTarget.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogSelectWeather.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogSelectWeatherHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_weather_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSetupError.java` | `ffb-client` | `src/client/dialog/dialog_setup_error.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSetupErrorHandler.java` | `ffb-client` | `src/client/dialog/dialog_setup_error_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSkillUse.java` | `ffb-client` | `src/client/dialog/dialog_skill_use.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSkillUseHandler.java` | `ffb-client` | `src/client/dialog/dialog_skill_use_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSoundVolume.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogStartGame.java` | `ffb-client` | `src/client/dialog/dialog_start_game.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogStartGameHandler.java` | `ffb-client` | `src/client/dialog/dialog_start_game_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSwarmingErrorParameterHandler.java` | `ffb-client` | `src/client/dialog/dialog_swarming_error_parameter_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSwarmingPlayersHandler.java` | `ffb-client` | `src/client/dialog/dialog_swarming_players_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogTeamChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogTeamSetup.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogTeamSetupHandler.java` | `ffb-client` | `src/client/dialog/dialog_team_setup_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogThreeWayChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogTouchbackHandler.java` | `ffb-client` | `src/client/dialog/dialog_touchback_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseApothecaries.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogUseApothecariesHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_apothecaries_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseApothecary.java` | `ffb-client` | `src/client/dialog/dialog_use_apothecary.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseApothecaryHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_apothecary_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseChainsaw.java` | `ffb-client` | `src/client/dialog/dialog_use_chainsaw.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseChainsawHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_chainsaw_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseIgor.java` | `ffb-client` | `src/client/dialog/dialog_use_igor.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseIgorHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_igor_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseIgorsHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_igors_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseMortuaryAssistant.java` | `ffb-client` | `src/client/dialog/dialog_use_mortuary_assistant.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseMortuaryAssistantHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_mortuary_assistant_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseMortuaryAssistantsHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_mortuary_assistants_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogWinningsReRoll.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/dialog/DialogWinningsReRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_winnings_re_roll_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogWizardSpell.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/DialogWizardSpellHandler.java` | `ffb-client` | `src/client/dialog/dialog_wizard_spell_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/IDialog.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/dialog/IDialogCloseListener.java` | `ffb-client` | `src/client/dialog/i_dialog_close_listener.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/AbstractBuyInducementsDialog.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/inducements/DialogBuyCards.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/inducements/DialogBuyCardsAndInducements.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/inducements/DialogBuyCardsAndInducementsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_cards_and_inducements_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/DialogBuyCardsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_cards_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/DialogBuyInducements.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/inducements/DialogBuyInducementsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_inducements_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/DialogBuyPrayersAndInducements.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/inducements/DialogBuyPrayersAndInducementsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_prayers_and_inducements_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/DialogUseInducement.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/inducements/DialogUseInducementHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_use_inducement_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/DropDownPanel.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/inducements/InfamousStaffTable.java` | `ffb-client` | `src/client/dialog/inducements/infamous_staff_table.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/InfamousStaffTableModel.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/dialog/inducements/MercenaryTable.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/dialog/inducements/MercenaryTableModel.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/dialog/inducements/StarPlayerTable.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/dialog/inducements/StarPlayerTableModel.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/dialog/KeywordCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/KeywordCheckListItem.java` | `ffb-client` | `src/client/dialog/keyword_check_list_item.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/PlayerCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/PlayerCheckListItem.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/dialog/PositionCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/PositionCheckListItem.java` | `ffb-client` | `src/client/dialog/position_check_list_item.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/SkillCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/dialog/SkillCheckListItem.java` | `ffb-client` | `src/client/dialog/skill_check_list_item.rs` | ○ | GUI audit / R5: client logic |
 
 ### client/factory/ (1 files)
 
@@ -3062,19 +3062,19 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `client/layer/FieldLayer.java` | `ffb-client` | `src/client/layer/field_layer.rs` | ○ |  |
-| `client/layer/FieldLayerBloodspots.java` | `ffb-client` | `src/client/layer/field_layer_bloodspots.rs` | ○ |  |
-| `client/layer/FieldLayerEnhancements.java` | `ffb-client` | `src/client/layer/field_layer_enhancements.rs` | ○ |  |
-| `client/layer/FieldLayerMarker.java` | `ffb-client` | `src/client/layer/field_layer_marker.rs` | ○ |  |
-| `client/layer/FieldLayerOverPlayers.java` | `ffb-client` | `src/client/layer/field_layer_over_players.rs` | ○ |  |
-| `client/layer/FieldLayerPitch.java` | `ffb-client` | `src/client/layer/field_layer_pitch.rs` | ○ |  |
-| `client/layer/FieldLayerPlayers.java` | `ffb-client` | `src/client/layer/field_layer_players.rs` | ○ |  |
-| `client/layer/FieldLayerRangeGrid.java` | `ffb-client` | `src/client/layer/field_layer_range_grid.rs` | ○ |  |
-| `client/layer/FieldLayerRangeRuler.java` | `ffb-client` | `src/client/layer/field_layer_range_ruler.rs` | ○ |  |
-| `client/layer/FieldLayerSketches.java` | `ffb-client` | `src/client/layer/field_layer_sketches.rs` | ○ |  |
-| `client/layer/FieldLayerTackleZones.java` | `ffb-client` | `src/client/layer/field_layer_tackle_zones.rs` | ○ |  |
-| `client/layer/FieldLayerTeamLogo.java` | `ffb-client` | `src/client/layer/field_layer_team_logo.rs` | ○ |  |
-| `client/layer/FieldLayerUnderPlayers.java` | `ffb-client` | `src/client/layer/field_layer_under_players.rs` | ○ |  |
+| `client/layer/FieldLayer.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerBloodspots.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerEnhancements.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerMarker.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerOverPlayers.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerPitch.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerPlayers.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerRangeGrid.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerRangeRuler.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerSketches.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerTackleZones.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerTeamLogo.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/layer/FieldLayerUnderPlayers.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 
 ### client/model/ (4 files)
 
@@ -3098,8 +3098,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
 | `client/overlay/Overlay.java` | `ffb-client` | `src/client/overlay/overlay.rs` | ~ |  |
-| `client/overlay/sketch/ClientSketchManager.java` | `ffb-client` | `src/client/overlay/sketch/client_sketch_manager.rs` | ○ |  |
-| `client/overlay/sketch/TriangleCoords.java` | `ffb-client` | `src/client/overlay/sketch/triangle_coords.rs` | ○ |  |
+| `client/overlay/sketch/ClientSketchManager.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/overlay/sketch/TriangleCoords.java` | `ffb-client` | `src/client/overlay/sketch/triangle_coords.rs` | ○ | GUI audit / R5: client logic |
 
 ### client/report/ (210 files)
 
@@ -3287,7 +3287,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/report/mixed/ThrownKegMessage.java` | `ffb-client` | `src/client/report/mixed/thrown_keg_message.rs` | ✓ |  |
 | `client/report/mixed/TrapDoorMessage.java` | `ffb-client` | `src/client/report/mixed/trap_door_message.rs` | ✓ |  |
 | `client/report/mixed/TurnEndMessage.java` | `ffb-client` | `src/client/report/mixed/turn_end_message.rs` | ✓ |  |
-| `client/report/mixed/WeatherMageResultMessage.java` | `ffb-client` | `src/client/report/mixed/weather_mage_result_message.rs` | ○ |  |
+| `client/report/mixed/WeatherMageResultMessage.java` | `ffb-client` | `src/client/report/mixed/weather_mage_result_message.rs` | ○ | GUI audit / R5: client logic |
 | `client/report/mixed/WeatherMageRollMessage.java` | `ffb-client` | `src/client/report/mixed/weather_mage_roll_message.rs` | ✓ |  |
 | `client/report/mixed/WinningsMessage.java` | `ffb-client` | `src/client/report/mixed/winnings_message.rs` | ✓ |  |
 | `client/report/PassBlockMessage.java` | `ffb-client` | `src/client/report/pass_block_message.rs` | ✓ |  |
@@ -3320,8 +3320,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `client/sound/ISoundProperty.java` | `ffb-client` | `src/client/sound/i_sound_property.rs` | ○ |  |
-| `client/sound/SoundEngine.java` | `ffb-client` | `src/client/sound/sound_engine.rs` | ○ |  |
+| `client/sound/ISoundProperty.java` | `ffb-client` | `src/client/sound/i_sound_property.rs` | ○ | GUI audit / R5: client logic |
+| `client/sound/SoundEngine.java` | `ffb-client` | `src/client/sound/sound_engine.rs` | ○ | GUI audit / R5: client logic |
 
 ### client/state/ (85 files)
 
@@ -3417,89 +3417,89 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `client/ui/BoxButtonComponent.java` | `ffb-client` | `src/client/ui/box_button_component.rs` | ○ |  |
-| `client/ui/BoxComponent.java` | `ffb-client` | `src/client/ui/box_component.rs` | ○ |  |
-| `client/ui/BoxSlot.java` | `ffb-client` | `src/client/ui/box_slot.rs` | ○ |  |
+| `client/ui/BoxButtonComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/BoxComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/BoxSlot.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/ui/chat/Autocomplete.java` | `ffb-client` | `src/client/ui/chat/autocomplete.rs` | ~ |  |
-| `client/ui/chat/AutocompleteGenerator.java` | `ffb-client` | `src/client/ui/chat/autocomplete_generator.rs` | ○ |  |
-| `client/ui/chat/ChatSegment.java` | `ffb-client` | `src/client/ui/chat/chat_segment.rs` | ○ |  |
-| `client/ui/chat/EmojiLookup.java` | `ffb-client` | `src/client/ui/chat/emoji_lookup.rs` | ○ |  |
-| `client/ui/chat/EmojiPicker.java` | `ffb-client` | `src/client/ui/chat/emoji_picker.rs` | ○ |  |
-| `client/ui/chat/MessageParser.java` | `ffb-client` | `src/client/ui/chat/message_parser.rs` | ○ |  |
-| `client/ui/ChatButtonComponent.java` | `ffb-client` | `src/client/ui/chat_button_component.rs` | ○ |  |
-| `client/ui/ChatComponent.java` | `ffb-client` | `src/client/ui/chat_component.rs` | ○ |  |
-| `client/ui/ChatLogDocument.java` | `ffb-client` | `src/client/ui/chat_log_document.rs` | ○ |  |
-| `client/ui/ChatLogScrollPane.java` | `ffb-client` | `src/client/ui/chat_log_scroll_pane.rs` | ○ |  |
-| `client/ui/ChatLogTextPane.java` | `ffb-client` | `src/client/ui/chat_log_text_pane.rs` | ○ |  |
-| `client/ui/ColorIcon.java` | `ffb-client` | `src/client/ui/color_icon.rs` | ○ |  |
-| `client/ui/CommandHighlightArea.java` | `ffb-client` | `src/client/ui/command_highlight_area.rs` | ○ |  |
-| `client/ui/CommandHighlighter.java` | `ffb-client` | `src/client/ui/command_highlighter.rs` | ○ |  |
-| `client/ui/GameTitleUpdateTask.java` | `ffb-client` | `src/client/ui/game_title_update_task.rs` | ○ |  |
-| `client/ui/GraphicsEnhancer.java` | `ffb-client` | `src/client/ui/graphics_enhancer.rs` | ○ |  |
-| `client/ui/IntegerField.java` | `ffb-client` | `src/client/ui/integer_field.rs` | ○ |  |
-| `client/ui/IReplayMouseListener.java` | `ffb-client` | `src/client/ui/i_replay_mouse_listener.rs` | ○ |  |
-| `client/ui/LogComponent.java` | `ffb-client` | `src/client/ui/log_component.rs` | ○ |  |
-| `client/ui/menu/CardsMenu.java` | `ffb-client` | `src/client/ui/menu/cards_menu.rs` | ○ |  |
-| `client/ui/menu/FfbMenu.java` | `ffb-client` | `src/client/ui/menu/ffb_menu.rs` | ○ |  |
-| `client/ui/menu/game/GameModeMenu.java` | `ffb-client` | `src/client/ui/menu/game/game_mode_menu.rs` | ○ |  |
-| `client/ui/menu/game/ReplayMenu.java` | `ffb-client` | `src/client/ui/menu/game/replay_menu.rs` | ○ |  |
-| `client/ui/menu/game/StandardGameMenu.java` | `ffb-client` | `src/client/ui/menu/game/standard_game_menu.rs` | ○ |  |
-| `client/ui/menu/GameMenuBar.java` | `ffb-client` | `src/client/ui/menu/game_menu_bar.rs` | ○ |  |
-| `client/ui/menu/HelpMenu.java` | `ffb-client` | `src/client/ui/menu/help_menu.rs` | ○ |  |
-| `client/ui/menu/InducementsMenu.java` | `ffb-client` | `src/client/ui/menu/inducements_menu.rs` | ○ |  |
-| `client/ui/menu/MissingPlayersMenu.java` | `ffb-client` | `src/client/ui/menu/missing_players_menu.rs` | ○ |  |
-| `client/ui/menu/OptionsMenu.java` | `ffb-client` | `src/client/ui/menu/options_menu.rs` | ○ |  |
-| `client/ui/menu/PrayersMenu.java` | `ffb-client` | `src/client/ui/menu/prayers_menu.rs` | ○ |  |
-| `client/ui/menu/settings/ClientGraphicsMenu.java` | `ffb-client` | `src/client/ui/menu/settings/client_graphics_menu.rs` | ○ |  |
-| `client/ui/menu/settings/ClientSettingsMenu.java` | `ffb-client` | `src/client/ui/menu/settings/client_settings_menu.rs` | ○ |  |
-| `client/ui/menu/settings/GamePlayMenu.java` | `ffb-client` | `src/client/ui/menu/settings/game_play_menu.rs` | ○ |  |
-| `client/ui/menu/settings/UserSettingsMenu.java` | `ffb-client` | `src/client/ui/menu/settings/user_settings_menu.rs` | ○ |  |
-| `client/ui/menu/SetupMenu.java` | `ffb-client` | `src/client/ui/menu/setup_menu.rs` | ○ |  |
-| `client/ui/OffsetIcon.java` | `ffb-client` | `src/client/ui/offset_icon.rs` | ○ |  |
-| `client/ui/PlayerDetailComponent.java` | `ffb-client` | `src/client/ui/player_detail_component.rs` | ○ |  |
-| `client/ui/ResourceComponent.java` | `ffb-client` | `src/client/ui/resource_component.rs` | ○ |  |
-| `client/ui/ResourceSlot.java` | `ffb-client` | `src/client/ui/resource_slot.rs` | ○ |  |
-| `client/ui/ResourceValue.java` | `ffb-client` | `src/client/ui/resource_value.rs` | ○ |  |
-| `client/ui/ScoreBarComponent.java` | `ffb-client` | `src/client/ui/score_bar_component.rs` | ○ |  |
-| `client/ui/SideBarComponent.java` | `ffb-client` | `src/client/ui/side_bar_component.rs` | ○ |  |
-| `client/ui/strategies/click/ClickStrategy.java` | `ffb-client` | `src/client/ui/strategies/click/click_strategy.rs` | ○ |  |
-| `client/ui/strategies/click/ClickStrategyRegistry.java` | `ffb-client` | `src/client/ui/strategies/click/click_strategy_registry.rs` | ○ |  |
-| `client/ui/strategies/click/DoubleClickStrategy.java` | `ffb-client` | `src/client/ui/strategies/click/double_click_strategy.rs` | ○ |  |
-| `client/ui/strategies/click/LeftClickAltStrategy.java` | `ffb-client` | `src/client/ui/strategies/click/left_click_alt_strategy.rs` | ○ |  |
-| `client/ui/strategies/click/LeftClickCtrlStrategy.java` | `ffb-client` | `src/client/ui/strategies/click/left_click_ctrl_strategy.rs` | ○ |  |
-| `client/ui/strategies/click/LeftClickNoModifierStrategy.java` | `ffb-client` | `src/client/ui/strategies/click/left_click_no_modifier_strategy.rs` | ○ |  |
-| `client/ui/strategies/click/LeftClickShiftStrategy.java` | `ffb-client` | `src/client/ui/strategies/click/left_click_shift_strategy.rs` | ○ |  |
-| `client/ui/swing/JButton.java` | `ffb-client` | `src/client/ui/swing/j_button.rs` | ○ |  |
-| `client/ui/swing/JCheckBox.java` | `ffb-client` | `src/client/ui/swing/j_check_box.rs` | ○ |  |
-| `client/ui/swing/JComboBox.java` | `ffb-client` | `src/client/ui/swing/j_combo_box.rs` | ○ |  |
-| `client/ui/swing/JLabel.java` | `ffb-client` | `src/client/ui/swing/j_label.rs` | ○ |  |
-| `client/ui/swing/JList.java` | `ffb-client` | `src/client/ui/swing/j_list.rs` | ○ |  |
-| `client/ui/swing/JMenu.java` | `ffb-client` | `src/client/ui/swing/j_menu.rs` | ○ |  |
-| `client/ui/swing/JMenuItem.java` | `ffb-client` | `src/client/ui/swing/j_menu_item.rs` | ○ |  |
-| `client/ui/swing/JPasswordField.java` | `ffb-client` | `src/client/ui/swing/j_password_field.rs` | ○ |  |
-| `client/ui/swing/JProgressBar.java` | `ffb-client` | `src/client/ui/swing/j_progress_bar.rs` | ○ |  |
-| `client/ui/swing/JRadioButton.java` | `ffb-client` | `src/client/ui/swing/j_radio_button.rs` | ○ |  |
-| `client/ui/swing/JRadioButtonMenuItem.java` | `ffb-client` | `src/client/ui/swing/j_radio_button_menu_item.rs` | ○ |  |
-| `client/ui/swing/JTabbedPane.java` | `ffb-client` | `src/client/ui/swing/j_tabbed_pane.rs` | ○ |  |
-| `client/ui/swing/JTable.java` | `ffb-client` | `src/client/ui/swing/j_table.rs` | ○ |  |
-| `client/ui/swing/JTextField.java` | `ffb-client` | `src/client/ui/swing/j_text_field.rs` | ○ |  |
-| `client/ui/swing/ScaledBorderFactory.java` | `ffb-client` | `src/client/ui/swing/scaled_border_factory.rs` | ○ |  |
-| `client/ui/swing/WrappingEditorKit.java` | `ffb-client` | `src/client/ui/swing/wrapping_editor_kit.rs` | ○ |  |
-| `client/ui/TurnDiceStatusComponent.java` | `ffb-client` | `src/client/ui/turn_dice_status_component.rs` | ○ |  |
+| `client/ui/chat/AutocompleteGenerator.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/chat/ChatSegment.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/chat/EmojiLookup.java` | `ffb-client` | `src/client/ui/chat/emoji_lookup.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/chat/EmojiPicker.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/chat/MessageParser.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/ChatButtonComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/ChatComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/ChatLogDocument.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/ChatLogScrollPane.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/ChatLogTextPane.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/ColorIcon.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/CommandHighlightArea.java` | `ffb-client` | `src/client/ui/command_highlight_area.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/CommandHighlighter.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/GameTitleUpdateTask.java` | `ffb-client` | `src/client/ui/game_title_update_task.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/GraphicsEnhancer.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/IntegerField.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/IReplayMouseListener.java` | `ffb-client` | `src/client/ui/i_replay_mouse_listener.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/LogComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/CardsMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/FfbMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/game/GameModeMenu.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/menu/game/ReplayMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/game/StandardGameMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/GameMenuBar.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/HelpMenu.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/menu/InducementsMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/MissingPlayersMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/OptionsMenu.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/menu/PrayersMenu.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/menu/settings/ClientGraphicsMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/settings/ClientSettingsMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/settings/GamePlayMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/menu/settings/UserSettingsMenu.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/menu/SetupMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/OffsetIcon.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/PlayerDetailComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/ResourceComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/ResourceSlot.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/ResourceValue.java` | `ffb-client` | `src/client/ui/resource_value.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/ScoreBarComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/SideBarComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/ui/strategies/click/ClickStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/strategies/click/ClickStrategyRegistry.java` | `ffb-client` | `src/client/ui/strategies/click/click_strategy_registry.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/strategies/click/DoubleClickStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/strategies/click/LeftClickAltStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/strategies/click/LeftClickCtrlStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/strategies/click/LeftClickNoModifierStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/strategies/click/LeftClickShiftStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/ui/swing/JButton.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/swing/JCheckBox.java` | `ffb-client` | `src/client/ui/swing/j_check_box.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/swing/JComboBox.java` | `ffb-client` | `src/client/ui/swing/j_combo_box.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/swing/JLabel.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/swing/JList.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/swing/JMenu.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/swing/JMenuItem.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/swing/JPasswordField.java` | `ffb-client` | `src/client/ui/swing/j_password_field.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/swing/JProgressBar.java` | `ffb-client` | `src/client/ui/swing/j_progress_bar.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/swing/JRadioButton.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/swing/JRadioButtonMenuItem.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/swing/JTabbedPane.java` | `ffb-client` | `src/client/ui/swing/j_tabbed_pane.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/swing/JTable.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/swing/JTextField.java` | `ffb-client` | `src/client/ui/swing/j_text_field.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/swing/ScaledBorderFactory.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/swing/WrappingEditorKit.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/ui/TurnDiceStatusComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 
 ### client/util/ (11 files)
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `client/util/MarkerService.java` | `ffb-client` | `src/client/util/marker_service.rs` | ○ |  |
-| `client/util/rng/MouseEntropySource.java` | `ffb-client` | `src/client/util/rng/mouse_entropy_source.rs` | ○ |  |
-| `client/util/UtilClientActionKeys.java` | `ffb-client` | `src/client/util/util_client_action_keys.rs` | ○ |  |
-| `client/util/UtilClientChat.java` | `ffb-client` | `src/client/util/util_client_chat.rs` | ○ |  |
-| `client/util/UtilClientCursor.java` | `ffb-client` | `src/client/util/util_client_cursor.rs` | ○ |  |
-| `client/util/UtilClientGraphics.java` | `ffb-client` | `src/client/util/util_client_graphics.rs` | ○ |  |
-| `client/util/UtilClientJTable.java` | `ffb-client` | `src/client/util/util_client_j_table.rs` | ○ |  |
-| `client/util/UtilClientPlayerDrag.java` | `ffb-client` | `src/client/util/util_client_player_drag.rs` | ○ |  |
-| `client/util/UtilClientReflection.java` | `ffb-client` | `src/client/util/util_client_reflection.rs` | ○ |  |
-| `client/util/UtilClientThrowTeamMate.java` | `ffb-client` | `src/client/util/util_client_throw_team_mate.rs` | ○ |  |
+| `client/util/MarkerService.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/util/rng/MouseEntropySource.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/util/UtilClientActionKeys.java` | `ffb-client` | `src/client/util/util_client_action_keys.rs` | ○ | GUI audit / R5: client logic |
+| `client/util/UtilClientChat.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
+| `client/util/UtilClientCursor.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/util/UtilClientGraphics.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/util/UtilClientJTable.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
+| `client/util/UtilClientPlayerDrag.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
+| `client/util/UtilClientReflection.java` | `ffb-client` | `src/client/util/util_client_reflection.rs` | ○ | GUI audit / R5: client logic |
+| `client/util/UtilClientThrowTeamMate.java` | `ffb-client` | `src/client/util/util_client_throw_team_mate.rs` | ○ | GUI audit / R5: client logic |
 | `client/util/UtilClientTimeout.java` | `ffb-client` | `src/client/util/util_client_timeout.rs` | ✓ |  |
 

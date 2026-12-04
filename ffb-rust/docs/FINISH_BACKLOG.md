@@ -173,12 +173,19 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
   **Done 2026-12-02 (see Log), all but:** the README results table and manifest (R0.1, after
   cert14), and classifying the 86 non-GUI `○` rows of the tracker (owned by R4.3 for the 34 skill
   behaviours, R4.4 / R3.4 / R5 for the 7 others, R0.2b below for the 45 `ffb-common` rows).
-- [ ] **R0.2b** The 45 `ffb-common` rows with no Rust file (36 `factory/*Factory`, 6 `stats/*`,
-  2 `xml/IXml*`, `ISkillBehaviour`, `InducementDuration`): for each, name the Rust item that does
-  its job (an enum's `for_name`, serde) in a `REPLACED_BY` table in
-  `scripts/gen_translation_tracker.py` so the row reads `—` with the reason, or port it. Also
-  classify the 297 `ffb-client-logic` `○` rows: Swing-bound (GUI, `—`) or logic that `ffb-client`
-  should hold. Done: tracker `○` count is 0 outside R4.3 / R4.4 / R5 items.
+- [x] **R0.2b** The `ffb-common` and `ffb-client-logic` rows with no Rust file. Closed
+  2026-12-04 in `scripts/gen_translation_tracker.py`:
+  - `ffb-common`, 47 rows: 28 `REPLACED_BY` a named Rust item (27 factories are the enum's
+    `for_name` / `from_name` or `game_mechanic_for`; `InducementDuration` is in
+    `enums/card.rs`); 6 `NOT_NEEDED` (`stats/*`: `IReport.addStats`, their only user, has no
+    caller in ffb-java); 13 stay `○` with their owner in `OWNED_BY` (10 factories R5.1,
+    `ISkillBehaviour` R4.3, `IXmlWriteable` / `IXmlSerializable` R5.4 / R5.6).
+  - `ffb-client-logic`, 297 rows, by a rule that reads each class's imports: 172 import
+    `java.awt` or `javax.swing` and are GUI, not ported (`—`); 125 are client logic and stay `○`,
+    owned by the GUI audit / R5.
+  - `ffb-server`: the 38 `○` rows are 34 skill behaviours and `UtilSkillBehaviours` (R4.3),
+    `InjuryTypeServerFactory` (R4.4), `UtilServerHttpClient` (R5.6), `UtilServerReplay` (R5.7).
+  Tracker: missing 382 -> 176, every one owned by R4.3, R4.4, R5 or the GUI audit.
   - `HISTORY.md`: the 411 / 411 skills claim (bb2016 Multiple Block was a lookup, not a use);
     timeline stops at 2026-11-27; "replays every replay exactly as Java does" → model-change
     processing.

@@ -297,6 +297,20 @@ for module_name, java_src in modules:
         if found is None and module_name == 'ffb-common' and display in NOT_NEEDED:
             entries.append((display, "—", "not needed: " + NOT_NEEDED[display], "—", ""))
             continue
+        if found is None and module_name == 'ffb-client-logic':
+            # FINISH_BACKLOG R0.2b. The Java Swing client runs unchanged against the Rust server,
+            # so a client-logic class bound to Swing / AWT is GUI and is not ported. The rule reads
+            # the class's own imports; everything else stays ○ for ffb-client to hold.
+            try:
+                src = f.read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                src = ''
+            gui = sorted(set(re.findall(r'^import\s+(java\.awt|javax\.swing)\b', src, re.M)))
+            if gui:
+                entries.append((display, "—", "not ported: GUI, imports " + " and ".join(gui), "—", ""))
+                continue
+            entries.append((display, crate, predicted, "○", "GUI audit / R5: client logic"))
+            continue
         if found is None:
             if existing_status.get(display) in ("✓", "~"):
                 demoted += 1
