@@ -2261,6 +2261,10 @@ pub struct HeuristicAgent {
     /// Who just received the ball. The second half of a ball-move plan: he has to be the next one
     /// activated, or the throw bought nothing.
     awaiting_run: Option<String>,
+    /// A bb2016 blitz was just declared without its target (`bb2016_blitz_declaration`): the next
+    /// move prompt is Java's phase-2 call at INIT_SELECTING, answered with the CLIENT_BLOCK on the
+    /// declared victim and WITHOUT marking the plan fired (`ParityRunner.java:2943-2950`).
+    bb2016_blitz_phase2: bool,
     /// Counts activation decisions, so `FFB_CAND=<k>` can name one. Diagnostics only.
     probe_act: u32,
     /// Total sampler draws consumed. The Java `Sampler` keeps the same counter, and comparing the
@@ -2297,6 +2301,7 @@ impl HeuristicAgent {
             used_this_turn: HashSet::new(),
             just_deselected: false,
             awaiting_run: None,
+            bb2016_blitz_phase2: false,
             probe_act: 0,
             probe_draws: 0,
             dump_enabled: std::env::var_os("FFB_HEUR_DUMP").is_some(),
@@ -4227,6 +4232,24 @@ impl HeuristicAgent {
         f: &Features,
         prompt: AgentPrompt,
     ) -> Action {
+        // ParityRunner.java:2943-2950, the bb2016 blitz's second command: CLIENT_BLOCK on the victim
+        // chosen at the declaration, sent from phase 2 at INIT_SELECTING. It is not a MoveReplay
+        // verdict, so the plan is NOT marked fired: if the block does not happen (a failed Blood
+        // Lust sends the Block sequence to END_BLOCKING, which turns the blitzer back to BLITZ_MOVE
+        // and pushes a Move sequence, bb2016 StepEndBlocking.java:157-164), the next move prompt
+        // replays the unfired plan and blocks then (vampire bb2016 seed 4 i=11).
+        if std::mem::take(&mut self.bb2016_blitz_phase2) {
+            if let AgentPrompt::Move { ref player_id, .. } = prompt {
+                let victim = self.plan.as_ref().filter(|pl| &pl.player == player_id).and_then(|pl| match &pl.kind {
+                    PlanKind::Blitz { victim } => Some(victim.clone()),
+                    _ => None,
+                });
+                return match victim {
+                    Some(defender_id) => Action::Block { defender_id },
+                    None => Action::EndPlayerAction,
+                };
+            }
+        }
         match prompt {
             AgentPrompt::Move { ref player_id, ref squares } if std::env::var_os("FFB_MOVEP").is_some() => {
                 // `FFB_MOVEP`: what the agent is OFFERED and what it answers at every move prompt.
@@ -4295,7 +4318,10 @@ impl HeuristicAgent {
                     Mode::Wide | Mode::WideNoBall | Mode::WideNoPass | Mode::WideNoHandOff => self.handle_activate(g, f, eligible_players),
                     Mode::Deep => self.handle_activate_deep(g, f, eligible_players),
                 };
-                bb2016_blitz_declaration(g, with_special_declarations(g, action))
+                let action = bb2016_blitz_declaration(g, with_special_declarations(g, action));
+                self.bb2016_blitz_phase2 = g.rules == ffb_model::enums::Rules::Bb2016
+                    && matches!(action, Action::ActivatePlayer { player_action: PlayerActionChoice::Blitz, .. });
+                action
             }
 
             // §19.2 defect 1 — the declaration and this prompt must agree.
@@ -8505,6 +8531,33 @@ mod tests {
 
         assert_eq!(answer(ClassMask::ALL), contract, "Other ON must use the contract");
         assert_eq!(answer(ClassMask::NONE), contract, "Other OFF already did");
+    }
+
+    /// ParityRunner.java:2943-2950: the bb2016 blitz's CLIENT_BLOCK goes out from phase 2 at
+    /// INIT_SELECTING on the declared victim, and the plan is NOT marked fired (the bb2020 /
+    /// bb2025 arm at :2976-2978 does mark it). A failed Blood Lust then lets the next move prompt
+    /// replay the unfired plan and block (vampire bb2016 seed 4 i=11).
+    #[test]
+    fn the_bb2016_blitz_block_leaves_the_plan_unfired() {
+        use crate::step::new_game;
+        let mut gs = new_game(5);
+        gs.game.rules = ffb_model::enums::Rules::Bb2016;
+        gs.pending_prompt = Some(AgentPrompt::Move {
+            player_id: "home_01".into(),
+            squares: vec![FieldCoordinate::new(5, 5)],
+        });
+        let mut a = HeuristicAgent::new(5, 1.0);
+        a.plan = Some(Plan {
+            player: "home_01".into(),
+            kind: PlanKind::Blitz { victim: "away_01".into() },
+            path: Vec::new(),
+            delivered: false,
+            fired: false,
+        });
+        a.bb2016_blitz_phase2 = true;
+        assert_eq!(a.act(&gs), Action::Block { defender_id: "away_01".into() });
+        assert!(!a.plan.as_ref().unwrap().fired, "the phase-2 block does not fire the plan");
+        assert!(!a.bb2016_blitz_phase2, "only the first move prompt is phase 2");
     }
 
     /// An empty blitz-target list ends the TURN, not the action.

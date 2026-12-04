@@ -109,6 +109,16 @@ impl Step for StepInitSelecting {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // A blitz's first client command arrives here, on the second pass. Java rolled Blood Lust
+        // earlier in the blitz chain, so its `MOVE_STACK null` had no delivered path to throw away,
+        // and the debt Rust records for that discard (`ActingPlayer::blood_lust_discards_move_stack`,
+        // settled by the activation's first command) is settled by this command, whatever it is.
+        // Without it the debt ate the blitzer's post-block move (vampire bb2025 seed 1 i=63).
+        if game.acting_player.player_action == Some(PlayerAction::BlitzMove)
+            && game.field_model.target_selection_state.is_some()
+        {
+            game.acting_player.blood_lust_discards_move_stack = false;
+        }
         // BACKLOG §M 2b(e): the answer to `AgentPrompt::BlitzBlockSkill`. A plain block is the
         // CLIENT_BLOCK continuation every other blitzer takes; the skill goes through the
         // CLIENT_USE_SKILL canAddBlockDie arm below.
@@ -1899,6 +1909,19 @@ mod tests {
         assert!(out.published.iter().any(|p|
             matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Blitz)))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UseAlternateLabel(true))));
+    }
+
+    /// The blitz's first client command (here, on the second pass) settles the Blood Lust
+    /// move-stack debt: Java rolled Blood Lust earlier in the blitz chain, so its `MOVE_STACK
+    /// null` threw nothing away and the post-block move must stand (vampire bb2025 seed 1 i=63).
+    #[test]
+    fn the_blitz_block_settles_the_blood_lust_move_stack_debt() {
+        let mut game = gored_second_pass(4);
+        game.acting_player.blood_lust_discards_move_stack = true;
+        let mut step = StepInitSelecting::new("end_label".into());
+        let _ = step.handle_command(&Action::Block { defender_id: "def".into() }, &mut game,
+            &mut GameRng::new(0));
+        assert!(!game.acting_player.blood_lust_discards_move_stack);
     }
 
     /// Java StepInitSelecting: on a blitz's second pass (BLITZ_MOVE, target selected) the step
