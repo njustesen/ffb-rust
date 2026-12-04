@@ -451,7 +451,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     file. Done: Bombardier, all editions (`2e4d5d5aa`); Tentacles bb2020 + bb2025 (`6aa084208`;
     bb2016 runs its own step, still inline); Wrestle, all editions (`0d2ddf986`); Stab, all
     editions (`62a5f5ae4`); Animosity, bb2016 own class, bb2020 + bb2025 one class
-    (`113fcb8ff`; the bb2016 branch was not reached in 30 games, held by its unit test). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
+    (`113fcb8ff`; the bb2016 branch was not reached in 30 games, held by its unit test); Sneaky
+    Git's referee hook, all editions, with the Blatant Foul and SNEAKY_GIT_BAN_TO_KO stubs ported
+    (`4f38456b5`; bb2016's StepEjectPlayer hook is still inline in its step). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
     with `--coverage-bias 1` when no drafted team fields it) plus vampire / negatrait cells.
   - [ ] **R4.3c** the empty containers (bb2025 animal_savagery, bullseye, stat_increase,
     unchannelled_fury, mixed juggernaut): port the Java hooks or record why none.
