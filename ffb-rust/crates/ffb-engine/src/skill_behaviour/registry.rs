@@ -248,7 +248,6 @@ impl SkillRegistry {
         use crate::skill_behaviour::common::horns_behaviour::HornsBehaviour;
         // BB2025 impls reused unchanged for BB2016
         use crate::skill_behaviour::bb2025::{
-            animosity_behaviour::AnimosityBehaviour,
             bombardier_behaviour::BombardierBehaviour,
             dump_off_behaviour::DumpOffBehaviour,
             foul_appearance_behaviour::FoulAppearanceBehaviour,
@@ -259,6 +258,7 @@ impl SkillRegistry {
         };
         // BB2016-specific implementations
         use crate::skill_behaviour::bb2016::{
+            animosity_behaviour::AnimosityBehaviour,
             blood_lust_behaviour::BloodLustBehaviour,
             stab_behaviour::StabBehaviour,
             wrestle_behaviour::WrestleBehaviour,

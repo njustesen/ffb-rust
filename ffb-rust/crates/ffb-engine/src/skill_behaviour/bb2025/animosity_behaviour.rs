@@ -1,11 +1,26 @@
+/// 1:1 translation of com.fumbbl.ffb.server.skillbehaviour.bb2025.AnimosityBehaviour.
+///
+/// `bb2020.AnimosityBehaviour` is the same class (the Java-to-Java diff is the package and the
+/// bound skill class); the edition difference is `game.getMechanic(SKILL).animosityExists`, which
+/// Java takes from the edition's factory, as `execute` does here. So this class is registered for
+/// bb2020 and bb2025; bb2016's differs and has its own file.
 use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
 use crate::model::step_modifier::StepModifierTrait;
-use crate::step::framework::StepId;
 use crate::skill_behaviour::registry::SkillRegistry;
-use ffb_model::enums::SkillId;
+use crate::step::action::pass::step_animosity::StepAnimosityHookState;
+use crate::step::framework::{StepId, StepOutcome, StepParameter};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+use ffb_mechanics::mechanics::{is_skill_roll_successful, minimum_roll_animosity};
+use ffb_model::enums::{ReRollSource, SkillId};
+use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
+use ffb_model::report::report_animosity_roll::ReportAnimosityRoll;
+use ffb_model::util::rng::GameRng;
+use ffb_mechanics::bb2020::skill_mechanic::SkillMechanic as Bb2020SkillMechanic;
+use ffb_mechanics::bb2025::skill_mechanic::SkillMechanic as Bb2025SkillMechanic;
+use ffb_mechanics::skill_mechanic::SkillMechanic as SkillMechanicTrait;
+use ffb_model::enums::Rules;
 
-/// Animosity: player may refuse to pass/hand-off to certain teammates; roll to comply.
 pub struct AnimosityBehaviour;
 
 impl AnimosityBehaviour {
@@ -22,7 +37,6 @@ impl Default for AnimosityBehaviour {
     fn default() -> Self { Self::new() }
 }
 
-// Java: Rolls the Animosity skill check for the thrower against the catcher, handling re-rolls and setting sufferingAnimosity on the acting player if the roll fails, then routing to the failure label or continuing to the next step.
 pub struct AnimosityStepModifier;
 
 impl StepModifierTrait for AnimosityStepModifier {
@@ -30,13 +44,92 @@ impl StepModifierTrait for AnimosityStepModifier {
 
     fn priority(&self) -> i32 { 0 }
 
-    fn handle_execute_step(
-        &self,
-        _game: &mut Game,
-        _rng: &mut ffb_model::util::rng::GameRng,
-        _step_state: &mut dyn std::any::Any,
-    ) -> bool {
+    /// Java: AnimosityBehaviour.handleExecuteStepHook(StepAnimosity step, StepState state)
+    fn handle_execute_step(&self, game: &mut Game, rng: &mut GameRng, step_state: &mut dyn std::any::Any) -> bool {
+        let hs = step_state.downcast_mut::<StepAnimosityHookState>().expect("StepAnimosityHookState");
+        let out = execute(hs, game, rng);
+        hs.outcome = Some(out);
         false
+    }
+}
+
+/// Java: `AnimosityBehaviour(bb2020/bb2025).handleExecuteStepHook` (identical bodies apart from
+/// `SkillMechanic.animosityExists`).
+pub fn execute(hs: &mut StepAnimosityHookState, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+    let re_rolled = hs.re_rolled_action.as_deref() == Some("ANIMOSITY");
+
+    let mut do_roll = false;
+    if re_rolled {
+        if let Some(ref source_str) = hs.re_roll_source.clone() {
+            let source = ReRollSource::new(source_str.as_str());
+            let thrower_id = game.thrower().map(|t| t.id.clone()).unwrap_or_default();
+            if use_reroll(game, &source, &thrower_id, rng) {
+                do_roll = true;
+            } else {
+                game.acting_player.suffering_animosity = true;
+            }
+        } else {
+            game.acting_player.suffering_animosity = true;
+        }
+    } else {
+        let thrower = game.thrower().cloned();
+        let catcher = hs.catcher_id.as_deref().and_then(|id| game.player(id).cloned());
+        let rules = game.rules;
+        do_roll = match (&thrower, &catcher) {
+            (Some(t), Some(c)) => match rules {
+                Rules::Bb2020 => Bb2020SkillMechanic::new().animosity_exists(t, c),
+                _ => Bb2025SkillMechanic::new().animosity_exists(t, c),
+            },
+            _ => false,
+        };
+    }
+
+    if do_roll {
+        let roll = rng.d6();
+        let min_roll = minimum_roll_animosity();
+        let successful = is_skill_roll_successful(roll, min_roll);
+        let thrower_id = game.thrower().map(|t| t.id.clone()).unwrap_or_default();
+        if !thrower_id.is_empty() {
+            crate::step::util_server_steps::mark_skill_used(game, &thrower_id, SkillId::Animosity); // Java actingPlayer.markSkillUsed
+        }
+        let event = GameEvent::AnimosityRoll { player_id: thrower_id.clone(), roll, success: successful };
+
+        // Java: `reRolled = (ANIMOSITY == getReRolledAction()) && (getReRollSource() != null)`,
+        // evaluated before this call's own reroll-offer mutates those fields for the next call.
+        let reported_rerolled = re_rolled && hs.re_roll_source.is_some();
+        // Java: `step.getResult().addReport(new ReportAnimosityRoll(actingPlayer.getPlayerId(),
+        //         successful, roll, minimumRoll, reRolled, null))`
+        game.report_list.add(ReportAnimosityRoll::new(
+            Some(thrower_id),
+            successful,
+            roll,
+            min_roll,
+            reported_rerolled,
+            Vec::new(),
+        ));
+
+        if successful {
+            game.acting_player.suffering_animosity = false;
+        } else if !re_rolled {
+            if let Some(prompt) = ask_for_reroll_if_available(game, "ANIMOSITY", min_roll, false) {
+                hs.re_rolled_action = Some("ANIMOSITY".into());
+                hs.re_roll_source = Some("TRR".into());
+                return StepOutcome::cont().with_event(event).with_prompt(prompt);
+            }
+            game.acting_player.suffering_animosity = true;
+        } else {
+            game.acting_player.suffering_animosity = true;
+        }
+
+        if game.acting_player.suffering_animosity {
+            StepOutcome::goto(&hs.goto_label_on_failure).with_event(event)
+        } else {
+            StepOutcome::next().with_event(event)
+        }
+    } else if game.acting_player.suffering_animosity {
+        StepOutcome::goto(&hs.goto_label_on_failure)
+    } else {
+        StepOutcome::next()
     }
 }
 
@@ -44,38 +137,12 @@ impl StepModifierTrait for AnimosityStepModifier {
 mod tests {
     use super::*;
 
-    fn test_game() -> ffb_model::model::game::Game {
-        let home = ffb_model::model::team::Team {
-            id: "home".into(), name: "Home".into(), race: "human".into(),
-            roster_id: "human".into(), coach: "Coach".into(),
-            rerolls: 0, apothecaries: 0, bribes: 0, master_chefs: 0,
-            prayers_to_nuffle: 0, bloodweiser_kegs: 0, riotous_rookies: 0,
-            cheerleaders: 0, assistant_coaches: 0, fan_factor: 0, dedicated_fans: 0,
-            team_value: 0, treasury: 0, special_rules: vec![], players: vec![],
-            vampire_lord: false, roster: None, base_icon_path: None, logo_url: None,
-            necromancer: false,
-        };
-        let away = home.clone();
-        ffb_model::model::game::Game::new(home, away, ffb_model::enums::Rules::Bb2025)
-    }
-
     #[test]
-    fn register_into_adds_step_modifier() {
-        let mut reg = SkillRegistry::empty();
-        AnimosityBehaviour::register_into(&mut reg);
-        let sb = reg.get(SkillId::Animosity).expect("Animosity must be registered");
-        assert_eq!(sb.get_step_modifiers().len(), 1);
-    }
-
-    #[test]
-    fn step_modifier_applies_to_correct_step() {
-        let m = AnimosityStepModifier;
-        assert!(m.applies_to(StepId::Animosity));
-    }
-
-    #[test]
-    fn step_modifier_does_not_apply_to_wrong_step() {
-        let m = AnimosityStepModifier;
-        assert!(!m.applies_to(StepId::BlockRoll));
+    fn the_editions_register_their_classes() {
+        for (rules, module) in [(Rules::Bb2016, "::bb2016::"), (Rules::Bb2020, "::bb2025::"), (Rules::Bb2025, "::bb2025::")] {
+            let reg = crate::skill_behaviour::registry::registry_for(rules);
+            let name = reg.get(SkillId::Animosity).expect("registered").get_step_modifiers()[0].type_name();
+            assert!(name.contains(module), "{rules:?}: {name}");
+        }
     }
 }

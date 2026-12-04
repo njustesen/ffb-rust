@@ -1,47 +1,25 @@
-/// 1:1 translation of com.fumbbl.ffb.server.step.action.pass.StepAnimosity (COMMON) plus its
-/// three per-edition hooks: com.fumbbl.ffb.server.skillbehaviour.{bb2016,bb2020,bb2025}
-/// .AnimosityBehaviour.handleExecuteStepHook.
+/// 1:1 translation of com.fumbbl.ffb.server.step.action.pass.StepAnimosity (COMMON).
 ///
-/// Mandatory init param: GOTO_LABEL_ON_FAILURE.
-/// Expected preceding param: CATCHER_ID.
-///
-/// Base `StepAnimosity.executeStep()` (shared by all editions): bomb-turn → NEXT_STEP; otherwise
-/// dispatch to the rules-specific hook.
-///
-/// BB2016's hook is structurally different from BB2020/2025's: it starts with an
-/// `isSufferingAnimosity()` check (the actor already failed an Animosity roll earlier this same
-/// player-action) which, for HAND_OVER, searches for another same-race adjacent blockable target
-/// before deciding NEXT_STEP vs GOTO_LABEL (+END_PLAYER_ACTION), and for PASS checks whether the
-/// stored catcher's race still differs from the thrower's. Only when NOT already suffering does it
-/// compute `doRoll` — via a direct `hasSkill(Animosity) && race mismatch && same team` check (bb2016
-/// has no `SkillMechanic.animosityExists`; that mechanic hardcodes `false` for bb2016, matching the
-/// Java behaviour of bb2016 Animosity never routing through it). After a roll, if still suffering,
-/// bb2016 does one more team-wide search for a still-possible same-race animosity pass/hand-over
-/// target before finally going to the failure label (resetting the in-flight pass coordinate/range
-/// ruler only if such a target exists, since END_PASSING will push a fresh pass sequence).
-///
-/// BB2020/2025's hooks are identical apart from `SkillMechanic.animosityExists` (edition-specific
-/// keyword/race parsing) and have no upfront "already suffering" branch and no tail team search —
-/// they just recompute `doRoll` for the current catcher on every entry and GOTO_LABEL directly when
-/// still suffering after the roll.
-use ffb_model::enums::{PlayerAction, ReRollSource, Rules, SkillId};
-use ffb_model::events::GameEvent;
+/// Mandatory init param: GOTO_LABEL_ON_FAILURE. Expected preceding param: CATCHER_ID.
+/// `executeStep()`: a bomb turn goes on; otherwise the skill hooks run, the edition's
+/// AnimosityBehaviour (`skill_behaviour::bb2016::animosity_behaviour`,
+/// `skill_behaviour::bb2025::animosity_behaviour` for bb2020 and bb2025).
 use ffb_model::model::game::Game;
-use ffb_model::model::Player;
-use ffb_model::report::report_animosity_roll::ReportAnimosityRoll;
-use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
-use ffb_model::util::util_player::UtilPlayer;
-use ffb_mechanics::bb2016::pass_mechanic::PassMechanic as Bb2016PassMechanic;
-use ffb_mechanics::bb2020::skill_mechanic::SkillMechanic as Bb2020SkillMechanic;
-use ffb_mechanics::bb2025::skill_mechanic::SkillMechanic as Bb2025SkillMechanic;
-use ffb_mechanics::mechanics::{is_skill_roll_successful, minimum_roll_animosity};
-use ffb_mechanics::pass_mechanic::PassMechanic as PassMechanicTrait;
-use ffb_mechanics::skill_mechanic::SkillMechanic as SkillMechanicTrait;
 use crate::action::Action;
+use crate::skill_behaviour::dispatch;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+
+/// Java `StepAnimosity.StepState` and the re-roll fields, as the hooks read and write them.
+#[derive(Debug, Default)]
+pub struct StepAnimosityHookState {
+    pub goto_label_on_failure: String,
+    pub catcher_id: Option<String>,
+    pub re_rolled_action: Option<String>,
+    pub re_roll_source: Option<String>,
+    pub outcome: Option<StepOutcome>,
+}
 
 pub struct StepAnimosity {
     /// Java: state.gotoLabelOnFailure — mandatory.
@@ -89,260 +67,23 @@ impl Step for StepAnimosity {
 }
 
 impl StepAnimosity {
-    /// Java: `StepAnimosity.executeStep()` (base class, shared by all editions) — bomb-turn
-    /// short-circuit, then dispatch to the rules-specific `AnimosityBehaviour` hook.
+    /// Java: `StepAnimosity.executeStep()`: a bomb turn goes on (NEXT_STEP); otherwise
+    /// `executeStepHooks(this, state)`, the edition's AnimosityBehaviour.
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         if game.turn_mode.is_bomb_turn() {
             return StepOutcome::next();
         }
-        match game.rules {
-            Rules::Bb2016 => self.execute_bb2016(game, rng),
-            _ => self.execute_stat_edition(game, rng),
-        }
-    }
-
-    /// Java: `AnimosityBehaviour(bb2016).handleExecuteStepHook`.
-    fn execute_bb2016(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        let thrower = game.thrower().cloned();
-        let thrower_coordinate = thrower.as_ref().and_then(|t| game.field_model.player_coordinate(&t.id));
-        let catcher = self.catcher_id.as_deref().and_then(|id| game.player(id).cloned());
-
-        if game.acting_player.suffering_animosity {
-            if game.acting_player.player_action == Some(PlayerAction::HandOver) {
-                // Java: findAdjacentBlockablePlayers(otherTeam, throwerCoordinate), any same race.
-                let target_available = match (&thrower, thrower_coordinate) {
-                    (Some(t), Some(coord)) => {
-                        let other_team = UtilPlayer::find_other_team(game, &t.id);
-                        let targets = UtilPlayer::find_adjacent_blockable_players(game, other_team, coord);
-                        targets.iter().any(|target_id| {
-                            game.player(target_id)
-                                .and_then(|tp| tp.race.as_deref())
-                                .zip(t.race.as_deref())
-                                .map(|(a, b)| a.eq_ignore_ascii_case(b))
-                                .unwrap_or(false)
-                        })
-                    }
-                    _ => false,
-                };
-                if target_available {
-                    StepOutcome::next()
-                } else {
-                    StepOutcome::goto(&self.goto_label_on_failure).publish(StepParameter::EndPlayerAction(true))
-                }
-            } else if let (Some(t), Some(c)) = (&thrower, &catcher) {
-                let races_differ = match (t.race.as_deref(), c.race.as_deref()) {
-                    (Some(tr), Some(cr)) => !tr.eq_ignore_ascii_case(cr),
-                    _ => false,
-                };
-                if races_differ {
-                    game.pass_coordinate = None;
-                    game.field_model.range_ruler = None;
-                    StepOutcome::goto(&self.goto_label_on_failure)
-                } else {
-                    StepOutcome::next()
-                }
-            } else {
-                StepOutcome::next()
-            }
-        } else {
-            let re_rolled = self.re_rolled_action.as_deref() == Some("ANIMOSITY");
-            let mut do_roll = false;
-            if re_rolled {
-                if let Some(ref source_str) = self.re_roll_source.clone() {
-                    let source = ReRollSource::new(source_str.as_str());
-                    let thrower_id = thrower.as_ref().map(|t| t.id.clone()).unwrap_or_default();
-                    if use_reroll(game, &source, &thrower_id, rng) {
-                        do_roll = true;
-                    } else {
-                        game.acting_player.suffering_animosity = true;
-                    }
-                } else {
-                    game.acting_player.suffering_animosity = true;
-                }
-            } else if let (Some(t), Some(c)) = (&thrower, &catcher) {
-                // Java: bb2016 never uses `SkillMechanic.animosityExists` (that mechanic hardcodes
-                // `false` for bb2016) — it checks `hasSkill(Animosity) && race mismatch && same team`
-                // directly.
-                if let (Some(tr), Some(cr)) = (t.race.as_deref(), c.race.as_deref()) {
-                    let same_team = game.team_home.has_player(&t.id) == game.team_home.has_player(&c.id);
-                    do_roll = t.has_skill(SkillId::Animosity) && !tr.eq_ignore_ascii_case(cr) && same_team;
-                }
-            }
-
-            if do_roll {
-                let roll = rng.d6();
-                let min_roll = minimum_roll_animosity();
-                let successful = is_skill_roll_successful(roll, min_roll);
-                let thrower_id = thrower.as_ref().map(|t| t.id.clone()).unwrap_or_default();
-                if !thrower_id.is_empty() {
-                    crate::step::util_server_steps::mark_skill_used(game, &thrower_id, SkillId::Animosity); // Java actingPlayer.markSkillUsed
-                }
-                let event = GameEvent::AnimosityRoll { player_id: thrower_id.clone(), roll, success: successful };
-
-                // Java: `reRolled = (ANIMOSITY == getReRolledAction()) && (getReRollSource() != null)`
-                // — evaluated with the fields as they stood at hook entry, i.e. BEFORE this call's own
-                // ask_for_reroll_if_available offer mutates them for the next invocation.
-                let reported_rerolled = re_rolled && self.re_roll_source.is_some();
-                // Java: `step.getResult().addReport(new ReportAnimosityRoll(actingPlayer.getPlayerId(),
-                //         successful, roll, minimumRoll, reRolled, null))`
-                game.report_list.add(ReportAnimosityRoll::new(
-                    Some(thrower_id),
-                    successful,
-                    roll,
-                    min_roll,
-                    reported_rerolled,
-                    Vec::new(),
-                ));
-
-                if successful {
-                    game.acting_player.suffering_animosity = false;
-                } else if !re_rolled {
-                    if let Some(prompt) = ask_for_reroll_if_available(game, "ANIMOSITY", min_roll, false) {
-                        self.re_rolled_action = Some("ANIMOSITY".into());
-                        self.re_roll_source = Some("TRR".into());
-                        return StepOutcome::cont().with_event(event).with_prompt(prompt);
-                    }
-                    game.acting_player.suffering_animosity = true;
-                } else {
-                    game.acting_player.suffering_animosity = true;
-                }
-
-                if game.acting_player.suffering_animosity {
-                    self.fail_bb2016_tail(game, thrower_coordinate).with_event(event)
-                } else {
-                    StepOutcome::next().with_event(event)
-                }
-            } else if game.acting_player.suffering_animosity {
-                self.fail_bb2016_tail(game, thrower_coordinate)
-            } else {
-                StepOutcome::next()
-            }
-        }
-    }
-
-    /// Java: bb2016 hook's shared tail — `if (actingPlayer.isSufferingAnimosity()) { ... }` team
-    /// search for a still-possible same-race animosity pass/hand-over target before the final
-    /// `GOTO_LABEL`. Only reachable from the roll branch (`state.doRoll` true or false), never from
-    /// the upfront "already suffering" branch (which has its own distinct target-search logic).
-    fn fail_bb2016_tail(&mut self, game: &mut Game, thrower_coordinate: Option<FieldCoordinate>) -> StepOutcome {
-        let acting_id = game.acting_player.player_id.clone();
-        let is_home = acting_id.as_deref().map(|id| game.team_home.has_player(id)).unwrap_or(false);
-        let acting_race = acting_id.as_deref().and_then(|id| game.player(id)).and_then(|p| p.race.clone());
-        let player_action = game.acting_player.player_action;
-        let team_players: Vec<Player> =
-            if is_home { game.team_home.players.clone() } else { game.team_away.players.clone() };
-
-        let mechanic = Bb2016PassMechanic;
-        let mut animosity_pass_possible = false;
-        for player in &team_players {
-            let player_state = game.field_model.player_state(&player.id);
-            let has_tz = player_state.map(|s| s.has_tacklezones()).unwrap_or(false);
-            // Java: `StringTool.isEqual(actingPlayer.getRace(), player.getRace())` — null-safe exact
-            // equality (not case-insensitive, unlike the other race comparisons in this file).
-            if has_tz && acting_race == player.race {
-                let player_coordinate = game.field_model.player_coordinate(&player.id);
-                let possible = match player_action {
-                    Some(PlayerAction::HandOver) => match (player_coordinate, thrower_coordinate) {
-                        (Some(pc), Some(tc)) => pc.is_adjacent(tc),
-                        _ => false,
-                    },
-                    Some(PlayerAction::Pass) => {
-                        mechanic.find_passing_distance(game, thrower_coordinate, player_coordinate, false).is_some()
-                    }
-                    _ => false,
-                };
-                if possible {
-                    animosity_pass_possible = true;
-                    break;
-                }
-            }
-        }
-
-        if animosity_pass_possible {
-            game.pass_coordinate = None;
-            game.field_model.range_ruler = None;
-        }
-        StepOutcome::goto(&self.goto_label_on_failure)
-    }
-
-    /// Java: `AnimosityBehaviour(bb2020/bb2025).handleExecuteStepHook` (identical bodies apart from
-    /// `SkillMechanic.animosityExists`).
-    fn execute_stat_edition(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        let re_rolled = self.re_rolled_action.as_deref() == Some("ANIMOSITY");
-
-        let mut do_roll = false;
-        if re_rolled {
-            if let Some(ref source_str) = self.re_roll_source.clone() {
-                let source = ReRollSource::new(source_str.as_str());
-                let thrower_id = game.thrower().map(|t| t.id.clone()).unwrap_or_default();
-                if use_reroll(game, &source, &thrower_id, rng) {
-                    do_roll = true;
-                } else {
-                    game.acting_player.suffering_animosity = true;
-                }
-            } else {
-                game.acting_player.suffering_animosity = true;
-            }
-        } else {
-            let thrower = game.thrower().cloned();
-            let catcher = self.catcher_id.as_deref().and_then(|id| game.player(id).cloned());
-            let rules = game.rules;
-            do_roll = match (&thrower, &catcher) {
-                (Some(t), Some(c)) => match rules {
-                    Rules::Bb2020 => Bb2020SkillMechanic::new().animosity_exists(t, c),
-                    _ => Bb2025SkillMechanic::new().animosity_exists(t, c),
-                },
-                _ => false,
-            };
-        }
-
-        if do_roll {
-            let roll = rng.d6();
-            let min_roll = minimum_roll_animosity();
-            let successful = is_skill_roll_successful(roll, min_roll);
-            let thrower_id = game.thrower().map(|t| t.id.clone()).unwrap_or_default();
-            if !thrower_id.is_empty() {
-                crate::step::util_server_steps::mark_skill_used(game, &thrower_id, SkillId::Animosity); // Java actingPlayer.markSkillUsed
-            }
-            let event = GameEvent::AnimosityRoll { player_id: thrower_id.clone(), roll, success: successful };
-
-            // Java: `reRolled = (ANIMOSITY == getReRolledAction()) && (getReRollSource() != null)`,
-            // evaluated before this call's own reroll-offer mutates those fields for the next call.
-            let reported_rerolled = re_rolled && self.re_roll_source.is_some();
-            // Java: `step.getResult().addReport(new ReportAnimosityRoll(actingPlayer.getPlayerId(),
-            //         successful, roll, minimumRoll, reRolled, null))`
-            game.report_list.add(ReportAnimosityRoll::new(
-                Some(thrower_id),
-                successful,
-                roll,
-                min_roll,
-                reported_rerolled,
-                Vec::new(),
-            ));
-
-            if successful {
-                game.acting_player.suffering_animosity = false;
-            } else if !re_rolled {
-                if let Some(prompt) = ask_for_reroll_if_available(game, "ANIMOSITY", min_roll, false) {
-                    self.re_rolled_action = Some("ANIMOSITY".into());
-                    self.re_roll_source = Some("TRR".into());
-                    return StepOutcome::cont().with_event(event).with_prompt(prompt);
-                }
-                game.acting_player.suffering_animosity = true;
-            } else {
-                game.acting_player.suffering_animosity = true;
-            }
-
-            if game.acting_player.suffering_animosity {
-                StepOutcome::goto(&self.goto_label_on_failure).with_event(event)
-            } else {
-                StepOutcome::next().with_event(event)
-            }
-        } else if game.acting_player.suffering_animosity {
-            StepOutcome::goto(&self.goto_label_on_failure)
-        } else {
-            StepOutcome::next()
-        }
+        let mut hs = StepAnimosityHookState {
+            goto_label_on_failure: self.goto_label_on_failure.clone(),
+            catcher_id: self.catcher_id.clone(),
+            re_rolled_action: self.re_rolled_action.clone(),
+            re_roll_source: self.re_roll_source.clone(),
+            outcome: None,
+        };
+        dispatch::execute_step_hooks(game, rng, StepId::Animosity, &mut hs);
+        self.re_rolled_action = hs.re_rolled_action;
+        self.re_roll_source = hs.re_roll_source;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -351,7 +92,7 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepParameter};
-    use ffb_model::enums::{Rules, TurnMode};
+    use ffb_model::enums::{PlayerAction, Rules, TurnMode};
 
     fn make_game() -> Game {
         let home = test_team("home", 0);
