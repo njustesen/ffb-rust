@@ -170,7 +170,6 @@ impl SkillRegistry {
         use crate::skill_behaviour::bb2025::{
             animosity_behaviour::AnimosityBehaviour,
             bombardier_behaviour::BombardierBehaviour,
-            dump_off_behaviour::DumpOffBehaviour,
             foul_appearance_behaviour::FoulAppearanceBehaviour,
             jump_up_behaviour::JumpUpBehaviour,
             shadowing_behaviour::ShadowingBehaviour,
@@ -178,6 +177,7 @@ impl SkillRegistry {
         // BB2020-specific implementations
         use crate::skill_behaviour::bb2020::{
             blood_lust_behaviour::BloodLustBehaviour,
+            dump_off_behaviour::DumpOffBehaviour,
             sneaky_git_behaviour::SneakyGitBehaviour,
             take_root_behaviour::TakeRootBehaviour,
             stab_behaviour::StabBehaviour,
@@ -249,7 +249,6 @@ impl SkillRegistry {
         // BB2025 impls reused unchanged for BB2016
         use crate::skill_behaviour::bb2025::{
             bombardier_behaviour::BombardierBehaviour,
-            dump_off_behaviour::DumpOffBehaviour,
             foul_appearance_behaviour::FoulAppearanceBehaviour,
             jump_up_behaviour::JumpUpBehaviour,
             shadowing_behaviour::ShadowingBehaviour,
@@ -258,6 +257,7 @@ impl SkillRegistry {
         // BB2016-specific implementations
         use crate::skill_behaviour::bb2016::{
             animosity_behaviour::AnimosityBehaviour,
+            dump_off_behaviour::DumpOffBehaviour,
             blood_lust_behaviour::BloodLustBehaviour,
             sneaky_git_behaviour::SneakyGitBehaviour,
             take_root_behaviour::TakeRootBehaviour,

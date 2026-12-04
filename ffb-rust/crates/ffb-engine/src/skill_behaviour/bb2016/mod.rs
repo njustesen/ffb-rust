@@ -2,6 +2,7 @@ pub mod animosity_behaviour;
 pub mod blood_lust_behaviour;
 pub mod bone_head_behaviour;
 pub mod catch_behaviour;
+pub mod dump_off_behaviour;
 pub mod grab_behaviour;
 pub mod monstrous_mouth_behaviour;
 pub mod piling_on_behaviour;
