@@ -39,8 +39,22 @@ parity matches."
 
 - `star_seeds.py` is STOPPED at 2,744 of 4,012 cells and is not to be resumed. Do not start a
   seed sweep, a full schedule or a full cert chain to look for work.
-- A change is proved by a UNIT TEST derived from the Java class. A parity gate is a small
-  check beside it: the affected cell and a few regression cells.
+- A change is proved by a UNIT TEST, written ON BOTH SIDES (user, 22:40: "I always want all
+  unit tests on both sides to ensure parity"): the Java test first, run against the Java
+  engine, then the same test in Rust (same name, setup, assertions). A test on one side only
+  is unfinished work. A parity gate is a small check beside it: the affected cell and a few
+  regression cells.
+- **Where Java tests go.** This repo's Java tree has almost no engine tests: 5 files under
+  `ffb-java/ffb/ffb-server/src/test`, and under `ffb-java/ffb/ffb-ai/src/test` the heuristic
+  agent's tests plus `defects/JavaDefectsTest.java` with `defects/DefectFixture.java`, a fixture
+  that builds a game and drives one Java step. The 4,635 Java tests of the test-equalization
+  campaign (August) are NOT in this repo; they were written in the other checkout
+  (`C:/Users/Admin/niels/ffb`), which is off limits. New Java twins are written here, with
+  DefectFixture or beside it, and run with `mvn -o -q -pl ffb-ai test -Dtest=<Class>` from
+  `ffb-java/ffb` (no cert is running; never during one).
+- **Rust-only tests written 2026-12-04 that still owe their Java twin:** the seven of this
+  evening's work-order step 1 (StepStandUp, StepPushback, StepTakeRoot, StepEndTurn Star of the
+  Show) and the ones added with the fixes of 12-03 / 12-04 (see the Log of those nights).
 - **Suite sizes, decided by the user at 22:15:** "Mirror, 2 seeds, Cross All 2 seeds, Star All
   2 seeds, Skills, 10 seeds ... Client views ... follow my line."
 
