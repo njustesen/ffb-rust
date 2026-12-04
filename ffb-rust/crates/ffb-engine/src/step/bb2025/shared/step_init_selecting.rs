@@ -551,6 +551,12 @@ impl StepInitSelecting {
                     util_server_steps::change_player_action(game, player_id, PlayerAction::GazeMove, false);
                     if block_defender_id.is_none() {
                         game.defender_id = None;
+                        // Java: the GAZE_MOVE declaration is a CLIENT_ACTING_PLAYER, which runs
+                        // `checkForStaller()` (a carrier with a free run reports stallerDetected),
+                        // and the deselect that follows calls `getGameState().resetStalling()`
+                        // (vampire + Count Luthor v dark_elf_league bb2025 seed 13).
+                        Self::check_for_staller(game);
+                        game.stalling = false;
                         self.end_player_action = true;
                         return self.execute_step(game, rng);
                     }
@@ -2212,6 +2218,45 @@ mod tests {
         off.acting_player.player_id = Some("p1".into());
         StepInitSelecting::check_for_staller(&mut off);
         assert!(!off.stalling, "with enableStallingCheck off nothing is detected");
+    }
+
+    /// Java: a GAZE_MOVE declaration is a CLIENT_ACTING_PLAYER (`checkForStaller()`), and the
+    /// deselect that follows a gaze with no victim calls `resetStalling()`: the report stays,
+    /// the flag goes down.
+    #[test]
+    fn a_gaze_without_a_victim_still_reports_the_staller() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::model::player::Player;
+        use ffb_model::report::report_id::ReportId;
+        use ffb_model::types::FieldCoordinate;
+
+        let mut game = make_game();
+        game.options.set("enableStallingCheck", "true");
+        game.home_playing = true;
+        game.team_home.players.push(Player {
+            id: "p1".into(), name: "P1".into(), nr: 1, position_id: "pos".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(20, 7));
+        game.field_model
+            .set_player_state("p1", PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(20, 7));
+        game.field_model.ball_in_play = true;
+
+        let mut step = StepInitSelecting::new(String::new());
+        let mut rng = GameRng::new(1);
+        step.handle_command(
+            &Action::ActivatePlayer {
+                player_id: "p1".into(),
+                player_action: PlayerActionChoice::HypnoticGaze,
+                block_defender_id: None,
+            },
+            &mut game,
+            &mut rng,
+        );
+        assert!(game.report_list.has_report(ReportId::STALLER_DETECTED));
+        assert!(!game.stalling, "the deselect resets the flag");
     }
 
     #[test]

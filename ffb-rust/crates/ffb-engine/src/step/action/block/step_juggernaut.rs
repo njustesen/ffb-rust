@@ -134,19 +134,18 @@ impl StepJuggernaut {
                 game.field_model.set_player_state(&defender_id, old_state);
             }
 
-            game.field_model.pushback_squares.clear();
-            let attacker_coord = game.acting_player.player_id.as_deref()
-                .and_then(|id| game.field_model.player_coordinate(id));
-            let defender_coord = game.defender_id.as_deref()
-                .and_then(|id| game.field_model.player_coordinate(id));
-            let starting_sq = attacker_coord.zip(defender_coord)
-                .map(|(ac, dc)| UtilServerPushback::find_starting_square(ac, dc, game.home_playing))
-                .flatten();
+            // Java: step.publishParameters(UtilBlockSequence.initPushback(step)) -- the whole
+            // helper, Strip Ball included: a Juggernaut with Strip Ball who turns BOTH DOWN into
+            // a push knocks the ball loose (lizardman v undead + Ivan Deathshroud bb2025 seed 10;
+            // Rust published the starting square only).
+            let pushback_params = crate::step::action::block::util_block_sequence::init_pushback(game);
 
             let mut outcome = StepOutcome::goto(&self.goto_label_on_success)
                 .with_event(GameEvent::SkillUse { player_id, skill_id: skill_num, used: true })
                 .publish(StepParameter::BlockResult(BlockResult::Pushback));
-            outcome = outcome.publish(StepParameter::StartingPushbackSquare(starting_sq));
+            for p in pushback_params {
+                outcome = outcome.publish(p);
+            }
             outcome
         } else {
             // Java: addReport(new ReportSkillUse(actingPlayer.getPlayerId(), skill, false, null))
@@ -265,6 +264,20 @@ mod tests {
         let outcome = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(outcome.action, StepAction::NextStep);
         assert!(outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { used: false, .. })));
+    }
+
+    /// Java JuggernautBehaviour: `publishParameters(UtilBlockSequence.initPushback(step))`,
+    /// which knocks the ball loose for an attacker with Strip Ball.
+    #[test]
+    fn a_juggernaut_push_by_a_strip_ball_player_knocks_the_ball_loose() {
+        let mut game = make_blitz_game(vec![SkillId::Juggernaut, SkillId::StripBall]);
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(6, 5));
+        let mut step = StepJuggernaut::new();
+        step.using_juggernaut = Some(true);
+        step.old_defender_state = Some(PlayerState::new(PS_STANDING));
+        let outcome = step.start(&mut game, &mut GameRng::new(0));
+        assert!(outcome.published.iter().any(|p| matches!(p, StepParameter::BallKnockedLoose(true))));
+        assert!(outcome.published.iter().any(|p| matches!(p, StepParameter::StartingPushbackSquare(Some(_)))));
     }
 
     #[test]
