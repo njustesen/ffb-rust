@@ -33,6 +33,14 @@ class. If the audit was wrong, close the item with the evidence.
 2026-12-03 evening. **Machine hours (user, 2026-12-03): 16:00–09:00 on weekdays; nothing
 runs 09:00–16:00.** This replaces the 08:00–20:00 / 21:00–07:00 wording further down.
 
+**Weekend 2026-12-05 / 12-06 (user, 2026-12-04 20:35): "continue until monday 8 am.
+Prioritize working in chunks that are green and can be pushed."** The machine is free round the
+clock until Monday 2026-12-07 08:00; everything is stopped by then and the weekday rule above
+holds again. Work in small pieces, each gated green, committed and pushed before the next.
+cert16 launchers are ready in `D:/ffb_scratch/cert16/` (`cert16_chain.cmd` with `-anytime`,
+`view16_chain.cmd`); freeze `D:/ffb_star/bin/ffb-parity-cert16.exe` + `ffb-ai-cert16.jar`
+(a copy of the cert15 jar) first, once the star schedule on 20 seeds is through and green.
+
 State: R0 is done (cert14 manifest + README, Log "evening"). The R4.2 step table is closed and
 **R4.2g is closed but for one generator** (`bb2025/Select`, see below). Two source checkers
 now hold the port to Java where no game reaches:
