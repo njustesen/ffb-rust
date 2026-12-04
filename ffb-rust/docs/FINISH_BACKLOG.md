@@ -1295,6 +1295,9 @@ Third sample, first ~170 new cells on `b9b44fb2b`: 4 reds, four more causes, eac
   use-strength modifier is out of the set; Rust kept strength, so the two minimums were
   always equal and the "only to force Break Tackle" question was never put (Slibli v Morg
   seed 14).
+- bb2020 StepMoveDodge: Java's failure arm removes the Break Tackle modifier only
+  `if (pDoRoll)`, so the Diving Tackle re-check report (roll 0) keeps it, name and minimum
+  (Dribl v Maple Highgrove seed 9, reports only; gate only, no unit test).
 The third sample keeps running on `b9b44fb2b`'s exe, so later RED lines can repeat these
 four causes: re-gate a red cell on the head before reading it.
 

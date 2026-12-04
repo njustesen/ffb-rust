@@ -502,7 +502,15 @@ impl StepMoveDodge {
                 ffb_model::model::skill_use::SkillUse::WOULD_NOT_HELP,
             ));
         }
-        let (minimum_roll, mod_names, dodge_total) = if has_bt && !bt_saved_it && modifying_skill.is_none() {
+        // Java's FAILURE arm takes the Break Tackle modifier out only `if (pDoRoll)`: the Diving
+        // Tackle re-check of a failed dodge (roll reported as 0) keeps it, name and minimum
+        // (slann + Dribl v dwarf + Maple Highgrove bb2020 seed 9: Java "Break Tackle ST 5+" and
+        // minimum 6, Rust no modifier and minimum 8).
+        let failed_recheck = !do_roll
+            && !DiceInterpreter::is_skill_roll_successful(self.dodge_roll, minimum_roll);
+        let (minimum_roll, mod_names, dodge_total) = if has_bt && !bt_saved_it && modifying_skill.is_none()
+            && !failed_recheck
+        {
             (min_no_bt, names_no_bt, total_no_bt)
         } else {
             (minimum_roll, mod_names, total_all)
