@@ -508,6 +508,8 @@ mod tests {
     /// Java `StepStandUp.executeStep`: `if (rollStandUp) { commitTargetSelection(); int roll =
     /// rollSkill(); ...`. The selection of a blitz is committed by the roll itself, whatever
     /// it shows, and is left alone when no stand-up is attempted.
+    /// Java twin: ParityTwinsTest.aRolledStandUpCommitsTheTargetSelection (ffb-ai/src/test), which
+    /// passes against the Java engine in both editions.
     #[test]
     fn a_rolled_stand_up_commits_the_target_selection() {
         use ffb_model::model::target_selection_state::TargetSelectionState;
