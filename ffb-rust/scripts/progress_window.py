@@ -50,15 +50,28 @@ BLUE = (95, 150, 235)
 
 
 def read_backlog():
-    out = {g: {"x": 0, "~": 0, " ": 0, "!": 0} for g in GROUPS}
+    """Every checkbox item of the backlog: (group, id, status, title, is_sub).
+
+    An item line is `- [x] **R4.2 Title.** text` (or indented, for a lettered sub-item). The
+    title is the bold part after the id; when the bold part is only the id, the first words
+    of the text stand in.
+    """
+    items = []
     try:
         for line in BACKLOG.read_text(encoding="utf-8", errors="replace").splitlines():
-            m = re.match(r"- \[([ x~!])\] \*\*(R\d)", line)
-            if m and m.group(2) in out:
-                out[m.group(2)][m.group(1)] += 1
+            m = re.match(r"(\s*)- \[([ x~!])\] \*\*(R\d[\w.]*?)\.?(?:\s+(.*?))?\*\*\s*(.*)", line)
+            if not m or m.group(3)[:2] not in GROUPS:
+                continue
+            title = (m.group(4) or "").strip().rstrip(".:")
+            if not title:
+                title = re.split(r"(?<=[a-z0-9)])[.:;] ", m.group(5).strip())[0]
+            title = title.replace("`", "")
+            ident = m.group(3)
+            is_sub = bool(m.group(1)) or bool(re.search(r"[a-z]$", ident))
+            items.append((ident[:2], ident, m.group(2), title, is_sub))
     except OSError:
         pass
-    return out
+    return items
 
 
 def read_verdicts():
@@ -134,11 +147,18 @@ def main():
 
     data, loaded, commits_at = {}, 0.0, 0.0
     history = []  # (time, judged) for the rate
+    scroll = [0]  # pixels the backlog list is scrolled by
     running = True
     while running:
         for e in pygame.event.get():
             if e.type == pygame.QUIT or (e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE):
                 running = False
+            elif e.type == pygame.MOUSEWHEEL:
+                scroll[0] -= e.y * 44
+            elif e.type == pygame.KEYDOWN and e.key in (pygame.K_DOWN, pygame.K_PAGEDOWN):
+                scroll[0] += 110 if e.key == pygame.K_DOWN else 330
+            elif e.type == pygame.KEYDOWN and e.key in (pygame.K_UP, pygame.K_PAGEUP):
+                scroll[0] -= 110 if e.key == pygame.K_UP else 330
         now = time.time()
         if now - loaded > 5:
             loaded = now
@@ -177,36 +197,66 @@ def main():
         col_w = (W - 60) // 2
         top = 170
 
-        # backlog
-        ph = 9 * 34 + 86
-        x, y, w = panel(20, top, col_w, ph, "Backlog (docs/FINISH_BACKLOG.md)")
+        # backlog: every group with its bar, every item under it; the mouse wheel scrolls
+        ph = max(320, H - top - 16 - 170)
+        items = data["backlog"]
         tot = {"x": 0, "~": 0, " ": 0, "!": 0}
-        for i, (g, name) in enumerate(GROUPS.items()):
-            c = data["backlog"][g]
-            n = sum(c.values())
-            for k in tot:
-                tot[k] += c[k]
-            yy = y + i * 34
-            screen.blit(font.render(f"{g}  {name}", True, TEXT), (x, yy))
-            bx, bw = x + 270, w - 270 - 70
-            pygame.draw.rect(screen, BAR, (bx, yy + 4, bw, 16), border_radius=4)
-            if n:
-                dx = 0
-                for key, colour in (("x", GREEN), ("~", AMBER), ("!", RED)):
-                    seg = int(bw * c[key] / n)
-                    if seg:
-                        pygame.draw.rect(screen, colour, (bx + dx, yy + 4, seg, 16), border_radius=4)
-                        dx += seg
-            label = f"{c['x']}/{n}"
-            screen.blit(font.render(label, True, DIM), (x + w - font.size(label)[0], yy))
-        n_all = sum(tot.values())
-        summary = f"{tot['x']} of {n_all} items closed, {tot['~']} partly done"
-        screen.blit(font.render(summary, True, TEXT), (x, y + 9 * 34 + 6))
+        for it in items:
+            tot[it[2]] += 1
+        title = f"Backlog: {tot['x']} of {len(items)} items closed, {tot['~']} partly done"
+        x, y, w = panel(20, top, col_w, ph, title)
         legend_x = x
-        for colour, name in ((GREEN, "closed"), (AMBER, "partly"), (RED, "waits for a decision")):
-            pygame.draw.rect(screen, colour, (legend_x, y + 9 * 34 + 34, 12, 12), border_radius=3)
-            screen.blit(small.render(name, True, DIM), (legend_x + 18, y + 9 * 34 + 32))
+        for colour, name in ((GREEN, "closed"), (AMBER, "partly"), (RED, "waits for a decision"), (BAR, "open")):
+            pygame.draw.rect(screen, colour, (legend_x, y + 2, 12, 12), border_radius=3)
+            screen.blit(small.render(name, True, DIM), (legend_x + 18, y))
             legend_x += 34 + small.size(name)[0]
+        list_top, list_h = y + 24, ph - 42 - 24 - 10
+        rows = []  # ("group", g) or ("item", item)
+        for g in GROUPS:
+            rows.append(("group", g))
+            rows += [("item", it) for it in items if it[0] == g]
+        row_h = 22
+        content_h = sum(30 if k == "group" else row_h for k, _ in rows)
+        max_scroll = max(0, content_h - list_h)
+        scroll[0] = max(0, min(scroll[0], max_scroll))
+        clip = pygame.Rect(x, list_top, w, list_h)
+        screen.set_clip(clip)
+        yy = list_top - scroll[0]
+        colour_of = {"x": GREEN, "~": AMBER, "!": RED, " ": BAR}
+        for kind, row in rows:
+            if kind == "group":
+                if yy > list_top - 30 and yy < list_top + list_h:
+                    mine = [it for it in items if it[0] == row]
+                    done = sum(1 for it in mine if it[2] == "x")
+                    screen.blit(mid.render(f"{row}  {GROUPS[row]}", True, TEXT), (x, yy + 4))
+                    bw = 120
+                    bx = x + w - bw - 54
+                    pygame.draw.rect(screen, BAR, (bx, yy + 10, bw, 12), border_radius=4)
+                    dx = 0
+                    for key in ("x", "~", "!"):
+                        seg = int(bw * sum(1 for it in mine if it[2] == key) / max(1, len(mine)))
+                        if seg:
+                            pygame.draw.rect(screen, colour_of[key], (bx + dx, yy + 10, seg, 12), border_radius=4)
+                            dx += seg
+                    label = f"{done}/{len(mine)}"
+                    screen.blit(font.render(label, True, DIM), (x + w - font.size(label)[0] - 8, yy + 4))
+                yy += 30
+            else:
+                if yy > list_top - row_h and yy < list_top + list_h:
+                    _, ident, status, text, is_sub = row
+                    ix = x + (34 if is_sub else 14)
+                    pygame.draw.rect(screen, colour_of[status], (ix, yy + 5, 11, 11), border_radius=3)
+                    if status == " ":
+                        pygame.draw.rect(screen, DIM, (ix, yy + 5, 11, 11), width=1, border_radius=3)
+                    screen.blit(small.render(ident, True, TEXT if status != "x" else DIM), (ix + 20, yy + 3))
+                    tx = ix + 20 + 64
+                    screen.blit(font.render(fit(font, text, x + w - tx - 14), True, DIM if status == "x" else TEXT), (tx, yy))
+                yy += row_h
+        screen.set_clip(None)
+        if max_scroll:
+            bar_h = max(24, int(list_h * list_h / content_h))
+            bar_y = list_top + int((list_h - bar_h) * scroll[0] / max_scroll)
+            pygame.draw.rect(screen, BAR, (x + w - 4, bar_y, 4, bar_h), border_radius=2)
 
         # star cells
         rx = 40 + col_w
