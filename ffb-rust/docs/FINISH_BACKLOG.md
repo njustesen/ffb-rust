@@ -41,7 +41,7 @@ cert16 launchers are ready in `D:/ffb_scratch/cert16/` (`cert16_chain.cmd` with 
 `view16_chain.cmd`); freeze `D:/ffb_star/bin/ffb-parity-cert16.exe` + `ffb-ai-cert16.jar`
 (a copy of the cert15 jar) first, once the star schedule on 20 seeds is through and green.
 
-State: R0 is done (cert14 manifest + README, Log "evening"). The R4.2 step table is closed and
+State: R0.1 is done; R0.2 is partly done and R0.2b, R0.3 are open (cert14 manifest + README, Log "evening"). The R4.2 step table is closed and
 **R4.2g is closed but for one generator** (`bb2025/Select`, see below). Two source checkers
 now hold the port to Java where no game reaches:
 - `python -I scripts/check_generator_ports.py`: every sequence generator against its Java
