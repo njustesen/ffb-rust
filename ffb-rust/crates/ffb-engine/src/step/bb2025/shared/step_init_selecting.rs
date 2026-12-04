@@ -2267,6 +2267,47 @@ mod tests {
         assert!(!game.stalling, "the deselect resets the flag");
     }
 
+    /// Java bb2025 StepInitSelecting.java:174, :182, :186: each of the three arms of the
+    /// deselect (CLIENT_ACTING_PLAYER with no player) calls `getGameState().resetStalling()`.
+    /// A Throw Team-Mate declared by a staller with no team-mate to throw is given up that way:
+    /// the staller is reported at the declaration (`checkForStaller()`), and the flag is down
+    /// afterwards, so no throwAtStallingPlayer roll follows.
+    #[test]
+    fn a_throw_team_mate_without_a_team_mate_resets_stalling() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::model::player::Player;
+        use ffb_model::report::report_id::ReportId;
+        use ffb_model::types::FieldCoordinate;
+
+        let mut game = make_game();
+        game.options.set("enableStallingCheck", "true");
+        game.home_playing = true;
+        game.team_home.players.push(Player {
+            id: "p1".into(), name: "P1".into(), nr: 1, position_id: "pos".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(20, 7));
+        game.field_model
+            .set_player_state("p1", PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(20, 7));
+        game.field_model.ball_in_play = true;
+
+        let mut step = StepInitSelecting::new(String::new());
+        let out = step.handle_command(
+            &Action::ActivatePlayer {
+                player_id: "p1".into(),
+                player_action: PlayerActionChoice::ThrowTeamMate,
+                block_defender_id: None,
+            },
+            &mut game,
+            &mut GameRng::new(1),
+        );
+        assert!(game.report_list.has_report(ReportId::STALLER_DETECTED), "reported at the declaration");
+        assert!(!game.stalling, "the deselect resets the flag");
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+    }
+
     #[test]
     fn pac_to_player_action_all_variants() {
         assert_eq!(pac_to_player_action(PlayerActionChoice::Move), PlayerAction::Move);
