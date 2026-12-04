@@ -203,7 +203,7 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
     started"; the "waiting on another session's uncommitted work" blockers (Q3.3a, Q4.2, Q4.4,
     Q2.10, Q1.6b) are stale; Q6.6's tests exist.
   - `CLAUDE.md`: says `engine.rs` is deleted and the tracker lives at the crate root; check both.
-- [ ] **R0.3 Carry-over table.** Append a table to this file: every open §Q item and every open
+- [x] **R0.3 Carry-over table.** Closed 2026-12-04: both tables are in the appendix. Append a table to this file: every open §Q item and every open
   item of `BACKLOG.md` (lists D / E / F last confirmed open at §H.41, §K, §L, §M, §O, §P) → the R
   item that owns it, or "closed" with the evidence. A first mapping is in the appendix; complete
   it. Done: no open item exists outside this file.
@@ -501,7 +501,11 @@ penaltyShootout, playCard, prayerAmount, riotousRookies, skillWasted, swoopDista
 teamEvent, throwAtPlayer, timeoutEnforced, weatherMageResult, weatherMageRoll,
 weepingDaggerRoll, wizardUse.
 
-### Carry-over from §Q (first mapping; R0.3 completes it)
+### Carry-over from §Q (`HARDENING_BACKLOG.md`; complete 2026-12-04, R0.3)
+
+Every unticked `[ ]` / `[~]` item of that file (20 on 2026-12-04) has a row; so do the
+sub-items (Q1.xb) that are open inside ticked parents.
+
 | §Q item | Owner |
 | --- | --- |
 | Q1.4b, Q1.6b | R2.1 |
@@ -512,12 +516,13 @@ weepingDaggerRoll, wizardUse.
 | Q2.5b | R4.4 |
 | Q2.6, Q2.9, Q4.1 | R3.2 |
 | Q3.1, Q3.8 | R3.6 |
-| Q3.3a, Q3.3b | R3.5 |
+| Q3.3, Q3.3a, Q3.3b | R3.5 |
 | Q3.9 | R3.7 |
 | Q3.10 | R1.1 |
 | Q4.2 | R5.1 |
 | Q4.3 | decided: BB2025 only |
 | Q4.4, Q6.8 (BB2025 part) | R5.2 |
+| Q6.8 (bb2020 / bb2016 part: `DialogReRollParameter`) | not needed: the server is BB2025 only (decision 2026-12-02, Q4.3); the engine's re-roll prompts of the other editions are compared by the match suites |
 | Q4.5 | R5.10 |
 | Q4.6 | R5.3–R5.9 |
 | Q5.1, Q5.2 | R6.1 |
@@ -526,6 +531,37 @@ weepingDaggerRoll, wizardUse.
 | Q6.5, Q6.6, Q6.7 | R0.1 (cert14) |
 | Q6.9 | R3.1 |
 | game_bc items in the §Q log (retrain, buy labels) | not port work; stay with the game_bc campaign |
+
+### Carry-over from `BACKLOG.md` (complete 2026-12-04, R0.3)
+
+The older queue. Its open work sits in the lettered lists §D / §E / §F (written at §H.56, the
+last place they were confirmed open), the campaign sections §K and §P, and ten checkboxes left
+from August.
+
+| item | owner or closure |
+| --- | --- |
+| §D1 `end_game_sequence` edition-blind | closed: every edition builds its own sequence generators (R4.2g); `check_generator_ports.py` 77 of 77 equal |
+| §D2 audit the shared builders against `@RulesCollection` | closed: R4.1 (dispatch table generated from Java, held by a test) and the four source checkers |
+| §D3 dead bb2016 / bb2020 twins | closed: R4.2 routed them; the tracker shows 0 dead twins (351 live step files) |
+| §E1 turn the pregame on | closed by §I.9 (real edition pregame, purchases) and cert13 / cert14 (inducement purchase and star / mercenary hires gated); what no suite buys yet is R3.4 |
+| §E2 game options never exercised (MVP nominations, extra MVP, admin mode) | R3.6 |
+| §E3 concession never happens | R3.6 |
+| §E4 MVP selection mismatch (harness `pids[0]` against a Rust draw) | R4.5 (verify; the end-of-game reports have matched in every cert since cert9) |
+| §E5 `timeoutEnforced` needs the clock | R5.3 |
+| §F1 event stream not compared | R2.2 |
+| §F2 `gaps.py` wired into the sweep | R1.1 (the census replaces it) |
+| §F3 per-scale coverage view | R1.1 |
+| §F4 mark unreachable kinds exempt | closed by decision: no exempt list (user, 2026-11-22); unreachable kinds are proved so with a Java line (R1.3) |
+| §K coverage reach (mechanics the agents never use) | R3 (R3.1 to R3.8) |
+| §M open question (bb2016 skills no roster carries) | answered (b) on 2026-11-20; what is still not fielded is R3.7 |
+| §P GUI integration, remaining P2-P5 work | R5 and the GUI audit (`docs/GUI_COMMAND_AUDIT.md`) |
+| `BACKLOG.md:614` probes still in tree | closed: the env-gated probes are the documented debug switches (`FFB_TRACE`, `FFB_DICE_TRACE`, ...) |
+| `BACKLOG.md:646`, `:647`, `:649` Hail Mary on the bomb route, uniform agent and the bomb re-throw, the bomb gate | closed with the bomb chain (§5, `7fa7b7ad9`, 2026-08-19, 30 / 30 / 30) |
+| `BACKLOG.md:698`, `:700` TTM matrix gate and push | closed with §4 (Throw Team-Mate, 2026-08-18, 30 / 30 / 30) |
+| `BACKLOG.md:879` batch the remaining star specials | closed by §L (every star, cert4 onward) |
+| `BACKLOG.md:980` inventory update | R1.1 |
+| `BACKLOG.md:981` no `skillUse` GameEvent for the Old Pro dialog | R2.2 |
+| `BACKLOG.md:3772` make the coverage checklist edition-aware | R1.1 |
 
 ## Log
 
