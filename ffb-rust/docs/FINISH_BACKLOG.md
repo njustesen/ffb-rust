@@ -71,11 +71,7 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    (Log, "OPEN 2").
 
 **Next concrete steps, in order:**
-1. Rust unit tests for the fixes of 12-04 that only have a gate: bb2025 StepInitSelecting (the
-   no-target deselect resets stalling), bb2016 StepStab (Ball and Chain roll on the drop),
-   bb2020 StepMoveDodge (Break Tackle modifier kept on the Diving Tackle re-check), Blood Lust
-   and Really Stupid (commitTargetSelection). Done: StepStandUp, StepPushback, StepTakeRoot,
-   StepEndTurn Star of the Show.
+1. ~~Rust unit tests for the gate-only fixes~~: R7.4, closed.
 2. R0.2, R0.2b, R0.3 (ledgers and the carry-over table).
 3. R4.2: the bb2016 blitz still folds its target into the activation and stores BLITZ_MOVE as
    `PlayerAction::Blitz` (`bb2016/move_/step_init_selecting.rs`, the agents' bb2016 arms);
@@ -465,11 +461,12 @@ traced to the Java method, line by line.
   `model_change_processor.rs`, `dialog_parameter_factory.rs`.
 - [ ] **R7.3** For every step whose branches R1's census shows unreached and Java-reachable only
   by rare dice: a Java-derived unit test per branch.
-- [~] **R7.4** Rust unit tests for the fixes of 2026-12-03 / 12-04 that were closed by a gate
-  alone. Done: StepStandUp, StepPushback, StepTakeRoot, StepEndTurn (Star of the Show). Left:
-  bb2025 StepInitSelecting (stalling reset on the no-target deselect), bb2016 StepStab (Ball and
-  Chain roll on the drop), bb2020 StepMoveDodge (Break Tackle on the Diving Tackle re-check),
-  Blood Lust and Really Stupid (commitTargetSelection).
+- [x] **R7.4** Rust unit tests for the fixes of 2026-12-03 / 12-04 that were closed by a gate
+  alone. Done 2026-12-04, each test derived from the Java class and shown to fail with the fix
+  removed: StepStandUp, StepPushback, StepTakeRoot, StepEndTurn (Star of the Show), bb2025
+  StepInitSelecting (stalling reset on the no-target deselect), bb2016 StepStab (Ball and Chain
+  roll on the drop), bb2020 StepMoveDodge (Break Tackle on the Diving Tackle re-check), Blood
+  Lust and Really Stupid (commitTargetSelection; bb2020's StepBloodLust wraps the bb2025 one).
 
 ## R8 — Final certification
 

@@ -201,6 +201,36 @@ mod tests {
         assert!(outcome.events.is_empty());
     }
 
+    /// Java ReallyStupidBehaviour.java:68-69 (bb2025; bb2020 the same): `if (doRoll) {
+    /// step.commitTargetSelection(); int roll = ...`. The Really Stupid roll of a blitzer
+    /// commits the blitz's target selection whatever it shows; no roll, no commit. Runs the live
+    /// path: StepReallyStupid dispatches to the edition's behaviour.
+    #[test]
+    fn the_really_stupid_roll_commits_the_target_selection() {
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        for rules in [Rules::Bb2020, Rules::Bb2025] {
+            for face in [1, 6] {
+                let (mut game, _) = make_game_with_really_stupid();
+                game.rules = rules;
+                game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+                game.field_model.target_selection_state = Some(TargetSelectionState::default());
+                let mut rng = GameRng::new(seed_for_d6(face));
+                let before = rng.call_count;
+                let mut step = StepReallyStupid::new();
+                step.goto_label_on_failure = "FAIL".into();
+                step.start(&mut game, &mut rng);
+                assert!(rng.call_count > before, "{rules:?}: rolled");
+                assert!(game.field_model.target_selection_state.as_ref().is_some_and(|t| t.is_committed()),
+                    "{rules:?} face {face}");
+            }
+        }
+        let (mut game, _) = make_game_with_really_stupid();
+        game.team_home.players[0].starting_skills.clear();
+        game.field_model.target_selection_state = Some(TargetSelectionState::default());
+        StepReallyStupid::new().start(&mut game, &mut GameRng::new(0));
+        assert!(!game.field_model.target_selection_state.as_ref().unwrap().is_committed(), "no roll, no commit");
+    }
+
     #[test]
     fn good_conditions_success_on_2() {
         let seed = seed_for_d6(2);
