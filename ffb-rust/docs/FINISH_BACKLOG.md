@@ -1387,3 +1387,18 @@ and Rust home_10. Found with a temporary probe in `FieldModel::set_player_coordi
 arrived when) next to `FFB_DRIVE_TRACE=1`. Cell 20 / 20, eight regression cells 20 / 20. No
 unit test for (3); the cell is its gate. Still a single-occupant read: the agent's `carrier`
 (one id from `player_at(ball)`); Java treats every player on the ball's square as carrier.
+
+**20:05, same evening.** 2,086 of 4,012 star cells judged; the workers now run
+`ffb-parity-seeds6.exe` (`da13b12f5`; re-gate a red on the head before reading it). They were
+stopped 18:38-19:32 at the user's word (memory). Four more causes, each cell 20 / 20 after:
+
+| cell (seed) | cause | commit |
+|---|---|---|
+| chaos_pact + Morg v halfling + Maple bb2025 (6) | the no-target deselect did not reset stalling (Java `resetStalling()` in each deselect arm): a staller who declared a Throw Team-Mate and gave it up was thrown at | `7e64c9e65` |
+| ogre + Scrappa v khemri + Count Luthor bb2025 (3) | StepEndTurn (bb2020, bb2025): Star of the Show's re-roll was granted BEFORE startHalf and wiped by it; Java starts the half first | `7e64c9e65` |
+| nippon + Grak v snotling + Scrappa bb2025 (11) | InjuryTypeTTMHitPlayerForSpp read the Stunty table; Java gathers no injury modifiers there (the variant without SPP does) | `7e64c9e65` |
+| halfling + Grak v khemri + Wilhelm Chaney bb2025 (8), reports only | the modified injury context was a whole clone; Java's `newContext` copies no casualty roll or serious injury | `b11ba026d` |
+
+Seen in two gate logs and not looked at: `UNHANDLED_STEP: SWARMING turnMode=SWARMING` (snotling)
+and `UNHANDLED_DIALOG: SELECT_KEYWORD` lines from the Java harness. The games match, so both
+agents skip the same thing; they belong to R1.2 (every unhandled dialog gets a mirrored rule).
