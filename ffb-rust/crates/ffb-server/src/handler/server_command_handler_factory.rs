@@ -1262,7 +1262,9 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
         AnyClientCommand::ClientEndTurn(_) => Ok(Action::EndTurn),
 
         AnyClientCommand::ClientMove(c) => Ok(Action::Move { path: c.coordinates_to.into_iter().map(m).collect() }),
-        AnyClientCommand::ClientBlitzMove(c) => Ok(Action::Move { path: c.coordinates_to.into_iter().map(m).collect() }),
+        // Java dispatches CLIENT_BLITZ_MOVE as BLITZ_MOVE where CLIENT_MOVE dispatches MOVE
+        // (StepInitSelecting, all editions), so the two stay apart (FINISH_BACKLOG R4.2h).
+        AnyClientCommand::ClientBlitzMove(c) => Ok(Action::BlitzMove { path: c.coordinates_to.into_iter().map(m).collect() }),
 
         AnyClientCommand::ClientActingPlayer(a) => {
             // Java: a null playerId is a deselect — ends the acting player's activation.
@@ -1935,6 +1937,20 @@ mod tests {
     }
 
     // ── player_action_to_choice ────────────────────────────────────────────────
+
+    /// CLIENT_BLITZ_MOVE decodes to `Action::BlitzMove` (Java dispatches it as BLITZ_MOVE where
+    /// CLIENT_MOVE dispatches MOVE), with the away coach's squares mirrored like a move's.
+    #[test]
+    fn client_blitz_move_decodes_to_a_blitz_move() {
+        use ffb_model::types::FieldCoordinate;
+        use ffb_protocol::commands::client_command_blitz_move::ClientCommandBlitzMove;
+        let to = FieldCoordinate::new(6, 5);
+        let cmd = |to: Vec<FieldCoordinate>| AnyClientCommand::ClientBlitzMove(
+            ClientCommandBlitzMove::with_move("p1", FieldCoordinate::new(5, 5), to));
+        assert_eq!(decode_command(cmd(vec![to]), TeamSide::Home).unwrap(), Action::BlitzMove { path: vec![to] });
+        assert_eq!(decode_command(cmd(vec![to]), TeamSide::Away).unwrap(), Action::BlitzMove { path: vec![to.transform()] });
+        assert_eq!(decode_command(cmd(vec![]), TeamSide::Home).unwrap(), Action::BlitzMove { path: vec![] });
+    }
 
     #[test]
     fn player_action_move_maps_to_move() {

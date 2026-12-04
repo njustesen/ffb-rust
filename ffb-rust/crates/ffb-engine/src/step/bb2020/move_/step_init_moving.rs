@@ -149,6 +149,22 @@ impl Step for StepInitMoving {
                 };
             }
 
+            // Java bb2020 StepInitMoving.java:146-156: CLIENT_BLITZ_MOVE publishes MOVE_START
+            // (the acting player's square) and, only while no move stack is held, MOVE_STACK; then
+            // the step executes.
+            Action::BlitzMove { path } => {
+                let move_start = game.acting_player.player_id.clone()
+                    .and_then(|pid| game.field_model.player_coordinate(&pid));
+                if self.move_stack.is_empty() {
+                    self.move_stack = path.clone();
+                }
+                let out = self.execute_step(game, rng);
+                return match move_start {
+                    Some(c) => out.publish(StepParameter::MoveStart(c)),
+                    None => out,
+                };
+            }
+
             // Java: CLIENT_BLOCK → dispatchPlayerAction(BLITZ/KICK_EM_BLITZ)
             // Guard: (BLITZ_MOVE || KICK_EM_BLITZ) && !hasBlocked || PUTRID_REGURGITATION_BLITZ
             Action::Block { defender_id } => {
@@ -886,6 +902,37 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         let has_coord_to = out.published.iter().any(|p| matches!(p, StepParameter::CoordinateTo(_)));
         assert!(has_coord_to, "CoordinateTo should be published after Move command");
+    }
+
+    /// Java bb2020 StepInitMoving.java:146-156: CLIENT_BLITZ_MOVE publishes MOVE_START and takes
+    /// the command's squares as the move stack only while none is held; the step then moves
+    /// along the stack it holds.
+    #[test]
+    fn blitz_move_command_publishes_start_and_keeps_a_held_stack() {
+        use ffb_model::types::FieldCoordinate;
+        let setup = || {
+            let mut game = make_game();
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+            game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
+            game
+        };
+        let first_square = |out: &StepOutcome| out.published.iter().find_map(|p| match p {
+            StepParameter::CoordinateTo(c) => Some(*c),
+            _ => None,
+        });
+
+        let mut game = setup();
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(&Action::BlitzMove { path: vec![FieldCoordinate::new(6, 5)] }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::MoveStart(c) if *c == FieldCoordinate::new(5, 5))));
+        assert_eq!(first_square(&out), Some(FieldCoordinate::new(6, 5)), "the command's square is taken");
+
+        let mut game = setup();
+        let mut step = StepInitMoving::new("end".into());
+        step.move_stack = vec![FieldCoordinate::new(4, 5)];
+        let out = step.handle_command(&Action::BlitzMove { path: vec![FieldCoordinate::new(6, 5)] }, &mut game, &mut GameRng::new(0));
+        assert_eq!(first_square(&out), Some(FieldCoordinate::new(4, 5)), "a held stack is kept");
     }
 
     #[test]

@@ -697,6 +697,20 @@ impl StepInitSelecting {
                 }
                 return out;
             }
+            Action::BlitzMove { path } => {
+                // Java bb2025 StepInitSelecting.java:207-216: CLIENT_BLITZ_MOVE publishes MOVE_START
+                // (fetchFromSquare: the acting player's square) and MOVE_STACK, and dispatches
+                // BLITZ_MOVE. An empty path is a blitz in place.
+                let from = game.acting_player.player_id.clone()
+                    .and_then(|pid| game.field_model.player_coordinate(&pid));
+                self.dispatch_player_action = Some(PlayerAction::BlitzMove);
+                let mut out = self.execute_step(game, rng)
+                    .publish(StepParameter::MoveStack(path.clone()));
+                if let Some(c) = from {
+                    out = out.publish(StepParameter::MoveStart(c));
+                }
+                return out;
+            }
             Action::MultiBlock { targets } => {
                 if let Some(pid) = game.acting_player.player_id.clone() {
                     util_server_steps::change_player_action(game, &pid, PlayerAction::MultipleBlock, false);
@@ -2306,6 +2320,25 @@ mod tests {
         assert!(game.report_list.has_report(ReportId::STALLER_DETECTED), "reported at the declaration");
         assert!(!game.stalling, "the deselect resets the flag");
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+    }
+
+    /// Java bb2025 StepInitSelecting.java:207-216: CLIENT_BLITZ_MOVE publishes MOVE_START (the
+    /// acting player's square) and MOVE_STACK (empty for a blitz in place) and dispatches
+    /// BLITZ_MOVE.
+    #[test]
+    fn blitz_move_command_dispatches_blitz_move_with_start_and_stack() {
+        use ffb_model::types::FieldCoordinate;
+        for path in [vec![], vec![FieldCoordinate::new(6, 5)]] {
+            let mut game = make_game();
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+            game.field_model.set_player_coordinate("p1", FieldCoordinate::new(5, 5));
+            let mut step = StepInitSelecting::new(String::new());
+            let out = step.handle_command(&Action::BlitzMove { path: path.clone() }, &mut game, &mut GameRng::new(0));
+            assert_eq!(step.dispatch_player_action, Some(PlayerAction::BlitzMove), "path {path:?}");
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::MoveStack(s) if *s == path)));
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::MoveStart(c) if *c == FieldCoordinate::new(5, 5))));
+        }
     }
 
     #[test]
