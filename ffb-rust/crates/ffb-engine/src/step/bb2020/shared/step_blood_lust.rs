@@ -9,9 +9,9 @@ use crate::step::framework::{StepId, StepParameter};
 /// The Java class is textually identical to `bb2025.shared.StepBloodLust` (the Java-to-Java diff
 /// is one line break): init GOTO_LABEL_ON_FAILURE, CLIENT_BLOODLUST_ACTION sets the alternate
 /// action, and `executeStep` calls the skill hooks. Everything edition-specific is in
-/// `bb2020.BloodLustBehaviour` (the action lists of the action-change dialog), which the Rust
-/// port keys on `game.rules` inside the shared body (`shows_bloodlust_action_dialog`,
-/// `bloodlust_dialog_change_to_move`; one behaviour file per edition is §R4.3).
+/// `bb2020.BloodLustBehaviour` (the action lists of the action-change dialog),
+/// `skill_behaviour::bb2020::blood_lust_behaviour`, reached through the hooks and the BB2020
+/// registry.
 ///
 /// So this class carries the BB2025 struct and forwards to it, as the two Java classes carry
 /// the same code.

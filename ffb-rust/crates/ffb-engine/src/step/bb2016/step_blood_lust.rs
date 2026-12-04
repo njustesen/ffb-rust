@@ -9,9 +9,8 @@ use crate::step::framework::{StepId, StepParameter};
 /// The Java class is `bb2025.shared.StepBloodLust` without the action-change dialog: init
 /// GOTO_LABEL_ON_FAILURE, `executeStep` calls the skill hooks, and there is no
 /// CLIENT_BLOODLUST_ACTION case and no `bloodlustAction` in its state. The roll itself is
-/// `bb2016.BloodLustBehaviour`, which the Rust port keys on `game.rules` inside the shared body
-/// (`shows_bloodlust_action_dialog` is `false` for BB2016; one behaviour file per edition is
-/// §R4.3).
+/// `bb2016.BloodLustBehaviour` (`skill_behaviour::bb2016::blood_lust_behaviour`), reached through
+/// the shared body's `dispatch::execute_step_hooks` and the BB2016 registry.
 ///
 /// So this class carries the BB2025 struct and forwards to it, except for the command Java's
 /// BB2016 class does not take.

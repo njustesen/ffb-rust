@@ -169,7 +169,6 @@ impl SkillRegistry {
         // BB2025 impls reused unchanged for BB2020
         use crate::skill_behaviour::bb2025::{
             animosity_behaviour::AnimosityBehaviour,
-            blood_lust_behaviour::BloodLustBehaviour,
             bombardier_behaviour::BombardierBehaviour,
             dump_off_behaviour::DumpOffBehaviour,
             foul_appearance_behaviour::FoulAppearanceBehaviour,
@@ -183,6 +182,7 @@ impl SkillRegistry {
         };
         // BB2020-specific implementations
         use crate::skill_behaviour::bb2020::{
+            blood_lust_behaviour::BloodLustBehaviour,
             bone_head_behaviour::BoneHeadBehaviour,
             catch_behaviour::CatchBehaviour,
             grab_behaviour::GrabBehaviour,
@@ -249,7 +249,6 @@ impl SkillRegistry {
         // BB2025 impls reused unchanged for BB2016
         use crate::skill_behaviour::bb2025::{
             animosity_behaviour::AnimosityBehaviour,
-            blood_lust_behaviour::BloodLustBehaviour,
             bombardier_behaviour::BombardierBehaviour,
             dump_off_behaviour::DumpOffBehaviour,
             foul_appearance_behaviour::FoulAppearanceBehaviour,
@@ -262,6 +261,7 @@ impl SkillRegistry {
         };
         // BB2016-specific implementations
         use crate::skill_behaviour::bb2016::{
+            blood_lust_behaviour::BloodLustBehaviour,
             bone_head_behaviour::BoneHeadBehaviour,
             catch_behaviour::CatchBehaviour,
             grab_behaviour::GrabBehaviour,

@@ -28,6 +28,10 @@ pub trait StepModifierTrait: Send + Sync {
     /// Java: `getPriority()` — lower values are applied first.
     fn priority(&self) -> i32 { 0 }
 
+    /// The implementing type's path: which edition's behaviour class a registry holds (Java
+    /// `getClass()`; used by tests).
+    fn type_name(&self) -> &'static str { std::any::type_name::<Self>() }
+
     /// Java: `handleExecuteStepHook(step, state)` — called before step execution.
     ///
     /// `game` gives access to the full game state. `step_state` is a step-specific
