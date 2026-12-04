@@ -30,6 +30,35 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**PARITY BUDGET (user, 2026-12-04 21:55). Read this first; it overrides every instruction
+below that says to run a sweep, a schedule or a cert chain.** On learning that the star cells
+on 20 seeds were 80,240 games: "That is wild and the reason why we aren't making progress. We
+had no where near that number before.. I purposefully kept it low around 1000-ish matches for
+each parity group. Stop the cell runs and rethink this. We test with unit tests and some
+parity matches."
+
+- `star_seeds.py` is STOPPED at 2,744 of 4,012 cells and is not to be resumed. Do not start a
+  seed sweep, a full schedule or a full cert chain to look for work.
+- A change is proved by a UNIT TEST derived from the Java class. A parity gate is a small
+  check beside it: the affected cell and a few regression cells.
+- Parity suites stay at about 1000 games per group (mirror, cross, star, skill, view). A cert
+  of the old size (cross 4012 + star 4012) is above that: ask before running one. cert16 as
+  planned below is ON HOLD; the launchers in `D:/ffb_scratch/cert16/` stay unused.
+- Progress is counted in backlog items closed, not in games played or reds fixed.
+
+Work order from here:
+1. Unit tests for tonight's fixes that only have a gate: StepPushback (state.defender on the
+   first push), bb2016 StepStab (Ball and Chain roll on the drop), StepStandUp and the
+   negatrait rolls (commitTargetSelection), bb2020 StepMoveDodge (Break Tackle modifier kept
+   on the Diving Tackle re-check), bb2025 StepInitSelecting (deselect resets stalling),
+   StepEndTurn (Star of the Show after startHalf).
+2. The backlog in its order, each item closed by tests: R0.2 / R0.2b / R0.3, then R4.2 (bb2016
+   blitz commands), R4.3 to R4.6, R7 (Java unit tests not yet ported), R2.1.
+3. Parity only as a small check after a batch of items, inside the budget.
+4. Open and waiting for the user: whether a mirrored Java hang counts as a match (Log,
+   OPEN 2); the size of the next certification.
+
+
 2026-12-03 evening. **Machine hours (user, 2026-12-03): 16:00–09:00 on weekdays; nothing
 runs 09:00–16:00.** This replaces the 08:00–20:00 / 21:00–07:00 wording further down.
 
