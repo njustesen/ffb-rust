@@ -152,9 +152,15 @@ impl StepDivingTackle {
         let stat_modifier = stat_based_roll_modifier.map(|s| s.get_modifier()).unwrap_or(0);
         let player = acting.player_id.as_deref().and_then(|id| game.player(id));
 
+        // Java bb2016 `minimumRollDodge` looks for the use-strength modifier in the set it is
+        // GIVEN: once the caller has removed it ("without Break Tackle") the roll is against
+        // agility. Reading the flag from before the removal made both minimums equal, so the
+        // "use Diving Tackle only to force Break Tackle" question was never put (slann + Slibli v
+        // dwarf + Morg bb2016 seed 14: Java uses Diving Tackle, Rust reports wouldNotHelp).
+        let uses_strength = all.iter().any(|m| m.is_use_strength());
         let minimum_roll = match rules {
             Rules::Bb2016 => {
-                let stat = if has_strength {
+                let stat = if uses_strength {
                     player.map(|p| p.strength_with_modifiers()).unwrap_or(0)
                 } else {
                     player.map(|p| p.agility_with_modifiers()).unwrap_or(0)
@@ -718,6 +724,26 @@ mod tests {
         assert_eq!(step.using_diving_tackle, Some(false));
         assert_eq!(game.defender_id, None);
         assert!(outcome.published.iter().any(|p| matches!(p, StepParameter::UsingDivingTackle(false))));
+    }
+
+    /// Java bb2016 DivingTackleBehaviour: a dodge that Break Tackle carries even against Diving
+    /// Tackle, but that fails on agility, still puts the question ("this will NOT trip the
+    /// dodger, but will force the use of BREAK TACKLE").
+    #[test]
+    fn bb2016_diving_tackle_is_offered_to_force_break_tackle() {
+        let mut game = make_game(Rules::Bb2016);
+        game.home_playing = true;
+        game.acting_player.player_id = Some("home1".into());
+        add_player(&mut game, true, "home1", FieldCoordinate::new(6, 6), 2, 5, &[SkillId::BreakTackle]);
+        add_player(&mut game, false, "away1", FieldCoordinate::new(4, 5), 3, 3, &[SkillId::DivingTackle]);
+        let mut step = StepDivingTackle::new();
+        step.coordinate_from = Some(FieldCoordinate::new(5, 5));
+        step.coordinate_to = Some(FieldCoordinate::new(6, 6));
+        step.using_break_tackle = true;
+        step.dodge_roll = 3;
+        let outcome = step.start(&mut game, &mut GameRng::new(0));
+        assert!(outcome.prompt.is_some(), "the Diving Tackle question is put");
+        assert_eq!(step.using_diving_tackle, None);
     }
 
     #[test]

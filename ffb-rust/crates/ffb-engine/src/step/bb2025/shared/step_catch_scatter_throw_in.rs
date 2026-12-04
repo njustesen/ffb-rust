@@ -635,6 +635,10 @@ impl StepCatchScatterThrowIn {
 
         game.field_model.ball_coordinate = Some(ball_coord_end);
         game.field_model.ball_moving = true;
+        // Java bounceBall: getGameState().getPassState().setUsingBlastIt(false) -- a bounce,
+        // not the three-square scatter, ends the Blast It! catch bonus (ogre + Barik v
+        // chaos_pact bb2025 seed 8).
+        game.using_blast_it = Some(false);
 
         if self.scatter_bounds.is_in_bounds(ball_coord_end) {
             if let Some(pid) = game.field_model.player_at(ball_coord_end).map(|id| id.clone()) {
@@ -693,8 +697,6 @@ impl StepCatchScatterThrowIn {
 
         game.field_model.ball_coordinate = Some(last_valid);
         game.field_model.ball_moving = true;
-        // Java: getGameState().getPassState().setUsingBlastIt(false)
-        game.using_blast_it = Some(false);
 
         if in_bounds {
             if let Some(pid) = game.field_model.player_at(last_valid).map(|id| id.clone()) {
