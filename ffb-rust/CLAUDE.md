@@ -109,9 +109,9 @@ To refresh: `python scripts/download_rules.py`
 **Read `docs/TEST_STRATEGY.md` before writing or running any test. It is binding** (user,
 2026-12-04). In short:
 
-- Every unit test is written on **both sides**: the Java test first, run against the Java
-  engine, then the same test in Rust. A test on one side only is unfinished work.
-- Parity matches are a small check beside the unit tests, at **fixed sizes**: mirror 2 seeds per
+- **Unit tests in Rust** prove a change; each is derived from the Java class it ports (cite the
+  Java file and line). Java-side tests are optional. Do not propose another test approach.
+- **Parity match suites** compare behaviour across teams, at **fixed sizes**: mirror 2 seeds per
   cell, cross 2, star 2, skill squads 10. Do not raise them.
 - **Never** start a seed sweep, a full suite or a cert chain to look for work. The suites run
   at milestones, and the user decides when.

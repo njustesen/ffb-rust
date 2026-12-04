@@ -29,9 +29,9 @@ The backlog's "Ground rules" apply in full. In addition:
 - **Verify before you fix.** Findings marked *(verify)* came from scans. Open the Rust file and
   the Java class and confirm the gap. If the audit was wrong, close the item with the evidence.
 - **`ffb-rust/docs/TEST_STRATEGY.md` is binding (user, 2026-12-04). Read it every iteration.**
-  Closure needs a unit test written on BOTH sides: the Java test first, run against the Java
-  engine, then the same test in Rust, shown to fail without the change. A parity gate is a
-  small check beside it (15-game smoke plus the affected match-up), never the proof.
+  Closure needs a Rust unit test derived from the Java class (cite file and line), shown to
+  fail without the change. A parity gate is a small check beside it (15-game smoke plus the
+  affected match-up). Java-side tests are optional; no other test approach.
 - **No seed sweeps, no suite and no cert chain on your own initiative.** Suite sizes are fixed
   (mirror 2 seeds, cross 2, star 2, skill 10) and the suites run at milestones the USER
   approves. Progress is backlog items closed, not games played or differences fixed.
@@ -56,7 +56,7 @@ The backlog's "Ground rules" apply in full. In addition:
 4. **Verify** the finding in code against the Java class.
 5. **Port 1:1.** Read the Java first. Same methods, same order, same control flow. Write the test
    from the Java, run it red, then green.
-6. **Check** per `TEST_STRATEGY.md` section 4: the Java test and its Rust twin pass,
+6. **Check** per `TEST_STRATEGY.md` section 4: the Rust unit test passes,
    `cargo test --workspace` passes, the source checkers are unchanged or better, the 15-game
    smoke is green. Nothing larger without the user.
 7. **Record.** Commit with explicit paths and push. Tick the item with the commit hash, or mark

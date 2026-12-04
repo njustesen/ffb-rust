@@ -9,43 +9,31 @@ this one wins.
 ## The rule in one paragraph
 
 > "We test with unit tests and some parity matches."
+> "I like unit tests; fine if we keep them only in Rust, and the parity match suites for
+> comparing behavior across different teams."
 
-A change is **proved by unit tests, written on both sides**. Parity matches are a **small check
-beside them**, at fixed sizes. Progress is counted in **backlog items closed**, never in games
-played or differences fixed.
+Two tools, and no third: **unit tests in Rust** prove a change, and the **parity match suites**
+compare the behaviour of the two engines across teams, at fixed sizes. Progress is counted in
+**backlog items closed**, never in games played or differences fixed. Do not propose or build
+another test approach (recorded test cases, coverage-driven corpora and the like): the user
+turned that down on 2026-12-04.
 
-## 1. Unit tests, on both sides
+## 1. Unit tests (Rust)
 
-> "I always want all unit tests on both sides to ensure parity."
-
-- Every new or changed behaviour gets the **same test in Java and in Rust**: same name (camelCase
-  in Java, snake_case in Rust), same setup, same assertions.
-- **Java first.** Write the Java test and run it against the Java engine. That is what proves
-  what Java does. Then write the Rust test. A Rust test written from reading Java proves only
-  that Rust does what the author believes Java does.
-- The test is derived from the Java class under test, branch by branch. Cite the Java file and
-  line in the test's doc comment.
-- Show that the Rust test **fails without the change** when the change is a fix.
-- A test that exists on one side only is **unfinished work**: say so in the commit message and
-  in the backlog. Do not call the change closed.
-- If the Java fixtures cannot set a case up, say that plainly. Do not ship a weaker test as
-  equivalent.
-
-Where they live:
-
-| side | location | run |
-|---|---|---|
-| Java | `ffb-java/ffb/ffb-ai/src/test/java/...` (the fixture is `ai/defects/DefectFixture.java`); server-only code may be tested under `ffb-java/ffb/ffb-server/src/test/java/...` | from `ffb-java/ffb`: `mvn -o -q -pl ffb-ai test -Dtest=<Class>` |
-| Rust | `#[cfg(test)]` module of the file under test | `cargo test -p <crate> -- <name>`, and `cargo test --workspace` before a push |
-
-The Java **engine** (`ffb-server/src/main`, `ffb-common/src/main`) is the oracle and is never
-edited. Java tests are not engine code. Tests that pin a Java defect live apart
-(`java_defects/` in Rust, `ai/defects/` in Java).
-
-Known gap, 2026-12-04: the 4,635 Java tests of the August test-equalization campaign are not
-in this repository (they were written in another checkout that is off limits), and the
-Rust-only tests written on 2026-12-03 and 12-04 owe their Java twins. `FINISH_BACKLOG.md`
-tracks both.
+- Every new or changed behaviour gets a Rust unit test in the `#[cfg(test)]` module of the
+  file under test.
+- The test is **derived from the Java class**, branch by branch: open the Java source first and
+  cite the file and line in the test's doc comment. A test must not assert something that
+  cannot be traced to a line of Java.
+- For a fix, show that the test **fails without the change**.
+- `cargo test --workspace` passes before every push.
+- Java tests are optional. The user first asked for every test on both sides and then settled
+  on Rust only ("fine if we keep them only in Rust"). One Java twin exists
+  (`ffb-ai/src/test/.../defects/ParityTwinsTest.java`); it stays, and more are not required.
+  Tests that pin a Java defect keep their Java side (`ai/defects/JavaDefectsTest.java`) and live
+  apart in Rust (`java_defects/`).
+- The Java **engine** (`ffb-server/src/main`, `ffb-common/src/main`) is the oracle and is never
+  edited.
 
 ## 2. Parity matches
 
@@ -90,7 +78,7 @@ undetected until a suite seed or a real game reaches it. That is accepted.
 ### When a parity match is red
 
 1. Localise it (the recipes are in `docs/PARITY_PROCESS.md` and the backlog Log).
-2. Write the Java test that pins what Java does, then the Rust test, then the fix (Rust only).
+2. Read the Java class, write the Rust unit test for the branch, then the fix (Rust only).
 3. Re-check that one match-up. The suite runs again at the next milestone.
 
 A game that ends where stock Java throws, and where Rust stops at the same step and state,
@@ -108,8 +96,7 @@ is an open question to the user (2026-12-04); until answered it is red.
 
 ## 4. Checklist before a change is called closed
 
-- [ ] Java test written and passing against the Java engine.
-- [ ] The same test in Rust, passing; for a fix, seen failing without it.
+- [ ] Rust unit test written from the Java class, passing; for a fix, seen failing without it.
 - [ ] `cargo test --workspace` passes; the source checkers (`scripts/check_*.py`) are unchanged
       or better.
 - [ ] Smoke run green.
