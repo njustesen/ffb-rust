@@ -176,7 +176,9 @@ impl StepJump {
                 .map(|s| use_reroll(game, s, &pid, rng))
                 .unwrap_or(false);
             if !consumed {
-                return self.handle_failure(game);
+                // The first leap() published JUMPED before the re-roll was offered (Java); a
+                // declined offer fails with it already out.
+                return self.handle_failure(game).publish(StepParameter::Jumped(true));
             }
             // Java NEVER clears `roll` when it OFFERS a re-roll: `doRoll` is `reRolled || ...`,
             // so a fresh die is drawn only once a re-roll has actually been CONSUMED. Zeroing it
@@ -226,7 +228,10 @@ impl StepJump {
                 StepOutcome::cont().with_prompt(prompt).with_events(events)
             }
             LeapStatus::Failure => {
-                let mut out = self.handle_failure(game);
+                // Java `leap()` publishes JUMPED before it rolls (`if (!reRolled)`), so a FAILED
+                // leap has jumped too and bb2025 StepShadowing stands down (slann + Grak v
+                // lizardman bb2025 seed 17: Rust rolled Shadowing after a failed Leap).
+                let mut out = self.handle_failure(game).publish(StepParameter::Jumped(true));
                 let mut all = events;
                 all.append(&mut out.events);
                 out.events = all;
@@ -648,6 +653,8 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
         assert_eq!(out.goto_label.as_deref(), Some("fail"));
+        // Java leap(): JUMPED is published before the roll, whatever it shows.
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::Jumped(true))));
     }
 
     #[test]

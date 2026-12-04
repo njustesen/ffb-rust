@@ -562,12 +562,6 @@ impl StepInitSelecting {
                     }
                 }
                 util_server_steps::change_player_action(game, player_id, pa, false);
-                if shot_to_nothing {
-                    // The pair's second command, CLIENT_USE_SKILL(Shot to Nothing): Java
-                    // StepInitSelecting's canGainHailMary arm (SKIP_STEP — the step keeps
-                    // waiting for the move / pass that follows).
-                    Self::use_gain_hail_mary_skill(game);
-                }
                 if incorporeal {
                     // The pair's second command, CLIENT_USE_SKILL(Incorporeal): Java
                     // StepInitSelecting's canAvoidDodging arm (no next action -- the move follows).
@@ -646,6 +640,14 @@ impl StepInitSelecting {
                 Self::apply_moving_activation_updates(game, player_id, pa);
                 // Java: checkForStaller() called after CLIENT_ACTIVATE_PLAYER
                 Self::check_for_staller(game);
+                if shot_to_nothing {
+                    // The pair's second command, CLIENT_USE_SKILL(Shot to Nothing): Java
+                    // StepInitSelecting's canGainHailMary arm (SKIP_STEP — the step keeps
+                    // waiting for the move / pass that follows). A SECOND command: its skillUse
+                    // report comes after the declaration's stallerDetected (slann v elf +
+                    // Gloriel Summerbloom bb2025 seed 12).
+                    Self::use_gain_hail_mary_skill(game);
+                }
                 // Java `StepInitSelecting` CLIENT_BLOCK (bb2025 :238, bb2020 :219) — the target
                 // command Rust folds into this activation — publishes USE_ALTERNATE_LABEL=true, so
                 // the Select sequence's GOTO_LABEL(NEXT, alternate=END_SELECTING) skips the select
