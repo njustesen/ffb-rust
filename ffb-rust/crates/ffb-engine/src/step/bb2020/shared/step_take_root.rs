@@ -411,6 +411,22 @@ mod tests {
             "the Move-sequence Take Root in the SAME activation must not roll again");
     }
 
+    /// Java `TakeRootBehaviour`: `if (doRoll) { step.commitTargetSelection(); int roll = ...`.
+    /// A Take Root roll during a blitz commits the blitz's target selection.
+    #[test]
+    fn the_take_root_roll_commits_the_target_selection() {
+        use ffb_model::enums::Rules;
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        let mut game = make_game_with_rules(Rules::Bb2020);
+        game.acting_player.used_skills.clear();
+        game.field_model.target_selection_state = Some(TargetSelectionState::default());
+        let mut rng = GameRng::new(0);
+        let before = rng.call_count;
+        let _ = StepTakeRoot::new().start(&mut game, &mut rng);
+        assert_eq!(rng.call_count - before, 1, "the step rolled");
+        assert!(game.field_model.target_selection_state.as_ref().is_some_and(|t| t.is_committed()));
+    }
+
     #[test]
     fn no_acting_player_returns_next() {
         let mut game = make_game();
