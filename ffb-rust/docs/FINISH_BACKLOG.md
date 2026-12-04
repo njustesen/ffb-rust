@@ -53,10 +53,14 @@ is the first certification of the routed build: exe built from `5ec1da263` (pre-
 2026-12-03 21:24. If it is not finished, re-run the two .cmd files (they resume) inside the
 machine hours, then `python -I scripts/cert_tally.py cert15`. The view chain has no end
 hour: create `<root>/STOP` in each `D:/ffb_view_cert15_*` before 09:00.
-Beside it runs `scripts/star_seeds.py` (180 star cells × 20 seeds, verdicts in
-`D:/ffb_scratch/star_seeds/verdicts.log`, resumable): every RED line there is a difference
-the one-seed star suite cannot see. Engine commits after `5ec1da263` (bb2020
-ApplyKickoffResult clean-up, bb2016 EndTurn) are NOT in cert15.
+Beside it ran `scripts/star_seeds.py` (star cells × 20 seeds, verdicts in
+`D:/ffb_scratch/star_seeds/verdicts.log`, resumable; job file `jobs3/w1.txt` is the whole
+star schedule): every RED line there is a difference the one-seed star suite cannot see.
+900 cells gave 16 reds and twelve fixes (Log 2026-12-04 night); all 16 are green on
+`b9b44fb2b`. **cert15 has none of those fixes**: tally it for what it is, then the next
+certification (cert16) is frozen from the head. RED lines written after 2026-12-04 04:15
+come from the fixed build and are new work. Engine commits after `5ec1da263` are NOT in
+cert15.
 
 Next concrete steps, in order:
 1. cert15: tally, fix reds (Rust only), ledger (`skill_ledger.py run`, then `--kinds skill`,
@@ -1235,3 +1239,59 @@ both sides; the ninth cell of that run, bb2025 dwarf, is the seed-17 difference 
 
 Gates: 29 cells on `20e715dde`, 24 cells on `bcdd9b2d2`, 30 cells on `ab01aee0b` (three
 editions, 20 seeds, steps and reports identical).
+
+### 2026-12-04 night: the second star-seed sample (900 cells × 20 seeds), 15 reds, all closed
+
+`scripts/star_seeds.py` on the head build of 2026-12-03 evening: **884 of 900 cells green**
+(the 16th red is the Watch Out! cell of the first sample). Every red was read to its cause;
+eleven causes, nine in the engine and two in the heuristic agent. None is visible on the one
+seed the star suite plays, and cert15 (frozen at `5ec1da263`) has none of the fixes.
+
+Engine (each with a test from the Java class):
+- `4a476d6bd` StepTentacles (bb2020, bb2025): a held mover publishes COORDINATE_FROM = null;
+  Rust rolled Shadowing for a player the Tentacles had just held (Maple Highgrove, 2 cells).
+- `f2991da8f` StepJuggernaut publishes all of `initPushback`: Strip Ball knocks the ball
+  loose on a Juggernaut push (Ivan Deathshroud bb2025, Setekh bb2016).
+- `f2991da8f` bb2025 StepInitSelecting: a gaze with no victim still runs `checkForStaller`
+  on its GAZE_MOVE declaration, and the deselect resets the flag (Count Luthor, Eldril).
+- `db5eedc75` Prayer player selection: Java's loop bound `min(amount, available.size())` is
+  re-read while the list shrinks, so 3 wanted of 3 or 4 eligible picks 2 (Bad Habits).
+- `545a08df3` StepPass (bb2020, bb2025): the saved fumble of a thrown bomb publishes
+  CATCHER_ID = null (bb2016 already did); the old target caught a bomb that was gone.
+- `ad0f61424` Blast It!: `PassState.usingBlastIt` is `game.using_blast_it`, set by
+  StepMissedPass, read by the catch modifiers, cleared by a failed catch or a bounce, null
+  again when a pass sequence is built. Rust always passed null (Barik Farblast).
+- `9fa5ebaf4` Injury modifications re-check the armour with `getArmourWithModifiers` and the
+  edition's rule; the base value hid Crushing Blow against a defender with modified armour
+  (Mighty Zug). `FFB_MOD_PROBE=1` prints the modification and its verdict.
+- `7afbcbdc4` StepResolvePass (bb2020, bb2025): PASS_ACCURATE is true on Java's one branch
+  only; Rust counted a completion for an accurate pass to a catcher without tackle zones.
+  Found on a difference with NO report and NO die: one `completions` counter in the hash.
+
+Heuristic agent (the Rust mirror of Java's parity agent):
+- `2c959ca65` `Features::build` walks home roster then away roster as Java's
+  `Features.snapshot`. Two players on one square is a state both engines reach; the later
+  writer wins the occupancy raster, and the coordinate HashMap made that winner change from
+  run to run (halfling + Bigfist bb2016 seed 4: 2 green, 1 red on one build).
+- `b9b44fb2b` `pass_weight` reads the BASE passing-distance table as Java's
+  `BallMoves.basePassingDistance`; the bb2025 PASS_TO_PARTNER override made the Rust agent
+  score a Swift Twins pass at no range modifier (2 cells).
+
+Re-check on `b9b44fb2b` (`D:/ffb_star/bin/ffb-parity-seeds3.exe`): **all 16 red cells of
+both samples 20 / 20, steps and reports** (`verdicts_red_recheck.log`); workspace tests
+pass; `check_step_parameters.py --java-only` 0 differ, `check_generator_ports.py` 76 / 77;
+regression gate 28 cells without stars (three editions, 20 seeds) 28 / 28.
+A third sample (the rest of the star schedule, same verdict log, new build) runs until 07:00.
+
+How each was localised, for the next sample: `report_diff.py` for the first differing
+report; `FFB_DICE_TRACE=1` (Java prints the caller chain of every die) when the dice differ
+without a report saying why; `statediff_step.py --step N+1` when hashes agree at N and the
+post-hash differs; `FFB_DEC=1` (JPICK / RPICK, JPICKED / RPICKED) then `FFB_CANDSUM=1` and
+`FFB_CAND=<k>` when the state agrees and the agents choose differently; and the same seed
+three times before anything else when the reports are identical (a flake is a HashMap).
+
+Open from this sample, not fixed: the catch step still skips Java's Blast It! dialog after a
+failed catch (`successfulWithBlastIt`, `usingBlastIt == null`), and bb2020 / bb2025
+StepResolvePass sends an accurate pass to a catcher without tackle zones as
+CATCH_ACCURATE_PASS_EMPTY_SQUARE where Java sends CATCH_MISSED_PASS when the catcher id is
+set. Both are read differences, no seed shows them yet.
