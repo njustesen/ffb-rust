@@ -1823,6 +1823,32 @@ mod tests {
             "a touchdown that ends the game is Java's fNewHalf arm: no ONCE_PER_DRIVE reset");
     }
 
+    /// Java StepEndTurn: `stateMechanic.startHalf(this, half + 1)` runs inside `if (fNewHalf)`,
+    /// BEFORE `if ((fNewHalf || fTouchdown) && useStarOfTheShow) { reRolls + 1;
+    /// reRollShowStarOneDrive + 1; }`. A touchdown on the last turn of the half therefore grants
+    /// the re-roll INTO the new half; granted before startHalf it was wiped by it.
+    #[test]
+    fn star_of_the_show_is_granted_after_the_new_half_starts() {
+        let mut game = make_game();
+        game.half = 1;
+        game.turn_data_home.turn_nr = 8;
+        game.turn_data_away.turn_nr = 8;
+        game.team_home.players.push(make_player("scorer"));
+        game.field_model.set_player_coordinate("scorer", FieldCoordinate::new(25, 7));
+        game.field_model.set_player_state("scorer", PlayerState::new(PS_STANDING));
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(25, 7));
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_moving = false;
+        let mut step = StepEndTurn::new();
+        step.use_star_of_the_show = Some(true);
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.half, 2, "the half was started");
+        // startHalf sets each team's re-rolls back to the team's own (0 for these teams), so
+        // the one re-roll left afterwards is the grant.
+        let rerolls = game.turn_data_home.rerolls + game.turn_data_away.rerolls;
+        assert_eq!(rerolls, 1, "the granted re-roll survives startHalf");
+    }
+
     #[test]
     fn touchdown_on_the_last_turn_of_half_one_resets_once_per_drive_through_start_half() {
         use ffb_model::enums::SkillId;
