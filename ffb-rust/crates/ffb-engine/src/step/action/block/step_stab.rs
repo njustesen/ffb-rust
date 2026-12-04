@@ -119,7 +119,13 @@ impl StepStab {
 
         let mut outcome = StepOutcome::goto(&self.goto_label_on_success);
         if injury_result.injury_context().is_armor_broken() {
-            for param in drop_player_no_sph(game, defender_id) {
+            // Java bb2016 StabBehaviour: `UtilServerInjury.dropPlayer(step, defender, DEFENDER)`,
+            // which rolls an InjuryTypeBallAndChain injury when the victim has
+            // placedProneCausesInjuryRoll (a stabbed goblin Fanatic). The entry point without
+            // an rng skipped those two dice (slann + Hemlock v goblin + Ripper bb2016 seed 9).
+            for param in crate::step::util_server_injury::drop_player_rng(
+                game, rng, defender_id, false, ApothecaryMode::Defender)
+            {
                 outcome = outcome.publish(param);
             }
         }
