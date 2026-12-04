@@ -30,125 +30,65 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**PARITY BUDGET (user, 2026-12-04 21:55). Read this first; it overrides every instruction
-below that says to run a sweep, a schedule or a cert chain.** On learning that the star cells
-on 20 seeds were 80,240 games: "That is wild and the reason why we aren't making progress. We
-had no where near that number before.. I purposefully kept it low around 1000-ish matches for
-each parity group. Stop the cell runs and rethink this. We test with unit tests and some
-parity matches."
+Rewritten 2026-12-04 23:30 after the user's decisions of that evening. The Log has the history;
+this section says only what holds now.
 
-- `star_seeds.py` is STOPPED at 2,744 of 4,012 cells and is not to be resumed. Do not start a
-  seed sweep, a full schedule or a full cert chain to look for work.
-- A change is proved by a RUST UNIT TEST derived from the Java class (user, 23:00: "I like
-  unit tests; fine if we keep them only in Rust, and the parity match suites for comparing
-  behavior across different teams"). This replaces the both-sides rule of 22:40; Java twins
-  are optional (one exists, `ParityTwinsTest`). The parity suites compare behaviour across
-  teams. No other test approach: the idea of test cases recorded from Java was turned down.
-  The whole strategy is in `docs/TEST_STRATEGY.md`.
-- **Suite sizes, decided by the user at 22:15:** "Mirror, 2 seeds, Cross All 2 seeds, Star All
-  2 seeds, Skills, 10 seeds ... Client views ... follow my line."
+**Read `docs/TEST_STRATEGY.md` first. It is binding.** In short: three tools and no fourth.
+Rust unit tests, each derived from the Java class it ports, prove a change. The parity match
+suites compare behaviour across teams at the user's sizes. The replay parity tests compare the
+engines on the 2,224 FUMBBL replays. No seed sweeps; no suite, replay run or cert chain without
+the user's word; progress is backlog items closed.
 
-  | suite | cells | seeds | games | before |
-  |---|---|---|---|---|
-  | mirror | 330 | 2 | 660 | 33,000 |
-  | cross | 4,012 | 2 | 8,024 | 12,036 |
-  | star | 4,012 | 2 | 8,024 | 8,024 |
-  | skill | 121 | 10 | 1,210 | 2,420 |
-  | view mirror | 330 | 2 | 660 | 3,300 |
-  | view cross / view star | 4,012 each | 1 | 4,012 each | the same |
+**Suite sizes (user):** mirror 330 cells x 2 seeds, cross 4,012 x 2, star 4,012 x 2, skill 121
+squads x 10 (17,918 games); views mirror x 2, cross and star x 1. They are the defaults of the
+worker scripts. After each backlog item: a 15-game smoke (3 match-ups, one per edition, 5 seeds)
+plus the match-up the item touches.
 
-  They are the defaults of `sweep_worker.ps1`, `cross_worker.ps1`, `star_worker.ps1`, the
-  sksweep call in `cert_chain.ps1` and `D:/ffb_scratch/cert16/view16_chain.cmd` (`e473144f0`).
-  Do not raise them without asking. cert16 is NOT started: the user decides when.
-- Progress is counted in backlog items closed, not in games played or reds fixed.
+**Machine:** weekdays 16:00-09:00. The weekend of 12-05 / 12-06 is free round the clock by the
+user's word ("continue until monday 8 am"); everything is stopped by Monday 2026-12-07 08:00.
+Work in small pieces, each green, committed and pushed (usage may run out). Delete scratch
+output that is no longer needed. `D:/ffb_scratch/progress_status.json` feeds the progress
+window (`scripts/progress_window.py`); rewrite it when the task changes.
 
-Work order from here:
-1. Unit tests for tonight's fixes that only have a gate. DONE: StepStandUp (`550f44df7`),
-   StepPushback (`e473144f0`). LEFT: ~~StepPushback (state.defender on the
-   first push)~~, bb2016 StepStab (Ball and Chain roll on the drop), StepStandUp and the
-   negatrait rolls (commitTargetSelection), bb2020 StepMoveDodge (Break Tackle modifier kept
-   on the Diving Tackle re-check), bb2025 StepInitSelecting (deselect resets stalling),
-   StepEndTurn (Star of the Show after startHalf).
-2. The backlog in its order, each item closed by tests: R0.2 / R0.2b / R0.3, then R4.2 (bb2016
-   blitz commands), R4.3 to R4.6, R7 (Java unit tests not yet ported), R2.1.
-3. Parity only as a small check after a batch of items, inside the budget.
-4. Open and waiting for the user: whether a mirrored Java hang counts as a match (Log,
-   OPEN 2); the size of the next certification.
+**State of the code (branch `cert13`, pushed):**
+- cert14 (`04df4536c`) is the published certification. cert15 (`5ec1da263`) had its four game
+  suites green at the old sizes and was never closed. **No suite has run on the head**, which
+  has about 35 engine and agent fixes more, the per-edition dispatch (R4.2) and the blitz
+  bridge removed. Only the user starts the next run; launchers are ready in
+  `D:/ffb_scratch/cert16/` (freeze `ffb-parity-cert16.exe` and `ffb-ai-cert16.jar` first).
+- The 20-seed star pass (`star_seeds.py`) is stopped for good at 2,744 of 4,012 cells. Every
+  red it found is fixed except the three of the question below.
+- Source checkers, run after any change to a generator, a step or a skill:
+  `check_generator_ports.py` (77 of 77 equal), `check_step_parameters.py --java-only` (0 open,
+  25 known), `check_skill_behaviours.py` (0 open, 11 tracked),
+  `check_skill_properties.py --rust-only` (0 / 0).
 
+**Waiting for the user:**
+1. Run the four suites and the replays on the head (the only way to know whether it is green)?
+2. Does a Java HANG that Rust mirrors at the same step and state count as a match, like a
+   mirrored Java crash? Three cells (goblin at home, seed 11): a foul on a prone Ball and Chain
+   player whose team has an apothecary, the JD-002 situation without the exception
+   (Log, "OPEN 2").
 
-2026-12-03 evening. **Machine hours (user, 2026-12-03): 16:00–09:00 on weekdays; nothing
-runs 09:00–16:00.** This replaces the 08:00–20:00 / 21:00–07:00 wording further down.
-
-**Weekend 2026-12-05 / 12-06 (user, 2026-12-04 20:35): "continue until monday 8 am.
-Prioritize working in chunks that are green and can be pushed."** The machine is free round the
-clock until Monday 2026-12-07 08:00; everything is stopped by then and the weekday rule above
-holds again. Work in small pieces, each gated green, committed and pushed before the next.
-cert16 launchers are ready in `D:/ffb_scratch/cert16/` (`cert16_chain.cmd` with `-anytime`,
-`view16_chain.cmd`); freeze `D:/ffb_star/bin/ffb-parity-cert16.exe` + `ffb-ai-cert16.jar`
-(a copy of the cert15 jar) first, once the star schedule on 20 seeds is through and green.
-
-State: R0.1 is done; R0.2 is partly done and R0.2b, R0.3 are open (cert14 manifest + README, Log "evening"). The R4.2 step table is closed and
-**R4.2g is closed but for one generator** (`bb2025/Select`, see below). Two source checkers
-now hold the port to Java where no game reaches:
-- `python -I scripts/check_generator_ports.py`: every sequence generator against its Java
-  class, statement by statement (step, label, parameter keys). 76 of 77 equal, 1 known.
-- `python -I scripts/check_step_parameters.py --java-only`: for all 350 Java step classes,
-  the parameters accepted and published, the reports and the injury types. 0 open, 28 tracked
-  in the script's `KNOWN` table with the backlog item that owns each.
-- `python -I scripts/check_skill_behaviours.py`: the 94 Java skill behaviours (0 open, 11
-  tracked). `python -I scripts/check_skill_properties.py --rust-only`: the skill tables
-  (properties, conflicts, re-roll sources) for 426 class × edition pairs (0 / 0).
-Run them after any change to a generator, a step or a skill; a new row is a difference from
-Java.
-
-**cert15** (frozen pair `D:/ffb_star/bin/*cert15*`, launchers in `D:/ffb_scratch/cert15/`)
-is the first certification of the routed build: exe built from `5ec1da263` (pre-cert gate
-40 / 40 cells, 20 seeds, steps and reports), jar = cert14's (Java tree unchanged). Started
-2026-12-03 21:24. If it is not finished, re-run the two .cmd files (they resume) inside the
-machine hours, then `python -I scripts/cert_tally.py cert15`. The view chain has no end
-hour: create `<root>/STOP` in each `D:/ffb_view_cert15_*` before 09:00.
-Beside it ran `scripts/star_seeds.py` (star cells × 20 seeds, verdicts in
-`D:/ffb_scratch/star_seeds/verdicts.log`, resumable; job file `jobs3/w1.txt` is the whole
-star schedule): every RED line there is a difference the one-seed star suite cannot see.
-900 cells gave 16 reds and twelve fixes (Log 2026-12-04 night); all 16 are green on
-`b9b44fb2b`. **cert15 has none of those fixes**: tally it for what it is, then the next
-certification (cert16) is frozen from the head. RED lines written after 2026-12-04 04:15
-come from the fixed build and are new work. Engine commits after `5ec1da263` are NOT in
-cert15.
-
-Next concrete steps, in order:
-0. (2026-12-04 evening) `star_seeds.py` runs on the rest of the star schedule with TWO
-   workers (`--mask 0xF800` and `--mask 0x07C0`, job files `jobs4/a.txt` and `jobs4/b.txt`,
-   roots `gate5a` / `gate5b`, one shared `verdicts.log`, `--until 9`), exe
-   `D:/ffb_star/bin/ffb-parity-seeds5.exe` = `9cccfe8c7`. About 10 s per cell per worker.
-   To resume: the same two commands (Log, this evening). Verdict lines 1457-1750 came from
-   `seeds4` (`afb3ca7c5`): re-gate such a red on the head before reading it. When the file is
-   through and every red is green on the head, freeze **cert16** from the head (exe + the
-   cert15 jar, the Java tree is unchanged) and run the whole chain; cert15 stays what it is
-   (game suites green on `5ec1da263`, view-cross 1700 / 4012, no manifest).
-1. cert15: tally, fix reds (Rust only), ledger (`skill_ledger.py run`, then `--kinds skill`,
-   then `report`), manifest + README.
-2. ~~The single-command blitz~~ closed 2026-12-04 (`8399b91db`) for bb2020 and bb2025: the
-   agents already sent Java's commands there, the bridge and the IN_SELECT copy were dead
-   and are removed, `check_generator_ports.py` is 77 of 77. **Left:** (a) bb2016 still folds
-   the blitz target into the activation and stores BLITZ_MOVE as `PlayerAction::Blitz`
-   (`bb2016/move_/step_init_selecting.rs`, the agents' bb2016 arms); Java's harness sends
-   ACTING_PLAYER(BLITZ_MOVE), CLIENT_BLITZ_MOVE, CLIENT_BLOCK. (b) bb2020 / bb2025: the
-   blitz's CLIENT_BLOCK is answered at StepInitMoving after an automatic BLITZ_MOVE
-   (`continue_blitz_with_block`), where Java waits at the second StepInitSelecting and
-   dispatches BLITZ. Same dice and reports; the step lists differ.
-3. `check_step_parameters.py` without `--java-only`: 146 keys only Rust accepts and 192 only
-   Rust publishes. Many are Java skill behaviours that Rust carries inline; the rest are
-   leftovers of the time one step served three editions (bb2025 InitScatterPlayer still takes
-   CRASH_LANDING / PASS_DEVIATES; bb2016 EndFeeding takes CHECK_FORGO). Belongs to R4.6.
-   The same pattern to look for in step files: bb2025 code left unreachable behind an early
-   `return` in a bb2020 / bb2016 twin (found and cut in `bb2020/block/step_block_roll.rs`).
-4. R4.2a gate (a prayer fired in bb2025 and bb2020), then R4.3 (skill behaviours per edition).
-5. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open; item
-   5 needs a parking StepInitSelecting for a GUI coach and is a design decision, not a patch.
-   The checker's R5.1 rows (BALL_AND_CHAIN_RE_ROLL_SETTING, bb2016 NR_OF_DICE / USING_STAB,
-   the fumblerooskie flag, HAIL_MARY_PASS) are fields of client commands the engine's `Action`
-   does not carry yet.
+**Next concrete steps, in order:**
+1. Rust unit tests for the fixes of 12-04 that only have a gate: bb2025 StepInitSelecting (the
+   no-target deselect resets stalling), bb2016 StepStab (Ball and Chain roll on the drop),
+   bb2020 StepMoveDodge (Break Tackle modifier kept on the Diving Tackle re-check), Blood Lust
+   and Really Stupid (commitTargetSelection). Done: StepStandUp, StepPushback, StepTakeRoot,
+   StepEndTurn Star of the Show.
+2. R0.2, R0.2b, R0.3 (ledgers and the carry-over table).
+3. R4.2: the bb2016 blitz still folds its target into the activation and stores BLITZ_MOVE as
+   `PlayerAction::Blitz` (`bb2016/move_/step_init_selecting.rs`, the agents' bb2016 arms);
+   Java's harness sends ACTING_PLAYER(BLITZ_MOVE), CLIENT_BLITZ_MOVE, CLIENT_BLOCK. And in
+   bb2020 / bb2025 the blitz's CLIENT_BLOCK is answered at StepInitMoving
+   (`continue_blitz_with_block`) where Java waits at the second StepInitSelecting. Small
+   leftovers: commitTargetSelection in StepBalefulHex and the bb2020 Blood Lust path.
+4. R4.3 to R4.6. `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
+   accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
+   is the union over the editions and wrong where the classes differ; 86 such triples are
+   printed by the ignored test `print_union_only_properties`; use `properties_for(rules)`.
+5. R7 (unit tests), then R2.1 (state hash), then R1 and R3 as far as they need no large runs.
+6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
 
@@ -161,6 +101,15 @@ Next concrete steps, in order:
 - 2026-12-02 **Server:** BB2025 only, as Java's standalone server; it gets what the Java server
   has (persistence and resume, turn timer, DB login, FUMBBL mode, spectators, replays), ported
   1:1, plus the built-in agents (done, `bot.rs`).
+- 2026-12-04 **Test strategy** (`docs/TEST_STRATEGY.md`): Rust unit tests, the parity match
+  suites, the replay parity tests; nothing else. "I like unit tests; fine if we keep them only
+  in Rust, and the parity match suites for comparing behavior across different teams." "And,
+  the replay parity tests too."
+- 2026-12-04 **Suite sizes:** "Mirror, 2 seeds, Cross All 2 seeds, Star All 2 seeds, Skills, 10
+  seeds"; client views follow the same line. Before: 100 / 3 / 2 / 20 (55,480 games).
+- 2026-12-04 **No sweeps:** the 80,240-game star pass on 20 seeds was "the reason why we aren't
+  making progress". Suites, replays and cert chains run when the user says so.
+- 2026-12-04 **Housekeeping:** temporary files are removed when no longer needed.
 - Standing: Java is the truth; no exempt list; a Java defect is ported and recorded in
   `JAVA_DEFECTS.md` with a fix flag; JD-003 (card deck order) is not reproduced.
 
@@ -169,27 +118,30 @@ Next concrete steps, in order:
 - Java (`ffb-java/ffb/`) is the oracle. Fix Rust only. The harness (`ParityRunner.java`, `ffb-ai`)
   may be co-edited, always mirrored on both sides in the same commit. Never touch
   `C:\Users\Admin\niels\ffb`.
-- Port 1:1: open the Java class first. Tests are ported from the Java tests where they exist, and
-  otherwise written from the Java method, branch by branch.
+- Port 1:1: open the Java class first. Unit tests are written in Rust from the Java method,
+  branch by branch, citing the Java file and line (`docs/TEST_STRATEGY.md`).
 - Dice order is sacred: no change may add, drop or reorder an RNG call on the default path.
-- **A finding is closed only by** (a) a unit test derived from the Java class and shown to fail
-  without the change, or (b) a parity gate in which the mechanic is shown to fire in both engines
-  with equal counts. Green without a count is not closure.
-- **Every mechanic made reachable joins a permanent cert suite.** No one-off gates.
+- **A finding is closed by a Rust unit test** derived from the Java class and shown to fail
+  without the change. A parity match beside it (the smoke, the match-up concerned) is a check,
+  not the proof.
+- A mechanic made reachable is fielded in an existing suite or in the "options" suite (R3.8),
+  inside the suite's fixed size.
 - A change that measures worse is not reverted on the number alone: diff the failing seed sets and
   root-cause. A half-fix has measured worse than no fix.
-- Gate every change: `cargo test --workspace` green, the item's own gate, then the standing smoke
-  gate (`ffb-parity --home human --away human --edition bb2025 --tier 3 --agent heuristic
-  --heur-classes all --seeds 1-20 --no-abort`, plus bb2020 orc-skaven and bb2016 dwarf-elf at
-  `--heur-scale 1.0`), steps and reports identical. Always pass `--heur-classes all`.
+- Check every item: `cargo test --workspace` green, the source checkers unchanged or better,
+  then the smoke: `python -I scripts/gate.py --seeds 1-5 bb2025:human bb2020:orc:skaven
+  bb2016:dwarf:elf` plus the match-up the item touches (15 to 25 games), steps and reports
+  identical.
 - Freeze the exe (`target/release/deps/ffb_parity.exe` → `D:/ffb_star/bin/`) and the jar for any
   suite run. Never `mvn package` the in-repo jar during a cert. Never two runs of the same
   edition + matchup at once. `--reuse-java` is for iteration only, never for a verdict.
-- Heavy work (suites, censuses, release builds, Maven) only 21:00–07:00, pinned to ≤70 % of the
-  cores (`start /AFFINITY 7FF`), in resumable chunks; stop before 08:00. Day work: code, unit
-  tests, docs, single-pair gates of ≤20 seeds from a second target dir.
+- Suites, replay runs and censuses only when the user says so, inside the machine hours
+  (weekdays 16:00–09:00), pinned to at most 70 % of the cores (`start /AFFINITY 7FF`), in
+  resumable chunks that stop by themselves. No seed sweeps.
 - Stage files explicitly, never `git add -u` / `-A`. Push after every green item.
-- A new agent choice changes games: after any agent change, re-run the affected suite.
+- A new agent choice changes games: after an agent change, run the smoke and name the suites
+  it affects for the next approved run.
+- Remove scratch output when it is no longer needed.
 
 ---
 
@@ -249,10 +201,10 @@ Next concrete steps, in order:
   item that owns it, or "closed" with the evidence. A first mapping is in the appendix; complete
   it. Done: no open item exists outside this file.
 
-## R1 — Measure (night)
+## R1 — Measure
 
-- [ ] **R1.1 One census.** On the cert14 build, generate `docs/COVERAGE_CENSUS.md` from the suite
-  logs: report kinds, GameEvent kinds, StepIds, player actions, ModelChange kinds, dialogs, client
+- [ ] **R1.1 One census.** From the logs of the next suite run the user approves (no run of its
+  own), generate `docs/COVERAGE_CENSUS.md`: report kinds, GameEvent kinds, StepIds, player actions, ModelChange kinds, dialogs, client
   commands, skills fired; per edition; both engines; with counts. It replaces the stale
   inventories and Q3.10. Known start (cert13 and older): 33 of 164 report kinds never produced
   (list in the appendix), 33 of 200 steps (August, random agent), about 25 player actions, about
@@ -261,7 +213,7 @@ Next concrete steps, in order:
 - [ ] **R1.2 Unhandled dialogs.** `cert_tally.py` counts `UNHANDLED` dialog lines and fails on any
   (cert13: `SELECT_KEYWORD` 273 / 164 / 89 in mirror / cross / star, `SELECT_POSITION` about 20
   per suite, `USE_APOTHECARIES` 2). Both agents get a mirrored rule for each.
-  Done: 0 unhandled in mirror 330.
+  Done: 0 unhandled in the mirror suite of the next approved run.
 - [ ] **R1.3 Classify the never-reached.** Every zero in the census gets one of: the R3 item that
   will reach it, or "Java cannot reach it" with the Java line that proves it (vestigial steps,
   rosters that field nothing, client-only kinds).
@@ -291,8 +243,10 @@ Next concrete steps, in order:
   E6, E7, E14.
 - [ ] **R2.3 Step stack.** A digest of the step stack (step ids and labels) is compared at each
   decision. It is what makes R4's re-routing visible.
-- [ ] **R2.4 Mirror 330 on the wider verdict** (night); every red root-caused and fixed.
-  Done: mirror 330 green with R2.1–R2.3 in the verdict; then cross and star in R8.
+- [ ] **R2.4 The wider verdict in the suites.** R2.1–R2.3 are proved by unit tests on the
+  hash, the event comparison and the digest; the smoke runs on them. The mirror suite (660
+  games) runs on the wider verdict when the user approves a run; every red gets a unit test and
+  a fix. Done: mirror green with R2.1–R2.3 in the verdict; cross and star in R8.
 
 ## R3 — Reach the unreached
 
@@ -336,8 +290,9 @@ cards, option switches), with the mechanic counted in both engines.
   skill sweep; bb2020 squads that skip positionals (`ROSTER_PROVENANCE_BB2020.md:190`). The ledger
   counts a skill only when it fired (Q1.5b). Rare star specials reached: Treacherous, Look Into My
   Eyes, Swoop, Throw a Rock, Quick Bite.
-- [ ] **R3.8 The "options" suite joins `cert_chain`.** Census re-run. Done: every zero left in the
-  census is Java-proved (R1.3).
+- [ ] **R3.8 The "options" suite joins `cert_chain`**, at about 1,000 games. The census is
+  regenerated from the next approved run. Done: every zero left in the census is Java-proved
+  (R1.3).
 
 ## R4 — Editions as Java dispatches them
 
@@ -486,16 +441,21 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
 
 ## R6 — Rules-level replay parity
 
+- [ ] **R6.0 Replays at model level on the head.** `scripts/replay_parity_check.py` was
+  2,224 / 2,224 on 2026-11-24 and has not run since. It is one of the three tools of the test
+  strategy and runs with the suites when the user approves a run.
 - [ ] **R6.1** `REPLAY_PARITY_PLAN.md` N1–N5 (Q5.1, Q5.2): Java follower, dice tape and decision
-  tape, `ffb-parity --tape`, 10 of 10, then 100, then every BB2025 replay as a cert suite; then
-  bb2020 (39 replays). Known limits to record: the oracle is 3.2.0 against a live 3.4 / 3.5; six
+  tape, `ffb-parity --tape`, 10 of 10, then 100, then every BB2025 replay; then bb2020 (39
+  replays). The corpus is the fixed 2,224; no new downloads to look for work. Known limits to record: the oracle is 3.2.0 against a live 3.4 / 3.5; six
   newer-server change kinds are dropped on both sides; 113 files on disk are not in the 2,224 run
   (find out why).
 
 ## R7 — Unit tests
 
-Java has about 140 tests in all, so Rust's 15,000 are written from the port and share its reading
-of the code. They count as verification only where derived from the Java method.
+Unit tests are written in Rust and derived from the Java class under test (user, 2026-12-04;
+`docs/TEST_STRATEGY.md`). Java has about 140 tests in all, so most of Rust's 15,000 were written
+from the port and share its reading of the code: a test counts as verification where it can be
+traced to the Java method, line by line.
 
 - [ ] **R7.1** Port the Java tests not yet ported (Q6.4: 38 of 120 generators, about 50 steps).
 - [ ] **R7.2** Files with no tests: `ffb-model/src/factory/ruleset_skill_names.rs`,
@@ -505,12 +465,18 @@ of the code. They count as verification only where derived from the Java method.
   `model_change_processor.rs`, `dialog_parameter_factory.rs`.
 - [ ] **R7.3** For every step whose branches R1's census shows unreached and Java-reachable only
   by rare dice: a Java-derived unit test per branch.
+- [~] **R7.4** Rust unit tests for the fixes of 2026-12-03 / 12-04 that were closed by a gate
+  alone. Done: StepStandUp, StepPushback, StepTakeRoot, StepEndTurn (Star of the Show). Left:
+  bb2025 StepInitSelecting (stalling reset on the no-target deselect), bb2016 StepStab (Ball and
+  Chain roll on the drop), bb2020 StepMoveDodge (Break Tackle on the Diving Tackle re-check),
+  Blood Lust and Really Stupid (commitTargetSelection).
 
 ## R8 — Final certification
 
-- [ ] **R8.1** On one frozen exe + jar: mirror 330, cross 4,012, star 4,012, skill squads,
-  options suite, the view suites, replays at model and rules level, `gui_check` all scenarios, all
-  on the R2 verdict. Census: every zero Java-proved. Tracker: 0 ○, 0 ~, 0 dead twin outside the
+- [ ] **R8.1** When the user says go, on one frozen exe + jar and at the user's sizes: mirror
+  330 x 2, cross 4,012 x 2, star 4,012 x 2, skill squads x 10, the options suite, the view
+  suites (mirror x 2, cross and star x 1), the 2,224 replays at model and rules level,
+  `gui_check` all scenarios, all on the R2 verdict. Census: every zero Java-proved. Tracker: 0 ○, 0 ~, 0 dead twin outside the
   GUI. R4.1 allow-list empty. Manifest, README, HISTORY written from that run; pushed; merged to
   main.
 
