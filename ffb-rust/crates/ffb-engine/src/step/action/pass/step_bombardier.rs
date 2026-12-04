@@ -1,13 +1,11 @@
 /// 1:1 translation of com.fumbbl.ffb.server.step.action.pass.StepBombardier (COMMON).
 ///
-/// Handles the Bombardier skill setup: if the acting player has Bombardier and is performing
-/// a bomb throw action (ThrowBomb or HailMaryBomb), sets the appropriate bomb TurnMode.
-///
-/// No init or set_parameter needed. No dice rolls. Always returns NEXT_STEP.
-use ffb_model::enums::{PlayerAction, SkillId, TurnMode};
+/// Java's step only calls `executeStepHooks(this, state)`; BombardierBehaviour sets the bomb turn
+/// mode (`skill_behaviour::bb2025::bombardier_behaviour`). No init, no dice, NEXT_STEP.
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
+use crate::skill_behaviour::dispatch;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 
@@ -24,56 +22,21 @@ impl Default for StepBombardier {
 impl Step for StepBombardier {
     fn id(&self) -> StepId { StepId::Bombardier }
 
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, _param: &StepParameter) -> bool { false }
 }
 
 impl StepBombardier {
-    fn execute_step(&self, game: &mut Game) -> StepOutcome {
-        // Java: if (!game.getTurnMode().isBombTurn() && (action == THROW_BOMB || action == HAIL_MARY_BOMB))
-        if !game.turn_mode.is_bomb_turn() {
-            let is_bomb_action = matches!(
-                game.acting_player.player_action,
-                Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)
-            );
-            if is_bomb_action {
-                // Java: actingPlayer.markSkillUsed(Bombardier) — the ACTING PLAYER's set is a
-                // term of derived hasActed() (the Estelle-fault family). Writing only the team
-                // Player's used_skills left hasActed()=false, so when EndBomb's re-throw handed
-                // the acting slot to the bomb CATCHER, the original bomber was never retired and
-                // stayed eligible for the whole turn (goblin bb2016 seed 21 k=2: Java drops
-                // Away5 after its bomb, Rust kept all 11). `mark_skill_used` writes both sets.
-                if let Some(pid) = game.acting_player.player_id.clone() {
-                    crate::step::util_server_steps::mark_skill_used(game, &pid, SkillId::Bombardier);
-                }
-
-                // Java: set turn mode based on team and current turn mode
-                let is_home = game.acting_player.player_id.as_deref()
-                    .map(|id| game.team_home.players.iter().any(|p| p.id == id))
-                    .unwrap_or(false);
-
-                if std::env::var("FFB_BOMB").is_ok() {
-                    eprintln!(
-                        "RBOMBARDIER set mode from {:?} is_home={} pid={:?}",
-                        game.turn_mode, is_home, game.acting_player.player_id
-                    );
-                }
-                let mode = if is_home {
-                    if game.turn_mode == TurnMode::Blitz { TurnMode::BombHomeBlitz } else { TurnMode::BombHome }
-                } else {
-                    if game.turn_mode == TurnMode::Blitz { TurnMode::BombAwayBlitz } else { TurnMode::BombAway }
-                };
-                game.set_turn_mode(mode);
-            }
-        }
-
+    /// Java: `getGameState().executeStepHooks(this, state)`, then NEXT_STEP.
+    fn execute_step(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        dispatch::execute_step_hooks(game, rng, StepId::Bombardier, &mut ());
         StepOutcome::next()
     }
 }
@@ -83,7 +46,7 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
-    use ffb_model::enums::{Rules, TurnMode};
+    use ffb_model::enums::{PlayerAction, Rules, SkillId, TurnMode};
     use ffb_model::model::skill_def::SkillWithValue;
 
     fn make_game_with_bombardier() -> (Game, String) {
