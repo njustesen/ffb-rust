@@ -1283,6 +1283,21 @@ pass; `check_step_parameters.py --java-only` 0 differ, `check_generator_ports.py
 regression gate 28 cells without stars (three editions, 20 seeds) 28 / 28.
 A third sample (the rest of the star schedule, same verdict log, new build) runs until 07:00.
 
+Third sample, first ~170 new cells on `b9b44fb2b`: 4 reds, four more causes, each cell
+20 / 20 after:
+- bb2025 StepJump: a FAILED leap (also one whose re-roll was declined) has published JUMPED,
+  so StepShadowing stands down (Grak v Anqi Panqi seed 17).
+- bb2025 StepInitSelecting: the Shot to Nothing skillUse report follows the declaration's
+  stallerDetected (Gloriel Summerbloom seed 12, reports only).
+- Blast It!: Java clears the bonus in `bounceBall`, not in `scatterBall`; the first port put
+  it in the wrong one (Barik v Morg seed 8).
+- bb2016 StepDivingTackle: "minimum roll without Break Tackle" is against AGILITY once the
+  use-strength modifier is out of the set; Rust kept strength, so the two minimums were
+  always equal and the "only to force Break Tackle" question was never put (Slibli v Morg
+  seed 14).
+The third sample keeps running on `b9b44fb2b`'s exe, so later RED lines can repeat these
+four causes: re-gate a red cell on the head before reading it.
+
 How each was localised, for the next sample: `report_diff.py` for the first differing
 report; `FFB_DICE_TRACE=1` (Java prints the caller chain of every die) when the dice differ
 without a report saying why; `statediff_step.py --step N+1` when hashes agree at N and the
