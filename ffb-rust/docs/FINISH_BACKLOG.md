@@ -165,7 +165,11 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
   `cert_tally.py cert14` prints "ALL SUITES GREEN (incl. client view)": mirror 330, cross
   4,012, star 4,012, skill 121, view-mirror 330, view-cross 4,012, view-star 4,012, 0 red.
   Left: the skill ledger, then manifest + README table in one commit.
-- [~] **R0.2 Ledger hygiene, one pass.** Done: no doc contradicts the code or another doc.
+- [x] **R0.2 Ledger hygiene, one pass.** Done: no doc contradicts the code or another doc.
+  Closed 2026-12-04: README results are cert14's manifest; HISTORY runs to 12-04; the
+  stale docs carry banners pointing to their successors (DEAD_STEP_INVENTORY,
+  PARITY_STATE_HASH, PROGRESS_REPLAY_PROCESSING, MILESTONE_FULL_PARITY); the 86 non-GUI
+  `○` tracker rows are owned by R4.3, R4.4 / R3.4 / R5 and R0.2b.
   **Done 2026-12-02 (see Log), all but:** the README results table and manifest (R0.1, after
   cert14), and classifying the 86 non-GUI `○` rows of the tracker (owned by R4.3 for the 34 skill
   behaviours, R4.4 / R3.4 / R5 for the 7 others, R0.2b below for the 45 `ffb-common` rows).

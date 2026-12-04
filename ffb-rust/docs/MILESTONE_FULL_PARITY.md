@@ -1,5 +1,9 @@
 # 🏁 Milestone — full-matrix heuristic parity, 333/333
 
+> **Historical (2026-09-10).** Measured with an 11-player state hash, 100 seeds per cell and
+> the squads of that date. The current certification is in `docs/cert_manifest.json`; how
+> parity is tested now is `docs/TEST_STRATEGY.md`.
+
 **2026-09-10 · tag `parity-matrix-green-2026-09-10`**
 
 The tag is the anchor: `git show parity-matrix-green-2026-09-10`. The sweep itself was run on
