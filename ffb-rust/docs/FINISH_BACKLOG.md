@@ -73,10 +73,11 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
 **Next concrete steps, in order:**
 1. ~~Rust unit tests for the gate-only fixes~~: R7.4, closed.
 2. R0.2, R0.2b, R0.3 (ledgers and the carry-over table).
-3. R4.2 leftovers: R4.2a's gate (a prayer firing in bb2025 needs `FFB_INDUCEMENT_CASH` and
-   `--coverage-bias`; bb2020 Cheering Fans), R4.2c's line-by-line reading of the gate-resolved
-   twins, commitTargetSelection in StepBalefulHex, the bb2020 Blood Lust path. The blitz in
-   Java's commands is done in all three editions (R4.2h-k).
+3. R4.2c's line-by-line reading of the gate-resolved twins is the one R4.2 leftover. Done
+   2026-12-05: R4.2a's gate, StepBalefulHex's commitTargetSelection (`fba02088d`). The "bb2020
+   Blood Lust path" is R4.3: Java's two StepBloodLust classes are identical, the edition
+   difference is in `BloodLustBehaviour` (bb2020 lists BLITZ_MOVE / GAZE_MOVE, bb2025
+   SECURE_THE_BALL / PUNT), today a `game.rules` branch in the shared Rust step, tested.
 4. R4.3 to R4.6. `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
    accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
    is the union over the editions and wrong where the classes differ; 86 such triples are
@@ -348,9 +349,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
      regenerate the open list; `cargo test -p ffb-engine`; parity gate for the edition.
   A row whose serving file has **no** `game.rules` branch for a line the Java diff shows is a
   difference that was never ported; five of the first eleven rows had one (list in the Log).
-  - [~] **R4.2a StepPrayer** (2026-12-02, see Log): the one row where a **BB2025** game built
-    another edition's class. Each edition has its own class now; gate pending (needs a prayer to
-    fire in bb2025: `FFB_INDUCEMENT_CASH` + `--coverage-bias`, and bb2020 Cheering Fans).
+  - [x] **R4.2a StepPrayer** (2026-12-02, see Log; gate 2026-12-05): the one row where a
+    **BB2025** game built another edition's class. Each edition has its own class now. Gate with
+    `FFB_INDUCEMENT_CASH=600000 --coverage-bias 1`, human v orc, 5 seeds: bb2025 5/5 (prayer
+    reports in all 5 games), bb2020 5/5 (prayers in 2), reports identical, equal counts.
   - [x] **R4.2b The 14 shared-class rows** — done 2026-12-03 (Log 02:00, 02:45, 03:40).
     Original text: (DROP_FALLING_PLAYERS, HAND_OVER: Java `action/`;
     INIT_KICKOFF, KICKOFF, SWARMING, SWOOP: Java `mixed/` for bb2016 + bb2020 next to a bb2025
