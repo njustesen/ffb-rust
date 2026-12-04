@@ -54,6 +54,56 @@ SERVER_CRATE_PACKAGES = {'db', 'handler', 'net', 'admin', 'commandline', 'reques
 RUST_KEYWORDS = {'move', 'loop', 'match', 'type', 'mod', 'use', 'impl', 'trait', 'box', 'ref', 'in'}
 
 
+# FINISH_BACKLOG R0.2b. A Java class with no Rust file of its own whose job a named Rust item does.
+# Java's ffb-common factories are name -> constant lookups (`forName`, used by JSON decoding); Rust
+# keeps the lookup on the type itself. A row listed here reads `—` with "replaced by ...".
+# Checked 2026-12-04: each Rust item exists and has the lookup named.
+REPLACED_BY = {
+    'factory/AnimationTypeFactory.java': 'AnimationType::for_name (ffb-model model/animation_type.rs)',
+    'factory/ApothecaryModeFactory.java': 'ApothecaryMode::from_name (ffb-model enums/apothecary.rs)',
+    'factory/ApothecaryStatusFactory.java': 'ApothecaryStatus::from_name (ffb-model enums/apothecary.rs)',
+    'factory/CardEffectFactory.java': 'CardEffect::from_name (ffb-model enums/card.rs)',
+    'factory/CatchScatterThrowInModeFactory.java': 'CatchScatterThrowInMode::for_name (ffb-model model/catch_scatter_throw_in_mode.rs)',
+    'factory/ClientStateIdFactory.java': 'ClientStateId::from_name (ffb-model enums/client.rs)',
+    'factory/ConcedeGameStatusFactory.java': 'ConcedeGameStatus::from_name (ffb-model model/concede_game_status.rs)',
+    'factory/DialogIdFactory.java': 'DialogId::for_name (ffb-model dialog/dialog_id.rs)',
+    'factory/DirectionFactory.java': 'Direction::from_name (ffb-model enums/direction.rs)',
+    'factory/GameStatusFactory.java': 'GameStatus::from_name (ffb-model enums/game.rs)',
+    'factory/KickoffResultFactory.java': 'KickoffResult::from_name (ffb-model enums/kickoff_result.rs)',
+    'factory/LeaderStateFactory.java': 'LeaderState::for_name (ffb-model model/leader_state.rs)',
+    'factory/MechanicsFactory.java': 'mechanic::game_mechanic_for / roll_mechanic_for (ffb-engine mechanic/mod.rs)',
+    'factory/ModelChangeDataTypeFactory.java': 'ModelChangeDataType::for_name (ffb-model enums/model_change.rs)',
+    'factory/ModelChangeIdFactory.java': 'ModelChangeId::for_name (ffb-model enums/model_change.rs)',
+    'factory/PassingDistanceFactory.java': 'PassingDistance::from_name (ffb-model enums/pass.rs)',
+    'factory/PlayerActionFactory.java': 'PlayerAction::from_name (ffb-model enums/player.rs)',
+    'factory/PlayerChoiceModeFactory.java': 'PlayerChoiceMode::for_name (ffb-model model/player_choice_mode.rs)',
+    'factory/PushbackModeFactory.java': 'PushbackMode::for_name (ffb-model model/pushback_mode.rs)',
+    'factory/ReportIdFactory.java': 'ReportId::for_name (ffb-model report/report_id.rs)',
+    'factory/ReRollPropertyFactory.java': 'ReRollProperty::from_name (ffb-model enums/reroll.rs)',
+    'factory/SendToBoxReasonFactory.java': 'SendToBoxReason::for_name (ffb-model model/send_to_box_reason.rs)',
+    'factory/SkillUseFactory.java': 'SkillUse::for_name (ffb-model model/skill_use.rs)',
+    'factory/SpecialEffectFactory.java': 'SpecialEffect::for_name (ffb-model model/special_effect.rs)',
+    'factory/TeamStatusFactory.java': 'TeamStatus::from_name / from_id (ffb-model enums/team.rs)',
+    'factory/TurnModeFactory.java': 'TurnMode::for_name (ffb-model model/turn_mode.rs)',
+    'factory/application/NetCommandIdFactory.java': 'NetCommandId::from_name (ffb-model enums/net.rs)',
+}
+
+# Java classes with no Rust file and no Rust item doing their job yet: the backlog item that owns
+# them (shown in the Driver column of the ○ row).
+OWNED_BY = {
+    'factory/GazeModifierFactory.java': 'R5.1: no name lookup for gaze modifiers',
+    'factory/GenerifiedModifierFactory.java': 'R5.1: base of the modifier factories, no Rust counterpart',
+    'factory/InducementPhaseFactory.java': 'R5.1: no InducementPhase name lookup',
+    'factory/InjuryTypeFactory.java': 'R5.1: no InjuryType name lookup',
+    'factory/PassResultFactory.java': 'R5.1: no PassResult name lookup',
+    'factory/ReportFactory.java': 'R5.1: report decoding by id',
+    'factory/ReRolledActionFactory.java': 'R5.1: ReRolledAction is built from its name (ReRolledAction::new)',
+    'factory/ServerStatusFactory.java': 'R5.1: no ServerStatus name lookup',
+    'factory/SkillPropertiesFactory.java': 'R5.1: no skill-property name lookup',
+    'factory/TemporaryStatModifierFactory.java': 'R5.1: no TemporaryStatModifier name lookup',
+}
+
+
 def rust_ident(snake: str) -> str:
     """A Java name that is a Rust keyword carries a trailing underscore (Move.java -> move_.rs)."""
     return snake + '_' if snake in RUST_KEYWORDS else snake
@@ -226,10 +276,14 @@ for module_name, java_src in modules:
             entries.append((display, "—", "—", "—", ""))
             continue
         found = locate(crate, predicted)
+        if found is None and module_name == 'ffb-common' and display in REPLACED_BY:
+            entries.append((display, "—", "replaced by " + REPLACED_BY[display], "—", ""))
+            continue
         if found is None:
             if existing_status.get(display) in ("✓", "~"):
                 demoted += 1
-            entries.append((display, crate, predicted, "○", ""))
+            owner = OWNED_BY.get(display, "") if module_name == 'ffb-common' else ""
+            entries.append((display, crate, predicted, "○", owner))
             continue
         status = existing_status.get(display) if existing_status.get(display) in ("✓", "~") else "~"
         fcrate, fpath = found
@@ -241,7 +295,7 @@ counts = defaultdict(int)
 for entries in sections.values():
     for e in entries:
         counts[e[3]] += 1
-        if e[4]:
+        if e[4] in ("live", "dead twin"):
             counts[e[4]] += 1
 
 lines = [
@@ -253,7 +307,9 @@ lines = [
     "- `○` no Rust file found\n",
     "- `~` Rust file exists (not marked done by hand)\n",
     "- `✓` Rust file exists and was marked 1:1 by hand (kept across regenerations)\n",
-    "- `—` not translated by design: Java's JSON plumbing (`ffb/json/`, serde replaces it)\n",
+    "- `—` not translated by design: Java's JSON plumbing (`ffb/json/`, serde replaces it), or\n",
+    "  \"replaced by\" a named Rust item that does the class's job (`REPLACED_BY` in the generator)\n",
+    "- A `○` row may name the backlog item that owns it in the Driver column\n",
     "- **Driver** (step files only): `live` = dispatched by `step/driver.rs`; `dead twin` = an edition copy\n",
     "  the engine never runs (the driver serves that edition from a shared step)\n\n",
     "Not listed, not translated by design: `ffb-ai` (MCTS, simulation, strategy; user decision 2026-12-02,\n",

@@ -10,7 +10,9 @@ that holds its port, located on disk. A row can only say `~`/`✓` when that fil
 - `○` no Rust file found
 - `~` Rust file exists (not marked done by hand)
 - `✓` Rust file exists and was marked 1:1 by hand (kept across regenerations)
-- `—` not translated by design: Java's JSON plumbing (`ffb/json/`, serde replaces it)
+- `—` not translated by design: Java's JSON plumbing (`ffb/json/`, serde replaces it), or
+  "replaced by" a named Rust item that does the class's job (`REPLACED_BY` in the generator)
+- A `○` row may name the backlog item that owns it in the Driver column
 - **Driver** (step files only): `live` = dispatched by `step/driver.rs`; `dead twin` = an edition copy
   the engine never runs (the driver serves that edition from a shared step)
 
@@ -25,8 +27,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 |--------|-------|
 | Rust file found, done (✓) | 2100 |
 | Rust file found (~) | 432 |
-| No Rust file (○) | 382 |
-| Not translated (—) | 35 |
+| No Rust file (○) | 355 |
+| Not translated (—) | 62 |
 | Step files: live / dead twin | 351 / 0 |
 
 ---
@@ -131,81 +133,81 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `factory/AnimationTypeFactory.java` | `ffb-model` | `src/factory/animation_type_factory.rs` | ○ |  |
-| `factory/ApothecaryModeFactory.java` | `ffb-model` | `src/factory/apothecary_mode_factory.rs` | ○ |  |
-| `factory/ApothecaryStatusFactory.java` | `ffb-model` | `src/factory/apothecary_status_factory.rs` | ○ |  |
+| `factory/AnimationTypeFactory.java` | `—` | `replaced by AnimationType::for_name (ffb-model model/animation_type.rs)` | — |  |
+| `factory/ApothecaryModeFactory.java` | `—` | `replaced by ApothecaryMode::from_name (ffb-model enums/apothecary.rs)` | — |  |
+| `factory/ApothecaryStatusFactory.java` | `—` | `replaced by ApothecaryStatus::from_name (ffb-model enums/apothecary.rs)` | — |  |
 | `factory/ArmorModifierFactory.java` | `ffb-mechanics` | `src/modifiers/armor_modifier_factory.rs` | ✓ |  |
 | `factory/ArmorModifiers.java` | `ffb-mechanics` | `src/modifiers/armor_modifiers.rs` | ✓ |  |
 | `factory/BlockResultFactory.java` | `ffb-model` | `src/factory/block_result_factory.rs` | ✓ |  |
-| `factory/CardEffectFactory.java` | `ffb-model` | `src/factory/card_effect_factory.rs` | ○ |  |
+| `factory/CardEffectFactory.java` | `—` | `replaced by CardEffect::from_name (ffb-model enums/card.rs)` | — |  |
 | `factory/CardFactory.java` | `ffb-model` | `src/factory/card_factory.rs` | ✓ |  |
 | `factory/CardTypeFactory.java` | `ffb-model` | `src/factory/card_type_factory.rs` | ✓ |  |
 | `factory/CatchModifierFactory.java` | `ffb-mechanics` | `src/modifiers/catch_modifier_factory.rs` | ✓ |  |
-| `factory/CatchScatterThrowInModeFactory.java` | `ffb-model` | `src/factory/catch_scatter_throw_in_mode_factory.rs` | ○ |  |
+| `factory/CatchScatterThrowInModeFactory.java` | `—` | `replaced by CatchScatterThrowInMode::for_name (ffb-model model/catch_scatter_throw_in_mode.rs)` | — |  |
 | `factory/ClientModeFactory.java` | `ffb-model` | `src/factory/client_mode_factory.rs` | ✓ |  |
-| `factory/ClientStateIdFactory.java` | `ffb-model` | `src/factory/client_state_id_factory.rs` | ○ |  |
-| `factory/ConcedeGameStatusFactory.java` | `ffb-model` | `src/factory/concede_game_status_factory.rs` | ○ |  |
-| `factory/DialogIdFactory.java` | `ffb-model` | `src/factory/dialog_id_factory.rs` | ○ |  |
-| `factory/DirectionFactory.java` | `ffb-model` | `src/factory/direction_factory.rs` | ○ |  |
+| `factory/ClientStateIdFactory.java` | `—` | `replaced by ClientStateId::from_name (ffb-model enums/client.rs)` | — |  |
+| `factory/ConcedeGameStatusFactory.java` | `—` | `replaced by ConcedeGameStatus::from_name (ffb-model model/concede_game_status.rs)` | — |  |
+| `factory/DialogIdFactory.java` | `—` | `replaced by DialogId::for_name (ffb-model dialog/dialog_id.rs)` | — |  |
+| `factory/DirectionFactory.java` | `—` | `replaced by Direction::from_name (ffb-model enums/direction.rs)` | — |  |
 | `factory/DodgeModifierFactory.java` | `ffb-mechanics` | `src/modifiers/dodge_modifier_factory.rs` | ✓ |  |
 | `factory/FoulAssistArmorModifier.java` | `ffb-mechanics` | `src/modifiers/foul_assist_armor_modifier.rs` | ✓ |  |
 | `factory/GameOptionFactory.java` | `ffb-model` | `src/factory/game_option_factory.rs` | ✓ |  |
 | `factory/GameOptionIdFactory.java` | `ffb-model` | `src/factory/game_option_id_factory.rs` | ✓ |  |
-| `factory/GameStatusFactory.java` | `ffb-model` | `src/factory/game_status_factory.rs` | ○ |  |
-| `factory/GazeModifierFactory.java` | `ffb-model` | `src/factory/gaze_modifier_factory.rs` | ○ |  |
-| `factory/GenerifiedModifierFactory.java` | `ffb-model` | `src/factory/generified_modifier_factory.rs` | ○ |  |
+| `factory/GameStatusFactory.java` | `—` | `replaced by GameStatus::from_name (ffb-model enums/game.rs)` | — |  |
+| `factory/GazeModifierFactory.java` | `ffb-model` | `src/factory/gaze_modifier_factory.rs` | ○ | R5.1: no name lookup for gaze modifiers |
+| `factory/GenerifiedModifierFactory.java` | `ffb-model` | `src/factory/generified_modifier_factory.rs` | ○ | R5.1: base of the modifier factories, no Rust counterpart |
 | `factory/IFactorySource.java` | `ffb-model` | `src/factory/i_factory_source.rs` | ✓ |  |
 | `factory/ILoggingFacade.java` | `ffb-model` | `src/factory/i_logging_facade.rs` | ✓ |  |
 | `factory/INamedObjectFactory.java` | `ffb-model` | `src/factory/i_named_object_factory.rs` | ✓ |  |
-| `factory/InducementPhaseFactory.java` | `ffb-model` | `src/factory/inducement_phase_factory.rs` | ○ |  |
+| `factory/InducementPhaseFactory.java` | `ffb-model` | `src/factory/inducement_phase_factory.rs` | ○ | R5.1: no InducementPhase name lookup |
 | `factory/InducementTypeFactory.java` | `ffb-model` | `src/factory/inducement_type_factory.rs` | ✓ |  |
 | `factory/InjuryModifierFactory.java` | `ffb-mechanics` | `src/modifiers/injury_modifier_factory.rs` | ✓ |  |
 | `factory/InjuryModifiers.java` | `ffb-mechanics` | `src/modifiers/injury_modifiers.rs` | ✓ |  |
-| `factory/InjuryTypeFactory.java` | `ffb-model` | `src/factory/injury_type_factory.rs` | ○ |  |
+| `factory/InjuryTypeFactory.java` | `ffb-model` | `src/factory/injury_type_factory.rs` | ○ | R5.1: no InjuryType name lookup |
 | `factory/InterceptionModifierFactory.java` | `ffb-mechanics` | `src/modifiers/interception_modifier_factory.rs` | ✓ |  |
 | `factory/IRollModifierFactory.java` | `ffb-model` | `src/factory/i_roll_modifier_factory.rs` | ✓ |  |
 | `factory/JumpModifierFactory.java` | `ffb-mechanics` | `src/modifiers/jump_modifier_factory.rs` | ✓ |  |
 | `factory/JumpUpModifierFactory.java` | `ffb-mechanics` | `src/modifiers/jump_up_modifier_factory.rs` | ~ |  |
-| `factory/KickoffResultFactory.java` | `ffb-model` | `src/factory/kickoff_result_factory.rs` | ○ |  |
-| `factory/LeaderStateFactory.java` | `ffb-model` | `src/factory/leader_state_factory.rs` | ○ |  |
-| `factory/MechanicsFactory.java` | `ffb-model` | `src/factory/mechanics_factory.rs` | ○ |  |
-| `factory/ModelChangeDataTypeFactory.java` | `ffb-model` | `src/factory/model_change_data_type_factory.rs` | ○ |  |
-| `factory/ModelChangeIdFactory.java` | `ffb-model` | `src/factory/model_change_id_factory.rs` | ○ |  |
-| `factory/PassingDistanceFactory.java` | `ffb-model` | `src/factory/passing_distance_factory.rs` | ○ |  |
+| `factory/KickoffResultFactory.java` | `—` | `replaced by KickoffResult::from_name (ffb-model enums/kickoff_result.rs)` | — |  |
+| `factory/LeaderStateFactory.java` | `—` | `replaced by LeaderState::for_name (ffb-model model/leader_state.rs)` | — |  |
+| `factory/MechanicsFactory.java` | `—` | `replaced by mechanic::game_mechanic_for / roll_mechanic_for (ffb-engine mechanic/mod.rs)` | — |  |
+| `factory/ModelChangeDataTypeFactory.java` | `—` | `replaced by ModelChangeDataType::for_name (ffb-model enums/model_change.rs)` | — |  |
+| `factory/ModelChangeIdFactory.java` | `—` | `replaced by ModelChangeId::for_name (ffb-model enums/model_change.rs)` | — |  |
+| `factory/PassingDistanceFactory.java` | `—` | `replaced by PassingDistance::from_name (ffb-model enums/pass.rs)` | — |  |
 | `factory/PassModifierFactory.java` | `ffb-mechanics` | `src/modifiers/pass_modifier_factory.rs` | ✓ |  |
-| `factory/PassResultFactory.java` | `ffb-model` | `src/factory/pass_result_factory.rs` | ○ |  |
+| `factory/PassResultFactory.java` | `ffb-model` | `src/factory/pass_result_factory.rs` | ○ | R5.1: no PassResult name lookup |
 | `factory/PickupModifierFactory.java` | `ffb-mechanics` | `src/modifiers/pickup_modifier_factory.rs` | ✓ |  |
-| `factory/PlayerActionFactory.java` | `ffb-model` | `src/factory/player_action_factory.rs` | ○ |  |
-| `factory/PlayerChoiceModeFactory.java` | `ffb-model` | `src/factory/player_choice_mode_factory.rs` | ○ |  |
+| `factory/PlayerActionFactory.java` | `—` | `replaced by PlayerAction::from_name (ffb-model enums/player.rs)` | — |  |
+| `factory/PlayerChoiceModeFactory.java` | `—` | `replaced by PlayerChoiceMode::for_name (ffb-model model/player_choice_mode.rs)` | — |  |
 | `factory/PlayerGenderFactory.java` | `ffb-model` | `src/factory/player_gender_factory.rs` | ✓ |  |
 | `factory/PlayerTypeFactory.java` | `ffb-model` | `src/factory/player_type_factory.rs` | ✓ |  |
 | `factory/PrayerFactory.java` | `ffb-model` | `src/factory/prayer_factory.rs` | ✓ |  |
-| `factory/PushbackModeFactory.java` | `ffb-model` | `src/factory/pushback_mode_factory.rs` | ○ |  |
-| `factory/ReportFactory.java` | `ffb-model` | `src/factory/report_factory.rs` | ○ |  |
-| `factory/ReportIdFactory.java` | `ffb-model` | `src/factory/report_id_factory.rs` | ○ |  |
-| `factory/ReRolledActionFactory.java` | `ffb-model` | `src/factory/re_rolled_action_factory.rs` | ○ |  |
-| `factory/ReRollPropertyFactory.java` | `ffb-model` | `src/factory/re_roll_property_factory.rs` | ○ |  |
+| `factory/PushbackModeFactory.java` | `—` | `replaced by PushbackMode::for_name (ffb-model model/pushback_mode.rs)` | — |  |
+| `factory/ReportFactory.java` | `ffb-model` | `src/factory/report_factory.rs` | ○ | R5.1: report decoding by id |
+| `factory/ReportIdFactory.java` | `—` | `replaced by ReportId::for_name (ffb-model report/report_id.rs)` | — |  |
+| `factory/ReRolledActionFactory.java` | `ffb-model` | `src/factory/re_rolled_action_factory.rs` | ○ | R5.1: ReRolledAction is built from its name (ReRolledAction::new) |
+| `factory/ReRollPropertyFactory.java` | `—` | `replaced by ReRollProperty::from_name (ffb-model enums/reroll.rs)` | — |  |
 | `factory/ReRollSourceFactory.java` | `ffb-model` | `src/factory/re_roll_source_factory.rs` | ✓ |  |
 | `factory/RightStuffModifierFactory.java` | `ffb-mechanics` | `src/modifiers/right_stuff_modifier_factory.rs` | ✓ |  |
-| `factory/SendToBoxReasonFactory.java` | `ffb-model` | `src/factory/send_to_box_reason_factory.rs` | ○ |  |
+| `factory/SendToBoxReasonFactory.java` | `—` | `replaced by SendToBoxReason::for_name (ffb-model model/send_to_box_reason.rs)` | — |  |
 | `factory/SeriousInjuryFactory.java` | `ffb-model` | `src/factory/serious_injury_factory.rs` | ✓ |  |
-| `factory/ServerStatusFactory.java` | `ffb-model` | `src/factory/server_status_factory.rs` | ○ |  |
+| `factory/ServerStatusFactory.java` | `ffb-model` | `src/factory/server_status_factory.rs` | ○ | R5.1: no ServerStatus name lookup |
 | `factory/SkillCategoryFactory.java` | `ffb-model` | `src/factory/skill_category_factory.rs` | ✓ |  |
 | `factory/SkillFactory.java` | `ffb-model` | `src/factory/skill_factory.rs` | ✓ |  |
-| `factory/SkillPropertiesFactory.java` | `ffb-model` | `src/factory/skill_properties_factory.rs` | ○ |  |
-| `factory/SkillUseFactory.java` | `ffb-model` | `src/factory/skill_use_factory.rs` | ○ |  |
+| `factory/SkillPropertiesFactory.java` | `ffb-model` | `src/factory/skill_properties_factory.rs` | ○ | R5.1: no skill-property name lookup |
+| `factory/SkillUseFactory.java` | `—` | `replaced by SkillUse::for_name (ffb-model model/skill_use.rs)` | — |  |
 | `factory/SoundIdFactory.java` | `ffb-model` | `src/factory/sound_id_factory.rs` | ✓ |  |
-| `factory/SpecialEffectFactory.java` | `ffb-model` | `src/factory/special_effect_factory.rs` | ○ |  |
-| `factory/TeamStatusFactory.java` | `ffb-model` | `src/factory/team_status_factory.rs` | ○ |  |
-| `factory/TemporaryStatModifierFactory.java` | `ffb-model` | `src/factory/temporary_stat_modifier_factory.rs` | ○ |  |
-| `factory/TurnModeFactory.java` | `ffb-model` | `src/factory/turn_mode_factory.rs` | ○ |  |
+| `factory/SpecialEffectFactory.java` | `—` | `replaced by SpecialEffect::for_name (ffb-model model/special_effect.rs)` | — |  |
+| `factory/TeamStatusFactory.java` | `—` | `replaced by TeamStatus::from_name / from_id (ffb-model enums/team.rs)` | — |  |
+| `factory/TemporaryStatModifierFactory.java` | `ffb-model` | `src/factory/temporary_stat_modifier_factory.rs` | ○ | R5.1: no TemporaryStatModifier name lookup |
+| `factory/TurnModeFactory.java` | `—` | `replaced by TurnMode::for_name (ffb-model model/turn_mode.rs)` | — |  |
 | `factory/WeatherFactory.java` | `ffb-model` | `src/factory/weather_factory.rs` | ✓ |  |
 
 ### factory/application/ (1 files)
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `factory/application/NetCommandIdFactory.java` | `ffb-model` | `src/factory/application/net_command_id_factory.rs` | ○ |  |
+| `factory/application/NetCommandIdFactory.java` | `—` | `replaced by NetCommandId::from_name (ffb-model enums/net.rs)` | — |  |
 
 ### factory/bb2016/ (3 files)
 
