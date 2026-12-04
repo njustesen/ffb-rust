@@ -928,7 +928,15 @@ impl Features {
         let mut row_prefix = [vec![0u16; H * (W + 1)], vec![0u16; H * (W + 1)]];
         let mut unact = [0f32; 2];
 
-        for (id, &c) in &g.field_model.player_coordinates {
+        // Java `Features.snapshot` walks the HOME roster, then the AWAY roster. The order decides
+        // `occ` when two players share a square (Java's field model allows it, and both engines
+        // reach it): the later writer wins. Walking the coordinate HashMap made that winner
+        // differ from run to run (halfling + Bigfist v dark_elf_league bb2016 seed 4: green twice,
+        // red once on one build).
+        let roster_order = g.team_home.players.iter().chain(g.team_away.players.iter());
+        for p in roster_order {
+            let id = &p.id;
+            let Some(c) = g.field_model.player_coordinate(id) else { continue };
             if !on_pitch(c.x, c.y) {
                 continue;
             }
