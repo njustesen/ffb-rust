@@ -808,10 +808,18 @@ impl StepPass {
                     game.field_model.ball_moving = false;
                 }
                 let label = self.goto_label_on_saved_fumble.clone();
-                StepOutcome::goto(&label)
+                let mut out = StepOutcome::goto(&label)
                     .publish(StepParameter::PassFumble(false))
                     .publish(StepParameter::DontDropFumble(true))
-                    .publish(StepParameter::PassResultParam(ffb_model::enums::PassOutcome::Fumble))
+                    .publish(StepParameter::PassResultParam(ffb_model::enums::PassOutcome::Fumble));
+                // Java handleFailedPass, SAVED_FUMBLE of a THROW_BOMB: `publishParameter(from(
+                // CATCHER_ID, null))` (and CATCH_SCATTER_THROW_IN_MODE null) -- the bomb is gone,
+                // nobody catches it. Without it StepEndPassing still handed the bomb to the old
+                // target, who threw it on (orc + Black Gobbo v amazon bb2020 seed 9).
+                if is_bomb {
+                    out = out.publish(StepParameter::CatcherId(None));
+                }
+                out
             }
             // Out-of-range pass: never thrown. Ball stays on the thrower's square, NO scatter, NO
             // re-roll (there was no roll), drive turns over. Matches Java's null-passingDistance path.
@@ -1065,6 +1073,36 @@ mod tests {
         assert!(out.prompt.is_none(), "bb2020 Java shows no Safe Pass dialog");
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::DontDropFumble(true))));
         assert!(game.acting_player.used_skills.is_empty(), "bb2020 Java does not markSkillUsed here");
+    }
+
+    /// Java bb2020 `handleFailedPass`: the saved fumble of a THROW_BOMB removes the bomb and
+    /// publishes CATCHER_ID null; a ball's saved fumble publishes no catcher.
+    #[test]
+    fn bb2020_saved_fumble_of_a_bomb_clears_the_catcher() {
+        for (action, clears) in [(PlayerAction::ThrowBomb, true), (PlayerAction::Pass, false)] {
+            let mut home = test_team("home", 0);
+            let away = test_team("away", 0);
+            let mut thrower = ffb_model::model::player::Player::default();
+            thrower.id = "t1".into();
+            thrower.passing = 3;
+            thrower.add_skill(ffb_model::enums::SkillId::SafePass);
+            home.players.push(thrower);
+            let mut game = Game::new(home, away, Rules::Bb2020);
+            game.thrower_id = Some("t1".into());
+            game.thrower_action = Some(action);
+            game.field_model.set_player_coordinate("t1", FieldCoordinate::new(1, 7));
+            game.field_model.bomb_coordinate = Some(FieldCoordinate::new(1, 7));
+            game.pass_coordinate = Some(FieldCoordinate::new(4, 7));
+            game.acting_player.set_player("t1".into(), action);
+            let mut step = make_step();
+            step.roll = 1;
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(out.goto_label.as_deref(), Some("saved_fumble"));
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::CatcherId(None))), clears);
+            if clears {
+                assert_eq!(game.field_model.bomb_coordinate, None);
+            }
+        }
     }
 
     #[test]

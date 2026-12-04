@@ -842,10 +842,16 @@ impl StepPass {
                     game.field_model.ball_moving = false;
                 }
                 let label = self.goto_label_on_saved_fumble.clone();
-                StepOutcome::goto(&label)
+                let mut out = StepOutcome::goto(&label)
                     .publish(StepParameter::PassFumble(false))
                     .publish(StepParameter::DontDropFumble(true))
-                    .publish(StepParameter::PassResultParam(ffb_model::enums::PassOutcome::Fumble))
+                    .publish(StepParameter::PassResultParam(ffb_model::enums::PassOutcome::Fumble));
+                // Java handleFailedPass, SAVED_FUMBLE of a THROW_BOMB: CATCHER_ID null (the bomb
+                // is gone, nobody catches it) -- as the bb2020 and bb2016 twins.
+                if is_bomb {
+                    out = out.publish(StepParameter::CatcherId(None));
+                }
+                out
             }
             // Out-of-range pass: never thrown. Ball stays on the thrower's square, NO scatter, NO
             // re-roll (there was no roll), drive turns over. Matches Java's null-passingDistance path.
