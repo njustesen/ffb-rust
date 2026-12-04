@@ -28,12 +28,16 @@ The backlog's "Ground rules" apply in full. In addition:
   (`ffb-java/ffb/ffb-ai`) change; harness changes are mirrored on both sides in one commit.
 - **Verify before you fix.** Findings marked *(verify)* came from scans. Open the Rust file and
   the Java class and confirm the gap. If the audit was wrong, close the item with the evidence.
-- **Closure needs proof:** a unit test derived from the Java class and shown to fail without the
-  change, or a parity gate where the mechanic fired in both engines with equal counts.
-- **Clock.** 08:00–20:00: code, unit tests, docs, single-pair gates of ≤20 seeds from a second
-  target dir (`CARGO_TARGET_DIR=../target-fix`). No release build of the main target, no Maven,
-  no suite, no census. 21:00–07:00: suites and censuses, pinned (`start /AFFINITY 7FF`), in
-  resumable chunks, stopped before 08:00. Never rebuild the exe or the jar under a running suite.
+- **`ffb-rust/docs/TEST_STRATEGY.md` is binding (user, 2026-12-04). Read it every iteration.**
+  Closure needs a unit test written on BOTH sides: the Java test first, run against the Java
+  engine, then the same test in Rust, shown to fail without the change. A parity gate is a
+  small check beside it (15-game smoke plus the affected match-up), never the proof.
+- **No seed sweeps, no suite and no cert chain on your own initiative.** Suite sizes are fixed
+  (mirror 2 seeds, cross 2, star 2, skill 10) and the suites run at milestones the USER
+  approves. Progress is backlog items closed, not games played or differences fixed.
+- **Clock.** The machine is free on weekdays 16:00–09:00 only, unless the user says otherwise
+  for a period; nothing runs outside it. Unit tests and the smoke run from a second target
+  dir (`CARGO_TARGET_DIR=../target-fix`). Never rebuild the exe or the jar under a running suite.
 - **Bash:** one bare command per call, no `&&`, `;`, `|` or redirects.
 - **Git:** explicit paths in `git add`; never `git checkout --` a probed file (remove probes with
   targeted edits and read every `-` line); push after every green item.
@@ -52,9 +56,9 @@ The backlog's "Ground rules" apply in full. In addition:
 4. **Verify** the finding in code against the Java class.
 5. **Port 1:1.** Read the Java first. Same methods, same order, same control flow. Write the test
    from the Java, run it red, then green.
-6. **Gate** per the item's done-criterion: `cargo test --workspace`, the item's gate, the standing
-   smoke gate. Confirm the mechanic fired (grep the report stream on both sides, compare counts).
-   A worse number is not a reason to revert: diff the failing seed sets and root-cause.
+6. **Check** per `TEST_STRATEGY.md` section 4: the Java test and its Rust twin pass,
+   `cargo test --workspace` passes, the source checkers are unchanged or better, the 15-game
+   smoke is green. Nothing larger without the user.
 7. **Record.** Commit with explicit paths and push. Tick the item with the commit hash, or mark
    `[~]` with what is left. Append a Log entry: item, what was verified or changed, gate numbers
    with counts, refuted hypotheses. Rewrite RESUME HERE with the next concrete step.
