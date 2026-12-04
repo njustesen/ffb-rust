@@ -1,38 +1,22 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.action.block.StepStab` (COMMON rules), which
-/// is a thin shell dispatching to one of three per-edition skill-hook classes:
-/// `com.fumbbl.ffb.server.skillbehaviour.{bb2016,bb2020,bb2025}.StabBehaviour`.
+/// 1:1 translation of `com.fumbbl.ffb.server.step.action.block.StepStab` (COMMON rules).
 ///
-/// Handles the Stab special action: the attacker rolls armor against the defender instead of
-/// blocking normally.  Only runs when USING_STAB = true was set by a preceding step.
-///
-/// Per-edition behaviour (matched on `game.rules`, per the Phase ABI convention of hand-inlining
-/// per-edition skill-hook logic directly into the shared step rather than routing through the
-/// (unused, for this family of skills) generic `SkillBehaviour`/`StepModifier` hook dispatch):
-///
-/// - **bb2016**: gate = `hasSkill(actingPlayer, Stab)`. `InjuryTypeStab(useInjuryModifiers=false)`.
-///   On armor break: also calls `dropPlayer` and publishes its params. Publishes the raw
-///   `InjuryResult`. `GOTO_LABEL` to `goToLabelOnSuccess` on success; else `NEXT_STEP`.
-/// - **bb2020**: gate = `hasUnusedSkillWithProperty(actingPlayer, canPerformArmourRollInsteadOfBlock)`.
-///   `InjuryTypeStab(useInjuryModifiers=true)`. Publishes a `DropPlayerContext` (embedding the
-///   goto label and `requiresArmourBreak=true`) instead of a raw `InjuryResult`. Always `NEXT_STEP`.
-/// - **bb2025**: same gate as bb2020, plus picks `InjuryTypeStabForSpp` vs `InjuryTypeStab`
-///   (both `useInjuryModifiers=true`) based on `grantsSppFromSpecialActionsCas`. Same
-///   `DropPlayerContext` publish shape and unconditional `NEXT_STEP` as bb2020.
-///
-/// Needs GOTO_LABEL_ON_SUCCESS init parameter.
-/// Expects USING_STAB parameter from a preceding step.
-use ffb_model::enums::{ApothecaryMode, Rules, SkillId};
+/// The Stab special action: the attacker rolls armour against the defender instead of blocking.
+/// Java's step only holds the state (GOTO_LABEL_ON_SUCCESS, USING_STAB) and calls the hooks; the
+/// action is the edition's StabBehaviour (`skill_behaviour::{bb2016,bb2020,bb2025}::stab_behaviour`).
 use ffb_model::model::game::Game;
-use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::util::rng::GameRng;
-use ffb_model::util::util_cards::UtilCards;
 use crate::action::Action;
-use crate::drop_player_context::DropPlayerContext;
-use crate::injury::injuryType::injury_type_stab::InjuryTypeStab;
-use crate::injury::injuryType::injury_type_stab_for_spp::InjuryTypeStabForSpp;
+use crate::skill_behaviour::dispatch;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::util_server_injury::{drop_player_no_sph, handle_injury};
+
+/// Java `StepStab.StepState` as the hooks see it, and the outcome they decide.
+#[derive(Debug, Default)]
+pub struct StepStabHookState {
+    pub goto_label_on_success: String,
+    pub using_stab: Option<bool>,
+    pub outcome: Option<StepOutcome>,
+}
 
 pub struct StepStab {
     /// Java: state.goToLabelOnSuccess — GOTO_LABEL_ON_SUCCESS init parameter.
@@ -75,104 +59,15 @@ impl Step for StepStab {
 }
 
 impl StepStab {
-    /// Java: `StabBehaviour.handleExecuteStepHook` — dispatches to the per-edition logic below.
+    /// Java: `getGameState().executeStepHooks(this, state)`; the edition's StabBehaviour.
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        let player_id = match game.acting_player.player_id.clone() {
-            Some(id) => id,
-            None => return StepOutcome::next(),
+        let mut hs = StepStabHookState {
+            goto_label_on_success: self.goto_label_on_success.clone(),
+            using_stab: self.using_stab,
+            outcome: None,
         };
-
-        // Java: `(state.usingStab != null) && state.usingStab` — checked by all three editions
-        // before their own skill gate.
-        if self.using_stab != Some(true) {
-            return StepOutcome::next();
-        }
-
-        let defender_id = match game.defender_id.clone() {
-            Some(id) => id,
-            None => return StepOutcome::next(),
-        };
-
-        match game.rules {
-            Rules::Bb2016 => self.execute_bb2016(game, rng, &player_id, &defender_id),
-            Rules::Bb2020 => self.execute_bb2020_bb2025(game, rng, &player_id, &defender_id, false),
-            Rules::Bb2025 | Rules::Common => self.execute_bb2020_bb2025(game, rng, &player_id, &defender_id, true),
-        }
-    }
-
-    /// Java: `bb2016.StabBehaviour.handleExecuteStepHook`.
-    fn execute_bb2016(&self, game: &mut Game, rng: &mut GameRng, player_id: &str, defender_id: &str) -> StepOutcome {
-        let has_skill = game.player(player_id).map(|p| p.has_skill(SkillId::Stab)).unwrap_or(false);
-        if !has_skill {
-            return StepOutcome::next();
-        }
-
-        let defender_coord = game.field_model.player_coordinate(defender_id)
-            .unwrap_or(ffb_model::types::FieldCoordinate::new(0, 0));
-        let mut injury_type = InjuryTypeStab::new(false);
-        let injury_result = handle_injury(
-            game, rng, &mut injury_type,
-            Some(player_id), defender_id,
-            defender_coord, None, None,
-            ApothecaryMode::Defender,
-        );
-
-        let mut outcome = StepOutcome::goto(&self.goto_label_on_success);
-        if injury_result.injury_context().is_armor_broken() {
-            // Java bb2016 StabBehaviour: `UtilServerInjury.dropPlayer(step, defender, DEFENDER)`,
-            // which rolls an InjuryTypeBallAndChain injury when the victim has
-            // placedProneCausesInjuryRoll (a stabbed goblin Fanatic). The entry point without
-            // an rng skipped those two dice (slann + Hemlock v goblin + Ripper bb2016 seed 9).
-            for param in crate::step::util_server_injury::drop_player_rng(
-                game, rng, defender_id, false, ApothecaryMode::Defender)
-            {
-                outcome = outcome.publish(param);
-            }
-        }
-        outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)))
-    }
-
-    /// Java: `bb2020.StabBehaviour.handleExecuteStepHook` / `bb2025.StabBehaviour.handleExecuteStepHook`.
-    /// `grants_spp_check` selects between BB2020 (never checks) and BB2025 (checks
-    /// `grantsSppFromSpecialActionsCas` to pick `InjuryTypeStabForSpp` over `InjuryTypeStab`).
-    fn execute_bb2020_bb2025(
-        &self,
-        game: &mut Game,
-        rng: &mut GameRng,
-        player_id: &str,
-        defender_id: &str,
-        grants_spp_check: bool,
-    ) -> StepOutcome {
-        let has_property = game.player(player_id)
-            .map(|p| UtilCards::has_unused_skill_with_property(p, NamedProperties::CAN_PERFORM_ARMOUR_ROLL_INSTEAD_OF_BLOCK))
-            .unwrap_or(false);
-
-        if !has_property {
-            return StepOutcome::next();
-        }
-
-        let defender_coord = game.field_model.player_coordinate(defender_id)
-            .unwrap_or(ffb_model::types::FieldCoordinate::new(0, 0));
-        let grants_spp = grants_spp_check
-            && game.player(player_id)
-                .map(|p| UtilCards::has_skill_with_property(p, NamedProperties::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS))
-                .unwrap_or(false);
-
-        let injury_result = if grants_spp {
-            let mut injury_type = InjuryTypeStabForSpp::new(true);
-            handle_injury(game, rng, &mut injury_type, Some(player_id), defender_id, defender_coord, None, None, ApothecaryMode::Defender)
-        } else {
-            let mut injury_type = InjuryTypeStab::new(true);
-            handle_injury(game, rng, &mut injury_type, Some(player_id), defender_id, defender_coord, None, None, ApothecaryMode::Defender)
-        };
-
-        // Java: `new DropPlayerContext(injuryResultDefender, false, true, state.goToLabelOnSuccess,
-        // game.getDefenderId(), ApothecaryMode.DEFENDER, true)`.
-        let mut dpc = DropPlayerContext::with_injury(injury_result, defender_id.to_owned(), ApothecaryMode::Defender, true);
-        dpc.label = Some(self.goto_label_on_success.clone());
-        dpc.requires_armour_break = true;
-
-        StepOutcome::next().publish(StepParameter::DropPlayerContext(Box::new(dpc)))
+        dispatch::execute_step_hooks(game, rng, StepId::Stab, &mut hs);
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -181,7 +76,7 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
-    use ffb_model::enums::{Rules, PS_STANDING, PS_PRONE};
+    use ffb_model::enums::{ApothecaryMode, Rules, SkillId, PS_STANDING, PS_PRONE};
     use ffb_model::model::skill_def::SkillWithValue;
     use ffb_model::types::FieldCoordinate;
     use ffb_model::enums::PlayerState;

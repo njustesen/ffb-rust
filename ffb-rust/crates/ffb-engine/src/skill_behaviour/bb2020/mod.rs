@@ -8,6 +8,7 @@ pub mod piling_on_behaviour;
 pub mod really_stupid_behaviour;
 pub mod side_step_behaviour;
 pub mod stand_firm_behaviour;
+pub mod stab_behaviour;
 pub mod stat_increase_behaviours;
 pub mod tentacles_behaviour;
 pub mod the_ballista_behaviour;

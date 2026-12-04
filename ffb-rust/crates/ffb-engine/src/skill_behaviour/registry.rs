@@ -175,12 +175,12 @@ impl SkillRegistry {
             jump_up_behaviour::JumpUpBehaviour,
             shadowing_behaviour::ShadowingBehaviour,
             sneaky_git_behaviour::SneakyGitBehaviour,
-            stab_behaviour::StabBehaviour,
             take_root_behaviour::TakeRootBehaviour,
         };
         // BB2020-specific implementations
         use crate::skill_behaviour::bb2020::{
             blood_lust_behaviour::BloodLustBehaviour,
+            stab_behaviour::StabBehaviour,
             tentacles_behaviour::TentaclesBehaviour,
             wrestle_behaviour::WrestleBehaviour,
             bone_head_behaviour::BoneHeadBehaviour,
@@ -254,13 +254,13 @@ impl SkillRegistry {
             foul_appearance_behaviour::FoulAppearanceBehaviour,
             jump_up_behaviour::JumpUpBehaviour,
             shadowing_behaviour::ShadowingBehaviour,
-            stab_behaviour::StabBehaviour,
             take_root_behaviour::TakeRootBehaviour,
             tentacles_behaviour::TentaclesBehaviour,
         };
         // BB2016-specific implementations
         use crate::skill_behaviour::bb2016::{
             blood_lust_behaviour::BloodLustBehaviour,
+            stab_behaviour::StabBehaviour,
             wrestle_behaviour::WrestleBehaviour,
             bone_head_behaviour::BoneHeadBehaviour,
             catch_behaviour::CatchBehaviour,
