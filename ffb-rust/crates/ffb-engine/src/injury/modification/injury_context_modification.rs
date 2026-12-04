@@ -277,15 +277,40 @@ pub fn clone_for_modification(base: &InjuryContext, skill_use: SkillUse) -> Inju
 /// Recalculate armor_broken for the new_context in a ModificationParams.
 /// Java: DiceInterpreter.isArmourBroken(gameState, context) inside modifyArmourInternal.
 fn recalc_armor_broken_for_params(params: &mut ModificationParams, defender_id: &str) {
-    use ffb_mechanics::mechanics::armor_broken;
-    if let Some(roll) = params.new_context.armor_roll {
-        let armor_value = params.game.player(defender_id)
-            .map(|p| p.armour)
-            .unwrap_or(7);
-        params.new_context.armor_broken = armor_broken(
-            armor_value,
-            roll,
-            &params.new_context.armor_modifiers,
-        );
+    // The same evaluation as the armour roll itself: `defender.getArmourWithModifiers()` and the
+    // edition's rule. This read the BASE armour, so against a defender whose armour is modified
+    // (a stat injury, a prayer, a snack) Crushing Blow was judged no help where Java offers it
+    // and rolls the alternate injury (bretonnian + Mighty Zug v renegades bb2025 seed 10).
+    crate::injury::recalc_armor_broken(params.game, &mut params.new_context, defender_id);
+}
+
+#[cfg(test)]
+mod armour_with_modifiers_tests {
+    use super::*;
+    use ffb_model::enums::{ApothecaryMode, Rules};
+    use crate::step::framework::test_team;
+
+    /// Java modifyArmourInternal: `params.getDiceInterpreter().isArmourBroken(gameState, newContext)`
+    /// reads `getArmourWithModifiers()`.
+    #[test]
+    fn the_recheck_reads_the_modified_armour() {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        game.team_away.players.push(ffb_model::model::player::Player {
+            id: "d".into(), armour: 9, ..Default::default()
+        });
+        // Armour lowered by one for the drive: 9 on the sheet, 8 with modifiers.
+        game.player_mut("d").unwrap().add_temporary_stat_mod("test", ffb_model::model::player::STAT_AV, -1);
+        assert_eq!(game.player("d").unwrap().armour_with_modifiers(), 8);
+        let mut rng = GameRng::new(1);
+        let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+        ctx.defender_id = Some("d".into());
+        // 7 + Crushing Blow = 8: breaks the modified armour, not the 9 on the sheet.
+        ctx.armor_roll = Some([4, 3]);
+        let mut params = ModificationParams::new(&game, &mut rng, ctx, "Block");
+        recalc_armor_broken_for_params(&mut params, "d");
+        let bare = params.new_context.armor_broken;
+        params.new_context.add_armor_modifiers(vec![Modifier::new("Crushing Blow", 1, Rules::Bb2025)]);
+        recalc_armor_broken_for_params(&mut params, "d");
+        assert!(!bare && params.new_context.armor_broken);
     }
 }

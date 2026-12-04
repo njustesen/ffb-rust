@@ -117,8 +117,11 @@ pub fn modification_aware_handle_injury<T: ModificationAwareInjuryType>(
         None
     };
     if std::env::var_os("FFB_MOD_PROBE").is_some() {
-        eprintln!("INJPROBE type={} attacker={:?} defender={} rng={}",
-            this.java_class_name(), attacker_id, defender_id, rng.call_count);
+        eprintln!("INJPROBE type={} attacker={:?} defender={} rng={} mod={:?} used={:?} attacker_state={:?}",
+            this.java_class_name(), attacker_id, defender_id, rng.call_count,
+            modification.as_ref().and_then(|m| m.skill_id()),
+            attacker_id.and_then(|a| game.player(a)).map(|p| p.used_skills.clone()),
+            attacker_id.and_then(|a| game.field_model.player_state(a)));
     }
     // Java line 45: armourRoll(game, gameState, diceRoller, pAttacker, pDefender,
     //                          diceInterpreter, injuryContext, true)
@@ -135,6 +138,12 @@ pub fn modification_aware_handle_injury<T: ModificationAwareInjuryType>(
             let ctx = this.injury_context_mut();
             m.modify_armour(game, rng, ctx, type_name)
         };
+        if std::env::var_os("FFB_MOD_PROBE").is_some() {
+            let ctx = this.injury_context();
+            eprintln!("INJPROBE modify_armour={} broken={} roll={:?} mods={:?}",
+                modified, ctx.armor_broken, ctx.armor_roll,
+                ctx.armor_modifiers.iter().map(|m| m.name.clone()).collect::<Vec<_>>());
+        }
         if modified {
             // Swap the alternate context into `self` so the same armour_roll/injury_roll
             // implementations run against it (Java passes the context explicitly).
