@@ -1410,3 +1410,38 @@ stopped 18:38-19:32 at the user's word (memory). Four more causes, each cell 20 
 Seen in two gate logs and not looked at: `UNHANDLED_STEP: SWARMING turnMode=SWARMING` (snotling)
 and `UNHANDLED_DIALOG: SELECT_KEYWORD` lines from the Java harness. The games match, so both
 agents skip the same thing; they belong to R1.2 (every unhandled dialog gets a mirrored rule).
+
+**21:40, same evening.** 2,412 cells judged at 21:00. Five reds in that batch: one already green
+on the head (necromantic + Count Luthor v dark_elf + Kiroth bb2020), two fixed, two OPEN.
+
+| cell (seed) | cause | commit |
+|---|---|---|
+| slann + Hemlock v goblin + Ripper bb2016 (9) | bb2016 StepStab dropped the victim through the rng-less `drop_player`: a stabbed Ball and Chain player gets Java's InjuryTypeBallAndChain roll (two dice) in `UtilServerInjury.dropPlayer` | `1881d8a69` |
+| nurgle + Guffle v goblin + Morg bb2025 (6), reports only | two chompRemoved reports in the other order: Java reports by iterating a `HashMap<String, Boolean>` keyed by player id. The engine now orders by Java's HashMap rule; the harness (two id spaces) compares a run of them as a multiset, like prayerEnd | `55159ef32` |
+
+**OPEN 1: slann + Zolcath v halfling + Grombrindal bb2025 seed 8, step 27 (state only, reports
+identical).** away_04 (a Treeman, prone) holds Break Tackle from Wisdom of the White Dwarf,
+declares a Blitz, fails the stand-up roll and the action ends. Java keeps the temporary skill
+(`,t1` in the state string), Rust removes it in `cleanup_granted_skills_on_deselect`
+(`util_server_steps.rs`, reached from EndFeeding) because `acting_player.acted()` is false.
+Java's `UtilActingPlayer.changeActingPlayer` has the same `if (!actingPlayer.hasActed())`
+guard and the same enhancement name, so in Java `hasActed()` must be TRUE there: something on
+the failed blitz path sets hasMoved / hasBlocked / hasTriggeredEffect / a used skill / forgone
+that Rust does not. Not found by reading StepStandUp, StepSelectBlitzTargetEnd, StepEndMoving,
+StepRemoveTargetSelectionState. Next: print the five flags from ParityRunner at each step
+(harness only, `mvn package`, run WITHOUT `PARITY_CP`) and compare with Rust at step 28.
+
+**OPEN 2, a question for the user: goblin + Scrappa v black_orc + Grak bb2025 seed 11.** Java
+HANGS: after a Kick 'Em While They're Down foul by Grak with an apothecary roll, StepReferee is
+current with `injuryResultDefender == null`, executes nothing and sets no next action
+(`step/action/foul/StepReferee.java:97`); the harness ends the game as `stuck_step`. Rust
+parks at the same step with the same state hash (`no_prompt`). `comparator.rs` counts an
+aborted game as a match only for the documented pairs in `MIRRORED_JAVA_CRASH` (a Java
+EXCEPTION mirrored by a Rust stop), so this is red. To make it green: (a) find why the
+parameter does not reach StepReferee and record it in `JAVA_DEFECTS.md` (next free number
+JD-011), (b) add "java stuck_step, rust no_prompt" to the mirrored pairs. (b) changes what a
+suite certifies, so it waits for the user.
+
+D: was cleaned at 20:50 (user: remove temporary files that are no longer needed): raw output
+of cert9-cert13, old probe and gate roots, about 100 old frozen builds. Kept: cert14, cert15,
+the live star_seeds files, the replays, the BC data. Rule saved to memory.
