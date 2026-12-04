@@ -39,14 +39,6 @@ pub struct StepFoulAppearance {
     pub re_roll_state: ReRollState,
     /// Roll value (0 = not yet rolled)
     pub roll: i32,
-    /// True for the copy of this step that sits in the SELECT sequence (`StepParameter::InSelect`).
-    ///
-    /// `bb2020/SelectBlitzTarget.java:35` rolls Foul Appearance in the blitz's SELECT phase —
-    /// after BLOOD_LUST, BEFORE JUMP_UP/STAND_UP and before the blitz's GO_FOR_IT — while
-    /// `bb2025/BlitzBlock.java:37` rolls it inside the block sequence, after GO_FOR_IT. Rust runs
-    /// the BB2025 step-set for BB2020 games, so the select copy exists in every edition and this
-    /// flag makes it a no-op except for the one case Java puts there: a BB2020 blitz.
-    pub in_select: bool,
 }
 
 impl StepFoulAppearance {
@@ -55,19 +47,10 @@ impl StepFoulAppearance {
             goto_label_on_failure: goto_label_on_failure.into(),
             re_roll_state: ReRollState::new(),
             roll: 0,
-            in_select: false,
         }
     }
 
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // The SELECT-sequence copy only stands in for `bb2020/SelectBlitzTarget.java:35`; every
-        // other edition/action rolls Foul Appearance from its own sequence, so skip silently here
-        // (a second roll would consume an extra die and desync the whole stream).
-        // (bb2016: the select-phase copy never rolls; that stand-in exists for bb2020 only.)
-        if self.in_select {
-            return StepOutcome::next();
-        }
-
         // Java (`bb2025/FoulAppearanceBehaviour.handleExecuteStepHook`, and the bb2016/bb2020
         // twins alike) resolves the defender as a strict either/or:
         //
@@ -151,23 +134,6 @@ impl StepFoulAppearance {
 
         if !defender_has_fa || attacker_cancels {
             return StepOutcome::next();
-        }
-
-        // Java runs the BB2020 blitz's Foul Appearance exactly once, in SelectBlitzTarget. Rust has
-        // to carry TWO copies of that one roll: the SELECT sequence covers a PRONE blitzer (whose
-        // select body runs, standing it up), the EndSelecting blitz-dispatch prepend covers a
-        // STANDING one (whose select body is force-gotoed straight to END_SELECTING). Only one of
-        // them may roll — mark the activation on the first, and bail out on the second. Cleared with
-        // the rest of `used_skills` when the acting player changes, and NOT consulted by the
-        // blitz-block copy, so a Frenzy re-block still rolls again as Java does.
-        if self.in_select {
-            let first_entry = self.re_roll_state.re_rolled_action.is_none();
-            if first_entry {
-                if game.acting_player.used_skills.contains(&SkillId::FoulAppearance) {
-                    return StepOutcome::next();
-                }
-                game.acting_player.used_skills.insert(SkillId::FoulAppearance);
-            }
         }
 
         // Java: if (FOUL_APPEARANCE == reRolledAction)
@@ -384,24 +350,5 @@ mod tests {
             assert!(game.acting_player.has_blocked && game.turn_data().turn_started);
             assert!(!game.turn_data().blitz_used, "{action:?}: bb2016 spends no blitz here");
         }
-    }
-
-    /// The select-phase copy of the step stands in for bb2020's SelectBlitzTarget only; in a
-    /// bb2016 game it never rolls.
-    #[test]
-    fn the_select_phase_copy_never_rolls_in_bb2016() {
-        let mut game = make_game();
-        add_player(&mut game, "atk", vec![]);
-        add_player(&mut game, "def", vec![SkillId::FoulAppearance]);
-        game.acting_player.player_id = Some("atk".into());
-        game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::Blitz);
-        game.defender_id = Some("def".into());
-        let mut step = StepFoulAppearance::new("fail");
-        step.in_select = true;
-        let mut rng = GameRng::new(0);
-        let before = rng.call_count;
-        let out = step.start(&mut game, &mut rng);
-        assert_eq!(out.action, StepAction::NextStep);
-        assert_eq!(rng.call_count, before);
     }
 }

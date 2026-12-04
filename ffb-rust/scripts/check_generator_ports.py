@@ -30,11 +30,7 @@ STEP_ALIASES = {"MULTIPLE_BLOCK_FORK": "MULTI_BLOCK_FORK", "KICK_TEAM_MATE_DOUBL
 
 
 # Differences that are open work, not accidents. Empty this, do not grow it.
-KNOWN = {
-    "bb2025/Select": "Rust lists FOUL_APPEARANCE(IN_SELECT) after the activation: it stands in for "
-                     "bb2020's SELECT_BLITZ_TARGET roll when the agent sends blitz + target as one "
-                     "command (FINISH_BACKLOG R4.2g, 'single-command blitz')",
-}
+KNOWN = {}
 
 
 def snake(name):

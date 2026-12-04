@@ -93,10 +93,9 @@ mod tests {
     /// test compares ids and labels only), point the BB2020 steps at it, gate with a roster
     /// that uses it, remove the name here".
     /// 2026-12-03 evening: every type but `select` hands a BB2020 game to its bb2020 module (so
-    /// the comparison is an identity for them, and stays as a guard on the hand-off). `select`:
-    /// the bb2025 generator lists a FOUL_APPEARANCE(IN_SELECT) for BB2020 that
-    /// `generator/bb2020/Select.java` does not have. It stands in for the SELECT_BLITZ_TARGET
-    /// sequence that the agents' single blitz command skips; removing it means sending Java's
-    /// two commands (see FINISH_BACKLOG R4.2g).
-    const KNOWN: &[&str] = &["select"];
+    /// the comparison is an identity for them, and stays as a guard on the hand-off).
+    /// 2026-12-04: `select` closed too. Its FOUL_APPEARANCE(IN_SELECT) stood in for the
+    /// SELECT_BLITZ_TARGET sequence while the agents sent a blitz as one command; they send
+    /// Java's commands now and the copy was never reached, so it is removed.
+    const KNOWN: &[&str] = &[];
 }

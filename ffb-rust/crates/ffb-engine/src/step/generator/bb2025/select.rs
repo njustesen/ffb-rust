@@ -62,21 +62,6 @@ impl Select {
             .with_failure_label(fl)
             .add_to(&mut seq);
 
-        // 2b FOUL_APPEARANCE — BB2020 blitz only, gated at runtime inside the step.
-        //
-        // `bb2020/SelectBlitzTarget.java:35` rolls Foul Appearance right after BLOOD_LUST, i.e.
-        // BEFORE JUMP_UP/STAND_UP and before the blitz's GO_FOR_IT; `bb2025/BlitzBlock.java:37`
-        // rolls it inside the block sequence instead. Rust's agent commits blitz+target in one
-        // command, so SelectBlitzTarget never runs and the roll used to land in the shared BB2025
-        // blitz-block position — three dice late for a BB2020 blitz (nurgle-vs-undead seed 1 i=20:
-        // Rust rolled GFI 5 / FA 1, Java rolled FA 5 / GFI 1). This is the Java position; the step
-        // no-ops (see `in_select`) for every other edition and action, and `blitz_block.rs` drops
-        // its own copy under BB2020 so the roll still happens exactly once.
-        seq.add(StepId::FoulAppearance, vec![
-            StepParameter::GotoLabelOnFailure(fl.into()),
-            StepParameter::InSelect(true),
-        ]);
-
         // 3 GOTO_LABEL → NEXT (alternate → END_SELECTING)
         seq.add(StepId::GotoLabel, vec![
             StepParameter::GotoLabel(labels::NEXT.into()),
@@ -100,13 +85,9 @@ impl Select {
         ]);
 
         // 7 END_SELECTING (Java always passes params.getBlockTargets())
-        if params.block_targets.is_empty() {
-            seq.add(StepId::EndSelecting, vec![]);
-        } else {
-            seq.add(StepId::EndSelecting, vec![
-                StepParameter::BlockTargets(params.block_targets.clone()),
-            ]);
-        }
+        seq.add(StepId::EndSelecting, vec![
+            StepParameter::BlockTargets(params.block_targets.clone()),
+        ]);
 
         seq.build()
     }
@@ -165,19 +146,12 @@ mod tests {
         assert!(end.params.iter().any(|p| matches!(p, StepParameter::BlockTargets(v) if v.iter().filter_map(|t| t.get_player_id().cloned()).collect::<Vec<_>>() == vec!["p1".to_string()])));
     }
 
-    /// `bb2020/SelectBlitzTarget.java:35` rolls FOUL_APPEARANCE after BLOOD_LUST and before
-    /// JUMP_UP/STAND_UP. The step itself no-ops outside a BB2020 blitz, but its POSITION here is
-    /// what puts the roll ahead of the stand-up and of the blitz's GO_FOR_IT.
+    /// `generator/bb2025/Select.java` has no FOUL_APPEARANCE: a bb2020 blitz rolls it in
+    /// SelectBlitzTarget, a bb2025 blitz in BlitzBlock.
     #[test]
-    fn foul_appearance_sits_between_the_activation_and_jump_up() {
+    fn the_select_sequence_has_no_foul_appearance() {
         let steps = Select::build_sequence(&SelectParams::default());
-        let fa = steps.iter().position(|s| s.step_id == StepId::FoulAppearance).unwrap();
-        let blood_lust = steps.iter().position(|s| s.step_id == StepId::BloodLust).unwrap();
-        let jump_up = steps.iter().position(|s| s.step_id == StepId::JumpUp).unwrap();
-        let stand_up = steps.iter().position(|s| s.step_id == StepId::StandUp).unwrap();
-        assert!(blood_lust < fa && fa < jump_up && jump_up < stand_up);
-        assert!(steps[fa].params.iter().any(|p| matches!(p, StepParameter::InSelect(true))),
-            "the select copy must be flagged so it no-ops outside a BB2020 blitz");
+        assert!(!steps.iter().any(|s| s.step_id == StepId::FoulAppearance));
     }
 
     /// Java builds `generator/bb2016/Select` for a BB2016 game: WILD_ANIMAL precedes STAND_UP
@@ -195,9 +169,10 @@ mod tests {
     }
 
     #[test]
-    fn block_targets_omitted_when_empty() {
+    fn block_targets_are_always_passed_as_java() {
+        // Java: sequence.add(StepId.END_SELECTING, from(BLOCK_TARGETS, params.getBlockTargets()))
         let steps = Select::build_sequence(&SelectParams::default());
         let end = steps.iter().find(|s| s.step_id == StepId::EndSelecting).unwrap();
-        assert!(end.params.is_empty());
+        assert!(matches!(end.params.as_slice(), [StepParameter::BlockTargets(v)] if v.is_empty()));
     }
 }

@@ -367,16 +367,6 @@ impl StepEndSelecting {
 
             // ── BLITZ ─────────────────────────────────────────────────────────
             PlayerAction::Blitz => {
-                // Java sets blitzUsed during the BLITZ_MOVE phase (StepInitMoving) that precedes the
-                // block. Rust's single-command blitz (agent picks blitz+target at once) force-gotos
-                // straight here and SKIPS that BLITZ_MOVE/InitMoving phase (see the note below), so the
-                // team's blitz would only get marked used by the BlitzBlock sequence's GO_FOR_IT — and
-                // that GO_FOR_IT is skipped for a goForItAfterBlock player (Ball & Chain / secret weapon:
-                // its run_gfi = (gfab == ball_and_chain_gfi=false) is false). Result: a gfab player's
-                // blitz left blitz_used=false, letting the team blitz AGAIN the same turn (goblin seed 1
-                // i=9: away_01 offered a 2nd Blitz where Java offers only Move). A blitz always consumes
-                // the team's blitz, so mark it here at dispatch (mirrors the StandUpBlitz case below).
-                game.turn_data_mut().blitz_used = true;
                 let params = if with_param {
                     BlitzBlockParams {
                         block_defender_id: self.block_defender_id.clone(),
@@ -391,58 +381,9 @@ impl StepEndSelecting {
                 } else {
                     BlitzBlockParams { rules: game.rules, ..Default::default() }
                 };
-                // Rust bridging: Java resolves a blitz in two commands — CLIENT_ACTING_PLAYER
-                // (BLITZ_MOVE) dispatches BLITZ_SELECT → the SelectBlitzTarget sequence, which runs
-                // `ActivationSequenceBuilder` (the negatrait sub-sequence: Bone Head, Really Stupid,
-                // Take Root, Unchannelled Fury, Blood Lust, Animal Savagery) BEFORE any movement or
-                // block — then a later CLIENT_BLOCK dispatches BLITZ → the BlitzBlock sequence, which
-                // (faithfully) has NO activation of its own. Rust's random agent picks the blitz and
-                // its target in a single Action::ActivatePlayer, so StepInitSelecting force-gotos
-                // straight here and SelectBlitzTarget is skipped. Without restoring its activation the
-                // blitzer never rolls Bone Head, shifting every subsequent die by one (ogre seed 1
-                // step 7: away_02's block rolled the wrong dice → wrong turnover). Prepend the same
-                // plain activation SelectBlitzTarget would have run (failure → END_BLOCKING ends the
-                // block, mirroring END_BLITZING ending the blitz) so the negatrait roll lands at the
-                // Java dice position, immediately before the block.
-                //
-                // BACKLOG §M 2b(e): a BLITZ dispatched from the SECOND pass of the real chain (a
-                // selected target selection state: StepSelectBlitzTarget DID run, with its
-                // activation) is Java's own `case BLITZ` - just the BlitzBlock sequence. That is
-                // the Gored by the Bull CLIENT_USE_SKILL arm of StepInitSelecting; the folded
-                // single-command blitz never has a target selection state.
-                let chain_second_pass = game.field_model.target_selection_state.as_ref()
-                    .map(|t| t.is_selected())
-                    .unwrap_or(false);
-                if chain_second_pass {
-                    return StepOutcome::next().push_seq(BlitzBlock::build_sequence(&params));
-                }
-                let mut activation = Sequence::new();
-                ActivationSequenceBuilder::new()
-                    .with_failure_label(labels::END_BLOCKING)
-                    .add_to(&mut activation);
-                // `bb2020/SelectBlitzTarget.java:35` runs FOUL_APPEARANCE at the END of the blitz
-                // activation — after BLOOD_LUST, before JUMP_UP/STAND_UP and before the block's
-                // GO_FOR_IT — while the BB2025 sequence Rust shares rolls it inside BlitzBlock,
-                // after GO_FOR_IT. Restore the BB2020 position here (`in_select` makes the step a
-                // no-op for every other edition/action, and `blitz_block.rs` drops its own copy
-                // under BB2020, so the roll still happens exactly once).
-                //
-                // This is the STANDING blitzer's copy: StepInitSelecting force-gotos a standing
-                // blitz straight to END_SELECTING, so the select sequence's copy never runs for it.
-                // A PRONE blitzer runs the select body instead and rolls there — whichever fires
-                // first marks the activation, and the other bails out.
-                //
-                // (ITER77 tried this and measured nurgle 86/100 → 0/100, because it ALSO set
-                // `game.defender_id` at dispatch, which is visible to every step in the activation.
-                // No such change is needed: StepInitSelecting already sets `defender_id` from the
-                // activation command.)
-                activation.add(StepId::FoulAppearance, vec![
-                    StepParameter::GotoLabelOnFailure(labels::END_BLOCKING.into()),
-                    StepParameter::InSelect(true),
-                ]);
-                let mut seq = activation.build();
-                seq.extend(BlitzBlock::build_sequence(&params));
-                StepOutcome::next().push_seq(seq)
+                // Java `case BLITZ`: the BlitzBlock sequence and nothing else. The activation ran
+                // in the SelectBlitzTarget sequence (BLITZ_SELECT), where blitzUsed was set too.
+                StepOutcome::next().push_seq(BlitzBlock::build_sequence(&params))
             }
 
             // ── BLOCK ─────────────────────────────────────────────────────────
@@ -866,7 +807,7 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_player_action_blitz_prepends_activation_then_blitz_block() {
+    fn dispatch_player_action_blitz_pushes_the_blitz_block_sequence_only() {
         let mut game = make_game();
         let mut step = StepEndSelecting::new();
         step.dispatch_player_action = Some(PlayerAction::Blitz);
@@ -875,18 +816,10 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert!(!out.pushes.is_empty());
         let seq = &out.pushes[0];
-        // Rust collapses Java's SelectBlitzTarget (which carries the negatrait activation) into the
-        // blitz dispatch, so the pushed sequence must lead with the activation sub-sequence
-        // (InitActivation … BoneHead) BEFORE the BlitzBlock's InitBlocking — otherwise an Ogre's
-        // Bone Head is never rolled and every subsequent die shifts (ogre seed 1 step 7).
-        assert_eq!(seq[0].step_id, StepId::InitActivation,
-            "blitz dispatch must lead with the activation sub-sequence");
-        let bone_head_idx = seq.iter().position(|s| s.step_id == StepId::BoneHead)
-            .expect("blitz dispatch must include a BoneHead negatrait step");
-        let init_blocking_idx = seq.iter().position(|s| s.step_id == StepId::InitBlocking)
-            .expect("blitz dispatch must still contain the BlitzBlock InitBlocking");
-        assert!(bone_head_idx < init_blocking_idx,
-            "BoneHead must roll before the block (matching Java's SelectBlitzTarget-then-block order)");
+        // Java `case BLITZ`: blitzBlockGenerator.pushSequence(...) and nothing before it. The
+        // activation (Bone Head and the like) ran in the SelectBlitzTarget sequence.
+        assert_eq!(seq[0].step_id, StepId::InitBlocking);
+        assert!(!seq.iter().any(|s| matches!(s.step_id, StepId::InitActivation | StepId::BoneHead)));
         // The block dice still resolve at the end of the same sequence.
         assert!(seq.iter().any(|s| s.step_id == StepId::BlockRoll));
     }

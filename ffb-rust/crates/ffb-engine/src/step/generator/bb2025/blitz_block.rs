@@ -105,8 +105,8 @@ impl BlitzBlock {
         // 4 FOUL_APPEARANCE — BB2025 only on the primary blitz; see `BlitzBlockParams::rules`.
         //
         // `bb2020/BlitzBlock.java:31-33` adds it here ONLY for a frenzy follow-up block; the
-        // primary blitz rolls it a phase earlier, in `bb2020/SelectBlitzTarget.java:35` (mirrored
-        // by the SELECT sequence's `in_select` copy). The frenzy re-block sites in
+        // primary blitz rolls it a phase earlier, in `bb2020/SelectBlitzTarget.java:35` (the bb2020
+        // SelectBlitzTarget generator). The frenzy re-block sites in
         // `step_end_blocking.rs` pass `frenzy_block: true` (Java StepEndBlocking:286) to keep it.
         seq.add(StepId::FoulAppearance, vec![
             StepParameter::GotoLabelOnFailure(fl.into()),
