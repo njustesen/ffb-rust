@@ -116,6 +116,15 @@ impl Step for StepInitMoving {
                     };
                 }
             }
+            Action::BlitzMove { path } => {
+                // Java bb2016 StepInitMoving.java:139-148: CLIENT_BLITZ_MOVE publishes MOVE_STACK
+                // only while no move stack is held (`!ArrayTool.isProvided(fMoveStack)`); bb2016
+                // publishes no MOVE_START for it.
+                if self.move_stack.is_empty() {
+                    self.move_stack = path.clone();
+                    return self.execute_step(game, rng);
+                }
+            }
             Action::Block { .. } => {
                 // Java: BLITZ_MOVE + !hasBlocked → dispatchPlayerAction(BLITZ)
                 if player_action == Some(PlayerAction::BlitzMove)
@@ -646,6 +655,25 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert!(game.turn_data().turn_started);
         assert!(!game.concession_possible);
+    }
+
+    /// Java bb2016 StepInitMoving.java:139-148: CLIENT_BLITZ_MOVE takes the command's squares as
+    /// the move stack only while none is held (`!ArrayTool.isProvided(fMoveStack)`), then executes
+    /// the step; with a stack already held the command is not taken.
+    #[test]
+    fn blitz_move_command_takes_its_squares_only_without_a_held_stack() {
+        let dest = FieldCoordinate::new(6, 5);
+        let mut game = make_game_with_player_at(FieldCoordinate::new(5, 5), PlayerAction::BlitzMove);
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(&Action::BlitzMove { path: vec![dest] }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep, "the square was taken and the move runs");
+        assert!(game.turn_data().blitz_used);
+
+        let mut game = make_game_with_player_at(FieldCoordinate::new(5, 5), PlayerAction::BlitzMove);
+        let mut step = StepInitMoving::new("end".into());
+        step.move_stack = vec![FieldCoordinate::new(4, 5)];
+        step.handle_command(&Action::BlitzMove { path: vec![dest] }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.move_stack, vec![FieldCoordinate::new(4, 5)], "a held stack is kept");
     }
 
     #[test]

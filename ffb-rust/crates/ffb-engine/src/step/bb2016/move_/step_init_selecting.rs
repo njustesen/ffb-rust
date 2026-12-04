@@ -114,6 +114,13 @@ impl Step for StepInitSelecting {
                 let out = self.execute_step(game, rng);
                 return out.publish(StepParameter::MoveStack(path.clone()));
             }
+            Action::BlitzMove { path } => {
+                // Java bb2016 StepInitSelecting.java:132-141: CLIENT_BLITZ_MOVE publishes
+                // MOVE_STACK and dispatches BLITZ_MOVE (an empty path is a blitz in place).
+                self.dispatch_player_action = Some(PlayerAction::BlitzMove);
+                let out = self.execute_step(game, rng);
+                return out.publish(StepParameter::MoveStack(path.clone()));
+            }
             Action::Foul { target_id } => {
                 if game.turn_data().foul_used {
                     return StepOutcome::cont();
@@ -1193,6 +1200,24 @@ mod tests {
         let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(_))));
+    }
+
+    /// Java bb2016 StepInitSelecting.java:132-141: CLIENT_BLITZ_MOVE publishes MOVE_STACK (the
+    /// command's squares, empty for a blitz in place) and dispatches BLITZ_MOVE, where CLIENT_MOVE
+    /// dispatches MOVE.
+    #[test]
+    fn blitz_move_command_dispatches_blitz_move_with_its_move_stack() {
+        use ffb_model::types::FieldCoordinate;
+        for path in [vec![], vec![FieldCoordinate::new(6, 5)]] {
+            let mut game = make_game();
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+            let mut step = StepInitSelecting::new("end".into());
+            let out = step.handle_command(&Action::BlitzMove { path: path.clone() }, &mut game, &mut GameRng::new(0));
+            assert_eq!(step.dispatch_player_action, Some(PlayerAction::BlitzMove), "path {path:?}");
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::MoveStack(s) if *s == path)),
+                "MOVE_STACK published for {path:?}");
+        }
     }
 
     fn activate_player_action(game: &mut Game, step: &mut StepInitSelecting, pac: PlayerActionChoice) -> StepOutcome {

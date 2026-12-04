@@ -67,6 +67,12 @@ pub fn encode(action: Action, active_player_id: Option<&str>) -> Option<ClientCo
         Action::Move { path } => Some(ClientCommand::ClientMove(ClientMove {
             move_squares: path,
         })),
+        // This encoder's command set has no blitz move; it sends the squares as a move, as it
+        // did before `Action::BlitzMove` existed. The Java-shaped command is
+        // `ClientCommunication::send_player_blitz_move` (R5.1 owns the encoder's gaps).
+        Action::BlitzMove { path } => Some(ClientCommand::ClientMove(ClientMove {
+            move_squares: path,
+        })),
 
         Action::Block { defender_id } => {
             Some(ClientCommand::ClientBlock(ClientBlock { defender_id }))

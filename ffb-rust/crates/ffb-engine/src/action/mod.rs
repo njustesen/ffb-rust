@@ -39,6 +39,11 @@ pub enum Action {
     // ── Movement ────────────────────────────────────────────────────────────
     /// Move the active player along the given path.
     Move { path: Vec<FieldCoordinate> },
+    /// Java `ClientCommandBlitzMove` (CLIENT_BLITZ_MOVE): the move of a blitzer, which Java
+    /// dispatches as BLITZ_MOVE where a CLIENT_MOVE dispatches MOVE (bb2016
+    /// StepInitSelecting.java:132-141, bb2020 :189-198, bb2025 :207-216). The path may be empty:
+    /// a blitz in place.
+    BlitzMove { path: Vec<FieldCoordinate> },
     /// Declare that the NEXT step of the move is a JUMP (Leap).
     ///
     /// Java: `ClientCommandActingPlayer(playerId, <the action already declared>, jumping = true)`
