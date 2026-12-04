@@ -260,28 +260,41 @@ def main():
 
         # star cells
         rx = 40 + col_w
-        x, y, w = panel(rx, top, col_w, 150, "Star cells on 20 seeds")
-        judged, red, last, mtime = data["verdicts"]
-        pygame.draw.rect(screen, BAR, (x, y, w, 22), border_radius=5)
-        pygame.draw.rect(screen, BLUE, (x, y, int(w * min(judged, STAR_CELLS) / STAR_CELLS), 22), border_radius=5)
-        pct = f"{judged} / {STAR_CELLS}  ({100 * judged / STAR_CELLS:.0f} %)"
-        screen.blit(font.render(pct, True, TEXT), (x, y + 30))
-        rate = ""
-        if len(history) > 1 and history[-1][0] - history[0][0] > 60:
-            per_min = (history[-1][1] - history[0][1]) / ((history[-1][0] - history[0][0]) / 60)
-            left = STAR_CELLS - judged
-            if per_min > 0.05:
-                eta = time.strftime("%H:%M", time.localtime(now + left / per_min * 60))
-                rate = f"{per_min:.1f} cells / min, through about {eta}"
-            elif left > 0:
-                rate = "no new verdict in the last minutes"
-        if not rate:
-            idle = now - mtime if mtime else 0
-            rate = "measuring the rate ..." if idle < 120 else f"last verdict {int(idle // 60)} min ago"
-        screen.blit(font.render(rate, True, DIM), (x, y + 54))
-        open_reds = st.get("open_reds")
-        t = f"{red} red lines in the log" + (f", {open_reds} still open" if open_reds is not None else "")
-        screen.blit(font.render(t, True, AMBER if open_reds else TEXT), (x, y + 78))
+        suites = st.get("suites")
+        if suites:
+            # the sizes the user set: one row per suite, "cells x seeds = games"
+            x, y, w = panel(rx, top, col_w, 150, st.get("suites_title", "Parity suites"))
+            shown = suites[:5]
+            for i, row in enumerate(shown):
+                yy = y + i * 20
+                screen.blit(font.render(fit(font, str(row.get("name", "")), w - 250), True, TEXT), (x, yy))
+                size = str(row.get("size", ""))
+                screen.blit(font.render(size, True, DIM), (x + w - 250, yy))
+                games = str(row.get("games", ""))
+                screen.blit(font.render(games, True, TEXT), (x + w - font.size(games)[0], yy))
+        else:
+            x, y, w = panel(rx, top, col_w, 150, "Star cells on 20 seeds")
+            judged, red, last, mtime = data["verdicts"]
+            pygame.draw.rect(screen, BAR, (x, y, w, 22), border_radius=5)
+            pygame.draw.rect(screen, BLUE, (x, y, int(w * min(judged, STAR_CELLS) / STAR_CELLS), 22), border_radius=5)
+            pct = f"{judged} / {STAR_CELLS}  ({100 * judged / STAR_CELLS:.0f} %)"
+            screen.blit(font.render(pct, True, TEXT), (x, y + 30))
+            rate = ""
+            if len(history) > 1 and history[-1][0] - history[0][0] > 60:
+                per_min = (history[-1][1] - history[0][1]) / ((history[-1][0] - history[0][0]) / 60)
+                left = STAR_CELLS - judged
+                if per_min > 0.05:
+                    eta = time.strftime("%H:%M", time.localtime(now + left / per_min * 60))
+                    rate = f"{per_min:.1f} cells / min, through about {eta}"
+                elif left > 0:
+                    rate = "no new verdict in the last minutes"
+            if not rate:
+                idle = now - mtime if mtime else 0
+                rate = "measuring the rate ..." if idle < 120 else f"last verdict {int(idle // 60)} min ago"
+            screen.blit(font.render(rate, True, DIM), (x, y + 54))
+            open_reds = st.get("open_reds")
+            t = f"{red} red lines in the log" + (f", {open_reds} still open" if open_reds is not None else "")
+            screen.blit(font.render(t, True, AMBER if open_reds else TEXT), (x, y + 78))
 
         # certification
         cy = top + 162

@@ -41,14 +41,27 @@ parity matches."
   seed sweep, a full schedule or a full cert chain to look for work.
 - A change is proved by a UNIT TEST derived from the Java class. A parity gate is a small
   check beside it: the affected cell and a few regression cells.
-- Parity suites stay at about 1000 games per group (mirror, cross, star, skill, view). A cert
-  of the old size (cross 4012 + star 4012) is above that: ask before running one. cert16 as
-  planned below is ON HOLD; the launchers in `D:/ffb_scratch/cert16/` stay unused.
+- **Suite sizes, decided by the user at 22:15:** "Mirror, 2 seeds, Cross All 2 seeds, Star All
+  2 seeds, Skills, 10 seeds ... Client views ... follow my line."
+
+  | suite | cells | seeds | games | before |
+  |---|---|---|---|---|
+  | mirror | 330 | 2 | 660 | 33,000 |
+  | cross | 4,012 | 2 | 8,024 | 12,036 |
+  | star | 4,012 | 2 | 8,024 | 8,024 |
+  | skill | 121 | 10 | 1,210 | 2,420 |
+  | view mirror | 330 | 2 | 660 | 3,300 |
+  | view cross / view star | 4,012 each | 1 | 4,012 each | the same |
+
+  They are the defaults of `sweep_worker.ps1`, `cross_worker.ps1`, `star_worker.ps1`, the
+  sksweep call in `cert_chain.ps1` and `D:/ffb_scratch/cert16/view16_chain.cmd` (`e473144f0`).
+  Do not raise them without asking. cert16 is NOT started: the user decides when.
 - Progress is counted in backlog items closed, not in games played or reds fixed.
 
 Work order from here:
-1. Unit tests for tonight's fixes that only have a gate: StepPushback (state.defender on the
-   first push), bb2016 StepStab (Ball and Chain roll on the drop), StepStandUp and the
+1. Unit tests for tonight's fixes that only have a gate. DONE: StepStandUp (`550f44df7`),
+   StepPushback (`e473144f0`). LEFT: ~~StepPushback (state.defender on the
+   first push)~~, bb2016 StepStab (Ball and Chain roll on the drop), StepStandUp and the
    negatrait rolls (commitTargetSelection), bb2020 StepMoveDodge (Break Tackle modifier kept
    on the Diving Tackle re-check), bb2025 StepInitSelecting (deselect resets stalling),
    StepEndTurn (Star of the Show after startHalf).
