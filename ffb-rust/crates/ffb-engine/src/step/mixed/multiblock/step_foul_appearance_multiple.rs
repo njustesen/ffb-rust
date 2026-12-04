@@ -69,8 +69,8 @@ impl StepFoulAppearanceMultiple {
     }
 
     /// Java: `FoulAppearanceBehaviour.canBeSkipped` — attacker has a skill cancelling FA.
-    fn can_be_skipped(attacker: &Player) -> bool {
-        UtilCards::has_skill_to_cancel_property(attacker, NamedProperties::FORCE_ROLL_BEFORE_BEING_BLOCKED)
+    fn can_be_skipped(attacker: &Player, rules: ffb_model::enums::Rules) -> bool {
+        UtilCards::has_skill_to_cancel_property_in(attacker, rules,NamedProperties::FORCE_ROLL_BEFORE_BEING_BLOCKED)
     }
 
     /// Java: `FoulAppearanceBehaviour.requiresRoll` — opponent has FA property.
@@ -87,7 +87,7 @@ impl StepFoulAppearanceMultiple {
         // Java: if (canBeSkipped(actingPlayer.getPlayer())) → NEXT_STEP
         {
             if let Some(attacker) = game.player(&attacker_id) {
-                if Self::can_be_skipped(attacker) {
+                if Self::can_be_skipped(attacker, game.rules) {
                     return StepOutcome::next();
                 }
             }

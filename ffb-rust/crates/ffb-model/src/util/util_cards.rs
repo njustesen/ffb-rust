@@ -99,6 +99,22 @@ impl UtilCards {
         };
         player.all_skill_ids().find(|id| id.properties().contains(&cancel_prop.as_str()))
     }
+
+    /// `hasSkillToCancelProperty` against the skill classes of ONE edition, which is all Java
+    /// ever sees: the game's SkillFactory holds that edition's classes only. The variant
+    /// without `rules` reads the union over the editions, and that union says a bb2016 Ball and
+    /// Chain cancels Fend (only the bb2020 and bb2025 classes register it; lizardman + Quetzal
+    /// v goblin + Fungus bb2016 seed 15).
+    pub fn has_skill_to_cancel_property_in(player: &Player, rules: crate::enums::Rules, property: &str) -> bool {
+        player.has_skill_to_cancel_property_in(rules, property)
+    }
+
+    /// `getSkillCancelling` against the skill classes of one edition (see above).
+    pub fn get_skill_cancelling_property_in(player: &Player, rules: crate::enums::Rules, property: &str) -> Option<SkillId> {
+        if property.is_empty() { return None; }
+        let cancel_prop = format!("cancels{}{}", property[..1].to_uppercase(), &property[1..]);
+        player.all_skill_ids().find(|id| id.properties_for(rules).contains(&cancel_prop.as_str()))
+    }
 }
 
 impl Default for UtilCards {
@@ -126,6 +142,26 @@ mod tests {
             current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
             ..Default::default()
+        }
+    }
+
+    /// `skill/bb2016/BallAndChain.java` registers no CancelSkillProperty(preventOpponentFollowingUp);
+    /// the bb2020 and bb2025 classes do. Juggernaut cancels it in every edition.
+    #[test]
+    fn cancel_lookup_reads_the_skill_class_of_the_edition() {
+        use crate::enums::Rules;
+        use crate::model::property::named_properties::NamedProperties;
+        let fend = NamedProperties::PREVENT_OPPONENT_FOLLOWING_UP;
+        let chain = player_with_skill(SkillId::BallAndChain);
+        assert!(!UtilCards::has_skill_to_cancel_property_in(&chain, Rules::Bb2016, fend));
+        assert_eq!(UtilCards::get_skill_cancelling_property_in(&chain, Rules::Bb2016, fend), None);
+        for rules in [Rules::Bb2020, Rules::Bb2025] {
+            assert!(UtilCards::has_skill_to_cancel_property_in(&chain, rules, fend));
+            assert_eq!(UtilCards::get_skill_cancelling_property_in(&chain, rules, fend), Some(SkillId::BallAndChain));
+        }
+        let jugg = player_with_skill(SkillId::Juggernaut);
+        for rules in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+            assert_eq!(UtilCards::get_skill_cancelling_property_in(&jugg, rules, fend), Some(SkillId::Juggernaut));
         }
     }
 

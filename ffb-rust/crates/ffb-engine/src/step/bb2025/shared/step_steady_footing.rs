@@ -375,10 +375,16 @@ impl StepSteadyFooting {
         }
 
         // Java: if (StringTool.isProvided(goToLabelOnSuccess)) GOTO_LABEL else NEXT_STEP
+        // The published parameters are the ones gathered above and no others: END_TURN = false
+        // goes out for a player of the acting team only. Publishing it for the other team's
+        // player undid the turnover of a bomb that had floored its thrower's team-mate
+        // (bretonnian + Karla v old_world_alliance_ogre + Cindy bb2025 seed 19).
         if !self.goto_label_on_success.is_empty() {
-            StepOutcome::goto(&self.goto_label_on_success)
-                .publish(StepParameter::EndTurn(false))
-                .publish(StepParameter::EndPlayerAction(false))
+            let mut goto = StepOutcome::goto(&self.goto_label_on_success);
+            for p in out.published {
+                goto = goto.publish(p);
+            }
+            goto
         } else {
             out
         }
@@ -725,6 +731,31 @@ mod tests {
             }
         }
         panic!("no seed rolls 6");
+    }
+
+    /// `StepSteadyFooting.java:219-222`: END_TURN = false and END_PLAYER_ACTION = false go out
+    /// `if (game.getActingTeam().hasPlayer(player))` and not otherwise, with a success label
+    /// (the special-effect sequence) as without one.
+    #[test]
+    fn success_with_a_label_publishes_end_turn_false_for_the_acting_team_only() {
+        let seed = (0..1000u64).find(|s| GameRng::new(*s).d6() == 6).expect("a seed that rolls 6");
+        for acting in [true, false] {
+            let mut g = make_game();
+            add_player_with_steady_footing(&mut g, "p1");
+            let own_side = g.is_active_team_player("p1");
+            if own_side != acting { g.home_playing = !g.home_playing; }
+            assert_eq!(g.is_active_team_player("p1"), acting);
+
+            let mut s = StepSteadyFooting::new(String::new(), "ok".into());
+            s.context = Some(make_context("p1"));
+            s.player_id = Some("p1".into());
+            s.use_skill = Some(true);
+            let out = s.start(&mut g, &mut GameRng::new(seed));
+            assert_eq!(out.action, StepAction::GotoLabel);
+            assert_eq!(out.goto_label.as_deref(), Some("ok"));
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(false))), acting);
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(false))), acting);
+        }
     }
 
     /// `StepSteadyFooting.java:223-225`: on success, `if (removeCatchMode && hasBall(player))

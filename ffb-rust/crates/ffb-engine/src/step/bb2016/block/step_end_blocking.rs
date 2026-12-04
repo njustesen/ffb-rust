@@ -133,7 +133,7 @@ impl StepEndBlocking {
 
         let has_skill_to_cancel_multi_block = attacker_id.as_deref()
             .and_then(|id| game.player(id))
-            .map(|p| UtilCards::has_skill_to_cancel_property(p, NamedProperties::CAN_BLOCK_MORE_THAN_ONCE))
+            .map(|p| UtilCards::has_skill_to_cancel_property_in(p, game.rules, NamedProperties::CAN_BLOCK_MORE_THAN_ONCE))
             .unwrap_or(false);
 
         if is_multiple_block

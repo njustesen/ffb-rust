@@ -91,12 +91,12 @@ impl StepFollowup {
                 // Check if attacker has a skill (e.g. Juggernaut) that cancels the fend property.
                 let attacker_cancels_fend = acting_player_id.as_deref()
                     .and_then(|id| game.player(id))
-                    .map(|p| UtilCards::has_skill_to_cancel_property(p, NamedProperties::PREVENT_OPPONENT_FOLLOWING_UP))
+                    .map(|p| UtilCards::has_skill_to_cancel_property_in(p, game.rules, NamedProperties::PREVENT_OPPONENT_FOLLOWING_UP))
                     .unwrap_or(false);
                 let cancel_skill_id = if attacker_cancels_fend {
                     acting_player_id.as_deref()
                         .and_then(|id| game.player(id))
-                        .and_then(|p| UtilCards::get_skill_cancelling_property(p, NamedProperties::PREVENT_OPPONENT_FOLLOWING_UP))
+                        .and_then(|p| UtilCards::get_skill_cancelling_property_in(p, game.rules, NamedProperties::PREVENT_OPPONENT_FOLLOWING_UP))
                 } else {
                     None
                 };

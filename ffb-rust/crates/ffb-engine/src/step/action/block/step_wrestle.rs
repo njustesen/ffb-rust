@@ -160,7 +160,7 @@ impl StepWrestle {
             let wrestle_prevented = is_blitz
                 && defender_has_skill
                 && game.player(&player_id)
-                    .map(|p| UtilCards::has_skill_to_cancel_property(p, NamedProperties::CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN))
+                    .map(|p| UtilCards::has_skill_to_cancel_property_in(p, game.rules, NamedProperties::CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN))
                     .unwrap_or(false);
             let attacker_declined = self.using_wrestle_attacker == Some(false);
             if attacker_declined && defender_can_use && !wrestle_prevented {
@@ -189,7 +189,7 @@ impl StepWrestle {
                 if wrestle_prevented && !is_bb2016 {
                     // Java bb2020/bb2025: addReport(new ReportSkillUse(actingPlayerId, getSkillCancelling(...), true, CANCEL_WRESTLE))
                     let cancelling = game.player(&player_id)
-                        .and_then(|p| UtilCards::get_skill_cancelling_property(p, NamedProperties::CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN));
+                        .and_then(|p| UtilCards::get_skill_cancelling_property_in(p, game.rules, NamedProperties::CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN));
                     if let Some(skill_id) = cancelling {
                         game.report_list.add(ReportSkillUse::new(
                             Some(player_id.clone()),

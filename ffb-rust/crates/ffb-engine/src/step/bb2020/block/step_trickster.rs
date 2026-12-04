@@ -124,7 +124,7 @@ impl StepTrickster {
 
             let attacker_cancels = game.acting_player.player_id.as_deref()
                 .and_then(|id| game.player(id))
-                .map(|p| UtilCards::has_skill_to_cancel_property(p, NamedProperties::CAN_MOVE_BEFORE_BEING_BLOCKED))
+                .map(|p| UtilCards::has_skill_to_cancel_property_in(p, game.rules, NamedProperties::CAN_MOVE_BEFORE_BEING_BLOCKED))
                 .unwrap_or(false);
 
             if defender_has_trickster

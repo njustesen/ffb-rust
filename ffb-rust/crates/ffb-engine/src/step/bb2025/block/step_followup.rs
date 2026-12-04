@@ -107,7 +107,7 @@ impl StepFollowup {
         // Java local var: SkillId skillCancelsSkillPreventingFollow = UtilCards.getSkillCancelling(attacker, skillPreventingFollowUp)
         let cancel_skill_id = acting_player_id.as_deref()
             .and_then(|id| game.player(id))
-            .and_then(|p| UtilCards::get_skill_cancelling_property(p, NamedProperties::PREVENT_OPPONENT_FOLLOWING_UP));
+            .and_then(|p| UtilCards::get_skill_cancelling_property_in(p, game.rules, NamedProperties::PREVENT_OPPONENT_FOLLOWING_UP));
         let mut cancel_skill_used = false;
 
         // Local effective choice — mirrors Java's `publishParameter(FollowupChoice, ...)` which

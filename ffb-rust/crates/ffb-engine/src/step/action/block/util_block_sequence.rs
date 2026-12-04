@@ -60,7 +60,7 @@ pub fn init_pushback(game: &mut Game) -> Vec<StepParameter> {
         // Java: skillCanCounterOpponentForcingDropBall = UtilCards.getSkillCancelling(defender, strip)
         let cancel = defender_id.as_deref()
             .and_then(|id| game.player(id))
-            .and_then(|p| UtilCards::get_skill_cancelling_property(p, NamedProperties::FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK));
+            .and_then(|p| UtilCards::get_skill_cancelling_property_in(p, game.rules, NamedProperties::FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK));
         // bb2025 SkillMechanic.canPreventStripBall(state) == state.hasTacklezones()
         let can_prevent = defender_id.as_deref()
             .and_then(|id| game.field_model.player_state(id))

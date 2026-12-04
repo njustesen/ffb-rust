@@ -316,7 +316,7 @@ impl StepDropFallingPlayers {
                         .unwrap_or(false)
                         || armor_broken)
                     && !game.player(&attacker_id)
-                        .map(|p| UtilCards::has_skill_to_cancel_property(p, NamedProperties::CAN_PILE_ON_OPPONENT))
+                        .map(|p| UtilCards::has_skill_to_cancel_property_in(p, game.rules, NamedProperties::CAN_PILE_ON_OPPONENT))
                         .unwrap_or(false)
                     && !game.player(&defender_id)
                         .map(|p| p.has_skill_property(NamedProperties::PREVENT_DAMAGING_INJURY_MODIFICATIONS))

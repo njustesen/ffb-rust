@@ -118,7 +118,7 @@ impl StepHypnoticGaze {
                 .unwrap_or(false);
             let has_cancel = player_id.as_deref()
                 .and_then(|id| game.player(id))
-                .map(|p| UtilCards::has_skill_to_cancel_property(p, NamedProperties::INFLICTS_CONFUSION))
+                .map(|p| UtilCards::has_skill_to_cancel_property_in(p, game.rules, NamedProperties::INFLICTS_CONFUSION))
                 .unwrap_or(false);
             has_gaze_skill && !has_cancel
         };
