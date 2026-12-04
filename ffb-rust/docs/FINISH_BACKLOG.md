@@ -78,7 +78,9 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    Blood Lust path" is R4.3: Java's two StepBloodLust classes are identical, the edition
    difference is in `BloodLustBehaviour` (bb2020 lists BLITZ_MOVE / GAZE_MOVE, bb2025
    SECURE_THE_BALL / PUNT), today a `game.rules` branch in the shared Rust step, tested.
-4. R4.3 to R4.6. `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
+4. R4.3b: the next behaviour row (method in R4.3's 2026-12-05 note; gate each on teams with
+   negatraits and Blood Lust in all three editions, the lesson of `75bbabd49`). Then R4.4 to
+   R4.6. `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
    accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
    is the union over the editions and wrong where the classes differ; 86 such triples are
    printed by the ignored test `print_union_only_properties`; use `properties_for(rules)`.
@@ -414,7 +416,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Tests from the Java arm; gate 65/65 heuristic over both editions (goblin and Grashnak
     included), random 15/15, equal blitz counts. Gored by the Bull did not fire in the gate; its
     arm is held by unit tests.
-- [ ] **R4.3 Skill behaviours, one file per edition as Java.** Rust has 11 / 12 / 33 / 8 files
+- [~] **R4.3 Skill behaviours, one file per edition as Java.** Rust has 11 / 12 / 33 / 8 files
   (bb2016 / bb2020 / bb2025 / mixed) against Java's 34 / 39 / 40 / 14. No file *(verify)*: bb2016
   Leap, SafeThrow, Swarming, Dodge, AgilityIncrease, StrengthIncrease; bb2020 AbstractPass,
   BrutalBlock, CloudBurster, DwarfenScourge, GhostlyFlames, MasterAssassin, Slayer, Swarming,
@@ -424,6 +426,32 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   register an empty container: bb2025 animal_savagery, bullseye, stat_increase,
   unchannelled_fury, mixed juggernaut. Where the logic is inlined in a step, move it to where
   Java has it, or record in the tracker which step carries it and test it there.
+  **Read 2026-12-05 (split).** `check_skill_behaviours.py --all`: 94 Java behaviours with step
+  hooks, 0 differ, 42 with no Rust file of their own. Only 13 Rust steps call
+  `dispatch::execute_step_hooks`; everywhere else the live behaviour logic is inline in the step,
+  and the behaviour file, where one exists, is an unexecuted copy that drifts (Blood Lust's marked
+  the skill used on the Player, the live step on the acting player). Per row, the method that
+  worked for Blood Lust: move the live body into the behaviour (Java's place); the step calls
+  `execute_step_hooks` with its StepState; one class per edition where Java has one (a shared body
+  with edition lists where the Java classes differ only in lists); tests from each Java class;
+  gate the teams that field the skill in all three editions. Java-to-Java size of each row
+  (lines differing from the class serving it): bb2016 Animosity 56, BloodLust 42, Bombardier 2,
+  Dauntless 88, DivingTackle 84, Dodge 88, DumpOff 30, FoulAppearance 97, JumpUp 11, Pass 183,
+  Shadowing 66, SneakyGit 41, Stab 18, Swarming 104, Swoop 95, TakeRoot 32, Tentacles 50,
+  ThrowTeamMate 96, Wrestle 31, Leap (own); bb2020 AbstractPass 0, AnimalSavagery 149,
+  Animosity 0, BloodLust 4, Bombardier 0, DivingTackle 8, DumpOff 11, FoulAppearance 3, Pass 71,
+  Shadowing 33, SneakyGit 4, Stab 6, Swoop 29, TakeRoot 8, Tentacles 2, ThrowTeamMate 31,
+  UnchannelledFury 8, Wrestle 3, Swarming (own); bb2025 AbstractPass 0 (vs bb2020); mixed
+  BlindRage, JumpUp (own).
+  - [x] **R4.3a Blood Lust** (2026-12-05, `03593d16f`): body in the behaviour, bb2016 / bb2020 /
+    bb2025 classes registered per edition. Its gate found two regressions of R4.2i / R4.2k
+    (fixed in `75bbabd49`, see Log).
+  - [ ] **R4.3b** the other rows, one per sub-item as worked, smallest Java diff first within a
+    skill; rows whose Java class equals the serving one (0 lines) need the move but no edition
+    file.
+  - [ ] **R4.3c** the empty containers (bb2025 animal_savagery, bullseye, stat_increase,
+    unchannelled_fury, mixed juggernaut): port the Java hooks or record why none.
+
 - [ ] **R4.4 Live BB2025 stubs** *(verify each; header comments are known to be stale)*:
   `bb2025/ttm/step_dispatch_scatter_player.rs:36`, `step_end_scatter_player.rs:29`,
   `step_swoop.rs:59`; `bb2025/shared/step_take_root.rs:32` (no re-roll path);
@@ -1575,4 +1603,14 @@ stay red in `verdicts.log` until then and do not hold up cert16.
 - bb2020 / bb2025 StepInitSelecting no longer continues a blitz on its own: the second pass
   waits, the CLIENT_BLOCK arm (new in Rust) dispatches BLITZ. Gate 65/65 + random 15/15, blitz
   counts equal. Not reached in the gate: Gored by the Bull (Grashnak, 5 seeds); unit tests hold it.
+
+### 2026-12-05 early: R4.3a Blood Lust, and two regressions of R4.2i / R4.2k (`75bbabd49`, `03593d16f`)
+
+- R4.3a's vampire gate went red; the committed head was red the same way and the frozen cert15 exe
+  green, so the cause was R4.2i / R4.2k, whose gates had no Blood Lust team. (1) bb2016: Java's
+  phase-2 CLIENT_BLOCK does not mark the heuristic plan fired; after a failed Blood Lust the next
+  move prompt replays the plan and blocks. (2) bb2020 / bb2025: the Blood Lust move-stack debt was
+  not settled by the blitz's first command now that it lands in StepInitSelecting.
+- Lesson: a change to the activation flow is gated on teams with negatraits and Blood Lust
+  (vampire) in all three editions; a 135-game, 45-cell wide gate went green after the fixes.
 
