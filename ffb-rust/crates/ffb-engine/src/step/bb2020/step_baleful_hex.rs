@@ -191,6 +191,11 @@ impl StepBalefulHex {
                 }
             }
 
+            // Java bb2020 StepBalefulHex.java:169: commitTargetSelection() -- the AbstractStep
+            // helper, `targetSelectionState.commit(game)` when there is one.
+            if let Some(ts) = game.field_model.target_selection_state.as_mut() {
+                ts.commit();
+            }
             // Java: roll = rollSkill(); successful = roll > 1
             self.roll = rng.d6();
             let successful = self.roll > 1;
@@ -496,6 +501,29 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         let state = game.field_model.player_state(&target_id).unwrap();
         assert!(!state.is_confused(), "target should NOT be confused on failure");
+    }
+
+    /// Java bb2020 StepBalefulHex.java:169: `commitTargetSelection()` runs before the roll, so
+    /// a selection state left by the activation is committed whether the hex succeeds or not.
+    #[test]
+    fn the_roll_commits_the_target_selection() {
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        for d6 in [1, 4] {
+            let (mut game, _) = make_game_bh();
+            let target_id = "opp1".to_string();
+            game.team_away.players.push(make_player(&target_id, None));
+            game.field_model.set_player_coordinate(&target_id, FieldCoordinate::new(12, 7));
+            game.field_model.set_player_state(&target_id, PlayerState::new(PS_STANDING).change_active(true));
+            game.field_model.target_selection_state = Some(TargetSelectionState::new(&target_id));
+            let mut step = StepBalefulHex::new();
+            step.start(&mut game, &mut GameRng::new(seed_for_d6(d6)));
+            assert!(game.field_model.target_selection_state.as_ref().unwrap().is_committed(), "d6 {d6}");
+        }
+        // No roll (no eligible target): nothing is committed.
+        let (mut game, _) = make_game_bh();
+        game.field_model.target_selection_state = Some(TargetSelectionState::new("x"));
+        StepBalefulHex::new().start(&mut game, &mut GameRng::new(0));
+        assert!(!game.field_model.target_selection_state.as_ref().unwrap().is_committed());
     }
 
     #[test]
