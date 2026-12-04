@@ -229,7 +229,8 @@ impl StepTentacles {
             }
 
             if do_next_step {
-                if self.state.using_tentacles == Some(true) {
+                let held = self.state.using_tentacles == Some(true);
+                if held {
                     // Tentacles wins: hold the mover in place, cancel dodging/jumping,
                     // move actor back to coordinateFrom.
                     game.acting_player.dodging = false;
@@ -249,6 +250,11 @@ impl StepTentacles {
                 if let Some(last_defender_id) = game.last_defender_id.clone() {
                     game.defender_id = Some(last_defender_id);
                     game.last_defender_id = None;
+                }
+                // Java: step.publishParameter(StepParameter.from(COORDINATE_FROM, null)) -- the
+                // held mover left no square, so the steps behind (Shadowing) see none.
+                if held {
+                    return StepOutcome::next().publish(StepParameter::CoordinateFrom(None));
                 }
                 return StepOutcome::next();
             }
@@ -614,6 +620,39 @@ mod tests {
             game.report_list.has_report(ffb_model::report::report_id::ReportId::TENTACLES_SHADOWING_ROLL),
             "a Tentacles roll must add a ReportTentaclesShadowingRoll"
         );
+    }
+
+    /// Java TentaclesBehaviour (all editions): a mover held in place publishes
+    /// `COORDINATE_FROM = null`, so StepShadowing behind it has no square to follow from
+    /// (dark_elf_league + Maple Highgrove v slann bb2020 seed 8: Rust rolled Shadowing for a
+    /// player the Tentacles had just held).
+    #[test]
+    fn a_held_mover_publishes_no_coordinate_from() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        let mut held_seen = false;
+        for seed in 1..40 {
+            let mut game = make_game();
+            game.acting_player.player_id = Some("actor".into());
+            game.acting_player.dodging = true;
+            game.team_home.players.push(Player { id: "actor".into(), strength: 3, ..Default::default() });
+            game.field_model.set_player_coordinate("actor", FieldCoordinate::new(6, 5));
+            game.field_model.set_player_state("actor", PlayerState::new(PS_STANDING).change_active(true));
+            game.team_away.players.push(Player { id: "tentacler".into(), strength: 6, ..Default::default() });
+            game.field_model.set_player_coordinate("tentacler", FieldCoordinate::new(4, 5));
+            game.field_model.set_player_state("tentacler", PlayerState::new(PS_STANDING).change_active(true));
+            let mut step = StepTentacles::new();
+            step.state.coordinate_from = Some(FieldCoordinate::new(5, 5));
+            step.state.using_tentacles = Some(true);
+            game.defender_id = Some("tentacler".into());
+            let mut rng = GameRng::new(seed);
+            let out = step.start(&mut game, &mut rng);
+            let published_none = out.published.iter().any(|p| matches!(p, StepParameter::CoordinateFrom(None)));
+            let held = game.acting_player.held_in_place;
+            assert_eq!(published_none, held, "seed {seed}: COORDINATE_FROM null goes with a held mover only");
+            held_seen |= held;
+        }
+        assert!(held_seen, "no seed held the mover");
     }
 
     #[test]
