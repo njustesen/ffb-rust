@@ -12,8 +12,11 @@ this one wins.
 > "I like unit tests; fine if we keep them only in Rust, and the parity match suites for
 > comparing behavior across different teams."
 
-Two tools, and no third: **unit tests in Rust** prove a change, and the **parity match suites**
-compare the behaviour of the two engines across teams, at fixed sizes. Progress is counted in
+> "And, the replay parity tests too. Remember that"
+
+Three tools, and no fourth: **unit tests in Rust** prove a change, the **parity match suites**
+compare the behaviour of the two engines across teams, at fixed sizes, and the **replay parity
+tests** compare the two engines on real FUMBBL games (section 2b). Progress is counted in
 **backlog items closed**, never in games played or differences fixed. Do not propose or build
 another test approach (recorded test cases, coverage-driven corpora and the like): the user
 turned that down on 2026-12-04.
@@ -84,6 +87,21 @@ undetected until a suite seed or a real game reaches it. That is accepted.
 A game that ends where stock Java throws, and where Rust stops at the same step and state,
 counts as a match (`docs/JAVA_DEFECTS.md`). Whether a Java HANG mirrored the same way counts
 is an open question to the user (2026-12-04); until answered it is red.
+
+## 2b. Replay parity tests
+
+The 2,224 downloaded FUMBBL replays (`D:/ffb_replays`, never re-downloaded without need; 10 s
+between requests) are run through both engines and compared: `scripts/replay_parity_check.py`,
+2,224 / 2,224 on 2026-11-24 at model level (states and actions). They are real games by real
+coaches, so they reach what the agents of the match suites never play.
+
+- They are part of the test strategy, beside the unit tests and the match suites.
+- They run at the same milestones as the suites, when the user says so, and after a change to
+  the replay path itself. The corpus is fixed; do not add replays to look for work.
+- A replay that differs is handled like a red parity match: read the Java class, write the
+  Rust unit test, fix Rust, re-check that replay.
+- Rules-level replay parity (dice and decision tapes, `docs/REPLAY_PARITY_PLAN.md`, backlog R6)
+  is planned work, not a new test approach.
 
 ## 3. Machine and housekeeping
 

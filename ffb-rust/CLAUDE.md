@@ -113,6 +113,8 @@ To refresh: `python scripts/download_rules.py`
   Java file and line). Java-side tests are optional. Do not propose another test approach.
 - **Parity match suites** compare behaviour across teams, at **fixed sizes**: mirror 2 seeds per
   cell, cross 2, star 2, skill squads 10. Do not raise them.
+- **Replay parity tests** (the 2,224 FUMBBL replays, `scripts/replay_parity_check.py`) are the
+  third tool; they run at the same milestones.
 - **Never** start a seed sweep, a full suite or a cert chain to look for work. The suites run
   at milestones, and the user decides when.
 - Progress is backlog items closed, not games played.
