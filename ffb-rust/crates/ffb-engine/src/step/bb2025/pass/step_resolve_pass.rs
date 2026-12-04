@@ -56,11 +56,11 @@ impl Step for StepResolvePass {
     fn id(&self) -> StepId { StepId::ResolvePass }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game, rng)
+        Self::java_pass_accurate(self.execute_step(game, rng))
     }
 
     fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game, rng)
+        Self::java_pass_accurate(self.execute_step(game, rng))
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -76,6 +76,19 @@ impl Step for StepResolvePass {
 }
 
 impl StepResolvePass {
+    /// Java publishes PASS_ACCURATE in exactly one place: an ACCURATE ball pass to a catcher who
+    /// has tackle zones. Rust's StepPass publishes `PassAccurate(true)` for every ACCURATE roll
+    /// (this step routes on it), so every other way out of this step takes it back -- or
+    /// StepEndPassing counts a completion Java does not (an accurate pass to a catcher without
+    /// tackle zones who ends up holding the ball; goblin + Fungus v gnome bb2020 seed 20).
+    fn java_pass_accurate(out: StepOutcome) -> StepOutcome {
+        if out.published.iter().any(|p| matches!(p, StepParameter::PassAccurate(true))) {
+            out
+        } else {
+            out.publish(StepParameter::PassAccurate(false))
+        }
+    }
+
     fn execute_step(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         // Java: AnimationType animationType = getAnimationType(throwerAction)
         // Java: getResult().setAnimation(new Animation(animationType, throwerCoord, passCoord, interceptorCoord))

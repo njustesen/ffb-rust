@@ -58,11 +58,11 @@ impl Step for StepResolvePass {
     fn id(&self) -> StepId { StepId::ResolvePass }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game, rng)
+        Self::java_pass_accurate(self.execute_step(game, rng))
     }
 
     fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game, rng)
+        Self::java_pass_accurate(self.execute_step(game, rng))
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -79,6 +79,19 @@ impl Step for StepResolvePass {
 }
 
 impl StepResolvePass {
+    /// Java publishes PASS_ACCURATE in exactly one place: an ACCURATE ball pass to a catcher who
+    /// has tackle zones. Rust's StepPass publishes `PassAccurate(true)` for every ACCURATE roll
+    /// (this step routes on it), so every other way out of this step takes it back -- or
+    /// StepEndPassing counts a completion Java does not (an accurate pass to a catcher without
+    /// tackle zones who ends up holding the ball; goblin + Fungus v gnome bb2020 seed 20).
+    fn java_pass_accurate(out: StepOutcome) -> StepOutcome {
+        if out.published.iter().any(|p| matches!(p, StepParameter::PassAccurate(true))) {
+            out
+        } else {
+            out.publish(StepParameter::PassAccurate(false))
+        }
+    }
+
     fn execute_step(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         // Java: AnimationType animationType = getAnimationType(throwerAction)
         // Java: getResult().setAnimation(new Animation(animationType, throwerCoord, passCoord, interceptorCoord))
@@ -378,6 +391,33 @@ mod tests {
             matches!(p, StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchAccuratePass))
         });
         assert!(mode.is_some());
+    }
+
+    /// Java StepResolvePass publishes PASS_ACCURATE only for an ACCURATE ball pass to a catcher
+    /// WITH tackle zones; a prone catcher or a bomb leaves it false for StepEndPassing.
+    #[test]
+    fn pass_accurate_is_true_on_javas_branch_only() {
+        use ffb_model::enums::PS_PRONE;
+        for (action, state, expected) in [
+            (PlayerAction::Pass, PS_STANDING, true),
+            (PlayerAction::Pass, PS_PRONE, false),
+            (PlayerAction::ThrowBomb, PS_STANDING, false),
+        ] {
+            let mut game = make_game();
+            game.thrower_action = Some(action);
+            game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+            game.field_model.set_player_coordinate("c1", FieldCoordinate::new(10, 5));
+            game.field_model.set_player_state("c1", PlayerState::new(state));
+            let mut step = StepResolvePass::new();
+            step.pass_accurate = true;
+            step.catcher_id = Some("c1".into());
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            let published = out.published.iter().rev().find_map(|p| match p {
+                StepParameter::PassAccurate(v) => Some(*v),
+                _ => None,
+            });
+            assert_eq!(published, Some(expected), "{action:?} to a catcher in state {state}");
+        }
     }
 
     #[test]
