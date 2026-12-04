@@ -64,10 +64,13 @@ impl PlayerSelectorTrait for OpponentPlayerSelector {
         // so this consumes ZERO game dice; and Java re-shuffles the WHOLE remaining list once per
         // pick, which is a different permutation sequence from shuffling once and truncating.
         let mut selected: Vec<String> = Vec::new();
-        let picks = (nr_of_players as usize).min(eligible.len());
-        for _ in 0..picks {
+        // Java's bound is `i < Math.min(amount, available.size())` with `available` SHRINKING in
+        // the loop: 3 wanted of 3 eligible picks 2, of 4 picks 2, of 5 or more picks 3.
+        let mut i = 0usize;
+        while i < (nr_of_players as usize).min(eligible.len()) {
             ffb_model::util::java_random::collections_shuffle(&mut eligible, collections_rng);
             selected.push(eligible.remove(0).to_string());
+            i += 1;
         }
         selected
     }

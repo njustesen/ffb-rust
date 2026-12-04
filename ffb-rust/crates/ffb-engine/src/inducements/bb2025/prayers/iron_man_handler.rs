@@ -64,10 +64,13 @@ impl PlayerSelectorTrait for IronManPlayerSelector {
         // so this consumes ZERO game dice; and Java re-shuffles the WHOLE remaining list once per
         // pick, which is a different permutation sequence from shuffling once and truncating.
         let mut selected: Vec<String> = Vec::new();
-        let picks = (nr_of_players as usize).min(eligible.len());
-        for _ in 0..picks {
+        // Java's bound is `i < Math.min(amount, available.size())` with `available` SHRINKING in
+        // the loop (see bb2020 player_selector.rs).
+        let mut i = 0usize;
+        while i < (nr_of_players as usize).min(eligible.len()) {
             ffb_model::util::java_random::collections_shuffle(&mut eligible, collections_rng);
             selected.push(eligible.remove(0).to_string());
+            i += 1;
         }
         selected
     }

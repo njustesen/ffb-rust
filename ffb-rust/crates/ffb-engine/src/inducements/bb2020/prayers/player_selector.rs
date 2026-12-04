@@ -65,12 +65,46 @@ impl PlayerSelectorTrait for PlayerSelector {
         //   2. the shape — Java re-shuffles the WHOLE remaining list once per pick and always takes
         //      element 0, which is a different permutation sequence from shuffling once.
         let mut selected: Vec<String> = Vec::new();
-        let picks = (nr_of_players as usize).min(eligible.len());
-        for _ in 0..picks {
+        //   3. the bound — `Math.min(amount, available.size())` is re-read every pass while
+        //      `available` shrinks, so 3 wanted of 3 eligible picks 2, of 4 picks 2, and only 5 or
+        //      more eligible gives all 3 (old_world_alliance + Skrorg v chaos bb2020 seed 18:
+        //      Bad Habits on three eligible players gave Loner to two in Java, three in Rust).
+        let mut i = 0usize;
+        while i < (nr_of_players as usize).min(eligible.len()) {
             ffb_model::util::java_random::collections_shuffle(&mut eligible, collections_rng);
             selected.push(eligible.remove(0));
+            i += 1;
         }
         selected
+    }
+}
+
+#[cfg(test)]
+mod shrinking_bound_tests {
+    use super::*;
+    use ffb_model::enums::{PlayerState, Rules, PS_STANDING};
+    use ffb_model::types::FieldCoordinate;
+    use crate::step::framework::test_team;
+    use crate::inducements::mixed::prayers::player_selector::PlayerSelector as PlayerSelectorTrait;
+
+    /// Java `PlayerSelector.selectPlayers`: `for (i = 0; i < Math.min(amount, available.size()); i++)`
+    /// with `available.remove(0)` in the body.
+    #[test]
+    fn the_pick_count_follows_javas_shrinking_bound() {
+        for (eligible, wanted, picked) in [(3, 3, 2), (4, 3, 2), (5, 3, 3), (6, 3, 3), (2, 3, 1), (1, 3, 1), (3, 1, 1), (3, 2, 2)] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);
+            game.turn_mode = TurnMode::Regular;
+            for n in 0..eligible {
+                let id = format!("h{n}");
+                game.team_home.players.push(ffb_model::model::player::Player { id: id.clone(), ..Default::default() });
+                game.field_model.set_player_coordinate(&id, FieldCoordinate::new(5, n));
+                game.field_model.set_player_state(&id, PlayerState::new(PS_STANDING));
+            }
+            let mut rng = JavaRandom::new(1);
+            let team_id = game.team_home.id.clone();
+            let got = PlayerSelector::new().select_players(&game, &team_id, wanted, &mut rng, &[]);
+            assert_eq!(got.len(), picked, "{wanted} wanted of {eligible} eligible");
+        }
     }
 }
 
