@@ -73,10 +73,10 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
 **Next concrete steps, in order:**
 1. ~~Rust unit tests for the gate-only fixes~~: R7.4, closed.
 2. R0.2, R0.2b, R0.3 (ledgers and the carry-over table).
-3. R4.2k: in bb2020 / bb2025 the blitz's CLIENT_BLOCK is answered at StepInitMoving
-   (`continue_blitz_with_block`) where Java waits at the second StepInitSelecting. (The bb2016
-   blitz is done, R4.2i/j.) Small leftovers: commitTargetSelection in StepBalefulHex and the
-   bb2020 Blood Lust path.
+3. R4.2 leftovers: R4.2a's gate (a prayer firing in bb2025 needs `FFB_INDUCEMENT_CASH` and
+   `--coverage-bias`; bb2020 Cheering Fans), R4.2c's line-by-line reading of the gate-resolved
+   twins, commitTargetSelection in StepBalefulHex, the bb2020 Blood Lust path. The blitz in
+   Java's commands is done in all three editions (R4.2h-k).
 4. R4.3 to R4.6. `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
    accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
    is the union over the editions and wrong where the classes differ; 86 such triples are
@@ -403,10 +403,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     - gate (5 seeds, heuristic): bb2016 orc, dwarf, human, chaos, dwarf:elf + bb2020 orc:skaven +
       bb2025 human 35/35, reports identical, blitzMove reports in every bb2016 game with equal
       counts; random control bb2016 orc + human 10/10.
-  - [ ] **R4.2k bb2020 / bb2025 second command**: after SelectBlitzTarget the CLIENT_BLOCK is
-    answered at StepInitSelecting with BLITZ dispatched (bb2025 `StepInitSelecting.java:229-243`)
-    instead of StepInitMoving after an automatic BLITZ_MOVE (`continue_blitz_with_block`). Done:
-    unit tests, smoke green.
+  - [x] **R4.2k bb2020 / bb2025 second command** (closed 2026-12-04, `eb931d5a9`): on a blitz's
+    second pass (BLITZ_MOVE, target selected) StepInitSelecting now waits with a move prompt, and
+    the ported CLIENT_BLOCK arm (bb2020 `StepInitSelecting.java:210-227`, bb2025 `:229-246`)
+    publishes BLOCK_DEFENDER_ID, the block-kind flags and USE_ALTERNATE_LABEL and dispatches
+    BLITZ (BLOCK without a selection); `continue_blitz_with_block` is gone. The random agent
+    confirms (ends the action) when the selected victim is off the pitch, as ParityRunner.
+    Tests from the Java arm; gate 65/65 heuristic over both editions (goblin and Grashnak
+    included), random 15/15, equal blitz counts. Gored by the Bull did not fire in the gate; its
+    arm is held by unit tests.
 - [ ] **R4.3 Skill behaviours, one file per edition as Java.** Rust has 11 / 12 / 33 / 8 files
   (bb2016 / bb2020 / bb2025 / mixed) against Java's 34 / 39 / 40 / 14. No file *(verify)*: bb2016
   Leap, SafeThrow, Swarming, Dodge, AgilityIncrease, StrengthIncrease; bb2020 AbstractPass,
@@ -1562,4 +1567,10 @@ stay red in `verdicts.log` until then and do not hold up cert16.
   is dropped; the CLIENT_BLOCK is answered by bb2016 StepInitSelecting and dispatches BLOCK.
 - R4.2h's arms accepted an empty path; fixed in all six with tests.
 - Gate: 35/35 heuristic (5 seeds x 7 cells), random bb2016 orc + human 10/10, reports identical.
+
+### 2026-12-04/05 night: R4.2k (`eb931d5a9`)
+
+- bb2020 / bb2025 StepInitSelecting no longer continues a blitz on its own: the second pass
+  waits, the CLIENT_BLOCK arm (new in Rust) dispatches BLITZ. Gate 65/65 + random 15/15, blitz
+  counts equal. Not reached in the gate: Gored by the Bull (Grashnak, 5 seeds); unit tests hold it.
 
