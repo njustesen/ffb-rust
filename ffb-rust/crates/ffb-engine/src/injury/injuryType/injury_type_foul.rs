@@ -235,10 +235,22 @@ pub(crate) fn foul_injury_roll(ctx: &mut InjuryContext, game: &Game, rng: &mut G
             if dirty_player_on_armour && leaked.name == "Dirty Player" {
                 continue;
             }
+            if sneaky_pair_spent_on_armour(ctx) && leaked.name == "A Sneaky Pair" {
+                continue;
+            }
             ctx.add_injury_modifier(leaked);
         }
     }
     do_injury_roll_for_player(rng, ctx, game, defender_id);
+}
+
+/// Java `ASneakyPair` injury modifier `appliesToContext`, last conjunct:
+/// `Arrays.stream(context.getInjuryContext().getArmorModifiers()).noneMatch(mod ->
+/// mod.isRegisteredToSkillWithProperty(affectsEitherArmourOrInjuryWithPartner))`. The +1 goes on
+/// the armour roll or on the injury roll, never on both. A Sneaky Pair is the only skill with
+/// that property, and the context keeps modifiers by name.
+pub(crate) fn sneaky_pair_spent_on_armour(ctx: &InjuryContext) -> bool {
+    ctx.armor_modifiers.iter().any(|m| m.name == "A Sneaky Pair")
 }
 
 #[cfg(test)]
@@ -439,6 +451,29 @@ mod tests {
         // second pass, so it must appear AFTER it. Before the general port it never appeared at all.
         assert_eq!(names, vec!["Dirty Player", "A Sneaky Pair"],
             "sneaky pair must be spent last, only after the first pass failed to break armour");
+    }
+
+    /// Java `ASneakyPair`: the injury +1 applies only if no armour modifier of the skill was
+    /// spent (amazon + Dribl and Drull v high_elf bb2025 seed 9: Rust added it to both rolls).
+    #[test]
+    fn sneaky_pair_goes_on_the_armour_roll_or_on_the_injury_roll() {
+        let game = sneaky_pair_game(13);
+        let mut t = InjuryTypeFoul::new();
+        let mut rng = GameRng::new(1);
+        t.armour_roll(&game, &mut rng, Some("attacker"), "defender", true);
+        assert!(t.ctx.armor_modifiers.iter().any(|m| m.name == "A Sneaky Pair"));
+        t.injury_roll(&game, &mut rng, Some("attacker"), "defender");
+        assert!(!t.ctx.injury_modifiers.iter().any(|m| m.name == "A Sneaky Pair"),
+            "spent on armour, so not on injury: {:?}", t.ctx.injury_modifiers.iter().map(|m| m.name).collect::<Vec<_>>());
+
+        // Not spent on armour (the first pass broke it): the injury roll gets it.
+        let game = sneaky_pair_game(2);
+        let mut t = InjuryTypeFoul::new();
+        let mut rng = GameRng::new(1);
+        t.armour_roll(&game, &mut rng, Some("attacker"), "defender", true);
+        assert!(!t.ctx.armor_modifiers.iter().any(|m| m.name == "A Sneaky Pair"));
+        t.injury_roll(&game, &mut rng, Some("attacker"), "defender");
+        assert!(t.ctx.injury_modifiers.iter().any(|m| m.name == "A Sneaky Pair"));
     }
 
     #[test]

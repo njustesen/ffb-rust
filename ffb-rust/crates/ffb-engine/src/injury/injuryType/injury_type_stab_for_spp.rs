@@ -63,7 +63,13 @@ impl ModificationAwareInjuryType for InjuryTypeStabForSpp {
                 let attacker = attacker_id.and_then(|aid| game.player(aid));
                 let factory = InjuryModifierFactory::new(game.rules);
                 for m in factory.find_injury_modifiers(game, attacker, defender, true, false, false) {
-                    self.ctx.add_injury_modifier(leak_injury_modifier(m.as_ref(), attacker, defender, game.rules));
+                    let leaked = leak_injury_modifier(m.as_ref(), attacker, defender, game.rules);
+                    // Java ASneakyPair: not on the injury roll once spent on the armour roll.
+                    if leaked.name == "A Sneaky Pair"
+                        && super::injury_type_foul::sneaky_pair_spent_on_armour(&self.ctx) {
+                        continue;
+                    }
+                    self.ctx.add_injury_modifier(leaked);
                 }
             }
         }
