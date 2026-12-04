@@ -63,20 +63,26 @@ come from the fixed build and are new work. Engine commits after `5ec1da263` are
 cert15.
 
 Next concrete steps, in order:
-0. (2026-12-04 morning) cert15's game suites are green and its view-cross suite is at
-   484 / 4012. The head has 17 parity fixes cert15 does not have. Decide by cost: either
-   finish view-cross for cert15 and write its manifest, or freeze **cert16** from the head
-   (exe + the same jar) and run the whole chain again; the second is the one that certifies
-   the code as it is. Before freezing: `star_seeds.py` on the rest of `jobs3/w1.txt` with a
-   head exe (2,556 cells, about 17 hours on five cores, resumable), fix what it finds.
+0. (2026-12-04 evening) `star_seeds.py` runs on the rest of the star schedule with TWO
+   workers (`--mask 0xF800` and `--mask 0x07C0`, job files `jobs4/a.txt` and `jobs4/b.txt`,
+   roots `gate5a` / `gate5b`, one shared `verdicts.log`, `--until 9`), exe
+   `D:/ffb_star/bin/ffb-parity-seeds5.exe` = `9cccfe8c7`. About 10 s per cell per worker.
+   To resume: the same two commands (Log, this evening). Verdict lines 1457-1750 came from
+   `seeds4` (`afb3ca7c5`): re-gate such a red on the head before reading it. When the file is
+   through and every red is green on the head, freeze **cert16** from the head (exe + the
+   cert15 jar, the Java tree is unchanged) and run the whole chain; cert15 stays what it is
+   (game suites green on `5ec1da263`, view-cross 1700 / 4012, no manifest).
 1. cert15: tally, fix reds (Rust only), ledger (`skill_ledger.py run`, then `--kinds skill`,
    then `report`), manifest + README.
-2. **The single-command blitz** (the last R4.2g row and the reason `bb2025/Select` lists a
-   FOUL_APPEARANCE that Java does not): Java resolves a blitz in two commands
-   (CLIENT_ACTING_PLAYER → SELECT_BLITZ_TARGET sequence, then CLIENT_BLOCK → BlitzBlock); the
-   agents' folded command skips the first, and `step/bb20xx/../step_end_selecting.rs` rebuilds
-   its activation by hand ("Rust bridging"). Make both agents send Java's two commands in the
-   three editions, delete the bridge and the IN_SELECT copy, re-cert.
+2. ~~The single-command blitz~~ closed 2026-12-04 (`8399b91db`) for bb2020 and bb2025: the
+   agents already sent Java's commands there, the bridge and the IN_SELECT copy were dead
+   and are removed, `check_generator_ports.py` is 77 of 77. **Left:** (a) bb2016 still folds
+   the blitz target into the activation and stores BLITZ_MOVE as `PlayerAction::Blitz`
+   (`bb2016/move_/step_init_selecting.rs`, the agents' bb2016 arms); Java's harness sends
+   ACTING_PLAYER(BLITZ_MOVE), CLIENT_BLITZ_MOVE, CLIENT_BLOCK. (b) bb2020 / bb2025: the
+   blitz's CLIENT_BLOCK is answered at StepInitMoving after an automatic BLITZ_MOVE
+   (`continue_blitz_with_block`), where Java waits at the second StepInitSelecting and
+   dispatches BLITZ. Same dice and reports; the step lists differ.
 3. `check_step_parameters.py` without `--java-only`: 146 keys only Rust accepts and 192 only
    Rust publishes. Many are Java skill behaviours that Rust carries inline; the rest are
    leftovers of the time one step served three editions (bb2025 InitScatterPlayer still takes
@@ -1334,3 +1340,37 @@ failed catch (`successfulWithBlastIt`, `usingBlastIt == null`), and bb2020 / bb2
 StepResolvePass sends an accurate pass to a catcher without tackle zones as
 CATCH_ACCURATE_PASS_EMPTY_SQUARE where Java sends CATCH_MISSED_PASS when the catcher id is
 set. Both are read differences, no seed shows them yet.
+
+### 2026-12-04 evening: the bridge removed, the star schedule resumed on two workers
+
+`star_seeds.py` got `--mask`, so two workers run on disjoint cores and job files (ten cores,
+about 6 cells a minute together). 2,556 cells were left at 17:25; the first 294 of them ran on
+`seeds4` (`afb3ca7c5`), the rest on `seeds5` (`9cccfe8c7`). Reds so far, each 20 / 20 on the
+head afterwards:
+
+| cell (seed) | cause | commit |
+|---|---|---|
+| amazon + Dribl and Drull v high_elf + Akhorne bb2025 (9); undead + Skrull v slann_fumbbl + Dribl bb2025 | A Sneaky Pair's +1 went on the armour roll AND the injury roll of a foul / stab; Java's injury modifier has `noneMatch(affectsEitherArmourOrInjuryWithPartner)` on the armour modifiers | `ee007fee2` |
+| lizardman + Quetzal v goblin + Fungus bb2016 (15) | cancel lookups read the union of the editions' skill tables: bb2016 Ball and Chain "cancelled" Fend. `UtilCards::*_in(player, rules, ..)`, 15 engine call sites | `9cccfe8c7` |
+| bretonnian + Karla v old_world_alliance_ogre + Cindy bb2025 (19) | bb2025 StepSteadyFooting with a success label published END_TURN = false for ANY player; Java only for the acting team. It undid a bomb's turnover | `9cccfe8c7` |
+
+Other changes:
+- `6d1b41ec0` StepResolvePass (bb2020, bb2025): an accurate pass to a declared catcher
+  without tackle zones publishes CATCH_MISSED_PASS / CATCH_BOMB (one of the two read
+  differences of the night; both modes take the same arm of the catch step).
+- `8399b91db` **the blitz bridge**. A survey showed the agents already send Java's commands
+  in bb2020 / bb2025 (ActivatePlayer -> BLITZ_SELECT -> SelectBlitzTarget, SelectPlayer,
+  Block). A probe in the bridge arm of StepEndSelecting and in the FOUL_APPEARANCE(IN_SELECT)
+  copy fired 0 times in 50 games (nurgle, goblin, ogre, vampire; bb2020 and bb2025). Removed:
+  the hand-built activation + FOUL_APPEARANCE + DUMP_OFF + `blitz_used` in both
+  StepEndSelecting twins (now Java's `case BLITZ`), the copy in `generator/bb2025/select.rs`
+  (which now always passes BLOCK_TARGETS, as Java), `in_select` in the mixed and the bb2016
+  StepFoulAppearance, both KNOWN lists. Gate: 13 cells x 20 seeds in three editions.
+- The other read difference stays open and belongs to R3.2: the catch step skips Java's
+  Blast It! dialog after a failed catch. Java reaches it only when the thrower's coach
+  DECLINES the Blast It! re-roll of the Hail Mary scatter without "never use"
+  (`usingBlastIt == null`); both agents always use it.
+
+A lesson for the next union-table bug: `SkillId::properties()` is the union over the
+editions and is wrong wherever the classes differ; `properties_for(rules)` is Java. The
+remaining callers of the union are worth a pass (R4.3).
