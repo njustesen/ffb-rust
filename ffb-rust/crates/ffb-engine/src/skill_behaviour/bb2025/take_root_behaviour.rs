@@ -161,6 +161,10 @@ impl StepModifierTrait for TakeRootStepModifier {
         }
 
         // Java: minimumRollConfusion(true) = 2 (always good_conditions=true for TakeRoot)
+        // Java: step.commitTargetSelection() right before the roll (`if (doRoll) {`).
+        if let Some(ts) = game.field_model.target_selection_state.as_mut() {
+            ts.commit();
+        }
         let roll = rng.d6();
         let minimum_roll = minimum_roll_confusion(true);
         // Java `TakeRootBehaviour` uses DiceInterpreter.isSkillRollSuccessful: a natural 6 always succeeds and a

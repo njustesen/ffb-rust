@@ -133,6 +133,10 @@ impl StepModifierTrait for ReallyStupidStepModifier {
             return false;
         }
 
+        // Java: step.commitTargetSelection() right before the roll (`if (doRoll) {`).
+        if let Some(ts) = game.field_model.target_selection_state.as_mut() {
+            ts.commit();
+        }
         let roll = rng.d6();
         // Java `ReallyStupidBehaviour` uses DiceInterpreter.isSkillRollSuccessful: a natural 6 always succeeds and a
         // natural 1 always fails, whatever the target. Only differs from a bare `>=` when the target

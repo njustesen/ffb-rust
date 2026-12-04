@@ -179,6 +179,10 @@ impl StepTakeRoot {
         }
 
         // Java: int roll = rollSkill(); int minimumRoll = DiceInterpreter.minimumRollConfusion(true)
+        // Java: step.commitTargetSelection() right before the roll (`if (doRoll) {`).
+        if let Some(ts) = game.field_model.target_selection_state.as_mut() {
+            ts.commit();
+        }
         let roll = rng.d6();
         // Java: actingPlayer.markSkillUsed(skill) — per-activation, pairing with hasUnusedSkill above.
         game.acting_player.used_skills.insert(ffb_model::enums::SkillId::TakeRoot);

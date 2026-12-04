@@ -210,6 +210,10 @@ impl StepBloodLust {
         let skill_value = game.player(&acting_id)
             .map(|p| p.get_skill_value_int(SkillId::BloodLust, 2))
             .unwrap_or(2);
+        // Java: step.commitTargetSelection() right before the roll (`if (doRoll) {`).
+        if let Some(ts) = game.field_model.target_selection_state.as_mut() {
+            ts.commit();
+        }
         let roll = rng.d6();
         let min_roll = minimum_roll_blood_lust_with(skill_value, good_conditions);
         // Java `BloodLustBehaviour` uses DiceInterpreter.isSkillRollSuccessful: a natural 6 always succeeds and a
