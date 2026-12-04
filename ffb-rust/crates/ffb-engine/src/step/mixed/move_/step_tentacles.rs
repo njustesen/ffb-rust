@@ -1,34 +1,17 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.step.mixed.move.StepTentacles` +
-/// inline of `com.fumbbl.ffb.server.skillbehaviour.bb2020.TentaclesBehaviour` /
-/// `com.fumbbl.ffb.server.skillbehaviour.bb2025.TentaclesBehaviour` (byte-identical to each
-/// other except for the extra `hasBlocked` trigger condition, BB2020-only).
+/// 1:1 translation of `com.fumbbl.ffb.server.step.mixed.move.StepTentacles` (BB2020 + BB2025).
 ///
-/// Handles the TENTACLES skill check during movement.  When the acting player moves out of
-/// the tackle zone of an opponent with Tentacles, that opponent may attempt to grab the mover
-/// with a strength contest (rolled by the *Tentacles player*, unlike BB2016 where the
-/// *escaping player* rolls).
+/// The step holds the state and calls the skill hooks; the check is the edition's
+/// TentaclesBehaviour (`skill_behaviour::bb2025::tentacles_behaviour`,
+/// `skill_behaviour::bb2020::tentacles_behaviour`).
 ///
-/// Init parameters (mandatory): GOTO_LABEL_ON_SUCCESS (unused by BB2020/2025 behaviour --
-/// carried over 1:1 from Java, which never reads `state.goToLabelOnSuccess` in
-/// `handleExecuteStepHook`; the step always resolves via NEXT_STEP).
-/// Incoming parameters: COORDINATE_FROM.
-/// Incoming command: CLIENT_PLAYER_CHOICE (PlayerChoiceMode.TENTACLES).
-///
-/// BB2020 vs BB2025:
-/// - BB2020 also triggers Tentacles when `actingPlayer.hasBlocked() && coordinateFrom != null`
-///   (blitz-into-tentacles-zone case); BB2025 only checks dodging/jumping.
-/// - Otherwise the roll logic (1d6, min_roll = max(6 - stDifference, 2), re-roll offered to
-///   the *defender*/Tentacles player) is identical between the two editions.
-use ffb_model::enums::{ReRollSource, Rules, SkillId};
+/// Init parameters (mandatory): GOTO_LABEL_ON_SUCCESS (never read by the behaviours, kept 1:1).
+/// Incoming parameters: COORDINATE_FROM. Incoming command: CLIENT_PLAYER_CHOICE (TENTACLES).
 use ffb_model::model::game::Game;
-use ffb_model::model::re_rolled_action::ReRolledAction;
 use ffb_model::util::rng::GameRng;
-use ffb_model::util::util_player::UtilPlayer;
 use crate::action::Action;
+use crate::skill_behaviour::dispatch;
 use crate::step::abstract_step_with_re_roll::ReRollState;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
-use crate::util::util_server_player_move::UtilServerPlayerMove;
 
 /// Java: `StepTentacles.StepState` — all step-local state collected in one place.
 #[derive(Debug, Default)]
@@ -39,6 +22,15 @@ pub struct StepTentaclesState {
     pub coordinate_from: Option<ffb_model::types::FieldCoordinate>,
     /// Java: `state.usingTentacles` — `None` = not yet decided.
     pub using_tentacles: Option<bool>,
+}
+
+/// What the hooks read and write: the step's state and its re-roll fields (Java passes the step
+/// and its StepState), and the outcome the hook decided.
+#[derive(Debug, Default)]
+pub struct StepTentaclesHookState {
+    pub state: StepTentaclesState,
+    pub re_roll_state: ReRollState,
+    pub outcome: Option<StepOutcome>,
 }
 
 /// Java: `StepTentacles` (mixed/move, BB2020 + BB2025).
@@ -53,214 +45,17 @@ pub struct StepTentacles {
 impl StepTentacles {
     pub fn new() -> Self { Self::default() }
 
+    /// Java: `getGameState().executeStepHooks(this, state)`; the edition's TentaclesBehaviour.
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java TentaclesBehaviour.handleExecuteStepHook: UtilServerDialog.hideDialog(step.getGameState())
-        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
-        // Java: if (state.usingTentacles == null) { ... find tentacles players ... }
-        if self.state.using_tentacles.is_none() {
-            // Java bb2020: actingPlayer.isDodging() || actingPlayer.isJumping()
-            //   || (actingPlayer.hasBlocked() && state.coordinateFrom != null)
-            // Java bb2025: actingPlayer.isDodging() || actingPlayer.isJumping()
-            let blocked_trigger = game.rules == Rules::Bb2020
-                && game.acting_player.has_blocked
-                && self.state.coordinate_from.is_some();
-            if game.acting_player.dodging || game.acting_player.jumping || blocked_trigger {
-                if let Some(coord_from) = self.state.coordinate_from {
-                    let actor_id = game.acting_player.player_id.clone().unwrap_or_default();
-                    // Java: UtilPlayer.findAdjacentOpposingPlayersWithSkill(game, state.coordinateFrom, skill, false)
-                    // The lookup is centred on the mover's `coordinateFrom`, not the acting
-                    // player's current/destination square.
-                    let tentaclers: Vec<String> = UtilPlayer::find_adjacent_opposing_players_with_skill(
-                        game,
-                        &actor_id,
-                        coord_from,
-                        SkillId::Tentacles,
-                        false,
-                    ).into_iter().cloned().collect();
-
-                    if !tentaclers.is_empty() {
-                        // Java: teamId = isHomePlaying ? teamAway : teamHome; descriptionArray[i] =
-                        // "(n ST advantage)" / "(equal ST)" / "(n ST disadvantage)" from
-                        // playerArray[i].getStrengthWithModifiers() - actingPlayer.getStrength();
-                        // UtilServerDialog.showDialog(step.getGameState(), new DialogPlayerChoiceParameter(
-                        //   teamId, TENTACLES, playerArray, descriptionArray, 1), !actingTeam.getId().equals(teamId))
-                        let (team_id, acting_team_id) = if game.home_playing {
-                            (game.team_away.id.clone(), game.team_home.id.clone())
-                        } else {
-                            (game.team_home.id.clone(), game.team_away.id.clone())
-                        };
-                        let acting_strength = game.acting_player.strength;
-                        let descriptions: Vec<String> = tentaclers.iter().map(|id| {
-                            let st = game.player(id).map(|p| p.strength_with_modifiers()).unwrap_or(0);
-                            let attribute_diff = st - acting_strength;
-                            if attribute_diff > 0 {
-                                format!("({} ST advantage)", attribute_diff)
-                            } else if attribute_diff == 0 {
-                                "(equal ST)".to_string()
-                            } else {
-                                format!("({} ST disadvantage)", attribute_diff.abs())
-                            }
-                        }).collect();
-                        let stop_timer = acting_team_id != team_id;
-                        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-                            game,
-                            ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
-                                ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
-                                    team_id: Some(team_id),
-                                    player_choice_mode: Some(ffb_model::model::player_choice_mode::PlayerChoiceMode::TENTACLES.get_name().to_string()),
-                                    player_ids: tentaclers.clone(),
-                                    descriptions,
-                                    max_selects: 1,
-                                    min_selects: 0,
-                                },
-                            ),
-                            stop_timer,
-                        );
-                        let prompt = ffb_model::prompts::AgentPrompt::PlayerChoice {
-                            eligible_players: tentaclers,
-                            reason: "TENTACLES".into(),
-                            descriptions: vec![],
-                        };
-                        return StepOutcome::cont().with_prompt(prompt);
-                    } else {
-                        self.state.using_tentacles = Some(false);
-                    }
-                } else {
-                    self.state.using_tentacles = Some(false);
-                }
-            } else {
-                self.state.using_tentacles = Some(false);
-            }
-        }
-
-        // Java: if (state.usingTentacles != null) { ... roll or next step ... }
-        if let Some(using) = self.state.using_tentacles {
-            let mut do_next_step = true;
-
-            if using {
-                if let Some(ref defender_id) = game.defender_id.clone() {
-                    if game.player(defender_id).is_some() {
-                        let re_rolled = self.re_roll_state.re_rolled_action.as_ref()
-                            .map(|a| a.name.as_str()) == Some("TENTACLES");
-                        let mut roll_tentacles = true;
-
-                        if re_rolled {
-                            if let Some(ref source) = self.re_roll_state.re_roll_source.clone() {
-                                // BB2020/2025: re-roll is offered to and consumed by the
-                                // *defender* (the Tentacles player), not the acting player.
-                                if !use_reroll(game, source, defender_id, rng) {
-                                    roll_tentacles = false;
-                                    self.state.using_tentacles = Some(false);
-                                }
-                            } else {
-                                roll_tentacles = false;
-                                self.state.using_tentacles = Some(false);
-                            }
-                        }
-
-                        if roll_tentacles {
-                            let roll = rng.d6();
-                            let defender_st = game.player(defender_id)
-                                .map(|p| p.strength_with_modifiers())
-                                .unwrap_or(0);
-                            let actor_id = game.acting_player.player_id.clone().unwrap_or_default();
-                            let actor_st = game.player(&actor_id)
-                                .map(|p| p.strength_with_modifiers())
-                                .unwrap_or(0);
-                            let st_difference = defender_st - actor_st;
-                            let min_roll = (6 - st_difference).max(2);
-                            // Java `TentaclesBehaviour` uses DiceInterpreter.isSkillRollSuccessful: a natural 6 always succeeds and a
-        // natural 1 always fails, whatever the target. Only differs from a bare `>=` when the target
-        // leaves 2..6, which is exactly when it matters.
-        let successful = crate::dice_interpreter::DiceInterpreter::is_skill_roll_successful(roll, min_roll);
-
-                            // Java: `boolean reRolled = ((getReRolledAction() == TENTACLES) &&
-                            //   (getReRollSource() != null))` — recomputed here (distinct from
-                            //   the `re_rolled` gate above, which only checked the action name
-                            //   before the reroll was consumed).
-                            let re_rolled_for_report = self.re_roll_state.re_rolled_action.as_ref()
-                                .map(|a| a.name.as_str()) == Some("TENTACLES")
-                                && self.re_roll_state.re_roll_source.is_some();
-
-                            // Java: `step.getResult().addReport(new ReportTentaclesShadowingRoll(
-                            //   skill, game.getDefenderId(), roll, successful, minimumRoll, reRolled))`
-                            // — unconditional, right after the roll (previously missing entirely).
-                            game.report_list.add(ffb_model::report::mixed::report_tentacles_shadowing_roll::ReportTentaclesShadowingRoll::new(
-                                Some(SkillId::Tentacles),
-                                Some(defender_id.clone()),
-                                roll,
-                                successful,
-                                min_roll,
-                                re_rolled_for_report,
-                            ));
-
-                            if !successful {
-                                if self.re_roll_state.re_rolled_action.as_ref().map(|a| a.name.as_str()) != Some("TENTACLES") {
-                                    // Java bb2020/bb2025 `TentaclesBehaviour:104` asks for
-                                    // `game.getDefender()` — the TENTACLES player, on the non-acting
-                                    // team, whom `isTeamReRollAvailable` refuses. Same fix and same
-                                    // reason as Shadowing above; bb2016's twin asks for the acting
-                                    // player (its roll is the dodger's escape) and keeps that.
-                                    let tentacle_offer = if game.rules == ffb_model::enums::Rules::Bb2016 {
-                                        ask_for_reroll_if_available(game, "TENTACLES", min_roll, false)
-                                    } else {
-                                        crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
-                                            game, game.defender_id.clone().as_deref(), "TENTACLES", min_roll, false)
-                                    };
-                                    if let Some(prompt) = tentacle_offer {
-                                        self.re_roll_state.re_rolled_action = Some(ReRolledAction::new("TENTACLES"));
-                                        // The offer carries the real source (a skill re-roll or TRR);
-                                        // Java takes it from the client's reply to that dialog.
-                                        if let ffb_model::prompts::AgentPrompt::ReRollOffer { ref source, .. } = prompt {
-                                            self.re_roll_state.re_roll_source = Some(source.clone());
-                                        }
-                                        do_next_step = false;
-                                        return StepOutcome::cont().with_prompt(prompt);
-                                    } else {
-                                        self.state.using_tentacles = Some(false);
-                                    }
-                                } else {
-                                    self.state.using_tentacles = Some(false);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if do_next_step {
-                let held = self.state.using_tentacles == Some(true);
-                if held {
-                    // Tentacles wins: hold the mover in place, cancel dodging/jumping,
-                    // move actor back to coordinateFrom.
-                    game.acting_player.dodging = false;
-                    game.acting_player.set_jumping(false);
-                    game.acting_player.held_in_place = true;
-                    UtilServerPlayerMove::update_move_squares(game, false);
-                    if let Some(coord) = self.state.coordinate_from {
-                        if let Some(actor_id) = game.acting_player.player_id.clone() {
-                            let has_ball = UtilPlayer::has_ball(game, &actor_id);
-                            game.field_model.set_player_coordinate(&actor_id, coord);
-                            if has_ball {
-                                game.field_model.ball_coordinate = Some(coord);
-                            }
-                        }
-                    }
-                }
-                if let Some(last_defender_id) = game.last_defender_id.clone() {
-                    game.defender_id = Some(last_defender_id);
-                    game.last_defender_id = None;
-                }
-                // Java: step.publishParameter(StepParameter.from(COORDINATE_FROM, null)) -- the
-                // held mover left no square, so the steps behind (Shadowing) see none.
-                if held {
-                    return StepOutcome::next().publish(StepParameter::CoordinateFrom(None));
-                }
-                return StepOutcome::next();
-            }
-        }
-
-        StepOutcome::next()
+        let mut hs = StepTentaclesHookState {
+            state: std::mem::take(&mut self.state),
+            re_roll_state: std::mem::take(&mut self.re_roll_state),
+            outcome: None,
+        };
+        dispatch::execute_step_hooks(game, rng, StepId::Tentacles, &mut hs);
+        self.state = hs.state;
+        self.re_roll_state = hs.re_roll_state;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -314,7 +109,8 @@ impl Step for StepTentacles {
 mod tests {
     use super::*;
     use crate::step::framework::{test_team, StepAction};
-    use ffb_model::enums::Rules;
+    use ffb_model::enums::{ReRollSource, Rules, SkillId};
+    use ffb_model::model::re_rolled_action::ReRolledAction;
     use ffb_model::model::game::Game;
     use ffb_model::util::rng::GameRng;
     use ffb_model::types::FieldCoordinate;
