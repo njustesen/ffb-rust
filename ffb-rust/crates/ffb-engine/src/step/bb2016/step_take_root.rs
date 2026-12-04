@@ -16,6 +16,8 @@ pub struct StepTakeRootHookState {
     pub re_rolled_action: Option<String>,
     pub re_roll_source: Option<String>,
     pub old_player_state: Option<PlayerState>,
+    /// Java `state.status`.
+    pub status: TakeRootStatus,
     pub outcome: Option<StepOutcome>,
     pub updated_re_rolled_action: Option<String>,
     pub updated_re_roll_source: Option<String>,
@@ -51,8 +53,9 @@ pub struct StepTakeRoot {
 }
 
 /// Mirrors Java ActionStatus for TakeRoot: SUCCESS or WAITING_FOR_RE_ROLL.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TakeRootStatus {
+    #[default]
     Success,
     /// Set when a re-roll offer is outstanding. Driver stays on Continue.
     WaitingForReRoll,
@@ -106,118 +109,21 @@ impl StepTakeRoot {
             return StepOutcome::next();
         }
 
-        // Java: TakeRootBehaviour.handleExecuteStepHook
-        // -----------------------------------------------------------------
-        let player_id = match game.acting_player.player_id.clone() {
-            Some(id) => id,
-            None => return StepOutcome::next(),
+        // Java: `getGameState().executeStepHooks(this, state)`; the edition's TakeRootBehaviour.
+        let mut hs = StepTakeRootHookState {
+            re_rolled_action: self.re_rolled_action.clone(),
+            re_roll_source: self.re_roll_source.clone(),
+            old_player_state: self.old_player_state,
+            status: self.status,
+            outcome: None,
+            updated_re_rolled_action: None,
+            updated_re_roll_source: None,
         };
-
-        // BB2016 ONLY. `bb2016.StepTakeRoot.executeStep` recovers the acting player's tacklezones
-        // before running the hooks:
-        //   `PlayerState playerState = ...getPlayerState(actingPlayer.getPlayer()).recoverTacklezones();
-        //    game.getFieldModel().setPlayerState(actingPlayer.getPlayer(), playerState);`
-        // Neither `bb2020.shared.StepTakeRoot` nor `bb2025.shared.StepTakeRoot` has that line.
-        if let Some(state) = game.field_model.player_state(&player_id) {
-            game.field_model.set_player_state(&player_id, state.recover_tacklezones());
-        }
-
-        // Java: actingPlayer.getOldPlayerState().getBase() == PlayerState.STANDING. Read it from the
-        // ActingPlayer (captured at activation in change_player_action), falling back to the
-        // step-parameter copy, then the conservative STANDING default. A prone Treeman blitzing has
-        // old_player_state=PRONE → started_standing=false → NO Take Root roll (matching Java; wood_elf
-        // seed 1 i=49: Rust was defaulting to STANDING and rolling Take Root twice, shifting block dice).
-        // `startedStanding` is a **BB2025-ONLY** condition. Java's three TakeRootBehaviours differ:
-        //   bb2025: `if (startedStanding && !playerState.isRooted())`
-        //   bb2020: `if (!playerState.isRooted())`
-        //   bb2016: `if (!playerState.isRooted())`
-        // So in bb2016/bb2020 a PRONE player standing up STILL rolls Take Root. Applying the bb2025
-        // condition to every edition silently dropped that d6 for a prone bb2016 Treeman (wood_elf
-        // bb2016 seed 1 step 46: Java rolls Take Root then the stand-up d6; Rust rolled only the
-        // stand-up, shifting every later die in the game).
-        // Java bb2016 TakeRootBehaviour: `if (!playerState.isRooted())`, no startedStanding term.
-        let started_standing = true;
-
-        let is_rooted = game.field_model.player_state(&player_id)
-            .map(|s| s.is_rooted())
-            .unwrap_or(false);
-
-        if !started_standing || is_rooted {
-            // Java: hook returns false → executeStep falls through to NEXT_STEP
-            return StepOutcome::next();
-        }
-
-        // Java: if (reRolledAction == step.getReRolledAction()) { if (source == null || !useReRoll) cancel }
-        //       else { doRoll = hasUnusedSkill(actingPlayer, TakeRoot) }
-        let mut do_roll;
-        if self.re_rolled_action.as_deref() == Some("TAKE_ROOT") {
-            if let Some(ref source_name) = self.re_roll_source.clone() {
-                let source = ReRollSource::new(source_name.as_str());
-                if use_reroll(game, &source, &player_id, rng) {
-                    do_roll = true;
-                } else {
-                    self.status = TakeRootStatus::Success;
-                    return cancel_take_root_player_action(game, &player_id);
-                }
-            } else {
-                // Player declined — cancel
-                self.status = TakeRootStatus::Success;
-                return cancel_take_root_player_action(game, &player_id);
-            }
-        } else {
-            // Java (ALL editions): `doRoll = UtilCards.hasUnusedSkill(actingPlayer, skill)` — the
-            // ACTING PLAYER's per-activation used-skill set. This matters now that bb2016/bb2020 no
-            // longer short-circuit on `startedStanding`: TAKE_ROOT appears in BOTH the Select and the
-            // Move sequence, so without the unused-skill check one activation would roll it TWICE.
-            do_roll = game.player(&player_id)
-                .map(|p| p.has_skill(ffb_model::enums::SkillId::TakeRoot))
-                .unwrap_or(false)
-                && !game.acting_player.used_skills.contains(&ffb_model::enums::SkillId::TakeRoot);
-        }
-
-        if !do_roll {
-            return StepOutcome::next();
-        }
-
-        // Java: int roll = rollSkill(); int minimumRoll = DiceInterpreter.minimumRollConfusion(true)
-        let roll = rng.d6();
-        // Java: actingPlayer.markSkillUsed(skill) — per-activation, pairing with hasUnusedSkill above.
-        game.acting_player.used_skills.insert(ffb_model::enums::SkillId::TakeRoot);
-        let minimum_roll = minimum_roll_confusion(true);
-        let successful = is_skill_roll_successful(roll, minimum_roll);
-
-        // Java: boolean reRolled = (reRolledAction != null) && (reRolledAction == step.getReRolledAction())
-        //         && (step.getReRollSource() != null);
-        //       getResult().addReport(new ReportConfusionRoll(playerId, successful, roll, minimumRoll, reRolled, skill));
-        let report_rerolled = self.re_rolled_action.as_deref() == Some("TAKE_ROOT")
-            && self.re_roll_source.is_some();
-        game.report_list.add(ffb_model::report::report_confusion_roll::ReportConfusionRoll::new(
-            Some(player_id.clone()),
-            successful,
-            roll,
-            minimum_roll,
-            report_rerolled,
-            // Java passes the Skill, which serialises as its display NAME ("Take Root"), not the
-            // class name ("TakeRoot").
-            Some(ffb_model::enums::SkillId::TakeRoot.category_and_name_for(game.rules).1.to_string()),
-        ));
-
-        if successful {
-            self.status = TakeRootStatus::Success;
-            StepOutcome::next()
-        } else {
-            self.status = TakeRootStatus::Success; // may be overridden to WaitingForReRoll below
-            // Java: if (reRolledAction != current && askForReRollIfAvailable) → WAITING_FOR_RE_ROLL
-            if self.re_rolled_action.is_none() {
-                if let Some(prompt) = ask_for_reroll_if_available(game, "TAKE_ROOT", minimum_roll, false) {
-                    self.re_rolled_action = Some("TAKE_ROOT".into());
-                    self.re_roll_source = Some("TRR".into());
-                    self.status = TakeRootStatus::WaitingForReRoll;
-                    return StepOutcome::cont().with_prompt(prompt);
-                }
-            }
-            cancel_take_root_player_action(game, &player_id)
-        }
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::TakeRoot, &mut hs);
+        self.status = hs.status;
+        if let Some(a) = hs.updated_re_rolled_action { self.re_rolled_action = Some(a); }
+        if let Some(src) = hs.updated_re_roll_source { self.re_roll_source = Some(src); }
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -225,7 +131,7 @@ impl StepTakeRoot {
 /// Adjusts the acting player's action back to its base form (BLITZ_MOVE→BLITZ, etc.),
 /// sets going_for_it=true, dodging=false, then marks player rooted in the field model.
 /// Returns the StepOutcome (NEXT_STEP, no extra published parameters).
-fn cancel_take_root_player_action(game: &mut Game, player_id: &str) -> StepOutcome {
+pub fn cancel_take_root_player_action(game: &mut Game, player_id: &str) -> StepOutcome {
     // Java: actingPlayer.setGoingForIt(true); actingPlayer.setDodging(false);
     //
     // …except in BB2016, where the very same line reads `actingPlayer.setGoingForIt(FALSE)`

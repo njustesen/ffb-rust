@@ -11,6 +11,7 @@ pub mod sneaky_git_behaviour;
 pub mod stab_behaviour;
 pub mod stand_firm_behaviour;
 pub mod stat_increase_behaviours;
+pub mod take_root_behaviour;
 pub mod wild_animal_behaviour;
 pub mod wrestle_behaviour;
 
