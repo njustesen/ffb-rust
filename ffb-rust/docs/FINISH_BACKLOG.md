@@ -367,6 +367,33 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Java-to-Java diffs (classes that, like StepPrayer, differ in a report or a factory): they
     shrink the list fast and prove the method before the large ones (StepEndTurn, StepMoveDodge,
     StepInitSelecting, StepApplyKickoffResult).
+  **The blitz in Java's commands (split 2026-12-04).** Java sends a blitz as several client
+  commands in every edition; the Rust agents fold them, and Rust's `Action` cannot even say
+  CLIENT_BLITZ_MOVE (`Action::Move` stands for both CLIENT_MOVE and CLIENT_BLITZ_MOVE; the
+  server maps `ClientBlitzMove` to `Action::Move`, `server_command_handler_factory.rs:1265`).
+  Games and reports match today; the step lists do not. Order of work:
+  - [ ] **R4.2h `Action::BlitzMove { path }`** = Java CLIENT_BLITZ_MOVE. Handled where Java
+    handles it: StepInitSelecting (bb2016 `StepInitSelecting.java:132-141`, bb2020 `:189-198`,
+    bb2025 `:207-216`: MOVE_STACK (bb2020 / bb2025 also MOVE_START), dispatch BLITZ_MOVE) and
+    StepInitMoving (bb2016 `StepInitMoving.java:139-148` publishes MOVE_STACK only while the
+    stack is empty; bb2020 `:146`, bb2025 `:147` add MOVE_START). The server maps
+    `ClientBlitzMove` to it. Done: unit tests from each Java arm, the server mapping test, no
+    agent change yet, smoke green.
+  - [ ] **R4.2i bb2016 agents send Java's three commands**: ACTING_PLAYER(BLITZ_MOVE) with no
+    target, `Action::BlitzMove { path: [] }`, then `Action::Block { defender }` answered at
+    StepInitMoving (bb2016 `step_init_moving.rs:119` already dispatches BLITZ). The target is
+    still chosen when the blitz is declared, so the agents' draw order is unchanged
+    (`ParityRunner.java:2931-2959` sends the same three and uses the declared target).
+    `random_agent.rs:588-614`, the heuristic bb2016 blitz arm, `uniform_agent.rs:207`. Done:
+    smoke and the bb2016 cells with blitzers green, same dice and reports.
+  - [ ] **R4.2j remove the bb2016 fold**: `bb2016/move_/step_init_selecting.rs` dispatching a
+    BLITZ from ActivatePlayer with a folded defender (:285-298) and its no-target deselect
+    (:365-400 for the blitz case); a bb2016 BLITZ_MOVE is stored as `PlayerAction::BlitzMove`,
+    not `Blitz`. Done: unit tests from `StepInitSelecting.java:110-158`, smoke green.
+  - [ ] **R4.2k bb2020 / bb2025 second command**: after SelectBlitzTarget the CLIENT_BLOCK is
+    answered at StepInitSelecting with BLITZ dispatched (bb2025 `StepInitSelecting.java:229-243`)
+    instead of StepInitMoving after an automatic BLITZ_MOVE (`continue_blitz_with_block`). Done:
+    unit tests, smoke green.
 - [ ] **R4.3 Skill behaviours, one file per edition as Java.** Rust has 11 / 12 / 33 / 8 files
   (bb2016 / bb2020 / bb2025 / mixed) against Java's 34 / 39 / 40 / 14. No file *(verify)*: bb2016
   Leap, SafeThrow, Swarming, Dodge, AgilityIncrease, StrengthIncrease; bb2020 AbstractPass,
