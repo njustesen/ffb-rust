@@ -337,6 +337,41 @@ mod tests {
         assert!(injury_ok);
     }
 
+    /// Java bb2016 `StabBehaviour.handleExecuteStepHook` drops a stabbed defender whose armour
+    /// broke with `UtilServerInjury.dropPlayer(step, defender, ApothecaryMode.DEFENDER)`, and
+    /// `dropPlayer` (UtilServerInjury.java:316/341) rolls an `InjuryTypeBallAndChain` injury
+    /// for a victim with placedProneCausesInjuryRoll: two more dice. With the same seed, a Ball
+    /// and Chain victim therefore draws at least two dice more than a plain one.
+    #[test]
+    fn bb2016_a_stabbed_ball_and_chain_player_gets_the_drop_injury_roll() {
+        let seed = seed_for_2d6(12);
+        let count = |skills: Vec<SkillId>| {
+            let mut home = test_team("home", 0);
+            let mut away = test_team("away", 0);
+            add_player(&mut home, "att", 1, vec![SkillId::Stab], 8);
+            add_player(&mut away, "def", 2, skills, 2);
+            let mut game = Game::new(home, away, Rules::Bb2016);
+            game.home_playing = true;
+            game.acting_player.player_id = Some("att".into());
+            game.defender_id = Some("def".into());
+            game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_coordinate("def", FieldCoordinate::new(6, 5));
+            game.field_model.set_player_state("att", PlayerState::new(PS_STANDING).change_active(true));
+            game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+            let mut step = StepStab::new();
+            step.goto_label_on_success = "STAB_HURT".into();
+            step.using_stab = Some(true);
+            let mut rng = GameRng::new(seed);
+            let out = step.start(&mut game, &mut rng);
+            assert!(out.published.iter().any(|p| matches!(p,
+                StepParameter::InjuryResult(r) if r.injury_context().is_armor_broken())));
+            rng.call_count
+        };
+        let plain = count(vec![]);
+        let chained = count(vec![SkillId::BallAndChain]);
+        assert!(chained >= plain + 2, "plain {plain}, ball and chain {chained}");
+    }
+
     #[test]
     fn bb2016_use_injury_modifiers_false_skips_niggling_modifier() {
         // Java: bb2016 constructs `new InjuryTypeStab(false)` — niggling/skill injury modifiers
