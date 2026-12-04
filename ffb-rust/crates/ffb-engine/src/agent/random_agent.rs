@@ -578,16 +578,14 @@ impl Agent for RandomAgent {
                     // through BLITZ_SELECT, and StepSelectBlitzTarget asks for the target with the
                     // SAME single actionRng draw at the SAME stream position (before the negatrait
                     // rolls). Folding it here as well would spend the draw twice. BACKLOG §12.
-                    // BB2016 has NO SelectBlitzTarget step at all - ParityRunner drives it as a
-                    // 3-command blitz (CLIENT_BLITZ_MOVE then CLIENT_BLOCK) and BB2016 has its own
-                    // StepInitSelecting, so no chain prompt ever arrives to supply the target.
-                    // Leaving it unfolded there strands every BB2016 blitz with no defender:
-                    // measured 0/30 rosters, diverging at STEP 1 on nearly all of them, against a
-                    // green main. The agent is shared by all three editions, so the change has to
-                    // be gated rather than global.
-                    PlayerActionChoice::Blitz if gs.game.rules != ffb_model::enums::Rules::Bb2016 => None,
-                    PlayerActionChoice::Blitz
-                    | PlayerActionChoice::Block
+                    // BB2016 has NO SelectBlitzTarget step: ParityRunner sends the declaration,
+                    // then (its CLIENT_BLITZ_MOVE with no squares being dropped by isValidMove)
+                    // the CLIENT_BLOCK, picking the target at that second command with the same
+                    // single actionRng draw (ParityRunner.java:2936-2958). The bb2016 StepInitSelecting
+                    // waits with a move prompt after the declaration, and the Move arm below
+                    // draws the target there.
+                    PlayerActionChoice::Blitz => None,
+                    PlayerActionChoice::Block
                     | PlayerActionChoice::Stab
                     | PlayerActionChoice::Chainsaw
                     | PlayerActionChoice::ProjectileVomit
@@ -870,6 +868,26 @@ impl Agent for RandomAgent {
                     }
                     self.current_activation_is_blitz = false;
                     self.moved_this_activation = true;
+                    // BB2016: this prompt is bb2016 StepInitSelecting waiting after the
+                    // BLITZ_MOVE declaration -- ParityRunner's second phase-2 call, which picks the
+                    // target from the adjacent, coordinate-sorted opponents with one actionRng draw
+                    // and sends CLIENT_BLOCK, or deselects when there is none
+                    // (ParityRunner.java:2951-2958).
+                    if gs.game.rules == ffb_model::enums::Rules::Bb2016
+                        && gs.game.acting_player.player_action == Some(PlayerAction::BlitzMove)
+                    {
+                        let side = if gs.game.home_playing { TeamSide::Home } else { TeamSide::Away };
+                        let targets = legal_block_targets(&gs.game, &player_id, side);
+                        if targets.is_empty() {
+                            return Action::EndPlayerAction;
+                        }
+                        let tidx = self.pick_action(targets.len());
+                        if std::env::var("FFB_TRACE").is_ok() {
+                            eprintln!("RUST_BLOCK_PICK pid={} N={} idx={} def={} arc={} (bb2016 blitz)",
+                                player_id, targets.len(), tidx, targets[tidx], self.action_rng_count);
+                        }
+                        return Action::Block { defender_id: targets[tidx].clone() };
+                    }
                 }
                 // Prone (standing-up) Move: the target was pre-drawn at activation (mirroring Java's
                 // phase-2 sendMoveAction). Reuse it here — no second actionRng draw — then the

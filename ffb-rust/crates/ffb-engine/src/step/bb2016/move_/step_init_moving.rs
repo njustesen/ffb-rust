@@ -118,18 +118,19 @@ impl Step for StepInitMoving {
             }
             Action::BlitzMove { path } => {
                 // Java bb2016 StepInitMoving.java:139-148: CLIENT_BLITZ_MOVE publishes MOVE_STACK
-                // only while no move stack is held (`!ArrayTool.isProvided(fMoveStack)`); bb2016
-                // publishes no MOVE_START for it.
-                if self.move_stack.is_empty() {
+                // only for a valid move (`isValidMove`, false for an empty path:
+                // UtilServerPlayerMove.java:55-58) and while no move stack is held
+                // (`!ArrayTool.isProvided(fMoveStack)`); bb2016 publishes no MOVE_START for it.
+                if !path.is_empty() && self.move_stack.is_empty() {
                     self.move_stack = path.clone();
                     return self.execute_step(game, rng);
                 }
             }
             Action::Block { .. } => {
-                // Java: BLITZ_MOVE + !hasBlocked → dispatchPlayerAction(BLITZ)
+                // Java bb2016 StepInitMoving.java:161-167: BLITZ_MOVE + !hasBlocked →
+                // dispatchPlayerAction(BLITZ); there is no move-stack condition.
                 if player_action == Some(PlayerAction::BlitzMove)
                     && !game.acting_player.has_blocked
-                    && self.move_stack.is_empty()
                 {
                     return self.dispatch_player_action(PlayerAction::Blitz);
                 }

@@ -114,9 +114,11 @@ impl Step for StepInitSelecting {
                 let out = self.execute_step(game, rng);
                 return out.publish(StepParameter::MoveStack(path.clone()));
             }
-            Action::BlitzMove { path } => {
-                // Java bb2016 StepInitSelecting.java:132-141: CLIENT_BLITZ_MOVE publishes
-                // MOVE_STACK and dispatches BLITZ_MOVE (an empty path is a blitz in place).
+            // Java bb2016 StepInitSelecting.java:132-141: CLIENT_BLITZ_MOVE publishes MOVE_STACK and
+            // dispatches BLITZ_MOVE, but only when `UtilServerPlayerMove.isValidMove` holds, and
+            // that is false for an empty path (`!ArrayTool.isProvided(getCoordinatesTo())`,
+            // UtilServerPlayerMove.java:55-58): the command is dropped and the step keeps waiting.
+            Action::BlitzMove { path } if !path.is_empty() => {
                 self.dispatch_player_action = Some(PlayerAction::BlitzMove);
                 let out = self.execute_step(game, rng);
                 return out.publish(StepParameter::MoveStack(path.clone()));
@@ -265,8 +267,13 @@ impl Step for StepInitSelecting {
                 // BLITZ_MOVE, which ParityRunner.actionFromName sends for "Foul" / "Blitz") and then
                 // the targeted CLIENT_FOUL / CLIENT_BLOCK (`bb2016 StepInitSelecting:147` calls
                 // `changePlayerAction(FOUL)`). Replay the declaration so it reports
-                // `playerAction: foulMove` / `blitzMove`; the FOUL / BLITZ that follows shares its
+                // `playerAction: foulMove` / `blitzMove`; the FOUL that follows shares its
                 // PlayerActionType and reports nothing.
+                //
+                // A BLITZ is the declaration alone (`StepInitSelecting.java:110-121`): the acting
+                // player stays BLITZ_MOVE and the step waits for the second command. Nothing in
+                // bb2016 StepInitSelecting changes it to BLITZ; StepInitBlocking does, once the
+                // block starts (`bb2016 StepInitBlocking.java:162-165`).
                 match pa {
                     PlayerAction::Foul =>
                         change_player_action(game, player_id, PlayerAction::FoulMove, false),
@@ -277,7 +284,9 @@ impl Step for StepInitSelecting {
                 if let Some(declaration) = fired_declaration {
                     change_player_action(game, player_id, declaration, false);
                 }
-                change_player_action(game, player_id, pa, false);
+                if pa != PlayerAction::Blitz {
+                    change_player_action(game, player_id, pa, false);
+                }
                 // Report the activation (see `pending_activation`). Parked rather than returned so
                 // every folded-target and deselect path below reports identically.
                 self.pending_activation = Some((player_id.clone(), pa));
@@ -289,15 +298,16 @@ impl Step for StepInitSelecting {
                 // (CLIENT_BLOCK/CLIENT_FOUL) but produces identical state + dice. A MOVE has no folded
                 // target → falls through to execute_step which emits the Move dispatch prompt (the
                 // agent then supplies the path). A no-target block/blitz also falls through.
+                // A BLITZ takes no folded target: its block arrives as a separate `Action::Block`
+                // (Java's CLIENT_BLOCK, answered by the arm above), so a defender passed with the
+                // declaration is not used.
                 if let Some(def) = block_defender_id {
                     match pa {
-                        PlayerAction::Block | PlayerAction::Blitz => {
+                        PlayerAction::Block => {
                             self.dispatch_player_action = Some(pa);
                             // CLIENT_BLOCK's usingStab: the §K block-kind policy for a declared
-                            // BLOCK (ParityRunner.blockCommand); a blitz stays a plain block.
-                            let kind = if pa == PlayerAction::Block {
-                                crate::legal_actions::client_block_alternative(game, player_id)
-                            } else { None };
+                            // BLOCK (ParityRunner.blockCommand).
+                            let kind = crate::legal_actions::client_block_alternative(game, player_id);
                             let mut out = self.execute_step(game, rng)
                                 .publish(StepParameter::BlockDefenderId(def.clone()));
                             if let Some(flag) = kind { out = out.publish(flag); }
@@ -400,9 +410,12 @@ impl Step for StepInitSelecting {
                 //   offers TTM, finds no canBeThrown target, and Java injects
                 //   ClientCommandActingPlayer(null) (deselect, turn continues). human bb2016 seed1 i=9:
                 //   the Ogre home_01's THROW_TEAM_MATE — Java deselects and continues, Rust stalled.
+                // A declared BLITZ is not in this list: Java's harness deselects a target-less blitz
+                // only at its second command (ParityRunner.java:2952-2954), so the declaration
+                // stands and the step waits (the BLITZ_MOVE move prompt below).
                 if block_defender_id.is_none() {
                     match pa {
-                        PlayerAction::Block | PlayerAction::Blitz | PlayerAction::Foul
+                        PlayerAction::Block | PlayerAction::Foul
                         | PlayerAction::Pass | PlayerAction::HandOver
                         | PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate
                         // GAZE with no canBeGazed victim: ParityRunner.sendGazeAction deselects
@@ -499,8 +512,8 @@ impl StepInitSelecting {
         // step 38, and 95 of 100 bb2016 seeds). The random contract never declared a move variant,
         // so nothing before the heuristic could reach it.
         //
-        // Rust stores a declared bb2016 blitz as `Blitz` rather than `BlitzMove`, and Java's
-        // `isMoving()` does not list `BLITZ` either, so the blitz path is unaffected.
+        // A declared BLITZ_MOVE is moving too, so it gets the prompt; its answer is the CLIENT_BLOCK
+        // (dispatching BLOCK, the arm above) or a deselect.
         if action.map(|a| a.is_moving()).unwrap_or(false) {
             if let Some(player_id) = game.acting_player.player_id.clone() {
                 let squares = crate::legal_actions::legal_move_targets(game, &player_id);
@@ -940,7 +953,8 @@ mod tests {
         // BLITZ), seed12 i=20 (home_01 BLOCK whose snapshot target moved away → Java continues to
         // Home9, Rust turned over early), seed23 i=210 (away_01 HAND_OFF no adjacent receiver → Java
         // continues to Away10, Rust stalled with prompt_after=None → 210 activations vs Java's 295).
-        for action in [PlayerActionChoice::Block, PlayerActionChoice::Blitz, PlayerActionChoice::Foul,
+        // BLITZ is not here: see `blitz_declaration_stays_blitz_move_and_waits`.
+        for action in [PlayerActionChoice::Block, PlayerActionChoice::Foul,
                        PlayerActionChoice::Pass, PlayerActionChoice::HandOff,
                        PlayerActionChoice::ThrowTeamMate, PlayerActionChoice::KickTeamMate] {
             let mut game = make_game();
@@ -1203,21 +1217,75 @@ mod tests {
     }
 
     /// Java bb2016 StepInitSelecting.java:132-141: CLIENT_BLITZ_MOVE publishes MOVE_STACK (the
-    /// command's squares, empty for a blitz in place) and dispatches BLITZ_MOVE, where CLIENT_MOVE
-    /// dispatches MOVE.
+    /// command's squares) and dispatches BLITZ_MOVE, where CLIENT_MOVE dispatches MOVE. An empty
+    /// path fails `UtilServerPlayerMove.isValidMove` (UtilServerPlayerMove.java:55-58) and the
+    /// command is dropped.
     #[test]
     fn blitz_move_command_dispatches_blitz_move_with_its_move_stack() {
         use ffb_model::types::FieldCoordinate;
-        for path in [vec![], vec![FieldCoordinate::new(6, 5)]] {
+        let path = vec![FieldCoordinate::new(6, 5)];
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::BlitzMove { path: path.clone() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.dispatch_player_action, Some(PlayerAction::BlitzMove));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::MoveStack(s) if *s == path)));
+
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::BlitzMove { path: vec![] }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.dispatch_player_action, None, "an empty CLIENT_BLITZ_MOVE is dropped");
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::MoveStack(_))));
+    }
+
+    /// Java bb2016 StepInitSelecting.java:110-121: the declaration ACTING_PLAYER(BLITZ_MOVE)
+    /// (ParityRunner.java:1086, `declared = BLITZ_MOVE`) only sets the acting player and waits; a
+    /// target-less blitz is NOT deselected here (the harness deselects at its second command,
+    /// ParityRunner.java:2952-2954), and a defender passed with it is not dispatched.
+    #[test]
+    fn blitz_declaration_stays_blitz_move_and_waits() {
+        for folded in [None, Some("def1".to_string())] {
             let mut game = make_game();
-            game.acting_player.player_id = Some("p1".into());
-            game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+            game.home_playing = true;
+            game.team_home.players.push(ffb_model::model::player::Player {
+                id: "actor".into(), name: "actor".into(), nr: 1, position_id: "lineman".into(),
+                movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default() });
+            game.field_model.set_player_coordinate("actor", ffb_model::types::FieldCoordinate::new(5, 5));
+            game.field_model.set_player_state("actor", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING));
             let mut step = StepInitSelecting::new("end".into());
-            let out = step.handle_command(&Action::BlitzMove { path: path.clone() }, &mut game, &mut GameRng::new(0));
-            assert_eq!(step.dispatch_player_action, Some(PlayerAction::BlitzMove), "path {path:?}");
-            assert!(out.published.iter().any(|p| matches!(p, StepParameter::MoveStack(s) if *s == path)),
-                "MOVE_STACK published for {path:?}");
+            let out = step.handle_command(
+                &Action::ActivatePlayer {
+                    player_id: "actor".into(),
+                    player_action: PlayerActionChoice::Blitz,
+                    block_defender_id: folded.clone(),
+                },
+                &mut game,
+                &mut GameRng::new(0),
+            );
+            assert_eq!(game.acting_player.player_action, Some(PlayerAction::BlitzMove), "{folded:?}");
+            assert_eq!(step.dispatch_player_action, None, "{folded:?}: nothing dispatched");
+            assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
+                "{folded:?}: the declaration stands");
+            assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::Move { .. })),
+                "{folded:?}: the step waits for the second command, got {:?}", out.prompt);
         }
+    }
+
+    /// Java bb2016 StepInitSelecting.java:152-160: CLIENT_BLOCK for a declared BLITZ_MOVE publishes
+    /// BLOCK_DEFENDER_ID and dispatches BLOCK; the acting player is still BLITZ_MOVE.
+    #[test]
+    fn block_after_a_blitz_declaration_dispatches_block() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::Block { defender_id: "def1".into() }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Block)))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "def1")));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::BlitzMove));
     }
 
     fn activate_player_action(game: &mut Game, step: &mut StepInitSelecting, pac: PlayerActionChoice) -> StepOutcome {

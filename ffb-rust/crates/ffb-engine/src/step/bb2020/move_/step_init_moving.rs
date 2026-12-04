@@ -151,8 +151,9 @@ impl Step for StepInitMoving {
 
             // Java bb2020 StepInitMoving.java:146-156: CLIENT_BLITZ_MOVE publishes MOVE_START
             // (the acting player's square) and, only while no move stack is held, MOVE_STACK; then
-            // the step executes.
-            Action::BlitzMove { path } => {
+            // the step executes. All of it only for a valid move: `isValidMove` is false for an
+            // empty path (UtilServerPlayerMove.java:55-58).
+            Action::BlitzMove { path } if !path.is_empty() => {
                 let move_start = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
                 if self.move_stack.is_empty() {

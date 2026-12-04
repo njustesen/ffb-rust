@@ -231,6 +231,21 @@ fn folds_terminal(pac: PlayerActionChoice, run_up_empty: bool, has_target: bool)
         && matches!(pac, PlayerActionChoice::Pass | PlayerActionChoice::HandOff)
 }
 
+/// A bb2016 blitz is declared alone: ACTING_PLAYER(BLITZ_MOVE), with the victim sent afterwards as
+/// its own CLIENT_BLOCK (`ParityRunner.java:2936-2950`, which blocks `heuristicTarget`, the victim
+/// chosen here). So the declaration carries no target; the plan keeps the victim, and the move
+/// prompt the engine raises next answers it (`Replay::FireTerminal` → `Action::Block`).
+fn bb2016_blitz_declaration(g: &Game, action: Action) -> Action {
+    match action {
+        Action::ActivatePlayer { player_id, player_action: PlayerActionChoice::Blitz, .. }
+            if g.rules == ffb_model::enums::Rules::Bb2016 =>
+        {
+            Action::ActivatePlayer { player_id, player_action: PlayerActionChoice::Blitz, block_defender_id: None }
+        }
+        other => other,
+    }
+}
+
 /// Shot to Nothing (§M): a pass declared by a player holding an unused `canGainHailMary` skill
 /// goes out as the client's ActingPlayer(PASS_MOVE) + UseSkill pair. Zero draws; mirrored by
 /// ParityRunner.sendStarSpecialDeclaration's PASS_MOVE case.
@@ -4280,7 +4295,7 @@ impl HeuristicAgent {
                     Mode::Wide | Mode::WideNoBall | Mode::WideNoPass | Mode::WideNoHandOff => self.handle_activate(g, f, eligible_players),
                     Mode::Deep => self.handle_activate_deep(g, f, eligible_players),
                 };
-                with_special_declarations(g, action)
+                bb2016_blitz_declaration(g, with_special_declarations(g, action))
             }
 
             // §19.2 defect 1 — the declaration and this prompt must agree.

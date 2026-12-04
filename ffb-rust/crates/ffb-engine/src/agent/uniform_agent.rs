@@ -204,6 +204,9 @@ impl Agent for UniformAgent {
 
                 let side = if gs.game.home_playing { TeamSide::Home } else { TeamSide::Away };
                 let block_defender_id = match player_action {
+                    // A bb2016 blitz is declared alone; its CLIENT_BLOCK answers the move prompt
+                    // that bb2016 StepInitSelecting raises next (see the Move arm).
+                    PlayerActionChoice::Blitz if gs.game.rules == ffb_model::enums::Rules::Bb2016 => None,
                     PlayerActionChoice::Block | PlayerActionChoice::Blitz | PlayerActionChoice::StandUpBlitz => {
                         let targets = legal_block_targets(&gs.game, player_id, side);
                         if targets.is_empty() { None } else { Some(targets[self.pick(targets.len())].clone()) }
@@ -243,6 +246,21 @@ impl Agent for UniformAgent {
                 Action::ActivatePlayer { player_id: player_id.clone(), player_action, block_defender_id }
             }
             Some(AgentPrompt::Move { player_id, squares }) => {
+                // bb2016 blitz, still at its declaration (BLITZ_MOVE, nothing moved or blocked):
+                // the second command is the CLIENT_BLOCK, or a deselect when no opponent is adjacent.
+                let ap = &gs.game.acting_player;
+                if gs.game.rules == ffb_model::enums::Rules::Bb2016
+                    && ap.player_action == Some(PlayerAction::BlitzMove)
+                    && !ap.has_blocked
+                    && !ap.has_moved
+                {
+                    let side = if gs.game.home_playing { TeamSide::Home } else { TeamSide::Away };
+                    let targets = legal_block_targets(&gs.game, player_id, side);
+                    if targets.is_empty() {
+                        return Action::EndPlayerAction;
+                    }
+                    return Action::Block { defender_id: targets[self.pick(targets.len())].clone() };
+                }
                 // Empty legal set: deselect (ends the activation) — an empty Move is a no-op
                 // the step ignores and re-prompts, looping forever.
                 if squares.is_empty() { return Action::EndPlayerAction; }

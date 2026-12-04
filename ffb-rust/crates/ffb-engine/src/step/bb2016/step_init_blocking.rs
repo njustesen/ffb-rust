@@ -104,9 +104,17 @@ impl StepInitBlocking {
 
         game.field_model.set_player_state(&defender_id, old_state.change_base(PS_BLOCKED));
 
-        // Java: if BLITZ_MOVE → changePlayerAction to BLITZ
+        // Java bb2016 StepInitBlocking.java:162-165:
+        //     if (actingPlayer.getPlayerAction() == BLITZ_MOVE)
+        //         UtilServerSteps.changePlayerAction(this, id, BLITZ, actingPlayer.isJumping());
+        // The whole helper, not a bare assignment: it also refreshes the move squares and the dice
+        // decorations. It is where a bb2016 blitz becomes BLITZ, since the declaration leaves it
+        // BLITZ_MOVE.
         if game.acting_player.player_action == Some(PlayerAction::BlitzMove) {
-            game.acting_player.player_action = Some(PlayerAction::Blitz);
+            if let Some(pid) = game.acting_player.player_id.clone() {
+                let jumping = game.acting_player.jumping;
+                crate::step::util_server_steps::change_player_action(game, &pid, PlayerAction::Blitz, jumping);
+            }
         }
 
         let mut outcome = StepOutcome::next()
@@ -307,10 +315,13 @@ mod tests {
         step.set_parameter(&StepParameter::BlockDefenderId("def".into()));
         let mut game = make_game();
         add_player(&mut game, "def");
+        add_player(&mut game, "att");
+        game.acting_player.player_id = Some("att".into());
         game.acting_player.player_action = Some(PlayerAction::BlitzMove);
         let mut rng = GameRng::new(0);
         step.start(&mut game, &mut rng);
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::Blitz));
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("att"), "same acting player");
     }
 
     #[test]
