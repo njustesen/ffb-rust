@@ -147,7 +147,12 @@ pub fn compare_reports(seed: u64, edition: &str, home: &str, away: &str) -> Opti
 /// `new HashSet<>(inducementSet.getPrayers())` of `Prayer` enum constants (chaos_chaosogre
 /// bb2020 seed 30: Java ended Treacherous Trapdoor then Moles, Rust the reverse). A run of
 /// consecutive reports of one such kind is compared as a multiset.
-const UNORDERED_RUN_IDS: [&str; 1] = ["prayerEnd"];
+///
+/// `chompRemoved`: `FieldModel.removeChomps` / `updateChomps` return a `HashMap<String, Boolean>`
+/// keyed by PLAYER ID and the ChompRemovalObserver reports by iterating it. The two engines of
+/// this harness do not share player ids (Java `teamGoblinParity25Away15`, Rust `away_15`), so
+/// the String-hash order cannot agree here; the engine itself orders by Java's HashMap rule.
+const UNORDERED_RUN_IDS: [&str; 2] = ["prayerEnd", "chompRemoved"];
 
 fn sort_unordered_runs(mut v: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
     let mut k = 0;

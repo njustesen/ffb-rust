@@ -75,7 +75,9 @@ def norm(v):
 # Report kinds Java emits by iterating a HashSet of identity-hashed objects (StepEndTurn
 # deactivatePrayers walks new HashSet<>(prayers) of Prayer enum constants), so the order inside
 # one burst is not reproducible. A run of consecutive reports of such a kind compares as a multiset.
-UNORDERED_RUN_IDS = {'prayerEnd'}
+# chompRemoved: a HashMap keyed by player id (FieldModel.removeChomps), and the two engines of
+# the harness use different player ids. Keep in step with report_compare.rs.
+UNORDERED_RUN_IDS = {'prayerEnd', 'chompRemoved'}
 
 
 def sort_unordered_runs(v):

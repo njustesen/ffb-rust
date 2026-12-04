@@ -253,7 +253,18 @@ impl FieldModel {
                 result.push((chompee_id, false));
             }
         }
-        result
+        Self::java_result_order(result)
+    }
+
+    /// Java returns these results as `Map<String, Boolean> result = new HashMap<>()` and the
+    /// ChompRemovalObserver reports them by iterating it, so the order of the reports is the
+    /// HashMap order of the chompee ids, not the order of the chomps. With the ids Java uses
+    /// (the server) this is Java's order exactly. The parity harness gives the two engines
+    /// different player ids, so there the order cannot agree and the comparison treats a run
+    /// of chompRemoved reports as a multiset (`report_compare.rs` UNORDERED_RUN_IDS; nurgle +
+    /// Guffle v goblin + Morg bb2025 seed 6).
+    fn java_result_order(result: Vec<(String, bool)>) -> Vec<(String, bool)> {
+        crate::util::java_hash_map::java_hash_map_order(result, |(id, _)| id.as_str())
     }
 
     /// Java: FieldModel.updateChomps(Player chomper) — removes any chomps where the chompee
@@ -279,7 +290,7 @@ impl FieldModel {
             let removed = self.remove_single_chomp(chomper_id, &chompee_id);
             result.push((chompee_id, removed));
         }
-        result
+        Self::java_result_order(result)
     }
 
     /// Java: FieldModel.removeChomp(Player chomper, Player chompee) — remove a single chomp entry.
