@@ -446,9 +446,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   - [x] **R4.3a Blood Lust** (2026-12-05, `03593d16f`): body in the behaviour, bb2016 / bb2020 /
     bb2025 classes registered per edition. Its gate found two regressions of R4.2i / R4.2k
     (fixed in `75bbabd49`, see Log).
-  - [ ] **R4.3b** the other rows, one per sub-item as worked, smallest Java diff first within a
+  - [~] **R4.3b** the other rows, one per sub-item as worked, smallest Java diff first within a
     skill; rows whose Java class equals the serving one (0 lines) need the move but no edition
-    file.
+    file. Done: Bombardier, all editions (`2e4d5d5aa`); Tentacles bb2020 + bb2025 (`6aa084208`;
+    bb2016 runs its own step, still inline). Each gated with the skill's teams plus vampire /
+    negatrait cells.
   - [ ] **R4.3c** the empty containers (bb2025 animal_savagery, bullseye, stat_increase,
     unchannelled_fury, mixed juggernaut): port the Java hooks or record why none.
 
