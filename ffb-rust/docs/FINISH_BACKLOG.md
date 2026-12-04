@@ -388,6 +388,22 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     (`ParityRunner.java:2931-2959` sends the same three and uses the declared target).
     `random_agent.rs:588-614`, the heuristic bb2016 blitz arm, `uniform_agent.rs:207`. Done:
     smoke and the bb2016 cells with blitzers green, same dice and reports.
+    Read 2026-12-04, what the switch involves (it cannot be done one agent at a time):
+    - Java's harness sends ACTING_PLAYER(BLITZ_MOVE) and CLIENT_BLITZ_MOVE([]) EVEN WHEN there
+      is no target, and only deselects at the block (`ParityRunner.java:2952-2954`,
+      `pickBlockTarget == null`). Rust deselects a no-target blitz at the declaration
+      (`bb2016/move_/step_init_selecting.rs:403-412`). So the engine's no-target path and the
+      agents change in ONE chunk: declaration stores BLITZ_MOVE and waits; the agent sends
+      `BlitzMove([])`; at the StepInitMoving prompt it sends `Block(target)` or deselects.
+    - The agents must REMEMBER the target chosen at the declaration (the draw stays there):
+      the heuristic already does (`PlanKind::Blitz` answers `Block` at the move prompt,
+      `heuristic_agent.rs:2661`); the random agent answers the bb2020 / bb2025 block from the
+      target selection state (`random_agent.rs:857-872`), which bb2016 does not have, so it
+      needs its own memory of the picked target; `uniform_agent.rs:207` likewise.
+    - The gate runs the heuristic agent; random and uniform are only reached by their own
+      tests, so their switch is checked by unit tests on the agent.
+    - Done: bb2016 cells with blitzers (orc, dwarf, human, chaos) 20 games each green with the
+      same dice and reports, and a step trace of one bb2016 blitz equal to Java's.
   - [ ] **R4.2j remove the bb2016 fold**: `bb2016/move_/step_init_selecting.rs` dispatching a
     BLITZ from ActivatePlayer with a folded defender (:285-298) and its no-target deselect
     (:365-400 for the blitz case); a bb2016 BLITZ_MOVE is stored as `PlayerAction::BlitzMove`,
