@@ -63,6 +63,12 @@ come from the fixed build and are new work. Engine commits after `5ec1da263` are
 cert15.
 
 Next concrete steps, in order:
+0. (2026-12-04 morning) cert15's game suites are green and its view-cross suite is at
+   484 / 4012. The head has 17 parity fixes cert15 does not have. Decide by cost: either
+   finish view-cross for cert15 and write its manifest, or freeze **cert16** from the head
+   (exe + the same jar) and run the whole chain again; the second is the one that certifies
+   the code as it is. Before freezing: `star_seeds.py` on the rest of `jobs3/w1.txt` with a
+   head exe (2,556 cells, about 17 hours on five cores, resumable), fix what it finds.
 1. cert15: tally, fix reds (Rust only), ledger (`skill_ledger.py run`, then `--kinds skill`,
    then `report`), manifest + README.
 2. **The single-command blitz** (the last R4.2g row and the reason `bb2025/Select` lists a
@@ -1302,7 +1308,18 @@ Third sample, first ~170 new cells on `b9b44fb2b`: 4 reds, four more causes, eac
   is put back); Rust published nothing and bb2020 Shadowing rolled from the stale square
   (Anqi Panqi v Helmut Wulf seed 14). Two existing unit tests asserted the non-Java behaviour
   and were corrected.
-The third sample keeps running on `b9b44fb2b`'s exe, so later RED lines can repeat these
+Sample closed at 07:00 on 2026-12-04: **1,456 of 4,012 star cells judged** over the three
+samples, 25 RED lines, all 25 cells 20 / 20 on the head (`verdicts_red_recheck.log` for the
+first 16, single gates under `D:/ffb_scratch/red/v*` and `r1255`, `r1332`, `r1375` for the
+rest). 2,556 cells of `jobs3/w1.txt` are not judged yet; the last ~400 judged ran on
+`b9b44fb2b`, before the six later fixes.
+
+**cert15, 07:00:** mirror 330 / 330, cross 4012 / 4012, star 4012 / 4012, skill 121 / 121 —
+all game suites green on `5ec1da263`; view-mirror 330 and view-star 4012 green with coverage
+OK; view-cross 484 / 4012, stopped at 07:45 by the STOP files (delete them before resuming).
+No manifest, ledger or README change was made for cert15.
+
+The third sample kept running on `b9b44fb2b`'s exe, so later RED lines can repeat these
 four causes: re-gate a red cell on the head before reading it.
 
 How each was localised, for the next sample: `report_diff.py` for the first differing
