@@ -1,23 +1,24 @@
-/// 1:1 translation of com.fumbbl.ffb.server.step.action.foul.StepReferee (COMMON rules)
-/// and its BB2025 hook com.fumbbl.ffb.server.skillbehaviour.bb2025.SneakyGitBehaviour
-/// (the StepReferee modifier).
+/// 1:1 translation of com.fumbbl.ffb.server.step.action.foul.StepReferee (COMMON rules).
 ///
-/// Checks whether the referee spots the foul. Needs GOTO_LABEL_ON_END init parameter.
-/// Expects INJURY_RESULT (ApothecaryMode::Defender) to be set by a preceding step.
-///
-/// If no injury result is set, the step is a no-op (NEXT_STEP).
-/// If the referee spots the foul → NEXT_STEP (eject player downstream).
-/// If the referee misses → GOTO_LABEL_ON_END (skip eject).
-use ffb_model::enums::SkillId;
-use ffb_model::events::GameEvent;
+/// Checks whether the referee spots the foul. Needs GOTO_LABEL_ON_END; expects INJURY_RESULT
+/// (ApothecaryMode::Defender) from a preceding step. The check is SneakyGitBehaviour's
+/// StepReferee hook, one class per edition: spotted -> NEXT_STEP (eject downstream), missed ->
+/// GOTO_LABEL_ON_END.
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
-use ffb_model::report::mixed::report_referee::ReportReferee;
-use ffb_model::report::report_id::ReportId;
 use crate::action::Action;
 use crate::injury::InjuryResult;
+use crate::skill_behaviour::dispatch;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
+
+/// Java `StepReferee.StepState` as the hooks see it, and the outcome they decide.
+#[derive(Debug, Default)]
+pub struct StepRefereeHookState {
+    pub goto_label_on_end: String,
+    pub injury_result_defender: Option<Box<InjuryResult>>,
+    pub outcome: Option<StepOutcome>,
+}
 
 pub struct StepReferee {
     /// Java: state.gotoLabelOnEnd — GOTO_LABEL_ON_END init parameter.
@@ -71,151 +72,20 @@ impl Step for StepReferee {
 }
 
 impl StepReferee {
-    /// Java: SneakyGitBehaviour.handleExecuteStepHook(StepReferee, StepReferee.StepState)
+    /// Java: `if (state.injuryResultDefender != null) executeStepHooks(this, state)`; the
+    /// referee is the edition's SneakyGitBehaviour (`skill_behaviour::*::sneaky_git_behaviour`).
+    /// No injury result: NEXT_STEP.
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: if (state.injuryResultDefender != null) { executeStepHooks(this, state) }
-        // When no injury result is present, the step is a no-op → NEXT_STEP.
-        let injury_result = match &self.injury_result_defender {
-            Some(r) => r,
-            None => return StepOutcome::next(),
+        if self.injury_result_defender.is_none() {
+            return StepOutcome::next();
+        }
+        let mut hs = StepRefereeHookState {
+            goto_label_on_end: self.goto_label_on_end.clone(),
+            injury_result_defender: self.injury_result_defender.clone(),
+            outcome: None,
         };
-
-        let ctx = injury_result.injury_context();
-
-        let player_id = match game.acting_player.player_id.clone() {
-            Some(id) => id,
-            None => return StepOutcome::next(),
-        };
-
-        let has_sneaky_git = game.player(&player_id)
-            .map(|p| p.has_skill(SkillId::SneakyGit))
-            .unwrap_or(false);
-
-        // Java: game.isActive(NamedProperties.foulBreaksArmourWithoutRoll)
-        // Stub: NamedProperties not yet implemented → always false.
-        let foul_breaks_armour_without_roll = false;
-
-        // Java: GameOptionId.SNEAKY_GIT_BAN_TO_KO option
-        // Stub: game options not yet implemented → false.
-        let sneaky_git_ban_to_ko = false;
-
-        let mut referee_spots_foul = false;
-
-        // Java: if (!game.isActive(foulBreaksArmourWithoutRoll) && (!hasSneakyGit || armorBroken || (hasSneakyGit && banToKo)))
-        if !foul_breaks_armour_without_roll
-            && (!has_sneaky_git
-                || ctx.is_armor_broken()
-                || (has_sneaky_git && sneaky_git_ban_to_ko))
-        {
-            match ctx.get_armor_roll() {
-                // bb2020 SneakyGitBehaviour: `(armorRoll[0] == armorRoll[1]) && !hasSkill(SneakyGit)`
-                // -- an armour double is never spotted on a Sneaky Git fouler, even when the armour
-                // breaks (bb2016/bb2025 have no such term). Star tier: Lord Borak, bb2020.
-                Some(armor) => referee_spots_foul = armor[0] == armor[1]
-                    && !(game.rules == ffb_model::enums::Rules::Bb2020 && has_sneaky_git),
-                // JD-002 (docs/JAVA_DEFECTS.md): Java reads `armorRoll[0]` here with no null
-                // guard. A Ball & Chain victim's armour is marked broken WITHOUT dice
-                // (`UtilServerInjury.handleInjury`, `placedProneCausesInjuryRoll`), so the stock
-                // engine throws `NullPointerException` out of `StepReferee.executeStep` and the
-                // game ends in the state it had before this step ran — no report, no event, no
-                // next action. Mirror that OBSERVABLE outcome rather than the exception: return
-                // without touching anything, so the driver's no-progress guard ends the game
-                // exactly where Java's crash does (the harness records it as `java_crash`).
-                //
-                // With `defect_fixes.referee_survives_missing_armour_roll` on, "no armour dice"
-                // reads as "no armour doubles" and the referee goes on to the injury dice below.
-                None => {
-                    if !game.defect_fixes.referee_survives_missing_armour_roll {
-                        return StepOutcome::cont();
-                    }
-                }
-            }
-        }
-
-        // Java: if (!refereeSpotsFoul && isArmorBroken()) → check injuryRoll doubles
-        if !referee_spots_foul && ctx.is_armor_broken() {
-            if let Some(injury) = ctx.get_injury_roll() {
-                referee_spots_foul = injury[0] == injury[1];
-            }
-        }
-
-        // Java `SneakyGitBehaviour`'s StepReferee hook:
-        //     boolean underScrutiny = step.getGameState().getPrayerState()
-        //         .isUnderScrutiny(actingPlayer.getPlayer().getTeam());
-        //     refereeSpotsFoul |= underScrutiny;
-        // Two bugs here before: the flag was hardcoded `false` even though `PrayerState` has
-        // tracked `under_scrutiny` all along, AND it was ANDed with `isArmorBroken()`, which Java
-        // does not do — Under Scrutiny means the ref is watching that team, so ANY foul is spotted
-        // whether or not the armour broke. With it stubbed off, Rust let a spotted fouler play on
-        // while Java banned him and rolled Argue the Call (renegades bb2020 seed 25, i=152: Java
-        // ends the away turn, Rust carried on with the same activation).
-        let under_scrutiny = game
-            .player_team_id(&player_id)
-            .map(|team_id| game.prayer_state.is_under_scrutiny(team_id))
-            .unwrap_or(false);
-        // The two editions differ (§Q2.8 part 7, human v human bb2025 seed 5):
-        //   bb2020 SneakyGitBehaviour:104  `refereeSpotsFoul |= underScrutiny;`
-        //   bb2025 SneakyGitBehaviour:104  `refereeSpotsFoul |= (underScrutiny && ...isArmorBroken());`
-        // The report carries `underScrutiny` itself in both.
-        if game.rules == ffb_model::enums::Rules::Bb2025 {
-            referee_spots_foul |= under_scrutiny && ctx.is_armor_broken();
-        } else {
-            referee_spots_foul |= under_scrutiny;
-        }
-
-        // Java: addReport(new ReportReferee(refereeSpotsFoul, underScrutiny)) — bb2020/bb2025.
-        // bb2016 SneakyGitBehaviour writes the bb2016 class, `new ReportReferee(refereeSpotsFoul)`,
-        // which has no underScrutiny field at all (bb2016 has no prayers).
-        if game.rules == ffb_model::enums::Rules::Bb2016 {
-            game.report_list.add(
-                ffb_model::report::bb2016::report_referee::ReportReferee::new(referee_spots_foul));
-        } else {
-            game.report_list.add(ReportReferee::new(referee_spots_foul, under_scrutiny));
-        }
-        let referee_event = GameEvent::RefereeSpotsFoul { referee_spots_foul, under_scrutiny };
-
-        // Java (bb2020 / bb2025 SneakyGitBehaviour:107-119):
-        //     if (!refereeSpotsFoul) {
-        //         InducementSet opponentInducementSet = game.isHomePlaying()
-        //             ? game.getTurnDataAway().getInducementSet() : game.getTurnDataHome().getInducementSet();
-        //         for (int i = 0; i < opponentInducementSet.value(Usage.SPOT_FOUL); i++) {
-        //             int roll = rollSkill(); refereeSpotsFoul = roll > 4;
-        //             addReport(new ReportBiasedRef(roll, refereeSpotsFoul));
-        //             if (refereeSpotsFoul) break;
-        //         }
-        //     }
-        // SPOT_FOUL is the Biased Referee's usage; the bb2016 types have none (value 0).
-        let mut biased_ref_events: Vec<GameEvent> = Vec::new();
-        if !referee_spots_foul {
-            let biased_ref_count = if game.home_playing {
-                game.turn_data_away.inducement_set.value(ffb_model::inducement::usage::Usage::SPOT_FOUL)
-            } else {
-                game.turn_data_home.inducement_set.value(ffb_model::inducement::usage::Usage::SPOT_FOUL)
-            };
-            for _ in 0..biased_ref_count {
-                let roll = rng.d6();
-                referee_spots_foul = roll > 4;
-                game.report_list.add(ffb_model::report::mixed::report_biased_ref::ReportBiasedRef::new(
-                    referee_spots_foul, roll));
-                biased_ref_events.push(GameEvent::BiasedRefRoll { roll, referee_spots_foul });
-                if referee_spots_foul {
-                    break;
-                }
-            }
-        }
-
-        // Java: if (refereeSpotsFoul) → NEXT_STEP else → GOTO_LABEL(gotoLabelOnEnd)
-        let mut outcome = if referee_spots_foul {
-            StepOutcome::next()
-        } else {
-            StepOutcome::goto(&self.goto_label_on_end)
-        };
-
-        outcome = outcome.with_event(referee_event);
-        for ev in biased_ref_events {
-            outcome = outcome.with_event(ev);
-        }
-        outcome
+        dispatch::execute_step_hooks(game, rng, StepId::Referee, &mut hs);
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -225,7 +95,9 @@ mod tests {
     use crate::injury::InjuryContext;
     use crate::step::framework::StepAction;
     use crate::step::framework::test_team;
-    use ffb_model::enums::{ApothecaryMode, Rules, TurnMode, PS_STANDING};
+    use ffb_model::enums::{ApothecaryMode, Rules, SkillId, TurnMode, PS_STANDING};
+    use ffb_model::events::GameEvent;
+    use ffb_model::report::report_id::ReportId;
     use ffb_model::enums::PlayerState;
     use ffb_model::model::skill_def::SkillWithValue;
     use ffb_model::types::FieldCoordinate;

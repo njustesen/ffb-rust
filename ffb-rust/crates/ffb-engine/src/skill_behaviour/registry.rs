@@ -174,12 +174,12 @@ impl SkillRegistry {
             foul_appearance_behaviour::FoulAppearanceBehaviour,
             jump_up_behaviour::JumpUpBehaviour,
             shadowing_behaviour::ShadowingBehaviour,
-            sneaky_git_behaviour::SneakyGitBehaviour,
             take_root_behaviour::TakeRootBehaviour,
         };
         // BB2020-specific implementations
         use crate::skill_behaviour::bb2020::{
             blood_lust_behaviour::BloodLustBehaviour,
+            sneaky_git_behaviour::SneakyGitBehaviour,
             stab_behaviour::StabBehaviour,
             tentacles_behaviour::TentaclesBehaviour,
             wrestle_behaviour::WrestleBehaviour,
@@ -260,6 +260,7 @@ impl SkillRegistry {
         use crate::skill_behaviour::bb2016::{
             animosity_behaviour::AnimosityBehaviour,
             blood_lust_behaviour::BloodLustBehaviour,
+            sneaky_git_behaviour::SneakyGitBehaviour,
             stab_behaviour::StabBehaviour,
             wrestle_behaviour::WrestleBehaviour,
             bone_head_behaviour::BoneHeadBehaviour,
@@ -296,6 +297,7 @@ impl SkillRegistry {
         PilingOnBehaviour::register_into(&mut reg);
         ReallyStupidBehaviour::register_into(&mut reg);
         SideStepBehaviour::register_into(&mut reg);
+        SneakyGitBehaviour::register_into(&mut reg);
         StandFirmBehaviour::register_into(&mut reg);
         WildAnimalBehaviour::register_into(&mut reg);
         // Mixed (shared logic across editions)
@@ -446,9 +448,9 @@ mod tests {
     }
 
     #[test]
-    fn bb2016_registry_has_twenty_six_entries() {
+    fn bb2016_registry_has_twenty_seven_entries() {
         let reg = SkillRegistry::build_bb2016();
-        assert_eq!(reg.len(), 26, "BB2016 registry should have 26 registered skill entries (20 + Catch + MonstrousMouth + 4 stat increases)");
+        assert_eq!(reg.len(), 27, "BB2016 registry should have 27 registered skill entries (20 + Catch + MonstrousMouth + 4 stat increases + SneakyGit, Java's bb2016.SneakyGitBehaviour)");
     }
 
     #[test]

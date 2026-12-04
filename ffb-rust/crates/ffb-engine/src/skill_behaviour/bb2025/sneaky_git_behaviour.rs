@@ -11,7 +11,8 @@
 /// with // headless: and fall back to safe defaults.
 use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
 use crate::model::step_modifier::StepModifierTrait;
-use crate::step::framework::StepId;
+use crate::step::action::foul::step_referee::StepRefereeHookState;
+use crate::step::framework::{StepId, StepOutcome};
 use crate::skill_behaviour::registry::SkillRegistry;
 use ffb_model::enums::{SkillId, SendToBoxReason, PS_KNOCKED_OUT, PS_BANNED};
 use ffb_model::model::game::Game;
@@ -36,28 +37,6 @@ impl StepEjectPlayerHookState {
 }
 
 impl Default for StepEjectPlayerHookState {
-    fn default() -> Self { Self::new() }
-}
-
-// -- HookState for StepReferee -------------------------------------------------
-
-/// Step-local state exposed to step modifiers by StepReferee.
-/// Java: StepReferee.StepState
-pub struct StepRefereeHookState {
-    pub goto_label_on_end: String,
-    pub referee_spots_foul: Option<bool>,
-}
-
-impl StepRefereeHookState {
-    pub fn new() -> Self {
-        Self {
-            goto_label_on_end: String::new(),
-            referee_spots_foul: None,
-        }
-    }
-}
-
-impl Default for StepRefereeHookState {
     fn default() -> Self { Self::new() }
 }
 
@@ -161,22 +140,91 @@ impl StepModifierTrait for SneakyGitEjectPlayerModifier {
 // -- SneakyGitRefereeModifier --------------------------------------------------
 
 /// Java: StepModifier<StepReferee, StepReferee.StepState>
-/// The SneakyGit referee logic is already inlined in step_referee.rs.
-/// This modifier exists so the skill is registered and applies_to returns true.
 pub struct SneakyGitRefereeModifier;
 
 impl StepModifierTrait for SneakyGitRefereeModifier {
     fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::Referee }
     fn priority(&self) -> i32 { 0 }
-    fn handle_execute_step(
-        &self,
-        _game: &mut Game,
-        _rng: &mut GameRng,
-        _step_state: &mut dyn std::any::Any,
-    ) -> bool {
-        // headless: logic already inlined in step_referee.rs::execute_step()
+
+    /// Java: SneakyGitBehaviour.handleExecuteStepHook(StepReferee step, StepState state)
+    fn handle_execute_step(&self, game: &mut Game, rng: &mut GameRng, step_state: &mut dyn std::any::Any) -> bool {
+        let hs = step_state.downcast_mut::<StepRefereeHookState>().expect("StepRefereeHookState");
+        hs.outcome = referee(game, rng, hs, RefereeRules::BB2025);
         false
     }
+}
+
+/// Where the bb2020 and bb2025 referee hooks differ.
+pub struct RefereeRules {
+    /// bb2020 :97 `(armorRoll[0] == armorRoll[1]) && !UtilCards.hasSkill(actingPlayer, skill)`.
+    pub sneaky_git_hides_armour_double: bool,
+    /// bb2025 :104 `refereeSpotsFoul |= (underScrutiny && isArmorBroken())` (bb2020: `|= underScrutiny`).
+    pub scrutiny_needs_broken_armour: bool,
+}
+
+impl RefereeRules {
+    pub const BB2020: RefereeRules = RefereeRules { sneaky_git_hides_armour_double: true, scrutiny_needs_broken_armour: false };
+    pub const BB2025: RefereeRules = RefereeRules { sneaky_git_hides_armour_double: false, scrutiny_needs_broken_armour: true };
+}
+
+/// `!game.isActive(foulBreaksArmourWithoutRoll) && (!hasSkill || armourBroken || (hasSkill &&
+/// SNEAKY_GIT_BAN_TO_KO))`: whether the armour dice are looked at (all three editions).
+pub fn armour_dice_checked(game: &Game, has_sneaky_git: bool, armour_broken: bool) -> bool {
+    !game.is_active(ffb_model::model::property::named_properties::NamedProperties::FOUL_BREAKS_ARMOUR_WITHOUT_ROLL)
+        && (!has_sneaky_git || armour_broken || game.options.is_enabled("sneakyGitBanToKo"))
+}
+
+/// The bb2020 / bb2025 referee. `None` = Java's NullPointerException on a missing armour roll
+/// (JD-002): nothing changes and the step parks, so the driver ends the game where Java does.
+pub fn referee(game: &mut Game, rng: &mut GameRng, hs: &StepRefereeHookState, rules: RefereeRules) -> Option<StepOutcome> {
+    use ffb_model::events::GameEvent;
+    let ctx = hs.injury_result_defender.as_ref()?.injury_context().clone();
+    let Some(player_id) = game.acting_player.player_id.clone() else { return Some(StepOutcome::next()) };
+    let has_sneaky_git = game.player(&player_id).map(|p| p.has_skill(SkillId::SneakyGit)).unwrap_or(false);
+    let mut spotted = false;
+    if armour_dice_checked(game, has_sneaky_git, ctx.is_armor_broken()) {
+        match ctx.get_armor_roll() {
+            Some(armor) => spotted = armor[0] == armor[1] && !(rules.sneaky_git_hides_armour_double && has_sneaky_git),
+            None => {
+                if !game.defect_fixes.referee_survives_missing_armour_roll {
+                    return Some(StepOutcome::cont());
+                }
+            }
+        }
+    }
+    if !spotted && ctx.is_armor_broken() {
+        if let Some(injury) = ctx.get_injury_roll() {
+            spotted = injury[0] == injury[1];
+        }
+    }
+    let under_scrutiny = game.player_team_id(&player_id)
+        .map(|team_id| game.prayer_state.is_under_scrutiny(team_id))
+        .unwrap_or(false);
+    spotted |= under_scrutiny && (!rules.scrutiny_needs_broken_armour || ctx.is_armor_broken());
+    game.report_list.add(ffb_model::report::mixed::report_referee::ReportReferee::new(spotted, under_scrutiny));
+    let mut events = vec![GameEvent::RefereeSpotsFoul { referee_spots_foul: spotted, under_scrutiny }];
+    // The Biased Referee (SPOT_FOUL) of the opponent: one d6 each until a 5+.
+    if !spotted {
+        let count = if game.home_playing {
+            game.turn_data_away.inducement_set.value(ffb_model::inducement::usage::Usage::SPOT_FOUL)
+        } else {
+            game.turn_data_home.inducement_set.value(ffb_model::inducement::usage::Usage::SPOT_FOUL)
+        };
+        for _ in 0..count {
+            let roll = rng.d6();
+            spotted = roll > 4;
+            game.report_list.add(ffb_model::report::mixed::report_biased_ref::ReportBiasedRef::new(spotted, roll));
+            events.push(GameEvent::BiasedRefRoll { roll, referee_spots_foul: spotted });
+            if spotted {
+                break;
+            }
+        }
+    }
+    let mut out = if spotted { StepOutcome::next() } else { StepOutcome::goto(&hs.goto_label_on_end) };
+    for e in events {
+        out = out.with_event(e);
+    }
+    Some(out)
 }
 
 // -- Tests --------------------------------------------------------------------
@@ -322,9 +370,38 @@ mod tests {
     fn referee_modifier_returns_false() {
         let m = SneakyGitRefereeModifier;
         let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
-        let mut state = StepRefereeHookState::new();
+        let mut state = StepRefereeHookState::default();
         let result = m.handle_execute_step(&mut game, &mut GameRng::new(0), &mut state);
         assert!(!result);
+    }
+
+    /// Java SneakyGitBehaviour (all editions) :93: `!game.isActive(foulBreaksArmourWithoutRoll)`
+    /// -- with the bb2016 Blatant Foul card in play the armour dice are not looked at (Rust had
+    /// the term stubbed to false); and `UtilGameOption.isOptionEnabled(SNEAKY_GIT_BAN_TO_KO)` lets
+    /// a Sneaky Git's unbroken armour double be checked (stubbed to false too).
+    #[test]
+    fn the_armour_dice_check_reads_the_card_and_the_option() {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016);
+        assert!(armour_dice_checked(&game, false, false));
+        assert!(!armour_dice_checked(&game, true, false), "a Sneaky Git hides an unbroken armour double");
+        assert!(armour_dice_checked(&game, true, true));
+        game.options.set("sneakyGitBanToKo", "true");
+        assert!(armour_dice_checked(&game, true, false), "SNEAKY_GIT_BAN_TO_KO looks at it after all");
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016);
+        game.turn_data_home.inducement_set.add_available_card("Blatant Foul");
+        game.turn_data_home.inducement_set.activate_card("Blatant Foul");
+        assert!(!armour_dice_checked(&game, false, false), "Blatant Foul: no armour dice to look at");
+    }
+
+    /// The editions' referee classes are registered (bb2016 had none before).
+    #[test]
+    fn each_edition_registers_a_referee_hook() {
+        for (rules, module) in [(Rules::Bb2016, "::bb2016::"), (Rules::Bb2020, "::bb2020::"), (Rules::Bb2025, "::bb2025::")] {
+            let reg = crate::skill_behaviour::registry::registry_for(rules);
+            let sb = reg.get(SkillId::SneakyGit).expect("registered");
+            let referee = sb.get_step_modifiers().iter().find(|m| m.applies_to(StepId::Referee)).expect("referee hook");
+            assert!(referee.type_name().contains(module), "{rules:?}: {}", referee.type_name());
+        }
     }
 
     #[test]
