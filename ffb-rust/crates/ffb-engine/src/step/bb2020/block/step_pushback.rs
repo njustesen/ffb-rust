@@ -195,6 +195,12 @@ impl StepPushback {
                     .player_at(defender_coord)
                     .map(|s| s.to_owned())
                     .unwrap_or_else(|| game.defender_id.clone().unwrap_or_default());
+                // The player the coming PushTo moves is this `state.defender`, on the FIRST push as
+                // on a chain push: Java's CLIENT_PUSHBACK carries `state.defender`'s id. With two
+                // players on the square (a rooted mover and the shadower who followed him) that is
+                // the last to arrive, not the block's defender (gnome + Cindy v dark_elf_league +
+                // Roxanna bb2020 seed 7: Java pushed away_03, Rust home_10).
+                self.chain_pushed_player = Some(defender_id.clone());
 
                 // Java: pushbackMode = REGULAR; findPushbackSquares; fieldModel.add
                 let home_choice = game.home_playing;

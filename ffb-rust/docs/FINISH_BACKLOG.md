@@ -1375,17 +1375,15 @@ A lesson for the next union-table bug: `SkillId::properties()` is the union over
 editions and is wrong wherever the classes differ; `properties_for(rules)` is Java. The
 remaining callers of the union are worth a pass (R4.3).
 
-**Open red (2026-12-04 evening): gnome + Cindy Piewhistle v dark_elf_league_fumbbl + Roxanna
-bb2020 seed 7.** Two players share square (12,5) after a bomb (home_10 standing, away_03
-prone; both engines agree on that state). Two agent differences on the way are fixed (the
-blitz victim's tackle zones are read from his own state, and the first occupant of a square is
-taken in roster order, both as Java's `ActivationDriver` / `Features`); the game now agrees to
-step 40. What is left is in the ENGINE: away_01 blitzes home_10 and Java pushes **away_03** to
-(12,4) (home_10 stays), Rust pushes home_10. Java's `FieldModel.getPlayer(coordinate)` is the
-LAST id appended to the square's list; Rust's `player_at` models that with
-`coordinate_arrival`, and the two disagree about who arrived last. Next: trace how the
-square came to be shared (`FFB_TRACE=1` around the bomb, turn 3 or 4) and compare every
-`setPlayerCoordinate` / `remove` of the two players with Rust's `set_player_coordinate`
-(a site that writes `player_coordinates` directly, or Java's remove + re-add, would do it).
-The agent's `carrier` (one id from `player_at(ball)`) is the same kind of single-occupant
-read; Java treats every player on the ball's square as the carrier.
+**gnome + Cindy Piewhistle v dark_elf_league_fumbbl + Roxanna bb2020 seed 7, closed.** Three
+causes in one game, all from two players on one square: a rooted Treeman (home_10) "moved",
+the Shadowing dark elf (away_03) followed him into the square he never left. (1), (2) agent:
+a blitz victim's tackle zones come from his own state, and the marked opponent on a square is
+the first in roster order, as Java's `ActivationDriver.blockTargets` / `Features`. (3)
+engine, bb2020 and bb2025 StepPushback: the player a push moves is Java's `state.defender =
+fieldModel.getPlayer(startingSquare)`, the LAST to arrive on the square, on the first push as
+on a chain push. Rust took the block's defender for the first push, so Java pushed away_03
+and Rust home_10. Found with a temporary probe in `FieldModel::set_player_coordinate` (who
+arrived when) next to `FFB_DRIVE_TRACE=1`. Cell 20 / 20, eight regression cells 20 / 20. No
+unit test for (3); the cell is its gate. Still a single-occupant read: the agent's `carrier`
+(one id from `player_at(ball)`); Java treats every player on the ball's square as carrier.
