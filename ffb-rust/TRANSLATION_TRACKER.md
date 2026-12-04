@@ -27,8 +27,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 |--------|-------|
 | Rust file found, done (✓) | 2100 |
 | Rust file found (~) | 432 |
-| No Rust file (○) | 355 |
-| Not translated (—) | 62 |
+| No Rust file (○) | 348 |
+| Not translated (—) | 69 |
 | Step files: live / dead twin | 351 / 0 |
 
 ---
@@ -261,7 +261,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `inducement/EnhancementProvider.java` | `ffb-model` | `src/inducement/enhancement_provider.rs` | ✓ |  |
 | `inducement/Inducement.java` | `ffb-model` | `src/inducement/inducement.rs` | ✓ |  |
 | `inducement/InducementCollection.java` | `ffb-model` | `src/inducement/inducement_collection.rs` | ✓ |  |
-| `inducement/InducementDuration.java` | `ffb-model` | `src/inducement/inducement_duration.rs` | ○ |  |
+| `inducement/InducementDuration.java` | `—` | `replaced by enum InducementDuration (ffb-model enums/card.rs, all seven variants)` | — |  |
 | `inducement/InducementPhase.java` | `ffb-model` | `src/inducement/inducement_phase.rs` | ✓ |  |
 | `inducement/InducementType.java` | `ffb-model` | `src/inducement/inducement_type.rs` | ✓ |  |
 | `inducement/Prayer.java` | `ffb-model` | `src/inducement/prayer.rs` | ✓ |  |
@@ -529,7 +529,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `model/GameRules.java` | `ffb-model` | `src/model/game_rules.rs` | ✓ |  |
 | `model/InducementSet.java` | `ffb-model` | `src/model/inducement_set.rs` | ✓ |  |
 | `model/InjuryTypeConstants.java` | `ffb-model` | `src/model/injury_type_constants.rs` | ✓ |  |
-| `model/ISkillBehaviour.java` | `ffb-model` | `src/model/i_skill_behaviour.rs` | ○ |  |
+| `model/ISkillBehaviour.java` | `ffb-model` | `src/model/i_skill_behaviour.rs` | ○ | R4.3: Rust dispatches behaviours through skill_behaviour/dispatch.rs, no common interface |
 | `model/Keyword.java` | `ffb-model` | `src/model/keyword.rs` | ✓ |  |
 | `model/KickTeamMateRange.java` | `ffb-model` | `src/model/kick_team_mate_range.rs` | ✓ |  |
 | `model/Player.java` | `ffb-model` | `src/model/player.rs` | ✓ |  |
@@ -1508,12 +1508,12 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `stats/DicePoolStat.java` | `ffb-model` | `src/stats/dice_pool_stat.rs` | ○ |  |
-| `stats/DieBase.java` | `ffb-model` | `src/stats/die_base.rs` | ○ |  |
-| `stats/DieStat.java` | `ffb-model` | `src/stats/die_stat.rs` | ○ |  |
-| `stats/DoubleDiceStat.java` | `ffb-model` | `src/stats/double_dice_stat.rs` | ○ |  |
-| `stats/SingleDieStat.java` | `ffb-model` | `src/stats/single_die_stat.rs` | ○ |  |
-| `stats/TeamMapping.java` | `ffb-model` | `src/stats/team_mapping.rs` | ○ |  |
+| `stats/DicePoolStat.java` | `—` | `not needed: IReport.addStats, the only user, has no caller in ffb-java (dice statistics for an outside consumer)` | — |  |
+| `stats/DieBase.java` | `—` | `not needed: IReport.addStats, the only user, has no caller in ffb-java (dice statistics for an outside consumer)` | — |  |
+| `stats/DieStat.java` | `—` | `not needed: IReport.addStats, the only user, has no caller in ffb-java (dice statistics for an outside consumer)` | — |  |
+| `stats/DoubleDiceStat.java` | `—` | `not needed: IReport.addStats, the only user, has no caller in ffb-java (dice statistics for an outside consumer)` | — |  |
+| `stats/SingleDieStat.java` | `—` | `not needed: IReport.addStats, the only user, has no caller in ffb-java (dice statistics for an outside consumer)` | — |  |
+| `stats/TeamMapping.java` | `—` | `not needed: IReport.addStats, the only user, has no caller in ffb-java (dice statistics for an outside consumer)` | — |  |
 
 ### util/ (19 files)
 
@@ -1562,8 +1562,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
 | `xml/IXmlReadable.java` | `ffb-model` | `src/xml/i_xml_readable.rs` | ~ |  |
-| `xml/IXmlSerializable.java` | `ffb-model` | `src/xml/i_xml_serializable.rs` | ○ |  |
-| `xml/IXmlWriteable.java` | `ffb-model` | `src/xml/i_xml_writeable.rs` | ○ |  |
+| `xml/IXmlSerializable.java` | `ffb-model` | `src/xml/i_xml_serializable.rs` | ○ | R5.4 / R5.6: the readable half exists (xml/i_xml_readable.rs), the writeable half does not |
+| `xml/IXmlWriteable.java` | `ffb-model` | `src/xml/i_xml_writeable.rs` | ○ | R5.4 / R5.6: Rust reads roster and team XML (IXmlReadable) but writes none |
 | `xml/UtilXml.java` | `ffb-model` | `src/xml/util_xml.rs` | ~ |  |
 | `xml/XmlHandler.java` | `ffb-model` | `src/xml/xml_handler.rs` | ~ |  |
 

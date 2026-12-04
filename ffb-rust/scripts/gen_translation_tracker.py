@@ -86,6 +86,18 @@ REPLACED_BY = {
     'factory/TeamStatusFactory.java': 'TeamStatus::from_name / from_id (ffb-model enums/team.rs)',
     'factory/TurnModeFactory.java': 'TurnMode::for_name (ffb-model model/turn_mode.rs)',
     'factory/application/NetCommandIdFactory.java': 'NetCommandId::from_name (ffb-model enums/net.rs)',
+    'inducement/InducementDuration.java': 'enum InducementDuration (ffb-model enums/card.rs, all seven variants)',
+}
+
+# Java classes nothing in ffb-java uses: not ported, with the evidence. Read `—`, "not needed: ...".
+_NO_STATS_CALLER = 'IReport.addStats, the only user, has no caller in ffb-java (dice statistics for an outside consumer)'
+NOT_NEEDED = {
+    'stats/DicePoolStat.java': _NO_STATS_CALLER,
+    'stats/DieBase.java': _NO_STATS_CALLER,
+    'stats/DieStat.java': _NO_STATS_CALLER,
+    'stats/DoubleDiceStat.java': _NO_STATS_CALLER,
+    'stats/SingleDieStat.java': _NO_STATS_CALLER,
+    'stats/TeamMapping.java': _NO_STATS_CALLER,
 }
 
 # Java classes with no Rust file and no Rust item doing their job yet: the backlog item that owns
@@ -101,6 +113,9 @@ OWNED_BY = {
     'factory/ServerStatusFactory.java': 'R5.1: no ServerStatus name lookup',
     'factory/SkillPropertiesFactory.java': 'R5.1: no skill-property name lookup',
     'factory/TemporaryStatModifierFactory.java': 'R5.1: no TemporaryStatModifier name lookup',
+    'model/ISkillBehaviour.java': 'R4.3: Rust dispatches behaviours through skill_behaviour/dispatch.rs, no common interface',
+    'xml/IXmlWriteable.java': 'R5.4 / R5.6: Rust reads roster and team XML (IXmlReadable) but writes none',
+    'xml/IXmlSerializable.java': 'R5.4 / R5.6: the readable half exists (xml/i_xml_readable.rs), the writeable half does not',
 }
 
 
@@ -278,6 +293,9 @@ for module_name, java_src in modules:
         found = locate(crate, predicted)
         if found is None and module_name == 'ffb-common' and display in REPLACED_BY:
             entries.append((display, "—", "replaced by " + REPLACED_BY[display], "—", ""))
+            continue
+        if found is None and module_name == 'ffb-common' and display in NOT_NEEDED:
+            entries.append((display, "—", "not needed: " + NOT_NEEDED[display], "—", ""))
             continue
         if found is None:
             if existing_status.get(display) in ("✓", "~"):
