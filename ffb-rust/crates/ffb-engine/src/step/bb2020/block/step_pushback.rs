@@ -534,6 +534,43 @@ mod tests {
     /// pushed player is home or away, so the prompt's defender is a decision input, not a label:
     /// bb2025 seed 25 step 35 pushed to (22,12) where Java pushed to (21,12), from the same three
     /// squares.
+    /// Java `StepPushback.executeStep`: `state.defender = fieldModel.getPlayer(defenderCoordinate)`
+    /// on the FIRST push as on a chain push, and `getPlayer` is the last player to arrive on the
+    /// square. With two players on the defender's square (a rooted mover and the shadower who
+    /// followed him), Java pushes the later arrival, not the block's defender.
+    #[test]
+    fn the_first_push_moves_the_last_arrival_on_a_shared_square() {
+        let mut step = StepPushback::new();
+        let mut game = make_game();
+        let shared = FieldCoordinate::new(7, 7);
+        game.acting_player.player_id = Some("home_01".into());
+        game.defender_id = Some("away_01".into());
+        game.home_playing = true;
+        // away_01 is the block's defender; away_02 arrives on the same square after him.
+        for (id, c) in [("home_01", FieldCoordinate::new(6, 7)), ("away_01", shared), ("away_02", shared)] {
+            game.field_model.set_player_coordinate(id, c);
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(true));
+        }
+        assert_eq!(game.field_model.player_at(shared).map(|s| s.as_str()), Some("away_02"));
+
+        step.starting_pushback_square = Some(PushbackSquare::new(shared, Direction::East, true));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        match out.prompt {
+            Some(ffb_model::prompts::AgentPrompt::Pushback { ref defender_id, .. }) => {
+                assert_eq!(defender_id, "away_02");
+            }
+            other => panic!("expected a Pushback prompt, got {other:?}"),
+        }
+
+        let target = game.field_model.pushback_squares.iter()
+            .find(|sq| !sq.locked && sq.coordinate != shared)
+            .map(|sq| sq.coordinate)
+            .expect("a free pushback square");
+        step.handle_command(&Action::PushTo { coord: target }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.field_model.player_coordinate("away_02"), Some(target), "the later arrival is pushed");
+        assert_eq!(game.field_model.player_coordinate("away_01"), Some(shared), "the block's defender stays");
+    }
+
     #[test]
     fn chain_pushback_prompt_names_the_occupant_not_the_original_defender() {
         let mut step = StepPushback::new();

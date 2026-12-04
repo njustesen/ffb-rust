@@ -19,7 +19,8 @@ param(
   [Parameter(Mandatory=$true)][string]$tag,
   [Parameter(Mandatory=$true)][string]$scratch,
   [string]$root = "D:/ffb_cross/sweep",
-  [string]$seeds = "1-3",
+  # User, 2026-12-04: the cross suite plays every cell on 2 seeds (was 1-3).
+  [string]$seeds = "1-2",
   [string]$scale = "1.0",
   # A frozen copy of the binary, so a certification never runs whatever target/release holds.
   [string]$exe = ""

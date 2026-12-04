@@ -18,7 +18,8 @@ param(
   # A frozen copy of the binary, so a certification never runs whatever target/release holds.
   [string]$exe = "",
   # Seed range per gate; the mirror cert is 1-100, re-gates (e.g. a §M supervisor directive) use 1-20.
-  [string]$seeds = "1-100"
+  # User, 2026-12-04: the mirror suite plays 2 seeds per cell (was 1-100 = 33,000 games).
+  [string]$seeds = "1-2"
 )
 $repo = "C:\Users\Admin\niels\ffb-rust\ffb-rust"
 if (-not $exe) { $exe = Join-Path $repo "target\release\ffb-parity.exe" }
