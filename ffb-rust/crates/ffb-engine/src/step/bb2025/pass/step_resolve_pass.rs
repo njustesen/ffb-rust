@@ -159,8 +159,10 @@ impl StepResolvePass {
                         else { game.field_model.ball_coordinate = Some(pc); }
                     }
                     return StepOutcome::next().publish(StepParameter::CatchScatterThrowInMode(
-                        if is_bomb { CatchScatterThrowInMode::CatchAccurateBombEmptySquare }
-                        else { CatchScatterThrowInMode::CatchAccuratePassEmptySquare }
+                        // Java: state.getCatcherId() == null ? ..._EMPTY_SQUARE : CATCH_BOMB /
+                        // CATCH_MISSED_PASS. This arm has a catcher id, so it is Java's second value.
+                        if is_bomb { CatchScatterThrowInMode::CatchBomb }
+                        else { CatchScatterThrowInMode::CatchMissedPass }
                     ));
                 }
                 if is_bomb {
@@ -246,7 +248,7 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
-    use ffb_model::enums::{PlayerState, Rules, PS_STANDING};
+    use ffb_model::enums::{PlayerState, Rules, PS_PRONE, PS_STANDING};
     use ffb_model::types::FieldCoordinate;
 
     fn make_game() -> Game {
@@ -340,6 +342,29 @@ mod tests {
     }
 
     #[test]
+    fn accurate_pass_to_a_catcher_without_tackle_zones_is_a_missed_pass() {
+        // Java StepResolvePass: (catcher == null || state == null || !hasTacklezones()) with
+        // state.getCatcherId() != null publishes CATCH_MISSED_PASS, and CATCH_BOMB for a bomb.
+        for (action, want) in [
+            (PlayerAction::Pass, CatchScatterThrowInMode::CatchMissedPass),
+            (PlayerAction::ThrowBomb, CatchScatterThrowInMode::CatchBomb),
+        ] {
+            let mut game = make_game();
+            game.thrower_action = Some(action);
+            game.field_model.set_player_coordinate("c1", FieldCoordinate::new(10, 5));
+            game.field_model.set_player_state("c1", PlayerState::new(PS_PRONE));
+            let mut step = StepResolvePass::new();
+            step.pass_accurate = true;
+            step.catcher_id = Some("c1".into());
+            let out = step.start(&mut game, &mut GameRng::new(0));
+            assert!(out.published.iter().any(|p| matches!(p,
+                StepParameter::CatchScatterThrowInMode(m) if *m == want)),
+                "{:?}: {:?}", action, out.published);
+            assert!(!out.published.iter().any(|p| matches!(p, StepParameter::PassAccurate(true))));
+        }
+    }
+
+    #[test]
     fn accurate_pass_with_catcher_publishes_catch_accurate_pass() {
         let mut game = make_game();
         game.thrower_action = Some(PlayerAction::Pass);
@@ -393,24 +418,6 @@ mod tests {
             matches!(p, StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchAccurateBomb))
         });
         assert!(mode.is_some());
-    }
-
-    #[test]
-    fn accurate_pass_with_prone_catcher_goes_to_empty_square() {
-        let mut game = make_game();
-        game.thrower_action = Some(PlayerAction::Pass);
-        // Prone catcher has no tackle zones → treat as empty square
-        use ffb_model::enums::PS_PRONE;
-        game.field_model.set_player_coordinate("c1", FieldCoordinate::new(10, 5));
-        game.field_model.set_player_state("c1", PlayerState::new(PS_PRONE));
-        let mut step = StepResolvePass::new();
-        step.pass_accurate = true;
-        step.catcher_id = Some("c1".into());
-        let out = step.start(&mut game, &mut GameRng::new(0));
-        let mode = out.published.iter().find(|p| {
-            matches!(p, StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchAccuratePassEmptySquare))
-        });
-        assert!(mode.is_some(), "prone catcher → empty square mode");
     }
 
     #[test]
