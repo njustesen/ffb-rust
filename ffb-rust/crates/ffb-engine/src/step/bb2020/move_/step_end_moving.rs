@@ -219,7 +219,7 @@ impl StepEndMoving {
                 let defender_state = game.field_model.player_state(defender_id);
                 let acting_has_alt = game.acting_player.player_id.as_deref()
                     .and_then(|id| game.player(id))
-                    .map(|p| p.has_skill_property(NamedProperties::PROVIDES_BLOCK_ALTERNATIVE))
+                    .map(|p| p.has_skill_property_in(game.rules, NamedProperties::PROVIDES_BLOCK_ALTERNATIVE))
                     .unwrap_or(false);
                 let defender_not_prone_stunned = defender_state
                     .map(|s| !s.is_stunned() && !s.is_prone_or_stunned())

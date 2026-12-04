@@ -123,7 +123,7 @@ impl JumpModifierFactory {
         // Count prehensile tails: adjacent opponents at `from` with makesJumpingHarder.
         let pt_count = from_ids.iter()
             .filter(|id| ctx.game.player(id.as_str())
-                .map(|p| p.has_skill_property(NamedProperties::MAKES_JUMPING_HARDER))
+                .map(|p| p.has_skill_property_in(ctx.game.rules, NamedProperties::MAKES_JUMPING_HARDER))
                 .unwrap_or(false))
             .count() as i32;
 

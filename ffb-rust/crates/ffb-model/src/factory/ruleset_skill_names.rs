@@ -876,3 +876,27 @@ pub const RULESET_SKILL_DEFAULT_VALUE: &[(Rules, SkillId, i32)] = &[
     (Rules::Bb2025, SkillId::Loner, 4),
     (Rules::Bb2025, SkillId::MightyBlow, 1),
 ];
+
+#[cfg(test)]
+mod union_property_census {
+    use super::*;
+
+    /// Diagnostic: every (edition, skill, property) that  (the union
+    /// over the editions) reports and the edition's own class does not. Each line is a place
+    /// where a union lookup answers differently from Java. Run with .
+    #[test]
+    #[ignore]
+    fn print_union_only_properties() {
+        let mut n = 0;
+        for (rules, name, id) in RULESET_SKILL_NAMES {
+            let own = id.properties_for(*rules);
+            for p in id.properties() {
+                if !own.contains(p) {
+                    n += 1;
+                    println!("UNIONONLY {:?} {} {}", rules, name, p);
+                }
+            }
+        }
+        println!("UNIONONLY total {}", n);
+    }
+}

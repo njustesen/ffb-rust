@@ -282,7 +282,7 @@ impl ServerUtilBlock {
         {
             return None;
         }
-        if attacker.has_skill_property(NamedProperties::NEEDS_NO_DICE_DECORATIONS) {
+        if attacker.has_skill_property_in(game.rules, NamedProperties::NEEDS_NO_DICE_DECORATIONS) {
             return Some(0);
         }
         let mut nr_of_dice = Self::total_block_dice(game, Some(target_id), false, false);

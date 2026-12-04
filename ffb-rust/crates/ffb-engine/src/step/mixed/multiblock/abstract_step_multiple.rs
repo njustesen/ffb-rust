@@ -69,7 +69,8 @@ pub fn re_roll_source_successfully(
         //         .filter(p -> UtilCards.hasUnusedSkillWithProperty(p, grantsSingleUseTeamRerollWhenOnPitch))
         //         .map(Player::getId)
         let lords: Vec<String> = game.active_team().players.iter()
-            .filter(|p| p.has_unused_skill_with_property(NamedProperties::GRANTS_SINGLE_USE_TEAM_REROLL_WHEN_ON_PITCH))
+            .filter(|p| ffb_model::util::util_cards::UtilCards::has_unused_skill_with_property_for(
+                p, NamedProperties::GRANTS_SINGLE_USE_TEAM_REROLL_WHEN_ON_PITCH, game.rules))
             .map(|p| p.id.clone())
             .collect();
         match lords.len() {
@@ -260,10 +261,12 @@ mod tests {
             p.starting_skills.push(SkillWithValue { skill_id: SkillId::LordOfChaos, value: None });
             home.players.push(p);
         }
+        // bb2020: only `skill/bb2020/special/LordOfChaos.java` registers
+        // grantsSingleUseTeamRerollWhenOnPitch (the bb2025 class has another property).
         ffb_model::model::game::Game::new(
             home,
             crate::step::framework::test_team("away", 0),
-            ffb_model::enums::Rules::Bb2025,
+            ffb_model::enums::Rules::Bb2020,
         )
     }
 
