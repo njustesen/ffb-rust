@@ -160,6 +160,14 @@ impl StepStandUp {
             // Roll was reset to 0 when the re-roll offer was issued; a fresh d6 is rolled below
         }
 
+        // Java: `if (rollStandUp) { commitTargetSelection(); int roll = rollSkill(); ...`. A
+        // committed selection makes StepRemoveTargetSelectionState set hasTriggeredEffect, so
+        // the blitzer HAS acted when the acting player changes and keeps what an un-acted
+        // player loses there (a Break Tackle granted by Wisdom of the White Dwarf: slann +
+        // Zolcath v halfling + Grombrindal bb2025 seed 8, a failed stand-up on a blitz).
+        if let Some(ts) = game.field_model.target_selection_state.as_mut() {
+            ts.commit();
+        }
         // Java: int roll = rollSkill()
         if self.roll == 0 {
             self.roll = rng.d6();
