@@ -5215,7 +5215,12 @@ fn pass_weight(
     // The ENGINE's ruler: asymmetric per edition, and no Long/LongBomb at all in a Blizzard.
     // `None` means this is not a legal throw, so the option should not exist.
     let mech = crate::mechanic::pass_mechanic_for(g.rules);
-    let dist = mech.find_passing_distance(g, Some(tc), Some(rc), false)?;
+    // The BASE table, as Java's `BallMoves.basePassingDistance` (read there for why): not the
+    // bb2025 override, whose PASS_TO_PARTNER made this agent score a Swift Twins pass at no range
+    // modifier where the Java agent scores the plain distance (elf + Swift Twins v lizardman
+    // bb2025 seed 2, dark_elf + Swift Twins v wood_elf seed 3).
+    let dist = ffb_mechanics::pass_mechanic::base_find_passing_distance(
+        &*mech, g, Some(tc), Some(rc), false)?;
     let p = g.player(thrower)?;
     // Java (BallMoves.gradeFaces) bails ONLY on an illegal distance — it never consults the
     // minimum roll. Bailing here on `minimum_roll_simple == None` dropped every pass candidate
