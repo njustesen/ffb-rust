@@ -1445,3 +1445,16 @@ suite certifies, so it waits for the user.
 D: was cleaned at 20:50 (user: remove temporary files that are no longer needed): raw output
 of cert9-cert13, old probe and gate roots, about 100 old frozen builds. Kept: cert14, cert15,
 the live star_seeds files, the replays, the BC data. Rule saved to memory.
+
+**OPEN 2, more (21:35).** It is not Kick 'Em While They're Down: it is the JD-002 situation
+(`JAVA_DEFECTS.md`), a foul on a PRONE BALL AND CHAIN player, whose armour is broken without
+a roll. JD-002 is the variant where the referee hook reads the null armour dice and throws
+(`java_crash`, Rust `stalled`, a mirrored pair). Here the victim's team has an apothecary: the
+report stream ends foul, injury (no armourRoll), apothecaryRoll, and StepReferee then has
+`injuryResultDefender == null`, runs no hook and sets no next action, so Java hangs instead of
+throwing (`stuck_step`, Rust `no_prompt`, same step, same state hash). Three cells so far, all
+goblin at home on seed 11 (v black_orc + Grak, v renegades + Grashnak, v wood_elf +
+Swiftvine); the cert15 exe gives the same result, so it is old. The cert suites' own seeds do
+not reach it (cert15 star 4012 green). Still waiting for the user on whether the pair
+"java stuck_step, rust no_prompt" counts as a match like a mirrored crash; these three cells
+stay red in `verdicts.log` until then and do not hold up cert16.
