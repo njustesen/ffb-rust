@@ -453,7 +453,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     editions (`62a5f5ae4`); Animosity, bb2016 own class, bb2020 + bb2025 one class
     (`113fcb8ff`; the bb2016 branch was not reached in 30 games, held by its unit test); Sneaky
     Git's referee hook, all editions, with the Blatant Foul and SNEAKY_GIT_BAN_TO_KO stubs ported
-    (`4f38456b5`; bb2016's StepEjectPlayer hook is still inline in its step). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
+    (`4f38456b5`; bb2016's StepEjectPlayer hook is still inline in its step); Take Root, all
+    editions (`e1748cb21`; for R4.6: `cancel_take_root_player_action` still stubs Java's
+    `updateMoveSquares(false)` for SECURE_THE_BALL / PUNT_MOVE / MOVE in all three step files). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
     with `--coverage-bias 1` when no drafted team fields it) plus vampire / negatrait cells.
   - [ ] **R4.3c** the empty containers (bb2025 animal_savagery, bullseye, stat_increase,
     unchannelled_fury, mixed juggernaut): port the Java hooks or record why none.
