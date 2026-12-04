@@ -1006,6 +1006,42 @@ mod tests {
         assert_eq!(out.action, StepAction::GotoLabel, "the failed dodge goes to the failure label");
     }
 
+    /// Java bb2020 StepMoveDodge, failure arm: the Break Tackle modifier is taken out of the
+    /// dodge modifiers only `if (pDoRoll)`. The Diving Tackle re-check of a failed dodge runs
+    /// with pDoRoll false (`using_diving_tackle` answered), reports roll 0 and KEEPS the Break
+    /// Tackle modifier in its report, name and minimum (slann + Dribl v dwarf + Maple Highgrove
+    /// bb2020 seed 9). A first evaluation (pDoRoll true) that fails drops it.
+    #[test]
+    fn a_diving_tackle_recheck_keeps_the_break_tackle_modifier_in_its_report() {
+        use ffb_model::report::report_id::ReportId;
+        let dodge_report = |game: &Game| {
+            game.report_list.get_reports().iter()
+                .filter(|r| r.get_id() == ReportId::DODGE_ROLL)
+                .last()
+                .and_then(|r| r.to_json())
+                .expect("a dodge roll report")
+        };
+        let mentions_bt = |json: &serde_json::Value| json["rollModifiers"].as_array()
+            .map(|a| a.iter().any(|m| m.as_str().is_some_and(|s| s.starts_with("Break Tackle"))))
+            .unwrap_or(false);
+
+        // The re-check: pDoRoll false.
+        let (mut game, mut step) = bt_dodge_fixture();
+        step.dodge_roll = 1;
+        step.using_diving_tackle = Some(false);
+        step.execute_step(&mut game, &mut GameRng::new(0));
+        let json = dodge_report(&game);
+        assert_eq!(json["roll"], 0, "the re-check reports roll 0");
+        assert!(mentions_bt(&json), "the re-check keeps Break Tackle: {json}");
+
+        // The first evaluation of the same failed roll: pDoRoll true, Break Tackle dropped.
+        let (mut game, mut step) = bt_dodge_fixture();
+        step.dodge_roll = 1;
+        step.execute_step(&mut game, &mut GameRng::new(0));
+        let json = dodge_report(&game);
+        assert!(!mentions_bt(&json), "a rolled failure drops Break Tackle: {json}");
+    }
+
     fn bt_dodge_fixture() -> (Game, StepMoveDodge) {
         use ffb_model::enums::{PlayerAction, PS_STANDING, PlayerState as PSt, SkillId};
         use ffb_model::model::skill_def::SkillWithValue;
