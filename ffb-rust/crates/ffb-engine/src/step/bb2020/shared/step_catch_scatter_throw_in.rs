@@ -687,6 +687,8 @@ impl StepCatchScatterThrowIn {
 
         game.field_model.ball_coordinate = Some(last_valid);
         game.field_model.ball_moving = true;
+        // Java: getGameState().getPassState().setUsingBlastIt(false)
+        game.using_blast_it = Some(false);
 
         if in_bounds {
             if let Some(pid) = game.field_model.player_at(last_valid).map(|id| id.clone()) {
@@ -975,7 +977,7 @@ impl StepCatchScatterThrowIn {
             // (H.50), so the census could not see them.
             let (min_roll, mod_names) = if let Some(ptr) = catcher {
                 let player = unsafe { &*ptr };
-                let ctx = CatchContext::new(game, Some(player), model_mode, None);
+                let ctx = CatchContext::new(game, Some(player), model_mode, game.using_blast_it);
                 let mods = factory.find_applicable(&ctx);
                 let skill_mods = factory.find_skill_modifiers(&ctx);
                 let all: Vec<&ffb_mechanics::modifiers::catch_modifier::CatchModifier> = mods.iter().copied().chain(skill_mods.iter()).collect();
@@ -1091,6 +1093,8 @@ impl StepCatchScatterThrowIn {
                 } else {
                     game.field_model.ball_coordinate = Some(coord);
                     game.field_model.ball_moving = true;
+                    // Java: getGameState().getPassState().setUsingBlastIt(false)
+                    game.using_blast_it = Some(false);
                 }
             }
         }

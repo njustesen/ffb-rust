@@ -138,6 +138,9 @@ impl Step for StepMissedPass {
                     thrower, *skill_id, self.do_roll, ffb_model::model::skill_use::SkillUse::RE_ROLL_DIRECTION));
                 if *use_skill {
                     self.using_blast_it = Some(true);
+                    // Java: getGameState().getPassState().setUsingBlastIt(true) -- the catch
+                    // step reads it for the "Blast It!" catch modifier.
+                    game.using_blast_it = Some(true);
                 }
             }
             _ => {}

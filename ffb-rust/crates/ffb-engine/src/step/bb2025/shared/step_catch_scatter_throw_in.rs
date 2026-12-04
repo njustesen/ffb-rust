@@ -693,6 +693,8 @@ impl StepCatchScatterThrowIn {
 
         game.field_model.ball_coordinate = Some(last_valid);
         game.field_model.ball_moving = true;
+        // Java: getGameState().getPassState().setUsingBlastIt(false)
+        game.using_blast_it = Some(false);
 
         if in_bounds {
             if let Some(pid) = game.field_model.player_at(last_valid).map(|id| id.clone()) {
@@ -980,7 +982,7 @@ impl StepCatchScatterThrowIn {
             // (H.50), so the census could not see them.
             let (min_roll, mod_names) = if let Some(ptr) = catcher {
                 let player = unsafe { &*ptr };
-                let ctx = CatchContext::new(game, Some(player), model_mode, None);
+                let ctx = CatchContext::new(game, Some(player), model_mode, game.using_blast_it);
                 let mods = factory.find_applicable(&ctx);
                 let skill_mods = factory.find_skill_modifiers(&ctx);
                 let all: Vec<&ffb_mechanics::modifiers::catch_modifier::CatchModifier> = mods.iter().copied().chain(skill_mods.iter()).collect();
@@ -1097,6 +1099,8 @@ impl StepCatchScatterThrowIn {
                 } else {
                     game.field_model.ball_coordinate = Some(coord);
                     game.field_model.ball_moving = true;
+                    // Java: getGameState().getPassState().setUsingBlastIt(false)
+                    game.using_blast_it = Some(false);
                 }
             }
         }
@@ -1543,6 +1547,40 @@ mod tests {
         step.catcher_id = Some("h1".into());
         step.start(&mut game, &mut GameRng::new(99));
         assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::CATCH_ROLL));
+    }
+
+    /// Java: `new CatchContext(game, catcher, mode, passState.getUsingBlastIt())` -- with the
+    /// flag up a scatter catch by the acting team is one easier ("Blast It!", -1); a failed catch
+    /// or a bounce puts the flag down.
+    #[test]
+    fn blast_it_makes_the_scatter_catch_one_easier() {
+        let target = |blast: Option<bool>| {
+            let mut game = make_game();
+            game.home_playing = true;
+            let coord = FieldCoordinate::new(12, 7);
+            game.field_model.ball_coordinate = Some(coord);
+            game.field_model.ball_in_play = true;
+            game.field_model.ball_moving = true;
+            game.team_home.players.push(make_player("h1", 4));
+            game.field_model.set_player_coordinate("h1", coord);
+            game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
+            game.using_blast_it = blast;
+            let mut step = StepCatchScatterThrowIn::new();
+            step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::CatchScatter);
+            step.catcher_id = Some("h1".into());
+            let out = step.start(&mut game, &mut GameRng::new(99));
+            let t = out.events.iter().chain(step.pending_events.iter()).find_map(|e| match e {
+                GameEvent::CatchRoll { target, .. } => Some(*target),
+                _ => None,
+            }).expect("a catch roll");
+            (t, game.using_blast_it, game.field_model.ball_moving)
+        };
+        let (plain, _, _) = target(None);
+        let (blast, after, still_moving) = target(Some(true));
+        assert_eq!(blast, plain - 1);
+        if still_moving {
+            assert_eq!(after, Some(false), "a failed catch puts the flag down");
+        }
     }
 
     #[test]

@@ -1631,7 +1631,14 @@ impl DriverGameState {
         if let Some(ir) = entry.step.shared_injury_result_mut().map(|ir| ir.clone()) {
             self.stack.sync_injury_result(&ir);
         }
-        for seq in outcome.pushes.drain(..) { self.stack.push_sequence(seq); }
+        for seq in outcome.pushes.drain(..) {
+            // Java bb2020 / bb2025 `StepPass(GameState)`: `pGameState.setPassState(new PassState())`
+            // -- building a pass sequence forgets PassState.usingBlastIt.
+            if self.game.rules != Rules::Bb2016 && seq.iter().any(|s| s.step_id == StepId::Pass) {
+                self.game.using_blast_it = None;
+            }
+            self.stack.push_sequence(seq);
+        }
         // Java AbstractStep.publishParameter: `setParameter(pParameter)` on the publishing step
         // itself first, then `stepStack.publishStepParameter(pParameter)` to the stack
         // (delivery stops at, but includes, the first consuming step — see stack.publish).

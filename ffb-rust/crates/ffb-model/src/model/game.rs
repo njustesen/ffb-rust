@@ -98,6 +98,10 @@ pub struct Game {
     /// the 4+ sent-off roll is pending; None = not in an All You Can Eat action.
     #[serde(default)]
     pub throw_two_bombs: Option<bool>,
+    /// Java: PassState.usingBlastIt (Boolean). Set by StepMissedPass when the thrower re-rolls
+    /// a Hail Mary deviation with Blast It!, read by the catch modifiers, cleared by a failed
+    /// catch / a bounce, and null again whenever a StepPass is built (`new PassState()`).
+    pub using_blast_it: Option<bool>,
     /// Java: PassState.allowMoveAfterBomb — set by StepEndPassing for a Running Pass bombardier
     /// (Quick Pass bomb, no fumble), read by StepEndBomb to hand the bomber a MOVE afterwards.
     /// Cleared with the rest of the bomb state (Java PassState.reset at end of turn).
@@ -239,6 +243,7 @@ impl Game {
             pass_interceptor_id: None,
             pass_old_turn_mode: None,
             throw_two_bombs: None,
+            using_blast_it: None,
             allow_move_after_bomb: false,
             waiting_for_opponent: false,
             timeout_possible: false,
