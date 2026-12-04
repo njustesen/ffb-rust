@@ -98,7 +98,12 @@ impl Step for StepInitSelecting {
                 self.blitz_block_skill_pending = true;
                 return StepOutcome::cont().with_prompt(prompt);
             }
-            return self.continue_blitz_with_block(game, _rng);
+            // Java waits here for the client's second command (the CLIENT_BLOCK arm,
+            // StepInitSelecting.java:210-227); it does not continue the blitz on its own. The
+            // agents see the wait as a move prompt, as at any other parked select step.
+            let player_id = game.acting_player.player_id.clone().unwrap_or_default();
+            let squares = crate::legal_actions::legal_move_targets(game, &player_id);
+            return StepOutcome::cont().with_prompt(AgentPrompt::Move { player_id, squares });
         }
         self.start_after_blitz_continuation(game, _rng)
     }
@@ -109,9 +114,15 @@ impl Step for StepInitSelecting {
         // CLIENT_USE_SKILL canAddBlockDie arm below.
         if self.blitz_block_skill_pending {
             match action {
-                Action::Block { .. } | Action::UseSkill { use_skill: false, .. } => {
+                Action::Block { .. } => {
                     self.blitz_block_skill_pending = false;
-                    return self.continue_blitz_with_block(game, rng);
+                }
+                Action::UseSkill { use_skill: false, .. } => {
+                    self.blitz_block_skill_pending = false;
+                    let selected = game.field_model.target_selection_state.as_ref()
+                        .and_then(|t| t.get_selected_player_id().cloned())
+                        .unwrap_or_default();
+                    return self.client_block(selected, game, rng);
                 }
                 Action::UseSkill { use_skill: true, .. } => {
                     self.blitz_block_skill_pending = false;
@@ -135,23 +146,27 @@ impl Step for StepInitSelecting {
 }
 
 impl StepInitSelecting {
-    /// The blitz block's CLIENT_BLOCK continuation (see `start`): dispatch BLITZ_MOVE and skip the
-    /// select negatraits via USE_ALTERNATE_LABEL.
-    fn continue_blitz_with_block(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.dispatch_player_action = Some(PlayerAction::BlitzMove);
-            self.force_goto_on_dispatch = true;
-            // Java `StepInitSelecting:238`, case CLIENT_BLOCK - the command that carries a blitz's
-            // SECOND phase - publishes USE_ALTERNATE_LABEL=true. The Select sequence that
-            // StepSelectBlitzTargetEnd pushes begins
-            //     ... GOTO_LABEL(goto=NEXT, alternate=END_SELECTING) BONE_HEAD[NEXT] REALLY_STUPID ...
-            // so that flag makes the GOTO_LABEL jump straight to END_SELECTING and SKIP the whole
-            // negatrait block. Without it the activation runs in BOTH passes of the chain and a
-            // negatrait carrier rolls Bone Head / Really Stupid twice per blitz - measured as +3
-            // actionRng calls on one goblin Troll blitz (goblin seed 1 i=47: main 52->53,
-            // branch 52->56). Java queues the activation twice exactly as Rust does; this publish
-            // is what stops the second one from rolling.
-            self.execute_step(game, _rng)
-                .publish(StepParameter::UseAlternateLabel(true))
+    /// Java StepInitSelecting CLIENT_BLOCK (`StepInitSelecting.java:210-227`):
+    /// ```java
+    /// publishParameter(BLOCK_DEFENDER_ID, defenderId); publishParameter(USING_STAB, ...);
+    /// publishParameter(USING_CHAINSAW, ...); publishParameter(USING_VOMIT, ...); ...
+    /// publishParameter(USE_ALTERNATE_LABEL, true);
+    /// fDispatchPlayerAction = (targetSelectionState != null) ? BLITZ : BLOCK;
+    /// ```
+    /// `Action::Block` is the plain block, so every block-kind flag is false. A blitz's block is
+    /// its second pass: USE_ALTERNATE_LABEL makes the Select sequence's
+    /// GOTO_LABEL(goto=NEXT, alternate=END_SELECTING) skip the negatraits already rolled on the
+    /// first pass (goblin seed 1 i=47 rolled Bone Head / Really Stupid twice without it).
+    fn client_block(&mut self, defender_id: String, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let blitz = game.field_model.target_selection_state.is_some();
+        self.dispatch_player_action = Some(if blitz { PlayerAction::Blitz } else { PlayerAction::Block });
+        self.execute_step(game, rng)
+            .publish(StepParameter::BlockDefenderId(defender_id))
+            .publish(StepParameter::UsingStab(false))
+            .publish(StepParameter::UsingChainsaw(false))
+            .publish(StepParameter::UsingVomit(false))
+            .publish(StepParameter::UsingBreatheFire(false))
+            .publish(StepParameter::UseAlternateLabel(true))
     }
 
     /// Java's SKIP_STEP for a CLIENT_ACTING_PLAYER naming a player that cannot be selected (not on
@@ -284,6 +299,9 @@ impl StepInitSelecting {
 
     fn handle_command_inner(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
+            Action::Block { defender_id } => {
+                return self.client_block(defender_id.clone(), game, rng);
+            }
             Action::EndTurn => {
                 self.end_turn = true;
             }
@@ -1875,12 +1893,53 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(matches!(out.prompt, Some(AgentPrompt::BlitzBlockSkill { ref defender_id, .. })
             if defender_id == "def"), "an unused Gored by the Bull must raise the choice");
-        // The plain block is the CLIENT_BLOCK continuation every other blitzer takes.
+        // The plain block is the CLIENT_BLOCK every other blitzer sends: BLITZ, with a selection.
         let out = step.handle_command(&Action::Block { defender_id: "def".into() }, &mut game,
             &mut GameRng::new(0));
         assert!(out.published.iter().any(|p|
-            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::BlitzMove)))));
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Blitz)))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UseAlternateLabel(true))));
+    }
+
+    /// Java StepInitSelecting: on a blitz's second pass (BLITZ_MOVE, target selected) the step
+    /// waits for the client's CLIENT_BLOCK; nothing is dispatched until it arrives.
+    #[test]
+    fn blitz_second_pass_waits_for_the_block() {
+        let mut game = gored_second_pass(4);
+        if let Some(p) = game.team_home.players.iter_mut().find(|p| p.id == "atk") {
+            p.remove_skill(ffb_model::enums::SkillId::GoredByTheBull);
+        }
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(AgentPrompt::Move { ref player_id, .. }) if player_id == "atk"),
+            "the step waits, got {:?}", out.prompt);
+        assert!(out.published.is_empty(), "nothing is dispatched before the CLIENT_BLOCK");
+        assert_eq!(step.dispatch_player_action, None);
+    }
+
+    /// Java StepInitSelecting.java:210-227, CLIENT_BLOCK: BLOCK_DEFENDER_ID, the block-kind flags
+    /// (false for a plain block), USE_ALTERNATE_LABEL=true, and BLITZ with a target selection
+    /// state or BLOCK without one.
+    #[test]
+    fn client_block_dispatches_blitz_with_a_selection_and_block_without() {
+        let mut game = gored_second_pass(4);
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::Block { defender_id: "def".into() }, &mut game,
+            &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Blitz)))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "def")));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingStab(false))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UseAlternateLabel(true))));
+
+        let mut game = gored_second_pass(4);
+        game.field_model.target_selection_state = None;
+        game.acting_player.player_action = Some(PlayerAction::Block);
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::Block { defender_id: "def".into() }, &mut game,
+            &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Block)))));
     }
 
     /// Java bb2025 StepInitSelecting :378-398: a 1-die blitz takes the die (selection state +

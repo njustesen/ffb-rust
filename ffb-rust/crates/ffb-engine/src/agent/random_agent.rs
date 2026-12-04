@@ -864,6 +864,15 @@ impl Agent for RandomAgent {
                     {
                         self.current_activation_is_blitz = false;
                         self.moved_this_activation = true;
+                        // ParityRunner.java:2971-3000: the block goes out only while the selected
+                        // victim is ON THE PITCH; otherwise the random contract CONFIRMs, which
+                        // StepInitSelecting answers by ending the player action
+                        // (bb2025 StepInitSelecting.java:103-106).
+                        let on_pitch = gs.game.field_model.player_coordinate(&def)
+                            .map(|c| !c.is_box_coordinate()).unwrap_or(false);
+                        if !on_pitch {
+                            return Action::EndPlayerAction;
+                        }
                         return Action::Block { defender_id: def };
                     }
                     self.current_activation_is_blitz = false;
