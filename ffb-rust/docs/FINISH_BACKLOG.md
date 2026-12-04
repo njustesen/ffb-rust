@@ -1298,6 +1298,10 @@ Third sample, first ~170 new cells on `b9b44fb2b`: 4 reds, four more causes, eac
 - bb2020 StepMoveDodge: Java's failure arm removes the Break Tackle modifier only
   `if (pDoRoll)`, so the Diving Tackle re-check report (roll 0) keeps it, name and minimum
   (Dribl v Maple Highgrove seed 9, reports only; gate only, no unit test).
+- StepJump (bb2020, bb2025): a leap roll of 1 publishes COORDINATE_FROM = null (the leaper
+  is put back); Rust published nothing and bb2020 Shadowing rolled from the stale square
+  (Anqi Panqi v Helmut Wulf seed 14). Two existing unit tests asserted the non-Java behaviour
+  and were corrected.
 The third sample keeps running on `b9b44fb2b`'s exe, so later RED lines can repeat these
 four causes: re-gate a red cell on the head before reading it.
 

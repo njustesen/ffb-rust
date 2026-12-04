@@ -572,12 +572,13 @@ impl StepJump {
             // (bb2020 handleFailure does not)
             None
         };
-        let mut out = StepOutcome::goto(&label)
-            .publish(StepParameter::InjuryTypeName(injury_name));
-        if let Some(c) = coord_from {
-            out = out.publish(StepParameter::CoordinateFrom(Some(c)));
-        }
-        out
+        // Java publishes COORDINATE_FROM in BOTH arms: moveStart, or null on a roll of 1 (the
+        // leaper is put back and nobody can shadow him). Publishing nothing for the null left
+        // StepShadowing its old square (slann + Anqi Panqi v dark_elf_league bb2020 seed 14: Rust
+        // rolled Shadowing after a leap roll of 1).
+        StepOutcome::goto(&label)
+            .publish(StepParameter::InjuryTypeName(injury_name))
+            .publish(StepParameter::CoordinateFrom(coord_from))
     }
 }
 
@@ -739,6 +740,8 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
         assert_eq!(out.goto_label.as_deref(), Some("fail"));
+        // Java handleFailure, roll 1: publishParameter(COORDINATE_FROM, null).
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CoordinateFrom(None))));
     }
 
     #[test]
@@ -774,7 +777,10 @@ mod tests {
         step.roll = 1;
         step.move_start = Some(FieldCoordinate::new(4, 4));
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CoordinateFrom(_))));
+        // Java handleFailure, roll 1: `publishParameter(COORDINATE_FROM, null)` -- published,
+        // and null (this test used to assert that nothing was published).
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CoordinateFrom(None))));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CoordinateFrom(Some(_)))));
     }
 
     #[test]
