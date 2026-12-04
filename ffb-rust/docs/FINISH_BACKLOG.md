@@ -73,12 +73,10 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
 **Next concrete steps, in order:**
 1. ~~Rust unit tests for the gate-only fixes~~: R7.4, closed.
 2. R0.2, R0.2b, R0.3 (ledgers and the carry-over table).
-3. R4.2: the bb2016 blitz still folds its target into the activation and stores BLITZ_MOVE as
-   `PlayerAction::Blitz` (`bb2016/move_/step_init_selecting.rs`, the agents' bb2016 arms);
-   Java's harness sends ACTING_PLAYER(BLITZ_MOVE), CLIENT_BLITZ_MOVE, CLIENT_BLOCK. And in
-   bb2020 / bb2025 the blitz's CLIENT_BLOCK is answered at StepInitMoving
-   (`continue_blitz_with_block`) where Java waits at the second StepInitSelecting. Small
-   leftovers: commitTargetSelection in StepBalefulHex and the bb2020 Blood Lust path.
+3. R4.2k: in bb2020 / bb2025 the blitz's CLIENT_BLOCK is answered at StepInitMoving
+   (`continue_blitz_with_block`) where Java waits at the second StepInitSelecting. (The bb2016
+   blitz is done, R4.2i/j.) Small leftovers: commitTargetSelection in StepBalefulHex and the
+   bb2020 Blood Lust path.
 4. R4.3 to R4.6. `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
    accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
    is the union over the editions and wrong where the classes differ; 86 such triples are
@@ -381,33 +379,30 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     stack is empty; bb2020 `:146`, bb2025 `:147` add MOVE_START). The server maps
     `ClientBlitzMove` to it. Done: unit tests from each Java arm, the server mapping test, no
     agent change yet, smoke green.
-  - [ ] **R4.2i bb2016 agents send Java's three commands**: ACTING_PLAYER(BLITZ_MOVE) with no
-    target, `Action::BlitzMove { path: [] }`, then `Action::Block { defender }` answered at
-    StepInitMoving (bb2016 `step_init_moving.rs:119` already dispatches BLITZ). The target is
-    still chosen when the blitz is declared, so the agents' draw order is unchanged
-    (`ParityRunner.java:2931-2959` sends the same three and uses the declared target).
-    `random_agent.rs:588-614`, the heuristic bb2016 blitz arm, `uniform_agent.rs:207`. Done:
-    smoke and the bb2016 cells with blitzers green, same dice and reports.
-    Read 2026-12-04, what the switch involves (it cannot be done one agent at a time):
-    - Java's harness sends ACTING_PLAYER(BLITZ_MOVE) and CLIENT_BLITZ_MOVE([]) EVEN WHEN there
-      is no target, and only deselects at the block (`ParityRunner.java:2952-2954`,
-      `pickBlockTarget == null`). Rust deselects a no-target blitz at the declaration
-      (`bb2016/move_/step_init_selecting.rs:403-412`). So the engine's no-target path and the
-      agents change in ONE chunk: declaration stores BLITZ_MOVE and waits; the agent sends
-      `BlitzMove([])`; at the StepInitMoving prompt it sends `Block(target)` or deselects.
-    - The agents must REMEMBER the target chosen at the declaration (the draw stays there):
-      the heuristic already does (`PlanKind::Blitz` answers `Block` at the move prompt,
-      `heuristic_agent.rs:2661`); the random agent answers the bb2020 / bb2025 block from the
-      target selection state (`random_agent.rs:857-872`), which bb2016 does not have, so it
-      needs its own memory of the picked target; `uniform_agent.rs:207` likewise.
-    - The gate runs the heuristic agent; random and uniform are only reached by their own
-      tests, so their switch is checked by unit tests on the agent.
-    - Done: bb2016 cells with blitzers (orc, dwarf, human, chaos) 20 games each green with the
-      same dice and reports, and a step trace of one bb2016 blitz equal to Java's.
-  - [ ] **R4.2j remove the bb2016 fold**: `bb2016/move_/step_init_selecting.rs` dispatching a
-    BLITZ from ActivatePlayer with a folded defender (:285-298) and its no-target deselect
-    (:365-400 for the blitz case); a bb2016 BLITZ_MOVE is stored as `PlayerAction::BlitzMove`,
-    not `Blitz`. Done: unit tests from `StepInitSelecting.java:110-158`, smoke green.
+  - [x] **R4.2i bb2016 agents send Java's commands** and **R4.2j remove the bb2016 fold**
+    (closed together 2026-12-04, `403c6d017`). Read from the Java first, and it corrected this
+    item: an EMPTY CLIENT_BLITZ_MOVE is dropped. Every CLIENT_BLITZ_MOVE arm is gated on
+    `UtilServerPlayerMove.isValidMove`, false for no squares (`UtilServerPlayerMove.java:55-58`),
+    so the harness's "three commands" are two: ACTING_PLAYER(BLITZ_MOVE), then a CLIENT_BLOCK
+    that lands in bb2016 StepInitSelecting and dispatches **BLOCK** (`StepInitSelecting.java:152-160`,
+    not BLITZ at StepInitMoving as written here before); the acting player stays BLITZ_MOVE until
+    StepInitBlocking makes it BLITZ (`StepInitBlocking.java:162-165`). Java's bb2016 Block and
+    BlitzBlock sequences are step-for-step identical. Done:
+    - engine: the six `Action::BlitzMove` arms ignore an empty path (a flaw of R4.2h, unreached);
+      bb2016 StepInitSelecting keeps a declared blitz as BLITZ_MOVE and waits with its move
+      prompt (no folded BLITZ dispatch, no target-less deselect); bb2016 StepInitMoving's
+      CLIENT_BLOCK lost a move-stack condition Java does not have; bb2016 StepInitBlocking
+      changes BLITZ_MOVE to BLITZ through `change_player_action`.
+    - agents, bb2016: the heuristic declares without a target and blocks its planned victim at
+      the next move prompt (`bb2016_blitz_declaration`, `Replay::FireTerminal`); the random agent
+      draws the target at that prompt (ParityRunner's second phase-2 call, one actionRng draw) or
+      deselects; the uniform agent likewise.
+    - tests: `blitz_declaration_stays_blitz_move_and_waits`,
+      `block_after_a_blitz_declaration_dispatches_block`, the empty-path drop in the three
+      StepInitSelecting files, `blitz_move_becomes_blitz` with an acting player.
+    - gate (5 seeds, heuristic): bb2016 orc, dwarf, human, chaos, dwarf:elf + bb2020 orc:skaven +
+      bb2025 human 35/35, reports identical, blitzMove reports in every bb2016 game with equal
+      counts; random control bb2016 orc + human 10/10.
   - [ ] **R4.2k bb2020 / bb2025 second command**: after SelectBlitzTarget the CLIENT_BLOCK is
     answered at StepInitSelecting with BLITZ dispatched (bb2025 `StepInitSelecting.java:229-243`)
     instead of StepInitMoving after an automatic BLITZ_MOVE (`continue_blitz_with_block`). Done:
@@ -1559,3 +1554,12 @@ Swiftvine); the cert15 exe gives the same result, so it is old. The cert suites'
 not reach it (cert15 star 4012 green). Still waiting for the user on whether the pair
 "java stuck_step, rust no_prompt" counts as a match like a mirrored crash; these three cells
 stay red in `verdicts.log` until then and do not hold up cert16.
+
+### 2026-12-04 late night: R4.2i + R4.2j, the bb2016 blitz in Java's commands (`403c6d017`)
+
+- Refuted while reading: "the harness sends ACTING_PLAYER, CLIENT_BLITZ_MOVE([]), CLIENT_BLOCK
+  and the block is answered at StepInitMoving". The empty CLIENT_BLITZ_MOVE fails isValidMove and
+  is dropped; the CLIENT_BLOCK is answered by bb2016 StepInitSelecting and dispatches BLOCK.
+- R4.2h's arms accepted an empty path; fixed in all six with tests.
+- Gate: 35/35 heuristic (5 seeds x 7 cells), random bb2016 orc + human 10/10, reports identical.
+
