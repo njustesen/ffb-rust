@@ -1,41 +1,26 @@
-/// 1:1 translation of com.fumbbl.ffb.server.step.action.block.StepWrestle (COMMON rules)
-/// and its BB2016/BB2020/BB2025 hooks com.fumbbl.ffb.server.skillbehaviour.*.WrestleBehaviour.
+/// 1:1 translation of com.fumbbl.ffb.server.step.action.block.StepWrestle (COMMON rules).
 ///
-/// Wrestle lets the attacker or defender convert a Both-Down result into both players going prone.
-/// Two sequential dialogs: attacker first, then defender (if attacker declined).
-/// Random agent always declines → neither uses Wrestle → NEXT_STEP.
-///
-/// When either player uses it: both attacker and defender are placed prone (simplified drop stub).
-///
-/// The three editions' gating logic genuinely differs (this is NOT identical across editions,
-/// despite `handleExecuteStepHook`'s shared shape):
-/// - **bb2016**: attacker gate = `hasSkill && !attackerState.isRooted()` (current live state).
-///   defender gate = `hasSkill(defender) && !defenderState.isRooted()` (current live state, NOT
-///   `oldDefenderState`). No Juggernaut-cancels-Wrestle check, no NO_TACKLEZONE decline report.
-/// - **bb2020/bb2025**: attacker gate = `hasSkill` only (no rooted check at all). defender gate =
-///   `hasSkill(defender) && oldDefenderState.hasTacklezones()`. Additionally checks
-///   `wrestlePrevented = isBlitz && cancelsSkill(attacker, Wrestle) && hasSkill(defender)`
-///   (Juggernaut cancelling Wrestle via `cancelsCanTakeDownPlayersWithHimOnBothDown`), reporting
-///   `CANCEL_WRESTLE` when it fires. `performWrestle`'s decline branch also reports
-///   `NO_TACKLEZONE` when the defender has Wrestle but lost tacklezones.
-/// - **bb2025 only**: additionally reverts end-of-turn (`REVERT_END_TURN`) when the acting
-///   player is carrying the ball, since being knocked prone would otherwise fumble it.
-///
-/// Expects OLD_DEFENDER_STATE parameter from a preceding step.
-use ffb_model::enums::{ApothecaryMode, PlayerAction, Rules, SkillId};
-use ffb_model::enums::PlayerState;
-use ffb_model::events::GameEvent;
+/// Wrestle lets the attacker or defender turn a Both Down into both players going prone; the
+/// attacker is asked first, then the defender. Java's step only holds the state: the answers go
+/// to `handleCommandHook`, everything else to `handleExecuteStepHook` of the edition's
+/// WrestleBehaviour (`skill_behaviour::{bb2016,bb2020,bb2025}::wrestle_behaviour`), which is where
+/// the three editions differ. Expects OLD_DEFENDER_STATE from a preceding step.
+use ffb_model::enums::{PlayerState, SkillId};
 use ffb_model::model::game::Game;
-use ffb_model::model::property::named_properties::NamedProperties;
-use ffb_model::model::skill_use::SkillUse;
-use ffb_model::prompts::agent_prompt::AgentPrompt;
 use ffb_model::util::rng::GameRng;
-use ffb_model::util::util_cards::UtilCards;
-use ffb_model::util::util_player::UtilPlayer;
-use ffb_model::report::report_skill_use::ReportSkillUse;
 use crate::action::Action;
+use crate::skill_behaviour::dispatch;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
+
+/// Java `StepWrestle.StepState` as the hooks see it, and the outcome they decide.
+#[derive(Debug, Default)]
+pub struct StepWrestleHookState {
+    pub using_wrestle_attacker: Option<bool>,
+    pub using_wrestle_defender: Option<bool>,
+    pub old_defender_state: Option<PlayerState>,
+    pub outcome: Option<StepOutcome>,
+}
 
 pub struct StepWrestle {
     /// Java: state.usingWrestleAttacker — None = not asked, Some = answered.
@@ -68,13 +53,12 @@ impl Step for StepWrestle {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: handleCommandHook — attacker answered first, then defender.
+        // Java AbstractStep: CLIENT_USE_SKILL goes to the skill's `handleCommandHook`
+        // (WrestleBehaviour: the attacker's answer first, then the defender's).
         if let Action::UseSkill { use_skill, .. } = action {
-            if self.using_wrestle_attacker.is_none() {
-                self.using_wrestle_attacker = Some(*use_skill);
-            } else {
-                self.using_wrestle_defender = Some(*use_skill);
-            }
+            let mut hs = self.hook_state();
+            dispatch::handle_skill_command(game, StepId::Wrestle, &mut hs, SkillId::Wrestle, *use_skill);
+            self.take_back(&hs);
         }
         self.execute_step(game, rng)
     }
@@ -88,244 +72,26 @@ impl Step for StepWrestle {
 }
 
 impl StepWrestle {
-    /// Java: WrestleBehaviour.handleExecuteStepHook — logic genuinely diverges bb2016 vs
-    /// bb2020/bb2025 (see module doc comment for the differences).
-    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        let player_id = match game.acting_player.player_id.clone() {
-            Some(id) => id,
-            None => return StepOutcome::next(),
-        };
-
-        let is_bb2016 = game.rules == Rules::Bb2016;
-
-        // Java: askAttackerForWrestleUse.
-        // bb2016: hasSkill && !attackerState.isRooted() (current live state).
-        // bb2020/bb2025: hasSkill only (no rooted check).
-        if self.using_wrestle_attacker.is_none() {
-            let has_skill = game.player(&player_id).map(|p| p.has_skill(SkillId::Wrestle)).unwrap_or(false);
-            let attacker_can_use = if is_bb2016 {
-                has_skill && !game.field_model.player_state(&player_id).map(|s| s.is_rooted()).unwrap_or(false)
-            } else {
-                has_skill
-            };
-            if attacker_can_use {
-                // Java: UtilServerDialog.showDialog(step.getGameState(),
-                //   new DialogSkillUseParameter(actingPlayer.getPlayer().getId(), skill, 0), false)
-                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-                    game,
-                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
-                        ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
-                            player_id: Some(player_id.clone()),
-                            skill: Some(SkillId::Wrestle),
-                            minimum_roll: 0,
-                            ..Default::default()
-                        },
-                    ),
-                    false,
-                );
-                return StepOutcome::cont().with_prompt(AgentPrompt::SkillUse {
-                    player_id,
-                    skill_id: SkillId::Wrestle as u16,
-                    skill_name: format!("{:?}", SkillId::Wrestle),
-                });
-            } else {
-                self.using_wrestle_attacker = Some(false);
-            }
+    fn hook_state(&self) -> StepWrestleHookState {
+        StepWrestleHookState {
+            using_wrestle_attacker: self.using_wrestle_attacker,
+            using_wrestle_defender: self.using_wrestle_defender,
+            old_defender_state: self.old_defender_state,
+            outcome: None,
         }
-
-        // Java: askDefenderForWrestleUse.
-        // bb2016: hasSkill(defender) && !defenderState.isRooted() (current live state), and no
-        //   prompt when `actingPlayerIsBlitzing && cancelsSkill(attacker, skill)` -- silently, no
-        //   report (§Q3.9: Rust had no cancel check for bb2016).
-        // bb2020/bb2025: hasSkill(defender) && oldDefenderState.hasTacklezones(); plus
-        //   wrestlePrevented = isBlitz && cancelsSkill(attacker, Wrestle) && hasSkill(defender),
-        //   reporting CANCEL_WRESTLE when it fires.
-        if self.using_wrestle_defender.is_none() {
-            let defender_id = game.defender_id.clone();
-            let defender_has_skill = defender_id.as_deref()
-                .map(|id| game.player(id).map(|p| p.has_skill(SkillId::Wrestle)).unwrap_or(false))
-                .unwrap_or(false);
-            let defender_can_use = if is_bb2016 {
-                defender_has_skill
-                    && defender_id.as_deref()
-                        .map(|id| !game.field_model.player_state(id).map(|s| s.is_rooted()).unwrap_or(false))
-                        .unwrap_or(false)
-            } else {
-                defender_has_skill
-                    && self.old_defender_state.map(|s| s.has_tacklezones()).unwrap_or(false)
-            };
-            let is_blitz = game.acting_player.player_action == Some(PlayerAction::Blitz);
-            // Java: cancelsSkill(actingPlayer.getPlayer(), skill) — e.g. Juggernaut cancels Wrestle
-            // via cancelsCanTakeDownPlayersWithHimOnBothDown (all three editions).
-            let wrestle_prevented = is_blitz
-                && defender_has_skill
-                && game.player(&player_id)
-                    .map(|p| UtilCards::has_skill_to_cancel_property_in(p, game.rules, NamedProperties::CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN))
-                    .unwrap_or(false);
-            let attacker_declined = self.using_wrestle_attacker == Some(false);
-            if attacker_declined && defender_can_use && !wrestle_prevented {
-                if let Some(did) = defender_id {
-                    // Java: UtilServerDialog.showDialog(step.getGameState(),
-                    //   new DialogSkillUseParameter(game.getDefenderId(), skill, 0), true)
-                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-                        game,
-                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
-                            ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
-                                player_id: Some(did.clone()),
-                                skill: Some(SkillId::Wrestle),
-                                minimum_roll: 0,
-                                ..Default::default()
-                            },
-                        ),
-                        true,
-                    );
-                    return StepOutcome::cont().with_prompt(AgentPrompt::SkillUse {
-                        player_id: did,
-                        skill_id: SkillId::Wrestle as u16,
-                        skill_name: format!("{:?}", SkillId::Wrestle),
-                    });
-                }
-            } else {
-                if wrestle_prevented && !is_bb2016 {
-                    // Java bb2020/bb2025: addReport(new ReportSkillUse(actingPlayerId, getSkillCancelling(...), true, CANCEL_WRESTLE))
-                    let cancelling = game.player(&player_id)
-                        .and_then(|p| UtilCards::get_skill_cancelling_property_in(p, game.rules, NamedProperties::CAN_TAKE_DOWN_PLAYERS_WITH_HIM_ON_BOTH_DOWN));
-                    if let Some(skill_id) = cancelling {
-                        game.report_list.add(ReportSkillUse::new(
-                            Some(player_id.clone()),
-                            skill_id,
-                            true,
-                            SkillUse::CANCEL_WRESTLE,
-                        ));
-                    }
-                }
-                self.using_wrestle_defender = Some(false);
-            }
-        }
-
-        // Java: performWrestle
-        self.perform_wrestle(game, rng, &player_id, is_bb2016)
     }
 
-    fn perform_wrestle(&self, game: &mut Game, rng: &mut GameRng, player_id: &str, is_bb2016: bool) -> StepOutcome {
-        let using_attacker = self.using_wrestle_attacker.unwrap_or(false);
-        let using_defender = self.using_wrestle_defender.unwrap_or(false);
-        let defender_id = game.defender_id.clone();
-        // Java: boolean defenderHasTacklezones = state.oldDefenderState.hasTacklezones();
-        let defender_has_tacklezones = self.old_defender_state.map(|s| s.has_tacklezones()).unwrap_or(true);
+    fn take_back(&mut self, hs: &StepWrestleHookState) {
+        self.using_wrestle_attacker = hs.using_wrestle_attacker;
+        self.using_wrestle_defender = hs.using_wrestle_defender;
+    }
 
-        let mut events = Vec::new();
-        let skill_num = SkillId::Wrestle as u16;
-
-        if using_attacker {
-            // Java: addReport(new ReportSkillUse(actingPlayerId, skill, true, BRING_DOWN_OPPONENT))
-            game.report_list.add(ReportSkillUse::new(
-                Some(player_id.to_string()),
-                SkillId::Wrestle,
-                true,
-                SkillUse::BRING_DOWN_OPPONENT,
-            ));
-            events.push(GameEvent::SkillUse { player_id: player_id.to_string(), skill_id: skill_num, used: true });
-        } else if using_defender {
-            if let Some(did) = &defender_id {
-                // Java: addReport(new ReportSkillUse(defenderId, skill, true, BRING_DOWN_OPPONENT))
-                game.report_list.add(ReportSkillUse::new(
-                    Some(did.clone()),
-                    SkillId::Wrestle,
-                    true,
-                    SkillUse::BRING_DOWN_OPPONENT,
-                ));
-                events.push(GameEvent::SkillUse { player_id: did.clone(), skill_id: skill_num, used: true });
-            }
-        } else {
-            let attacker_has = game.player(player_id).map(|p| p.has_skill(SkillId::Wrestle)).unwrap_or(false);
-            let defender_has = defender_id.as_deref()
-                .and_then(|id| game.player(id))
-                .map(|p| p.has_skill(SkillId::Wrestle))
-                .unwrap_or(false);
-            // Java (bb2020/bb2025 only): if (!defenderHasTacklezones && hasSkill(defender)) →
-            // NO_TACKLEZONE report; bb2016 has no such branch.
-            if !is_bb2016 && !defender_has_tacklezones && defender_has {
-                game.report_list.add(ReportSkillUse::new(
-                    defender_id.clone(),
-                    SkillId::Wrestle,
-                    false,
-                    SkillUse::NO_TACKLEZONE,
-                ));
-            } else if attacker_has || defender_has {
-                // Java (all editions): addReport(new ReportSkillUse(null, skill, false, null)).
-                game.report_list.add(ReportSkillUse::new_without_skill_use(None, SkillId::Wrestle, false));
-                events.push(GameEvent::SkillUse { player_id: player_id.to_string(), skill_id: skill_num, used: false });
-            }
-        }
-
-        // Java (bb2025 only): if actingPlayer carries the ball, revert end-of-turn (they're
-        // about to be knocked prone, which would otherwise end the turn on ball-carrier down).
-        // Java: `if (state.usingWrestleAttacker || state.usingWrestleDefender) { if
-        // (UtilPlayer.hasBall(game, actingPlayer.getPlayer())) ... }` — gated on either flag,
-        // but always checks the ACTING PLAYER's ball possession (not the defender's).
-        let revert_end_turn = (using_attacker || using_defender)
-            && game.rules == Rules::Bb2025
-            && UtilPlayer::has_ball(game, player_id);
-
-        let mut drop_params: Vec<StepParameter> = Vec::new();
-        let mut defender_injury: Option<StepParameter> = None;
-        if using_attacker || using_defender {
-            // Java (bb2025 WrestleBehaviour.performWrestle:88-89):
-            //   step.publishParameters(UtilServerInjury.dropPlayer(step, defender, DEFENDER, true));
-            //   step.publishParameters(UtilServerInjury.dropPlayer(step, actingPlayer, ATTACKER, true));
-            // dropPlayer places the player PRONE (acting player also deactivated) and, when the
-            // dropped player is standing ON the ball, sets ballMoving + publishes SCATTER_BALL (the
-            // d8 bounce) and, if that player is the ball CARRIER on the acting team, END_TURN. The
-            // old stub set both PRONE but skipped the ball scatter → a knocked-down ball-carrier
-            // never fumbled → the d8 bounce (and its turnover) went unrolled (high_elf seed 72).
-            // eligibleForSafePairOfHands = true (Java's literal 4th arg).
-            // The rng-aware dropPlayer: a Ball & Chain player (placedProneCausesInjuryRoll) takes an
-            // InjuryTypeBallAndChain roll inside Java's dropPlayer. The rng-less variant skipped it,
-            // so a B&C attacker brought down by Wrestle rolled two dice fewer than Java (star tier:
-            // Kreek Rustgouger, underworld bb2025).
-            if let Some(did) = &defender_id {
-                drop_params.extend(crate::step::util_server_injury::drop_player_rng(
-                    game, rng, did, true, ApothecaryMode::Defender));
-            }
-            drop_params.extend(crate::step::util_server_injury::drop_player_rng(
-                game, rng, player_id, true, ApothecaryMode::Attacker));
-
-            // Java (performWrestle:92-97): a Ball&Chain defender (placedProneCausesInjuryRoll) takes
-            // an InjuryTypeBallAndChain roll published as INJURY_RESULT, attacker = actingPlayer.
-            if let Some(did) = &defender_id {
-                let is_bc = game.player(did)
-                    .map(|p| p.has_skill_property(NamedProperties::PLACED_PRONE_CAUSES_INJURY_ROLL))
-                    .unwrap_or(false);
-                if is_bc {
-                    if let Some(defender_coord) = game.field_model.player_coordinate(did) {
-                        use crate::injury::injuryType::injury_type_ball_and_chain::InjuryTypeBallAndChain;
-                        let mut it = InjuryTypeBallAndChain::new();
-                        let injury = crate::step::util_server_injury::handle_injury(
-                            game, rng, &mut it,
-                            Some(player_id), did, defender_coord,
-                            None, None, ApothecaryMode::Defender,
-                        );
-                        defender_injury = Some(StepParameter::InjuryResult(Box::new(injury)));
-                    }
-                }
-            }
-        }
-
-        let mut outcome = StepOutcome::next();
-        for e in events {
-            outcome = outcome.with_event(e);
-        }
-        if revert_end_turn {
-            outcome = outcome.publish(StepParameter::RevertEndTurn(true));
-        }
-        for p in drop_params {
-            outcome = outcome.publish(p);
-        }
-        if let Some(p) = defender_injury {
-            outcome = outcome.publish(p);
-        }
-        outcome
+    /// Java: `getGameState().executeStepHooks(this, state)`.
+    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut hs = self.hook_state();
+        dispatch::execute_step_hooks(game, rng, StepId::Wrestle, &mut hs);
+        self.take_back(&hs);
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -334,7 +100,9 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
-    use ffb_model::enums::{Rules, PS_PRONE, PS_STANDING};
+    use ffb_model::enums::{PlayerAction, Rules, PS_PRONE, PS_STANDING};
+    use ffb_model::events::GameEvent;
+    use ffb_model::prompts::agent_prompt::AgentPrompt;
     use ffb_model::model::skill_def::SkillWithValue;
     use ffb_model::types::FieldCoordinate;
 

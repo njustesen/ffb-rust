@@ -9,6 +9,7 @@ pub mod side_step_behaviour;
 pub mod stand_firm_behaviour;
 pub mod stat_increase_behaviours;
 pub mod wild_animal_behaviour;
+pub mod wrestle_behaviour;
 
 pub use bone_head_behaviour::BoneHeadBehaviour;
 pub use catch_behaviour::CatchBehaviour;
