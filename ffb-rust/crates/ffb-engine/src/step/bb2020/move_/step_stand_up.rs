@@ -505,6 +505,32 @@ mod tests {
         panic!("no seed produced a successful stand-up");
     }
 
+    /// Java `StepStandUp.executeStep`: `if (rollStandUp) { commitTargetSelection(); int roll =
+    /// rollSkill(); ...`. The selection of a blitz is committed by the roll itself, whatever
+    /// it shows, and is left alone when no stand-up is attempted.
+    #[test]
+    fn a_rolled_stand_up_commits_the_target_selection() {
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        for roll in [1, 6] {
+            let mut game = make_game();
+            game.home_playing = true;
+            game.turn_data_home.rerolls = 0;
+            game.acting_player.standing_up = true;
+            game.field_model.target_selection_state = Some(TargetSelectionState::default());
+            let mut step = StepStandUp::new("fail".into());
+            step.roll = roll;
+            step.start(&mut game, &mut GameRng::new(0));
+            let ts = game.field_model.target_selection_state.as_ref().expect("state kept");
+            assert!(ts.is_committed(), "roll {roll}");
+        }
+        // Not standing up: the step is a pass-through and commits nothing.
+        let mut game = make_game();
+        game.acting_player.standing_up = false;
+        game.field_model.target_selection_state = Some(TargetSelectionState::default());
+        StepStandUp::new("fail".into()).start(&mut game, &mut GameRng::new(0));
+        assert!(!game.field_model.target_selection_state.as_ref().unwrap().is_committed());
+    }
+
     #[test]
     fn failure_goes_to_failure_label_with_end_player_action() {
         let mut game = make_game();
