@@ -1205,7 +1205,15 @@ impl Features {
                         }
                         let is_carrier = self.ball_carried && Some(n) == self.ball;
                         let mut mv: f32 = if is_carrier { 1.0 } else { 0.30 };
-                        if let Some(oid) = g.field_model.player_at(n) {
+                        // Java `Features`: `for (Snap p : players) if (p.x == nx && p.y == ny)
+                        // { ...; break; }` -- the FIRST player on the square in snapshot order
+                        // (home roster, then away roster). `player_at` names one occupant only,
+                        // and two can share a square.
+                        let first_on_square = g.team_home.players.iter()
+                            .chain(g.team_away.players.iter())
+                            .map(|p| &p.id)
+                            .find(|id| g.field_model.player_coordinate(id) == Some(n));
+                        if let Some(oid) = first_on_square {
                             let spent = !g
                                 .field_model
                                 .player_state(oid)
@@ -3880,7 +3888,12 @@ impl HeuristicAgent {
                         .filter(|(oid, &oc)| {
                             on_pitch(oc.x, oc.y)
                                 && g.team_home.has_player(oid) != m.home
-                                && f.occ[ixc(oc)] & OCC_TZ != 0
+                                // Java `ActivationDriver.blockTargets`: the FOE's own state
+                                // (`os.hasTacklezones()`), not the occupancy grid. Two players can
+                                // share a square after a bomb, and the grid then holds the other
+                                // one (gnome + Cindy v dark_elf_league + Roxanna bb2020 seed 7).
+                                && g.field_model.player_state(oid)
+                                    .map(|s| s.has_tacklezones()).unwrap_or(false)
                         })
                         .map(|(oid, _)| oid.clone())
                         .collect();
