@@ -372,7 +372,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   CLIENT_BLITZ_MOVE (`Action::Move` stands for both CLIENT_MOVE and CLIENT_BLITZ_MOVE; the
   server maps `ClientBlitzMove` to `Action::Move`, `server_command_handler_factory.rs:1265`).
   Games and reports match today; the step lists do not. Order of work:
-  - [ ] **R4.2h `Action::BlitzMove { path }`** = Java CLIENT_BLITZ_MOVE. Handled where Java
+  - [x] **R4.2h `Action::BlitzMove { path }`** (closed 2026-12-04, `76a638365` and `6b0ae57eb`:
+    the variant, its arms in the three editions' StepInitSelecting and StepInitMoving, the
+    server decoding; seven unit tests from the Java arms) = Java CLIENT_BLITZ_MOVE. Handled where Java
     handles it: StepInitSelecting (bb2016 `StepInitSelecting.java:132-141`, bb2020 `:189-198`,
     bb2025 `:207-216`: MOVE_STACK (bb2020 / bb2025 also MOVE_START), dispatch BLITZ_MOVE) and
     StepInitMoving (bb2016 `StepInitMoving.java:139-148` publishes MOVE_STACK only while the
