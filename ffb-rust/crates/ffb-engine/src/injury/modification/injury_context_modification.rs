@@ -270,6 +270,18 @@ pub trait InjuryContextModification: Send + Sync {
 pub fn clone_for_modification(base: &InjuryContext, skill_use: SkillUse) -> InjuryContext {
     let mut ctx = base.clone();
     ctx.modified_injury_context = None; // ModifiedInjuryContext never nests further
+    // Java `newContext(injuryContext)` copies the injury type, the three modifier sets, attacker,
+    // defender, position, armour roll and state, injury roll, injury and the apothecary fields.
+    // The casualty roll, the serious injury and their Decay twins are NOT copied: the new
+    // context has them only if its own interpretation rolls them. Cloned, a Savage Mauling
+    // re-roll that turned a casualty into a stun still reported the first casualty roll
+    // (halfling + Grak v khemri + Wilhelm Chaney bb2025 seed 8).
+    ctx.casualty_roll = None;
+    ctx.casualty_roll_decay = None;
+    ctx.serious_injury = None;
+    ctx.serious_injury_decay = None;
+    ctx.injury_decay = None;
+    ctx.original_serious_injury = None;
     ctx.set_skill_use_modification(skill_use);
     ctx
 }
@@ -289,6 +301,27 @@ mod armour_with_modifiers_tests {
     use super::*;
     use ffb_model::enums::{ApothecaryMode, Rules};
     use crate::step::framework::test_team;
+
+    /// Java `InjuryContextModification.newContext`: armour roll, injury roll and injury are
+    /// copied, the casualty roll and the serious injury are not.
+    #[test]
+    fn the_new_context_carries_no_casualty_roll() {
+        let mut base = InjuryContext::new(ApothecaryMode::Defender);
+        base.defender_id = Some("d".into());
+        base.armor_roll = Some([5, 4]);
+        base.armor_broken = true;
+        base.injury_roll = Some([6, 6]);
+        base.casualty_roll = Some([6, 6]);
+        base.casualty_roll_decay = Some([1, 1]);
+        let ctx = clone_for_modification(&base, SkillUse::RE_ROLL_INJURY);
+        assert_eq!(ctx.armor_roll, Some([5, 4]));
+        assert!(ctx.armor_broken);
+        assert_eq!(ctx.injury_roll, Some([6, 6]));
+        assert_eq!(ctx.defender_id.as_deref(), Some("d"));
+        assert_eq!(ctx.casualty_roll, None);
+        assert_eq!(ctx.casualty_roll_decay, None);
+        assert!(ctx.serious_injury.is_none() && ctx.serious_injury_decay.is_none());
+    }
 
     /// Java modifyArmourInternal: `params.getDiceInterpreter().isArmourBroken(gameState, newContext)`
     /// reads `getArmourWithModifiers()`.
