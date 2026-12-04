@@ -1203,14 +1203,30 @@ impl StepEndTurn {
             // Java: `if ((fNewHalf || fTouchdown) && useStarOfTheShow) { turnData(isHomeTurnEnding)
             //   .setReRolls(+1); setReRollShowStarOneDrive(+1);
             //   addReport(new ReportShowStarReRoll(touchdownPlayerId)); }` — just before startTurn.
-            if (self.new_half || touchdown) && self.use_star_of_the_show == Some(true) {
-                let is_home = self.is_home_turn_ending.unwrap_or(game.home_playing);
-                let td = if is_home { &mut game.turn_data_home } else { &mut game.turn_data_away };
+            //
+            // Java runs `stateMechanic.startHalf(this, half + 1)` BEFORE this block (its
+            // `if (fNewHalf) { ... }` precedes it), and startHalf resets the re-rolls and reports
+            // ReportStartHalf. Rust starts the half further down, so when it will, the grant
+            // waits for it: granted first, the re-roll was wiped by the new half and the two
+            // reports came out in the other order (ogre + Scrappa v khemri + Count Luthor bb2025
+            // seed 3, a touchdown on the last turn of the half).
+            let star_of_the_show = (self.new_half || touchdown) && self.use_star_of_the_show == Some(true);
+            let star_home = self.is_home_turn_ending.unwrap_or(game.home_playing);
+            let star_scorer = self.touchdown_player_id.clone();
+            let grant_star_of_the_show = |game: &mut Game| {
+                let td = if star_home { &mut game.turn_data_home } else { &mut game.turn_data_away };
                 td.rerolls += 1;
                 td.reroll_show_star_one_drive += 1;
                 game.report_list.add(
                     ffb_model::report::mixed::report_show_star_re_roll::ReportShowStarReRoll::new(
-                        self.touchdown_player_id.clone()));
+                        star_scorer.clone()));
+            };
+            let half_starts_below = self.new_half && !self.half_started_early && {
+                let ended_half = game.half;
+                !(ended_half > 2 || (ended_half == 2 && !draw_with_overtime(game)))
+            };
+            if star_of_the_show && !half_starts_below {
+                grant_star_of_the_show(game);
             }
             game.start_turn();
             // Java bb2016/StepEndTurn:407-408 and bb2020/StepEndTurn:514-515:
@@ -1261,6 +1277,9 @@ impl StepEndTurn {
                         } else {
                             StateMechanic::new().start_half(game, game.half + 1)
                         };
+                        if star_of_the_show && half_starts_below {
+                            grant_star_of_the_show(game);
+                        }
                         for ev in half_events { outcome = outcome.with_event(ev); }
                         // Java: ReportStartHalf for the new (second) half. H1's StartHalf is
                         // emitted by StepInitKickoff (TurnMode::StartGame path); the H2 kickoff

@@ -78,7 +78,12 @@ impl InjuryTypeServer for InjuryTypeTTMHitPlayerForSpp {
                     self.ctx.add_injury_modifier(Modifier::new("Lethal Flight", 1, game.rules));
                 }
             }
-            do_injury_roll_for_player(rng, &mut self.ctx, game, defender_id);
+            // Java adds only Lethal Flight's injury modifier here and never calls
+            // `factory.findInjuryModifiers`, so there is no Stunty modifier in the context and
+            // `interpretInjuryRoll` does not read the Stunty table (InjuryTypeTTMHitPlayer, the
+            // variant without SPP, does call the factory). A snotling hit on a 9 is KO in Java
+            // and was Badly Hurt here (nippon + Grak v snotling + Scrappa bb2025 seed 11).
+            crate::injury::do_injury_roll_for_player_no_stunty(rng, &mut self.ctx, game, defender_id);
         }
         else { self.ctx.injury = Some(PlayerState::new(PS_PRONE)); }
     }
@@ -124,6 +129,24 @@ mod tests {
         let mut t = InjuryTypeTTMHitPlayerForSpp::new(); let mut rng = GameRng::new(1);
         t.handle_injury(&game_with_armor(13), &mut rng, None, "p1", coord(), None, None, ApothecaryMode::HitPlayer);
         assert_eq!(t.ctx.injury.map(|s| s.base()), Some(PS_PRONE));
+    }
+    /// Java `InjuryTypeTTMHitPlayerForSpp.handleInjury` never calls `findInjuryModifiers`, so
+    /// a Stunty victim has no Stunty modifier and a 9 is read on the ordinary table: KO.
+    #[test]
+    fn a_stunty_victim_is_read_on_the_ordinary_injury_table() {
+        use ffb_model::enums::{SkillId, PS_KNOCKED_OUT};
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = game_with_armor(2);
+        game.team_home.players[0].starting_skills.push(SkillWithValue { skill_id: SkillId::Stunty, value: None });
+        let seed = (0..10_000u64).find(|s| {
+            let mut r = GameRng::new(*s);
+            let _armour = (r.d6(), r.d6());
+            r.d6() + r.d6() == 9
+        }).expect("a seed whose injury roll is 9");
+        let mut t = InjuryTypeTTMHitPlayerForSpp::new();
+        t.handle_injury(&game, &mut GameRng::new(seed), None, "p1", coord(), None, None, ApothecaryMode::HitPlayer);
+        assert!(t.ctx.injury_modifiers.is_empty());
+        assert_eq!(t.ctx.injury.map(|s| s.base()), Some(PS_KNOCKED_OUT));
     }
     #[test]
     fn armor_break_results_in_injury_roll() {

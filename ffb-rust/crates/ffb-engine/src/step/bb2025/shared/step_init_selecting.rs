@@ -1083,6 +1083,12 @@ impl StepInitSelecting {
                         | PlayerAction::HailMaryPass | PlayerAction::ThrowKeg)
                     && game.defender_id.is_none()
                 {
+                    // Java's deselect (CLIENT_ACTING_PLAYER with no player) calls
+                    // `getGameState().resetStalling()` in each of its three arms, so a staller
+                    // detected at the declaration is not thrown at when the action is given up
+                    // (chaos_pact + Morg v halfling bb2025 seed 6: a Throw Team-Mate with no
+                    // team-mate to throw; Rust rolled throwAtStallingPlayer, Java did not).
+                    game.stalling = false;
                     return StepOutcome::goto(label)
                         .publish(StepParameter::EndPlayerAction(true));
                 }
