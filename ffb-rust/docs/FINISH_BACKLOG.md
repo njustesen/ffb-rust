@@ -842,10 +842,40 @@ cards, option switches), with the mechanic counted in both engines.
     per-player cards + card effects, byte-identical with `ParityRunner.cardPart`, test
     `cards_stars_and_prayers_are_part_of_the_state`; the R3.5d card gates compared them in every
     step (the Witch's Brew Sedative and Custard Pie reds were found through them).
-- [ ] **R3.6 Game options and endings** (Q3.1, Q3.8): overtime, golden goal, penalty shoot-out,
+- [~] **R3.6 Game options and endings** (Q3.1, Q3.8): overtime, golden goal, penalty shoot-out,
   concession, timeout and illegal procedure, `ASK_FOR_KICK_AFTER_ROLL`, `ALLOW_KTM_REROLL`,
   `EXTRA_MVP`, petty cash that transfers gold, end-game steps (winnings, fan factor, player loss)
-  in the hash via R2.1.
+  in the hash via R2.1. Split 2026-12-05:
+  - [x] **R3.6a Any option in both engines** (`3b71a9324`, `a027c3e6f`): `FFB_GAME_OPTIONS=
+    <name>=<value>,...` (HeadlessGameSetup.create via GameOptionIdFactory + setValue; runner
+    `game_option_overrides`). `scripts/options_gate.py` flips one option per cell on a skill
+    squad that fields the option's skill (squad file or race roster), 5 fresh seeds per cell;
+    `--extra` / `--set` for the hire gate and other lists. Batch 1 (36 options x 3 editions,
+    74 cells run) + rerun of the skipped ones (37 cells): 3 reds, all engine bugs fixed with
+    tests -- StepApothecaryMultiple (bb2020 / bb2025) raised no ApothecaryRoll events
+    (`a_declined_apothecary_reports_with_its_event`), the bb2025 ask-after kick-off scatter raised
+    no KickoffScatter event (`the_scatter_report_has_its_event`), bb2025 Saboteur re-read the live
+    defender state (`a_defender_the_attacker_sabotaged_is_not_asked_in_the_same_pass`). Not
+    reachable for want of a squad: Piling On (bb2020 / bb2025), Brawler (bb2016), Kick Team-Mate,
+    Ball & Chain, Animal Savagery (bb2016), Throw Team-Mate (bb2020) -- R1.3 material.
+  - [x] **R3.6b Concession** (`3b71a9324`): `FFB_CONCEDE=<half>:<turn>:<home|away>` (with
+    allowConcessions) concedes at that activation choice in both harnesses, logged as a "Concede"
+    step; ASSIGN_TOUCHDOWN choice rule (lowest shirt number) both sides. Engine bug fixed:
+    `end_game_sequence_for` was hand-written without bb2020's ASSIGN_TOUCHDOWNS, so a concession
+    awarded no touchdowns -- now the edition generators (`bb2020_end_game_assigns_the_conceded_
+    touchdowns`). Gates 25/25 (home turn 3 half 1 and away turn 2 half 2, three editions).
+  - [ ] **R3.6c Overtime, golden goal, penalty shoot-out** (Q3.1 switches exist): count the
+    shoot-out reports in an overtime gate per edition.
+  - [x] **R3.6d Timeout / illegal procedure** (closed 2026-12-05, no change): Java sets
+    `timeoutPossible` only in `UtilServerTimer` (:38, wall-clock turn time), so the deterministic
+    parity harness cannot reach CLIENT_ILLEGAL_PROCEDURE (R1.3: Java-unreachable headless). The
+    Rust side is ported and tested: `util_server_timer.rs` (R5.3), the ffb-server
+    CLIENT_ILLEGAL_PROCEDURE handler (ReportTimeoutEnforced, `timeout_enforced`, Java
+    AbstractStep.handleIllegalProcedure), and the enforced-timeout turn end in both
+    StepInitSelecting ports (`an_enforced_timeout_ends_the_turn*`).
+  - [x] **R3.6e EXTRA_MVP, petty cash, end-game state**: extraMvp, pettyCash=false,
+    pettyCashAffectsTv, inducements=false, wizardAvailable=false green in the R3.6a batch; the
+    end-game results are in the hash since R2.1 (TeamResult / PlayerResult).
 - [x] **R3.7 Squads for what nothing fields or fires** (closed 2026-12-05, no code change).
   Read against the decisions already taken: the eight bb2016 skills below are on no bb2016
   roster or star in this repo's data (checked again), and the user ruled on 2026-11-20/21
