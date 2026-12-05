@@ -272,20 +272,23 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
   - Player: permanent skills, used skills, lasting injuries, enhancements by name.
   - Carries Q1.4b (order-sensitive scalar lists) and Q1.6b (`player_at` tie, card deactivation
     order made explicit).
-- [~] **R2.2 Event stream.** The `GameEvent` stream is compared by the gate, as reports are (a
-  bb2016 `heatExhaustion` event fell from 39,407 to 0 with every gate green). Carries BACKLOG
-  E6, E7, E14.
-  **R2.2a done 2026-12-05:** `crates/ffb-parity/src/event_compare.rs` pairs event kinds with
-  the Java report id each is emitted once per; ffb-parity prints `EVENTS: n/n games consistent`,
-  gate.py and view_suite.py count it like REPORTS. **R2.2b in progress:** classify the kinds
-  whose counts differ; 49 pairs now. Fixed so far: argueTheCall (bridged from every report),
-  bb2016 dodge / pick-up skill re-roll events, the `apply` dedup (multiset), bb2025
-  StepApothecary's lost pre-regeneration injury event, scatter (gust, missed pass, bomb bounce),
-  deviate (bb2016 pass, bb2020 TTM), Always Hungry / escape (bb2016 none; bb2020/25 fall-through).
-  `block` is not 1:1 by design (one event per action). Still to classify (`NOT_PAIRED`):
-  animalSavagery, blitzRoll, confusionRoll, pushback, regenerationRoll, rightStuffRoll,
-  scatterPlayer, secretWeaponBan, skillUse, spellEffectRoll, winningsRoll, and the event-only
-  kinds with no same-named report (playerMoved, touchdown, mvpRoll, ...).
+- [x] **R2.2 Event stream.** DONE 2026-12-05. The `GameEvent` stream is compared by the gate, as
+  reports are (a bb2016 `heatExhaustion` event fell from 39,407 to 0 with every gate green).
+  Carries BACKLOG E6, E7, E14 (all three closed).
+  **R2.2a:** `crates/ffb-parity/src/event_compare.rs` pairs event kinds with the Java report id
+  each is emitted once per (a `|` entry sums kinds); ffb-parity prints `EVENTS: n/n games
+  consistent`, gate.py and view_suite.py count it like REPORTS. **R2.2b:** every kind with a
+  same-named report is paired (57 pairs) or recorded in `NOT_PAIRED` as not 1:1 by design
+  (block, pushback, secretWeaponBan, animalSavagery, winningsRoll: per action / push / banned
+  player / roll / team against Java's coarser report). Each pairing found real gaps, fixed at the
+  report site or by bridging the kind from its report (driver `drain_report_events`) and deleting
+  the hand-built emits: argueTheCall, skillUse (~20 hand sites; E6), confusionRoll (Take Root had
+  none; E14), dodgeRoll (Diving Tackle re-evaluation), right stuff / regeneration / special
+  effect / Blitz / pitch invasion, injury (bb2025 apothecary return), scatter (gust, missed pass,
+  bomb), scatterPlayer (TTM, Ball & Chain), deviate, Always Hungry / escape, the bb2016 skill
+  re-roll events, the `apply` dedup (multiset), bb2016 playerMoved (E7). Event-only kinds with no
+  report counterpart (playerMoved, touchdown, mvpRoll, ballPickedUp, ...) are Rust's GUI /
+  census channel and are not compared. Smokes 50-80 games each, parity / reports / events equal.
 - [ ] **R2.3 Step stack.** A digest of the step stack (step ids and labels) is compared at each
   decision. It is what makes R4's re-routing visible.
 - [ ] **R2.4 The wider verdict in the suites.** R2.1–R2.3 are proved by unit tests on the
@@ -1831,5 +1834,8 @@ stay red in `verdicts.log` until then and do not hold up cert16.
   games each, parity / reports / events all identical. One slip: the injury-pairing commit left
   event_compare's own unit test red; fixed in the next commit. Run the whole workspace before
   every commit, including after a harness-only change.
-- Next: R2.2b, the remaining NOT_PAIRED kinds.
+- R2.2b continued and closed: skillUse, confusionRoll, dodgeRoll, five roll kinds and the
+  pitch invasion bridged from their reports (hand-built emits deleted), scatterPlayer at the
+  report sites, E7. R2.2 closed with 57 pairs.
+- Next: R2.3 (step-stack digest at each decision).
 
