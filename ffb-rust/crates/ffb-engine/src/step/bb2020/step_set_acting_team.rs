@@ -42,8 +42,9 @@ impl Step for StepSetActingTeam {
 
 impl StepSetActingTeam {
     fn execute_step(&self, game: &mut Game) -> StepOutcome {
-        // Java: game.getActingPlayer().setPlayer(null) — clear acting player
-        game.acting_player.player_id = None;
+        // Java: game.getActingPlayer().setPlayer(null) = setPlayerId(null): the per-activation
+        // reset, not only the id.
+        game.acting_player.clear_player_id();
 
         if let Some(team_id) = &self.team_id {
             // Java: if (team != game.getActingTeam()) { game.setHomePlaying(!game.isHomePlaying()); }
@@ -75,6 +76,21 @@ mod tests {
         let mut step = StepSetActingTeam::new();
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.acting_player.player_id.is_none());
+    }
+
+    /// Java StepSetActingTeam:43 `setPlayer(null)` -> `setPlayerId(null)`: the action and the
+    /// per-activation state go with the id.
+    #[test]
+    fn clearing_resets_the_activation_state() {
+        use ffb_model::enums::PlayerAction;
+        let mut game = make_game();
+        game.acting_player.set_player("p1".into(), PlayerAction::Blitz);
+        game.acting_player.has_moved = true;
+        game.acting_player.current_move = 4;
+        StepSetActingTeam::new().start(&mut game, &mut GameRng::new(0));
+        assert!(game.acting_player.player_action.is_none());
+        assert!(!game.acting_player.has_moved);
+        assert_eq!(game.acting_player.current_move, 0);
     }
 
     #[test]
