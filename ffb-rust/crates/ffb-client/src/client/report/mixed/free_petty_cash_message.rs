@@ -8,28 +8,8 @@ use ffb_model::report::report_id::ReportId;
 /// 1:1 translation of `FreePettyCashMessage.java`.
 pub struct FreePettyCashMessage;
 
-// java: StringTool.formatThousands not yet ported to ffb-model — mirrors
-// `com.fumbbl.ffb.util.StringTool.formatThousands(long)` exactly (inserts a comma every 3
-// digits from the right; leftover digits < 3 are emitted first, unseparated).
-fn format_thousands(number: i64) -> String {
-    let number_string = number.to_string();
-    let len = number_string.len();
-    let mut result = String::new();
-    let mut pos = 0;
-    let remainder = len % 3;
-    if remainder > 0 {
-        result.push_str(&number_string[0..remainder]);
-        pos += remainder;
-    }
-    while pos < len {
-        if pos > 0 {
-            result.push(',');
-        }
-        result.push_str(&number_string[pos..pos + 3]);
-        pos += 3;
-    }
-    result
-}
+// Java: StringTool.formatThousands (ported in ffb-model).
+use ffb_model::util::string_tool::format_thousands;
 
 impl ReportMessage for FreePettyCashMessage {
     type Report = ReportFreePettyCash;

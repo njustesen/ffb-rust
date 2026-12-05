@@ -35,20 +35,26 @@ pub fn bind(template: &str, params: &[&str]) -> String {
     result
 }
 
-/// Format a number with thousands separators: 2_130_000 → "2,130,000".
+/// Java `StringTool.formatThousands(long)` (StringTool.java:75-91): the leading `len % 3`
+/// characters, then a comma before every further group of three -- the sign counts as a
+/// character, so -100 reads "-,100" exactly as in Java. 2_130_000 → "2,130,000".
 pub fn format_thousands(n: i64) -> String {
-    let s = n.to_string();
-    let (sign, digits) = if s.starts_with('-') { ("-", &s[1..]) } else { ("", s.as_str()) };
-    let len = digits.len();
+    let number_string = n.to_string();
+    let len = number_string.len();
     let mut result = String::new();
-    for (i, ch) in digits.chars().enumerate() {
-        let remaining = len - i;
-        if i > 0 && remaining % 3 == 0 {
+    let mut pos = 0;
+    if len % 3 > 0 {
+        result.push_str(&number_string[0..len % 3]);
+        pos += len % 3;
+    }
+    while pos < len {
+        if pos > 0 {
             result.push(',');
         }
-        result.push(ch);
+        result.push_str(&number_string[pos..pos + 3]);
+        pos += 3;
     }
-    format!("{}{}", sign, result)
+    result
 }
 
 /// Join items with ", " and "and" before the last: ["a","b","c"] → "a, b and c".
@@ -102,6 +108,10 @@ mod tests {
         assert_eq!(format_thousands(2_130_000), "2,130,000");
         assert_eq!(format_thousands(1000), "1,000");
         assert_eq!(format_thousands(42), "42");
+        // Java StringTool.formatThousands counts the sign as a digit position.
+        assert_eq!(format_thousands(-100), "-,100");
+        assert_eq!(format_thousands(-1000), "-1,000");
+        assert_eq!(format_thousands(0), "0");
     }
 
     #[test]

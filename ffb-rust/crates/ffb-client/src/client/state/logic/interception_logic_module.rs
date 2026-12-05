@@ -18,7 +18,7 @@
 //! `SkillId`). Both gaps mean `is_interceptor` cannot be computed faithfully here; it
 //! conservatively always returns `false` (no player is ever offered as an interceptor),
 //! matching this project's established conservative-gap convention (e.g.
-//! `logic_module::player_can_not_move_placeholder`).
+//! the plugin calls of `logic_module.rs`, FINISH_BACKLOG R4.6e1).
 
 use std::collections::HashSet;
 

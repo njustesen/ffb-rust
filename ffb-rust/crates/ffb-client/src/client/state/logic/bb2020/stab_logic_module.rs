@@ -4,9 +4,8 @@
 //! (which itself `extends AbstractBlockLogicModule extends LogicModule`), overriding `getId`,
 //! `setUp`, `block`, `playerPeek`, and adding `findTargets`/`getTargets`.
 //!
-//! `mixed.BlockLogicModule` is not yet translated in this repository (it is owned by a separate
-//! parallel batch covering `client/state/logic/mixed/`, per this batch's task scope, which
-//! explicitly excludes touching that directory). Since `StabLogicModule` does not override most
+//! `mixed.BlockLogicModule` is translated separately (`client/state/logic/mixed/block_logic_module.rs`)
+//! and this module does not delegate to it. Since `StabLogicModule` does not override most
 //! of `BlockLogicModule`'s behavior (`playerInteraction`, `availableActions`, `actionContext`,
 //! `performAvailableAction`), that inherited behavior is inlined directly here (mirroring
 //! `BlockLogicModule.java` and `AbstractBlockLogicModule.java` exactly) rather than composed

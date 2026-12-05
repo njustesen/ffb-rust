@@ -2,11 +2,10 @@
 //!
 //! Java's `MoveLogicModule` is a base `LogicModule` subclass extended by six edition-specific
 //! logic modules (Blitz/DumpOff/KickoffReturn/PassBlock/Swoop/ThrowTeamMate — a later batch).
-//! Its constructor resolves a `MoveLogicPlugin` via `LogicPluginFactory`
-//! (`client/factory/LogicPluginFactory.java`), which is not yet translated (documented gap,
-//! same pattern already used for `BlockLogicExtension`). Consequently there is no `plugin`
-//! field here; every call site that would delegate to `plugin.xxx(...)` is left with a
-//! `// java: plugin — gap` comment and a conservative fallback (empty/no-op/pass-through).
+//! Its constructor resolves a `MoveLogicPlugin` via `LogicPluginFactory` (translated:
+//! `client/factory/logic_plugin_factory.rs`); resolving the plugin here is FINISH_BACKLOG R4.6e1,
+//! so there is no `plugin` field yet; every call site that would delegate to `plugin.xxx(...)` is
+//! left with a `// java: plugin — gap` comment and a conservative fallback.
 //!
 //! Other documented gaps:
 //! - `LogicModule::player_interaction`/`field_interaction`/`field_peek`'s trait-default

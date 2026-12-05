@@ -3,12 +3,10 @@
 //! Java's `BlockLogicExtension` is a `LogicModule` subclass used as a shared "block sub-logic"
 //! mixed into other logic modules (edition-specific block/blitz logic modules, a later batch).
 //! Its constructor resolves a `BlockLogicExtensionPlugin` via `LogicPluginFactory`
-//! (`client/factory/LogicPluginFactory.java`), which is not yet translated (documented gap,
-//! same as `MoveLogicModule`). Consequently there is no `plugin` field here; every call site
-//! that would delegate to `plugin.xxx(...)` is left with a `// java: plugin — gap` comment and
-//! a conservative fallback (empty/no-op/pass-through), matching the convention already used in
-//! `logic_module.rs` (see `player_can_not_move_placeholder`) and
-//! `abstract_block_logic_module.rs`.
+//! (translated: `client/factory/logic_plugin_factory.rs`), but only `playerCanNotMove` is
+//! resolved through it so far (`plugin_player_can_not_move`); the plugin's other calls are
+//! FINISH_BACKLOG R4.6e1. Every call site that would delegate to `plugin.xxx(...)` is left with a
+//! `// java: plugin — gap` comment and a conservative fallback (empty/no-op/pass-through).
 //!
 //! Other documented gaps:
 //! - `player.getSkillWithProperty(property)` returns a full `Skill` in Java; the Rust `Player`

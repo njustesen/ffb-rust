@@ -4,15 +4,11 @@
 //! returning `Type.BLOCK`) and declares four further abstract methods, each
 //! taking the client's `BlockLogicExtension` logic module.
 //!
-//! DOCUMENTED GAP: `BlockLogicExtension` (`crate::client::state::logic::BlockLogicExtension`)
-//! is still an unwired placeholder file (see `TRANSLATION_TRACKER.md`, batch
-//! "client/state/logic root shared/base") — it isn't declared in
-//! `logic/mod.rs` yet and exposes none of the real methods
-//! (`isChompAvailable`, `block`, …) that Java's concrete plugins call. This
-//! trait is generic over the logic-module type (`LM`, defaulting to `()`) so
-//! it compiles today without prematurely wiring that unfinished module;
-//! concrete plugin impls below use the default `()` and document, call site by
-//! call site, which Java calls can't yet be translated.
+//! DOCUMENTED GAP: `BlockLogicExtension` is translated (`client/state/logic/block_logic_extension.rs`)
+//! but does not resolve this plugin yet (FINISH_BACKLOG R4.6e1), so the module methods Java's
+//! concrete plugins call (`isChompAvailable`, `block`, …) are not reachable from here. This trait
+//! is generic over the logic-module type (`LM`, defaulting to `()`); concrete plugin impls below
+//! use the default `()` and document, call site by call site, which Java calls wait for R4.6e1.
 //! Likewise, `getType()` (concrete in the Java abstract class) is repeated in
 //! each concrete impl's `LogicPlugin` implementation rather than shared via a
 //! default method here — see `base_logic_plugin.rs`'s note for why.
