@@ -6382,7 +6382,7 @@ public class ParityRunner {
             // the star maximum (a pair counts once). Same order. random_agent.rs mirrors it.
             int starsMax = com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
                 com.fumbbl.ffb.option.GameOptionId.INDUCEMENT_STARS_MAX);
-            int checked = hiredStars.size();
+            int units = hiredStars.size();
             for (com.fumbbl.ffb.model.RosterPosition pos : stars) {
                 String partnerId = pos.getTeamWithPositionId();
                 if (!com.fumbbl.ffb.util.StringTool.isProvided(partnerId)) {
@@ -6399,11 +6399,23 @@ public class ParityRunner {
                     continue;
                 }
                 int pairCost = pos.getCost() + partner.getCost();
-                if (pairCost <= hires.left && freeSlots > 1 && checked < starsMax) {
+                if (pairCost <= hires.left && freeSlots > 1 && units < starsMax) {
                     hiredStars.add(pos.getId());
                     hiredStars.add(partner.getId());
                     hires.left -= pairCost;
                     freeSlots -= 2;
+                    units++;
+                    break;
+                }
+            }
+            // R3.4c: then a second single star while the maximum has room, same order and checks.
+            for (com.fumbbl.ffb.model.RosterPosition pos : stars) {
+                boolean pair = com.fumbbl.ffb.util.StringTool.isProvided(pos.getTeamWithPositionId());
+                if (units < starsMax && !pair && pos.getCost() <= hires.left && freeSlots > 0
+                        && !hiredStars.contains(pos.getId())) {
+                    hiredStars.add(pos.getId());
+                    hires.left -= pos.getCost();
+                    freeSlots--;
                     break;
                 }
             }
@@ -6446,22 +6458,37 @@ public class ParityRunner {
             rows.sort((a, b) -> a.getId().compareTo(b.getId()));
             int mercSkillCost = com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
                 com.fumbbl.ffb.option.GameOptionId.INDUCEMENT_MERCENARIES_SKILL_COST);
-            for (com.fumbbl.ffb.model.RosterPosition pos : rows) {
-                int rowGold = pos.getCost() + mercExtraCost;
-                if (rowGold <= hires.left && freeSlots > 0) {
-                    hires.mercenaryPositionIds = new String[] { pos.getId() };
-                    hires.left -= rowGold;
-                    // R3.4a: the extra skill, when one is offered and its cost fits the gold left.
-                    com.fumbbl.ffb.model.skill.Skill skill = coverageMercSkill(game, pos);
-                    if (skill != null && mercSkillCost > hires.left) {
-                        skill = null;
+            int mercsMax = com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
+                com.fumbbl.ffb.option.GameOptionId.INDUCEMENT_MERCENARIES_MAX);
+            List<String> mercIds = new ArrayList<>();
+            List<com.fumbbl.ffb.model.skill.Skill> mercSkills = new ArrayList<>();
+            // R3.4c: up to two mercenaries -- the first row that fits, then the first row of ANOTHER
+            // position that is no Big Guy; random_agent.rs mirrors it.
+            for (int round = 0; round < 2; round++) {
+                for (com.fumbbl.ffb.model.RosterPosition pos : rows) {
+                    int rowGold = pos.getCost() + mercExtraCost;
+                    boolean bigGuy = pos.getType() == com.fumbbl.ffb.PlayerType.BIG_GUY;
+                    boolean secondOk = round == 0 || (!bigGuy && !mercIds.contains(pos.getId()));
+                    if (secondOk && mercIds.size() < mercsMax && rowGold <= hires.left && freeSlots > 0) {
+                        mercIds.add(pos.getId());
+                        hires.left -= rowGold;
+                        freeSlots--;
+                        // R3.4a: the extra skill, when one is offered and its cost fits the gold left.
+                        com.fumbbl.ffb.model.skill.Skill skill = coverageMercSkill(game, pos);
+                        if (skill != null && mercSkillCost > hires.left) {
+                            skill = null;
+                        }
+                        if (skill != null) {
+                            hires.left -= mercSkillCost;
+                        }
+                        mercSkills.add(skill);
+                        break;
                     }
-                    if (skill != null) {
-                        hires.left -= mercSkillCost;
-                    }
-                    hires.mercenarySkills = new com.fumbbl.ffb.model.skill.Skill[] { skill };
-                    break;
                 }
+            }
+            if (!mercIds.isEmpty()) {
+                hires.mercenaryPositionIds = mercIds.toArray(new String[0]);
+                hires.mercenarySkills = mercSkills.toArray(new com.fumbbl.ffb.model.skill.Skill[0]);
             }
         }
         if (DEBUG || System.getenv("FFB_TRACE") != null) {

@@ -633,6 +633,16 @@ cards, option switches), with the mechanic counted in both engines.
     10/10; without the bias 105/105 (bb2025 orc, human; bb2016 dwarf, skaven v dwarf, vampire,
     renegades, norse). A first "flaky" reading of seed 1004056 was refuted: the direct runs lacked
     gate.py's `--heur-scale 1.0`; with it the red was deterministic.
+  - [x] **R3.4c More than one hire per team** (2026-12-05): after the single star and the pair,
+    a second single star while INDUCEMENT_STARS_MAX has room (a pair counts once); then up to
+    two mercenaries, the second of another position and no Big Guy (the client's big-guy cap on
+    its rows is never in question), each within the gold, a free slot and
+    INDUCEMENT_MERCENARIES_MAX, each with the R3.4a skill rule. Both agents (Rust
+    `coverage_hires`, Java `coverageHires`); tests `hires_stars_then_mercenaries_by_position_id`,
+    `away_reads_the_star_list_from_its_end` updated. Gate `FFB_INDUCEMENT_CASH=1000000
+    --coverage-bias 1` 90/90 (3 cells × 3 editions, fresh seeds); traced: two stars and two
+    skilled mercenaries per team in bb2016 (human, orc) and bb2025 (orc). Left in R3.4: infamous
+    staff, then the options suite's inducement cells (R3.8).
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:

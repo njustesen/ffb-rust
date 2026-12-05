@@ -2459,15 +2459,29 @@ fn coverage_hires_ungated(game: &Game, team_id: &str, star_players: &[(String, i
     // slot, and room under the star maximum (a pair counts once). Same order as above.
     let stars_max = ffb_model::option::util_game_option::get_int_option(
         game, ffb_model::option::game_option_id::INDUCEMENT_STARS_MAX);
-    let checked = hires.star_player_position_ids.len() as i32;
+    // Hires under the star maximum: a single star counts one, a pair counts one (the client lifts
+    // its maximum by one per pair).
+    let mut units = hires.star_player_position_ids.len() as i32;
     for (id, cost) in &stars {
         let Some(partner) = partner_of(id) else { continue };
         let Some((_, partner_cost)) = star_players.iter().find(|(p, _)| *p == partner) else { continue };
-        if cost + partner_cost <= hires.left && free_slots > 1 && checked < stars_max {
+        if cost + partner_cost <= hires.left && free_slots > 1 && units < stars_max {
             hires.star_player_position_ids.push(id.clone());
             hires.star_player_position_ids.push(partner.clone());
             hires.left -= cost + partner_cost;
             free_slots -= 2;
+            units += 1;
+            break;
+        }
+    }
+    // R3.4c: then a second single star while the maximum has room, same order and checks.
+    for (id, cost) in &stars {
+        if units < stars_max && partner_of(id).is_none() && *cost <= hires.left && free_slots > 0
+            && !hires.star_player_position_ids.contains(id)
+        {
+            hires.star_player_position_ids.push(id.clone());
+            hires.left -= cost;
+            free_slots -= 1;
             break;
         }
     }
@@ -2476,18 +2490,31 @@ fn coverage_hires_ungated(game: &Game, team_id: &str, star_players: &[(String, i
     mercs.sort_by(|a, b| a.0.cmp(&b.0));
     let skill_cost = ffb_model::option::util_game_option::get_int_option(
         game, ffb_model::option::game_option_id::INDUCEMENT_MERCENARIES_SKILL_COST);
-    for (id, gold) in mercs {
-        if *gold <= hires.left && free_slots > 0 {
-            hires.mercenary_position_ids.push(id.clone());
-            hires.left -= gold;
-            // R3.4a: the extra skill, when one is offered and its cost fits the gold left.
-            let skill = roster.as_ref().and_then(|r| r.position(id)).and_then(coverage_merc_skill)
-                .filter(|_| skill_cost <= hires.left);
-            if skill.is_some() {
-                hires.left -= skill_cost;
+    let mercs_max = ffb_model::option::util_game_option::get_int_option(
+        game, ffb_model::option::game_option_id::INDUCEMENT_MERCENARIES_MAX);
+    // R3.4c: up to two mercenaries -- the first row that fits, then the first row of ANOTHER
+    // position that is no Big Guy (the big-guy cap the client applies to its rows is never in
+    // question), each within the gold, a free slot and INDUCEMENT_MERCENARIES_MAX.
+    for round in 0..2 {
+        for (id, gold) in &mercs {
+            let big_guy = roster.as_ref().and_then(|r| r.position(id))
+                .is_some_and(|p| p.player_type == ffb_model::enums::PlayerType::BigGuy);
+            let second_ok = round == 0 || (!big_guy && !hires.mercenary_position_ids.contains(id));
+            if second_ok && (hires.mercenary_position_ids.len() as i32) < mercs_max
+                && *gold <= hires.left && free_slots > 0
+            {
+                hires.mercenary_position_ids.push(id.clone());
+                hires.left -= gold;
+                free_slots -= 1;
+                // R3.4a: the extra skill, when one is offered and its cost fits the gold left.
+                let skill = roster.as_ref().and_then(|r| r.position(id)).and_then(coverage_merc_skill)
+                    .filter(|_| skill_cost <= hires.left);
+                if skill.is_some() {
+                    hires.left -= skill_cost;
+                }
+                hires.mercenary_skills.push(skill);
+                break;
             }
-            hires.mercenary_skills.push(skill);
-            break;
         }
     }
 }
@@ -2600,13 +2627,19 @@ mod coverage_hires_tests {
     /// The rows arrive sorted by cost (the client's tables); the rule reads them by position id.
     const MERCS: &[(&str, i32)] = &[("lineman", 80_000), ("lineman", 80_000), ("blitzer", 120_000)];
 
+    /// R3.4c: up to the star maximum (2) singles, then up to two mercenaries of different
+    /// positions, all by position id.
     #[test]
-    fn hires_one_star_then_one_mercenary_by_position_id() {
+    fn hires_stars_then_mercenaries_by_position_id() {
+        let h = hire(&game(), "home", &[("zara", 270_000), ("griff", 280_000)], MERCS, 800_000);
+        assert_eq!(h.star_player_position_ids, vec!["griff".to_string(), "zara".into()]);
+        assert_eq!(h.mercenary_position_ids, vec!["blitzer".to_string(), "lineman".into()]);
+        assert_eq!(h.mercenary_skills, vec![None, None]);
+        assert_eq!(h.left, 800_000 - 280_000 - 270_000 - 120_000 - 80_000);
+        // 600k: the second star leaves 50k, no mercenary fits.
         let h = hire(&game(), "home", &[("zara", 270_000), ("griff", 280_000)], MERCS, 600_000);
-        assert_eq!(h.star_player_position_ids, vec!["griff".to_string()]);
-        assert_eq!(h.mercenary_position_ids, vec!["blitzer".to_string()]);
-        assert_eq!(h.mercenary_skills, vec![None]);
-        assert_eq!(h.left, 600_000 - 280_000 - 120_000);
+        assert_eq!(h.star_player_position_ids, vec!["griff".to_string(), "zara".into()]);
+        assert!(h.mercenary_position_ids.is_empty());
     }
 
     #[test]
@@ -2627,7 +2660,7 @@ mod coverage_hires_tests {
     fn away_reads_the_star_list_from_its_end() {
         if std::env::var_os("FFB_HIRE_SAME_STAR").is_some() { return; }
         let h = hire(&game(), "away", &[("zara", 270_000), ("griff", 280_000)], MERCS, 600_000);
-        assert_eq!(h.star_player_position_ids, vec!["zara".to_string()]);
+        assert_eq!(h.star_player_position_ids, vec!["zara".to_string(), "griff".into()]);
     }
 
     #[test]
