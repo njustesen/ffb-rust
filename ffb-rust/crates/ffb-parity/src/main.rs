@@ -3,6 +3,7 @@ mod stars;
 mod log_format;
 mod comparator;
 mod report_compare;
+mod event_compare;
 mod update_progress;
 mod network_test;
 mod state_hash;
@@ -704,6 +705,8 @@ fn main() {
     let mut reports_identical = 0usize;
     let mut reports_differ = 0usize;
     let mut reports_skipped = 0usize;
+    // R2.2: GameEvent kinds paired 1:1 with a Java report id (event_compare::PAIRS).
+    let (mut events_ok, mut events_differ, mut events_skipped) = (0usize, 0usize, 0usize);
 
     for seed in args.seed_start..=args.seed_end {
         println!("Seed {seed}: {} vs {} ({})", args.home, args.away, args.edition);
@@ -761,6 +764,16 @@ fn main() {
             }
         }
 
+        match event_compare::compare_events(seed, &args.edition, &args.home, &args.away) {
+            None => events_skipped += 1,
+            Some(ec) if ec.differ.is_empty() => events_ok += 1,
+            Some(ec) => {
+                events_differ += 1;
+                eprintln!("EVENTS DIFF seed={seed} ({} vs {}): (event kind, rust events, java reports) {:?}",
+                    args.home, args.away, ec.differ);
+            }
+        }
+
         if result.matches {
             if result.is_java_crash() {
                 mirrored_crashes += 1;
@@ -801,6 +814,8 @@ fn main() {
     // Java cache or a crashed game). Always printed so a missing line cannot read as "identical".
     println!("REPORTS: {reports_identical}/{} games identical, {reports_differ} differ, {reports_skipped} skipped.",
         reports_identical + reports_differ);
+    println!("EVENTS: {events_ok}/{} games consistent, {events_differ} differ, {events_skipped} skipped.",
+        events_ok + events_differ);
 
     // Tier-3 coverage checklist: write T3_COVERAGE.md + t3_coverage.html and print
     // the verdict. A missing required item fails the run even when parity passes.

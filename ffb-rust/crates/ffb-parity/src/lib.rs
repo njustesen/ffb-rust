@@ -8,6 +8,8 @@ mod stars;
 mod log_format;
 mod comparator;
 mod report_compare;
+#[allow(dead_code)]
+mod event_compare;
 mod update_progress;
 mod network_test;
 mod state_hash;

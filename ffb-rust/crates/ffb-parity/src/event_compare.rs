@@ -1,0 +1,125 @@
+//! FINISH_BACKLOG R2.2: the `GameEvent` stream in the gate.
+//!
+//! Java has no `GameEvent`; it is the Rust engine's output channel for what Java sends with
+//! `server.sendXxx` / reports, read by the GUI server and the coverage census. Its Java counterpart
+//! is the report stream. An event kind that the engine emits exactly once per Java report of one
+//! id is checked here: per game, the number of Rust events of the kind must equal the number of
+//! Java reports of the id. Nothing else did check it: a bb2016 `heatExhaustion` event fell from
+//! 39,407 to 0 with every gate green.
+//!
+//! `PAIRS` holds only kinds measured 1:1 (equal counts in every game of the 2026-12-05 sample, 32
+//! games over three editions) whose names say the same thing. A kind whose count differs from a
+//! same-named report is listed in `NOT_PAIRED` with the reason, so a new kind is a decision, not
+//! an accident.
+use crate::log_format::{java_reports_path_for, rust_events_path_for};
+use std::collections::HashMap;
+
+/// (GameEvent `type`, Java `reportId`).
+pub const PAIRS: &[(&str, &str)] = &[
+    ("animosityRoll", "animosityRoll"),
+    ("apothecaryRoll", "apothecaryRoll"),
+    ("bloodLustRoll", "bloodLustRoll"),
+    ("catchRoll", "catchRoll"),
+    ("cheeringFans", "cheeringFans"),
+    ("coinThrow", "coinThrow"),
+    ("dodgySnackRoll", "dodgySnackRoll"),
+    ("escapeRoll", "escapeRoll"),
+    ("foul", "foul"),
+    ("foulAppearanceRoll", "foulAppearanceRoll"),
+    ("goForItRoll", "goForItRoll"),
+    ("handOver", "handOver"),
+    ("hypnoticGazeRoll", "hypnoticGazeRoll"),
+    ("interceptionRoll", "interceptionRoll"),
+    ("kickoffDodgySnack", "kickoffDodgySnack"),
+    ("kickoffResultEvent", "kickoffResult"),
+    ("kickoffScatter", "kickoffScatter"),
+    ("passDeviate", "passDeviate"),
+    ("passRoll", "passRoll"),
+    ("pettyCash", "pettyCash"),
+    ("pickMeUpRoll", "pickMeUp"),
+    ("pickupRoll", "pickUpRoll"),
+    ("playerAction", "playerAction"),
+    ("prayerRoll", "prayerRoll"),
+    ("projectileVomitRoll", "projectileVomit"),
+    ("quickSnapRoll", "quickSnapRoll"),
+    ("reRoll", "reRoll"),
+    ("receiveChoice", "receiveChoice"),
+    ("refereeSpotsFoul", "referee"),
+    ("selectBlitzTarget", "selectBlitzTarget"),
+    ("selectGazeTarget", "selectGazeTarget"),
+    ("solidDefenceRoll", "solidDefenceRoll"),
+    ("standUpRoll", "standUpRoll"),
+    ("startHalf", "startHalf"),
+    ("throwIn", "throwIn"),
+    ("throwTeamMateRoll", "throwTeamMateRoll"),
+    ("turnEnd", "turnEnd"),
+];
+
+/// Same-named kinds whose counts differ from Java's reports in the sample; each is open in
+/// FINISH_BACKLOG R2.2b (a Rust emit gap to fix, or not 1:1 by design, to be decided per kind).
+pub const NOT_PAIRED: &[(&str, &str)] = &[
+    ("animalSavagery", "R2.2b"), ("argueTheCall", "R2.2b"), ("blitzRoll", "R2.2b"),
+    ("block", "R2.2b"), ("confusionRoll", "R2.2b"), ("dodgeRoll", "R2.2b"), ("injury", "R2.2b"),
+    ("pushback", "R2.2b"), ("regenerationRoll", "R2.2b"), ("rightStuffRoll", "R2.2b"),
+    ("scatterBall", "R2.2b"), ("scatterPlayer", "R2.2b"), ("secretWeaponBan", "R2.2b"),
+    ("skillUse", "R2.2b"), ("spellEffectRoll", "R2.2b"), ("winningsRoll", "R2.2b"),
+];
+
+#[derive(Debug)]
+pub struct EventCompare {
+    /// (event kind, rust events, java reports) for every pair whose counts differ.
+    pub differ: Vec<(&'static str, usize, usize)>,
+}
+
+fn count(path: &str, key: &str) -> Option<HashMap<String, usize>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut m = HashMap::new();
+    for l in text.lines().filter(|l| !l.trim().is_empty()) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(l) {
+            if let Some(k) = v.get(key).and_then(|x| x.as_str()) {
+                *m.entry(k.to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+    Some(m)
+}
+
+/// `None` when either file is missing (the seed is then skipped, as for reports).
+pub fn compare_events(seed: u64, edition: &str, home: &str, away: &str) -> Option<EventCompare> {
+    let events = count(&rust_events_path_for(seed, edition, home, away), "type")?;
+    let reports = count(&java_reports_path_for(seed, edition, home, away), "reportId")?;
+    Some(compare_counts(&events, &reports))
+}
+
+pub fn compare_counts(events: &HashMap<String, usize>, reports: &HashMap<String, usize>) -> EventCompare {
+    let differ = PAIRS.iter()
+        .map(|(e, r)| (*e, events.get(*e).copied().unwrap_or(0), reports.get(*r).copied().unwrap_or(0)))
+        .filter(|(_, a, b)| a != b)
+        .collect();
+    EventCompare { differ }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(v: &[(&str, usize)]) -> HashMap<String, usize> {
+        v.iter().map(|(k, n)| (k.to_string(), *n)).collect()
+    }
+
+    #[test]
+    fn equal_counts_agree_and_a_lost_event_is_a_difference() {
+        let reports = m(&[("goForItRoll", 3), ("pickUpRoll", 1), ("injury", 9)]);
+        assert!(compare_counts(&m(&[("goForItRoll", 3), ("pickupRoll", 1)]), &reports).differ.is_empty());
+        // The heatExhaustion case: the engine stops emitting a kind, the reports stay.
+        let c = compare_counts(&m(&[("pickupRoll", 1)]), &reports);
+        assert_eq!(c.differ, vec![("goForItRoll", 0, 3)]);
+    }
+
+    #[test]
+    fn a_kind_is_paired_or_listed_never_both() {
+        for (e, _) in PAIRS {
+            assert!(!NOT_PAIRED.iter().any(|(n, _)| n == e), "{e}");
+        }
+    }
+}
