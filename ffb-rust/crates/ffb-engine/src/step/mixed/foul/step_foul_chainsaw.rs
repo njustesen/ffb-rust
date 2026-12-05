@@ -265,9 +265,7 @@ mod tests {
         let has_prop = game.player("atk")
             .map(|p| p.has_skill_property(NamedProperties::BLOCKS_LIKE_CHAINSAW))
             .unwrap_or(false);
-        if !has_prop {
-            return; // Chainsaw property not yet wired — skip
-        }
+        assert!(has_prop, "Chainsaw must carry blocksLikeChainsaw");
         step.start(&mut game, &mut GameRng::new(0));
         assert!(
             game.report_list.has_report(ReportId::CHAINSAW_ROLL),
@@ -347,11 +345,7 @@ mod tests {
     fn successful_roll_publishes_using_chainsaw_true() {
         // Roll of 2+ (any non-1) = success for chainsaw
         let mut game = make_game();
-        let chainsaw_props = SkillId::Chainsaw.properties();
-        if !chainsaw_props.contains(&"blocksLikeChainsaw") {
-            // Chainsaw skill not yet wired — skip test
-            return;
-        }
+        assert!(SkillId::Chainsaw.properties().contains(&"blocksLikeChainsaw"));
         add_player(&mut game, "home", "atk", Some(SkillId::Chainsaw));
         game.acting_player.player_id = Some("atk".into());
         // Find seed producing roll >= 2

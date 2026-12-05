@@ -283,9 +283,7 @@ mod tests {
         let has_prop = game.player("att")
             .map(|p| p.has_skill_property(NamedProperties::CAN_PERFORM_ARMOUR_ROLL_INSTEAD_OF_BLOCK_THAT_MIGHT_FAIL))
             .unwrap_or(false);
-        if !has_prop {
-            return; // Skill not yet wired — skip
-        }
+        assert!(has_prop, "Projectile Vomit must carry canPerformArmourRollInsteadOfBlockThatMightFail");
         let mut rng = GameRng::new(0);
         step.start(&mut game, &mut rng);
         assert!(
