@@ -3,6 +3,7 @@ pub mod bone_head_behaviour;
 pub mod catch_behaviour;
 pub mod dodge_behaviour;
 pub mod dump_off_behaviour;
+pub mod foul_appearance_behaviour;
 pub mod grab_behaviour;
 pub mod monstrous_mouth_behaviour;
 pub mod piling_on_behaviour;

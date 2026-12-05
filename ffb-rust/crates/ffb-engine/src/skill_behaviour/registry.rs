@@ -170,7 +170,6 @@ impl SkillRegistry {
         use crate::skill_behaviour::bb2025::{
             animosity_behaviour::AnimosityBehaviour,
             bombardier_behaviour::BombardierBehaviour,
-            foul_appearance_behaviour::FoulAppearanceBehaviour,
             jump_up_behaviour::JumpUpBehaviour,
             shadowing_behaviour::ShadowingBehaviour,
         };
@@ -178,6 +177,7 @@ impl SkillRegistry {
         use crate::skill_behaviour::bb2020::{
             blood_lust_behaviour::BloodLustBehaviour,
             dump_off_behaviour::DumpOffBehaviour,
+            foul_appearance_behaviour::FoulAppearanceBehaviour,
             sneaky_git_behaviour::SneakyGitBehaviour,
             take_root_behaviour::TakeRootBehaviour,
             stab_behaviour::StabBehaviour,

@@ -1,24 +1,37 @@
+/// 1:1 translation of com.fumbbl.ffb.server.skillbehaviour.bb2025.FoulAppearanceBehaviour, its
+/// StepFoulAppearance hook (the mixed StepFoulAppearance of bb2020 / bb2025 only holds the state
+/// and calls the hooks). `bb2020.FoulAppearanceBehaviour` shares the body; the editions differ in
+/// `FoulAppearanceEdition`. The StepFoulAppearanceMultiple hook (AbstractStepModifierMultipleBlock)
+/// and bb2016's class are still carried by their steps (R4.3b).
 use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
 use crate::model::step_modifier::StepModifierTrait;
-use crate::step::framework::StepId;
 use crate::skill_behaviour::registry::SkillRegistry;
-use ffb_model::enums::SkillId;
+use crate::step::mixed::step_foul_appearance::StepFoulAppearanceHookState;
+use crate::dice_interpreter::DiceInterpreter;
+use crate::step::abstract_step_with_re_roll::find_skill_reroll_source;
+use crate::step::framework::{StepId, StepOutcome, StepParameter};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+use ffb_model::enums::{PlayerAction, ReRollSource, SkillId, PS_PRONE};
+use ffb_model::events::GameEvent;
+use ffb_model::model::game::Game;
+use ffb_model::model::property::named_properties::NamedProperties;
+use ffb_model::util::rng::GameRng;
 
-// Java: Rolls a dice check when the defender has Foul Appearance; on failure the attacker cannot block and the action ends, with optional re-roll support.
-pub struct FoulAppearanceStepModifier;
-
-impl StepModifierTrait for FoulAppearanceStepModifier {
-    fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::FoulAppearance }
-    fn priority(&self) -> i32 { 0 }
-    fn handle_execute_step(
-        &self,
-        _game: &mut ffb_model::model::game::Game,
-        _rng: &mut ffb_model::util::rng::GameRng,
-        _step_state: &mut dyn std::any::Any,
-    ) -> bool { false }
+/// Where the bb2020 and bb2025 Foul Appearance hooks differ.
+#[derive(Debug, Clone, Copy)]
+pub struct FoulAppearanceEdition {
+    /// bb2025 :114-115: a failed roll ends a BLITZING player's action too (bb2020: block / gaze only).
+    pub end_action_on_blitz: bool,
+    /// bb2020 only, a documented Rust bridge: the failed blitzer that stood up for it goes back to
+    /// prone (Java resolves bb2020 Foul Appearance inside SelectBlitzTarget, before the stand-up).
+    pub blitz_prone_bridge: bool,
 }
 
-/// Foul Appearance: opponents must roll 2+ before performing a block or foul.
+impl FoulAppearanceEdition {
+    pub const BB2020: FoulAppearanceEdition = FoulAppearanceEdition { end_action_on_blitz: false, blitz_prone_bridge: true };
+    pub const BB2025: FoulAppearanceEdition = FoulAppearanceEdition { end_action_on_blitz: true, blitz_prone_bridge: false };
+}
+
 pub struct FoulAppearanceBehaviour;
 
 impl FoulAppearanceBehaviour {
@@ -35,44 +48,291 @@ impl Default for FoulAppearanceBehaviour {
     fn default() -> Self { Self::new() }
 }
 
+pub struct FoulAppearanceStepModifier;
+
+impl StepModifierTrait for FoulAppearanceStepModifier {
+    fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::FoulAppearance }
+
+    fn priority(&self) -> i32 { 0 }
+
+    /// Java: FoulAppearanceBehaviour.handleExecuteStepHook(StepFoulAppearance step, StepState state)
+    fn handle_execute_step(&self, game: &mut Game, rng: &mut GameRng, step_state: &mut dyn std::any::Any) -> bool {
+        let hs = step_state.downcast_mut::<StepFoulAppearanceHookState>().expect("StepFoulAppearanceHookState");
+        hs.outcome = Some(execute(game, rng, hs, FoulAppearanceEdition::BB2025));
+        false
+    }
+}
+
+pub fn execute(game: &mut Game, rng: &mut GameRng, hs: &mut StepFoulAppearanceHookState, ed: FoulAppearanceEdition) -> StepOutcome {
+    // Java (`bb2025/FoulAppearanceBehaviour.handleExecuteStepHook`, and the bb2016/bb2020
+    // twins alike) resolves the defender as a strict either/or:
+    //
+    //     if (game.getFieldModel().getTargetSelectionState() != null) {
+    //         defender = game.getPlayerById(targetSelectionState.getSelectedPlayerId());
+    //     } else {
+    //         defender = game.getDefender();
+    //     }
+    //
+    // When a TargetSelectionState EXISTS it is the only source — even if its selected id is
+    // null, in which case `hasSkill(null, skill)` is false and Java rolls nothing. Java never
+    // falls back to `game.getDefender()` while a TargetSelectionState is present.
+    //
+    // Rust filtered on `is_selected() && is_committed()` and then fell back to
+    // `game.defender_id`, which is STALE — it still names the victim of an earlier block. On a
+    // PASS_MOVE with a target-selection state open, that resurrected a Foul Appearance
+    // defender and rolled a d6 Java never rolls, putting Rust one die ahead for the rest of the
+    // game (necromantic bb2025 seed 6 i=20: Rust's die 44 is StepFoulAppearance, so its pass
+    // roll lands at 46 = 5 INACCURATE where Java's is 45 = 2 FUMBLE).
+    let from_target_selection = game.field_model.target_selection_state.is_some();
+    let defender_id = match game.field_model.target_selection_state.as_ref() {
+        Some(ts) => ts.get_selected_player_id().cloned(),
+        None => game.defender_id.clone(),
+    };
+    // Java only ever SETS `game.defenderId` for actions that can actually block: StepInitBlocking
+    // (block), StepInitFouling (foul) and StepEndMoving (the blitz's block defender). A
+    // PASS_MOVE / HAND_OVER_MOVE leaves it null, so Java's `game.getDefender()` is null here and
+    // it rolls nothing.
+    //
+    // Rust reuses `Action::ActivatePlayer.block_defender_id` as a GENERIC target channel
+    // (`step_init_selecting.rs:382` — TTM and the give chain need it), so a pass RECEIVER lands
+    // in `game.defender_id`. That made this step roll a Foul Appearance check against our own
+    // receiver whenever the receiver happened to have the skill — one d6 Java never spends,
+    // putting Rust's whole dice stream one ahead (necromantic bb2025 seed 6 i=20: away_10's
+    // PassMove resolved `defender=away_05`, a Wraith with Foul Appearance).
+    //
+    // Gate on the acting action instead of on the channel, so the legitimate BLITZ_MOVE case
+    // (whose defender StepEndMoving publishes) is untouched.
+    let action_can_block = game.acting_player.player_action
+        .map(|pa| pa.is_block_action() || pa.is_blitzing() || pa.is_kicking_downed())
+        .unwrap_or(false);
+    // The one other way Java's defender becomes non-null mid-move: bb2025 `StepShadowing`'s
+    // PLAYER_CHOICE arm sets `game.setDefenderId(shadower)`, and the next square's move sequence
+    // runs this step against it — a Foul-Appearance shadower costs the mover a d6 on every
+    // square (star tier: Gretchen Wächter, elf vs vampire bb2025 seed 1). A shadower is always
+    // an OPPONENT, while the receiver channel above carries a team-mate. The foul victim that
+    // channel also carries is an opponent Java has not made the defender yet (StepInitFouling
+    // does), so fouls stay excluded. A GAZE victim IS Java's defender here: the bb2025 Move
+    // sequence runs SET_DEFENDER (`withEventualDefender(gazeVictimId)`) before this step
+    // (star tier: Count Luthor gazing a Nurgle player, vampire vs nurgle bb2025 seed 1).
+    let shadower_defender = !action_can_block
+        && !game.acting_player.player_action
+            .map(|pa| matches!(pa, PlayerAction::Foul | PlayerAction::FoulMove))
+            .unwrap_or(true)
+        && defender_id.as_deref().map(|d| {
+            let acting_home = game.home_playing;
+            if acting_home { game.team_away.has_player(d) } else { game.team_home.has_player(d) }
+        }).unwrap_or(false);
+    // The action gate guards only the `game.defender_id` channel. A defender read from the
+    // TargetSelectionState is exactly Java's, whatever the action: the bb2020 gaze's
+    // SelectGazeTarget sequence rolls Foul Appearance against the selected victim (star tier:
+    // Count Luthor gazing a Nurgle player, vampire vs nurgle bb2020 seed 2 -- Java die 99).
+    if !from_target_selection && !action_can_block && !shadower_defender {
+        return StepOutcome::next();
+    }
+    let defender_has_fa = defender_id.as_deref()
+        .and_then(|id| game.player(id))
+        .map(|p| p.has_skill(SkillId::FoulAppearance))
+        .unwrap_or(false);
+    // Java: `!UtilCards.hasSkillToCancelProperty(actingPlayer.getPlayer(),
+    // NamedProperties.forceRollBeforeBeingBlocked)` — the attacker skips the Foul Appearance roll
+    // only if it has a skill that CANCELS the property (e.g. Nerves of Steel), NOT if it merely
+    // HAS the property itself. The old code tested `has_skill_property(FORCE_ROLL_BEFORE_BEING_
+    // BLOCKED)` — so a Foul-Appearance attacker (e.g. any Nurgle player) wrongly cancelled its own
+    // Foul Appearance roll against a Foul-Appearance defender, skipping the d6 Java always rolls
+    // and desyncing the dice stream (nurgle seed 1 i=1: away_03 blitz).
+    let attacker_cancels = game.acting_player.player_id.as_deref()
+        .and_then(|id| game.player(id))
+        .map(|p| ffb_model::util::util_cards::UtilCards::has_skill_to_cancel_property_in(p, game.rules, NamedProperties::FORCE_ROLL_BEFORE_BEING_BLOCKED))
+        .unwrap_or(false);
+
+    if !defender_has_fa || attacker_cancels {
+        return StepOutcome::next();
+    }
+
+    // Java: if (FOUL_APPEARANCE == reRolledAction)
+    //         if (source == null || !useReRoll) → handleFailure
+    let already_rerolled = hs.re_roll_state.re_rolled_action
+        .as_ref().map(|a| a.name == "FOUL_APPEARANCE").unwrap_or(false);
+
+    if already_rerolled {
+        let pid = game.acting_player.player_id.clone();
+        let source_opt = hs.re_roll_state.re_roll_source.clone();
+        let consumed = source_opt
+            .as_ref()
+            .map(|s| use_reroll(game, s, pid.as_deref().unwrap_or(""), rng))
+            .unwrap_or(false);
+        if !consumed {
+            return fail_fa(game, hs, ed);
+        }
+        hs.roll = 0;
+    }
+
+    // Java: roll = diceRoller.rollSkill() (1d6); minimumRoll = 2
+    if hs.roll == 0 {
+        hs.roll = rng.d6();
+    }
+    let minimum_roll = DiceInterpreter::minimum_roll_resisting_foul_appearance();
+    let may_block = DiceInterpreter::is_skill_roll_successful(hs.roll, minimum_roll);
+
+    // Coverage: `GameEvent::FoulAppearanceRoll` had no construction site anywhere in the engine,
+    // so the counter read 0 across 8,700 games for a roll that demonstrably fires — this file's
+    // own BB2020 ordering bug was found by watching it in a dice trace. Report-only.
+    // Java `FoulAppearanceBehaviour` (bb2016:58, bb2020/bb2025:73):
+    //   `addReport(new ReportFoulAppearanceRoll(pid, mayBlock, roll, minimumRoll, reRolled, null))`
+    // — the six-argument form, so no defender id. Rust emitted the event and wrote no report.
+    game.report_list.add(ffb_model::report::report_foul_appearance_roll::ReportFoulAppearanceRoll::new(
+        game.acting_player.player_id.clone(),
+        may_block,
+        hs.roll,
+        minimum_roll,
+        already_rerolled && hs.re_roll_state.re_roll_source.is_some(),
+        Vec::new(),
+        None,
+    ));
+    let roll_event = GameEvent::FoulAppearanceRoll {
+        player_id: game.acting_player.player_id.clone().unwrap_or_default(),
+        roll: hs.roll,
+        failed: !may_block,
+    };
+
+    if may_block {
+        // Java: step.commitTargetSelection() — calls targetSelectionState.commit() if not null
+        if let Some(ref mut ts) = game.field_model.target_selection_state {
+            ts.commit();
+        }
+        return StepOutcome::next().with_event(roll_event);
+    }
+
+    // Failure — try re-roll if first failure
+    if !already_rerolled {
+        use ffb_model::model::re_rolled_action::ReRolledAction;
+        hs.re_roll_state.re_rolled_action = Some(ReRolledAction::new("FOUL_APPEARANCE"));
+
+        let pid = game.acting_player.player_id.clone();
+        let skill_source = find_skill_reroll_source(game, "FOUL_APPEARANCE");
+        if let Some(source) = skill_source {
+            use_reroll(game, &source, pid.as_deref().unwrap_or(""), rng);
+            hs.re_roll_state.re_roll_source = Some(source);
+            hs.roll = 0;
+            return execute(game, rng, hs, ed);
+        }
+
+        // Java: if (reRolled || !askForReRollIfAvailable) → handleFailure
+        // Note: BB2020 version only asks if NOT already reRolled
+        if let Some(prompt) = ask_for_reroll_if_available(game, "FOUL_APPEARANCE", minimum_roll, false) {
+            hs.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
+            hs.roll = 0;
+            return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);
+        }
+    }
+
+    fail_fa(game, hs, ed).with_event(roll_event)
+}
+
+pub fn fail_fa(game: &mut Game, hs: &mut StepFoulAppearanceHookState, ed: FoulAppearanceEdition) -> StepOutcome {
+    let player_action = game.acting_player.player_action;
+
+    // Java bb2016 FoulAppearanceBehaviour failure: `actingPlayer.setHasBlocked(true);
+    // turnData.setTurnStarted(true); GOTO_LABEL goToLabelOnFailure` -- nothing else: no PRONE
+    // revert of a stood-up blocker/blitzer, no END_PLAYER_ACTION publish, no target-selection
+    // or defender change (§Q3.9: the bb2020/bb2025 extras below ran for bb2016 too).
+    // (That bb2016 class is `bb2016/step_foul_appearance.rs`, dispatched since §R4.2; this mixed
+    // class serves bb2020 and bb2025, as Java's does.)
+
+    // Java: if (actingPlayer.isStandingUp() && (BLITZ_MOVE || blockAction || GAZE_MOVE || kickingDowned))
+    //         setPlayerState(player, state.changeBase(PRONE).changeActive(false))
+    if game.acting_player.standing_up {
+        let set_prone = player_action.map(|pa|
+            pa == PlayerAction::BlitzMove
+            || pa.is_block_action()
+            || pa == PlayerAction::GazeMove
+            || pa.is_kicking_downed()
+            // BB2020 BRIDGE. Java's list has no BLITZ because it never needs one: BB2020
+            // resolves Foul Appearance inside `SelectBlitzTarget`, BEFORE JUMP_UP/STAND_UP, so a
+            // failure gotos END_BLITZING and the blitzer simply never stands
+            // (`bb2020/SelectBlitzTarget.java:35-36`). Rust's agent commits to blitz+target in a
+            // single command, so `StepEndSelecting` dispatches an inline activation and the
+            // stand-up happens outside it — there is no abort point before the stand-up to jump
+            // to. Relocating the step cannot fix that (ITER103-110: every variant measured
+            // 0/100, 15/100 or 25/100 against an 86/100 baseline). Reverting the stand-up here
+            // reaches the same END STATE Java reaches, on the same dice.
+            // ...but ONLY before the blitzer has actually blocked. Frenzy forces a second block,
+            // which re-runs this step; by then the first Foul Appearance roll has already
+            // succeeded and Java has committed the stand-up, so a failure on the SECOND roll
+            // leaves the player Standing (Java falls through to INIT_MOVING and the activation
+            // is deselected). Without the has_blocked guard Rust retroactively undid a stand-up
+            // Java keeps — necromantic seed 37 step 182: FA 4 (pass), block 4 (push), Frenzy FA
+            // 1 (fail), Java h01 Standing vs Rust h01 Prone.
+            // ...and not after a failed Take Root: Java's cancelPlayerAction turns BLITZ_MOVE
+            // into BLITZ (rooted), which is NOT in Java's list, so the stood-up blitzer stays
+            // Standing (star tier: halfling Treeman blitz, necromantic vs halfling bb2020).
+            || (ed.blitz_prone_bridge
+                && pa.is_blitzing()
+                && !game.acting_player.has_blocked
+                && !game.acting_player.player_id.as_deref()
+                    .and_then(|id| game.field_model.player_state(id))
+                    .map(|s| s.is_rooted())
+                    .unwrap_or(false))
+        ).unwrap_or(false);
+        if set_prone {
+            if let Some(pid) = game.acting_player.player_id.clone() {
+                if let Some(state) = game.field_model.player_state(&pid) {
+                    game.field_model.set_player_state(&pid, state.change_base(PS_PRONE).change_active(false));
+                }
+            }
+        }
+    }
+
+    game.acting_player.has_blocked = true;
+    game.turn_data_mut().turn_started = true;
+
+    // Java: targetSelectionState.failed(); if blitzing → blitzUsed = true
+    let is_blitzing = player_action.map(|pa| pa.is_blitzing()).unwrap_or(false);
+    if let Some(ref mut ts) = game.field_model.target_selection_state {
+        ts.failed();
+        if is_blitzing {
+            game.turn_data_mut().blitz_used = true;
+        }
+    }
+
+    // Java handleFailure END_PLAYER_ACTION publish — a genuine EDITION SPLIT:
+    //   bb2025 FoulAppearanceBehaviour: GAZE || isBlockAction() || isBlitzing()
+    //   bb2020 FoulAppearanceBehaviour: GAZE || isBlockAction()      (NO isBlitzing)
+    // This shared step ran the bb2025 shape for every edition, so a bb2020 Witch Elf whose
+    // FRENZY second-block Foul Appearance failed had her whole activation ended where Java
+    // cancels only the second block and CONTINUES THE BLITZ MOVE (dark_elf bb2020 @1e6
+    // seed 48 i=67: Java resumes into a Tentacles check, Rust went to the next activation).
+    let end_action = player_action.map(|pa|
+        pa.is_gaze() || pa.is_block_action()
+            || (ed.end_action_on_blitz && pa.is_blitzing())
+    ).unwrap_or(false);
+
+    // Java bb2020/bb2025 handleFailure: game.setDefenderId(null). (bb2016 returned above: its
+    // blitz target stays the client's defender while EndBlocking continues the BLITZ_MOVE --
+    // nurgle bb2016 seed 13 i=37: Java defenderId=home_03.)
+    game.defender_id = None;
+
+    let label = hs.goto_label_on_failure.clone();
+    let out = StepOutcome::goto(&label);
+    if end_action {
+        out.publish(StepParameter::EndPlayerAction(true))
+    } else {
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skill_behaviour::registry::SkillRegistry;
 
     #[test]
-    fn register_into_adds_step_modifier() {
-        let mut reg = SkillRegistry::empty();
-        FoulAppearanceBehaviour::register_into(&mut reg);
-        let sb = reg.get(SkillId::FoulAppearance).expect("FoulAppearance must be registered");
-        assert_eq!(sb.get_step_modifiers().len(), 1);
+    fn the_editions_register_their_classes() {
+        use ffb_model::enums::Rules;
+        for (rules, module) in [(Rules::Bb2020, "::bb2020::"), (Rules::Bb2025, "::bb2025::")] {
+            let reg = crate::skill_behaviour::registry::registry_for(rules);
+            let sb = reg.get(SkillId::FoulAppearance).expect("registered");
+            let hook = sb.get_step_modifiers().iter().find(|m| m.applies_to(StepId::FoulAppearance)).expect("hook");
+            assert!(hook.type_name().contains(module), "{rules:?}: {}", hook.type_name());
+        }
     }
-
-    #[test]
-    fn step_modifier_applies_to_correct_step() {
-        let m = FoulAppearanceStepModifier;
-        assert!(m.applies_to(StepId::FoulAppearance));
-    }
-
-    #[test]
-    fn step_modifier_does_not_apply_to_wrong_step() {
-        let m = FoulAppearanceStepModifier;
-        assert!(!m.applies_to(StepId::BlockRoll));
-    }
-
-    fn test_game() -> ffb_model::model::game::Game {
-        let home = ffb_model::model::team::Team {
-            id: "home".into(), name: "Home".into(), race: "human".into(),
-            roster_id: "human".into(), coach: "Coach".into(),
-            rerolls: 0, apothecaries: 0, bribes: 0, master_chefs: 0,
-            prayers_to_nuffle: 0, bloodweiser_kegs: 0, riotous_rookies: 0,
-            cheerleaders: 0, assistant_coaches: 0, fan_factor: 0, dedicated_fans: 0,
-            team_value: 0, treasury: 0, special_rules: vec![], players: vec![],
-            vampire_lord: false, roster: None, base_icon_path: None, logo_url: None,
-            necromancer: false,
-        };
-        let away = home.clone();
-        ffb_model::model::game::Game::new(home, away, ffb_model::enums::Rules::Bb2025)
-    }
-
 }
