@@ -479,8 +479,12 @@ cards, option switches), with the mechanic counted in both engines.
     Found on the way: R3.3d's Quick Snap rule hung bb2016 (its Quick Snap takes no one-square
     command; NO_PROGRESS khemri_sk seed 1001997); the rule is bb2020 / bb2025 only now, bb2016
     Quick Snap is R3.3e.
-  - [ ] **R3.3e bb2016 Quick Snap**: read Java bb2016 StepApplyKickoffResult's Quick Snap (what
-    command moves a player) and give both agents that rule.
+  - [x] **R3.3e bb2016 Quick Snap** (2026-12-05): the Rust bb2016 StepApplyKickoffResult ignored
+    CLIENT_SETUP_PLAYER (a comment where Java :154-158 places the player and SKIP_STEPs), so a
+    Quick Snap / Perfect Defence move was dropped -- the GUI path too. Ported (test
+    `quick_snap_setup_player_moves_and_keeps_waiting`); the agents' Quick Snap rule is on in
+    bb2016 again. Gate with the bias 90/90 bb2016 (human, orc, elf, skaven, khemri_sk,
+    high_elf_sk; Quick Snap in 23 games), the stalled khemri_sk range 45/45.
   - [x] **R3.3d Quick Snap played** (2026-12-05): under `--coverage-bias` both agents move the
     first active on-pitch player (roster order) one square, to the first free (x, y) square in
     his own half (Rust `random_agent::quick_snap_move`, Java `quickSnapMove`), until the step ends

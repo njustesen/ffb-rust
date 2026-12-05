@@ -1847,12 +1847,9 @@ impl Agent for RandomAgent {
             // R3.3d: under `--coverage-bias` a Quick Snap moves players one square each
             // (`quick_snap_move`); otherwise (and for every other kick-off placement) end the turn,
             // as ParityRunner's APPLY_KICKOFF_RESULT arm does.
-            // Not bb2016: its StepApplyKickoffResult takes no one-square Quick Snap command, the
-            // move was refused and re-sent forever (NO_PROGRESS, khemri_sk bb2016 seed 1001997).
             Some(AgentPrompt::KickoffEventPlacement { .. })
                 if crate::agent::heuristic_agent::coverage_bias() > 0.0
-                    && gs.game.turn_mode == ffb_model::enums::TurnMode::QuickSnap
-                    && gs.game.rules != ffb_model::enums::Rules::Bb2016 =>
+                    && gs.game.turn_mode == ffb_model::enums::TurnMode::QuickSnap =>
             {
                 match quick_snap_move(&gs.game) {
                     Some((player_id, coord)) => Action::PlacePlayer { player_id, coord },

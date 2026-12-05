@@ -624,9 +624,8 @@ public class ParityRunner {
             case APPLY_KICKOFF_RESULT: {
                 // R3.3d: under --coverage-bias a Quick Snap moves players one square each
                 // (quickSnapMove, mirrored by random_agent.rs quick_snap_move); otherwise END_TURN.
-                // Not bb2016 (its Quick Snap takes no one-square command; random_agent.rs agrees).
                 if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
-                        && game.getTurnMode() == TurnMode.QUICK_SNAP && !isBb2016(game)) {
+                        && game.getTurnMode() == TurnMode.QUICK_SNAP) {
                     Object[] qs = quickSnapMove(game);
                     if (qs != null) {
                         MatchRunner.inject(gameState, new com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer(

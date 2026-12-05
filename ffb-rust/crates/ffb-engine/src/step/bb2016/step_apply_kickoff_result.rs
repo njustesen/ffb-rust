@@ -91,7 +91,14 @@ impl Step for StepApplyKickoffResult {
         if let Action::EndTurn = action {
             self.end_kickoff = true;
         }
-        // Java: CLIENT_SETUP_PLAYER → UtilServerSetup.setupPlayer (skip step, no execute)
+        // Java :154-158 CLIENT_SETUP_PLAYER → UtilServerSetup.setupPlayer, SKIP_STEP: the player is
+        // placed and the step is NOT executed again, it keeps waiting. Rust had only this comment,
+        // so a Quick Snap / Perfect Defence move was dropped and re-sent forever (R3.3e, khemri_sk
+        // bb2016 seed 1001997 NO_PROGRESS).
+        if let Action::PlacePlayer { player_id, coord } = action {
+            crate::util::util_server_setup::UtilServerSetup::setup_player(game, player_id, *coord);
+            return Self::with_placement_prompt(StepOutcome::cont(), game);
+        }
         self.execute_step(game, rng)
     }
 
@@ -834,6 +841,31 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.turn_mode, TurnMode::Kickoff);
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java bb2016 `handleCommand` :154-158: CLIENT_SETUP_PLAYER places the player
+    /// (`UtilServerSetup.setupPlayer`, which deactivates a Quick Snap mover) and SKIP_STEP keeps
+    /// the step waiting (R3.3e).
+    #[test]
+    fn quick_snap_setup_player_moves_and_keeps_waiting() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        let mut game = make_game();
+        let mut p = ffb_model::model::player::Player { id: "h1".into(), nr: 1, ..Default::default() };
+        p.movement = 6;
+        game.team_home.players.push(p);
+        game.field_model.set_player_coordinate("h1", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING).change_active(true));
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::QuickSnap);
+        let mut step = StepApplyKickoffResult::new("end".into(), "blitz".into());
+        step.kickoff_result = Some(KickoffResult::QuickSnap);
+        let out = step.handle_command(
+            &Action::PlacePlayer { player_id: "h1".into(), coord: FieldCoordinate::new(6, 5) },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(game.field_model.player_coordinate("h1"), Some(FieldCoordinate::new(6, 5)));
+        assert!(!game.field_model.player_state("h1").unwrap().is_active());
+        assert_eq!(game.turn_mode, TurnMode::QuickSnap);
     }
 
     #[test]
