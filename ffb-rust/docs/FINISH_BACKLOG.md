@@ -688,7 +688,12 @@ from the port and share its reading of the code: a test counts as verification w
 traced to the Java method, line by line.
 
 - [ ] **R7.1** Port the Java tests not yet ported (Q6.4: 38 of 120 generators, about 50 steps).
-- [ ] **R7.2** Files with no tests: `ffb-model/src/factory/ruleset_skill_names.rs`,
+- [x] **R7.2** (closed 2026-12-05: every listed file has tests now; counts `#[test]` +
+  `#[tokio::test]`: ruleset_skill_names 1, injury_context_modification 4 (two Java-derived added
+  12-05 with the `context()` port), server_communication 5, join 5, fumbbl_team_loaded 3,
+  close_game 4, user_settings 3, join_approved 9, server_start_game 14, model_change_processor 8
+  (its open decoders are R5.2 / R6), dialog_parameter_factory 4 plus a round-trip test in every
+  dialog file.) Original: Files with no tests: `ffb-model/src/factory/ruleset_skill_names.rs`,
   `ffb-engine/src/injury/modification/injury_context_modification.rs`,
   `ffb-server/src/net/server_communication.rs`, handlers join, fumbbl_team_loaded, close_game,
   user_settings. Thin: `server_command_handler_join_approved.rs`, `util/server_start_game.rs`,
