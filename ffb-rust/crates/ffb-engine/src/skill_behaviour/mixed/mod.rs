@@ -3,6 +3,7 @@ pub mod armour_increase_behaviour;
 pub mod dauntless_behaviour;
 pub mod indomitable_behaviour;
 pub mod juggernaut_behaviour;
+pub mod jump_up_behaviour;
 pub mod movement_increase_behaviour;
 pub mod watch_out_behaviour;
 

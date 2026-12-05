@@ -93,7 +93,6 @@ impl SkillRegistry {
             foul_appearance_behaviour::FoulAppearanceBehaviour,
             grab_behaviour::GrabBehaviour,
             juggernaut_behaviour::JuggernautBehaviour,
-            jump_up_behaviour::JumpUpBehaviour,
             monstrous_mouth_behaviour::MonstrousMouthBehaviour,
             pass_behaviour::PassBehaviour,
             really_stupid_behaviour::ReallyStupidBehaviour,
@@ -133,7 +132,7 @@ impl SkillRegistry {
         FoulAppearanceBehaviour::register_into(&mut reg);
         GrabBehaviour::register_into(&mut reg);
         JuggernautBehaviour::register_into(&mut reg);
-        JumpUpBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::mixed::jump_up_behaviour::JumpUpBehaviour::register_into(&mut reg);
         MonstrousMouthBehaviour::register_into(&mut reg);
         PassBehaviour::register_into(&mut reg);
         ReallyStupidBehaviour::register_into(&mut reg);
@@ -170,7 +169,6 @@ impl SkillRegistry {
         use crate::skill_behaviour::bb2025::{
             animosity_behaviour::AnimosityBehaviour,
             bombardier_behaviour::BombardierBehaviour,
-            jump_up_behaviour::JumpUpBehaviour,
             shadowing_behaviour::ShadowingBehaviour,
         };
         // BB2020-specific implementations
@@ -210,7 +208,7 @@ impl SkillRegistry {
         DivingTackleBehaviour::register_into(&mut reg);
         DumpOffBehaviour::register_into(&mut reg);
         FoulAppearanceBehaviour::register_into(&mut reg);
-        JumpUpBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::mixed::jump_up_behaviour::JumpUpBehaviour::register_into(&mut reg);
         ShadowingBehaviour::register_into(&mut reg);
         UnchannelledFuryBehaviour::register_into(&mut reg);
         // Java has its own `skillbehaviour/bb2020/SneakyGitBehaviour` (@RulesCollection BB2020)
@@ -254,7 +252,6 @@ impl SkillRegistry {
         use crate::skill_behaviour::bb2025::{
             bombardier_behaviour::BombardierBehaviour,
             foul_appearance_behaviour::FoulAppearanceBehaviour,
-            jump_up_behaviour::JumpUpBehaviour,
             shadowing_behaviour::ShadowingBehaviour,
             tentacles_behaviour::TentaclesBehaviour,
         };
@@ -289,7 +286,7 @@ impl SkillRegistry {
         DivingTackleBehaviour::register_into(&mut reg);
         DumpOffBehaviour::register_into(&mut reg);
         FoulAppearanceBehaviour::register_into(&mut reg);
-        JumpUpBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2016::jump_up_behaviour::JumpUpBehaviour::register_into(&mut reg);
         ShadowingBehaviour::register_into(&mut reg);
         StabBehaviour::register_into(&mut reg);
         TakeRootBehaviour::register_into(&mut reg);
