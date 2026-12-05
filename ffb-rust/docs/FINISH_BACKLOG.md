@@ -98,9 +98,11 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    bb2016 Multiple Block, R3.2 a/c/d/e/f (E13, Diving Catch, Pile Driver declined, Blood Lust
    change), R3.3 a/c/d (Charge chosen, kick-off Blitz turns played, Quick Snap played). Each
    reached latent Rust engine bugs, all fixed 1:1 with tests (Log 2026-12-05 "R3 afternoon").
-   **Next concrete step:** R3.3b (Solid Defence: re-set-up the chosen players before END_TURN
-   in both agents), then the Kick-off Return / Pass Block windows (R3.3c rest), then R3.2g
-   (re-roll source plumbing, engine work), R3.2h (Secure the Ball as the client offers it).
+   **12-05 evening:** R3.1, R3.2 (a-j), R3.3 (a-g) and R3.7 are closed (Log "2026-12-05 R3
+   evening"). **Next concrete step:** R3.4 (bought inducements in a suite: read what the agents
+   buy under the bias today, `FFB_INDUCEMENT_CASH`, then the unported `StepWeatherMage` /
+   `InducementDuration`), then R3.5 cards and R3.6 game options; R3.8 (the options suite) needs
+   the user.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -362,7 +364,8 @@ cards, option switches), with the mechanic counted in both engines.
   remembers the first defender, the Rust prompt gains `multi_block_defender_id`), else the
   same deselect. Gate the three bb2016 squads plus the Blood Lust re-block cells (vampire
   bb2016), which share the BlockTarget prompt.
-- [ ] **R3.2 The other branch of every fixed answer** (Q2.9, Q2.6, Q4.1): apothecary use and
+- [x] **R3.2 The other branch of every fixed answer** (all sub-items done 2026-12-05, each under
+  `--coverage-bias`; joins the options suite in R3.8) (Q2.9, Q2.6, Q4.1): apothecary use and
   choice; re-roll sources other than the team re-roll (Leader, Mascot, Pro, Consummate, single
   die, in the multi-block dialogs too); declining argue the call; punt to crowd; pick-up choice;
   Kick; Blood Lust; Diving Catch; Piling On / Pile Driver; touchback choice; MVP choice; the
@@ -377,7 +380,13 @@ cards, option switches), with the mechanic counted in both engines.
     inducements, cards and prayers. Re-roll offers already name the source (`reRollSourceFor`,
     single-die skill re-rolls). Smoke with the bias on: 15/15 green on the head (seeds
     1000446-1000460), apothecaryChoice and apothecaryRoll fired in both engines.
-  - [ ] **R3.2b Branches still missing** (read 2026-12-05; each is a sub-item below):
+  - [x] **R3.2b Branches still missing** (read 2026-12-05; each is a sub-item below, all done).
+    Leader needs no rule of its own: Java spends it inside the team re-roll path (bb2020
+    `RollMechanic.useReRoll` :293-295, bb2016 likewise, when `LeaderState.AVAILABLE`); gate with
+    the bias bb2016 / bb2020 / bb2025 human_sk 45/45, the Leader re-roll reported 53 times in all
+    15 bb2016 games (the bb2020 / bb2025 human squads carry no Leader). Consummate Professional
+    is a single-die skill re-roll (`usesSingleDieSkillReRoll`, R3.2a); the multi-block dice are
+    §Q2.6's last-die rule.
   - [x] **R3.2g Re-roll source chosen** -- bb2025 done 2026-12-05. The engine already had the
     plumbing (`Action::UseNamedReRoll` sets `game.command_re_roll_source`, which `use_reroll`
     spends instead of the recorded "TRR"; `use_pro_or_skill_re_roll` rolls Pro), and bb2025's
@@ -2546,3 +2555,24 @@ stay red in `verdicts.log` until then and do not hold up cert16.
   bb2020 (waits, TRAP_DOOR re-push, exhausted reports); ActivationsCount arguments swapped.
 - Every item: workspace tests, gates with and without the bias on fresh seeds, all green before
   the commit; jars r25 ... r32 deleted as superseded (r33 current).
+
+### 2026-12-05 R3 evening
+
+- R3.3b (`5afe6cd63`) Solid Defence chosen and re-set-up (bb2025). R3.3c Kick-off Return
+  (`6b956126c`) and Pass Block window (`3a4072777`) played under the bias; R3.3e (`69ceda940`)
+  bb2016 StepApplyKickoffResult placed no player on CLIENT_SETUP_PLAYER (Java :154-158), fixed;
+  R3.3f (`7b4d841c2`) High Kick played; R3.3g (`271d14935`) bb2016 Perfect Defence / bb2020 Solid
+  Defence re-set-up played.
+- R3.2g (`31c1fe230`, `dd1e881e6`, `6cc8df8d2`) re-roll sources: Pro / Mascot taken; bb2025
+  StepApothecaryMultiple dropped a regenerated casualty; bb2016 / bb2020 showed no
+  DialogReRollParameter; `use_reroll` had no Lord of Chaos branch (ported, gate with Lord Borak
+  45/45, the re-roll in 42 games).
+- R3.2h (`464379bd7`) Secure the Ball offered by the client rule; R3.2j (`8fe1ba1b3`) dump-off
+  with no receiver thrown at an empty square.
+- R3.2i (`09b68f8f1`) Piling On declined: a declined Piling On spent a team re-roll, and the
+  defender's dropPlayer parameters were lost on the dialog's early return (no ball bounce
+  either way). Refuted on the way: "no squad fields Piling On" (three bb2016 squads do).
+- R3.7 (`f2d9f7f30`) closed by the earlier user rulings plus a gate: Eye Gouge, Indomitable,
+  Putrid Regurgitation fire; Insignificant has no Java behaviour; every positional fielded.
+- R3.2b / R3.2 closed (Leader reported 53 times in 15 bb2016 human_sk games).
+- Jars r33 ... r48 deleted as superseded (r49 current); every gate root removed after use.
