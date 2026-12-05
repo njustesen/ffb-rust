@@ -597,6 +597,22 @@ cards, option switches), with the mechanic counted in both engines.
   `USE_PREDEFINED_INDUCEMENTS`, BIG_GUY mercenary cap, full roster, overspend,
   `ALLOW_STAR_ON_BOTH_TEAMS`. Not ported *(verify)*: `step/mixed/StepWeatherMage`,
   `inducement/InducementDuration`; the bb2016 double-hire quirk is a `JAVA_DEFECTS` candidate.
+  Verified 2026-12-05: both are ported (`step/mixed/inducements/step_weather_mage.rs`,
+  `InducementDuration` in `ffb-model`); the audit note is stale. Already in place from §Q2.8
+  parts 1-7 (HARDENING_BACKLOG :272-289): under `--coverage-bias` + `FFB_INDUCEMENT_CASH` both
+  agents buy one of each COVERAGE_INDUCEMENTS type (prayers, Throw a Rock, Weather Mage, wizard,
+  Master Chef, bribes, Babes, extra training, wandering apothecaries, part-time coach, temp
+  cheerleader, mascot, biased ref, Bugman's, Mortuary Assistant, Plague Doctor) and hire one star
+  and one mercenary. Left from Q2.8: star pairs, more than one hire per team, infamous staff.
+  - [x] **R3.4a Mercenary extra skill** (2026-12-05): the coverage mercenary now takes an extra
+    skill the client's table offers (`MercenaryTable` :31-40: a normal-roll category, not on the
+    position): the first of Block / Dodge / Guard / Accurate that qualifies, when
+    INDUCEMENT_MERCENARIES_SKILL_COST still fits (Rust `coverage_merc_skill`, Java
+    `coverageMercSkill`); the engine already charged and added it (`addMercenaries` :403-407).
+    Test `coverage_merc_skill_is_offered_by_the_mercenary_table`. Gate `FFB_INDUCEMENT_CASH=600000
+    --coverage-bias 1` 60/60 (human v orc, dwarf v elf bb2025; human v orc, skaven v dwarf bb2020
+    / bb2016); traced: Block / Guard mercenaries in bb2020 and bb2016 (the bb2025 picks were a
+    goblin and a halfling, whose Agility pick Dodge they already have).
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:

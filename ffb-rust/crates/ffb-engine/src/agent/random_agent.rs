@@ -2410,9 +2410,10 @@ pub struct CoverageHires {
 ///    positions), in position-id order (the away team: in reverse position-id order, unless
 ///    `FFB_HIRE_SAME_STAR` is set), the first that is not half of a pair
 ///    (`teamWithPositionId`), costs no more than the gold and finds a free roster slot;
-/// 2. one mercenary without an extra skill: of the dialog's mercenary rows (`mercenaries`, gold =
-///    position cost + INDUCEMENT_MERCENARIES_EXTRA_COST), in position-id order, the first that
-///    costs no more than the gold left and finds a free roster slot.
+/// 2. one mercenary: of the dialog's mercenary rows (`mercenaries`, gold = position cost +
+///    INDUCEMENT_MERCENARIES_EXTRA_COST), in position-id order, the first that costs no more than
+///    the gold left and finds a free roster slot; with the extra skill [`coverage_merc_skill`]
+///    picks when INDUCEMENT_MERCENARIES_SKILL_COST still fits (R3.4a).
 ///
 /// Free roster slots are the client's `getFreeSlotsInRoster`: 16 minus the team's available
 /// players minus the rows ticked so far. `left` is the gold after both hires.
@@ -2424,8 +2425,8 @@ pub fn coverage_hires(game: &Game, team_id: &str, star_players: &[(String, i32)]
     }
     coverage_hires_ungated(game, team_id, star_players, mercenaries, &mut hires);
     if std::env::var_os("FFB_TRACE").is_some() {
-        eprintln!("RUST_HIRE team={team_id} gold={budget} left={} stars={:?} mercs={:?}",
-            hires.left, hires.star_player_position_ids, hires.mercenary_position_ids);
+        eprintln!("RUST_HIRE team={team_id} gold={budget} left={} stars={:?} mercs={:?} skills={:?}",
+            hires.left, hires.star_player_position_ids, hires.mercenary_position_ids, hires.mercenary_skills);
     }
     hires
 }
@@ -2456,14 +2457,43 @@ fn coverage_hires_ungated(game: &Game, team_id: &str, star_players: &[(String, i
 
     let mut mercs: Vec<&(String, i32)> = mercenaries.iter().collect();
     mercs.sort_by(|a, b| a.0.cmp(&b.0));
+    let skill_cost = ffb_model::option::util_game_option::get_int_option(
+        game, ffb_model::option::game_option_id::INDUCEMENT_MERCENARIES_SKILL_COST);
     for (id, gold) in mercs {
         if *gold <= hires.left && free_slots > 0 {
             hires.mercenary_position_ids.push(id.clone());
-            hires.mercenary_skills.push(None);
             hires.left -= gold;
+            // R3.4a: the extra skill, when one is offered and its cost fits the gold left.
+            let skill = roster.as_ref().and_then(|r| r.position(id)).and_then(coverage_merc_skill)
+                .filter(|_| skill_cost <= hires.left);
+            if skill.is_some() {
+                hires.left -= skill_cost;
+            }
+            hires.mercenary_skills.push(skill);
             break;
         }
     }
+}
+
+/// R3.4a: the coverage mercenary's extra skill -- the first of Block (General), Dodge (Agility),
+/// Guard (Strength), Accurate (Passing) whose category is one of the position's normal-roll
+/// categories and which the position does not already have: a skill the client's mercenary table
+/// offers (`MercenaryTable` :31-40: `skill.eligible() && cat.contains(skill.getCategory()) &&
+/// !position.hasSkill(skill)`). Mirrors `ParityRunner.coverageMercSkill`.
+pub(crate) fn coverage_merc_skill(position: &ffb_model::model::roster_position::RosterPosition)
+    -> Option<SkillId>
+{
+    use ffb_model::enums::SkillCategory;
+    const PREFERENCE: &[(SkillId, SkillCategory)] = &[
+        (SkillId::Block, SkillCategory::General),
+        (SkillId::Dodge, SkillCategory::Agility),
+        (SkillId::Guard, SkillCategory::Strength),
+        (SkillId::Accurate, SkillCategory::Passing),
+    ];
+    PREFERENCE.iter()
+        .find(|(skill, cat)| position.skill_categories_normal.contains(cat)
+            && !position.skills.iter().any(|s| s.skill_id == *skill))
+        .map(|(skill, _)| *skill)
 }
 
 /// §Q2.8: one of each [`COVERAGE_INDUCEMENTS`] entry the buy dialog offers (`available` = the
@@ -2493,6 +2523,21 @@ mod coverage_hires_tests {
     use crate::step::game::start::util_inducement_catalog::test_hire_roster;
     use ffb_model::enums::Rules;
     use ffb_model::model::player::Player;
+
+    /// R3.4a: the mercenary skill is one the client's table offers -- in a normal-roll category,
+    /// not already on the position -- first by the fixed preference.
+    #[test]
+    fn coverage_merc_skill_is_offered_by_the_mercenary_table() {
+        use ffb_model::enums::SkillCategory;
+        use ffb_model::model::roster_position::RosterPosition;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut pos = RosterPosition { skill_categories_normal: vec![SkillCategory::General], ..Default::default() };
+        assert_eq!(coverage_merc_skill(&pos), Some(SkillId::Block));
+        pos.skills.push(SkillWithValue::new(SkillId::Block));
+        assert_eq!(coverage_merc_skill(&pos), None, "Block is on the position; no Agility / Strength / Passing");
+        pos.skill_categories_normal.push(SkillCategory::Strength);
+        assert_eq!(coverage_merc_skill(&pos), Some(SkillId::Guard));
+    }
 
     /// Home and away both carry the test roster (griff 280k STAR; blitzer 90k, lineman 50k).
     fn game() -> Game {

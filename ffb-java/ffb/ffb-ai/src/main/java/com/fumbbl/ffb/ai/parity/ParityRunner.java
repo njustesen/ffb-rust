@@ -6324,6 +6324,28 @@ public class ParityRunner {
      * available players minus the rows ticked so far. The mercenary's skill is null, as the client
      * sends it for an empty skill cell (getSelectedMercenarySkills: forName("")).
      */
+    /**
+     * R3.4a: the coverage mercenary's extra skill -- the first of Block (General), Dodge (Agility),
+     * Guard (Strength), Accurate (Passing) whose category is one of the position's normal-roll
+     * categories and which the position lacks: a skill MercenaryTable :31-40 offers. Mirrors
+     * random_agent.rs coverage_merc_skill.
+     */
+    private static com.fumbbl.ffb.model.skill.Skill coverageMercSkill(Game game,
+            com.fumbbl.ffb.model.RosterPosition pos) {
+        com.fumbbl.ffb.factory.SkillFactory factory = game.getFactory(com.fumbbl.ffb.FactoryType.Factory.SKILL);
+        List<com.fumbbl.ffb.SkillCategory> cats = java.util.Arrays.asList(pos.getSkillCategories(false));
+        String[][] preference = {
+            { "Block", "GENERAL" }, { "Dodge", "AGILITY" }, { "Guard", "STRENGTH" }, { "Accurate", "PASSING" } };
+        for (String[] pref : preference) {
+            com.fumbbl.ffb.model.skill.Skill skill = factory.forName(pref[0]);
+            if (skill != null && cats.contains(com.fumbbl.ffb.SkillCategory.valueOf(pref[1]))
+                    && !pos.hasSkill(skill)) {
+                return skill;
+            }
+        }
+        return null;
+    }
+
     private static CoverageHires coverageHires(Game game, Team team, int gold) {
         CoverageHires hires = new CoverageHires();
         hires.left = gold;
@@ -6388,12 +6410,22 @@ public class ParityRunner {
                 }
             }
             rows.sort((a, b) -> a.getId().compareTo(b.getId()));
+            int mercSkillCost = com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
+                com.fumbbl.ffb.option.GameOptionId.INDUCEMENT_MERCENARIES_SKILL_COST);
             for (com.fumbbl.ffb.model.RosterPosition pos : rows) {
                 int rowGold = pos.getCost() + mercExtraCost;
                 if (rowGold <= hires.left && freeSlots > 0) {
                     hires.mercenaryPositionIds = new String[] { pos.getId() };
-                    hires.mercenarySkills = new com.fumbbl.ffb.model.skill.Skill[] { null };
                     hires.left -= rowGold;
+                    // R3.4a: the extra skill, when one is offered and its cost fits the gold left.
+                    com.fumbbl.ffb.model.skill.Skill skill = coverageMercSkill(game, pos);
+                    if (skill != null && mercSkillCost > hires.left) {
+                        skill = null;
+                    }
+                    if (skill != null) {
+                        hires.left -= mercSkillCost;
+                    }
+                    hires.mercenarySkills = new com.fumbbl.ffb.model.skill.Skill[] { skill };
                     break;
                 }
             }
