@@ -164,6 +164,11 @@ pub struct ClientCommunication {
     /// Not present in Java: the correctly-constructed JSON for every `send*` call below,
     /// standing in for the not-yet-wired `CommandEndpoint.send()` transport (see module doc).
     pub outbox: Vec<serde_json::Value>,
+    /// Not present in Java: the rules of the client's game, set by
+    /// `FantasyFootballClient::communication_mut`. Java's `Skill` objects carry their edition's
+    /// name; the logic modules build skills from a `SkillId` by class name, and this turns that
+    /// back into the edition's `Skill.getName()` for the wire (`send_use_skill_full`).
+    pub rules: Option<ffb_model::enums::Rules>,
 }
 
 impl ClientCommunication {
@@ -173,7 +178,24 @@ impl ClientCommunication {
             stopped: false,
             command_queue: VecDeque::new(),
             outbox: Vec::new(),
+            rules: None,
         }
+    }
+
+    /// Java `IJsonOption.SKILL` writes `skill.getName()` of the game's edition. A skill built from
+    /// a `SkillId` carries the class name (`SideStep`); map it to the edition's name.
+    fn wire_skill_name(&self, name: &str) -> String {
+        use ffb_model::factory::skill_factory::SkillFactory;
+        if let Some(rules) = self.rules {
+            if SkillFactory::for_name_in(rules, name).is_none() {
+                if let Some(id) = SkillFactory::new().for_class_name(name) {
+                    if let Some(java_name) = SkillFactory::name_in(rules, id) {
+                        return java_name.to_string();
+                    }
+                }
+            }
+        }
+        name.to_string()
     }
 
     /// Java: `handleCommand(NetCommand pNetCommand)`.
@@ -483,7 +505,7 @@ impl ClientCommunication {
     ) {
         let cmd = ClientCommandUseSkill {
             entropy: None,
-            skill_name: Some(skill.get_name().to_string()),
+            skill_name: Some(self.wire_skill_name(skill.get_name())),
             skill_used,
             never_use,
             player_id: Some(player_id.into()),
@@ -670,7 +692,7 @@ impl ClientCommunication {
         let cmd = ClientCommandInterceptorChoice {
             entropy: None,
             interceptor_id: interceptor.map(|p| p.id.clone()),
-            interception_skill_id: interception_skill.map(|s| s.get_name().to_string()),
+            interception_skill_id: interception_skill.map(|s| self.wire_skill_name(s.get_name())),
         };
         self.send(cmd.to_json_value());
     }
@@ -864,7 +886,7 @@ impl ClientCommunication {
             star_player_position_ids,
             mercenary_position_ids,
             staff_position_ids,
-            mercenary_skill_ids: mercenary_skills.iter().map(|s| s.get_name().to_string()).collect(),
+            mercenary_skill_ids: mercenary_skills.iter().map(|s| self.wire_skill_name(s.get_name())).collect(),
         };
         self.send(cmd.to_json_value());
     }
@@ -1017,7 +1039,7 @@ impl ClientCommunication {
         let cmd = ClientCommandSkillSelection {
             entropy: None,
             player_id: Some(player_id.into()),
-            skill_id: Some(skill.get_name().to_string()),
+            skill_id: Some(self.wire_skill_name(skill.get_name())),
         };
         self.send(cmd.to_json_value());
     }
@@ -1234,6 +1256,21 @@ mod tests {
         assert_eq!(comm.outbox.len(), 1);
         assert_eq!(comm.outbox[0]["netCommandId"], "clientPing");
         assert_eq!(comm.outbox[0]["timestamp"], 42);
+    }
+
+    #[test]
+    fn use_skill_names_the_skill_as_the_edition_does() {
+        // Java ClientCommandUseSkill.toJsonValue: IJsonOption.SKILL writes skill.getName() of the
+        // game's edition ("Side Step" in bb2016), not the class name a SkillId-built skill carries.
+        use ffb_model::model::skill::skill::Skill;
+        use ffb_model::enums::{Rules, SkillCategory};
+        let mut comm = ClientCommunication::new();
+        comm.rules = Some(Rules::Bb2016);
+        comm.send_use_skill(&Skill::new("SideStep", SkillCategory::Agility), true, "p1");
+        assert_eq!(comm.outbox.last().unwrap()["skill"], "Side Step");
+        // An already-correct name stays.
+        comm.send_use_skill(&Skill::new("Block", SkillCategory::General), true, "p1");
+        assert_eq!(comm.outbox.last().unwrap()["skill"], "Block");
     }
 
     #[test]

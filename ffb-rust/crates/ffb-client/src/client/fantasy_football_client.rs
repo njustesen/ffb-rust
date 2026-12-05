@@ -95,6 +95,8 @@ impl FantasyFootballClient {
     }
 
     pub fn communication_mut(&mut self) -> &mut ClientCommunication {
+        // The commands the communication builds name skills by the game's edition.
+        self.communication.rules = self.game.as_ref().map(|g| g.rules);
         &mut self.communication
     }
 

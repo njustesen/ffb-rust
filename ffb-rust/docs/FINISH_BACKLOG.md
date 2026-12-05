@@ -592,9 +592,23 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     client-side model-change decoders (`model_change_processor` enhancements, ZappedPlayer,
     non-empty modifier / property sets: R5.2 / R6 own them), the "String stub" notes on
     skill modifier fields, `ffb-mechanics`.
-  - [ ] **R4.6d `ffb-protocol`, `ffb-parity`, `ffb-server`** (~75; server items owned by R5 are
-    named, not fixed here).
-  - [ ] **R4.6e `ffb-client`** (~237, mostly "placeholder" in the logic modules).
+  - [x] **R4.6d `ffb-protocol`, `ffb-parity`, `ffb-server`** (2026-12-05, read through): every
+    marker is server or wire scope with an owner: protocol command shapes holding skills /
+    injury descriptions / cards as strings or raw JSON → R5.1 (byte-equal fixtures); the
+    replay command's commandNr-only form → R5.7; server admin servlets' placeholder hash →
+    R5.5; DB queries, games-serialized, setups → R5.4; FUMBBL requests / ServerMode → R5.6;
+    timer and `sync_game_model` → R5.3; talk card / option / injury test → R5.8; the parity
+    replay-states "handler not ported yet" → R6. No engine-behaviour marker in these crates.
+  - [ ] **R4.6e `ffb-client`** (~237, mostly "placeholder" in the logic modules). **Found
+    2026-12-05:** `skill_placeholder(SkillId)` (17 logic-module files, ~150 uses) builds a
+    `Skill` named by the CLASS name (`SideStep`), and `ClientCommunication::send_use_skill_full`
+    sends `skill.get_name()`; Java's `IJsonOption.SKILL` writes the display name of the game's
+    edition (`Side Step` / bb2016 `Side Step`, `Sidestep` in bb2020/bb2025), so the Rust client
+    names skills wrong on the wire. **Fixed** centrally: `communication_mut()` hands the game's
+    rules to `ClientCommunication`, whose skill-carrying sends (use skill, interceptor choice,
+    mercenary skills, skill selection) write `SkillFactory::name_in(rules, id)` for a class
+    name; test from `ClientCommandUseSkill.toJsonValue`. Left: the other client markers
+    (`unimplemented!` are Java's own throws; "not yet" / "stub" notes to read through).
 
 ## R5 — Server: Java's features, BB2025, 1:1
 
