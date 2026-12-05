@@ -238,15 +238,9 @@ impl StepInitBlocking {
             } else {
                 None
             };
-            if chainsaw_sid.is_some() || vomit_sid.is_some() {
-                let is_home = game.team_home.player(&player_id).is_some();
-                let player_mut = if is_home { game.team_home.player_mut(&player_id) }
-                                 else { game.team_away.player_mut(&player_id) };
-                if let Some(p) = player_mut {
-                    if let Some(sid) = chainsaw_sid { p.used_skills.insert(sid); }
-                    if let Some(sid) = vomit_sid { p.used_skills.insert(sid); }
-                }
-            }
+            // Java: actingPlayer.markSkillUsed(canUseChainsawOnDownedOpponents / canUseVomitAfterBlock)
+            if let Some(sid) = chainsaw_sid { crate::step::util_server_steps::mark_skill_used(game, &player_id, sid); }
+            if let Some(sid) = vomit_sid { crate::step::util_server_steps::mark_skill_used(game, &player_id, sid); }
         }
 
         // Java `StepInitBlocking:220`: game.setDefenderId(defender.getId()).

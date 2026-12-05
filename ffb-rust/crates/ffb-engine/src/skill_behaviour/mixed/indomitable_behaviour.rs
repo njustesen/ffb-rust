@@ -56,10 +56,10 @@ impl StepModifierTrait for IndomitableStepModifier {
             Some(DauntlessStatus::SkillChoiceYes) => {
                 if let Some(player_id) = game.acting_player.player_id.clone() {
                     // Java: actingPlayer.markSkillUsed(NamedProperties.canDoubleStrengthAfterDauntless)
-                    if let Some(p) = game.team_home.players.iter_mut().find(|p| p.id == player_id)
-                        .or_else(|| game.team_away.players.iter_mut().find(|p| p.id == player_id))
-                    {
-                        p.used_skills.insert(SkillId::Indomitable);
+                    let skill = game.player(&player_id)
+                        .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_DOUBLE_STRENGTH_AFTER_DAUNTLESS));
+                    if let Some(skill) = skill {
+                        crate::step::util_server_steps::mark_skill_used(game, &player_id, skill);
                     }
                     outcome = outcome.publish(StepParameter::DoubleTargetStrength(true));
                     game.report_list.add(ReportIndomitable::new(Some(player_id), game.defender_id.clone()));

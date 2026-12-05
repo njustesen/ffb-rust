@@ -120,12 +120,10 @@ impl Step for StepDoubleStrength {
             // — marks whichever skill instance actually grants the property, not literally
             // the `Indomitable` skill id by name.
             if let Some(ref aid) = actor_id {
-                if let Some(p) = game.team_home.players.iter_mut().find(|p| p.id == *aid)
-                    .or_else(|| game.team_away.players.iter_mut().find(|p| p.id == *aid))
-                {
-                    if let Some(skill) = p.skill_id_with_property(NamedProperties::CAN_DOUBLE_STRENGTH_AFTER_DAUNTLESS) {
-                        p.used_skills.insert(skill);
-                    }
+                let skill = game.player(aid)
+                    .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_DOUBLE_STRENGTH_AFTER_DAUNTLESS));
+                if let Some(skill) = skill {
+                    crate::step::util_server_steps::mark_skill_used(game, aid, skill);
                 }
             }
             // Java: getResult().addReport(new ReportIndomitable(actingPlayer.getPlayerId(), playerIds.get(0)))

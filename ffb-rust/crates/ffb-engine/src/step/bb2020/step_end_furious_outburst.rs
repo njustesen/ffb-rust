@@ -101,9 +101,8 @@ impl StepEndFuriousOutburst {
                 let sid = game.player(&pid).and_then(|p| UtilCards::get_unused_skill_with_property(
                     p, NamedProperties::CAN_TELEPORT_BEFORE_AND_AFTER_AV_ROLL_ATTACK));
                 if let Some(sid) = sid {
-                    let is_home = game.team_home.player(&pid).is_some();
-                    if is_home { game.team_home.player_mut(&pid).map(|p| p.used_skills.insert(sid)); }
-                    else { game.team_away.player_mut(&pid).map(|p| p.used_skills.insert(sid)); }
+                    // Java: actingPlayer.markSkillUsed(canTeleportBeforeAndAfterAvRollAttack)
+                    crate::step::util_server_steps::mark_skill_used(game, &pid, sid);
                 }
             }
             game.turn_data_mut().blitz_used = true;
