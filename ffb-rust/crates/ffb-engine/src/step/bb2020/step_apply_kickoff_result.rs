@@ -752,40 +752,66 @@ impl StepApplyKickoffResult {
         }
 
         if game.turn_mode == TurnMode::QuickSnap {
-            if let (Some(ref player_id), Some(coord)) = (self.moved_player.clone(), self.to_coordinate) {
-                if self.nr_of_moved_players < self.nr_of_players_allowed {
-                    self.nr_of_moved_players += 1;
-                    UtilServerSetup::setup_player(game, player_id, coord);
-                    let active_on_field = count_active_players_on_field(game);
-                    game.report_list.add(ReportKickoffSequenceActivationsCount::new(
-                        active_on_field,
-                        self.nr_of_moved_players,
-                        self.nr_of_players_allowed,
-                    ));
-                    // Java: `if (nrOfMovedPlayers == nrOfPlayersAllowed) { fEndKickoff = true; ... }
-                    //        else if (activePlayersOnField == 0) { fEndKickoff = true; ... }`
-                    // The active-players-exhausted case must also end Quick Snap, otherwise headless
-                    // play stalls waiting for moves from a team with no active players left.
-                    if self.nr_of_moved_players == self.nr_of_players_allowed {
-                        self.end_kickoff = true;
-                    } else if active_on_field == 0 {
-                        self.end_kickoff = true;
-                    }
+            // Java bb2020 StepApplyKickoffResult.handleQuickSnap :553-613, line for line (R3.3d;
+            // unreached until the agents placed Quick Snap players). Same body as bb2025's.
+            let (Some(player_id), Some(coord)) = (self.moved_player.clone(), self.to_coordinate) else {
+                return StepOutcome::cont();
+            };
+            let mut out = None;
+            if self.nr_of_moved_players < self.nr_of_players_allowed {
+                // :557-562 the same square again: wait (movedPlayer is NOT reset on this path).
+                let normalized = if game.team_home.has_player(&player_id) { coord } else { coord.transform() };
+                if game.field_model.player_coordinate(&player_id) == Some(normalized) {
+                    return StepOutcome::cont();
                 }
-                self.moved_player = None;
-                self.to_coordinate = None;
+                // :564-572 an occupied target: Java re-sends both positions (no model change), waits.
+                if game.field_model.player_at(normalized).is_some() {
+                    return StepOutcome::cont();
+                }
+                self.nr_of_moved_players += 1;
+                UtilServerSetup::setup_player(game, &player_id, coord);
+                let active_on_field = count_active_players_on_field(game);
+                // Java :585 (activePlayersOnField, nrOfMovedPlayers, ...) = (available, amount,
+                // limit); Rust's `new` is (amount, available, limit) -- swapped before (R3.3d).
+                game.report_list.add(ReportKickoffSequenceActivationsCount::new(
+                    self.nr_of_moved_players,
+                    active_on_field,
+                    self.nr_of_players_allowed,
+                ));
+                let mut exhausted = None;
+                if self.nr_of_moved_players == self.nr_of_players_allowed {
+                    self.end_kickoff = true;
+                    exhausted = Some(true);
+                } else if active_on_field == 0 {
+                    self.end_kickoff = true;
+                    exhausted = Some(false);
+                }
+                // :595-601 back on the stack under TRAP_DOOR + APOTHECARY(TRAP_DOOR),
+                // PLAYER_ENTERING_SQUARE = the moved player, NEXT_STEP.
+                use crate::step::framework::SequenceStep;
+                let seq = vec![
+                    SequenceStep::new(StepId::TrapDoor),
+                    SequenceStep::with_params(StepId::Apothecary, vec![StepParameter::ApothecaryMode(
+                        ffb_model::enums::ApothecaryMode::TrapDoor)]),
+                ];
+                let mut o = StepOutcome::next().push_self().push_seq(seq)
+                    .publish(StepParameter::PlayerEnteringSquare(player_id.clone()));
+                if let Some(limit_reached) = exhausted {
+                    game.report_list.add(
+                        ffb_model::report::mixed::report_kickoff_sequence_activations_exhausted::ReportKickoffSequenceActivationsExhausted::new(limit_reached));
+                    o = o.with_event(GameEvent::KickoffSequenceActivationsExhausted { limit_reached });
+                }
+                out = Some(o);
             }
-
+            self.moved_player = None;
+            self.to_coordinate = None;
+            // :611-613 endQuickSnap.
             if self.end_kickoff {
-                // Java reports `limit_reached=true` when the move cap was hit, and
-                // `limit_reached=false` when the team ran out of active players instead.
-                let limit_reached = self.nr_of_moved_players == self.nr_of_players_allowed;
                 game.home_playing = !game.home_playing;
                 game.set_turn_mode(TurnMode::Kickoff);
-                StepOutcome::next().with_event(GameEvent::KickoffSequenceActivationsExhausted { limit_reached })
-            } else {
-                StepOutcome::cont()
+                return out.unwrap_or_else(StepOutcome::next);
             }
+            out.unwrap_or_else(StepOutcome::cont)
         } else {
             game.home_playing = !game.home_playing;
             game.set_turn_mode(TurnMode::QuickSnap);
@@ -822,6 +848,9 @@ impl StepApplyKickoffResult {
 
             let snap_event = GameEvent::QuickSnapRoll { team_id: active_team_id, roll, amount: self.nr_of_players_allowed };
             if !any_active {
+                // Java :630 addReport(new ReportKickoffSequenceActivationsExhausted(false)).
+                game.report_list.add(
+                    ffb_model::report::mixed::report_kickoff_sequence_activations_exhausted::ReportKickoffSequenceActivationsExhausted::new(false));
                 self.end_kickoff = true;
                 game.home_playing = !game.home_playing;
                 game.set_turn_mode(TurnMode::Kickoff);
@@ -1547,5 +1576,9 @@ mod tests {
         // would be returned forever. After the fix, the exhausted-players branch ends it.
         assert_eq!(out2.action, StepAction::NextStep, "quick snap must end when no active players remain");
         assert_eq!(game.turn_mode, TurnMode::Kickoff);
+        // Java :592 the exhausted report (limitReached false: no active players left).
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::KICKOFF_SEQUENCE_ACTIVATIONS_EXHAUSTED));
+        assert!(out2.push_self, "Java :595 re-pushes the step under TRAP_DOOR");
+        assert_eq!(out2.pushes[0][0].step_id, StepId::TrapDoor);
     }
 }

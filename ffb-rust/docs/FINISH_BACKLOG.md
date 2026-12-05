@@ -457,8 +457,20 @@ cards, option switches), with the mechanic counted in both engines.
     (bb2020 :176/:220, bb2025 :231/:287, bb2016 :159/:186), so a turnover hid the activation from
     StepInitFeeding's Blitz! count (test `end_turn_alone_pushes_end_player_action_true`). Gate
     with the bias 135/135 (human, orc, elf × 3 editions); activation counts reported in 5 bb2020
-    games; without the bias 135/135 (vampire, renegades, human × 3). Left: Quick Snap
-    placements and the Kick-off Return / Pass Block windows.
+    games; without the bias 135/135 (vampire, renegades, human × 3). Left: the Kick-off Return /
+    Pass Block windows.
+  - [x] **R3.3d Quick Snap played** (2026-12-05): under `--coverage-bias` both agents move the
+    first active on-pitch player (roster order) one square, to the first free (x, y) square in
+    his own half (Rust `random_agent::quick_snap_move`, Java `quickSnapMove`), until the step ends
+    it. The move handling in bb2025 and bb2020 StepApplyKickoffResult was a reduced port, now
+    Java's `handleQuickSnap` 1:1 (bb2025 :577-677, bb2020 :548-640): same-square and
+    occupied-square waits, the step re-pushed under TRAP_DOOR + APOTHECARY(TRAP_DOOR) with
+    PLAYER_ENTERING_SQUARE, both ActivationsExhausted reports (also on the no-active branch); the
+    ActivationsCount report had amount and available swapped in both editions. Tests
+    `quick_snap_move_pushes_trap_door_and_re_enters`, the bb2020 exhausted test extended. Gates
+    with the bias: bb2025 90/90 (human, orc, elf, dwarf, skaven, lizardman; Quick Snap moved in
+    about 20), bb2020 60/60 (human, orc, elf, skaven); without the bias 90/90 (human, vampire,
+    renegades × bb2025 / bb2020).
 - [ ] **R3.4 Bought inducements in a suite** (Q2.8, Q2.2, Q2.3, Q2.10): stars, star pairs, more
   than one hire per team, mercenaries and their extra skills, infamous staff, wizard, bribes,
   Igor, Mortuary Assistant, Master Chef, Weather Mage, Riotous Rookies, biased ref, mascot,

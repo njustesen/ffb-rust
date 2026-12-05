@@ -621,9 +621,21 @@ public class ParityRunner {
                 break;
             }
 
-            case APPLY_KICKOFF_RESULT:
+            case APPLY_KICKOFF_RESULT: {
+                // R3.3d: under --coverage-bias a Quick Snap moves players one square each
+                // (quickSnapMove, mirrored by random_agent.rs quick_snap_move); otherwise END_TURN.
+                if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                        && game.getTurnMode() == TurnMode.QUICK_SNAP) {
+                    Object[] qs = quickSnapMove(game);
+                    if (qs != null) {
+                        MatchRunner.inject(gameState, new com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer(
+                            (String) qs[0], (FieldCoordinate) qs[1]));
+                        break;
+                    }
+                }
                 MatchRunner.inject(gameState, new ClientCommandEndTurn(game.getTurnMode(), null));
                 break;
+            }
 
             case SWOOP:
                 sendSwoopTarget(game, gameState);
@@ -4174,6 +4186,47 @@ public class ParityRunner {
         int idx = (int) Long.remainderUnsigned(actionRng.nextLong(), targets.size());
         String thrownId = targets.get(idx).getId();
         sendThrowTeamMateCommand(game, gameState, playerId, thrownId, targets.size(), idx);
+    }
+
+    /**
+     * R3.3d: the coverage-bias Quick Snap move -- the first acting-team player (roster order) who
+     * is on the pitch, active and has a free adjacent square in his own half (x <= 12 or x >= 13),
+     * to the first such square in (x, y) order; the coordinate goes out in the coach's view
+     * (transformed for away). Null ends the Quick Snap. Mirrors random_agent.rs quick_snap_move.
+     */
+    private Object[] quickSnapMove(Game game) {
+        FieldModel fm = game.getFieldModel();
+        Team team = game.isHomePlaying() ? game.getTeamHome() : game.getTeamAway();
+        for (Player<?> p : team.getPlayers()) {
+            FieldCoordinate at = fm.getPlayerCoordinate(p);
+            if (at == null || !com.fumbbl.ffb.FieldCoordinateBounds.FIELD.isInBounds(at)) {
+                continue;
+            }
+            PlayerState ps = fm.getPlayerState(p);
+            if (ps == null || !ps.isActive()) {
+                continue;
+            }
+            boolean homeHalf = at.getX() <= 12;
+            List<FieldCoordinate> squares = new ArrayList<>();
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (dx == 0 && dy == 0) {
+                        continue;
+                    }
+                    FieldCoordinate c = new FieldCoordinate(at.getX() + dx, at.getY() + dy);
+                    if (com.fumbbl.ffb.FieldCoordinateBounds.FIELD.isInBounds(c)
+                            && (c.getX() <= 12) == homeHalf && fm.getPlayer(c) == null) {
+                        squares.add(c);
+                    }
+                }
+            }
+            squares.sort(Comparator.comparingInt(FieldCoordinate::getX).thenComparingInt(FieldCoordinate::getY));
+            if (!squares.isEmpty()) {
+                FieldCoordinate c = squares.get(0);
+                return new Object[] { p.getId(), game.isHomePlaying() ? c : c.transform() };
+            }
+        }
+        return null;
     }
 
     /**

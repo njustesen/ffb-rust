@@ -1816,6 +1816,18 @@ impl Agent for RandomAgent {
             // Interactive kickoff events (Quick Snap / Solid Defence / High Kick): decline the
             // optional placements — 1:1 with Java ParityRunner's EndTurn at APPLY_KICKOFF_RESULT.
             // 0 RNG consumed on either side.
+            // R3.3d: under `--coverage-bias` a Quick Snap moves players one square each
+            // (`quick_snap_move`); otherwise (and for every other kick-off placement) end the turn,
+            // as ParityRunner's APPLY_KICKOFF_RESULT arm does.
+            Some(AgentPrompt::KickoffEventPlacement { .. })
+                if crate::agent::heuristic_agent::coverage_bias() > 0.0
+                    && gs.game.turn_mode == ffb_model::enums::TurnMode::QuickSnap =>
+            {
+                match quick_snap_move(&gs.game) {
+                    Some((player_id, coord)) => Action::PlacePlayer { player_id, coord },
+                    None => Action::EndTurn,
+                }
+            }
             Some(AgentPrompt::KickoffEventPlacement { .. }) => Action::EndTurn,
             // Inducement / pre-game: always decline / acknowledge with no RNG consumed.
             // bb2016 cards: ParityRunner BUY_CARDS arm sends CLIENT_BUY_CARD(null) for the team.
@@ -2055,6 +2067,46 @@ pub(crate) fn player_action_to_pac(pa: &PlayerAction) -> PlayerActionChoice {
         | PlayerAction::ViciousVines | PlayerAction::Chomp
         | PlayerAction::Incorporeal | PlayerAction::Forgo => PlayerActionChoice::Move,
     }
+}
+
+/// R3.3d: the coverage-bias Quick Snap move -- the first acting-team player (roster order) who is
+/// on the pitch, active and has a free adjacent square in his own half, to the first such square
+/// in (x, y) order; the coordinate goes out in the coach's view (mirrored for away), as
+/// `StepApplyKickoffResult` un-mirrors it. `None` ends the Quick Snap. Mirrors
+/// `ParityRunner.quickSnapMove`.
+pub(crate) fn quick_snap_move(game: &Game) -> Option<(String, FieldCoordinate)> {
+    let team = if game.home_playing { &game.team_home } else { &game.team_away };
+    for p in &team.players {
+        let Some(at) = game.field_model.player_coordinate(&p.id) else { continue };
+        if !ffb_model::types::FieldCoordinateBounds::FIELD.is_in_bounds(at) {
+            continue;
+        }
+        if !game.field_model.player_state(&p.id).is_some_and(|s| s.is_active()) {
+            continue;
+        }
+        let home_half = at.x <= 12;
+        let mut squares: Vec<FieldCoordinate> = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let c = FieldCoordinate::new(at.x + dx, at.y + dy);
+                if ffb_model::types::FieldCoordinateBounds::FIELD.is_in_bounds(c)
+                    && (c.x <= 12) == home_half
+                    && game.field_model.player_at(c).is_none()
+                {
+                    squares.push(c);
+                }
+            }
+        }
+        squares.sort_by_key(|c| (c.x, c.y));
+        if let Some(c) = squares.first() {
+            let sent = if game.home_playing { *c } else { c.transform() };
+            return Some((p.id.clone(), sent));
+        }
+    }
+    None
 }
 
 /// Is the open dialog a player choice in this mode (`PlayerChoiceMode.getName()`)? ParityRunner
