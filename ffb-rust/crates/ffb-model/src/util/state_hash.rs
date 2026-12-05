@@ -102,6 +102,9 @@ pub fn state_string(game: &Game) -> String {
     // R2.1f: the rest of the ActingPlayer. Must match ParityRunner.actingRestPart.
     s.push_str(" aq");
     s.push_str(&acting_rest_part(game));
+    // R2.1g1: FieldModel rules state. Must match ParityRunner.fieldModelPart.
+    s.push_str(" fm");
+    s.push_str(&field_model_part(game));
     s.push_str(" k");
     match game.field_model.bomb_coordinate {
         None => s.push('-'),
@@ -293,6 +296,48 @@ fn game_part(game: &Game) -> String {
         game.last_turn_mode.map(|t| t.name()).unwrap_or("-"),
         b(game.home_first_offense), b(game.setup_offense), b(game.conceded_legally),
         b(game.timeout_possible), b(game.timeout_enforced))
+}
+
+/// `;`-joined after sorting, `-` when empty.
+fn sorted_or_dash(mut v: Vec<String>) -> String {
+    v.sort();
+    if v.is_empty() { "-".to_string() } else { v.join(";") }
+}
+
+/// FINISH_BACKLOG R2.1g1: FieldModel rules state, `/`-joined: ballMoving outOfBounds bits; trap doors,
+/// multi-block target indices, multi-block target squares, Trickster-blocked squares (each sorted,
+/// `;`-joined, `-` when empty); chomped as `chomper>chompee,chompee` (non-empty lists, chompees in
+/// list order, sorted by entry); per player with any, `index:cards+.../effects+...`.
+/// Byte-identical with `ParityRunner.fieldModelPart`.
+fn field_model_part(game: &Game) -> String {
+    let fm = &game.field_model;
+    let xy = |c: &crate::types::FieldCoordinate| format!("{},{}", c.x, c.y);
+    let chomp: Vec<String> = fm.chomped.iter().filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| format!("{}>{}", player_index(game, Some(k)),
+            v.iter().map(|id| player_index(game, Some(id))).collect::<Vec<_>>().join(",")))
+        .collect();
+    let mut per_player = Vec::new();
+    for team in [&game.team_home, &game.team_away] {
+        for p in &team.players {
+            let mut cards: Vec<&str> = fm.player_cards.get(&p.id).map(|v| v.iter().map(|c| c.name.as_str()).collect())
+                .unwrap_or_default();
+            cards.sort();
+            let mut effects: Vec<&str> = fm.card_effects.get(&p.id).map(|s| s.iter().map(|e| e.name()).collect())
+                .unwrap_or_default();
+            effects.sort();
+            if !cards.is_empty() || !effects.is_empty() {
+                per_player.push(format!("{}:{}/{}", player_index(game, Some(&p.id)), cards.join("+"), effects.join("+")));
+            }
+        }
+    }
+    format!("{}{}/{}/{}/{}/{}/{}/{}",
+        fm.ball_moving as u8, fm.out_of_bounds as u8,
+        sorted_or_dash(fm.trap_doors.iter().map(xy).collect()),
+        sorted_or_dash(fm.multi_block_targets.iter().map(|id| player_index(game, Some(id))).collect()),
+        sorted_or_dash(fm.multi_block_target_coordinates.iter().map(xy).collect()),
+        sorted_or_dash(fm.blocked_for_trickster_coordinates.iter().map(xy).collect()),
+        sorted_or_dash(chomp),
+        sorted_or_dash(per_player))
 }
 
 /// FINISH_BACKLOG R2.1f: the ActingPlayer fields `acting_detail` leaves out, emitted whether or not
@@ -489,6 +534,25 @@ mod tests {
         g.acting_player.used_skills.insert(SkillId::Sprint);
         g.acting_player.used_skills.insert(SkillId::Dodge);
         assert!(state_string(&g).contains(" aq4/000001000/-/Dodge;Sprint "), "{}", state_string(&g));
+    }
+
+    /// R2.1g1: FieldModel rules state is in the state (`ParityRunner.fieldModelPart`); fresh
+    /// FieldModel (FieldModel.java:60-88) is all false / empty.
+    #[test]
+    fn the_field_model_rules_state_is_part_of_the_state() {
+        use crate::enums::CardEffect;
+        use crate::types::FieldCoordinate;
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2016);
+        g.team_home.players.push(crate::model::player::Player { id: "c".into(), nr: 1, ..Default::default() });
+        g.team_away.players.push(crate::model::player::Player { id: "v".into(), nr: 2, ..Default::default() });
+        assert!(state_string(&g).contains(" fm00/-/-/-/-/-/- "), "{}", state_string(&g));
+        g.field_model.ball_moving = true;
+        g.field_model.trap_doors.push(FieldCoordinate::new(5, 1));
+        g.field_model.trap_doors.push(FieldCoordinate::new(20, 13));
+        g.field_model.chomped.insert("c".into(), vec!["v".into()]);
+        g.field_model.chomped.insert("v".into(), vec![]);
+        g.field_model.card_effects.entry("v".into()).or_default().insert(CardEffect::Poisoned);
+        assert!(state_string(&g).contains(" fm10/20,13;5,1/-/-/-/h00>a00/a00:/Poisoned "), "{}", state_string(&g));
     }
 
     #[test]

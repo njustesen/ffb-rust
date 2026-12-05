@@ -2722,6 +2722,57 @@ public class ParityRunner {
             + "/" + (skills.isEmpty() ? "-" : skills);
     }
 
+    /** A private engine field, read without changing the engine (FieldModel has no getter for it). */
+    @SuppressWarnings("unchecked")
+    private static <T> T privateField(Object o, Class<?> cls, String name) {
+        try {
+            java.lang.reflect.Field f = cls.getDeclaredField(name);
+            f.setAccessible(true);
+            return (T) f.get(o);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String sortedOrDash(java.util.stream.Stream<String> st) {
+        String r = st.sorted().collect(java.util.stream.Collectors.joining(";"));
+        return r.isEmpty() ? "-" : r;
+    }
+
+    /** FINISH_BACKLOG R2.1g1: FieldModel rules state, `/`-joined: ballMoving outOfBounds bits; trap
+     *  doors, multi-block target indices, multi-block target squares, Trickster-blocked squares (each
+     *  sorted, `;`-joined, `-` when empty); chomped as `chomper>chompee,chompee` (non-empty lists,
+     *  chompees in list order, sorted by entry); per player with any, `index:cards+.../effects+...`.
+     *  Must stay byte-identical with ffb-rust `state_hash.rs` `field_model_part`. */
+    private static String fieldModelPart(Game game) {
+        FieldModel fm = game.getFieldModel();
+        java.util.function.Function<FieldCoordinate, String> xy = c -> c.getX() + "," + c.getY();
+        Set<FieldCoordinate> mbc = privateField(fm, FieldModel.class, "multiBlockTargetCoordinates");
+        Set<FieldCoordinate> tricks = privateField(fm, FieldModel.class, "blockedForTricksterCoordinates");
+        java.util.Map<String, List<String>> chomped = privateField(fm, FieldModel.class, "chomped");
+        String chomp = sortedOrDash(chomped.entrySet().stream().filter(e -> e.getValue() != null && !e.getValue().isEmpty())
+            .map(e -> playerIndex(game, e.getKey()) + ">" + e.getValue().stream().map(id -> playerIndex(game, id))
+                .collect(java.util.stream.Collectors.joining(","))));
+        List<String> perPlayer = new ArrayList<>();
+        for (Team team : new Team[] { game.getTeamHome(), game.getTeamAway() }) {
+            if (team == null) continue;
+            for (Player<?> p : team.getPlayers()) {
+                String cards = java.util.Arrays.stream(fm.getCards(p)).map(c -> c.getName()).sorted()
+                    .collect(java.util.stream.Collectors.joining("+"));
+                String effects = java.util.Arrays.stream(fm.getCardEffects(p)).map(c -> c.getName()).sorted()
+                    .collect(java.util.stream.Collectors.joining("+"));
+                if (!cards.isEmpty() || !effects.isEmpty()) perPlayer.add(playerIndex(game, p.getId()) + ":" + cards + "/" + effects);
+            }
+        }
+        return (fm.isBallMoving() ? "1" : "0") + (fm.isOutOfBounds() ? "1" : "0")
+            + "/" + sortedOrDash(fm.getTrapDoors().stream().map(t -> xy.apply(t.getCoordinate())))
+            + "/" + sortedOrDash(fm.getMultiBlockTargets().stream().map(id -> playerIndex(game, id)))
+            + "/" + sortedOrDash(mbc.stream().filter(java.util.Objects::nonNull).map(xy))
+            + "/" + sortedOrDash(tricks.stream().filter(java.util.Objects::nonNull).map(xy))
+            + "/" + chomp
+            + "/" + sortedOrDash(perPlayer.stream());
+    }
+
     /** FINISH_BACKLOG R2.1d: a team's cards (available / active / deactivated, by name), star-player
      *  position ids and prayers (by constant name), each sorted and `;`-joined (`-` when empty),
      *  the five lists `/`-joined. Must stay byte-identical with ffb-rust `state_hash.rs` `card_part`. */
@@ -2801,6 +2852,8 @@ public class ParityRunner {
         sb.append(" g").append(gamePart(game));
         // R2.1f: the rest of the ActingPlayer. Must match state_hash.rs acting_rest_part.
         sb.append(" aq").append(actingRestPart(game.getActingPlayer()));
+        // R2.1g1: FieldModel rules state. Must match state_hash.rs field_model_part.
+        sb.append(" fm").append(fieldModelPart(game));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));
@@ -2857,6 +2910,8 @@ public class ParityRunner {
         sb.append(" g").append(gamePart(game));
         // R2.1f: the rest of the ActingPlayer. Must match state_hash.rs acting_rest_part.
         sb.append(" aq").append(actingRestPart(game.getActingPlayer()));
+        // R2.1g1: FieldModel rules state. Must match state_hash.rs field_model_part.
+        sb.append(" fm").append(fieldModelPart(game));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));
