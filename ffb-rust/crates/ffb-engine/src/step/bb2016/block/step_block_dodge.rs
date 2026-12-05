@@ -4,18 +4,14 @@
 ///
 /// Expects stepParameter OLD_DEFENDER_STATE to be set by a preceding step.
 ///
-/// Java: executeStep() calls executeStepHooks(this, state) which dispatches to
-/// DodgeBehaviour (BB2016). The hook logic is inlined here for headless translation.
-use ffb_model::enums::{PlayerState, SkillId, PS_FALLING};
+/// Java: executeStep() calls executeStepHooks(this, state), which dispatches to the bb2016
+/// DodgeBehaviour (`skill_behaviour/bb2016/dodge_behaviour.rs`).
+use ffb_model::enums::{PlayerState, PS_FALLING};
 use ffb_model::model::game::Game;
-use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::prompts::agent_prompt::AgentPrompt;
-use ffb_model::types::{FieldCoordinate, FieldCoordinateBounds};
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
-use crate::step::action::block::util_block_sequence::init_pushback;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::util::util_server_pushback::UtilServerPushback;
 
 /// Java: `StepBlockDodge.StepState` — inner class holding hook-visible state.
 #[derive(Debug, Clone, Default)]
@@ -31,6 +27,12 @@ pub struct StepBlockDodge {
     pub state: StepState,
 }
 
+/// What the hooks see: the step's state, and the outcome they decide.
+pub struct StepBlockDodgeHookState {
+    pub state: StepState,
+    pub outcome: Option<StepOutcome>,
+}
+
 impl StepBlockDodge {
     pub fn new() -> Self {
         Self {
@@ -38,178 +40,14 @@ impl StepBlockDodge {
         }
     }
 
-    /// Java: `DodgeBehaviour.findDodgeChoice()` — decides `state.usingDodge` when it is still null.
-    ///
-    /// Returns the tri-state that Java assigns to `usingDodge`:
-    /// * `Some(false)` when the starting pushback square cannot be computed
-    ///   (Java: `startingSquare == null` → `usingDodge = false`, "should not happen").
-    /// * `Some(true)` when there is no chain-push / sideline / attacker-half risk
-    ///   (Java: `usingDodge = true` — auto-use dodge, defender stays standing).
-    /// * `None` when a risk exists → Java leaves `usingDodge` null and shows the
-    ///   `DialogSkillUseParameter` dialog (headless: emit `AgentPrompt::SkillUse`).
-    fn find_dodge_choice(game: &Game) -> Option<bool> {
-        let attacker_id = match &game.acting_player.player_id {
-            Some(id) => id.clone(),
-            None => return Some(false),
-        };
-        let defender_id = match &game.defender_id {
-            Some(id) => id.clone(),
-            None => return Some(false),
-        };
-        let attacker_coord = match game.field_model.player_coordinate(&attacker_id) {
-            Some(c) => c,
-            None => return Some(false),
-        };
-        let defender_coord = match game.field_model.player_coordinate(&defender_id) {
-            Some(c) => c,
-            None => return Some(false),
-        };
-
-        let starting_square = match UtilServerPushback::find_starting_square(attacker_coord, defender_coord, game.home_playing) {
-            Some(sq) => sq,
-            None => return Some(false),
-        };
-
-        let home_choice = game.home_playing;
-        // Java `findDodgeChoice` reads `findPushbackSquares(game, startingSquare, REGULAR)`, which
-        // FILTERS: in-bounds only, and then, when any candidate is free, only the FREE ones (the
-        // crowd-push branch keeps all three). Rust called a raw-candidates helper whose doc claimed
-        // Java "returns all 3 candidates (including occupied ones)" -- it does not, and the whole
-        // chain-push test below is scanning that list for occupants. With the raw list an occupied
-        // neighbour is always found, so Rust declared a chain-push risk and asked the coach to use
-        // Dodge where Java had already decided.
-        //
-        // Measured on amazon bb2016 seed 1: same block, same starting square (14,9) SOUTHEAST --
-        // Java's list is [(15,10),(14,10)] with chain=false, Rust's was [(15,9),(15,10),(14,10)]
-        // with chain=true. Rust spent two sampler draws on a prompt Java never showed, and the two
-        // RNG streams parted at activation 33.
-        let regular_squares = UtilServerPushback::find_pushback_squares_standard(
-            starting_square,
-            &|c| game.field_model.player_at(c).is_some(),
-            home_choice,
-        );
-
-        let chain_push = regular_squares.iter().any(|sq| game.field_model.player_at(sq.coordinate).is_some());
-
-        // Java: grabPushbackSquares defaults to regularPushbackSquares, overridden with GRAB mode if:
-        // block action + attacker has canPushBackToAnySquare + defender lacks SideStep.
-        let action_is_block = game.acting_player.player_action
-            .map(|a| a.is_block_action())
-            .unwrap_or(false);
-        let attacker_can_grab = game.player(&attacker_id)
-            .map(|p| p.has_skill_property(NamedProperties::CAN_PUSH_BACK_TO_ANY_SQUARE))
-            .unwrap_or(false);
-        let defender_has_side_step = game.player(&defender_id)
-            .map(|p| p.has_skill_property(NamedProperties::CAN_CHOOSE_OWN_PUSHED_BACK_SQUARE))
-            .unwrap_or(false);
-        let use_grab = action_is_block && attacker_can_grab && !defender_has_side_step;
-
-        let grab_squares_owned: Vec<_>;
-        let grab_squares: &Vec<_>;
-        if use_grab {
-            grab_squares_owned = UtilServerPushback::find_pushback_squares_grab(
-                starting_square,
-                &|c| game.field_model.player_at(c).is_some(),
-                &|c| !game.field_model.was_multi_block_target_square(c),
-                home_choice,
-            );
-            grab_squares = &grab_squares_owned;
-        } else {
-            grab_squares = &regular_squares;
-        }
-
-        let sideline_push = grab_squares.iter().any(|sq| {
-            let c = sq.coordinate;
-            FieldCoordinateBounds::SIDELINE_LOWER.is_in_bounds(c)
-                || FieldCoordinateBounds::SIDELINE_UPPER.is_in_bounds(c)
-                || FieldCoordinateBounds::ENDZONE_HOME.is_in_bounds(c)
-                || FieldCoordinateBounds::ENDZONE_AWAY.is_in_bounds(c)
-        });
-
-        let attacker_home = game.team_home.players.iter().any(|p| p.id == attacker_id);
-        let attacker_half_push = grab_squares.iter().any(|sq| {
-            let c = sq.coordinate;
-            if attacker_home {
-                FieldCoordinateBounds::HALF_HOME.is_in_bounds(c) && game.turn_data_home.first_turn_after_kickoff
-            } else {
-                FieldCoordinateBounds::HALF_AWAY.is_in_bounds(c) && game.turn_data_away.first_turn_after_kickoff
-            }
-        });
-
-        if std::env::var_os("FFB_DODGE_TRACE").is_some() {
-            eprintln!(
-                "RDODGE att={attacker_id} def={defender_id} start=({},{}) dir={:?} chain={chain_push} side={sideline_push} half={attacker_half_push} sq={:?}",
-                starting_square.coordinate.x, starting_square.coordinate.y,
-                starting_square.direction,
-                grab_squares.iter().map(|q| (q.coordinate.x, q.coordinate.y)).collect::<Vec<_>>()
-            );
-        }
-        // Java: `usingDodge = true` when no risk; otherwise leave null → dialog.
-        if !chain_push && !sideline_push && !attacker_half_push {
-            Some(true)
-        } else {
-            None
-        }
-    }
-
-    fn execute_step(&mut self, game: &mut Game) -> StepOutcome {
-        // Java: DodgeBehaviour.handleExecuteStepHook → findDodgeChoice(step, state).
-        // Only decides when usingDodge is still null (a command may already have set it).
-        if self.state.using_dodge.is_none() {
-            self.state.using_dodge = Self::find_dodge_choice(game);
-        }
-
-        // Java: if usingDodge == null → UtilServerDialog.showDialog(DialogSkillUseParameter(defenderId, Dodge)).
-        // Headless: emit AgentPrompt::SkillUse so the agent answers (ParityRunner always USES Dodge;
-        // random_agent's SkillUse default is use_skill:true) → matches Java's dialog answer.
-        let using_dodge = match self.state.using_dodge {
-            Some(v) => v,
-            None => {
-                let defender_id = match game.defender_id.clone() {
-                    Some(id) => id,
-                    None => return StepOutcome::next(),
-                };
-                return StepOutcome::cont().with_prompt(AgentPrompt::SkillUse {
-                    player_id: defender_id,
-                    skill_id: SkillId::Dodge as u16,
-                    skill_name: format!("{:?}", SkillId::Dodge),
-                });
-            }
-        };
-
-        // Java: addReport(ReportSkillUse(defenderId, Dodge, usingDodge, AVOID_FALLING))
-        if let Some(ref defender_id) = game.defender_id {
-            use ffb_model::model::skill_use::SkillUse;
-            use ffb_model::report::report_skill_use::ReportSkillUse;
-            game.report_list.add(ReportSkillUse::new(
-                Some(defender_id.clone()), SkillId::Dodge, using_dodge, SkillUse::AVOID_FALLING,
-            ));
-        }
-
-        if let Some(defender_id) = game.defender_id.clone() {
-            if using_dodge {
-                // Java: fieldModel.setPlayerState(defender, oldDefenderState)
-                if let Some(old) = self.state.old_defender_state {
-                    game.field_model.set_player_state(&defender_id, old);
-                }
-            } else {
-                // Java: fieldModel.setPlayerState(defender, defenderState.changeBase(FALLING))
-                if let Some(state) = game.field_model.player_state(&defender_id) {
-                    game.field_model.set_player_state(&defender_id, state.change_base(PS_FALLING));
-                }
-            }
-        }
-
-        // Java: publishParameters(UtilBlockSequence.initPushback(this))
-        let pushback_params = init_pushback(game);
-        let mut outcome = StepOutcome::next();
-        for p in pushback_params {
-            outcome = outcome.publish(p);
-        }
-        outcome
+    /// Java: `getGameState().executeStepHooks(this, state)` -- bb2016 DodgeBehaviour.
+    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut hs = StepBlockDodgeHookState { state: std::mem::take(&mut self.state), outcome: None };
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::BlockDodge, &mut hs);
+        self.state = hs.state;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
-
 impl Default for StepBlockDodge {
     fn default() -> Self { Self::new() }
 }
@@ -217,19 +55,19 @@ impl Default for StepBlockDodge {
 impl Step for StepBlockDodge {
     fn id(&self) -> StepId { StepId::BlockDodge }
 
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        // Java: CLIENT_USE_SKILL → handleSkillCommand sets state.usingDodge
-        match action {
-            Action::UseSkill { use_skill, .. } => {
-                self.state.using_dodge = Some(*use_skill);
-            }
-            _ => {}
+    fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java: CLIENT_USE_SKILL -> handleSkillCommand: DodgeBehaviour sets state.usingDodge.
+        if let Action::UseSkill { skill_id, use_skill } = action {
+            let mut hs = StepBlockDodgeHookState { state: std::mem::take(&mut self.state), outcome: None };
+            crate::skill_behaviour::dispatch::handle_skill_command(
+                game, StepId::BlockDodge, &mut hs, *skill_id, *use_skill);
+            self.state = hs.state;
         }
-        self.execute_step(game)
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -245,7 +83,7 @@ impl Step for StepBlockDodge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::framework::{StepAction, test_team};
+    use crate::step::framework::test_team;
     use ffb_model::enums::{Rules, PS_PRONE, PS_STANDING};
     use ffb_model::model::player::Player;
     use ffb_model::enums::{PlayerType, PlayerGender};
@@ -275,7 +113,7 @@ mod tests {
         game.defender_id = Some("def".into());
 
         assert_eq!(
-            StepBlockDodge::find_dodge_choice(&game),
+            StepState::find_dodge_choice(&game),
             Some(true),
             "a free square exists, so Java decides without asking"
         );
@@ -285,7 +123,7 @@ mod tests {
         add_player(&mut game, true, "b2", FieldCoordinate::new(15, 8), PS_STANDING);
         add_player(&mut game, true, "b3", FieldCoordinate::new(15, 10), PS_STANDING);
         assert_eq!(
-            StepBlockDodge::find_dodge_choice(&game),
+            StepState::find_dodge_choice(&game),
             None,
             "with no free square the chain-push risk is real and the coach is asked"
         );

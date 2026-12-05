@@ -3,6 +3,7 @@ pub mod blood_lust_behaviour;
 pub mod bone_head_behaviour;
 pub mod catch_behaviour;
 pub mod dauntless_behaviour;
+pub mod dodge_behaviour;
 pub mod diving_tackle_behaviour;
 pub mod dump_off_behaviour;
 pub mod grab_behaviour;
