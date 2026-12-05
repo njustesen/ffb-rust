@@ -2883,10 +2883,19 @@ public class ParityRunner {
             // §Q1.3: number of temporarily granted skills (prayers, Wisdom, cards, ...). Java exposes
             // only the merged list publicly: with-duplicates size minus the permanent skills.
             int tempSkills = p.getSkillsIncludingTemporaryOnesWithDuplicates().size() - p.getSkills().length;
-            out.add(String.format("%s%02d:%d,%d,%s,%d/%d/%d/%d,%d,%d,%d,%s,t%d", prefix, i, x, y, state,
+            // R2.1c: the rest of the PlayerResult (turns played, current SPP, serious injury and its
+            // decay by name, send-to-box reason / turn / half, defecting, used secret weapon).
+            // sendToBoxByPlayerId is left out: player ids differ between the engines.
+            String more = (pr == null) ? "0/0/-/-/-/0/0/0/0" : pr.getTurnsPlayed() + "/" + pr.getCurrentSpps()
+                + "/" + (pr.getSeriousInjury() != null ? pr.getSeriousInjury().getName() : "-")
+                + "/" + (pr.getSeriousInjuryDecay() != null ? pr.getSeriousInjuryDecay().getName() : "-")
+                + "/" + (pr.getSendToBoxReason() != null ? pr.getSendToBoxReason().getName() : "-")
+                + "/" + pr.getSendToBoxTurn() + "/" + pr.getSendToBoxHalf()
+                + "/" + (pr.isDefecting() ? 1 : 0) + "/" + (pr.hasUsedSecretWeapon() ? 1 : 0);
+            out.add(String.format("%s%02d:%d,%d,%s,%d/%d/%d/%d,%d,%d,%d,%s,t%d,r%s", prefix, i, x, y, state,
                 p.getMovementWithModifiers(), p.getStrengthWithModifiers(),
                 p.getAgilityWithModifiers(), p.getArmourWithModifiers(), activeBit,
-                psId, p.getPassingWithModifiers(), res, tempSkills));
+                psId, p.getPassingWithModifiers(), res, tempSkills, more));
         }
     }
 

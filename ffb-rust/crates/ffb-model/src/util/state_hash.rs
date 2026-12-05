@@ -193,7 +193,21 @@ fn collect_player_parts(game: &Game, out: &mut Vec<String>, home: bool) {
         };
         // §Q1.3: number of temporarily granted skills (`,t<N>` at the end of the part).
         let temp_skills = player.temporary_skills.len();
-        out.push(format!("{prefix}{i:02}:{x},{y},{state_str},{}/{}/{}/{},{},{},{},{res},t{temp_skills}",
+        // R2.1c: the rest of the PlayerResult (`,r` part), as ParityRunner.addPlayersFromTeam.
+        // sendToBoxByPlayerId is left out: player ids differ between the engines.
+        let more = match team_result.player_result(&player.id) {
+            None => "0/0/-/-/-/0/0/0/0".to_string(),
+            Some(r) => {
+                let si = |k: Option<crate::enums::SeriousInjuryKind>| {
+                    crate::factory::serious_injury_factory::kind_to_json(game.rules, k).ok()
+                        .and_then(|v| v.as_str().map(|s| s.to_string())).unwrap_or_else(|| "-".to_string())
+                };
+                format!("{}/{}/{}/{}/{}/{}/{}/{}/{}", r.turns_played, r.current_spps, si(r.serious_injury),
+                    si(r.serious_injury_decay), r.send_to_box_reason.map(|s| s.name()).unwrap_or("-"),
+                    r.send_to_box_turn, r.send_to_box_half, r.defecting as u8, r.has_used_secret_weapon as u8)
+            }
+        };
+        out.push(format!("{prefix}{i:02}:{x},{y},{state_str},{}/{}/{}/{},{},{},{},{res},t{temp_skills},r{more}",
             player.movement_with_modifiers(),
             player.strength_with_modifiers(),
             player.agility_with_modifiers(),
@@ -353,6 +367,18 @@ mod tests {
         assert_eq!(part.split(',').next().unwrap().split(':').count(), 20, "{part}");
         let before = state_hash(&g);
         g.game_result.away.badly_hurt_suffered = 1;
+        assert_ne!(state_hash(&g), before);
+    }
+
+    /// R2.1c: each player part ends with the rest of its PlayerResult (`,r` part, nine values,
+    /// zeros and `-` for a player without a result).
+    #[test]
+    fn the_player_results_are_part_of_the_state() {
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        g.team_home.players.push(crate::model::player::Player { id: "p1".into(), nr: 1, ..Default::default() });
+        assert!(state_string(&g).contains(",r0/0/-/-/-/0/0/0/0"), "{}", state_string(&g));
+        let before = state_hash(&g);
+        g.game_result.home.player_result_mut("p1").turns_played = 3;
         assert_ne!(state_hash(&g), before);
     }
 
