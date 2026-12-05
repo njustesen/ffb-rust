@@ -103,9 +103,10 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    `D:/ffb_star/bin/ffb-ai-r60.jar` matches the head). R3.5 cards closed 12-05 night (a-f,
    last `64ecd41ac`; jar `D:/ffb_star/bin/ffb-ai-r63.jar` matches the head; card gates use
    `FFB_CARDS=<home>;<away>`, the buy check `FFB_BUY_CARDS=1` + `scripts/card_buy_prefix.py`).
-   **Next concrete step:** R3.6 game options and endings with R3.4f (overtime / golden goal are
-   Q3.1-done; start with concession, timeout / illegal procedure, ASK_FOR_KICK_AFTER_ROLL,
-   ALLOW_KTM_REROLL); R3.8 (the options suite) needs the user.
+   R3.6 a-e closed 12-05 night (last `4c86ebb52`: overtime tie, predefined inducements; jar
+   `D:/ffb_star/bin/ffb-ai-r66.jar` matches the head). **Next concrete step:** R3.8 (the options
+   suite) needs the user. R3.4f's remaining option cells go there. Day work continues with R5.5b2,
+   R5.7 (no DB) and R4.6e1.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -763,6 +764,11 @@ cards, option switches), with the mechanic counted in both engines.
     `USE_PREDEFINED_INDUCEMENTS`, BIG_GUY mercenary cap, full roster, overspend and
     `ALLOW_STAR_ON_BOTH_TEAMS` cells are game-option variations. They belong to the options suite
     with R3.6, so they are worked there and gated in R3.8.
+    2026-12-05 `4c86ebb52`: `usePredefinedInducements` bb2016 was red. Rust returned early under
+    the option, while Java StepBuyInducements :160-190 skips only the minimum-gold check and still
+    asks for the dialog. Fixed with test `predefined_inducements_still_ask_for_the_buy_dialog`;
+    the red seeds 1006416-1006420 are now 5/5. Left for R3.8: the BIG_GUY cap, full roster,
+    overspend and star-on-both-teams cells.
 - [x] **R3.5 Cards** (closed 2026-12-05, a-f below; Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:
@@ -842,7 +848,7 @@ cards, option switches), with the mechanic counted in both engines.
     per-player cards + card effects, byte-identical with `ParityRunner.cardPart`, test
     `cards_stars_and_prayers_are_part_of_the_state`; the R3.5d card gates compared them in every
     step (the Witch's Brew Sedative and Custard Pie reds were found through them).
-- [~] **R3.6 Game options and endings** (Q3.1, Q3.8): overtime, golden goal, penalty shoot-out,
+- [x] **R3.6 Game options and endings** (closed 2026-12-05, a-e below; Q3.1, Q3.8): overtime, golden goal, penalty shoot-out,
   concession, timeout and illegal procedure, `ASK_FOR_KICK_AFTER_ROLL`, `ALLOW_KTM_REROLL`,
   `EXTRA_MVP`, petty cash that transfers gold, end-game steps (winnings, fan factor, player loss)
   in the hash via R2.1. Split 2026-12-05:
@@ -864,8 +870,16 @@ cards, option switches), with the mechanic counted in both engines.
     `end_game_sequence_for` was hand-written without bb2020's ASSIGN_TOUCHDOWNS, so a concession
     awarded no touchdowns -- now the edition generators (`bb2020_end_game_assigns_the_conceded_
     touchdowns`). Gates 25/25 (home turn 3 half 1 and away turn 2 half 2, three editions).
-  - [ ] **R3.6c Overtime, golden goal, penalty shoot-out** (Q3.1 switches exist): count the
-    shoot-out reports in an overtime gate per edition.
+  - [x] **R3.6c Overtime, golden goal, penalty shoot-out** (closed 2026-12-05, `4c86ebb52`):
+    the R3.6a batch's overtime cells (bb2016 seeds 1006431 / 1006433, bb2025 1006445) were red:
+    all three `StepEndTurn::is_end_of_game` ended the game at the end of half 2 on a tie with
+    OVERTIME on (Java bb2025 :369-381, bb2020 :369-377, bb2016 :309-318 go to overtime and set
+    fRemoveUsedSecretWeapons), so Rust skipped the Secret Weapon ban. Fixed with test
+    assertions "tie with overtime" / "end of overtime" in each edition. Gates (bias, 1M gold):
+    red seeds 10/10; `overtime=true` bb2020 human 10/10, shoot-out in 4 games, report counts
+    equal in both engines (bb2016 2 games, bb2025 2 games in the red-seed reruns);
+    `overtime=true,overtimeGoldenGoal=true` bb2025 + bb2020 human 20/20, six games reached
+    half 3, two ended on a golden goal (bb2020 1006482 / 1006483) and four in a shoot-out.
   - [x] **R3.6d Timeout / illegal procedure** (closed 2026-12-05, no change): Java sets
     `timeoutPossible` only in `UtilServerTimer` (:38, wall-clock turn time), so the deterministic
     parity harness cannot reach CLIENT_ILLEGAL_PROCEDURE (R1.3: Java-unreachable headless). The
@@ -2879,3 +2893,20 @@ stay red in `verdicts.log` until then and do not hold up cert16.
 - Refuted on the way: "lizardmen" is not a bb2016 team name (it is `lizardman`); a failed Maven
   build left a stale jar that `cp` froze as r61 -- check Maven's exit before freezing a jar.
 - Jars r60-r62 deleted (r63 current); every gate root removed after use.
+
+### 2026-12-05 night: R3.6 game options and endings closed (a-e)
+
+- R3.6a `3b71a9324` FFB_GAME_OPTIONS in both harnesses + `scripts/options_gate.py`; batches
+  1-3 (one option per cell, skill squads, 5 fresh seeds): engine bugs StepApothecaryMultiple
+  events, bb2025 ask-after kick-off scatter event, bb2025 Saboteur stale state (`a027c3e6f`),
+  the Poisoned card effect.
+- R3.6b `3b71a9324` FFB_CONCEDE; bb2020 end game ASSIGN_TOUCHDOWNS.
+- R3.6c `4c86ebb52` an overtime tie ended the game in all three StepEndTurn ports; the
+  shoot-out and the golden goal were then counted equal in both engines (bb2016, bb2020,
+  bb2025). The same commit has R3.4f's bb2016 `usePredefinedInducements` (the buy dialog is
+  still asked). Smoke 15/15.
+- R3.6d closed without a change: the timeout is wall-clock only in Java, so the headless
+  harness cannot reach it (R1.3).
+- R3.6e green in the batch.
+- Not reachable for want of a squad (R1.3): Piling On bb2020 / bb2025, Brawler / KTM / Ball
+  & Chain / Animal Savagery bb2016, TTM bb2020.
