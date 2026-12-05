@@ -472,8 +472,11 @@ impl StepEndTurn {
     /// ended HALF 1 on turn 8 skipped the halftime argue entirely: Java argued the away Zzharg
     /// (roll 4, failed, banned for half 2) while Rust kept and FIELDED him (chaos_dwarf bb2025
     /// seeds 9/24/41 @0 — all three ended half 1 with a turn-8 touchdown).
-    fn is_end_of_game(new_half: bool, touchdown: bool, half: i32, home_turn: i32, away_turn: i32) -> bool {
+    /// Java `fEndGame` (:369-377): not at the end of half 2 when OVERTIME is on and the score is
+    /// tied (`overtime_tie`) -- overtime kicks off and the used secret weapons are removed.
+    fn is_end_of_game(new_half: bool, touchdown: bool, half: i32, home_turn: i32, away_turn: i32, overtime_tie: bool) -> bool {
         half > 1 && (new_half || (touchdown && home_turn >= 8 && away_turn >= 8))
+            && !(half == 2 && overtime_tie)
     }
 
     fn team_id_of(game: &Game, is_home: bool) -> String {
@@ -1084,9 +1087,12 @@ impl StepEndTurn {
         // keeps it — a final-state (game_end hash) divergence, dwarf seed 4 step 294.
         // The half that just ENDED (a bb2016 early start has already advanced `game.half`).
         let ended_half = if self.half_started_early { game.half - 1 } else { game.half };
+        let overtime_tie = ffb_model::option::util_game_option::is_option_enabled(
+                game, ffb_model::option::game_option_id::OVERTIME)
+            && game.game_result.home.score == game.game_result.away.score;
         let is_end_of_game = Self::is_end_of_game(
             self.new_half, touchdown, ended_half,
-            game.turn_data_home.turn_nr, game.turn_data_away.turn_nr,
+            game.turn_data_home.turn_nr, game.turn_data_away.turn_nr, overtime_tie,
         );
         // bb2016 `StepEndTurn` calls `recoverKnockout` (line 281) BEFORE `reportSecretWeaponsUsed`
         // (364) and the argue asks (387/395); bb2025 does the reverse. Both consume game rng, so the
@@ -1432,11 +1438,14 @@ mod tests {
     /// runs (chaos_dwarf bb2025 seed 41 @0); only the FINAL half ending is the end of the game.
     #[test]
     fn a_half_one_turn_eight_touchdown_is_not_the_end_of_the_game() {
-        assert!(!StepEndTurn::is_end_of_game(true, true, 1, 8, 8));
-        assert!(!StepEndTurn::is_end_of_game(true, false, 1, 8, 8));
-        assert!(StepEndTurn::is_end_of_game(true, false, 2, 8, 8), "final whistle");
-        assert!(StepEndTurn::is_end_of_game(false, true, 2, 8, 8), "game-ending touchdown");
-        assert!(!StepEndTurn::is_end_of_game(false, true, 2, 5, 5), "mid-half-2 touchdown");
+        assert!(!StepEndTurn::is_end_of_game(true, true, 1, 8, 8, false));
+        assert!(!StepEndTurn::is_end_of_game(true, false, 1, 8, 8, false));
+        assert!(StepEndTurn::is_end_of_game(true, false, 2, 8, 8, false), "final whistle");
+        assert!(StepEndTurn::is_end_of_game(false, true, 2, 8, 8, false), "game-ending touchdown");
+        assert!(!StepEndTurn::is_end_of_game(false, true, 2, 5, 5, false), "mid-half-2 touchdown");
+        // Java StepEndTurn :371-377: a tie with OVERTIME at the end of half 2 goes to overtime.
+        assert!(!StepEndTurn::is_end_of_game(true, false, 2, 8, 8, true), "tie with overtime");
+        assert!(StepEndTurn::is_end_of_game(true, false, 3, 8, 8, true), "end of overtime");
     }
 
     use super::*;

@@ -97,20 +97,21 @@ impl StepBuyInducements {
             return self.leave_step(game);
         }
 
-        // Java: if (USE_PREDEFINED_INDUCEMENTS) → apply predefined sets, skip dialog
-        // Not applied yet: the predefined sets need Java's Team.getInducementSet() on the Rust Team
-        // (HARDENING_BACKLOG §Q2.10, waits on inducement_set.rs). No suite turns the option on.
-        if is_option_enabled(game, USE_PREDEFINED_INDUCEMENTS) {
-            self.inducements_selected_home = true;
-            self.inducements_selected_away = true;
-            return self.leave_step(game);
-        }
-        // Auto-skip if under minimum.
-        if self.inducement_gold_home < MINIMUM_PETTY_CASH_FOR_INDUCEMENTS {
-            self.inducements_selected_home = true;
-        }
-        if self.inducement_gold_away < MINIMUM_PETTY_CASH_FOR_INDUCEMENTS {
-            self.inducements_selected_away = true;
+        // Java :160-190: with USE_PREDEFINED_INDUCEMENTS the team's predefined InducementSet (read
+        // from an <inducementSet> in the team XML; the parity teams have none, so Java's
+        // `getInducementSet()` is null and nothing is applied) is added and its gold counted as
+        // used -- and then, unlike the plain branch, there is NO minimum-gold check: the step goes
+        // on to the reports and the buy dialog all the same (bb2016 human_sk, options gate: Java
+        // asked and the biased agents bought, Rust skipped the step). The predefined sets
+        // themselves need a Rust Team inducement set (HARDENING §Q2.10).
+        if !is_option_enabled(game, USE_PREDEFINED_INDUCEMENTS) {
+            // Auto-skip if under minimum.
+            if self.inducement_gold_home < MINIMUM_PETTY_CASH_FOR_INDUCEMENTS {
+                self.inducements_selected_home = true;
+            }
+            if self.inducement_gold_away < MINIMUM_PETTY_CASH_FOR_INDUCEMENTS {
+                self.inducements_selected_away = true;
+            }
         }
 
         // Java: if (fInducementsSelectedHome && !fReportedHome) { fReportedHome = true; addReport(generateReport(home)); }
@@ -438,6 +439,19 @@ mod tests {
         // Both teams have 0 gold → both auto-selected
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(matches!(out.action, StepAction::NextStep));
+    }
+
+    /// Java bb2016 StepBuyInducements :160-190: with USE_PREDEFINED_INDUCEMENTS (and no predefined
+    /// set on the team) the minimum-gold check is skipped and the buy dialog is shown anyway.
+    #[test]
+    fn predefined_inducements_still_ask_for_the_buy_dialog() {
+        use ffb_model::option::game_option_id::{INDUCEMENTS, USE_PREDEFINED_INDUCEMENTS};
+        let mut game = make_game_with_rosters();
+        game.options.set(INDUCEMENTS, "true");
+        game.options.set(USE_PREDEFINED_INDUCEMENTS, "true");
+        let mut step = StepBuyInducements::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(AgentPrompt::BuyInducements { .. })), "{:?}", out.prompt);
     }
 
     #[test]
