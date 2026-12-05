@@ -3248,10 +3248,21 @@ impl HeuristicAgent {
                 | PlayerActionChoice::HypnoticGaze
                 | PlayerActionChoice::HailMaryPass
                 | PlayerActionChoice::ThrowBomb
-                | PlayerActionChoice::AllYouCanEat),
+                | PlayerActionChoice::AllYouCanEat
+                | PlayerActionChoice::MultipleBlock),
             ref mut block_defender_id,
         } = taken
         {
+            // bb2016 MULTIPLE_BLOCK (R3.1): Java's phase 2 sends it through sendBlockAction, whose
+            // heuristicTarget is null for this default-arm candidate, so pickBlockTarget draws ONE
+            // actionRng. bb2020 / bb2025 keep the untargeted declaration (MultiBlockTargets prompt).
+            if pac == PlayerActionChoice::MultipleBlock {
+                if g.rules == ffb_model::enums::Rules::Bb2016 && block_defender_id.is_none() {
+                    let pid = player_id.clone();
+                    *block_defender_id = self.parity.fold_block_target(g, &pid);
+                }
+                return taken;
+            }
             // HailMaryPass/ThrowBomb/AllYouCanEat have no move variant: Java's phase-2 routes
             // them to sendPassAction UNCONDITIONALLY — it ignores any plan target and re-picks
             // from the coord-sorted on-pitch teammates with ONE actionRng draw. The heuristic's
@@ -3553,7 +3564,14 @@ impl HeuristicAgent {
             PlayerActionChoice::HailMaryPass
             | PlayerActionChoice::ThrowBomb
             | PlayerActionChoice::AllYouCanEat);
-        let target = if (matches!(c.pac, PlayerActionChoice::ThrowTeamMate | PlayerActionChoice::KickTeamMate
+        // bb2016 MULTIPLE_BLOCK (R3.1): Java's sendBlockAction picks its first target with ONE
+        // actionRng draw (heuristicTarget is null for the default-arm candidate).
+        let bb2016_multi_block = c.pac == PlayerActionChoice::MultipleBlock
+            && g.rules == ffb_model::enums::Rules::Bb2016
+            && c.target.is_none();
+        let target = if bb2016_multi_block {
+            self.parity.fold_block_target(g, &c.player)
+        } else if (matches!(c.pac, PlayerActionChoice::ThrowTeamMate | PlayerActionChoice::KickTeamMate
             | PlayerActionChoice::ThrowKeg | PlayerActionChoice::HypnoticGaze)
             && c.target.is_none()) || deep_pass_family
         {
@@ -4398,6 +4416,11 @@ impl HeuristicAgent {
                 act
             }
 
+            // bb2016 Multiple Block's second target (R3.1): ParityRunner's INIT_BLOCKING arm, the
+            // same draw-free pick as the parity contract.
+            AgentPrompt::BlockTarget { attacker_id, multi_block_defender_id: Some(first) } => {
+                RandomAgent::second_multi_block_target(g, &attacker_id, &first)
+            }
             AgentPrompt::BlockTarget { .. } => Action::EndPlayerAction,
 
             // ── block dice (§6.3) ───────────────────────────────────────────

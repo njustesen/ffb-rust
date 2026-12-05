@@ -313,6 +313,15 @@ impl Step for StepInitSelecting {
                             if let Some(flag) = kind { out = out.publish(flag); }
                             return out;
                         }
+                        // MULTIPLE_BLOCK (R3.1): the declaration, then its first CLIENT_BLOCK, which
+                        // StepInitSelecting.java:152-160 dispatches as BLOCK while the acting
+                        // player keeps MULTIPLE_BLOCK. ParityRunner's blockCommand adds a block
+                        // alternative only for a declared BLOCK, so this block is plain.
+                        PlayerAction::MultipleBlock => {
+                            self.dispatch_player_action = Some(PlayerAction::Block);
+                            return self.execute_step(game, rng)
+                                .publish(StepParameter::BlockDefenderId(def.clone()));
+                        }
                         PlayerAction::Foul => {
                             self.dispatch_player_action = Some(PlayerAction::Foul);
                             return self.execute_step(game, rng)
@@ -415,7 +424,7 @@ impl Step for StepInitSelecting {
                 // stands and the step waits (the BLITZ_MOVE move prompt below).
                 if block_defender_id.is_none() {
                     match pa {
-                        PlayerAction::Block | PlayerAction::Foul
+                        PlayerAction::Block | PlayerAction::MultipleBlock | PlayerAction::Foul
                         | PlayerAction::Pass | PlayerAction::HandOver
                         | PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate
                         // GAZE with no canBeGazed victim: ParityRunner.sendGazeAction deselects
@@ -939,6 +948,54 @@ mod tests {
             "must publish the folded block target, got {:?}", out.published);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Block)))),
             "must dispatch Block");
+    }
+
+    /// StepInitSelecting.java:110-121 then :152-160 (R3.1): a MULTIPLE_BLOCK declaration keeps
+    /// the action MULTIPLE_BLOCK, and its first CLIENT_BLOCK dispatches BLOCK with the defender
+    /// and no block alternative; with no target the agent deselects.
+    #[test]
+    fn folded_multiple_block_dispatches_block_with_its_first_target() {
+        use ffb_model::types::FieldCoordinate;
+        use ffb_model::enums::{PS_STANDING, PlayerState};
+        let mut game = make_game();
+        game.home_playing = true;
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "att".into(), name: "att".into(), nr: 1, position_id: "lineman".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default() });
+        game.team_away.players.push(ffb_model::model::player::Player {
+            id: "def".into(), name: "def".into(), nr: 2, position_id: "lineman".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default() });
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(13, 7));
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(14, 7));
+        game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(
+            &Action::ActivatePlayer {
+                player_id: "att".into(),
+                player_action: PlayerActionChoice::MultipleBlock,
+                block_defender_id: Some("def".into()),
+            },
+            &mut game,
+            &mut GameRng::new(0),
+        );
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "def")));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Block)))));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::UsingStab(true))));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::MultipleBlock));
+
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(
+            &Action::ActivatePlayer {
+                player_id: "att".into(),
+                player_action: PlayerActionChoice::MultipleBlock,
+                block_defender_id: None,
+            },
+            &mut game,
+            &mut GameRng::new(0),
+        );
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
     }
 
     #[test]

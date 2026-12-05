@@ -21,6 +21,10 @@ pub enum AgentPrompt {
     /// exactly as `ParityRunner.sendBlockAction` answers Java's.
     BlockTarget {
         attacker_id: PlayerId,
+        /// The first target of a bb2016 Multiple Block (`MULTI_BLOCK_DEFENDER_ID`, which the
+        /// step refuses), when this is the ask for its second target (R3.1); `None` otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multi_block_defender_id: Option<PlayerId>,
     },
     /// Java: `StepSelectBlitzTarget` CONTINUEs on a `DialogSelectBlitzTargetParameter`, waiting
     /// for `CLIENT_TARGET_SELECTED`. Distinct from `BlockTarget`, which is the mid-sequence

@@ -81,8 +81,10 @@ impl StepInitBlocking {
             // the Rust equivalent of Java's wait-for-CLIENT_BLOCK.
             None => {
                 let attacker_id = game.acting_player.player_id.clone().unwrap_or_default();
-                return StepOutcome::cont()
-                    .with_prompt(ffb_model::prompts::AgentPrompt::BlockTarget { attacker_id });
+                return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::BlockTarget {
+                    attacker_id,
+                    multi_block_defender_id: self.multi_block_defender_id.clone(),
+                });
             }
         };
 
@@ -134,7 +136,10 @@ impl StepInitBlocking {
     /// is not taken -- the command stays unhandled and the step keeps waiting for another one.
     fn wait_for_another_target(&self, game: &Game) -> StepOutcome {
         let attacker_id = game.acting_player.player_id.clone().unwrap_or_default();
-        StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::BlockTarget { attacker_id })
+        StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::BlockTarget {
+            attacker_id,
+            multi_block_defender_id: self.multi_block_defender_id.clone(),
+        })
     }
 }
 
@@ -153,6 +158,12 @@ impl Step for StepInitBlocking {
         match action {
             Action::EndTurn => {
                 self.end_turn = true;
+                self.execute_step(game)
+            }
+            // Java CLIENT_ACTING_PLAYER with no player (a deselect), StepInitBlocking.java:120-128:
+            // fEndPlayerAction, then executeStep goes to the end label with END_PLAYER_ACTION.
+            Action::EndPlayerAction => {
+                self.end_player_action = true;
                 self.execute_step(game)
             }
             Action::Block { defender_id } => {
@@ -273,6 +284,27 @@ mod tests {
         assert_eq!(game.defender_id.as_deref(), Some("other"));
     }
 
+    /// R3.1: the ask for the second target names the first, so an agent can avoid it; a deselect
+    /// (Java CLIENT_ACTING_PLAYER with no player, StepInitBlocking.java:120-128) ends the player
+    /// action through the end label.
+    #[test]
+    fn the_second_target_ask_names_the_first_and_a_deselect_ends_the_action() {
+        use crate::action::Action;
+        let mut step = StepInitBlocking::new();
+        step.set_parameter(&StepParameter::GotoLabelOnEnd("end".into()));
+        step.set_parameter(&StepParameter::MultiBlockDefenderId(Some("def".into())));
+        let mut game = make_game();
+        add_player(&mut game, "def");
+        game.acting_player.player_id = Some("att".into());
+        let mut rng = GameRng::new(0);
+        let waiting = step.start(&mut game, &mut rng);
+        assert!(matches!(waiting.prompt,
+            Some(ffb_model::prompts::AgentPrompt::BlockTarget { multi_block_defender_id: Some(ref d), .. }) if d == "def"));
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut rng);
+        assert!(matches!(out.action, StepAction::GotoLabel));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+    }
+
     #[test]
     fn sets_acting_player_strength_from_player_stats() {
         let mut step = StepInitBlocking::new();
@@ -384,7 +416,7 @@ mod tests {
 
         assert_eq!(out.action, StepAction::Continue, "Java keeps CONTINUE here");
         assert!(
-            matches!(out.prompt, Some(AgentPrompt::BlockTarget { ref attacker_id }) if attacker_id == "attacker"),
+            matches!(out.prompt, Some(AgentPrompt::BlockTarget { ref attacker_id, .. }) if attacker_id == "attacker"),
             "a CONTINUE with no prompt is a stall — the agent must be asked for a target"
         );
     }

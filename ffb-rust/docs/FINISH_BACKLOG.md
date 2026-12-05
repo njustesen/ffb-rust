@@ -316,7 +316,24 @@ All cert workers run the heuristic agent with no coverage bias and no option swi
 below ends as part of a new cert suite, **"options"** (coverage bias, inducement cash, overtime,
 cards, option switches), with the mechanic counted in both engines.
 
-- [ ] **R3.1 bb2016 Multiple Block** (Q6.9): the mirrored agent half (offer MULTIPLE_BLOCK on
+- [x] **R3.1 bb2016 Multiple Block** (closed 12-05 in code; the ledger's count by use comes
+  with the next approved run). Done, mirrored in one commit: the offer (both agents, the
+  bb2020 slot, canBlockMoreThanOnce); the declaration folds its first target with ONE
+  actionRng draw (`RandomAgent::fold_block_target` = `ParityRunner.pickBlockTarget`; the
+  heuristic folds the same at both its take sites; ParityRunner's `case MULTIPLE_BLOCK` sends
+  bb2016 through `sendBlockAction`), and bb2016 StepInitSelecting dispatches it as BLOCK
+  (StepInitSelecting.java:152-160); the second target is draw-free (first sorted candidate
+  other than the first defender, `second_multi_block_target` / `sendSecondMultiBlockTarget`,
+  the first defender carried by `AgentPrompt::BlockTarget.multi_block_defender_id` / the
+  harness's `multiBlockFirstDefenderId`), none deselects. Found on the way: bb2016
+  StepInitBlocking had no CLIENT_ACTING_PLAYER deselect arm (Java :120-128 ends the player
+  action through the end label; Rust fell to NEXT_STEP) -- ported. Tests: the offer and the
+  second pick, the folded dispatch, the prompt and the deselect. Jar
+  `D:/ffb_star/bin/ffb-ai-r25.jar`. Gates (fresh seeds): bb2016 amazon_sk / dwarf_sk /
+  khemri_sk 30/30 with 4 MULTIPLE_BLOCK declarations, a full two-block one in amazon_sk seed
+  1000377 (both blocks at -2 dice, identical); vampire in all three editions, the smoke and
+  bb2020 human_sk / bb2025 khemri_sk 40/40, all four verdicts. Left: the Horkon star job.
+  Original: the mirrored agent half (offer MULTIPLE_BLOCK on
   `canBlockMoreThanOnce` in `legal_actions/mod.rs` and ParityRunner `computeEligiblePlayers`),
   gates bb2016 amazon_sk / dwarf_sk / khemri_sk and a Horkon star job, skill ledger 411 / 411 by
   use. **Read 12-05 (design, no code yet):** the engine is ported (bb2016 StepEndBlocking

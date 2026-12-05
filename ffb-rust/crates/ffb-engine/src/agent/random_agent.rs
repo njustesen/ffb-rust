@@ -309,6 +309,33 @@ impl RandomAgent {
     /// declaration deselected instantly and no TTM ever resolved under the heuristic
     /// (chaos_pact: Java threw goblins, Rust's big guys did nothing — bb2020 seeds 6/7/10/19,
     /// bb2016 seed 4).
+    /// The parity contract's block-target pick: `legal_block_targets` (coordinate-sorted), ONE
+    /// actionRng draw -- 1:1 with `ParityRunner.pickBlockTarget`. Used for a bb2016 Multiple
+    /// Block's first target, by this agent and by the heuristic (whose default-arm candidate
+    /// carries no target; Java's sendBlockAction then picks with the same draw).
+    pub(crate) fn fold_block_target(&mut self, game: &ffb_model::model::game::Game, player_id: &str) -> Option<String> {
+        let side = if game.home_playing { TeamSide::Home } else { TeamSide::Away };
+        let targets = legal_block_targets(game, player_id, side);
+        if targets.is_empty() {
+            None
+        } else {
+            let tidx = self.pick_action(targets.len());
+            Some(targets[tidx].clone())
+        }
+    }
+
+    /// The second target of a bb2016 Multiple Block (R3.1), asked at the re-pushed
+    /// StepInitBlocking: the first coordinate-sorted legal block target other than the first
+    /// defender, with NO draw -- `ParityRunner`'s INIT_BLOCKING arm picks the same; none
+    /// deselects (`ClientCommandActingPlayer(null)` there).
+    pub(crate) fn second_multi_block_target(game: &ffb_model::model::game::Game, attacker_id: &str, first: &str) -> Action {
+        let side = if game.home_playing { TeamSide::Home } else { TeamSide::Away };
+        match legal_block_targets(game, attacker_id, side).into_iter().find(|t| t != first) {
+            Some(defender_id) => Action::Block { defender_id },
+            None => Action::EndPlayerAction,
+        }
+    }
+
     pub(crate) fn fold_ttm_target(&mut self, game: &ffb_model::model::game::Game, player_id: &str) -> Option<String> {
         let side = if game.home_playing { TeamSide::Home } else { TeamSide::Away };
         let targets = legal_throw_team_mate_targets(game, player_id, side);
@@ -607,6 +634,12 @@ impl Agent for RandomAgent {
                             }
                             Some(targets[tidx].clone())
                         }
+                    }
+                    // bb2016 MULTIPLE_BLOCK (R3.1): ParityRunner's `case MULTIPLE_BLOCK` sends
+                    // bb2016 through sendBlockAction -- the same single actionRng draw as a
+                    // BLOCK's target. (bb2020 / bb2025 keep the MultiBlockTargets prompt.)
+                    PlayerActionChoice::MultipleBlock if gs.game.rules == ffb_model::enums::Rules::Bb2016 => {
+                        self.fold_block_target(&gs.game, player_id)
                     }
                     PlayerActionChoice::Foul => {
                         let side = if gs.game.home_playing { TeamSide::Home } else { TeamSide::Away };
@@ -1162,6 +1195,10 @@ impl Agent for RandomAgent {
                 if eligible_players.is_empty() { return Action::EndTurn; }
                 let idx = self.pick_action(eligible_players.len());
                 Action::SelectPlayer { player_id: eligible_players[idx].clone() }
+            }
+            // bb2016 Multiple Block's second target (R3.1): ParityRunner's INIT_BLOCKING arm.
+            Some(AgentPrompt::BlockTarget { attacker_id, multi_block_defender_id: Some(first) }) => {
+                Self::second_multi_block_target(&gs.game, attacker_id, first)
             }
             Some(AgentPrompt::BlockTarget { .. }) => Action::EndTurn,
             // Blastin' target wait: coordinate-sorted candidates, single actionRng pick →

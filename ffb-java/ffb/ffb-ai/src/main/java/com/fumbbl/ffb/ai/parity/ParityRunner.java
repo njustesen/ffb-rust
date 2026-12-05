@@ -1159,6 +1159,13 @@ public class ParityRunner {
                         + " def=" + ibDefenderId);
                     MatchRunner.inject(gameState, new ClientCommandBlock(
                         ibAp.getPlayerId(), ibDefenderId, false, false, false, false, false));
+                } else if (isBb2016(game) && ibAp != null && ibAp.getPlayerId() != null
+                    && ibAp.getPlayerAction() == PlayerAction.MULTIPLE_BLOCK && ibDefenderId == null
+                    && multiBlockFirstDefenderId != null) {
+                    // R3.1: bb2016 StepEndBlocking :127-143 re-pushed the Block sequence with the
+                    // first target as MULTI_BLOCK_DEFENDER_ID; StepInitBlocking waits for the
+                    // second CLIENT_BLOCK.
+                    sendSecondMultiBlockTarget(game, gameState, ibAp.getPlayerId());
                 } else {
                     System.err.println("UNHANDLED_STEP: " + stepId + " turnMode=" + game.getTurnMode());
                     MatchRunner.inject(gameState, new ClientCommandEndTurn(game.getTurnMode(), null));
@@ -3293,7 +3300,14 @@ public class ParityRunner {
                 sendPassAction(game, gameState, pid);
                 break;
             case MULTIPLE_BLOCK:
-                sendSynchronousMultiBlock(game, gameState, pid);
+                // bb2016 (R3.1): the declaration is followed by an ordinary CLIENT_BLOCK
+                // (StepInitSelecting.java:152-160 dispatches BLOCK); the second target comes at
+                // the INIT_BLOCKING arm. bb2020 / bb2025 send both targets at once.
+                if (isBb2016(game)) {
+                    sendBlockAction(game, gameState, pid);
+                } else {
+                    sendSynchronousMultiBlock(game, gameState, pid);
+                }
                 break;
             case HAND_OVER:
                 sendHandOverAction(game, gameState, pid);
@@ -3500,6 +3514,7 @@ public class ParityRunner {
         // both ignore that choice and spend an actionRng draw the Rust side does not spend. This
         // is what step 8 of seed 1 was: the same declaration on both sides, a different defender.
         if (activation != null && heuristicTarget != null) {
+            multiBlockFirstDefenderId = heuristicTarget;
             MatchRunner.inject(gameState, blockCommand(game, playerId, heuristicTarget));
             return;
         }
@@ -3508,7 +3523,31 @@ public class ParityRunner {
             MatchRunner.inject(gameState, new ClientCommandActingPlayer(null, null, false));
             return;
         }
+        multiBlockFirstDefenderId = target.getId();
         MatchRunner.inject(gameState, blockCommand(game, playerId, target.getId()));
+    }
+
+    /**
+     * R3.1: the first defender of the last block this harness sent, read by the INIT_BLOCKING arm
+     * when a bb2016 Multiple Block asks for its second target (StepEndBlocking clears the game's
+     * defender before re-pushing the Block sequence). Rust: AgentPrompt::BlockTarget's
+     * multi_block_defender_id, set by the step.
+     */
+    private String multiBlockFirstDefenderId;
+
+    /**
+     * R3.1: a bb2016 Multiple Block's second target -- the first coordinate-sorted block candidate
+     * other than the first defender, NO actionRng draw; none deselects. Rust:
+     * RandomAgent::second_multi_block_target (all three Rust agents).
+     */
+    private void sendSecondMultiBlockTarget(Game game, GameState gameState, String playerId) {
+        for (Player<?> candidate : blockTargetCandidates(game, playerId)) {
+            if (!candidate.getId().equals(multiBlockFirstDefenderId)) {
+                MatchRunner.inject(gameState, blockCommand(game, playerId, candidate.getId()));
+                return;
+            }
+        }
+        MatchRunner.inject(gameState, new ClientCommandActingPlayer(null, null, false));
     }
 
     /**
@@ -5487,9 +5526,12 @@ public class ParityRunner {
                 // — canBlockTwoAtOnce (uncancelled) + standing + MORE THAN ONE adjacent
                 // blockable opponent. bb2016's multi-block is a different mechanism, so the
                 // offer is bb2020/bb2025-only. Rust inserts it at the same slot.
-                if (!isBb2016(game)
-                        && com.fumbbl.ffb.util.UtilCards.hasSkillWithProperty(p,
-                            com.fumbbl.ffb.model.property.NamedProperties.canBlockTwoAtOnce)
+                // bb2016 (R3.1): the same client rule with bb2016 Multiple Block's
+                // canBlockMoreThanOnce (LogicModule.isMultiBlockActionAvailable :302-316); its
+                // blocks run one after the other (sendBlockAction, then the INIT_BLOCKING arm).
+                if (com.fumbbl.ffb.util.UtilCards.hasSkillWithProperty(p, isBb2016(game)
+                            ? com.fumbbl.ffb.model.property.NamedProperties.canBlockMoreThanOnce
+                            : com.fumbbl.ffb.model.property.NamedProperties.canBlockTwoAtOnce)
                         && !p.hasSkillProperty(com.fumbbl.ffb.model.property.NamedProperties.preventRegularBlockAction)
                         && com.fumbbl.ffb.util.UtilPlayer.findAdjacentBlockablePlayers(game, opponent, coord).length > 1) {
                     actions.add(PlayerAction.MULTIPLE_BLOCK);

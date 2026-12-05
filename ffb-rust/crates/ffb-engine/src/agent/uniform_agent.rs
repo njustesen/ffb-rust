@@ -81,6 +81,9 @@ impl Agent for UniformAgent {
     fn act(&mut self, gs: &GameState) -> Action {
         self.last_unhandled_prompt = None;
         match gs.current_prompt() {
+            // bb2016 Multiple Block's second target (R3.1), as random_agent.
+            Some(AgentPrompt::BlockTarget { attacker_id, multi_block_defender_id: Some(first) }) =>
+                crate::agent::random_agent::RandomAgent::second_multi_block_target(&gs.game, attacker_id, first),
             // Mirrors random_agent: answer the mid-sequence block-target ask by deselecting.
             Some(AgentPrompt::BlockTarget { .. }) => Action::EndPlayerAction,
             // §Q2.5b: the shared zero-draw Swarming placement.

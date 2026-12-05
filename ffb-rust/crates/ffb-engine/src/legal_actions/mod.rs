@@ -349,10 +349,16 @@ pub fn legal_activate_player_actions(game: &Game, side: TeamSide) -> Vec<Action>
         // ordinary Block sequences) and never dispatches the multiblock step family, so the
         // offer is bb2020/bb2025-only. Declaring it is two-phase like Java: ActingPlayer
         // (MULTIPLE_BLOCK) then CLIENT_SYNCHRONOUS_MULTI_BLOCK with both targets.
-        if game.rules != Rules::Bb2016
-            && player.has_skill_property(
-                ffb_model::model::property::named_properties::NamedProperties::CAN_BLOCK_TWO_AT_ONCE,
-            )
+        // bb2016 (R3.1): the same client rule with bb2016 Multiple Block's property,
+        // canBlockMoreThanOnce (LogicModule.isMultiBlockActionAvailable :302-316). Its blocks run
+        // one after the other through the ordinary Block sequence: the first target is folded into
+        // the declaration like a BLOCK's, the second is asked at the re-pushed StepInitBlocking.
+        let multi_block_property = if game.rules == Rules::Bb2016 {
+            ffb_model::model::property::named_properties::NamedProperties::CAN_BLOCK_MORE_THAN_ONCE
+        } else {
+            ffb_model::model::property::named_properties::NamedProperties::CAN_BLOCK_TWO_AT_ONCE
+        };
+        if player.has_skill_property(multi_block_property)
             && !player.has_skill_property(
                 ffb_model::model::property::named_properties::NamedProperties::PREVENT_REGULAR_BLOCK_ACTION,
             )
@@ -1611,6 +1617,29 @@ mod tests {
     }
 
     // ── legal_activate_player_actions ─────────────────────────────────────────
+
+    /// R3.1, LogicModule.isMultiBlockActionAvailable :302-316: bb2016 offers MULTIPLE_BLOCK on
+    /// canBlockMoreThanOnce (bb2016 Multiple Block) with more than one adjacent blockable
+    /// opponent; one opponent is not enough. The second target is then the first coordinate-
+    /// sorted block target other than the first defender, with no draw (ParityRunner's
+    /// INIT_BLOCKING arm), or a deselect when there is none.
+    #[test]
+    fn bb2016_multiple_block_is_offered_and_its_second_target_is_draw_free() {
+        let mut game = make_game(Rules::Bb2016);
+        add_player(&mut game, true, "mb", c(10, 7), PS_STANDING, vec![SkillId::MultipleBlock]);
+        add_player(&mut game, false, "a1", c(11, 7), PS_STANDING, vec![]);
+        let actions = legal_activate_player_actions(&game, TeamSide::Home);
+        assert!(!has_action(&actions, "mb", PlayerActionChoice::MultipleBlock), "one target is not enough");
+        add_player(&mut game, false, "a2", c(11, 8), PS_STANDING, vec![]);
+        let actions = legal_activate_player_actions(&game, TeamSide::Home);
+        assert!(has_action(&actions, "mb", PlayerActionChoice::MultipleBlock));
+
+        let second = crate::agent::RandomAgent::second_multi_block_target(&game, "mb", "a1");
+        assert!(matches!(second, Action::Block { ref defender_id } if defender_id == "a2"));
+        game.field_model.set_player_state("a2", PlayerState::new(PS_PRONE));
+        let none = crate::agent::RandomAgent::second_multi_block_target(&game, "mb", "a1");
+        assert!(matches!(none, Action::EndPlayerAction));
+    }
 
     /// Throw Team-Mate availability follows the edition's `TtmMechanic.isTtmAvailable`: BB2025 tests
     /// its own `ttmUsed` flag, while BB2016 and BB2020 spend the team's once-per-turn PASS on the
