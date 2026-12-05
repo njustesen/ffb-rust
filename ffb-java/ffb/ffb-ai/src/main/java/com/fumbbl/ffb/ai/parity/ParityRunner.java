@@ -1471,8 +1471,22 @@ public class ParityRunner {
                         }
                     }
                 }
+                // R3.5d: with no inducement picked, play the playable card whose name sorts first
+                // (cards exist only under FFB_CARDS); random_agent.rs, same rule. Zero draws.
+                com.fumbbl.ffb.inducement.Card cardPick = null;
+                if (pick == null && ui.getCards() != null) {
+                    for (com.fumbbl.ffb.inducement.Card c : ui.getCards()) {
+                        if (c != null && (cardPick == null || c.getName().compareTo(cardPick.getName()) < 0)) {
+                            cardPick = c;
+                        }
+                    }
+                }
                 comm.clearCaptured();
-                comm.sendUseInducement(pick);
+                if (cardPick != null) {
+                    comm.sendUseInducement(cardPick);
+                } else {
+                    comm.sendUseInducement(pick);
+                }
                 injectCaptured(dialog, game, gameState);
                 break;
             }
@@ -2605,6 +2619,18 @@ public class ParityRunner {
                         }
                         sortPlayersByCoordinate(shCands, game.getFieldModel());
                         selection = shCands.isEmpty() ? new Player[0] : new Player[]{ shCands.get(0) };
+                    } else if ((mode == PlayerChoiceMode.CARD || mode == PlayerChoiceMode.BLOCK)
+                            && pids != null && pids.length > 0) {
+                        // R3.5d StepPlayCard: the card's target (CARD) and Chop Block's stunned
+                        // opponent (BLOCK) -- the min-(x,y) candidate, no actionRng draw; random_agent.rs
+                        // "card" / "cardBlockablePlayer" arms mirror it. Cards exist only under FFB_CARDS.
+                        List<Player<?>> cardCands = new ArrayList<>();
+                        for (String pid : pids) {
+                            Player<?> cand = game.getPlayerById(pid);
+                            if (cand != null) cardCands.add(cand);
+                        }
+                        sortPlayersByCoordinate(cardCands, game.getFieldModel());
+                        selection = cardCands.isEmpty() ? new Player[0] : new Player[]{ cardCands.get(0) };
                     } else if (mode == PlayerChoiceMode.PICK_ME_UP && pids != null && pids.length > 0) {
                         // BACKLOG section K item 5: select ALL candidates in one command, sorted
                         // by (x,y), no actionRng draw. StepPickMeUp rolls in SELECTION order and

@@ -85,15 +85,17 @@ impl StepBuyCards {
         if self.inducement_gold_away < minimum_card_price {
             self.cards_selected_away = true;
         }
-        // Java: `ReportCardsBought(team, cards.length, totalCost)` once per team when it is done.
-        // No card is ever drawn (see above), so both report 0 cards for 0 gold.
+        // Java: `ReportCardsBought(team, cards.length, totalCost)` once per team when it is done,
+        // over `inducementSet.getAllCards()` (a parity hand from FFB_CARDS counts, R3.5d).
         if self.cards_selected_home && !self.reported_home {
             self.reported_home = true;
-            game.report_list.add(ReportCardsBought::new(game.team_home.id.clone(), 0, 0));
+            let (n, cost) = Self::cards_and_total_cost(game, true);
+            game.report_list.add(ReportCardsBought::new(game.team_home.id.clone(), n, cost));
         }
         if self.cards_selected_away && !self.reported_away {
             self.reported_away = true;
-            game.report_list.add(ReportCardsBought::new(game.team_away.id.clone(), 0, 0));
+            let (n, cost) = Self::cards_and_total_cost(game, false);
+            game.report_list.add(ReportCardsBought::new(game.team_away.id.clone(), n, cost));
         }
         if !self.cards_selected_home && !self.cards_selected_away {
             // Java: the HIGHER team value is asked first (strict >, a tie asks away).
@@ -114,6 +116,22 @@ impl StepBuyCards {
         StepOutcome::next()
             .publish(StepParameter::InducementGoldHome(self.inducement_gold_home.min(max_gold_home)))
             .publish(StepParameter::InducementGoldAway(self.inducement_gold_away.min(max_gold_away)))
+    }
+
+    /// Java `getAllCards().length` and `calculateTotalCost(cards)` (:199-207): each card costs
+    /// its type's price option (`cardPrices`, CARDS_MAGIC_ITEM_COST / CARDS_DIRTY_TRICK_COST).
+    fn cards_and_total_cost(game: &Game, home: bool) -> (i32, i32) {
+        let set = if home { &game.turn_data_home.inducement_set } else { &game.turn_data_away.inducement_set };
+        let names: Vec<&str> = set.get_all_cards();
+        let cost: i32 = names.iter()
+            .filter_map(|name| ffb_model::factory::card_factory::card_in(game.rules, name).ok().flatten())
+            .map(|card| match card.get_type_name() {
+                "magicItem" => get_int_option(game, CARDS_MAGIC_ITEM_COST),
+                "dirtyTrick" => get_int_option(game, CARDS_DIRTY_TRICK_COST),
+                _ => 0,
+            })
+            .sum();
+        (names.len() as i32, cost)
     }
 
     /// Java: `UtilServerDialog.showDialog(createDialogParameter(teamId, availableGold))`.
@@ -219,6 +237,19 @@ mod tests {
         assert!(matches!(out.action, StepAction::NextStep));
         assert_eq!(gold(&out), (Some(200_000), Some(0)));
         assert!(step.reported_home);
+    }
+
+    /// Java :158-163 / :199-207: ReportCardsBought counts `getAllCards()` and prices each card by
+    /// its type's cost option (a Magic Item and a Dirty Trick here).
+    #[test]
+    fn cards_bought_report_counts_the_hand_and_its_cost() {
+        let mut game = make_game();
+        game.turn_data_home.inducement_set.add_available_card("Lucky Charm");
+        game.turn_data_home.inducement_set.add_available_card("Blatant Foul");
+        let expected = get_int_option(&game, CARDS_MAGIC_ITEM_COST) + get_int_option(&game, CARDS_DIRTY_TRICK_COST);
+        assert_eq!(StepBuyCards::cards_and_total_cost(&game, true), (2, expected));
+        assert_eq!(StepBuyCards::cards_and_total_cost(&game, false), (0, 0));
+        assert!(expected > 0, "the cost options have Java defaults");
     }
 
     /// The away underdog: the decline must come from the away coach.

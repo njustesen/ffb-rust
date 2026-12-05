@@ -1663,6 +1663,23 @@ impl Agent for RandomAgent {
             // ZERO draws — `ParityRunner.sortPlayersByCoordinate` then index 0 on the Java side.
             // `PlayerChoice` is `PromptClass::Other` and the heuristic delegates it here by
             // contract, so no decision draw may be spent. Board coordinates are engine-agnostic.
+            // R3.5d StepPlayCard: the card's target ("card", PlayerChoiceMode.CARD) and Chop Block's
+            // stunned opponent ("cardBlockablePlayer", PlayerChoiceMode.BLOCK): the min-(x,y)
+            // candidate, zero draws; ParityRunner's CARD / BLOCK arm sorts the same way.
+            Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. })
+                if reason == "card" || reason == "cardBlockablePlayer" =>
+            {
+                let best = eligible_players.iter().min_by_key(|pid| {
+                    gs.game.field_model.player_coordinate(pid)
+                        .map(|c| (c.x, c.y))
+                        .unwrap_or((i32::MAX, i32::MAX))
+                }).cloned().unwrap_or_default();
+                if reason == "cardBlockablePlayer" && !best.is_empty() {
+                    Action::Block { defender_id: best }
+                } else {
+                    Action::SelectPlayer { player_id: best }
+                }
+            }
             Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. })
                 if reason == "SHADOWING" || reason == "TENTACLES" || reason == "DIVING_TACKLE" =>
             {
@@ -1785,11 +1802,16 @@ impl Agent for RandomAgent {
             }
             // §Q3.2 USE_INDUCEMENT (StepInitInducement): under --coverage-bias use the first type
             // by name; otherwise decline (Java RandomStrategy's null type). Zero draws.
-            Some(AgentPrompt::UseInducement { inducement_types, .. }) => {
+            // R3.5d: with no inducement picked, play the playable card whose name sorts first
+            // (cards exist only under the FFB_CARDS hands); ParityRunner, same rule.
+            Some(AgentPrompt::UseInducement { inducement_types, cards, .. }) => {
                 match inducement_types.first() {
                     Some(t) if crate::agent::heuristic_agent::coverage_bias() > 0.0 =>
                         Action::UseInducement { inducement_type: Some(t.clone()), card_id: None, player_ids: vec![] },
-                    _ => Action::Acknowledge,
+                    _ => match cards.iter().min() {
+                        Some(card) => Action::UseInducement { inducement_type: None, card_id: Some(card.clone()), player_ids: vec![] },
+                        None => Action::Acknowledge,
+                    },
                 }
             }
             // Hit And Run move window. Java's StepHitAndRun publishes the eligible squares as

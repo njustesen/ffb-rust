@@ -134,6 +134,30 @@ public class HeadlessGameSetup {
         server.getGameCache().addTeamToGame(gameState, homeTeam, true);
         server.getGameCache().addTeamToGame(gameState, awayTeam, false);
 
+        // R3.5d FFB_CARDS=<home cards>;<away cards>: the named cards (CardFactory.forName, comma-
+        // separated) are available to that team before the start sequence, so card play is gated
+        // on fixed hands (JD-003). Unknown names and rulesets without cards add nothing; the Rust
+        // parity runner (fixed_card_hands) reads the same variable.
+        String cardSpec = System.getenv("FFB_CARDS");
+        // (BB2025 has no Cards: CardFactory.forName would throw; ruleset null = BB2025.)
+        if (cardSpec != null && ruleset != null && !"BB2025".equals(ruleset)) {
+            com.fumbbl.ffb.factory.CardFactory cardFactory = game.getFactory(FactoryType.Factory.CARD);
+            String[] parts = cardSpec.split(";", 2);
+            for (int side = 0; side < parts.length; side++) {
+                com.fumbbl.ffb.model.InducementSet set = (side == 0)
+                    ? game.getTurnDataHome().getInducementSet() : game.getTurnDataAway().getInducementSet();
+                for (String name : parts[side].split(",")) {
+                    if (name.trim().isEmpty()) {
+                        continue;
+                    }
+                    com.fumbbl.ffb.inducement.Card card = cardFactory.forName(name.trim());
+                    if (card != null) {
+                        set.addAvailableCard(card);
+                    }
+                }
+            }
+        }
+
         // 6. Push StartGame sequence directly (bypassing ownership checks and DB
         //    marker loading that UtilServerStartGame.startGame() would otherwise do)
         SequenceGeneratorFactory seqFactory = game.getFactory(FactoryType.Factory.SEQUENCE_GENERATOR);

@@ -44,6 +44,30 @@ pub fn handle_injury(
     let old_ctx = old_result.map(|r| r.injury_context());
     injury_type.handle_injury(game, rng, attacker_id, defender_id, coord, from_coord, old_ctx, apo_mode);
 
+    // Java :88-92: `if (injuryResult.handleIgnoringArmourBreaks(pStep, pDefender, game))
+    // pInjuryType.injuryContext().setModifiedInjuryContext(null)` -- a broken armour (with an
+    // armour roll) on a defender with ignoreFirstArmourBreak becomes PRONE and the card named by
+    // the property's source (Lucky Charm) is used up (InjuryResult :183-190). The deactivation
+    // itself waits for the report (`pending_card_deactivation`).
+    {
+        let ctx = injury_type.injury_context();
+        let source = if ctx.armor_broken && ctx.armor_roll.is_some() {
+            game.player(defender_id)
+                .filter(|p| p.has_skill_property(NamedProperties::IGNORE_FIRST_ARMOUR_BREAK))
+                .map(|p| p.get_source(NamedProperties::IGNORE_FIRST_ARMOUR_BREAK).map(str::to_string))
+        } else {
+            None
+        };
+        if let Some(source) = source {
+            let ctx = injury_type.injury_context_mut();
+            ctx.armor_broken = false;
+            ctx.injury = Some(ffb_model::enums::PlayerState::new(ffb_model::enums::PS_PRONE));
+            ctx.modified_injury_context = None;
+            ctx.pending_card_deactivation = source
+                .and_then(|s| ffb_model::factory::card_factory::for_name_in(game.rules, &s).ok().flatten());
+        }
+    }
+
     // Java: InjuryType.isCausedByOpponent()/isWorthSpps() — propagate onto the context(s) so
     // InjuryResult::apply_to can gate casualty-SPP awarding and opponent-casualty counting.
     // Previously never set in production (only in this module's own tests), so casualty SPPs
@@ -1073,6 +1097,35 @@ mod tests {
     fn run_handle_injury(game: &mut Game, rng: &mut GameRng, injury_type: &mut dyn InjuryTypeServer, defender_id: &str) -> InjuryResult {
         let coord = game.field_model.player_coordinate(defender_id).unwrap_or(FieldCoordinate::new(5, 5));
         handle_injury(game, rng, injury_type, None, defender_id, coord, None, None, ApothecaryMode::Defender)
+    }
+
+    /// Java `UtilServerInjury.handleInjury` :88-92 + `InjuryResult.handleIgnoringArmourBreaks`
+    /// :183-190: a broken armour on a Lucky Charm holder becomes PRONE, and the card (named by
+    /// the property's source) is deactivated, reported before the injury (bb2016 orc seed
+    /// 1005501: a GFI fall, Java `cardDeactivated` then `injury`).
+    #[test]
+    fn lucky_charm_turns_a_broken_armour_into_prone_and_is_used_up() {
+        use ffb_model::report::report_id::ReportId;
+        let mut game = make_game();
+        game.rules = ffb_model::enums::Rules::Bb2016;
+        add_player(&mut game, "p1", PS_STANDING);
+        game.turn_data_home.inducement_set.add_available_card("Lucky Charm");
+        let card = ffb_model::factory::card_factory::card_in(game.rules, "Lucky Charm").unwrap().unwrap();
+        crate::util::util_server_cards::UtilServerCards::activate_card(&mut game, &mut GameRng::new(0), &card, true, Some("p1"));
+        let mut t = StubInjury::with_state(PS_BADLY_HURT);
+        t.ctx.armor_broken = true;
+        t.ctx.armor_roll = Some([6, 6]);
+        let mut rng = GameRng::new(1);
+        let mut result = run_handle_injury(&mut game, &mut rng, &mut t, "p1");
+        assert!(!result.injury_context.armor_broken);
+        assert_eq!(result.injury_context.injury.map(|s| s.base()), Some(ffb_model::enums::PS_PRONE));
+        assert_eq!(result.injury_context.pending_card_deactivation.as_deref(), Some("Lucky Charm"));
+        let before = game.report_list.get_reports().len();
+        result.report(&mut game);
+        let ids: Vec<ReportId> = game.report_list.get_reports()[before..].iter().map(|r| r.get_id()).collect();
+        assert_eq!(ids.first(), Some(&ReportId::CARD_DEACTIVATED));
+        assert!(ids.contains(&ReportId::INJURY));
+        assert!(!game.turn_data_home.inducement_set.is_active("Lucky Charm"));
     }
 
     // ── stun→KO conversion ────────────────────────────────────────────────────

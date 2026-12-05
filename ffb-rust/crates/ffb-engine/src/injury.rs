@@ -79,6 +79,11 @@ pub struct InjuryContext {
     /// the alternate context, replayed by StepHandleDropPlayerContext.successfulSkillUse.
     /// `(playerId, oldValue, newValue, selfInflicted)`.
     pub pending_old_pro_report: Option<(Option<String>, i32, i32, bool)>,
+    /// R3.5d: the card `UtilServerInjury.handleInjury` (:90, `handleIgnoringArmourBreaks`) used up
+    /// (Lucky Charm). Java deactivates it there; Rust's `handle_injury` reads an immutable game,
+    /// so the deactivation (and its ReportCardDeactivated) runs when the result is first
+    /// reported, still before the injury report as in Java.
+    pub pending_card_deactivation: Option<String>,
     /// Transient: when set, `do_injury_roll_for_player*` rolls the injury dice but does NOT
     /// interpret them. Used for the Java injury types whose `injuryRoll` ends with the
     /// context-LESS `setInjury(pDefender, gameState, diceRoller)` — that interprets the MEMBER
@@ -134,6 +139,7 @@ impl InjuryContext {
             sound: None,
             modified_injury_context: None,
             pending_old_pro_report: None,
+            pending_card_deactivation: None,
             defer_interpretation: false,
             injury_type_name: None,
             java_type_name: None,
@@ -300,6 +306,11 @@ impl InjuryResult {
     /// Returns the `GameEvent::Injury` for the report actually added (None when the
     /// injury was already reported) so steps can attach it to their `StepOutcome`.
     pub fn report(&mut self, game: &mut ffb_model::model::game::Game) -> Option<ffb_model::events::GameEvent> {
+        // The card handleInjury used up (see `pending_card_deactivation`); deactivating an
+        // inactive card is a no-op, so a cloned result cannot report it twice.
+        if let Some(card) = self.injury_context.pending_card_deactivation.take() {
+            crate::util::util_server_cards::UtilServerCards::deactivate_card(game, &card);
+        }
         let mechanic = crate::mechanic::state_mechanic_for(game.rules);
         mechanic.report_injury(game, self)
     }

@@ -1111,6 +1111,14 @@ impl DriverGameState {
     }
 
     pub fn new_full_pregame(home: Team, away: Team, rules: Rules, seed: u64, options: &[(&str, &str)]) -> Self {
+        Self::new_full_pregame_prepared(home, away, rules, seed, options, |_| {})
+    }
+
+    /// As `new_full_pregame`, with `prepare` applied to the game after the teams join and before
+    /// the start sequence is pushed -- where the parity harness's `HeadlessGameSetup.create` adds
+    /// its test fixtures (R3.5d: the `FFB_CARDS` hand).
+    pub fn new_full_pregame_prepared(home: Team, away: Team, rules: Rules, seed: u64, options: &[(&str, &str)],
+                                     prepare: impl FnOnce(&mut Game)) -> Self {
         let mut game = Game::new(home, away, rules);
         for (key, value) in options { game.options.set(*key, *value); }
         // Java: GameCache.addTeamToGame boxes every player (RESERVE + a dugout coordinate) at
@@ -1119,6 +1127,7 @@ impl DriverGameState {
         // replicate it. Un-fielded reserves must occupy the reserve column so the Ball & Chain
         // walk-continuation's crowd-push box row matches Java (the state hash is blind to nr>11).
         ffb_model::util::util_box::UtilBox::box_all_players_at_game_start(&mut game);
+        prepare(&mut game);
         let mut gs = DriverGameState::from_game(game, seed);
         gs.initial_hash = state_hash(&gs.game);
         let seq = match rules {

@@ -583,6 +583,27 @@ impl Driver {
     }
 }
 
+/// R3.5d: the hands `FFB_CARDS=<home cards>;<away cards>` names (each comma-separated, in that
+/// order; the part after `;` may be missing). Names resolve by the ruleset's `CardFactory.forName`
+/// (case-insensitive, canonical spelling); unknown names and rulesets without cards give nothing.
+/// The hands must not share a card: a deck holds one copy of each, and Java's own-team lookup
+/// (`findAllowedPlayersForCard`) asks the home set first. ParityRunner's `HeadlessGameSetup.create`
+/// reads the same variable.
+pub fn fixed_card_hands(rules: ffb_model::enums::Rules) -> (Vec<String>, Vec<String>) {
+    let Ok(spec) = std::env::var("FFB_CARDS") else { return (Vec::new(), Vec::new()) };
+    let hand = |part: &str| -> Vec<String> {
+        part.split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .filter_map(|name| ffb_model::factory::card_factory::for_name_in(rules, name).ok().flatten())
+            .collect()
+    };
+    let mut parts = spec.splitn(2, ';');
+    let home = hand(parts.next().unwrap_or(""));
+    let away = hand(parts.next().unwrap_or(""));
+    (home, away)
+}
+
 pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, edition: &str, verbose: bool, tier: u8, agent_spec: AgentSpec) -> (Vec<LogLine>, Vec<GameEvent>, i32, i32) {
     let rust_path = rust_log_path_for(seed, edition, home_roster, away_roster);
     let dir = std::path::Path::new(&rust_path).parent().unwrap_or(std::path::Path::new("parity"));
@@ -612,7 +633,19 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     if let Some(cash) = inducement_cash.as_deref() {
         options.push(("freeInducementCash", cash));
     }
-    let mut engine = GameState::new_full_pregame(home, away, rules, seed, &options);
+    // R3.5d: `FFB_CARDS=<home>;<away>` hands the teams those bb2016 cards as available before the
+    // start sequence (HeadlessGameSetup.create mirrors it), so card play is gated on fixed hands
+    // (JD-003: Java's drawn card cannot be reproduced). Unknown names and editions without cards
+    // are skipped in both harnesses.
+    let mut engine = GameState::new_full_pregame_prepared(home, away, rules, seed, &options, |game| {
+        let (home_hand, away_hand) = fixed_card_hands(game.rules);
+        for name in home_hand {
+            game.turn_data_home.inducement_set.add_available_card(name.as_str());
+        }
+        for name in away_hand {
+            game.turn_data_away.inducement_set.add_available_card(name.as_str());
+        }
+    });
     // ONE shared agent for both teams, mirroring ParityRunner's single-object shape.
     // `new_parity` seeds both decision and action RNGs to match Java's decisionRng and actionRng
     // exactly; the heuristic agent seeds its own single stream and embeds a parity RandomAgent for
