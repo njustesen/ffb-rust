@@ -113,6 +113,7 @@ impl StepInitInducement {
             return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::UseInducement {
                 team_id,
                 inducement_types: useable,
+                cards: Vec::new(),
             });
         };
         let usages = ffb_model::factory::inducement_type_factory::for_name_in(game.rules, &inducement_type)

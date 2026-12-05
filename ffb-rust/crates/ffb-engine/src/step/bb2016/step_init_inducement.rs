@@ -19,6 +19,8 @@ pub struct StepInitInducement {
     pub home_team: bool,
     /// Java: fInducementType (InducementType) — stored as name until InducementType is ported
     pub inducement_type: Option<String>,
+    /// Java: fCard -- the card named by CLIENT_USE_INDUCEMENT.
+    pub card: Option<ffb_model::inducement::card::Card>,
     /// Java: fEndInducementPhase (transient)
     pub end_inducement_phase: bool,
     /// Java: fTouchdownOrEndOfHalf (transient)
@@ -31,6 +33,7 @@ impl StepInitInducement {
             inducement_phase: Some(inducement_phase),
             home_team,
             inducement_type: None,
+            card: None,
             end_inducement_phase: false,
             touchdown_or_end_of_half: false,
         }
@@ -43,6 +46,7 @@ impl Default for StepInitInducement {
             inducement_phase: None,
             home_team: false,
             inducement_type: None,
+            card: None,
             end_inducement_phase: false,
             touchdown_or_end_of_half: false,
         }
@@ -57,16 +61,18 @@ impl Step for StepInitInducement {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: CLIENT_USE_INDUCEMENT — `fInducementType = command.getInducementType();
-        // fEndInducementPhase = fInducementType == null`. The agents' decline (Acknowledge) is
-        // Java's null type.
-        if let Action::UseInducement { inducement_type: Some(itype), .. } = action {
-            self.inducement_type = Some(itype.clone());
-            self.end_inducement_phase = false;
+        // Java: CLIENT_USE_INDUCEMENT — `fInducementType = command.getInducementType(); fCard =
+        // command.getCard(); fEndInducementPhase = fInducementType == null && fCard == null`. The
+        // agents' decline (Acknowledge) is Java's null type and null card.
+        if let Action::UseInducement { inducement_type, card_id, .. } = action {
+            self.inducement_type = inducement_type.clone();
+            self.card = card_id.as_deref()
+                .and_then(|name| ffb_model::factory::card_factory::card_in(game.rules, name).ok().flatten());
         } else {
             self.inducement_type = None;
-            self.end_inducement_phase = true;
+            self.card = None;
         }
+        self.end_inducement_phase = self.inducement_type.is_none() && self.card.is_none();
         self.execute_step(game, rng)
     }
 
@@ -88,14 +94,17 @@ impl StepInitInducement {
         if self.end_inducement_phase {
             return self.leave_step(phase, true);
         }
-        let Some(inducement_type) = self.inducement_type.clone() else {
+        if self.card.is_none() && self.inducement_type.is_none() {
             // Java: fTouchdownOrEndOfHalf = UtilServerSteps.checkTouchdown(getGameState())
             self.touchdown_or_end_of_half = crate::step::util_server_steps::check_touchdown(game);
+            // Java :130-131: findPlayableCards() before findUseableInducements().
+            let playable = self.find_playable_cards(game, phase);
             let useable = self.find_useable_inducements(game, phase);
-            if useable.is_empty() {
+            if useable.is_empty() && playable.is_empty() {
                 return self.leave_step(phase, true);
             }
-            // Java: game.setDialogParameter(new DialogUseInducementParameter(teamId, useable)).
+            // Java: game.setDialogParameter(new DialogUseInducementParameter(teamId, useable,
+            // playableCards)).
             let team_id = if self.home_team { game.team_home.id.clone() } else { game.team_away.id.clone() };
             crate::util::util_server_dialog::UtilServerDialog::show_dialog(
                 game,
@@ -103,7 +112,7 @@ impl StepInitInducement {
                     ffb_model::dialog::dialog_use_inducement_parameter::DialogUseInducementParameter {
                         team_id: Some(team_id.clone()),
                         inducement_types: useable.iter().cloned().map(Some).collect(),
-                        cards: Vec::new(),
+                        cards: playable.iter().cloned().map(Some).collect(),
                         player_id: None,
                     },
                 ),
@@ -112,20 +121,50 @@ impl StepInitInducement {
             return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::UseInducement {
                 team_id,
                 inducement_types: useable,
+                cards: playable,
             });
-        };
-        let usages = ffb_model::factory::inducement_type_factory::for_name_in(game.rules, &inducement_type)
+        }
+        let usages = self.inducement_type.as_deref()
+            .and_then(|t| ffb_model::factory::inducement_type_factory::for_name_in(game.rules, t))
             .map(|t| t.usages)
             .unwrap_or_default();
         if usages.contains(&Usage::SPELL) {
             // Java: Wizard.pushSequence(...); leaveStep(false)
             let seq = crate::step::generator::common::wizard::Wizard::build_sequence();
             self.leave_step(phase, false).push_seq(seq)
+        } else if let Some(card) = self.card.clone() {
+            // Java :142-145: Card.pushSequence(new SequenceParams(gameState, fCard, fHomeTeam));
+            // leaveStep(false).
+            let seq = crate::step::generator::mixed::card::Card::build_sequence(
+                &crate::step::generator::mixed::card::CardParams { card_id: Some(card), home_team: self.home_team });
+            self.leave_step(phase, false).push_seq(seq)
         } else {
-            // (Java: `else if (fCard != null)` pushes the Card sequence -- playing a card is
-            // FINISH_BACKLOG R3.5; bb2016 has no Weather Mage.)
             self.leave_step(phase, true)
         }
+    }
+
+    /// Java `findPlayableCards()` (:171-187): each available card of the team that is played on
+    /// the turn or has an allowed player, offered when one of its phases is this window (and an
+    /// END_OF_OWN_TURN card not after a touchdown or at the end of a half). Java collects into a
+    /// HashSet; the names are sorted here, as `find_useable_inducements` sorts its types.
+    fn find_playable_cards(&self, game: &Game, phase: InducementPhase) -> Vec<String> {
+        let names: Vec<String> = {
+            let set = if self.home_team { &game.turn_data_home.inducement_set } else { &game.turn_data_away.inducement_set };
+            set.get_available_cards().into_iter().map(str::to_string).collect()
+        };
+        let mut playable: Vec<String> = names.into_iter()
+            .filter_map(|name| ffb_model::factory::card_factory::card_in(game.rules, &name).ok().flatten())
+            .filter(|card| {
+                let on_player_ok = !card.get_target().is_played_on_player()
+                    || !crate::util::util_server_cards::UtilServerCards::find_allowed_players_for_card(game, card).is_empty();
+                on_player_ok && card.get_phases().iter().any(|p| *p == phase
+                    && (!self.touchdown_or_end_of_half || *p != InducementPhase::EndOfOwnTurn))
+            })
+            .map(|card| card.name)
+            .collect();
+        playable.sort();
+        playable.dedup();
+        playable
     }
 
     /// Java `leaveStep(boolean pEndInducementPhase)`.
@@ -238,6 +277,51 @@ mod tests {
         let mut step = StepInitInducement::new(InducementPhase::BeforeSetup, true);
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndInducementPhase(true))));
+    }
+
+    /// Java `findPlayableCards` (:171-187): an available TURN card is playable in its own phase
+    /// window only, and the dialog lists it (`DialogUseInducementParameter(teamId, useable,
+    /// playableCards)`, :134).
+    #[test]
+    fn an_available_card_is_offered_in_its_phase_only() {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016);
+        game.turn_data_home.inducement_set.add_available_card("Blatant Foul");
+        // Blatant Foul: START_OF_OWN_TURN.
+        let mut step = StepInitInducement::new(InducementPhase::StartOfOwnTurn, true);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(&out.prompt,
+            Some(ffb_model::prompts::AgentPrompt::UseInducement { cards, inducement_types, .. })
+                if cards == &vec!["Blatant Foul".to_string()] && inducement_types.is_empty()));
+        // ...not at the end of the turn.
+        let mut step = StepInitInducement::new(InducementPhase::EndOfOwnTurn, true);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        // ...and not to the other team.
+        let mut step = StepInitInducement::new(InducementPhase::StartOfOwnTurn, false);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java :142-145: CLIENT_USE_INDUCEMENT with a card pushes the Card sequence (PLAY_CARD with
+    /// CARD and HOME_TEAM) and leaves with END_INDUCEMENT_PHASE false.
+    #[test]
+    fn a_chosen_card_pushes_the_card_sequence() {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016);
+        game.turn_data_home.inducement_set.add_available_card("Blatant Foul");
+        let mut step = StepInitInducement::new(InducementPhase::StartOfOwnTurn, true);
+        step.start(&mut game, &mut GameRng::new(0));
+        let out = step.handle_command(&Action::UseInducement {
+            inducement_type: None, card_id: Some("Blatant Foul".into()), player_ids: vec![] },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndInducementPhase(false))));
+        assert_eq!(out.pushes.len(), 1, "Card sequence pushed");
+        let pushed = &out.pushes[0];
+        assert_eq!(pushed.len(), 1);
+        assert_eq!(pushed[0].step_id, StepId::PlayCard);
+        assert!(pushed[0].params.iter().any(|p|
+            matches!(p, StepParameter::CardId(Some(c)) if c.name == "Blatant Foul")));
     }
 
     #[test]

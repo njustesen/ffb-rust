@@ -160,6 +160,7 @@ impl StepApothecary {
                     let mut out = StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::UseInducement {
                         team_id,
                         inducement_types: vec![type_id],
+                        cards: Vec::new(),
                     });
                     for ev in pending_events { out = out.with_event(ev); }
                     return out;

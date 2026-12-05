@@ -379,6 +379,10 @@ pub enum AgentPrompt {
     UseInducement {
         team_id: String,
         inducement_types: Vec<String>,
+        /// Java `DialogUseInducementParameter.getCards()`: the playable cards by name (bb2016
+        /// `StepInitInducement.findPlayableCards`); answered with `Action::UseInducement { card_id }`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        cards: Vec<String>,
     },
     WizardSpell {
         team_id: String,

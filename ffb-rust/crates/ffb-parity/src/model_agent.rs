@@ -1239,7 +1239,7 @@ impl ModelAgent {
             }
             // use an inducement now? asked per type; the wizard stays with the scripted agent (its
             // spell and square are not in the training records)
-            AgentPrompt::UseInducement { team_id, inducement_types } if self.joint => {
+            AgentPrompt::UseInducement { team_id, inducement_types, .. } if self.joint => {
                 let home = game.team_home.id == *team_id;
                 self.sync_roster(game);
                 let wizard_off = self.wizard_off || self.legacy;

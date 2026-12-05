@@ -776,8 +776,14 @@ cards, option switches), with the mechanic counted in both engines.
     of da Bear is now `remainsInPlay` (Rust had false). Tests `only_gikta_remains_in_play`,
     `types_phases_short_names_and_descriptions_match_java` (phase census 8/9/6/4/2/1). Smoke
     15/15.
-  - [ ] **R3.5b Playable cards**: bb2016 `findPlayableCards` in the live StepInitInducement for
-    each phase window, `card_id` in its command, the Card sequence pushed.
+  - [x] **R3.5b Playable cards** (2026-12-05): the live bb2016 StepInitInducement ports Java
+    :128-187: `findPlayableCards` before `findUseableInducements` (a TURN card, or one with an
+    allowed player, offered when one of its phases is the window, END_OF_OWN_TURN not after a
+    touchdown / end of half); the dialog and `AgentPrompt::UseInducement` carry the `cards`;
+    CLIENT_USE_INDUCEMENT's card (`Action::UseInducement { card_id }`) pushes the Card sequence
+    and leaves with END_INDUCEMENT_PHASE false. Agents still decline cards (R3.5d). Tests
+    `an_available_card_is_offered_in_its_phase_only`, `a_chosen_card_pushes_the_card_sequence`.
+    Smoke 20/20.
   - [ ] **R3.5c Activation and deactivation**: `activate_card` / `deactivate_card` apply the
     enhancements, ReportCardDeactivated, until-used deactivation (Lucky Charm,
     `InjuryResult.java:189`), duration expiry, `keep_deactivated_card`.
