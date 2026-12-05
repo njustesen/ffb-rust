@@ -105,7 +105,7 @@ impl StepKickoffScatterRoll {
             .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_REDUCE_KICK_DISTANCE));
 
         if self.use_kick_choice.is_none() {
-            let roll_scatter_direction = rng.d8();
+            let roll_scatter_direction = rng.roll_scatter_direction();
             let direction = Direction::for_roll(roll_scatter_direction).unwrap_or(Direction::North);
             self.scatter_direction = Some(direction);
             self.scatter_direction_roll = roll_scatter_direction;

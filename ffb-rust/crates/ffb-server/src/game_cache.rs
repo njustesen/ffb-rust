@@ -61,6 +61,11 @@ impl GameCache {
         self.fortuna = Some(fortuna);
     }
 
+    /// Java: `getServer().getFortuna()`.
+    pub fn fortuna(&self) -> Option<std::sync::Arc<std::sync::Mutex<ffb_engine::util::rng::fortuna::Fortuna>>> {
+        self.fortuna.clone()
+    }
+
     /// Java `DiceRoller.rollDice`: `getGameState().getServer().getFortuna().getDieRoll(..)`,
     /// as the die source a game's engine draws from.
     pub fn die_source(&self) -> Option<Box<dyn ffb_model::util::rng::DieSource>> {

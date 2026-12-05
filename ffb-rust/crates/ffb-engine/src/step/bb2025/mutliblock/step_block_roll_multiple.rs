@@ -225,7 +225,7 @@ impl StepBlockRollMultiple {
                 roll.set_own_choice(nr_of_dice > 0);
 
                 let n = roll.get_nr_of_dice() as usize;
-                let fresh: Vec<i32> = (0..n).map(|_| rng.d6()).collect();
+                let fresh: Vec<i32> = (0..n).map(|_| rng.roll_block_die()).collect();
                 roll.set_block_roll(fresh);
 
                 if team_reroll { roll.add_re_roll_source(ReRollSource::new("Team ReRoll")); }
@@ -258,7 +258,7 @@ impl StepBlockRollMultiple {
                             };
                             if let Some(result_to_replace) = implicit_result {
                                 // Java: handleImplicitReRollIndex → addReport(new ReportBlockReRoll([reRolledDie], player.getId(), source))
-                                let new_die = rng.d6();
+                                let new_die = rng.roll_block_die();
                                 game.report_list.add(ReportBlockReRoll::new(
                                     vec![new_die],
                                     Some(acting_player_id.clone()),
@@ -280,7 +280,7 @@ impl StepBlockRollMultiple {
                                 roll.clear_re_roll_sources();
                             } else if source_name == "Pro" {
                                 // Java: adjustRollForIndexedReRoll → addReport(new ReportBlockReRoll([reRolledDie], playerId, source))
-                                let new_die = rng.d6();
+                                let new_die = rng.roll_block_die();
                                 game.report_list.add(ReportBlockReRoll::new(
                                     vec![new_die],
                                     Some(acting_player_id.clone()),
@@ -303,7 +303,7 @@ impl StepBlockRollMultiple {
                                 }
                             } else if use_reroll(game, &source, &acting_player_id, rng) {
                                 let n = roll.get_nr_of_dice() as usize;
-                                let fresh: Vec<i32> = (0..n).map(|_| rng.d6()).collect();
+                                let fresh: Vec<i32> = (0..n).map(|_| rng.roll_block_die()).collect();
                                 roll.set_block_roll(fresh);
                                 if roll.get_nr_of_dice() as usize == roll.get_re_roll_dice_indexes().len() {
                                     roll.clear_re_roll_sources();

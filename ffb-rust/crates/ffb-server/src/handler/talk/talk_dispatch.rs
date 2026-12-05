@@ -159,7 +159,18 @@ pub fn handlers() -> Vec<Box<dyn TalkCommand>> {
         // TalkHandlerPrayer has only this form (`super("/prayer", 0, PLAYER, TEST_GAME)`).
         Box::new(TeamCommand::test_ctx("/prayer", 0, prayer).without_own_sync()),
         Box::new(CardCmd::new()),
+        // TalkHandlerRoll: `super("/roll", 0, PLAYER, TEST_GAME)`, identity adapter, no sync.
+        Box::new(TeamCommand::test_ctx("/roll", 0, roll).without_own_sync()),
     ]
+}
+
+/// Java `TalkHandlerRoll.handle`: test rolls on the game's dice (`gameState.getDiceRoller()`),
+/// then a `sendPlayerTalk` per queued category. Before the engine starts there are no dice.
+fn roll(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
+    let Some(rng) = ctx.rng.as_deref_mut() else { return };
+    for info in super::talk_handler_roll::TalkHandlerRoll::new().handle(rng, ctx.game, team, commands) {
+        ctx.sent.push(TalkSend::PlayerTalk(info));
+    }
 }
 
 /// Java `TalkHandlerCard`: `super("/card", 2, PLAYER, TEST_GAME)` (identity adapter). The card by

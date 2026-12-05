@@ -97,7 +97,7 @@ impl StepKickoffScatterRollAskAfter {
 
         // ── Phase 1: roll direction + raw distance (once) ────────────────────
         if self.scatter_direction.is_none() {
-            let dir_roll = rng.d8();
+            let dir_roll = rng.roll_scatter_direction();
             self.scatter_direction = Direction::for_roll(dir_roll);
             self.scatter_distance = rng.d6();
 

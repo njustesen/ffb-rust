@@ -116,7 +116,7 @@ impl StepKickoffScatterRoll {
             // two engines read different scatter dice.
             let kicking_player = Self::find_kicking_player(game, rng);
 
-            let dir_roll = rng.d8();
+            let dir_roll = rng.roll_scatter_direction();
             let direction = Direction::for_roll(dir_roll).unwrap_or(Direction::North);
             // Java: rollScatterDistance() is rollDice(6) — a plain d6 (1-6), NOT a d8.
             let distance = rng.d6();

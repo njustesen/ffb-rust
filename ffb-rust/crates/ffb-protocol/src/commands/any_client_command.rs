@@ -294,7 +294,45 @@ impl NetCommand for AnyClientCommand {
     }
 }
 
+macro_rules! entropy_of {
+    ($cmd:expr; $($v:ident),* $(,)?) => {
+        match $cmd { $(AnyClientCommand::$v(c) => c.entropy,)* }
+    };
+}
+
 impl AnyClientCommand {
+    /// Java: `ClientCommand.getEntropy()` -- every client command carries the base class's
+    /// optional entropy byte.
+    pub fn get_entropy(&self) -> Option<u8> {
+        entropy_of!(self;
+            ClientActingPlayer, ClientAddSketch, ClientApothecaryChoice, ClientArgueTheCall,
+            ClientBlitzMove, ClientBlock, ClientBlockChoice, ClientBlockOrReRollChoiceForTarget,
+            ClientBloodlustAction, ClientBuyCard, ClientBuyInducements, ClientClearSketches,
+            ClientCloseSession, ClientCoinChoice, ClientConcedeGame, ClientConfirm,
+            ClientDebugClientState, ClientEndTurn, ClientFieldCoordinate, ClientFollowupChoice,
+            ClientFoul, ClientGaze, ClientHandOver, ClientIllegalProcedure, ClientInterceptorChoice,
+            ClientJoin, ClientJoinReplay, ClientJourneymen, ClientKeywordSelection,
+            ClientKickOffResultChoice, ClientKickTeamMate, ClientKickoff,
+            ClientLoadAutomaticPlayerMarkings, ClientMove, ClientPass, ClientPasswordChallenge,
+            ClientPettyCash, ClientPickUpChoice, ClientPileDriver, ClientPing, ClientPlayerChoice,
+            ClientPositionSelection, ClientPuntToCrowd, ClientPushback, ClientReceiveChoice,
+            ClientRemoveSketches, ClientReplay, ClientReplayStatus, ClientRequestVersion,
+            ClientSelectCardToBuy, ClientSelectWeather, ClientSetBlockTargetSelection,
+            ClientSetMarker, ClientSetPreventSketching, ClientSetupPlayer, ClientSketchAddCoordinate,
+            ClientSketchSetColor, ClientSketchSetLabel, ClientPrayerSelection, ClientStartGame,
+            ClientSwoop, ClientSynchronousMultiBlock, ClientTalk, ClientTargetSelected,
+            ClientTeamSetupDelete, ClientTeamSetupLoad, ClientTeamSetupSave, ClientThrowKeg,
+            ClientThrowTeamMate, ClientTouchback, ClientTransferReplayControl,
+            ClientUnsetBlockTargetSelection, ClientUpdatePlayerMarkings, ClientUseApothecaries,
+            ClientUseApothecary, ClientUseBrawler, ClientUseChainsaw,
+            ClientUseConsummateReRollForBlock, ClientUseFumblerooskie, ClientUseHatred,
+            ClientUseIgors, ClientUseInducement, ClientUseMultiBlockDiceReRoll,
+            ClientUseProReRollForBlock, ClientUseReRoll, ClientUseReRollForTarget,
+            ClientUseSingleBlockDieReRoll, ClientUseSkill, ClientUseTeamMatesWisdom,
+            ClientUserSettings, ClientWizardSpell,
+        )
+    }
+
     /// Java: `NetCommand.toJsonValue()` dispatched to the concrete subclass.
     pub fn to_json_value(&self) -> serde_json::Value {
         match self {

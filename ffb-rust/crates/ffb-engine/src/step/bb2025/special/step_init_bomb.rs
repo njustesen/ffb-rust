@@ -247,7 +247,7 @@ impl StepInitBomb {
                     .get_option_with_default(game_option_id::GameOptionId::BOMB_BOUNCES_ON_EMPTY_SQUARES)
                     .get_value_as_string() == "true";
                 if !self.pass_fumble && bounce_enabled && game.field_model.player_at(bomb_coord).is_none() {
-                    let scatter_roll = rng.d8();
+                    let scatter_roll = rng.roll_scatter_direction();
                     let direction = Direction::for_roll(scatter_roll).unwrap_or(Direction::North);
                     let bounce_to = UtilServerCatchScatterThrowIn::find_scatter_coordinate(bomb_coord, direction, 1);
                     // Java: getResult().addReport(new ReportScatterBall(new Direction[]{direction}, new int[]{scatterRoll}, false))

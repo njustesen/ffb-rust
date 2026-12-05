@@ -463,7 +463,7 @@ impl StepBlockRoll {
     /// Java bb2020 `handleBrawler`: roll one die, report it, and replace the first BOTH_DOWN
     /// that no earlier skill re-roll has replaced.
     fn handle_brawler_bb2020(&mut self, game: &mut Game, rng: &mut GameRng) {
-        let rerolled_die = rng.d6();
+        let rerolled_die = rng.roll_block_die();
         game.report_list.add(ReportBlockReRoll::new(
             vec![rerolled_die],
             game.acting_player.player_id.clone(),
@@ -644,7 +644,7 @@ impl StepBlockRoll {
                     crate::step::util_server_steps::mark_skill_used(game, &pid, skill);
                 }
             }
-            let new_die = rng.d6();
+            let new_die = rng.roll_block_die();
             report(game, vec![new_die]);
             if self.die_index >= 0 {
                 if let Some(slot) = self.block_roll.get_mut(self.die_index as usize) {
@@ -656,7 +656,7 @@ impl StepBlockRoll {
             // Java bb2020: `getReRollSource() == ReRollSources.UNSTOPPABLE_MOMENTUM` replaces a
             // single die at dieIndex
             if self.die_index >= 0 {
-                let new_die = rng.d6();
+                let new_die = rng.roll_block_die();
                 report(game, vec![new_die]);
                 // bb2025 `actingPlayer.markSkillUsed(getReRollSource(), SINGLE_BLOCK_DIE)`;
                 // bb2020 `markSkillUsed(canRerollSingleBlockDieDuringBlitz)` (bb2020 never
@@ -685,7 +685,7 @@ impl StepBlockRoll {
                 crate::step::util_server_steps::mark_skill_used(game, &pid, skill);
             }
             let n = self.dice_indexes.len();
-            let new_dice: Vec<i32> = (0..n).map(|_| rng.d6()).collect();
+            let new_dice: Vec<i32> = (0..n).map(|_| rng.roll_block_die()).collect();
             report(game, new_dice.clone());
             for (pos, &idx) in self.dice_indexes.iter().enumerate() {
                 if let Some(slot) = self.block_roll.get_mut(idx) {
@@ -696,7 +696,7 @@ impl StepBlockRoll {
         } else {
             // Java: fBlockRoll = rollBlockDice(fNrOfDice) — fresh roll
             let n = self.nr_of_dice.unsigned_abs() as usize;
-            self.block_roll = (0..n).map(|_| rng.d6()).collect();
+            self.block_roll = (0..n).map(|_| rng.roll_block_die()).collect();
         }
     }
 }

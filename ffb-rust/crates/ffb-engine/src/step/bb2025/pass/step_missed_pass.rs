@@ -196,7 +196,7 @@ impl StepMissedPass {
         {
             if self.do_roll {
                 // Java: roll = getGameState().getDiceRoller().rollScatterDirection()  [d8]
-                self.roll = rng.d8();
+                self.roll = rng.roll_scatter_direction();
                 // Java: direction = DiceInterpreter.getInstance().interpretScatterDirectionRoll(game, roll)
                 self.direction = Some(Self::direction_for_roll(self.roll));
                 // Java: coordinateEnd = UtilServerCatchScatterThrowIn.findScatterCoordinate(coordinateStart, direction, 1)

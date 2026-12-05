@@ -109,6 +109,31 @@ impl GameRng {
         None
     }
 
+    /// Java `DiceRoller.addTestRoll(command, game, team)`: the command parsed by
+    /// `DiceCategoryFactory.forCommandString`, queued under its category; nothing when it is
+    /// no roll.
+    pub fn add_test_roll_command(
+        &mut self,
+        command: &str,
+        game: &crate::model::game::Game,
+        team: &crate::model::team::Team,
+    ) {
+        use crate::model::dice_category_factory::DiceCategoryFactory;
+        if let Some(category) = DiceCategoryFactory::for_command_string(command, game, team) {
+            self.add_test_roll(category.name(), category.test_roll().unwrap_or(0));
+        }
+    }
+
+    /// Java `DiceRoller.rollBlockDice(n)`, one die: `rollDice(new BlockDiceCategory())`.
+    pub fn roll_block_die(&mut self) -> i32 {
+        self.roll_category(crate::model::block_dice_category::NAME, 6)
+    }
+
+    /// Java `DiceRoller.rollScatterDirection()`: `rollDice(new DirectionDiceCategory())`.
+    pub fn roll_scatter_direction(&mut self) -> i32 {
+        self.roll_category(crate::model::direction_dice_category::NAME, 8)
+    }
+
     /// Java `DiceRoller.rollDice(DiceCategory)`: the category's test rolls, then
     /// `rollDice(category.diceType())`.
     pub fn roll_category(&mut self, category: &str, dice_type: u32) -> i32 {

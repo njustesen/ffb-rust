@@ -347,7 +347,7 @@ impl StepApplyKickoffResult {
         let mut gust_event = None;
         if !self.touchback && weather == Weather::Nice {
             if let Some(ball_coord) = game.field_model.ball_coordinate {
-                let roll = rng.d8();
+                let roll = rng.roll_scatter_direction();
                 let direction = Direction::for_roll(roll).unwrap_or(Direction::North);
                 let new_coord = UtilServerCatchScatterThrowIn::find_scatter_coordinate(ball_coord, direction, 1);
                 let in_bounds = self.kickoff_bounds

@@ -193,7 +193,7 @@ impl StepKickoffScatterRoll {
         }
 
         // ── Roll scatter direction (d8) and distance (d6 or d3 for Kick) ────
-        let dir_roll = rng.d8();
+        let dir_roll = rng.roll_scatter_direction();
         let direction = Direction::for_roll(dir_roll)
             .unwrap_or(Direction::North);
         self.scatter_direction = Some(direction);

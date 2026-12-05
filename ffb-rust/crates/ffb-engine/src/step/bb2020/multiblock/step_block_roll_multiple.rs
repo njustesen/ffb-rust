@@ -155,7 +155,7 @@ impl StepBlockRollMultiple {
     /// Java `handleBrawler(player, blockRoll)`: one die, reported, replaces the first BOTH_DOWN
     /// that was not re-rolled yet; its index goes to the FRONT of the re-rolled indexes.
     fn handle_brawler(game: &mut Game, rng: &mut GameRng, player_id: &str, roll: &mut BlockRoll) {
-        let re_rolled_die = rng.d6();
+        let re_rolled_die = rng.roll_block_die();
         game.report_list.add(ReportBlockReRoll::new(
             vec![re_rolled_die], Some(player_id.to_string()), Some(ReRollSource::new("Brawler"))));
         let mut brawler_index = -1;
@@ -184,7 +184,7 @@ impl StepBlockRollMultiple {
         if let Some(skill) = game.player(player_id).and_then(|p| p.skill_id_with_property(property_to_mark)) {
             crate::step::util_server_steps::mark_skill_used(game, player_id, skill);
         }
-        let re_rolled = rng.d6();
+        let re_rolled = rng.roll_block_die();
         game.report_list.add(ReportBlockReRoll::new(
             vec![re_rolled], Some(player_id.to_string()), Some(source.clone())));
         let pro_index = roll.get_pro_index();
@@ -277,7 +277,7 @@ impl StepBlockRollMultiple {
                 roll.set_own_choice(nr_of_dice > 0);
 
                 let n = roll.get_nr_of_dice() as usize;
-                let fresh: Vec<i32> = (0..n).map(|_| rng.d6()).collect();
+                let fresh: Vec<i32> = (0..n).map(|_| rng.roll_block_die()).collect();
                 roll.set_block_roll(fresh);
 
                 if team_reroll { roll.add_re_roll_source(ReRollSource::new("Team ReRoll")); }
@@ -315,7 +315,7 @@ impl StepBlockRollMultiple {
                                 } else {
                                     roll.clear_re_roll_sources();
                                     let n = roll.get_nr_of_dice() as usize;
-                                    let fresh: Vec<i32> = (0..n).map(|_| rng.d6()).collect();
+                                    let fresh: Vec<i32> = (0..n).map(|_| rng.roll_block_die()).collect();
                                     roll.set_block_roll(fresh);
                                 }
                             } else if source_name == "Pro" {

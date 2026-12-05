@@ -85,9 +85,10 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    the jump flag; E13 / E15 / Secure the Ball moved to R3). R4.6 under way (a done; b, c
    mostly; d closed; e: e2a and e3 closed 12-05, e1 and e2b open). R2.1, R2.2, R2.3 closed
    12-05 (wider hash, event stream, step-stack digest in the gate); R2.4 waits for the user's
-   suite run. 12-05: R5.3 (timer), R5.2a (sounds) closed; R5.8 at 54 of 65 talk handlers.
-   **Next concrete step:** R5.9 (DiceRoller / Fortuna as Java; unblocks `/roll`), then
-   R4.6e1's plugin actions, R7.2 (`ruleset_skill_names.rs`, the server handlers).
+   suite run. 12-05: R5.3 (timer), R5.2a (sounds), R5.9 (dice) closed; R5.8 at 55 of 65
+   talk handlers. **Next concrete step:** R4.6e1's plugin actions, R7.2
+   (`ruleset_skill_names.rs`, the server handlers), then R5.4 / R5.5 / R5.7 pieces that need
+   no DB.
    `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
    accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
    is the union over the editions and wrong where the classes differ; 86 such triples are
@@ -836,10 +837,26 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     ported (`card_for_short_name_in`, short names generated from the 24 `new Card(name,
     shortName, ...)` of bb2016 `Cards.java`; bb2020's deck is empty; BB2025 has no `Cards`, so
     Java throws and the talk is chat), `/card` wired, tests. 54 of 65 handlers wired.
-    **Left (each waits on another item):** Roll (the dice roller's test rolls, R5.9), Redeploy
-    (server redeploy), ResetState (`GameStateService.resetStepStack`, R5.5).
-- [ ] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
-  seed).
+    **Roll** wired 12-05 with R5.9c (55 of 65). **Left (each waits on another item):**
+    Redeploy (server redeploy), ResetState (`GameStateService.resetStepStack`, R5.5).
+- [x] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
+  seed). **Closed 12-05** in three parts. **a** (`661cb8af4`): `Fortuna` 1:1 (clock-mixed key,
+  rekeying, AES counter over the nonce, byte rejection, the 32 pools and `poolSelector`, the
+  `IDiceRoller` delegate); Java's `Cipher("AES")` is ECB/PKCS5, so `doFinal(nonce)` is 32 bytes
+  and the second rekey takes both blocks. AES itself written out (no crate offline), checked on
+  FIPS-197 C.1-C.3; `EntropyPool` on SHA-256 with the digest's reset. The expected values were
+  printed by Java's own classes (scratch program, nonce reset by reflection). **b**
+  (`661cb8af4`): `GameRng` is the DiceRoller (test-roll queues per category, `rollDice(int)`
+  reading General, an optional die source); the server's games draw from the server's one
+  Fortuna from the first pregame die (`GameCache` holds it as Java's holds the server).
+  **c**: every client command's entropy byte goes into Fortuna (`ServerCommunication:131-137`;
+  `AnyClientCommand::get_entropy`); `DiceCategory` / `BlockDiceCategory` /
+  `DirectionDiceCategory` / `DiceCategoryFactory` re-ported (they were a placeholder enum;
+  away-team compass mirroring, Java's HashMap print order); the 22 `rollScatterDirection` and
+  20 `rollBlockDice` sites read their categories (matched one for one with the Java calls);
+  `/roll` wired, so R5.8's Roll is done. Smoke 15/15 on the four verdicts, seeds
+  1000036-1000050. Left as Java leaves it: `NetworkEntropySource`'s reachability probes stay
+  no-ops in the entropy task (their only effect is timing jitter).
 - [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved
   setups among 541 teams); scenarios for timer, resume, spectator, replay, admin, human v agent;
   the Rust server's command stream compared with the Java server's for the same seeded game.

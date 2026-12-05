@@ -403,7 +403,7 @@ impl StepCatchScatterThrowIn {
         self.re_roll_state = ReRollState::new();
         self.catcher_id = None;
 
-        let roll = rng.d8();
+        let roll = rng.roll_scatter_direction();
         let direction = Direction::for_roll(roll).unwrap_or(Direction::North);
         let ball_coord_start = game.field_model.ball_coordinate.unwrap_or(FieldCoordinate::new(0, 0));
         let ball_coord_end = UtilServerCatchScatterThrowIn::find_scatter_coordinate(ball_coord_start, direction, 1);

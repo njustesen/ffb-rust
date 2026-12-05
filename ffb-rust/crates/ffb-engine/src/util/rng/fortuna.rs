@@ -134,6 +134,12 @@ impl Fortuna {
         self.number_of_bytes
     }
 
+    /// The pool the next entropy byte goes to (Java `currentPool`, private there; read here
+    /// so a caller's feed can be checked).
+    pub fn current_pool(&self) -> usize {
+        self.current_pool
+    }
+
     /// Java: `getByte()`.
     pub fn get_byte(&mut self) -> i32 {
         self.number_of_bytes += 1;

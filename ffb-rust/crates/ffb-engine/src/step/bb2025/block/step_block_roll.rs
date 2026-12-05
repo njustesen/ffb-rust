@@ -494,7 +494,7 @@ impl StepBlockRoll {
     /// Java bb2020 `handleBrawler`: roll one die, report it, and replace the first BOTH_DOWN
     /// that no earlier skill re-roll has replaced.
     fn handle_brawler_bb2020(&mut self, game: &mut Game, rng: &mut GameRng) {
-        let rerolled_die = rng.d6();
+        let rerolled_die = rng.roll_block_die();
         game.report_list.add(ReportBlockReRoll::new(
             vec![rerolled_die],
             game.acting_player.player_id.clone(),
@@ -786,7 +786,7 @@ impl StepBlockRoll {
     /// Rolls one new block die, then finds the first die in block_roll that matches
     /// resultToReplace and replaces it. BRAWLER uses BothDown; HATRED uses Skull.
     fn handle_implicit_reroll_index(&mut self, game: &mut Game, rng: &mut GameRng, result_to_replace: BlockResult) {
-        let rerolled_die = rng.d6();
+        let rerolled_die = rng.roll_block_die();
         // Java: addReport(new ReportBlockReRoll(new int[]{rerolledDie}, player.getPlayerId(), getReRollSource()))
         game.report_list.add(ReportBlockReRoll::new(
             vec![rerolled_die],
@@ -863,7 +863,7 @@ impl StepBlockRoll {
                     crate::step::util_server_steps::mark_skill_used(game, &pid, skill);
                 }
             }
-            let new_die = rng.d6();
+            let new_die = rng.roll_block_die();
             report(game, vec![new_die]);
             if self.die_index >= 0 {
                 if let Some(slot) = self.block_roll.get_mut(self.die_index as usize) {
@@ -873,7 +873,7 @@ impl StepBlockRoll {
         } else if matches!(canon_source(source), "UnstoppableMomentum" | "LordOfChaos" | "WorkingInTandem" | "WoodlandFury") {
             // Java: these also replace a single die at dieIndex
             if self.die_index >= 0 {
-                let new_die = rng.d6();
+                let new_die = rng.roll_block_die();
                 report(game, vec![new_die]);
                 // bb2025 `actingPlayer.markSkillUsed(getReRollSource(), SINGLE_BLOCK_DIE)`;
                 // bb2020 `markSkillUsed(canRerollSingleBlockDieDuringBlitz)` (bb2020 never
@@ -898,7 +898,7 @@ impl StepBlockRoll {
                 crate::step::util_server_steps::mark_skill_used(game, &pid, skill);
             }
             let n = self.dice_indexes.len();
-            let new_dice: Vec<i32> = (0..n).map(|_| rng.d6()).collect();
+            let new_dice: Vec<i32> = (0..n).map(|_| rng.roll_block_die()).collect();
             report(game, new_dice.clone());
             for (pos, &idx) in self.dice_indexes.iter().enumerate() {
                 if let Some(slot) = self.block_roll.get_mut(idx) {
@@ -908,7 +908,7 @@ impl StepBlockRoll {
         } else {
             // Java: fBlockRoll = rollBlockDice(fNrOfDice) — fresh roll
             let n = self.nr_of_dice.unsigned_abs() as usize;
-            self.block_roll = (0..n).map(|_| rng.d6()).collect();
+            self.block_roll = (0..n).map(|_| rng.roll_block_die()).collect();
         }
     }
 }
@@ -965,6 +965,21 @@ mod tests {
         let mut game = make_game();
         step.start(&mut game, &mut GameRng::new(7));
         assert_eq!(step.block_roll.len(), 3);
+    }
+
+    /// Java StepBlockRoll:281 `rollBlockDice(fNrOfDice)` = `rollDice(n, new BlockDiceCategory())`:
+    /// queued Block test rolls (`/roll pow skull`) are the dice; a General one is not read first.
+    #[test]
+    fn block_dice_read_the_block_test_rolls() {
+        let mut step = StepBlockRoll::new();
+        step.nr_of_dice = 2;
+        let mut game = make_game();
+        let mut rng = GameRng::new(7);
+        rng.add_test_roll(ffb_model::model::block_dice_category::NAME, 6);
+        rng.add_test_roll(ffb_model::model::block_dice_category::NAME, 1);
+        step.start(&mut game, &mut rng);
+        assert_eq!(step.block_roll, vec![6, 1]);
+        assert_eq!(rng.call_count, 0);
     }
 
     #[test]

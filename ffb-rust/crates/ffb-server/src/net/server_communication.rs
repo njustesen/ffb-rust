@@ -41,7 +41,7 @@ impl ServerCommunication {
             db_connection_manager,
             tx.clone(),
         );
-        tokio::spawn(dispatch_loop(rx, factory));
+        tokio::spawn(dispatch_loop(rx, factory, game_cache));
         Self { tx, session_manager, replay_session_manager }
     }
 
@@ -160,13 +160,28 @@ impl ServerCommunication {
     }
 }
 
+/// Java `ServerCommunication.run` (131-137): "fetch entropy payload" -- a client command's
+/// entropy byte goes into the server's Fortuna before the command is handled.
+fn add_client_entropy(game_cache: &Arc<Mutex<GameCache>>, received: &ReceivedCommand) {
+    if let crate::model::received_command::ReceivedNetCommand::Client(command) = &received.command {
+        if let Some(entropy) = command.get_entropy() {
+            let fortuna = game_cache.lock().unwrap().fortuna();
+            if let Some(fortuna) = fortuna {
+                fortuna.lock().unwrap().add_entropy(entropy);
+            }
+        }
+    }
+}
+
 /// Single async dispatch task — mirrors Java's single BlockingQueue consumer thread.
 async fn dispatch_loop(
     mut rx: mpsc::UnboundedReceiver<ReceivedCommand>,
     factory: ServerCommandHandlerFactory,
+    game_cache: Arc<Mutex<GameCache>>,
 ) {
     log::info!("ServerCommunication dispatch loop started");
     while let Some(received) = rx.recv().await {
+        add_client_entropy(&game_cache, &received);
         factory.handle_command(received).await;
     }
     log::info!("ServerCommunication dispatch loop ended (channel closed)");
@@ -247,6 +262,28 @@ mod tests {
         sc.send_to_replay_session(3, "hello replay");
 
         assert_eq!(rx.try_recv().unwrap(), "hello replay");
+    }
+
+    /// ServerCommunication.run:131-137: a client command with an entropy byte feeds Fortuna
+    /// (one pool step); one without, and an internal command, feed nothing.
+    #[test]
+    fn client_entropy_feeds_the_servers_fortuna() {
+        use ffb_engine::util::rng::fortuna::Fortuna;
+        use ffb_protocol::commands::any_client_command::AnyClientCommand;
+        use ffb_protocol::commands::client_command_end_turn::ClientCommandEndTurn;
+        let fortuna = Arc::new(Mutex::new(Fortuna::seeded([2u8; 32])));
+        let gc = Arc::new(Mutex::new(GameCache::new()));
+        gc.lock().unwrap().set_fortuna(Arc::clone(&fortuna));
+        let start = fortuna.lock().unwrap().current_pool();
+
+        let mut with = ClientCommandEndTurn::default();
+        with.entropy = Some(77);
+        add_client_entropy(&gc, &ReceivedCommand::new(AnyClientCommand::ClientEndTurn(with), 1));
+        assert_eq!(fortuna.lock().unwrap().current_pool(), start - 1);
+
+        let without = AnyClientCommand::ClientEndTurn(ClientCommandEndTurn::default());
+        add_client_entropy(&gc, &ReceivedCommand::new(without, 1));
+        assert_eq!(fortuna.lock().unwrap().current_pool(), start - 1);
     }
 
     #[tokio::test]

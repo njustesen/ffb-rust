@@ -844,7 +844,7 @@ impl StepApplyKickoffResult {
                 let mut scatter_dirs = Vec::new();
                 let mut scatter_rolls = Vec::new();
                 for _ in 0..3 {
-                    let dir_roll = rng.d8();
+                    let dir_roll = rng.roll_scatter_direction();
                     let direction = Direction::for_roll(dir_roll).unwrap_or(Direction::North);
                     let candidate = UtilServerCatchScatterThrowIn::find_scatter_coordinate(last_valid, direction, 1);
                     let in_bounds = self.kickoff_bounds

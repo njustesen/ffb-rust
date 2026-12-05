@@ -1,12 +1,10 @@
 /// 1:1 translation of com.fumbbl.ffb.server.handler.talk.TalkHandlerRoll.
-/// Handles `/roll` command — queues or clears test dice rolls.
-///
-/// Java keys queued rolls by `DiceCategory` (per-team, per-die-type) and reports the
-/// queued rolls back to the coach. The Rust `ffb_engine::dice_roller::DiceRoller` (owned
-/// outside `handler/talk/`) only exposes a flat `category -> Vec<i32>` map with no getter,
-/// so this translation covers the add/clear side faithfully and reports a simplified
-/// confirmation message instead of echoing the exact per-category queue contents.
-use ffb_engine::dice_roller::DiceRoller;
+/// Handles `/roll` -- queues test rolls on the game's dice, or clears them, then tells the
+/// game what is queued.
+use ffb_model::model::dice_category::DiceCategory;
+use ffb_model::model::game::Game;
+use ffb_model::model::team::Team;
+use ffb_model::util::rng::GameRng;
 use super::talk_requirements::{Client, Environment};
 
 pub struct TalkHandlerRoll {
@@ -23,21 +21,37 @@ impl TalkHandlerRoll {
         Self { required_client: Client::Player, required_environment: Environment::TestGame }
     }
 
-    /// Java: `handle(...)` — `clear` empties the test-roll queue, otherwise every trailing
-    /// token that parses as an integer is queued as a "General" category test roll.
-    pub fn handle(&self, roller: &mut DiceRoller, commands: &[String]) -> String {
+    /// Java: `handle(...)`: "clear" empties the queues, else every further word goes to
+    /// `getDiceRoller().addTestRoll(command, game, team)` (a number, a compass point, a block
+    /// face). Returns the `sendPlayerTalk` lines: one per category in the map, or "random".
+    pub fn handle(&self, rng: &mut GameRng, game: &Game, team: &Team, commands: &[String]) -> Vec<String> {
         if commands.len() > 1 {
             if commands[1] == "clear" {
-                roller.clear_test_rolls();
+                rng.clear_test_rolls();
             } else {
-                for token in &commands[1..] {
-                    if let Ok(roll) = token.parse::<i32>() {
-                        roller.add_test_roll("General", roll);
-                    }
+                for command in &commands[1..] {
+                    rng.add_test_roll_command(command, game, team);
                 }
             }
         }
-        "Next dice rolls will be as configured.".to_string()
+
+        let test_rolls = rng.test_rolls();
+        if test_rolls.is_empty() {
+            return vec!["Next dice rolls will be random.".to_string()];
+        }
+        // Java iterates its HashMap<String, ...>: "General" and "Block" share bucket 9 of the
+        // 16 (in insertion order there), "Direction" is bucket 13; a category whose rolls were
+        // all used stays in the map with an empty list.
+        let bucket = |name: &str| if name == ffb_model::model::direction_dice_category::NAME { 13 } else { 9 };
+        let mut entries: Vec<&(String, Vec<i32>)> = test_rolls.iter().collect();
+        entries.sort_by_key(|(name, _)| bucket(name));
+        entries
+            .into_iter()
+            .map(|(name, rolls)| {
+                let strings: Vec<String> = rolls.iter().map(|r| DiceCategory::text_for(name, *r, game)).collect();
+                format!("Next {} rolls will be: {}", name, strings.join(", "))
+            })
+            .collect()
     }
 }
 
@@ -48,35 +62,63 @@ impl Default for TalkHandlerRoll {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ffb_model::enums::Rules;
 
+    fn game() -> Game {
+        let home = Team { id: "home".into(), ..Team::default() };
+        let away = Team { id: "away".into(), ..Team::default() };
+        Game::new(home, away, Rules::Bb2025)
+    }
+
+    fn cmds(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    /// TalkHandlerRoll.java:22-44 with DiceRoller.addTestRoll(command, game, team): numbers,
+    /// faces and compass points each go to their category and are listed by name; the next
+    /// rolls take them.
     #[test]
-    fn handle_queues_numeric_tokens_as_test_rolls() {
-        let h = TalkHandlerRoll::new();
-        let mut roller = DiceRoller::new();
-        let commands = vec!["/roll".to_string(), "3".to_string(), "5".to_string()];
-        h.handle(&mut roller, &commands);
-        assert_eq!(roller.roll_dice(6), 3);
-        assert_eq!(roller.roll_dice(6), 5);
+    fn queues_each_word_in_its_category() {
+        let g = game();
+        let mut rng = GameRng::new(1);
+        let lines = TalkHandlerRoll::new().handle(&mut rng, &g, &g.team_home, &cmds(&["/roll", "3", "pow", "ne", "x"]));
+        assert_eq!(lines, vec![
+            "Next General rolls will be: 3".to_string(),
+            "Next Block rolls will be: pow".to_string(),
+            "Next Direction rolls will be: Northeast".to_string(),
+        ]);
+        assert_eq!(rng.roll_block_die(), 6);
+        assert_eq!(rng.roll_scatter_direction(), 2);
+        assert_eq!(rng.d6(), 3);
+    }
+
+    /// The away coach's compass point is mirrored (DirectionDiceCategory.findRollFromName).
+    #[test]
+    fn away_directions_are_mirrored() {
+        let g = game();
+        let mut rng = GameRng::new(1);
+        let lines = TalkHandlerRoll::new().handle(&mut rng, &g, &g.team_away, &cmds(&["/roll", "e"]));
+        assert_eq!(lines, vec!["Next Direction rolls will be: West".to_string()]);
     }
 
     #[test]
-    fn handle_clear_empties_queue() {
-        let h = TalkHandlerRoll::new();
-        let mut roller = DiceRoller::new();
-        roller.add_test_roll("General", 4);
-        let commands = vec!["/roll".to_string(), "clear".to_string()];
-        h.handle(&mut roller, &commands);
-        // With the queue cleared, roll_dice falls through to the real RNG path.
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| roller.roll_dice(6)));
-        assert!(result.is_err(), "expected fallthrough to the not-yet-wired Fortuna PRNG");
+    fn clear_empties_the_queues() {
+        let g = game();
+        let mut rng = GameRng::new(1);
+        rng.add_test_roll("General", 4);
+        let lines = TalkHandlerRoll::new().handle(&mut rng, &g, &g.team_home, &cmds(&["/roll", "clear"]));
+        assert_eq!(lines, vec!["Next dice rolls will be random.".to_string()]);
+        assert!(rng.test_rolls().is_empty());
     }
 
+    /// A used-up category stays in Java's map and is listed empty.
     #[test]
-    fn handle_with_no_args_is_noop() {
-        let h = TalkHandlerRoll::new();
-        let mut roller = DiceRoller::new();
-        let commands = vec!["/roll".to_string()];
-        let info = h.handle(&mut roller, &commands);
-        assert!(info.contains("random") || info.contains("configured"));
+    fn a_used_up_category_is_listed_empty() {
+        let g = game();
+        let mut rng = GameRng::new(1);
+        rng.add_test_roll("General", 2);
+        rng.d6();
+        let lines = TalkHandlerRoll::new().handle(&mut rng, &g, &g.team_home, &cmds(&["/roll"]));
+        assert_eq!(lines, vec!["Next General rolls will be: ".to_string()]);
     }
 }

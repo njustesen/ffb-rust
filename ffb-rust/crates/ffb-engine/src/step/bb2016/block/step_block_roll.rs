@@ -146,7 +146,7 @@ impl StepBlockRoll {
 
                 // Java: fBlockRoll = getGameState().getDiceRoller().rollBlockDice(fNrOfDice)
                 let n = self.nr_of_dice.unsigned_abs() as usize;
-                self.block_roll = (0..n.max(1)).map(|_| rng.d6()).collect();
+                self.block_roll = (0..n.max(1)).map(|_| rng.roll_block_die()).collect();
 
                 // Java: getResult().addReport(new ReportBlock(game.getDefenderId()))
                 // Java: getResult().setSound(SoundId.BLOCK)

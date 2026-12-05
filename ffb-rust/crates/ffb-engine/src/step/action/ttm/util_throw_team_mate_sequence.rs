@@ -60,7 +60,7 @@ pub fn scatter_player(game: &mut Game, rng: &mut GameRng, start: FieldCoordinate
         };
         if should_stop { break; }
 
-        let roll = rng.d8();
+        let roll = rng.roll_scatter_direction();
         rolls.push(roll);
         let direction = Direction::for_roll(roll).expect("d8 is 1..=8");
         directions.push(direction);

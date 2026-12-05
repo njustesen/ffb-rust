@@ -193,7 +193,7 @@ impl StepInitScatterPlayer {
     /// Java: deviate(game, throwerCoordinate) -- d8 direction, then d6 distance, from the
     /// THROWN PLAYER's square; publishes THROWN_PLAYER_COORDINATE and reports the deviation.
     fn deviate(game: &mut Game, rng: &mut GameRng, thrower_coordinate: FieldCoordinate) -> (ScatterResult, StepParameter, Vec<i32>) {
-        let direction_roll = rng.d8();
+        let direction_roll = rng.roll_scatter_direction();
         let distance_roll = rng.d6();
         let direction = Direction::for_roll(direction_roll).expect("d8 is 1..=8");
         let end = |distance: i32| {

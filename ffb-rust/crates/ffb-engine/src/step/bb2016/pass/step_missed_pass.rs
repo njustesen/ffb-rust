@@ -74,7 +74,7 @@ impl StepMissedPass {
 
             // Java: directionRoll = diceRoller.rollScatterDirection() [d8]
             //       distanceRoll  = diceRoller.rollScatterDistance()  [d6]
-            let dir_roll = rng.d8();
+            let dir_roll = rng.roll_scatter_direction();
             let dist_roll = rng.d6();
             let direction = Self::direction_for_roll(dir_roll);
 
@@ -105,7 +105,7 @@ impl StepMissedPass {
             // Java: while (FIELD.isInBounds(coordinateStart) && rollList.size() < 3)
             let mut count = 0;
             while coord_start.is_on_pitch() && count < 3 {
-                let roll = rng.d8();
+                let roll = rng.roll_scatter_direction();
                 let direction = Self::direction_for_roll(roll);
                 roll_list.push(roll);
                 direction_list.push(direction);
