@@ -2893,7 +2893,8 @@ impl HeuristicAgent {
                 continue;
             }
             let live: Vec<PlayerAction> =
-                actions.iter().filter(|a| action_is_live(a, td, g.rules, crate::agent::allows_additional_foul(g, pid))).cloned().collect();
+                actions.iter().filter(|a| action_is_live(a, td, g.rules, crate::agent::allows_additional_foul(g, pid))
+                    && has_team_mate_to_throw(g, pid, a)).cloned().collect();
             if live.is_empty() {
                 continue;
             }
@@ -3404,7 +3405,8 @@ impl HeuristicAgent {
                 continue;
             }
             let live: Vec<PlayerAction> =
-                actions.iter().filter(|a| action_is_live(a, td, g.rules, crate::agent::allows_additional_foul(g, pid))).cloned().collect();
+                actions.iter().filter(|a| action_is_live(a, td, g.rules, crate::agent::allows_additional_foul(g, pid))
+                    && has_team_mate_to_throw(g, pid, a)).cloned().collect();
             if live.is_empty() {
                 continue;
             }
@@ -4977,6 +4979,25 @@ fn has_negatrait(p: &ffb_model::model::player::Player) -> bool {
         || p.has_skill(SkillId::BloodLust)
 }
 
+/// R3.2b / BACKLOG E13: a Throw / Kick Team-Mate is a declaration the agent can make only when
+/// the parity contract's target pick has someone to throw (`legal_throw_team_mate_targets`:
+/// standing, adjacent, `canBeThrown`); with nobody it is deselected on the spot. Mirrors the
+/// filter in `ParityRunner.eligibleFor` (`throwTeamMateTargets(...).isEmpty()`). Every other
+/// action passes.
+fn has_team_mate_to_throw(g: &Game, pid: &str, a: &PlayerAction) -> bool {
+    match a {
+        PlayerAction::ThrowTeamMate
+        | PlayerAction::ThrowTeamMateMove
+        | PlayerAction::KickTeamMate
+        | PlayerAction::KickTeamMateMove => {
+            use crate::legal_actions::TeamSide;
+            let side = if g.home_playing { TeamSide::Home } else { TeamSide::Away };
+            !crate::legal_actions::legal_throw_team_mate_targets(g, pid, side).is_empty()
+        }
+        _ => true,
+    }
+}
+
 /// `additional_foul`: the player `allowsAdditionalFoul` (Sneakiest of the Lot) -- his foul stays
 /// live after the team's (`crate::agent::allows_additional_foul`, BACKLOG §M 2b(t)).
 fn action_is_live(
@@ -5399,6 +5420,38 @@ mod tests {
         assert!(SkillPolicy::parse(r#"{"skills":{"Dodge":{"use":0.5}}}"#).is_err());
         let p = SkillPolicy::parse(r#"{"default":{"use":300,"coverage":0},"skills":{"Dodge":{"use":900}}}"#).unwrap();
         assert_eq!(p.row("Dodge"), SkillPolicyRow { use_milli: 900, coverage_milli: 0 }, "row inherits the default's coverage");
+    }
+
+    /// R3.2b / BACKLOG E13: the Throw Team-Mate declaration is live for the heuristic only when
+    /// `ParityRunner.sendThrowTeamMateAction` would find someone to throw (standing, adjacent,
+    /// `canBeThrown`); otherwise it deselects at once, so the agent must not offer it. Other
+    /// actions are untouched.
+    #[test]
+    fn throw_team_mate_needs_an_adjacent_throwable_team_mate() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut g = Game::new(
+            crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0),
+            Rules::Bb2025,
+        );
+        g.home_playing = true;
+        let mut thrower = Player { id: "ogre".into(), nr: 1, strength: 5, ..Default::default() };
+        thrower.starting_skills = vec![SkillWithValue::new(SkillId::ThrowTeamMate)];
+        let mut mate = Player { id: "snot".into(), nr: 2, strength: 1, ..Default::default() };
+        mate.starting_skills = vec![SkillWithValue::new(SkillId::RightStuff)];
+        g.team_home.players.push(thrower);
+        g.team_home.players.push(mate);
+        g.field_model.set_player_coordinate("ogre", FieldCoordinate::new(13, 7));
+        g.field_model.set_player_state("ogre", PlayerState::new(PS_STANDING));
+        g.field_model.set_player_coordinate("snot", FieldCoordinate::new(16, 7));
+        g.field_model.set_player_state("snot", PlayerState::new(PS_STANDING));
+        assert!(!has_team_mate_to_throw(&g, "ogre", &PlayerAction::ThrowTeamMate), "nobody adjacent");
+        assert!(!has_team_mate_to_throw(&g, "ogre", &PlayerAction::KickTeamMate), "nobody adjacent");
+        assert!(has_team_mate_to_throw(&g, "ogre", &PlayerAction::Move));
+        g.field_model.set_player_coordinate("snot", FieldCoordinate::new(13, 8));
+        assert!(has_team_mate_to_throw(&g, "ogre", &PlayerAction::ThrowTeamMate), "adjacent and throwable");
     }
 
     /// The feature-cache stamp must change when a chain push moves two players one

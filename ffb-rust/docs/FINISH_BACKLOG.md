@@ -363,6 +363,23 @@ cards, option switches), with the mechanic counted in both engines.
   Secure the Ball offered by an agent rule (the parked 11-21 client-rule patch is not in the repo;
   both agents already list SECURE_THE_BALL); no ThrowTeamMate declaration on a roster with no
   throwable player (BACKLOG E13, both agents, goldens re-blessed).
+  - [x] **R3.2a Branches that exist** (read 2026-12-05 in both agents): under `--coverage-bias`
+    (Rust `heuristic_agent::coverage_bias()`, Java `HeuristicDriver.COVERAGE_BIAS`) both sides
+    take the new apothecary result, use the apothecary, decline argue the call, pick up, punt to
+    the crowd, use Kick, nominate `maxSelects` MVPs, use the inducement / wizard spell and buy
+    inducements, cards and prayers. Re-roll offers already name the source (`reRollSourceFor`,
+    single-die skill re-rolls). Smoke with the bias on: 15/15 green on the head (seeds
+    1000446-1000460), apothecaryChoice and apothecaryRoll fired in both engines.
+  - [ ] **R3.2b Branches still missing**: Leader / Mascot / Pro / Consummate as the re-roll
+    taken, Blood Lust, Diving Catch, Piling On / Pile Driver declined, touchback choice, the
+    dump-off answered as a client would, Secure the Ball.
+  - [x] **R3.2c E13** (2026-12-05): both heuristics drop a Throw / Kick Team-Mate from a
+    player's live actions when the contract's target pick has nobody (standing, adjacent,
+    `canBeThrown`): Rust `has_team_mate_to_throw`, Java `eligibleFor` over the new
+    `throwTeamMateTargets`. Test `throw_team_mate_needs_an_adjacent_throwable_team_mate`. Gate 120/120
+    (chaos_pact, ogre, wood_elf, halfling × 3 editions, 10 fresh seeds each, steps, reports,
+    events, stack identical); throwTeamMateRoll still fires in chaos_pact / ogre / halfling in all
+    three editions; wood_elf has none (nothing throwable).
 - [ ] **R3.3 Kick-off placements and non-regular turns** (Q2.4): Quick Snap, Solid Defence, High
   Kick, Perfect Defence, Charge, and real movement in Blitz! / Pass Block / Kick-off Return turns
   (today: one player activated, then deselected). Live stub *(verify)*:

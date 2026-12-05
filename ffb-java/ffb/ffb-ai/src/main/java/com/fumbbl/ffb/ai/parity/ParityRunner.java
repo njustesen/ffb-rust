@@ -4118,6 +4118,23 @@ public class ParityRunner {
             MatchRunner.inject(gameState, new ClientCommandActingPlayer(null, null, false));
             return;
         }
+        List<Player<?>> targets = throwTeamMateTargets(game, playerId, coord);
+        if (targets.isEmpty()) {
+            MatchRunner.inject(gameState, new ClientCommandActingPlayer(null, null, false));
+            return;
+        }
+        int idx = (int) Long.remainderUnsigned(actionRng.nextLong(), targets.size());
+        String thrownId = targets.get(idx).getId();
+        sendThrowTeamMateCommand(game, gameState, playerId, thrownId, targets.size(), idx);
+    }
+
+    /**
+     * The players {@link #sendThrowTeamMateAction} may throw (or kick): standing, adjacent team-mates
+     * that {@code canBeThrown()}, coordinate-sorted. The heuristic's eligible list drops a Throw /
+     * Kick Team-Mate declaration when this is empty (R3.2b / BACKLOG E13), as Rust's does.
+     */
+    private List<Player<?>> throwTeamMateTargets(Game game, String playerId, FieldCoordinate coord) {
+        FieldModel fm = game.getFieldModel();
         Team team = game.isHomePlaying() ? game.getTeamHome() : game.getTeamAway();
         List<Player<?>> targets = new ArrayList<>();
         for (Player<?> tp : team.getPlayers()) {
@@ -4136,12 +4153,11 @@ public class ParityRunner {
             }
         }
         sortPlayersByCoordinate(targets, fm);
-        if (targets.isEmpty()) {
-            MatchRunner.inject(gameState, new ClientCommandActingPlayer(null, null, false));
-            return;
-        }
-        int idx = (int) Long.remainderUnsigned(actionRng.nextLong(), targets.size());
-        String thrownId = targets.get(idx).getId();
+        return targets;
+    }
+
+    private void sendThrowTeamMateCommand(Game game, GameState gameState, String playerId,
+            String thrownId, int n, int idx) {
         // A KICK declares through this same command — StepInitSelecting reads
         // ClientCommandThrowTeamMate.isKicked() and publishes IS_KICKED_PLAYER, which is how
         // StepEndSelecting learns to build the TTM sequence as a kick. Sending the command without
@@ -4152,7 +4168,7 @@ public class ParityRunner {
         PlayerAction declared = (ap == null) ? null : ap.getPlayerAction();
         boolean kicked = declared == PlayerAction.KICK_TEAM_MATE
             || declared == PlayerAction.KICK_TEAM_MATE_MOVE;
-        if (DEBUG) System.err.println("JAVA_TTM pid=" + playerId + " N=" + targets.size() + " idx=" + idx
+        if (DEBUG) System.err.println("JAVA_TTM pid=" + playerId + " N=" + n + " idx=" + idx
             + " thrown=" + thrownId + " kicked=" + kicked);
         MatchRunner.inject(gameState,
             new com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate(playerId, thrownId, kicked));
@@ -5039,6 +5055,14 @@ public class ParityRunner {
             boolean prone = st.getBase() == PlayerState.PRONE;
             List<String> actions = new ArrayList<>();
             for (PlayerAction a : filterStaleActions(game, pid, (PlayerAction[]) entry[1])) {
+                // R3.2b / BACKLOG E13: a Throw / Kick Team-Mate with no throwable team-mate next
+                // to him would be deselected the moment sendThrowTeamMateAction finds no target;
+                // it is not a declaration the agent can make. Rust's heuristic drops it the same.
+                if ((a == PlayerAction.THROW_TEAM_MATE || a == PlayerAction.THROW_TEAM_MATE_MOVE
+                        || a == PlayerAction.KICK_TEAM_MATE || a == PlayerAction.KICK_TEAM_MATE_MOVE)
+                        && throwTeamMateTargets(game, pid, c).isEmpty()) {
+                    continue;
+                }
                 actions.add(nameForAgent(a));
             }
             if (actions.isEmpty()) {
