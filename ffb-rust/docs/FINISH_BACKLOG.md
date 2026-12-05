@@ -240,9 +240,10 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
 - [~] **R2.1 State hash.** Split 2026-12-05 into one sub-item per group below, each a new part
   in both `state_string` and `ParityRunner.stateString` / `stateHash` in one commit, a unit test
   on the part, the smoke on a freshly built harness jar (copied to `D:/ffb_star/bin/`):
-  **R2.1a TurnData done** (` td` part, jar `ffb-ai-r21a.jar`, smoke 30/30). Next R2.1b
-  (TeamResult / PlayerResult), then InducementSet cards / stars / prayers, Game, ActingPlayer,
-  FieldModel, Player. Add what it omits, both sides (`crates/ffb-model/src/util/
+  **R2.1a TurnData done** (` td` part, jar `ffb-ai-r21a.jar`, smoke 30/30); **R2.1b
+  TeamResult done** (` tr`, `ffb-ai-r21b.jar`, 30/30); **R2.1c PlayerResult done** (`,r` on each
+  player part, `ffb-ai-r21c.jar`, 35/35; send-to-box-by id left out, ids differ). Next R2.1d
+  InducementSet cards / stars / prayers, then Game, ActingPlayer, FieldModel, Player. Add what it omits, both sides (`crates/ffb-model/src/util/
   state_hash.rs`, `ParityRunner.java` `recordStep`):
   - TurnData: ttm / ktm / bomb / punt / secureTheBall / reRoll used, coachBanned, turnStarted,
     firstTurnAfterKickoff, singleUseReRolls, the one-drive re-roll buckets, wandering
