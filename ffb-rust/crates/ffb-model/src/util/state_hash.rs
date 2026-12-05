@@ -91,6 +91,11 @@ pub fn state_string(game: &Game) -> String {
     s.push_str(&team_result_part(&game.game_result.home));
     s.push(',');
     s.push_str(&team_result_part(&game.game_result.away));
+    // R2.1d: cards, star players, prayers. Must match ParityRunner.cardPart.
+    s.push_str(" ic");
+    s.push_str(&card_part(&game.turn_data_home.inducement_set));
+    s.push(',');
+    s.push_str(&card_part(&game.turn_data_away.inducement_set));
     s.push_str(" k");
     match game.field_model.bomb_coordinate {
         None => s.push('-'),
@@ -250,6 +255,14 @@ fn turn_data_part(td: &crate::model::turn_data::TurnData) -> String {
         td.plague_doctors, td.leader_state.name())
 }
 
+/// FINISH_BACKLOG R2.1d: available / active / deactivated cards, star position ids, prayers, each
+/// sorted and `;`-joined (`-` when empty), `/`-joined. Byte-identical with `ParityRunner.cardPart`.
+fn card_part(set: &crate::model::inducement_set::InducementSet) -> String {
+    let join = |mut v: Vec<&str>| { v.sort(); if v.is_empty() { "-".to_string() } else { v.join(";") } };
+    format!("{}/{}/{}/{}/{}", join(set.get_available_cards()), join(set.get_active_cards()),
+        join(set.get_deactivated_cards()), join(set.get_star_player_position_ids()), join(set.get_prayers()))
+}
+
 /// FINISH_BACKLOG R2.1b: a team's TeamResult, `:`-joined in `ParityRunner.teamResultPart`'s order.
 fn team_result_part(tr: &crate::model::game_result::TeamResult) -> String {
     [tr.score, tr.fame, tr.spectators, tr.winnings, tr.fan_factor_modifier, tr.dedicated_fans_modifier,
@@ -380,6 +393,17 @@ mod tests {
         let before = state_hash(&g);
         g.game_result.home.player_result_mut("p1").turns_played = 3;
         assert_ne!(state_hash(&g), before);
+    }
+
+    /// R2.1d: cards, star players and prayers are in the state (`ParityRunner.cardPart`).
+    #[test]
+    fn cards_stars_and_prayers_are_part_of_the_state() {
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        assert!(state_string(&g).contains(" ic-/-/-/-/-,-/-/-/-/-"));
+        g.turn_data_home.inducement_set.add_prayer("IRON_MAN");
+        g.turn_data_home.inducement_set.add_star_player_position_id("star.b");
+        g.turn_data_home.inducement_set.add_star_player_position_id("star.a");
+        assert!(state_string(&g).contains(" ic-/-/-/star.a;star.b/IRON_MAN,-/-/-/-/-"), "{}", state_string(&g));
     }
 
     #[test]
