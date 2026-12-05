@@ -765,6 +765,27 @@ cards, option switches), with the mechanic counted in both engines.
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:
   `step/bb2020/start/step_buy_cards_and_inducements.rs:189,394`,
   `step/bb2016/step_init_inducement.rs:143`, `step/bb2020/inducements/step_init_inducement.rs:81`.
+  Verified 2026-12-05: Java bb2020 `Cards` is an empty set (`inducement/bb2020/Cards.java`, 17
+  lines), so the bb2020 stubs are Java-faithful; the work is bb2016. Present already: the 24
+  cards' names / targets / durations, `java_card_enhancements` + `java_add_card` (activation
+  skills, properties, stat modifiers), the card roll modifiers (`card_roll_modifiers.rs`), the 8
+  handlers, StepPlayCard, `util_server_cards`. Split (HARDENING Q3.3a survey, JD-003 decision):
+  - [x] **R3.5a Card model** (2026-12-05): `Card` gains Java's short name, type, phases and
+    description (`inducement/Card.java` fields, serde-defaulted for the replay JSON); the 24
+    bb2016 cards carry their constructor arguments in declaration order, and Gikta's Strength
+    of da Bear is now `remainsInPlay` (Rust had false). Tests `only_gikta_remains_in_play`,
+    `types_phases_short_names_and_descriptions_match_java` (phase census 8/9/6/4/2/1). Smoke
+    15/15.
+  - [ ] **R3.5b Playable cards**: bb2016 `findPlayableCards` in the live StepInitInducement for
+    each phase window, `card_id` in its command, the Card sequence pushed.
+  - [ ] **R3.5c Activation and deactivation**: `activate_card` / `deactivate_card` apply the
+    enhancements, ReportCardDeactivated, until-used deactivation (Lucky Charm,
+    `InjuryResult.java:189`), duration expiry, `keep_deactivated_card`.
+  - [ ] **R3.5d Harness fixed hands**: `FFB_CARDS=<name,...>` hands both teams the cards before
+    kick-off (both harnesses), one card / target rule in both agents; gate per card.
+  - [ ] **R3.5e Buy and draw**: CardDeck + drawCard over the declaration order (JD-003), agents
+    buy under the bias; gate the buy up to the draw.
+  - [ ] **R3.5f Cards in the state hash.**
 - [ ] **R3.6 Game options and endings** (Q3.1, Q3.8): overtime, golden goal, penalty shoot-out,
   concession, timeout and illegal procedure, `ASK_FOR_KICK_AFTER_ROLL`, `ALLOW_KTM_REROLL`,
   `EXTRA_MVP`, petty cash that transfers gold, end-game steps (winnings, fan factor, player loss)

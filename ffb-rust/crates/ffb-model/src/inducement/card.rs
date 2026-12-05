@@ -23,6 +23,18 @@ pub struct Card {
     /// specific `Card` instance opt in once a caller knows which card it's building.
     #[serde(default)]
     pub requires_blockable_player_selection: bool,
+    /// Java: `Card.getShortName()` (`fShortName`).
+    #[serde(default)]
+    pub short_name: String,
+    /// Java: `Card.getType().getName()` (`fType`): "magicItem" / "dirtyTrick" for bb2016.
+    #[serde(default)]
+    pub card_type: String,
+    /// Java: `Card.getPhases()` (`fPhases`) -- the windows in which the card may be played.
+    #[serde(default)]
+    pub phases: Vec<crate::enums::InducementPhase>,
+    /// Java: `Card.getDescription()` (`fDescription`).
+    #[serde(default)]
+    pub description: String,
 }
 
 impl Card {
@@ -34,7 +46,42 @@ impl Card {
             remains_in_play: false,
             target: CardTarget::default(),
             requires_blockable_player_selection: false,
+            short_name: String::new(),
+            card_type: String::new(),
+            phases: Vec::new(),
+            description: String::new(),
         }
+    }
+
+    /// Builder: Java's `Card(name, shortName, type, target, remainsInPlay, phases, duration,
+    /// description)` fields that `new` leaves empty.
+    pub fn with_java(mut self, short_name: &str, card_type: &str,
+                     phases: &[crate::enums::InducementPhase], description: &str) -> Self {
+        self.short_name = short_name.to_string();
+        self.card_type = card_type.to_string();
+        self.phases = phases.to_vec();
+        self.description = description.to_string();
+        self
+    }
+
+    /// Java: Card.getShortName()
+    pub fn get_short_name(&self) -> &str {
+        &self.short_name
+    }
+
+    /// Java: Card.getType().getName()
+    pub fn get_type_name(&self) -> &str {
+        &self.card_type
+    }
+
+    /// Java: Card.getPhases()
+    pub fn get_phases(&self) -> &[crate::enums::InducementPhase] {
+        &self.phases
+    }
+
+    /// Java: Card.getDescription()
+    pub fn get_description(&self) -> &str {
+        &self.description
     }
 
     /// Builder: set the duration.
