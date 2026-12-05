@@ -1,7 +1,7 @@
 /// 1:1 translation of `com.fumbbl.ffb.server.step.mixed.multiblock.StepDauntlessMultiple`.
 ///
 /// Rolls Dauntless for all current block targets (BB2020 + BB2025).
-/// Logic inlined from `AbstractStepModifierMultipleBlock` / `DauntlessBehaviour`.
+/// The roll is DauntlessBehaviour's AbstractStepModifierMultipleBlock (`DauntlessMultipleStepModifier`).
 ///
 /// For each target where the attacker's effective strength < defender strength:
 ///   - Roll D6 vs `minimum_roll_dauntless(effective_attacker_str, defender_str)`
@@ -11,17 +11,12 @@
 /// Client command `CLIENT_USE_RE_ROLL_FOR_TARGET(DAUNTLESS)` triggers a per-target re-roll;
 /// `CLIENT_PLAYER_CHOICE(LORD_OF_CHAOS)` chooses the single-use team re-roll player.
 use std::collections::HashMap;
-use ffb_mechanics::mechanics::minimum_roll_dauntless;
-use ffb_model::enums::{ReRollSource, SkillId};
+use ffb_model::enums::ReRollSource;
 use ffb_model::model::game::Game;
-use ffb_model::model::player::Player;
-use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
-use crate::dice_interpreter::DiceInterpreter;
-use crate::step::framework::{Step, StepOutcome, StepAction, StepId, StepParameter};
-use crate::step::mixed::multiblock::abstract_step_multiple::{build_reroll_prompt, AbstractStepMultiple, SingleReRollUseState};
-use crate::step::util_server_re_roll::use_reroll;
+use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
+use crate::step::mixed::multiblock::abstract_step_multiple::AbstractStepMultiple;
 
 /// Java: `StepDauntlessMultiple` (mixed/multiblock, BB2020 + BB2025).
 ///
@@ -59,178 +54,30 @@ impl StepDauntlessMultiple {
         }
     }
 
-    fn state(&mut self) -> &mut SingleReRollUseState {
-        &mut self.base.state
-    }
-
-    /// Java: `DauntlessBehaviour.canBeSkipped` — attacker does NOT have Dauntless skill.
-    ///
-    /// Returns true (skip) when the attacker lacks `canRollToMatchOpponentsStrength`.
-    fn can_be_skipped(attacker: &Player) -> bool {
-        !attacker.has_skill_property(NamedProperties::CAN_ROLL_TO_MATCH_OPPONENTS_STRENGTH)
-    }
-
-    /// Java: `DauntlessBehaviour.requiresRoll`.
-    ///
-    /// `effectiveStrength = max(1, attacker.strengthWithModifiers - 2)` (multi-block modifier).
-    /// Roll needed when: `effectiveStr < defStr AND effectiveStr + 6 > defStr`.
-    fn requires_roll(attacker: &Player, opponent: &Player) -> bool {
-        let effective_str = (attacker.strength_with_modifiers() - 2).max(1);
-        let def_str = opponent.strength_with_modifiers();
-        effective_str < def_str && effective_str + 6 > def_str
-    }
-
-    /// Java: `DauntlessBehaviour.minimumRoll` (multi-block context).
-    ///
-    /// `attackerBaseStr = max(1, attacker.strengthWithModifiers - 2)`
-    /// `defenderStr = opponent.strength` (multi-block defender modifier is 0 in BB2020/BB2025)
-    fn compute_min_roll(attacker: &Player, opponent: &Player) -> i32 {
-        let attacker_base_str = (attacker.strength_with_modifiers() - 2).max(1);
-        let defender_str = opponent.strength;
-        minimum_roll_dauntless(attacker_base_str, defender_str)
-    }
-
-    /// Java: `AbstractStepModifierMultipleBlock.roll` with DauntlessBehaviour's callbacks.
-    ///
-    /// On a failure, `UtilCards.getUnusedRerollSource(actingPlayer, DAUNTLESS)` gives an inline
-    /// re-roll (only Blind Rage registers one — the same hardcoded check as `step_dauntless.rs`):
-    /// report the failed roll, roll again, drop the target, report the ReRoll. Java only FINDS
-    /// that source and never marks it used. Then report the (final) roll — the multi-block
-    /// ReportDauntlessRoll names the target and carries its strengthWithModifiers.
-    fn roll(&mut self, game: &mut Game, rng: &mut GameRng, attacker_id: &str, target_id: &str,
-            min_roll: i32, re_rolling: bool, mut outcome: StepOutcome) -> StepOutcome {
-        use ffb_model::report::report_dauntless_roll::ReportDauntlessRoll;
-        use ffb_model::report::report_re_roll::ReportReRoll;
-        let target_strength = game.player(target_id).map(|p| p.strength_with_modifiers()).unwrap_or(0);
-        let mut roll = rng.d6();
-        let mut successful = DiceInterpreter::is_skill_roll_successful(roll, min_roll);
-        self.minimum_rolls.insert(target_id.to_string(), min_roll);
-
-        if !successful {
-            let has_blind_rage = game.player(attacker_id)
-                .map(|p| p.has_skill(SkillId::BlindRage) && !p.used_skills.contains(&SkillId::BlindRage))
-                .unwrap_or(false);
-            if has_blind_rage {
-                game.report_list.add(ReportDauntlessRoll::new(Some(attacker_id.to_string()), false,
-                    roll, min_roll, re_rolling, target_strength, Some(target_id.to_string())));
-                roll = rng.d6();
-                successful = roll >= min_roll;
-                self.block_targets.retain(|t| t != target_id);
-                game.report_list.add(ReportReRoll::new(Some(attacker_id.to_string()),
-                    ReRollSource::new("Blind Rage"), successful, min_roll));
-            }
-        }
-
-        game.report_list.add(ReportDauntlessRoll::new(Some(attacker_id.to_string()), successful,
-            roll, min_roll, re_rolling, target_strength, Some(target_id.to_string())));
-        if successful {
-            // Java: successFulRollCallback → publishParameter(PLAYER_ID_DAUNTLESS_SUCCESS)
-            self.block_targets.retain(|t| t != target_id);
-            outcome = outcome.publish(StepParameter::PlayerIdDauntlessSuccess(target_id.to_string()));
-        }
-        // Java: failedRollEffect → no-op for Dauntless
-        outcome
-    }
-
+    /// Java: `getGameState().executeStepHooks(this, state)` -- the skill's
+    /// AbstractStepModifierMultipleBlock (`skill_behaviour/mixed/abstract_step_modifier_multiple_block.rs`).
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        let attacker_id = match game.acting_player.player_id.clone() {
-            Some(id) => id,
-            None => return StepOutcome::next(),
+        use crate::skill_behaviour::mixed::abstract_step_modifier_multiple_block::MultipleRollsHookState;
+        let mut hs = MultipleRollsHookState {
+            goto_label_on_failure: String::new(),
+            block_targets: std::mem::take(&mut self.block_targets),
+            initial_count: self.initial_count,
+            first_run: self.first_run,
+            re_roll_target: self.re_roll_target.take(),
+            re_roll_source: self.re_roll_source.take(),
+            re_roll_available_against: std::mem::take(&mut self.re_roll_available_against),
+            minimum_rolls: std::mem::take(&mut self.minimum_rolls),
+            outcome: None,
         };
-
-        // Java: if (canBeSkipped(actingPlayer.getPlayer())) → NEXT_STEP
-        {
-            if let Some(attacker) = game.player(&attacker_id) {
-                if Self::can_be_skipped(attacker) {
-                    return StepOutcome::next();
-                }
-            }
-        }
-
-        if self.first_run {
-            self.first_run = false;
-            self.initial_count = self.block_targets.len();
-
-            // Collect targets requiring roll with their min rolls (to avoid borrow issues)
-            let targets_with_rolls: Vec<(String, i32)> = self.block_targets.iter()
-                .filter_map(|target_id| {
-                    let attacker = game.player(&attacker_id)?;
-                    let opponent = game.player(target_id)?;
-                    if Self::requires_roll(attacker, opponent) {
-                        Some((target_id.clone(), Self::compute_min_roll(attacker, opponent)))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-
-            // Update block_targets to only those requiring a roll
-            self.block_targets = targets_with_rolls.iter().map(|(id, _)| id.clone()).collect();
-
-            // Java: if (!state.blockTargets.isEmpty()) { actingPlayer.setHasBlocked(true); }
-            if !self.block_targets.is_empty() {
-                game.acting_player.has_blocked = true;
-            }
-
-            // Java: for (String targetId : ...) { roll(step, actingPlayer, targetId, false, ...) }
-            let mut outcome = StepOutcome::next();
-            for (target_id, min_roll) in targets_with_rolls {
-                outcome = self.roll(game, rng, &attacker_id, &target_id, min_roll, false, outcome);
-            }
-
-            // Java: state.reRollAvailableAgainst.addAll(state.blockTargets)
-            self.re_roll_available_against = self.block_targets.clone();
-
-            // Java: decideNextStep — offer the re-roll-choice dialog if any source is available.
-            match build_reroll_prompt(game, &attacker_id, "DAUNTLESS", &self.block_targets, &self.minimum_rolls, &self.re_roll_available_against) {
-                Some(prompt) => {
-                    self.re_roll_target = None;
-                    self.re_roll_source = None;
-                    outcome.action = StepAction::Continue;
-                    outcome.prompt = Some(prompt);
-                }
-                None => {
-                    // For Dauntless: no goToLabelOnFailure, unhandledTargetsCallback is empty → NEXT_STEP
-                }
-            }
-            return outcome;
-        }
-
-        // Java: `if (!StringTool.isProvided(state.reRollTarget) || state.reRollSource == null)
-        // nextStep(step, state);` — a declined dialog goes straight on, it is NOT re-offered.
-        // Re-running decideNextStep here re-raised the same dialog forever (a NO_PROGRESS abort:
-        // Grim Ironjaw's Multiple Block, dwarf vs slann_fumbbl bb2025 seed 1). For Dauntless
-        // nextStep is NEXT_STEP: the step's init never sets a failure label and both callbacks
-        // are no-ops.
-        let (target, source) = match (self.re_roll_target.clone(), self.re_roll_source.clone()) {
-            (Some(t), Some(s)) if !t.is_empty() => (t, s),
-            _ => return StepOutcome::next(),
-        };
-        let mut outcome = StepOutcome::next();
-        if use_reroll(game, &source, &attacker_id, rng) {
-            let min_roll = {
-                let attacker = game.player(&attacker_id);
-                let opponent = game.player(&target);
-                match (attacker, opponent) {
-                    (Some(a), Some(o)) => Self::compute_min_roll(a, o),
-                    _ => 6,
-                }
-            };
-            outcome = self.roll(game, rng, &attacker_id, &target, min_roll, true, outcome);
-        }
-        self.re_roll_available_against.retain(|t| t != &target);
-
-        // Java: decideNextStep — offer the re-roll-choice dialog again if a source remains.
-        match build_reroll_prompt(game, &attacker_id, "DAUNTLESS", &self.block_targets, &self.minimum_rolls, &self.re_roll_available_against) {
-            Some(prompt) => {
-                self.re_roll_target = None;
-                self.re_roll_source = None;
-                outcome.action = StepAction::Continue;
-                outcome.prompt = Some(prompt);
-            }
-            None => {}
-        }
-        outcome
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::DauntlessMultiple, &mut hs);
+        self.block_targets = hs.block_targets;
+        self.initial_count = hs.initial_count;
+        self.first_run = hs.first_run;
+        self.re_roll_target = hs.re_roll_target;
+        self.re_roll_source = hs.re_roll_source;
+        self.re_roll_available_against = hs.re_roll_available_against;
+        self.minimum_rolls = hs.minimum_rolls;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -290,6 +137,8 @@ impl Step for StepDauntlessMultiple {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skill_behaviour::mixed::abstract_step_modifier_multiple_block::AbstractStepModifierMultipleBlock;
+    use crate::skill_behaviour::mixed::dauntless_behaviour::DauntlessMultipleStepModifier;
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::{Rules, PlayerState as PS, PS_STANDING, SkillId};
     use ffb_model::model::player::Player;
@@ -432,7 +281,7 @@ mod tests {
         // effective_str = max(1, 3-2) = 1; defender_str = 5 → 1 < 5 AND 1+6=7 > 5 → true
         let attacker = Player { strength: 3, ..Default::default() };
         let opponent = Player { strength: 5, ..Default::default() };
-        assert!(StepDauntlessMultiple::requires_roll(&attacker, &opponent));
+        assert!(DauntlessMultipleStepModifier.requires_roll(&make_game(), &attacker, &opponent));
     }
 
     #[test]
@@ -440,7 +289,7 @@ mod tests {
         // effective_str = 1; defender_str = 7 → 1+6=7 not > 7 → false
         let attacker = Player { strength: 3, ..Default::default() };
         let opponent = Player { strength: 7, ..Default::default() };
-        assert!(!StepDauntlessMultiple::requires_roll(&attacker, &opponent));
+        assert!(!DauntlessMultipleStepModifier.requires_roll(&make_game(), &attacker, &opponent));
     }
 
     #[test]
@@ -448,7 +297,7 @@ mod tests {
         // effective = max(1, 3-2) = 1, defender_str = 4 → min(6, 4-1+1) = 4
         let attacker = Player { strength: 3, ..Default::default() };
         let opponent = Player { strength: 4, ..Default::default() };
-        assert_eq!(StepDauntlessMultiple::compute_min_roll(&attacker, &opponent), 4);
+        assert_eq!(DauntlessMultipleStepModifier.minimum_roll(&make_game(), &attacker, &opponent), 4);
     }
 
     fn seed_for_d6(target: i32) -> u64 {

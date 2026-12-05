@@ -16,6 +16,9 @@ impl FoulAppearanceBehaviour {
     pub fn register_into(registry: &mut SkillRegistry) {
         let mut sb = SbContainer::new();
         sb.register_step_modifier(Box::new(FoulAppearanceStepModifier));
+        // Java bb2020 :122: the same AbstractStepModifierMultipleBlock as bb2025's.
+        sb.register_step_modifier(Box::new(
+            crate::skill_behaviour::bb2025::foul_appearance_behaviour::FoulAppearanceMultipleStepModifier));
         registry.register(SkillId::FoulAppearance, sb);
     }
 }

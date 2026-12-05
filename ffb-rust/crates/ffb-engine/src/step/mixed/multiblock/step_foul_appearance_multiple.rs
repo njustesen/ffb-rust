@@ -1,7 +1,7 @@
 /// 1:1 translation of `com.fumbbl.ffb.server.step.mixed.multiblock.StepFoulAppearanceMultiple`.
 ///
 /// Rolls Foul Appearance for all current block targets (BB2020 + BB2025).
-/// Logic inlined from `AbstractStepModifierMultipleBlock` / `FoulAppearanceBehaviour`.
+/// The roll is FoulAppearanceBehaviour's AbstractStepModifierMultipleBlock (`FoulAppearanceMultipleStepModifier`).
 ///
 /// For each target with `forceRollBeforeBeingBlocked`:
 ///   - Roll D6; success (>=2) → attacker may block them (removed from blockTargets)
@@ -11,18 +11,12 @@
 /// Client command `CLIENT_USE_RE_ROLL_FOR_TARGET(FOUL_APPEARANCE)` triggers a re-roll;
 /// `CLIENT_PLAYER_CHOICE(LORD_OF_CHAOS)` chooses the single-use re-roll player.
 use std::collections::HashMap;
-use ffb_mechanics::mechanics::minimum_roll_resisting_foul_appearance;
 use ffb_model::enums::ReRollSource;
 use ffb_model::model::game::Game;
-use ffb_model::model::player::Player;
-use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::util::rng::GameRng;
-use ffb_model::util::util_cards::UtilCards;
 use crate::action::Action;
-use crate::dice_interpreter::DiceInterpreter;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::mixed::multiblock::abstract_step_multiple::{build_reroll_prompt, AbstractStepMultiple, SingleReRollUseState};
-use crate::step::util_server_re_roll::use_reroll;
+use crate::step::mixed::multiblock::abstract_step_multiple::AbstractStepMultiple;
 
 /// Java: `StepFoulAppearanceMultiple` (mixed/multiblock, BB2020 + BB2025).
 ///
@@ -64,158 +58,31 @@ impl StepFoulAppearanceMultiple {
         }
     }
 
-    fn state(&mut self) -> &mut SingleReRollUseState {
-        &mut self.base.state
-    }
-
-    /// Java: `FoulAppearanceBehaviour.canBeSkipped` — attacker has a skill cancelling FA.
-    fn can_be_skipped(attacker: &Player, rules: ffb_model::enums::Rules) -> bool {
-        UtilCards::has_skill_to_cancel_property_in(attacker, rules,NamedProperties::FORCE_ROLL_BEFORE_BEING_BLOCKED)
-    }
-
-    /// Java: `FoulAppearanceBehaviour.requiresRoll` — opponent has FA property.
-    fn requires_roll(opponent: &Player) -> bool {
-        UtilCards::has_skill_with_property(opponent, NamedProperties::FORCE_ROLL_BEFORE_BEING_BLOCKED)
-    }
-
+    /// Java: `getGameState().executeStepHooks(this, state)` -- the skill's
+    /// AbstractStepModifierMultipleBlock (`skill_behaviour/mixed/abstract_step_modifier_multiple_block.rs`).
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        let attacker_id = match game.acting_player.player_id.clone() {
-            Some(id) => id,
-            None => return StepOutcome::next(),
+        use crate::skill_behaviour::mixed::abstract_step_modifier_multiple_block::MultipleRollsHookState;
+        let mut hs = MultipleRollsHookState {
+            goto_label_on_failure: std::mem::take(&mut self.goto_label_on_failure),
+            block_targets: std::mem::take(&mut self.block_targets),
+            initial_count: self.initial_count,
+            first_run: self.first_run,
+            re_roll_target: self.re_roll_target.take(),
+            re_roll_source: self.re_roll_source.take(),
+            re_roll_available_against: std::mem::take(&mut self.re_roll_available_against),
+            minimum_rolls: std::mem::take(&mut self.minimum_rolls),
+            outcome: None,
         };
-
-        // Java: if (canBeSkipped(actingPlayer.getPlayer())) → NEXT_STEP
-        {
-            if let Some(attacker) = game.player(&attacker_id) {
-                if Self::can_be_skipped(attacker, game.rules) {
-                    return StepOutcome::next();
-                }
-            }
-        }
-
-        let min_roll = minimum_roll_resisting_foul_appearance();
-
-        if self.first_run {
-            // Java: state.firstRun = false; state.initialCount = state.blockTargets.size()
-            self.first_run = false;
-            self.initial_count = self.block_targets.len();
-
-            // Java: filter blockTargets to only those requiring a roll
-            let needs_roll: Vec<String> = self.block_targets.iter()
-                .filter(|target_id| {
-                    game.player(target_id)
-                        .map(|opp| Self::requires_roll(opp))
-                        .unwrap_or(false)
-                })
-                .cloned()
-                .collect();
-
-            self.block_targets = needs_roll;
-
-            // Java: if (!state.blockTargets.isEmpty()) { actingPlayer.setHasBlocked(true); }
-            if !self.block_targets.is_empty() {
-                game.acting_player.has_blocked = true;
-            }
-
-            // Java: for (String targetId : ...) { roll(step, actingPlayer, targetId, false, ...) }
-            // Java's `roll()` also tries an immediate auto-reroll on failure via
-            // `UtilCards.getUnusedRerollSource(actingPlayer, FOUL_APPEARANCE)` — no skill in this
-            // codebase registers a reroll source for `ReRolledActions.FOUL_APPEARANCE` (confirmed
-            // by grepping `ffb-common/.../skill/` for it), so that branch is correctly always a
-            // no-op here; not implemented as active code since there is nothing to trigger it.
-            let targets_to_roll: Vec<String> = self.block_targets.clone();
-            for target_id in targets_to_roll {
-                self.roll(game, rng, &attacker_id, &target_id, min_roll, false);
-            }
-
-            // Java: state.reRollAvailableAgainst.addAll(state.blockTargets)
-            self.re_roll_available_against = self.block_targets.clone();
-
-            self.decide_next_step(game, &attacker_id)
-        } else {
-            // Java: `if (!StringTool.isProvided(state.reRollTarget) || state.reRollSource == null)
-            // nextStep(step, state);` — a declined dialog resolves the remaining targets, it is NOT
-            // re-offered (re-offering looped forever on the harness's decline).
-            let (target, source) = match (self.re_roll_target.clone(), self.re_roll_source.clone()) {
-                (Some(t), Some(s)) if !t.is_empty() => (t, s),
-                _ => return self.handle_remaining(game),
-            };
-            if use_reroll(game, &source, &attacker_id, rng) {
-                self.roll(game, rng, &attacker_id, &target, min_roll, true);
-            }
-            self.re_roll_available_against.retain(|t| t != &target);
-            self.decide_next_step(game, &attacker_id)
-        }
-    }
-
-    /// Java: `AbstractStepModifierMultipleBlock.roll` with FoulAppearanceBehaviour's callbacks:
-    /// roll, record the minimum, report `ReportFoulAppearanceRoll(.., reRolling, null, target)`,
-    /// drop the target on success. The inline `getUnusedRerollSource(actingPlayer,
-    /// FOUL_APPEARANCE)` branch has no registered source in the skill data, so it never fires.
-    fn roll(&mut self, game: &mut Game, rng: &mut GameRng, attacker_id: &str, target_id: &str,
-            min_roll: i32, re_rolling: bool) {
-        let roll = rng.d6();
-        // Java: isSkillRollSuccessful(roll, minimumRoll) = roll==6 || (roll!=1 && roll>=min)
-        let successful = DiceInterpreter::is_skill_roll_successful(roll, min_roll);
-        self.minimum_rolls.insert(target_id.to_string(), min_roll);
-        game.report_list.add(ffb_model::report::report_foul_appearance_roll::ReportFoulAppearanceRoll::new(
-            Some(attacker_id.to_string()), successful, roll, min_roll, re_rolling, vec![],
-            Some(target_id.to_string())));
-        if successful {
-            // Java: state.blockTargets.remove(currentTargetId); successFulRollCallback (no-op for FA)
-            self.block_targets.retain(|t| t != target_id);
-        }
-        // client-only: failedRollEffect = SoundId.EW — no audio in headless engine
-    }
-
-    /// Java: `decideNextStep` — offer the re-roll-choice dialog if a source is available,
-    /// otherwise fall through to `nextStep` (`handle_remaining`).
-    fn decide_next_step(&mut self, game: &mut Game, attacker_id: &str) -> StepOutcome {
-        match build_reroll_prompt(game, attacker_id, "FOUL_APPEARANCE", &self.block_targets, &self.minimum_rolls, &self.re_roll_available_against) {
-            Some(prompt) => {
-                self.re_roll_target = None;
-                self.re_roll_source = None;
-                StepOutcome::cont().with_prompt(prompt)
-            }
-            None => self.handle_remaining(game),
-        }
-    }
-
-    /// Java: `nextStep()` — resolves outcome after all rolls are done.
-    ///
-    /// If goToLabelOnFailure set AND all targets still remain (all failed) → GOTO failure.
-    /// Otherwise: `unhandledTargetsCallback` (publish PLAYER_ID_TO_REMOVE) + NEXT_STEP.
-    fn handle_remaining(&mut self, game: &mut Game) -> StepOutcome {
-        if self.block_targets.is_empty() {
-            return StepOutcome::next();
-        }
-
-        if !self.goto_label_on_failure.is_empty() && self.block_targets.len() == self.initial_count {
-            // All required-roll targets failed — attacker is fully blocked. Java's nextStep also
-            // clears the selected stab/block bits of every remaining target on this branch.
-            for target_id in self.block_targets.clone() {
-                if let Some(state) = game.field_model.player_state(&target_id) {
-                    game.field_model.set_player_state(&target_id,
-                        state.change_selected_stab_target(false).change_selected_block_target(false));
-                }
-            }
-            StepOutcome::goto(&self.goto_label_on_failure.clone())
-        } else {
-            // Java: unhandledTargetsCallback — deselect remaining targets, publish PLAYER_ID_TO_REMOVE
-            let mut outcome = StepOutcome::next();
-            let remaining: Vec<String> = self.block_targets.drain(..).collect();
-            for target_id in remaining {
-                // Deselect block/stab target state bits in the field model
-                if let Some(state) = game.field_model.player_state(&target_id) {
-                    let new_state = state
-                        .change_selected_stab_target(false)
-                        .change_selected_block_target(false);
-                    game.field_model.set_player_state(&target_id, new_state);
-                }
-                outcome = outcome.publish(StepParameter::PlayerIdToRemove(target_id));
-            }
-            outcome
-        }
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::FoulAppearanceMultiple, &mut hs);
+        self.block_targets = hs.block_targets;
+        self.initial_count = hs.initial_count;
+        self.first_run = hs.first_run;
+        self.re_roll_target = hs.re_roll_target;
+        self.re_roll_source = hs.re_roll_source;
+        self.re_roll_available_against = hs.re_roll_available_against;
+        self.minimum_rolls = hs.minimum_rolls;
+        self.goto_label_on_failure = hs.goto_label_on_failure;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -393,7 +260,7 @@ mod tests {
         step.re_roll_available_against = vec!["def1".into()];
         // Simulate: still 1 target remaining (failed roll)
         // handle_remaining directly
-        let out = step.handle_remaining(&mut game);
+        let out = step.start(&mut game, &mut GameRng::new(0)); // a declined re-roll: Java nextStep
         assert_eq!(out.action, StepAction::GotoLabel);
     }
 
@@ -416,7 +283,7 @@ mod tests {
         step.block_targets = vec!["def_fa".into()];
         step.first_run = false;
         step.initial_count = 2; // 2 total originally
-        let out = step.handle_remaining(&mut game);
+        let out = step.start(&mut game, &mut GameRng::new(0)); // a declined re-roll: Java nextStep
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::PlayerIdToRemove(id) if id == "def_fa")));
     }

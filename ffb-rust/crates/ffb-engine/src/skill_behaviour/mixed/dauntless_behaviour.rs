@@ -3,9 +3,11 @@
 /// failed one, the team re-roll offer, and the Indomitable dialog after a success (the choice is
 /// resolved by `IndomitableBehaviour`, priority 3). `bb2016.DauntlessBehaviour` is its own class.
 ///
-/// The second Java modifier (StepDauntlessMultiple, the multi-block roll) is still in
-/// `step/mixed/multiblock/step_dauntless_multiple.rs`.
+/// The second Java modifier is the multi-block roll on StepDauntlessMultiple
+/// (`DauntlessMultipleStepModifier`, an AbstractStepModifierMultipleBlock).
 use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
+use crate::skill_behaviour::mixed::abstract_step_modifier_multiple_block::{AbstractStepModifierMultipleBlock, MultipleRollsHookState};
+use ffb_model::model::player::Player;
 use crate::model::step_modifier::StepModifierTrait;
 use crate::skill_behaviour::registry::SkillRegistry;
 use crate::step::action::block::step_dauntless::{DauntlessStatus, StepDauntlessHookState};
@@ -27,7 +29,63 @@ impl DauntlessBehaviour {
     pub fn register_into(registry: &mut SkillRegistry) {
         let mut sb = SbContainer::new();
         sb.register_step_modifier(Box::new(DauntlessStepModifier));
+        sb.register_step_modifier(Box::new(DauntlessMultipleStepModifier));
         registry.register(SkillId::Dauntless, sb);
+    }
+}
+
+/// Java: `new AbstractStepModifierMultipleBlock<StepDauntlessMultiple, StepStateMultipleRolls>()`.
+pub struct DauntlessMultipleStepModifier;
+
+impl StepModifierTrait for DauntlessMultipleStepModifier {
+    fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::DauntlessMultiple }
+
+    fn handle_execute_step(&self, game: &mut Game, rng: &mut GameRng, step_state: &mut dyn std::any::Any) -> bool {
+        let hs = step_state.downcast_mut::<MultipleRollsHookState>().expect("MultipleRollsHookState");
+        self.execute_multiple(game, rng, hs);
+        false
+    }
+}
+
+impl AbstractStepModifierMultipleBlock for DauntlessMultipleStepModifier {
+    fn re_rolled_action(&self) -> &'static str { "DAUNTLESS" }
+
+    /// Java: effectiveStrength = max(1, ST - 2); a roll when it is below the opponent's and within 6.
+    fn requires_roll(&self, _game: &Game, acting_player: &Player, opponent_player: &Player) -> bool {
+        let effective_strength = (acting_player.strength_with_modifiers() - 2).max(1);
+        let opponent_strength = opponent_player.strength_with_modifiers();
+        effective_strength < opponent_strength && effective_strength + 6 > opponent_strength
+    }
+
+    fn can_be_skipped(&self, _game: &Game, acting_player: &Player) -> bool {
+        !acting_player.has_skill_property(NamedProperties::CAN_ROLL_TO_MATCH_OPPONENTS_STRENGTH)
+    }
+
+    /// Java: minimumRollDauntless(attackerBaseStrength, opponent ST + multiBlockDefenderModifier()
+    /// (0 in bb2020 / bb2025)).
+    fn minimum_roll(&self, _game: &Game, acting_player: &Player, opponent_player: &Player) -> i32 {
+        let attacker_base_strength = (acting_player.strength_with_modifiers() - 2).max(1);
+        minimum_roll_dauntless(attacker_base_strength, opponent_player.strength)
+    }
+
+    /// Java: the multi-block ReportDauntlessRoll names its target and carries its strength.
+    fn add_report(&self, game: &mut Game, player_id: &str, may_block: bool, actual_roll: i32, minimum_roll: i32,
+                  re_rolling: bool, current_target_id: &str) {
+        let strength = game.player(current_target_id).map(|p| p.strength_with_modifiers()).unwrap_or(0);
+        game.report_list.add(ReportDauntlessRoll::new(Some(player_id.to_string()), may_block, actual_roll,
+            minimum_roll, re_rolling, strength, Some(current_target_id.to_string())));
+    }
+
+    /// Blind Rage, the only skill re-roll source for DAUNTLESS; Java only finds it, never marks it.
+    fn unused_re_roll_source(&self, game: &Game, acting_player_id: &str) -> Option<ReRollSource> {
+        game.player(acting_player_id)
+            .filter(|p| p.has_skill(SkillId::BlindRage) && !p.used_skills.contains(&SkillId::BlindRage))
+            .map(|_| ReRollSource::new("Blind Rage"))
+    }
+
+    /// Java: publishParameter(PLAYER_ID_DAUNTLESS_SUCCESS, successfulId).
+    fn successful_roll_callback(&self, outcome: StepOutcome, successful_id: &str) -> StepOutcome {
+        outcome.publish(StepParameter::PlayerIdDauntlessSuccess(successful_id.to_string()))
     }
 }
 

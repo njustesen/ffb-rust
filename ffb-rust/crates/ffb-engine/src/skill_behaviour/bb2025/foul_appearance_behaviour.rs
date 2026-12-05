@@ -1,9 +1,12 @@
 /// 1:1 translation of com.fumbbl.ffb.server.skillbehaviour.bb2025.FoulAppearanceBehaviour, its
 /// StepFoulAppearance hook (the mixed StepFoulAppearance of bb2020 / bb2025 only holds the state
 /// and calls the hooks). `bb2020.FoulAppearanceBehaviour` shares the body; the editions differ in
-/// `FoulAppearanceEdition`. The StepFoulAppearanceMultiple hook (AbstractStepModifierMultipleBlock)
-/// and bb2016's class are still carried by their steps (R4.3b).
+/// `FoulAppearanceEdition`. The second modifier is the multi-block roll on
+/// StepFoulAppearanceMultiple (`FoulAppearanceMultipleStepModifier`, an
+/// AbstractStepModifierMultipleBlock, the same in both editions).
 use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
+use crate::skill_behaviour::mixed::abstract_step_modifier_multiple_block::{AbstractStepModifierMultipleBlock, MultipleRollsHookState};
+use ffb_model::model::player::Player;
 use crate::model::step_modifier::StepModifierTrait;
 use crate::skill_behaviour::registry::SkillRegistry;
 use crate::step::mixed::step_foul_appearance::StepFoulAppearanceHookState;
@@ -40,12 +43,65 @@ impl FoulAppearanceBehaviour {
     pub fn register_into(registry: &mut SkillRegistry) {
         let mut sb = SbContainer::new();
         sb.register_step_modifier(Box::new(FoulAppearanceStepModifier));
+        sb.register_step_modifier(Box::new(FoulAppearanceMultipleStepModifier));
         registry.register(SkillId::FoulAppearance, sb);
     }
 }
 
 impl Default for FoulAppearanceBehaviour {
     fn default() -> Self { Self::new() }
+}
+
+/// Java (bb2020 :122, bb2025 :123): `new AbstractStepModifierMultipleBlock<StepFoulAppearanceMultiple,
+/// StepStateMultipleRolls>()`.
+pub struct FoulAppearanceMultipleStepModifier;
+
+impl StepModifierTrait for FoulAppearanceMultipleStepModifier {
+    fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::FoulAppearanceMultiple }
+
+    fn handle_execute_step(&self, game: &mut Game, rng: &mut GameRng, step_state: &mut dyn std::any::Any) -> bool {
+        let hs = step_state.downcast_mut::<MultipleRollsHookState>().expect("MultipleRollsHookState");
+        self.execute_multiple(game, rng, hs);
+        false
+    }
+}
+
+impl AbstractStepModifierMultipleBlock for FoulAppearanceMultipleStepModifier {
+    fn re_rolled_action(&self) -> &'static str { "FOUL_APPEARANCE" }
+
+    fn requires_roll(&self, _game: &Game, _acting_player: &Player, opponent_player: &Player) -> bool {
+        ffb_model::util::util_cards::UtilCards::has_skill_with_property(
+            opponent_player, NamedProperties::FORCE_ROLL_BEFORE_BEING_BLOCKED)
+    }
+
+    fn can_be_skipped(&self, game: &Game, acting_player: &Player) -> bool {
+        ffb_model::util::util_cards::UtilCards::has_skill_to_cancel_property_in(
+            acting_player, game.rules, NamedProperties::FORCE_ROLL_BEFORE_BEING_BLOCKED)
+    }
+
+    fn minimum_roll(&self, _game: &Game, _acting_player: &Player, _opponent_player: &Player) -> i32 {
+        ffb_mechanics::mechanics::minimum_roll_resisting_foul_appearance()
+    }
+
+    /// Java: new ReportFoulAppearanceRoll(playerId, mayBlock, actualRoll, minimumRoll, reRolling, null, currentTargetId)
+    fn add_report(&self, game: &mut Game, player_id: &str, may_block: bool, actual_roll: i32, minimum_roll: i32,
+                  re_rolling: bool, current_target_id: &str) {
+        game.report_list.add(ffb_model::report::report_foul_appearance_roll::ReportFoulAppearanceRoll::new(
+            Some(player_id.to_string()), may_block, actual_roll, minimum_roll, re_rolling, vec![],
+            Some(current_target_id.to_string())));
+    }
+
+    /// Java: every remaining target is deselected and published as PLAYER_ID_TO_REMOVE.
+    fn unhandled_targets_callback(&self, game: &mut Game, hs: &MultipleRollsHookState, mut outcome: StepOutcome) -> StepOutcome {
+        for target in hs.block_targets.clone() {
+            if let Some(state) = game.field_model.player_state(&target) {
+                game.field_model.set_player_state(&target,
+                    state.change_selected_stab_target(false).change_selected_block_target(false));
+            }
+            outcome = outcome.publish(StepParameter::PlayerIdToRemove(target));
+        }
+        outcome
+    }
 }
 
 pub struct FoulAppearanceStepModifier;

@@ -1,4 +1,5 @@
 pub mod abstract_dodging_behaviour;
+pub mod abstract_step_modifier_multiple_block;
 pub mod armour_increase_behaviour;
 pub mod blind_rage_behaviour;
 pub mod dauntless_behaviour;
