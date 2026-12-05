@@ -597,14 +597,24 @@ cards, option switches), with the mechanic counted in both engines.
   concession, timeout and illegal procedure, `ASK_FOR_KICK_AFTER_ROLL`, `ALLOW_KTM_REROLL`,
   `EXTRA_MVP`, petty cash that transfers gold, end-game steps (winnings, fan factor, player loss)
   in the hash via R2.1.
-- [ ] **R3.7 Squads for what nothing fields or fires.** Read 2026-12-05 against the decisions
-  already taken: the eight bb2016 skills below are on no bb2016 roster or star in this repo's
-  data (checked again), and the user ruled on 2026-11-20/21 (BACKLOG.md :10212-10252) that they
-  are not bb2016 (LRB6/CRP) skills, so they are not counted and no roster is invented; bb2020
-  Piling On is likewise on no bb2020 roster or star. The Ballista and Unsteady are green by the
-  2026-11-21 ruling ("if the two engines agree on the skill, it is green"). What is left: bb2025
-  Insignificant (snotling, underworld), Eye Gouge (reserve zombie), Indomitable / Putrid
-  Regurgitation (star specials) fired in a gate, and the rare star specials. Original text:
+- [x] **R3.7 Squads for what nothing fields or fires** (closed 2026-12-05, no code change).
+  Read against the decisions already taken: the eight bb2016 skills below are on no bb2016
+  roster or star in this repo's data (checked again), and the user ruled on 2026-11-20/21
+  (BACKLOG.md :10212-10252) that they are not bb2016 (LRB6/CRP) skills, so they are not counted
+  and no roster is invented; this also makes the four bb2016 KTM steps Java-unreachable (R1.3).
+  bb2020 Piling On is on no bb2020 roster or star (and registers no property); bb2016 Piling On
+  is fielded and both branches are played (R3.2i). The Ballista and Unsteady are green by the
+  2026-11-21 ruling ("if the two engines agree on the skill, it is green"). Gate with the bias
+  (fresh seeds, all green): snotling, underworld, necromantic, undead bb2025 60/60, amazon v
+  human with Karla Von Kill 15/15, chaos v chaos_pact with Bilerot 15/15. Eye Gouge fires in 23
+  of 30 necromantic / undead games, 74 uses, identical in both report streams (the "reserve
+  zombie" note was stale: six zombies are fielded; the skill counter does not key it);
+  Indomitable fired (1 game), Putrid Regurgitation in 15 of 15. bb2025 Insignificant has no
+  property and no behaviour in Java (`skill/bb2025/Insignificant.java` only), so it is green
+  fielded (house rule), and snotling / underworld field it. Positionals: a script over every
+  team spec shows every roster position fielded by some squad in all three editions; the only
+  gaps are mutually exclusive Big Guys, each covered by its variant squad
+  (`ROSTER_PROVENANCE_BB2020.md` §5.1 is out of date). Original text:
   bb2016 Disposable, Fan Favourite, Kick
   Team-Mate (makes the four KTM steps reachable), Monstrous Mouth, Swarming, Swoop, Timmm-ber,
   Weeping Dagger; bb2020 Piling On; bb2025 The Ballista, Unsteady, Insignificant; Q3.9's bb2016
