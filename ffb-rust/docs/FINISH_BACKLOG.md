@@ -658,7 +658,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     name; test from `ClientCommandUseSkill.toJsonValue`. Read through 2026-12-05 (70 lines): 22
     stale, 36 GUI-only, two real gaps, both in translated but unwired client code (nothing outside
     `ffb-client` drives it today except `connection::ServerConnection`):
-    - [~] **R4.6e1** the logic plugins (`client/state/logic/plugin/*`, `logic_plugin_factory.rs`)
+    - [x] **R4.6e1** the logic plugins (`client/state/logic/plugin/*`, `logic_plugin_factory.rs`)
       are never resolved. **12-05:** `playerCanNotMove` wired (the edition's base / block plugin,
       as `LogicPluginFactory.initialize` selects; a rooted / pinned player is offered Blitz again,
       test from `LogicModule.isBlitzActionAvailable`). **12-05, move plugin:** `MoveLogicModule`
@@ -669,9 +669,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       ported; `Player.hasActiveEnhancement(property)` read under the edition's skill name, as
       the server sources it), and five modules that hard-coded "not active" read it (hand-over,
       pass, punt, foul, blitz). Tests: bb2025 offers Incorporeal and marks it active, not after
-      moving; the mixed plugin never offers it. Left: the block-extension plugin's
-      `availableActions` / `performAvailableAction` / `actionContext` (bb2025 Chomp), and the
-      base plugin's. Was: the plugins' `availableActions` /
+      moving; the mixed plugin never offers it. **Closed 12-05, block plugin:**
+      `BlockLogicExtension` delegates to the game's block plugin (`block_plugin_for(rules)`) at
+      Java's five sites (`availableActions`, `actionContext`, `blockActionContext`,
+      `performAvailableAction`, `playerCanNotMove`, the last now the BLOCK plugin as in Java,
+      not the base one); bb2025 offers CHOMP (`isChompAvailable`) and blocks with chomp, mixed
+      offers THEN_I_STARTED_BLASTIN. The base plugin has only `playerCanNotMove` (wired). Test:
+      CHOMP in bb2025's block context, not bb2020's. Was: the plugins' `availableActions` /
       `performAvailableAction` / `actionContext`, so bb2025 Chomp and Incorporeal still never
       appear (Java `LogicModule.java:351`, `BlockLogicExtension.java:28-189`,
       `MoveLogicModule.java:34-463`, the bb2025 / mixed plugins).

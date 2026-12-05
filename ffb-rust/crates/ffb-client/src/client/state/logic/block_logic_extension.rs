@@ -3,10 +3,8 @@
 //! Java's `BlockLogicExtension` is a `LogicModule` subclass used as a shared "block sub-logic"
 //! mixed into other logic modules (edition-specific block/blitz logic modules, a later batch).
 //! Its constructor resolves a `BlockLogicExtensionPlugin` via `LogicPluginFactory`
-//! (translated: `client/factory/logic_plugin_factory.rs`), but only `playerCanNotMove` is
-//! resolved through it so far (`plugin_player_can_not_move`); the plugin's other calls are
-//! FINISH_BACKLOG R4.6e1. Every call site that would delegate to `plugin.xxx(...)` is left with a
-//! `// java: plugin — gap` comment and a conservative fallback (empty/no-op/pass-through).
+//! (translated: `client/factory/logic_plugin_factory.rs`); here it is resolved from the game's
+//! rules at each call (`block_plugin_for`), the factory's choice for that game.
 //!
 //! Other documented gaps:
 //! - `player.getSkillWithProperty(property)` returns a full `Skill` in Java; the Rust `Player`
@@ -43,6 +41,7 @@ use crate::client::state::logic::logic_module::{
     is_look_into_my_eyes_available_ap, is_raiding_party_available_ap, is_treacherous_available_ap,
     is_wisdom_available_ap, is_zoat_gaze_available_ap, LogicModule,
 };
+use crate::client::state::logic::plugin::block_logic_extension_plugin::block_plugin_for;
 
 /// java: `player.getSkillWithProperty(property)` — see module doc gap.
 fn skill_placeholder(id: ffb_model::enums::SkillId) -> Skill {
@@ -50,9 +49,9 @@ fn skill_placeholder(id: ffb_model::enums::SkillId) -> Skill {
 }
 
 /// java: `plugin.playerCanNotMove(playerState)` — the BLOCK plugin of the game's edition
-/// (bb2025 `isPinned`, mixed `isRooted`, the same test as the base plugin's).
+/// (bb2025 `isPinned`, mixed `isRooted`).
 fn plugin_player_can_not_move(rules: ffb_model::enums::Rules, player_state: Option<PlayerState>) -> bool {
-    player_state.map(|s| crate::client::state::logic::logic_module::plugin_player_can_not_move(rules, s)).unwrap_or(false)
+    player_state.is_some_and(|s| block_plugin_for(rules).player_can_not_move(s))
 }
 
 /// 1:1 translation of the `BlockLogicExtension` class.
@@ -110,9 +109,11 @@ impl BlockLogicExtension {
         }
         action_context.add_action(ClientAction::BLOCK);
 
-        // java: plugin.blockActionContext(actingPlayer, multiBlock, actionContext, this) — gap;
-        // pass through unchanged.
-        action_context
+        // java: `return plugin.blockActionContext(actingPlayer, multiBlock, actionContext, this)`.
+        match client.game() {
+            Some(game) => block_plugin_for(game.rules).block_action_context(acting_player, multi_block, action_context, game),
+            None => action_context,
+        }
     }
 
     /// java: `public void performAvailableAction(Player<?> player, ClientAction action)`.
@@ -211,7 +212,16 @@ impl BlockLogicExtension {
                 }
             }
             _ => {
-                // java: plugin.performAvailableAction(action, actingPlayer, this, communication, player) — gap.
+                // java: `plugin.performAvailableAction(action, actingPlayer, this, communication, player)`.
+                if let Some(game) = client.game().cloned() {
+                    block_plugin_for(game.rules).perform_available_action(
+                        action,
+                        &acting_player,
+                        &game,
+                        client.communication_mut(),
+                        player,
+                    );
+                }
             }
         }
     }
@@ -412,7 +422,10 @@ impl LogicModule for BlockLogicExtension {
         actions.insert(ClientAction::BLACK_INK);
         actions.insert(ClientAction::BREATHE_FIRE);
         actions.insert(ClientAction::AUTO_GAZE_ZOAT);
-        // java: plugin.availableActions() — gap, contributes nothing extra.
+        // java: `addAll(plugin.availableActions())`. Built without a game, so both editions'
+        // plugin actions are listed; the game's plugin acts only on its own.
+        actions.insert(ClientAction::CHOMP);
+        actions.insert(ClientAction::THEN_I_STARTED_BLASTIN);
         actions
     }
 
@@ -444,9 +457,8 @@ impl LogicModule for BlockLogicExtension {
         if is_zoat_gaze_available_ap(game, acting_player) {
             action_context.add_action(ClientAction::AUTO_GAZE_ZOAT);
         }
-        // java: plugin.actionContext(actingPlayer, actionContext, this) — gap; pass through
-        // unchanged.
-        action_context
+        // java: `return plugin.actionContext(actingPlayer, actionContext, this)`.
+        block_plugin_for(game.rules).action_context(acting_player, action_context, game)
     }
 
     /// java: `public void performAvailableAction(Player<?> player, ClientAction action)` — the
@@ -578,6 +590,38 @@ mod tests {
         client.set_game(make_game());
         let ext = BlockLogicExtension::new();
         assert!(!ext.is_gored_available(&client));
+    }
+
+    fn client_with(game: Game) -> FantasyFootballClient {
+        let params = crate::client::client_parameters::ClientParameters::create_valid_params(&[
+            "-spectator".into(),
+            "-coach".into(),
+            "bob".into(),
+        ])
+        .unwrap();
+        let mut client = FantasyFootballClient::new(params);
+        client.set_game(game);
+        client
+    }
+
+    /// BlockLogicExtension.blockActionContext ends in `plugin.blockActionContext(..)`: the bb2025
+    /// plugin adds CHOMP for a player with canPinPlayers next to an unchomped blockable opponent
+    /// (LogicModule.isChompAvailable); the mixed plugin adds nothing.
+    #[test]
+    fn the_bb2025_block_plugin_offers_chomp() {
+        for (rules, offered) in [(Rules::Bb2025, true), (Rules::Bb2020, false)] {
+            let mut game = Game::new(make_team("home"), make_team("away"), rules);
+            add_player(&mut game, true, "h1", FieldCoordinate::new(5, 5));
+            add_player(&mut game, false, "a1", FieldCoordinate::new(6, 5));
+            game.team_home.players[0].add_skill(ffb_model::enums::SkillId::MonstrousMouth);
+            game.acting_player.player_id = Some("h1".into());
+            game.acting_player.player_action = Some(PlayerAction::Block);
+            let client = client_with(game);
+            let acting_player = client.game().unwrap().acting_player.clone();
+            let context = BlockLogicExtension::new().block_action_context(&client, &acting_player, false);
+            assert_eq!(context.get_actions().contains(&ClientAction::CHOMP), offered, "{rules:?}");
+            assert!(context.get_actions().contains(&ClientAction::BLOCK));
+        }
     }
 
     #[test]

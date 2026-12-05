@@ -4,12 +4,14 @@
 use std::collections::HashSet;
 
 use ffb_model::model::acting_player::ActingPlayer;
+use ffb_model::model::game::Game;
 use ffb_model::model::player::Player;
 use ffb_model::model::player_state::PlayerState;
 
 use crate::client::net::client_communication::ClientCommunication;
 use crate::client::state::logic::client_action::ClientAction;
 use crate::client::state::logic::interaction::ActionContext;
+use crate::client::state::logic::logic_module;
 use crate::client::state::logic::plugin::block_logic_extension_plugin::BlockLogicExtensionPlugin as BlockLogicExtensionPluginTrait;
 use crate::client::state::logic::plugin::logic_plugin::{LogicPlugin, LogicPluginType};
 
@@ -31,27 +33,22 @@ impl BlockLogicExtensionPluginTrait for BlockLogicExtensionPlugin {
         &self,
         action: ClientAction,
         acting_player: &ActingPlayer,
-        logic_module: &mut (),
+        game: &Game,
         communication: &mut ClientCommunication,
         defender: &Player,
     ) {
-        // DOCUMENTED GAP: java calls `logicModule.isChompAvailable(actingPlayer.getPlayer(),
-        // defender)` then, if available, `logicModule.block(actingPlayer.getPlayerId(),
-        // defender, ..., true)`. `BlockLogicExtension` isn't wired into the crate yet (see
-        // `block_logic_extension_plugin.rs`'s module doc), so neither call has a translation
-        // target today.
-        let _ = (acting_player, logic_module, communication, defender);
-        if let ClientAction::CHOMP = action {
-            // no-op until BlockLogicExtension lands.
+        if action == ClientAction::CHOMP {
+            let attacker = acting_player.player_id.as_deref().and_then(|id| game.player(id));
+            if attacker.is_some_and(|a| logic_module::is_chomp_available_target(game, a, defender)) {
+                // java: `logicModule.block(actingPlayer.getPlayerId(), defender, false, false,
+                // false, false, true)` — BlockLogicExtension.block is `sendBlock`.
+                let id = acting_player.player_id.clone().unwrap_or_default();
+                communication.send_block(&id, Some(defender), false, false, false, false, true);
+            }
         }
     }
 
-    fn action_context(
-        &self,
-        _acting_player: &ActingPlayer,
-        action_context: ActionContext,
-        _logic_module: &(),
-    ) -> ActionContext {
+    fn action_context(&self, _acting_player: &ActingPlayer, action_context: ActionContext, _game: &Game) -> ActionContext {
         // java: `return actionContext;`
         action_context
     }
@@ -62,14 +59,15 @@ impl BlockLogicExtensionPluginTrait for BlockLogicExtensionPlugin {
 
     fn block_action_context(
         &self,
-        _acting_player: &ActingPlayer,
+        acting_player: &ActingPlayer,
         _multi_block: bool,
-        action_context: ActionContext,
-        _logic_module: &(),
+        mut action_context: ActionContext,
+        game: &Game,
     ) -> ActionContext {
-        // DOCUMENTED GAP: java adds `ClientAction.CHOMP` when
-        // `logicModule.isChompAvailable(actingPlayer.getPlayer())` — not translatable until
-        // `BlockLogicExtension` lands (see module doc comment).
+        let attacker = acting_player.player_id.as_deref().and_then(|id| game.player(id));
+        if attacker.is_some_and(|a| logic_module::is_chomp_available(game, a)) {
+            action_context.add_action(ClientAction::CHOMP);
+        }
         action_context
     }
 }
