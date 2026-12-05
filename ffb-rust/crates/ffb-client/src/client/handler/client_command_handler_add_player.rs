@@ -2,6 +2,7 @@
 
 use ffb_model::enums::NetCommandId;
 use ffb_model::model::game::Game;
+use ffb_model::model::ClientMode;
 use ffb_protocol::commands::any_server_command::AnyServerCommand;
 use ffb_protocol::commands::server_command_add_player::ServerCommandAddPlayer;
 
@@ -140,13 +141,14 @@ impl ClientCommandHandler for ClientCommandHandlerAddPlayer {
 
     /// Java: `handleNetCommand(NetCommand, ClientCommandHandlerMode)`.
     fn handle_net_command(&mut self, net_command: &AnyServerCommand, mode: ClientCommandHandlerMode) -> bool {
-        self.handle_net_command_with_game(None, net_command, mode)
+        self.handle_net_command_with_game(None, None, net_command, mode)
     }
 
     /// Java: `handleNetCommand`, with the game `getClient().getGame()` returns.
     fn handle_net_command_with_game(
         &mut self,
         game: Option<&mut Game>,
+        _client_mode: Option<ClientMode>,
         net_command: &AnyServerCommand,
         mode: ClientCommandHandlerMode,
     ) -> bool {

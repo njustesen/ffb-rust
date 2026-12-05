@@ -83,11 +83,11 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    Java skill behaviour with step hooks now has its class per edition and every hooked step
    dispatches. R4.4 [~] (owners named), R4.5 closed 2026-12-05 (E1-E4, E11, Treacherous,
    the jump flag; E13 / E15 / Secure the Ball moved to R3). R4.6 under way (a done; b, c
-   mostly; d closed; e has e1 / e2 / e3 open). **Next concrete step:** R4.6e2 (register the
-   Zap / Unzap / UpdateLocalPlayerMarkers client handlers with an `impl ClientCommandHandler`,
-   test from `ClientCommandHandlerZapPlayer:23-34`), R4.6e1's plugin actions, R4.6e3's stale
-   comments; then R7.2 (the injury modification file now has tests; next
-   `ruleset_skill_names.rs`, the server handlers).
+   mostly; d closed; e: e2a and e3 closed 12-05, e1 and e2b open). R2.1, R2.2, R2.3 closed
+   12-05 (wider hash, event stream, step-stack digest in the gate); R2.4 waits for the user's
+   suite run. **Next concrete step:** R4.6e2b (ModelSync applies its change list to the
+   client's game), R4.6e1's plugin actions; then R7.2 (`ruleset_skill_names.rs`, the server
+   handlers).
    `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
    accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
    is the union over the editions and wrong where the classes differ; 86 such triples are
@@ -665,11 +665,20 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       RemovePlayer now run their `apply_to_game` on it. Tests: the factory holds 22 handlers;
       a zap and an unzap through the factory change the game (ZapPlayer.java:24-36,
       UnzapPlayer.java:24-35).
-    - [ ] **R4.6e2b** ModelSync and GameState still leave the game alone: ModelSync's
-      `handle_net_command` neither syncs the clock nor applies the `ModelChangeList`
-      (`ClientCommandHandlerModelSync.java`), GameState's `apply_game_state` is not called
-      (it needs the client's mode and `setGame`, not only the game). Needed once something
-      drives the Rust client.
+    - [~] **R4.6e2b** ModelSync and GameState left the game alone. **ModelSync done 12-05:**
+      `ModelChangeList::apply_to(game, ignore)` ported (ModelChangeList.java:71-79, test);
+      the handler sets game / turn time, stops when queuing, applies the list with
+      IGNORE_PLAYER_MARKER unless the client is a PLAYER (the trait now also carries the
+      client mode), hides ball / bomb before an animation; `findUpdates` reads
+      GAME_SET_TIMEOUT_POSSIBLE, GAME_SET_DEFENDER_ID and the pitch-URL option, which the old
+      note called missing from the enum (they were not). Tests from :78-88 and :231-245.
+      **Left:** GameState's `apply_game_state` (needs `setGame` and the client mode on the
+      client, not only the game). **Found, owned elsewhere:** the processor refuses
+      GAME_OPTIONS_ADD_OPTION and INDUCEMENT_SET_CARD_CHOICES ("not ported yet",
+      `model_change_processor.rs:942`) → R4.4; `ServerCommandModelSync::from_json` decodes the
+      change list with serde instead of `initFrom` (`modelChangeArray`), drops the reports and
+      cannot hold a null animation; `Animation` lacks Java's thrown-player id and old player
+      state (so the TTM / KTM / Trickster animation arms) → R5.1.
     - (history) **R4.6e2** ZapPlayer / UnzapPlayer / UpdateLocalPlayerMarkers handlers exist without an
       `impl ClientCommandHandler` and are not registered (Java `ClientCommandHandlerZapPlayer`
       :23-34). **Checked 12-05:** their game logic is ported and tested (`handle_net_command(&mut

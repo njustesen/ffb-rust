@@ -13,6 +13,7 @@ use ffb_model::model::animation::Animation;
 use ffb_model::model::animation_type::AnimationType;
 use ffb_model::model::change::ModelChangeList;
 use ffb_model::model::game::Game;
+use ffb_model::model::ClientMode;
 use ffb_model::report::report_id::ReportId;
 use ffb_model::report::report_list::ReportList;
 use ffb_model::types::FieldCoordinate;
@@ -33,8 +34,11 @@ pub struct ModelSyncUpdates {
 }
 
 /// Java: `private static final Set<ModelChangeId> IGNORE_PLAYER_MARKER`.
+const IGNORE_PLAYER_MARKER: [ModelChangeId; 2] =
+    [ModelChangeId::FieldModelAddPlayerMarker, ModelChangeId::FieldModelRemovePlayerMarker];
+
 pub fn ignore_player_marker() -> [ModelChangeId; 2] {
-    [ModelChangeId::FieldModelAddPlayerMarker, ModelChangeId::FieldModelRemovePlayerMarker]
+    IGNORE_PLAYER_MARKER
 }
 
 #[derive(Debug, Default)]
@@ -58,9 +62,6 @@ impl ClientCommandHandlerModelSync {
     ///     game.setTurnTime(fSyncCommand.getTurnTime());
     /// }
     /// ```
-    /// `Game` has no `game_time`/`turn_time` fields of its own in the Rust model
-    /// (see `crates/ffb-model/src/model/game.rs`), so this only reports whether
-    /// Java would perform the update rather than inventing fields to write to.
     pub fn should_sync_clock(mode: ClientCommandHandlerMode) -> bool {
         mode == ClientCommandHandlerMode::QUEUING || mode == ClientCommandHandlerMode::PLAYING
     }
@@ -92,24 +93,25 @@ impl ClientCommandHandlerModelSync {
                 ModelChangeId::TurnDataSetTurnNr => {
                     updates.update_turn_nr = true;
                 }
+                ModelChangeId::GameSetTimeoutPossible => {
+                    updates.update_timeout = true;
+                }
+                ModelChangeId::GameSetDefenderId => {
+                    updates.clear_selected_player = !change.value.is_null();
+                }
                 ModelChangeId::GameSetTurnMode => {
                     updates.update_turn_mode = true;
                 }
                 ModelChangeId::GameOptionsAddOption => {
                     // java: if ((gameOption != null) && (PITCH_URL == gameOption.getId())) { fReloadPitch = true; }
-                    // `IGameOption`/`GameOptionId` payload isn't decoded from the generic
-                    // `serde_json::Value` change payload here (out of scope for this
-                    // translation); the change itself is still recognized.
+                    // The option travels as its JSON object; its id is `gameOptionId`.
+                    if change.value.get("gameOptionId").and_then(|v| v.as_str()) == Some("pitchUrl") {
+                        updates.reload_pitch = true;
+                    }
                 }
                 _ => {}
             }
         }
-        // Java: `case GAME_SET_TIMEOUT_POSSIBLE: fUpdateTimeout = true;` and
-        // `case GAME_SET_DEFENDER_ID: fClearSelectedPlayer = (modelChange.getValue() != null);`
-        // have no matching `ModelChangeId` variants in the Rust enum yet (see
-        // `crates/ffb-model/src/enums/model_change.rs`) — `update_timeout`/
-        // `clear_selected_player` therefore always stay `false` here (documented gap,
-        // not invented).
         updates
     }
 
@@ -182,26 +184,59 @@ impl ClientCommandHandler for ClientCommandHandlerModelSync {
         NetCommandId::ServerModelSync
     }
 
-    /// Java: `handleNetCommand(NetCommand, ClientCommandHandlerMode)`.
+    /// Java: `handleNetCommand(NetCommand, ClientCommandHandlerMode)` without a game.
     fn handle_net_command(&mut self, net_command: &AnyServerCommand, mode: ClientCommandHandlerMode) -> bool {
+        self.handle_net_command_with_game(None, None, net_command, mode)
+    }
+
+    /// Java: `handleNetCommand` (ClientCommandHandlerModelSync.java:71-150) on the client's game.
+    fn handle_net_command_with_game(
+        &mut self,
+        mut game: Option<&mut Game>,
+        client_mode: Option<ClientMode>,
+        net_command: &AnyServerCommand,
+        mode: ClientCommandHandlerMode,
+    ) -> bool {
         self.mode = Some(mode);
 
         if let AnyServerCommand::ServerModelSync(sync_command) = net_command {
-            // java: if ((fMode == QUEUING) || (fMode == PLAYING)) { game.setGameTime(...); game.setTurnTime(...); }
-            let _ = Self::should_sync_clock(mode);
+            if Self::should_sync_clock(mode) {
+                if let Some(game) = game.as_deref_mut() {
+                    game.game_time = sync_command.get_game_time();
+                    game.turn_time = sync_command.get_turn_time();
+                }
+            }
 
             if mode == ClientCommandHandlerMode::QUEUING {
                 return true;
             }
 
-            // java: modelChangeList.applyTo(game, ...); userInterface.getStatusReport().report(...);
+            // java: modelChangeList.applyTo(game, ClientMode.PLAYER == getClient().getMode()
+            //           ? Collections.emptySet() : IGNORE_PLAYER_MARKER);
+            if let Some(game) = game.as_deref_mut() {
+                let ignore: &[ModelChangeId] =
+                    if client_mode == Some(ClientMode::PLAYER) { &[] } else { &IGNORE_PLAYER_MARKER };
+                if let Err(e) = sync_command.get_model_changes().apply_to(game, ignore) {
+                    // Java's processor throws here and the command is lost with it.
+                    log::error!(target: "ffb_client", "model sync: {e}");
+                }
+            }
+            // java: userInterface.getLog() / getStatusReport().report(...) (GUI)
+
             let _updates = Self::find_updates(sync_command.get_model_changes());
             let _has_block_choice = Self::has_block_choice_report(sync_command.get_report_list());
 
-            let animation = sync_command.get_animation();
-            let wait_for_animation = Self::should_wait_for_animation(Some(animation), mode, false);
+            // Java's `fAnimation` is null when the command carries none; the Rust command
+            // holds a default `Animation` then, whose type is unset.
+            let animation = Some(sync_command.get_animation()).filter(|a| a.animation_type.is_some());
+            let wait_for_animation = Self::should_wait_for_animation(animation, mode, false);
 
-            // java: prepare-for-animation switch / updateUserinterface() / startAnimation(animation) or playSound(...)
+            if wait_for_animation {
+                if let (Some(game), Some(animation)) = (game.as_deref_mut(), animation) {
+                    self.prepare_for_animation(animation, game);
+                }
+            }
+            // java: updateUserinterface(); startAnimation(animation) or playSound(...)
 
             return !wait_for_animation;
         }
@@ -360,5 +395,66 @@ mod tests {
         let mut handler = ClientCommandHandlerModelSync::new();
         let cmd = AnyServerCommand::ServerSound(ServerCommandSound::new(SoundId::TOUCHDOWN));
         assert!(handler.handle_net_command(&cmd, ClientCommandHandlerMode::PLAYING));
+    }
+
+    fn sync_command(changes: serde_json::Value, game_time: i64, turn_time: i64) -> AnyServerCommand {
+        use ffb_model::model::SoundId;
+        use ffb_protocol::commands::server_command_model_sync::ServerCommandModelSync;
+        let mut list = ModelChangeList::default();
+        list.init_from(&serde_json::json!({ "modelChangeArray": changes })).unwrap();
+        AnyServerCommand::ServerModelSync(ServerCommandModelSync::new(
+            list, ReportList::new(), Animation::new(), SoundId::TOUCHDOWN, game_time, turn_time))
+    }
+
+    /// ClientCommandHandlerModelSync.java:78-88: the clock is set when queuing or playing,
+    /// queuing stops there, otherwise the change list is applied to the game.
+    #[test]
+    fn handle_net_command_syncs_the_clock_and_applies_the_changes() {
+        let half = serde_json::json!([{"modelChangeId": "gameSetHalf", "modelChangeValue": 2}]);
+        let mut handler = ClientCommandHandlerModelSync::new();
+
+        let mut game = make_game();
+        assert!(handler.handle_net_command_with_game(Some(&mut game), Some(ClientMode::PLAYER),
+            &sync_command(half.clone(), 900, 60), ClientCommandHandlerMode::QUEUING));
+        assert_eq!((game.game_time, game.turn_time, game.half), (900, 60, 1));
+
+        assert!(handler.handle_net_command_with_game(Some(&mut game), Some(ClientMode::PLAYER),
+            &sync_command(half.clone(), 1000, 70), ClientCommandHandlerMode::PLAYING));
+        assert_eq!((game.game_time, game.turn_time, game.half), (1000, 70, 2));
+
+        let mut game = make_game();
+        assert!(handler.handle_net_command_with_game(Some(&mut game), Some(ClientMode::REPLAY),
+            &sync_command(half, 1000, 70), ClientCommandHandlerMode::REPLAYING));
+        assert_eq!((game.game_time, game.half), (0, 2));
+    }
+
+    /// ClientCommandHandlerModelSync.java:88: a client that is not a player skips the player
+    /// marker changes (IGNORE_PLAYER_MARKER, :43-46); the rest still apply.
+    #[test]
+    fn spectators_skip_player_marker_changes() {
+        let changes = serde_json::json!([
+            {"modelChangeId": "fieldModelAddPlayerMarker", "modelChangeValue": "not read"},
+            {"modelChangeId": "gameSetHalf", "modelChangeValue": 1}]);
+        let mut handler = ClientCommandHandlerModelSync::new();
+        let mut game = make_game();
+        handler.handle_net_command_with_game(Some(&mut game), Some(ClientMode::SPECTATOR),
+            &sync_command(changes, 0, 0), ClientCommandHandlerMode::PLAYING);
+        assert_eq!(game.half, 1);
+        assert!(game.field_model.get_player_markers().is_empty());
+    }
+
+    /// ClientCommandHandlerModelSync.java:231-245.
+    #[test]
+    fn find_updates_reads_timeout_defender_and_pitch_url() {
+        let mut list = ModelChangeList::default();
+        list.init_from(&serde_json::json!({"modelChangeArray": [
+            {"modelChangeId": "gameSetTimeoutPossible", "modelChangeValue": true},
+            {"modelChangeId": "gameSetDefenderId", "modelChangeValue": "p1"},
+            {"modelChangeId": "gameOptionsAddOption", "modelChangeValue": {"gameOptionId": "pitchUrl", "gameOptionValue": "x"}}]})).unwrap();
+        let updates = ClientCommandHandlerModelSync::find_updates(&list);
+        assert!(updates.update_timeout && updates.clear_selected_player && updates.reload_pitch);
+        list.init_from(&serde_json::json!({"modelChangeArray": [
+            {"modelChangeId": "gameSetDefenderId", "modelChangeValue": null}]})).unwrap();
+        assert!(!ClientCommandHandlerModelSync::find_updates(&list).clear_selected_player);
     }
 }

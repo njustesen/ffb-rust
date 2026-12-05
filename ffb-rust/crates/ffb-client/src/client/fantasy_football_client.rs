@@ -132,7 +132,7 @@ impl FantasyFootballClient {
         net_command: &ffb_protocol::commands::any_server_command::AnyServerCommand,
         mode: crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode,
     ) -> bool {
-        self.command_handler_factory.handle_net_command(self.game.as_mut(), net_command, mode)
+        self.command_handler_factory.handle_net_command(self.game.as_mut(), self.mode, net_command, mode)
     }
 
     /// Java: `public Game getGame()`.

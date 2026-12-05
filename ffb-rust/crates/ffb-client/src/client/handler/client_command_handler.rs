@@ -15,6 +15,7 @@
 
 use ffb_model::enums::NetCommandId;
 use ffb_model::model::game::Game;
+use ffb_model::model::ClientMode;
 use ffb_protocol::commands::any_server_command::AnyServerCommand;
 
 use crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode;
@@ -30,12 +31,14 @@ pub trait ClientCommandHandler {
         mode: ClientCommandHandlerMode,
     ) -> bool;
 
-    /// Java's handlers reach the game through `getClient().getGame()`; the factory is a field
-    /// of the client, so the game is passed down instead (`FantasyFootballClient::
-    /// handle_net_command`). Handlers that change the game override this; the rest ignore it.
+    /// Java's handlers reach the game through `getClient().getGame()` and the client mode
+    /// through `getClient().getMode()`; the factory is a field of the client, so both are
+    /// passed down instead (`FantasyFootballClient::handle_net_command`). Handlers that change
+    /// the game override this; the rest ignore it.
     fn handle_net_command_with_game(
         &mut self,
         _game: Option<&mut Game>,
+        _client_mode: Option<ClientMode>,
         net_command: &AnyServerCommand,
         mode: ClientCommandHandlerMode,
     ) -> bool {
