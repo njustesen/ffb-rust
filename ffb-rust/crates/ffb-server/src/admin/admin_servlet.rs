@@ -19,6 +19,9 @@ pub struct AdminServlet {
     /// What `/cache` renders (Java `handleCache` reads the GameCache and the session manager),
     /// filled by the route.
     pub cache_view: Vec<CacheGame>,
+    /// `/portrait`'s answer: the coach's SETTING_UI_LAYOUT equals SETTING_LAYOUT_PORTRAIT
+    /// (Java `handlePortrait` reads it with DbUserSettingsQuery), filled by the route.
+    pub portrait: bool,
 }
 
 /// One game of Java `handleCache` (:619-647).
@@ -115,6 +118,7 @@ impl AdminServlet {
             last_challenge: None,
             blocking_new_games: false,
             cache_view: Vec::new(),
+            portrait: false,
         }
     }
 
@@ -332,7 +336,9 @@ impl AdminServlet {
                     vec![AdminEffect::Internal(Internal::ScheduleGame(schedule)), AdminEffect::AwaitGameId(rx)],
                 );
             }
-            Self::STATS | Self::PORTRAIT | Self::REDEPLOY => {
+            // Java handlePortrait (:593-603).
+            Self::PORTRAIT => Self::wrap_admin_xml(true, &format!("<isPortrait>{}</isPortrait>", self.portrait)),
+            Self::STATS | Self::REDEPLOY => {
                 Self::wrap_admin_xml(false, "<error>not implemented</error>")
             }
             _ => Self::wrap_admin_xml(false, ""),
@@ -493,6 +499,16 @@ mod tests {
             <connections players=\"2\" spectators=\"0\"/></game>\
             <game id=\"9\"><status>scheduled</status><connections players=\"0\" spectators=\"1\"/></game>\
             </cache><status>ok</status></admin>");
+    }
+
+    /// Java handlePortrait (:600): `<isPortrait>` with the coach's layout.
+    #[test]
+    fn portrait_answers_the_layout() {
+        let mut servlet = AdminServlet::new();
+        servlet.portrait = true;
+        let params = authorized_params(&mut servlet);
+        let xml = servlet.handle_get(AdminServlet::PORTRAIT, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
+        assert_eq!(xml, "<admin><isPortrait>true</isPortrait><status>ok</status></admin>");
     }
 
     /// Java writes the command's element before the gameId error (:421-430).

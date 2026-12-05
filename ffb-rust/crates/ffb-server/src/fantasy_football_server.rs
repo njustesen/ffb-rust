@@ -269,6 +269,13 @@ async fn admin_get_handler(
     } else {
         Vec::new()
     };
+    let portrait = if command == crate::admin::admin_servlet::AdminServlet::PORTRAIT {
+        let db = state.db.lock().unwrap().clone();
+        let coach = params.get(crate::admin::admin_servlet::AdminServlet::PARAMETER_COACH).cloned().unwrap_or_default();
+        admin_portrait_from_db(&db, &coach).await
+    } else {
+        false
+    };
     let admin_list = if command == crate::admin::admin_servlet::AdminServlet::LIST {
         let db = state.db.lock().unwrap().clone();
         Some(admin_list_from_db(&db, &params).await)
@@ -279,6 +286,7 @@ async fn admin_get_handler(
         let mut servlet = state.servlet.lock().unwrap();
         servlet.blocking_new_games = blocking;
         servlet.cache_view = cache_view;
+        servlet.portrait = portrait;
         servlet.handle_get_with_effects(&command, &params, &state.admin_password, &state.admin_salt, now, admin_list.as_ref())
     };
     if let Some(game_id) = apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx) {
@@ -320,6 +328,22 @@ async fn admin_list_from_db(
     }
     let _ = db.close_db_connection(conn).await;
     list
+}
+
+/// Java `AdminServlet.handlePortrait` (:596-599): the coach's user settings
+/// (`DbUserSettingsQuery`), portrait when SETTING_UI_LAYOUT is `pitchPortrait`
+/// (`IClientPropertyValue.SETTING_LAYOUT_PORTRAIT`). Without a database: not portrait.
+async fn admin_portrait_from_db(db: &DbConnectionManager, coach: &str) -> bool {
+    if !db.pool_ready() {
+        return false;
+    }
+    let Ok(mut conn) = db.open_db_connection().await else { return false };
+    let mut query = crate::db::query::db_user_settings_query::DbUserSettingsQuery::new();
+    let portrait = query.execute(&mut conn, coach).await.is_ok()
+        && query.get_setting_value(ffb_model::model::common_property::CommonProperty::SETTING_UI_LAYOUT.get_key())
+            == Some("pitchPortrait");
+    let _ = db.close_db_connection(conn).await;
+    portrait
 }
 
 /// What Java `AdminServlet.handleCache` reads per game: id, mapped name, the GameState's status,

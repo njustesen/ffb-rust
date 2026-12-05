@@ -860,7 +860,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     the element order, the flag at the join, the route merge.
   - [ ] **R5.5b2** what is left of the admin commands: ~~list~~ (done 12-05: the route runs
     DbAdminListByStatusQuery / ByIdQuery when the DB is configured; `gameStatus` / `gameId` /
-    `size` on the element) / ~~cache~~ / stats / portrait need the
+    `size` on the element) / ~~cache~~ / stats / ~~portrait~~ (done 12-05: the coach's
+    SETTING_UI_LAYOUT from DbUserSettingsQuery) need the
     DB queries and the GameCache view (cache done 12-05: Java's handleCache over the GameCache
     and the session manager), ~~schedule its game-id listener~~ (done 12-05: the
     schedule command carries Java's game-id listener, the handler notifies it, `/schedule`
