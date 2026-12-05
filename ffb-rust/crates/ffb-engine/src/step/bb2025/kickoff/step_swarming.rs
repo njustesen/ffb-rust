@@ -28,8 +28,8 @@ use crate::util::util_server_setup::UtilServerSetup;
 ///     - Roll for swarming players (Java: `DiceRoller.rollSwarmingPlayers()` = d6).
 ///     - Set TurnMode::Swarming, push self back onto stack, show dialog.
 ///
-/// `checkSetup`, `pinPlayersInTacklezones`, the `leave()` path, and error dialog
-/// are TODO stubs. The TurnMode transition and reserve-detection are implemented.
+/// The placement check (the edition's SetupMechanic with the rolled swarmers), the error dialog
+/// and `leave()` are ported.
 ///
 /// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.kickoff.StepSwarming`.
 pub struct StepSwarming {

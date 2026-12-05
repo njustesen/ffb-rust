@@ -493,7 +493,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     registered, the bb2025 class runs the same body, `3255a8674`); bb2025 stat_increase needed
     nothing: Java's classes register only player modifiers, which Rust registers.
 
-- [ ] **R4.4 Live BB2025 stubs** *(verify each; header comments are known to be stale)*:
+- [~] **R4.4 Live BB2025 stubs** *(verify each; header comments are known to be stale)*.
+  **2026-12-05 (`0c3e6235e`):** verified in code. Real: the bb2025 StepSetup /
+  ApplyKickoffResult / BlitzTurn used the mixed SetupMechanic (fixed, with a Team Captain test).
+  Stale notes only (corrected): DispatchScatterPlayer, EndScatterPlayer, StepSwoop, StepTakeRoot
+  (its re-roll path is in TakeRootBehaviour), StepMissedPass (Blast It, ReportScatterBall),
+  StepHandleDropPlayerContext (Old Pro), StepSwarming, StepSetup. Getting Even in
+  `finish_tail`: resolved by R4.2 (bb2016 / bb2020 run their own apothecary steps, tested).
+  Left, each with an owner: the blitz-turn timer (R5.3); the player.rs JSON decoders for
+  temporary modifiers / properties and ZappedPlayer (replay and resume only: R5.4, R6);
+  `model/skill/skill.rs` placeholder types, `InjuryTypeServerFactory`, InjuryContext,
+  ZappedPlayer and bb2025 RollMechanic sizes (R4.6 sweep). Original list:
   `bb2025/ttm/step_dispatch_scatter_player.rs:36`, `step_end_scatter_player.rs:29`,
   `step_swoop.rs:59`; `bb2025/shared/step_take_root.rs:32` (no re-roll path);
   `bb2025/pass/step_missed_pass.rs:20`; `bb2025/shared/step_handle_drop_player_context.rs:19`;
