@@ -1244,7 +1244,61 @@ impl DriverGameState {
             obj.insert("currentStep".into(), current.to_json_value(rules, true));
         }
         obj.insert("game".into(), self.game.to_json_value().unwrap_or_else(|e| serde_json::json!({ "error": e })));
+        self.write_state_json(&mut obj);
         serde_json::Value::Object(obj)
+    }
+
+    /// The rest of Java `GameState.toJsonValue` (:475, :496-510): GAME_STATUS, PLAYER_IDS (the
+    /// zapped players), SWARMING_PLAYER_ACTUAL, PASS_STATE, BLITZ_TURN_STATE when set,
+    /// PRAYER_STATE, ACTIVE_EFFECTS. Rust keeps these on the Game.
+    ///
+    /// PassState (Java `PassState.toJsonValue` :144-161): Rust carries catcherId, interceptorId,
+    /// interceptorChosen, the pass result, passSkillUsed, the deflection and the original
+    /// bombardier as step parameters inside the pass sequence, not on a shared object, so they are
+    /// written as Java's fresh values (null / false); the Game fields it does keep are written
+    /// (oldTurnMode, usingBlastIt, throwTwoBombs, allowMoveAfterBomb). R5.4d gap: a Java
+    /// PassState keeps the last pass's catcher / interceptor / result until the next StepPass.
+    fn write_state_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use serde_json::Value;
+        let g = &self.game;
+        obj.insert("gameStatus".into(), g.status.name().into());
+        let zapped: Vec<String> = g.zapped_players.iter().map(|z| z.original_player.id.clone()).collect();
+        obj.insert("playerIds".into(), zapped.into());
+        obj.insert("swarmingPlayerActual".into(), g.kicking_swarmers.into());
+        let mut pass = serde_json::Map::new();
+        pass.insert("catcherId".into(), Value::Null);
+        pass.insert("passResult".into(), Value::Null);
+        pass.insert("passSkillUsed".into(), false.into());
+        pass.insert("interceptorId".into(), Value::Null);
+        pass.insert("interceptorChosen".into(), false.into());
+        pass.insert("oldTurnMode".into(), g.pass_old_turn_mode.map(|m| m.name()).into());
+        pass.insert("interceptionSuccessfull".into(), false.into());
+        pass.insert("originalBomber".into(), Value::Null);
+        if let Some(v) = g.using_blast_it {
+            pass.insert("usingBlastIt".into(), v.into());
+        }
+        if let Some(v) = g.throw_two_bombs {
+            pass.insert("throwTwoBombs".into(), v.into());
+        }
+        pass.insert("allowMoveAfterBomb".into(), g.allow_move_after_bomb.into());
+        obj.insert("passState".into(), Value::Object(pass));
+        if let Some(b) = &g.blitz_turn_state {
+            obj.insert("blitzTurnState".into(), b.to_json_value());
+        }
+        obj.insert("prayerState".into(), g.prayer_state.to_json_value());
+        // Java ActiveEffects.toJsonValue (:111-120). Rust counts the Cheering Fans assists per
+        // team; Java keeps one team id per assist (home first here). Rust tracks no Leader set.
+        let mut assists: Vec<String> = Vec::new();
+        for _ in 0..g.home_additional_assists { assists.push(g.team_home.id.clone()); }
+        for _ in 0..g.away_additional_assists { assists.push(g.team_away.id.clone()); }
+        obj.insert("activeEffects".into(), serde_json::json!({
+            "weather": g.old_weather.map(|w| w.name()),
+            "skipRestoreWeather": g.skip_restore_weather,
+            "teamIdsAdditionalAssist": assists,
+            "stalling": g.stalling,
+            "playerIds": g.active_shadowers,
+            "leaders": Vec::<String>::new(),
+        }));
     }
 
     pub fn step_stack_digest(&self) -> String {

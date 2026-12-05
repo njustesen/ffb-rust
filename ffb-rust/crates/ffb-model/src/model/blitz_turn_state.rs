@@ -27,6 +27,16 @@ impl BlitzTurnState {
     pub fn available_players_left(&self) -> bool { self.available > 0 }
     pub fn acting_player_was_changed(&self) -> bool { self.acting_player_was_changed }
     pub fn change_acting_player(&mut self) { self.acting_player_was_changed = true; }
+
+    /// Java `BlitzTurnState.toJsonValue` (:66-73).
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "nrOfPlayers": self.amount,
+            "nrOfPlayersAllowed": self.limit,
+            "number": self.available,
+            "actingPlayerWasChanged": self.acting_player_was_changed,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -65,6 +75,17 @@ mod tests {
         let back: BlitzTurnState = serde_json::from_str(&json).unwrap();
         assert!(back.acting_player_was_changed());
         assert_eq!(back.get_limit(), 3);
+    }
+
+    /// BlitzTurnState.toJsonValue :66-73 (IJsonOption NR_OF_PLAYERS, NR_OF_PLAYERS_ALLOWED,
+    /// NUMBER, ACTING_PLAYER_WAS_CHANGED).
+    #[test]
+    fn json_is_the_java_blitz_turn_state() {
+        let mut s = BlitzTurnState::new(4, 6);
+        s.add_activation();
+        assert_eq!(s.to_json_value(), serde_json::json!({
+            "nrOfPlayers": 1, "nrOfPlayersAllowed": 4, "number": 5, "actingPlayerWasChanged": false,
+        }));
     }
 
     #[test]

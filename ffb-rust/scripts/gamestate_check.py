@@ -37,6 +37,10 @@ def id_map(java_gs, rust_gs):
     state hash already compares them through the same pairing."""
     out = {}
     for team in ("teamHome", "teamAway"):
+        jt = ((java_gs.get("game") or {}).get(team) or {}).get("teamId")
+        rt = ((rust_gs.get("game") or {}).get(team) or {}).get("teamId")
+        if jt and rt and jt != rt:
+            out[rt] = jt
         jp = {p.get("playerNr"): p.get("playerId") for p in ((java_gs.get("game") or {}).get(team) or {}).get("playerArray", [])}
         for p in ((rust_gs.get("game") or {}).get(team) or {}).get("playerArray", []):
             j = jp.get(p.get("playerNr"))
@@ -86,6 +90,30 @@ def main():
             js, rs = steps_of(java[i]), rename(steps_of(rust[i]), ids)
             jids = [(s.get("stepId"), s.get("label")) for s in js]
             rids = [(s.get("stepId"), s.get("label")) for s in rs]
+            # The GameState's own keys, compared as pseudo steps "GameState.<key>".
+            for key in ("gameStatus", "playerIds", "swarmingPlayerActual", "passState",
+                        "blitzTurnState", "prayerState", "activeEffects"):
+                jv, rv = java[i].get(key), rename(rust[i].get(key), ids)
+                if jv is None and rv is None:
+                    continue
+                sid = "GameState." + key
+                if jv is None or rv is None:
+                    (missing if rv is None else extra)[sid][key] += 1
+                elif isinstance(jv, dict) and isinstance(rv, dict):
+                    for k in jv:
+                        if k not in rv:
+                            missing[sid][k] += 1
+                        elif jv[k] != rv[k]:
+                            differ[sid][k] += 1
+                            if len(examples[(sid, k)]) < args.show:
+                                examples[(sid, k)].append((seed, i, jv[k], rv[k]))
+                    for k in rv:
+                        if k not in jv:
+                            extra[sid][k] += 1
+                elif jv != rv:
+                    differ[sid][key] += 1
+                    if len(examples[(sid, key)]) < args.show:
+                        examples[(sid, key)].append((seed, i, jv, rv))
             if jids != rids:
                 stack_diffs += 1
                 if first_stack is None:

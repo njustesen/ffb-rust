@@ -108,10 +108,10 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    suite) needs the user. R3.4f's remaining option cells go there.
    **R5.4 (12-06):** a (dump + step base) and b (every step id's JSON, three editions) closed;
    `FFB_GAMESTATE_DIR` + `scripts/gamestate_check.py` compare the engines' server game state at
-   each activation (jar `D:/ffb_star/bin/ffb-ai-r67.jar` has the dump). **Next concrete step:**
-   R5.4d (the rest of GameState: gameStatus, playerIds, passState, prayerState, activeEffects,
-   blitzTurnState), then R5.4c (initFrom: read a step's JSON back, round trip every fixture),
-   R5.4b2 (contexts), R5.4e (resume).
+   each activation (jar `D:/ffb_star/bin/ffb-ai-r67.jar` has the dump). R5.4d closed (top-level
+   GameState keys) but R5.4d2 (PassState kept between passes). **Next concrete step:** R5.4c
+   (initFrom: read a step's JSON back, round trip every fixture), R5.4d2, R5.4b2 (contexts),
+   R5.4e (resume).
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -1511,8 +1511,20 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     they show only in games where a dropped player is being handled at a decision.
   - [ ] **R5.4c Step JSON back** (`initFrom`): `StepFactory.forJsonValue`, each step's fields
     read back; round trip of every fixture.
-  - [ ] **R5.4d The rest of GameState**: gameStatus, playerIds, swarmingPlayerActual,
-    passState, blitzTurnState, prayerState, activeEffects, the game log.
+  - [x] **R5.4d The rest of GameState** (closed 2026-12-06 but d2): `DriverGameState::
+    write_state_json` writes gameStatus, playerIds (zapped), swarmingPlayerActual, passState,
+    blitzTurnState, prayerState, activeEffects from the Game (`PrayerState::to_json_value`,
+    `BlitzTurnState::to_json_value`, test from the Java class). `gamestate_check.py` compares them
+    as `GameState.<key>` (team ids paired too): equal in bb2025 / bb2020 / bb2016 games except the
+    PassState below. The game log is left out (Java's dump omits it: `toJsonValue(false, 0)`;
+    R5.4f writes it).
+  - [ ] **R5.4d2 PassState as a shared object**: Java's PassState keeps the last pass's
+    catcherId, result, passSkillUsed, throwerCoordinate (and interceptor / deflection /
+    bombardier) until the next StepPass builds a new one; Rust carries them as step parameters
+    inside the pass sequence, so the saved passState shows Java's fresh values. Mirror Java's
+    write sites (StepPass, StepHailMaryPass, StepIntercept, StepDispatchPassing, PassBehaviour,
+    the bomb steps) into a Game-level PassState. Seen: bb2020 human seeds 1006517-1006518,
+    bb2025 undead v amazon 1006539.
   - [ ] **R5.4e Resume**: a game saved at a decision and loaded continues as the original
     (parity on the resumed half); `GameState::init_from` on Java's format.
   - [ ] **R5.4f DB**: `queue_db_update` writes the gzip of the JSON, `query_from_db` decodes,

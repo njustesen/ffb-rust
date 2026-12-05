@@ -24,6 +24,28 @@ impl PrayerState {
         Self::default()
     }
 
+    /// Java `PrayerState.toJsonValue` (:170-183): each set as a string array (sorted here; Java's
+    /// HashSet order is not reproduced).
+    pub fn to_json_value(&self) -> serde_json::Value {
+        let list = |s: &HashSet<String>| {
+            let mut v: Vec<&String> = s.iter().collect();
+            v.sort();
+            serde_json::Value::from(v.into_iter().cloned().collect::<Vec<String>>())
+        };
+        serde_json::json!({
+            "friendsWithRef": list(&self.friends_with_ref),
+            "getAdditionalCompletionSpp": list(&self.get_additional_completion_spp),
+            "getAdditionalCasualtySpp": list(&self.get_additional_cas_spp),
+            "underScrutiny": list(&self.under_scrutiny),
+            "fanInteraction": list(&self.fan_interaction),
+            "foulingFrenzy": list(&self.fouling_frenzy),
+            "molesUnderThePitch": list(&self.moles_under_the_pitch),
+            "shouldNotStall": list(&self.should_not_stall),
+            "stallers": list(&self.stallers),
+            "getAdditionalCatchesSpp": list(&self.get_additional_catches_spp),
+        })
+    }
+
     pub fn add_friends_with_ref(&mut self, team_id: &str) {
         self.friends_with_ref.insert(team_id.to_string());
     }
