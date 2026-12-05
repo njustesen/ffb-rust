@@ -94,6 +94,13 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    is the union over the editions and wrong where the classes differ; 86 such triples are
    printed by the ignored test `print_union_only_properties`; use `properties_for(rules)`.
 5. R7 (unit tests), then R2.1 (state hash), then R1 and R3 as far as they need no large runs.
+   **R3 on 12-05 afternoon** (all under `--coverage-bias`, default runs unchanged): R3.1
+   bb2016 Multiple Block, R3.2 a/c/d/e/f (E13, Diving Catch, Pile Driver declined, Blood Lust
+   change), R3.3 a/c/d (Charge chosen, kick-off Blitz turns played, Quick Snap played). Each
+   reached latent Rust engine bugs, all fixed 1:1 with tests (Log 2026-12-05 "R3 afternoon").
+   **Next concrete step:** R3.3b (Solid Defence: re-set-up the chosen players before END_TURN
+   in both agents), then the Kick-off Return / Pass Block windows (R3.3c rest), then R3.2g
+   (re-roll source plumbing, engine work), R3.2h (Secure the Ball as the client offers it).
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -2394,3 +2401,26 @@ stay red in `verdicts.log` until then and do not hold up cert16.
   seven placeholder sites replaced. R5.5b1 (`1b85b6ed7`): /admin/* mounted, its commands act.
 - D: cleanup: star_seeds run dirs (6.4 GB), cert15 outputs and frozen pair, seeds6 probe exe.
 
+
+### 2026-12-05 R3 afternoon
+
+- R3.1 () bb2016 Multiple Block in both agents (Log above).
+- R3.2a () the coverage-bias branches that already existed, recorded. R3.2c E13: no
+  Throw / Kick Team-Mate declaration without an adjacent throwable team-mate, both heuristics.
+- R3.2d () Diving Catch declared under the bias. Engine: bb2020 / bb2025
+  StepCatchScatterThrowIn took one diver and kept home as control team when both teams declared
+  (Java :143-164); the bb2020 / bb2025 Hail Mary hook emitted no PassRoll event (EVENTS red).
+- R3.2e () Pile Driver declined under the bias.
+- R3.2f () Blood Lust change under the bias. Engine: a changed action owed the
+  deferred move-stack discard and ate the vampire's path (Block -> Move, Blitz -> Move); bb2025
+  StepEndBlocking handed the action to the Move sequence (Java :241 passes none). Harness clears
+  the answered Blood Lust dialog (Java never hides it; DIALOG_LOOP_CLEARED on bb2020 blitzes).
+- R3.3a () Charge players chosen. R3.3c () kick-off Blitz turns played:
+  both harnesses' turn guards lifted for TurnMode BLITZ under the bias, the runner logs turn-0
+  activations. Engine: bb2016 StepBlitzTurn lost its label; StepEndMoving in all three editions
+  passed its field where Java passes endPlayerAction = true (Blitz! activation count missing
+  after a turnover).
+- R3.3d () Quick Snap played. Engine: handleQuickSnap ported 1:1 in bb2025 and
+  bb2020 (waits, TRAP_DOOR re-push, exhausted reports); ActivationsCount arguments swapped.
+- Every item: workspace tests, gates with and without the bias on fresh seeds, all green before
+  the commit; jars r25 ... r32 deleted as superseded (r33 current).
