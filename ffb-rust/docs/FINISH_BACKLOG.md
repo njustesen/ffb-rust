@@ -464,7 +464,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     (`c84dbf867`; bb2020 / bb2016 registered the bb2025 stub before); Swoop, all editions
     (`4825ce8aa`; bb2016's class is new: Rust ran the bb2020 body there, Java swoops square by
     square; no bb2016 team fields Swoop, held by 4 unit tests until R3.7); Throw Team-Mate, all
-    editions (`c11de9587`; bb2020 / bb2016 had no registration). Rows still inline in an edition's own step:
+    editions (`c11de9587`; bb2020 / bb2016 had no registration); Pass, the StepHailMaryPass
+    execute hook, all editions (`0dc139f90`; no Hail Mary thrown in the bb2020 cells, held by
+    the step tests; its gate also found the bb2016 Kick report order, fixed in `9de98e0f1`).
+    Rows still inline: the Pass command hooks (the Pass skill answer on StepPass /
+    StepHailMaryPass in all editions, bb2016's THROW_TEAM_MATE answer on StepThrowTeamMate);
     bb2016 Tentacles, bb2016 StepEjectPlayer (Sneaky Git), bb2016 Foul Appearance, the
     StepFoulAppearanceMultiple hook (bb2020 / bb2025). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
     with `--coverage-bias 1` when no drafted team fields it) plus vampire / negatrait cells.
