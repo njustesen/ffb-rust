@@ -237,7 +237,15 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
 
 ## R2 — Widen the comparison
 
-- [~] **R2.1 State hash.** Split 2026-12-05 into one sub-item per group below, each a new part
+- [x] **R2.1 State hash.** DONE 2026-12-05: a-h below plus **R2.1g1 FieldModel rules state**
+  (` fm`: ballMoving, outOfBounds, trap doors, multi-block targets and squares, Trickster squares,
+  chomped, per-player cards / card effects; the three private fields read by reflection),
+  **R2.1g2 FieldModel markers** (` fx`: move / pushback squares, track numbers, dice decorations;
+  measured empty at every compared step, since steps are activation boundaries, so it bites with
+  R2.3), **R2.1h Player** (`,k`: permanent / used skills, lasting and recovering injuries,
+  enhancement sources), smoke 30/30 each; **Q1.6b** (card deactivation in roster order as Java,
+  `player_at` tie by id) and **Q1.4b** (`client_view_check` ordered scalar lists except three Java
+  sets; amazon_sk bb2020 496/496 and chaos_sk bb2016 600/600 view steps). Split 2026-12-05 into one sub-item per group below, each a new part
   in both `state_string` and `ParityRunner.stateString` / `stateHash` in one commit, a unit test
   on the part, the smoke on a freshly built harness jar (copied to `D:/ffb_star/bin/`):
   **R2.1a TurnData done** (` td` part, jar `ffb-ai-r21a.jar`, smoke 30/30); **R2.1b
@@ -1806,6 +1814,6 @@ stay red in `verdicts.log` until then and do not hold up cert16.
   fresh jar each. Two found real engine differences at once: R2.1e `home_first_offense` default
   (every start state), R2.1f the deselect reset (`change_player_action_to_none` kept strength,
   hasJumped, wasProne; ported `ActingPlayer.setPlayerId(null)` 1:1). After each fix 30/30.
-- Next: R2.1g FieldModel (move / pushback squares, track numbers, card effects, trap doors,
-  chomped, outOfBounds, ballMoving), then R2.1h Player.
+- R2.1g1, g2, h, Q1.6b, Q1.4b: R2.1 closed. Jar for the head: `D:/ffb_star/bin/ffb-ai-r21h.jar`.
+- Next: R2.2 (GameEvent stream in the gate).
 
