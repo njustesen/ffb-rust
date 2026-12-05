@@ -800,8 +800,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     bb2016, not in bb2025). The base talk helpers printed coordinates with `{:?}`; Java's
     `FieldCoordinate.toString()` is "(x,y)" (fixed); SetPlayer's two state lines are two talks
     in Java. Tests: `/stat`, `/skill` per edition, away-coach mirroring, `/set_player`
-    messages. **Left:** Box, Injury, TurnMode, Card, Prayer, Option, Roll, Redeploy, Playing,
-    ResetState.
+    messages. **12-05, third chunk:** Option, TurnMode (Test / Live), Playing (Live only).
+    `GameOptionIdFactory.forName` was a stub that accepted any string; ported 1:1 (ids ignoring
+    case, then the 13 old FUMBBL names, else null). `/option` stored the raw string; Java builds
+    the option with `GameOptionFactory`, sets the value and goes through `addOption` (mutual
+    exclusions), then syncs once the game has started (fixed, test). **Left:** Box, Injury,
+    Card (the model's `Card` has no short name for `forShortName`), Prayer, Roll (needs the
+    dice roller's test rolls, R5.9), Redeploy, ResetState.
 - [ ] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
   seed).
 - [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved

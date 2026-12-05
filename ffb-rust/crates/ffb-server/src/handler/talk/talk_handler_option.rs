@@ -1,21 +1,8 @@
 /// 1:1 translation of com.fumbbl.ffb.server.handler.talk.TalkHandlerOption.
-/// Handles /option command — sets a single game option by ID and value.
-///
-/// Java builds a typed `IGameOption` via `GameOptionFactory.createGameOption(GameOptionId)`
-/// (int/bool/string wrapper) before storing it in `game.getOptions()`. The Rust
-/// `GameOptionFactory` (`ffb_model::factory::game_option_factory`) is still an
-/// unimplemented stub with no `create_game_option`, and the Rust `GameOptions`
-/// model (`ffb_model::model::game_options::GameOptions`) stores raw strings
-/// directly rather than typed option objects — so this port stores the value
-/// string directly under the option id instead of constructing an intermediate
-/// typed option. `GameOptionIdFactory::for_name` is still used for parity with
-/// Java's null-check (it treats any non-empty name as a valid id, matching the
-/// current Rust factory's behavior). Java's trailing
-/// `UtilServerGame.syncGameModel(...)` (only invoked once `game.getStarted() != null`)
-/// has no wired Rust target yet (see `talk_handler_activated.rs`), and `Game`
-/// has no `started` timestamp field yet either — both are the caller's
-/// responsibility once that infra exists.
+/// Handles /option command — sets a single game option by ID and value. The trailing
+/// `syncGameModel` (when the game has started) is the dispatch's (`talk_dispatch.rs`).
 use std::collections::HashSet;
+use ffb_model::factory::game_option_factory::GameOptionFactory;
 use ffb_model::factory::game_option_id_factory::GameOptionIdFactory;
 use ffb_model::model::game::Game;
 use crate::handler::talk::talk_handler::TalkHandler;
@@ -44,9 +31,14 @@ impl TalkHandlerOption {
     pub fn handle(&self, game: &mut Game, commands: &[String]) -> Option<String> {
         let option_name = commands.get(1)?;
         let option_id = GameOptionIdFactory::default().for_name(option_name)?;
+        // Java `new GameOptionFactory().createGameOption(optionId)`, `setValue(commands[2])`,
+        // `game.getOptions().addOption(gameOption)` (with its mutual exclusions).
+        let mut option = GameOptionFactory::new().create_game_option(option_id)?;
         let value = commands.get(2)?;
-        game.options.set(option_id.0.clone(), value.clone());
-        Some(format!("Setting game option {} to value {}.", option_id.0, value))
+        option.set_value(value);
+        let info = format!("Setting game option {} to value {}.", option.get_id(), option.get_value_as_string());
+        game.options.add_option(Some(option));
+        Some(info)
     }
 }
 
@@ -83,6 +75,19 @@ mod tests {
         assert_eq!(g.options.get("maxPlayersOnField"), Some("11"));
         assert!(info.contains("maxPlayersOnField"));
         assert!(info.contains("11"));
+    }
+
+    /// Java TalkHandlerOption: an unknown option is ignored; addOption's mutual exclusion runs.
+    #[test]
+    fn handle_ignores_unknown_options_and_keeps_the_exclusions() {
+        let h = TalkHandlerOption::new();
+        let mut g = game();
+        let unknown = vec!["/option".to_string(), "noSuchOption".to_string(), "1".to_string()];
+        assert!(h.handle(&mut g, &unknown).is_none());
+        for (id, v) in [("pilingOnInjuryOnly", "true"), ("pilingOnArmorOnly", "true")] {
+            h.handle(&mut g, &["/option".to_string(), id.to_string(), v.to_string()]).unwrap();
+        }
+        assert_eq!(g.options.get("pilingOnInjuryOnly"), Some("false"));
     }
 
     #[test]

@@ -143,7 +143,46 @@ pub fn handlers() -> Vec<Box<dyn TalkCommand>> {
         Box::new(TeamCommand::live_per_team_ctx("/set_player", 3, set_player).without_own_sync()),
         Box::new(TeamCommand::test_ctx("/move_player", 3, move_player).without_own_sync()),
         Box::new(TeamCommand::live_per_team_ctx("/move_player", 3, move_player).without_own_sync()),
+        Box::new(OptionCmd::new()),
+        // TurnMode answers the issuer (sendTalk); no sync of its own.
+        Box::new(TeamCommand::test_ctx("/turn_mode", 0, turn_mode).without_own_sync()),
+        Box::new(TeamCommand::live_identity_ctx("/turn_mode", 0, turn_mode).without_own_sync()),
+        // TalkHandlerPlayingLive has no Test twin.
+        Box::new(TeamCommand::live_per_team("/playing", 0, playing).without_own_sync()),
     ]
+}
+
+/// Java `TalkHandlerOption`: `super("/option", 1, PLAYER, TEST_GAME)`; `sendPlayerTalk`, then
+/// `syncGameModel` once the game has started. `commands[2]` missing is Java's
+/// ArrayIndexOutOfBounds: the handler fails and the talk is chat.
+struct OptionCmd { inner: super::talk_handler_option::TalkHandlerOption }
+impl OptionCmd {
+    fn new() -> Self { Self { inner: Default::default() } }
+}
+impl TalkCommand for OptionCmd {
+    fn base(&self) -> &TalkHandler { self.inner.base() }
+    fn run(&self, ctx: &mut TalkContext<'_>, commands: &[String]) -> Result<(), String> {
+        if commands.len() < 3 {
+            return Err("commands[2]: index out of bounds".into());
+        }
+        if let Some(info) = self.inner.handle(ctx.game, commands) {
+            ctx.sent.push(TalkSend::PlayerTalk(info));
+            ctx.sync |= ctx.game.started.is_some();
+        }
+        Ok(())
+    }
+}
+
+/// Java `TalkHandlerTurnMode.handle`: the list of modes, or set turn mode / last turn mode;
+/// `sendResponseWithCurrentModes` -> `sendTalk` to the issuer.
+fn turn_mode(ctx: &mut TalkContext<'_>, _team: &Team, commands: &[String]) {
+    let response = super::talk_handler_turn_mode::TalkHandlerTurnMode::default().handle(ctx.game, commands);
+    ctx.sent.push(TalkSend::Talk(response));
+}
+
+/// Java `TalkHandlerPlayingLive.handle`.
+fn playing(game: &mut Game, team: &Team, _commands: &[String]) -> Vec<String> {
+    vec![super::talk_handler_playing_live::TalkHandlerPlayingLive::new().handle(game, team)]
 }
 
 #[cfg(test)]
