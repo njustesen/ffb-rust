@@ -25,10 +25,6 @@ use crate::step::generator::bb2025::scatter_player::ScatterPlayerParams;
 ///   fThrownPlayerCoordinate is NOT consumed (note: Java doesn't call consume() on it).
 ///   All other parameters are consumed.
 ///
-/// Unported utilities:
-///   TODO: ScatterPlayer sequence generator (SequenceGenerator.ScatterPlayer.pushSequence)
-///   TODO: game.getPlayerById (player lookup)
-///
 /// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.ttm.StepEndScatterPlayer`.
 pub struct StepEndScatterPlayer {
     /// Java: fThrownPlayerId (consumed)

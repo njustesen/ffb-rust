@@ -26,12 +26,9 @@ pub struct StepTakeRootHookState {
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.shared.StepTakeRoot
 /// + com.fumbbl.ffb.server.skillbehaviour.bb2025.TakeRootBehaviour.
 ///
-/// The Java step body is entirely delegated to `executeStepHooks(this, state)`.
-/// The BB2025 TakeRootBehaviour hook (inlined here) does:
-///   1. If player started STANDING and is not yet rooted → roll d6 vs. minimumRollConfusion(true)=2.
-///   2. On success → NEXT_STEP (player may move freely).
-///   3. On failure → set player rooted, cancel player action.
-///   4. TODO: re-roll dialog path (WAITING_FOR_RE_ROLL). For now random agent never re-rolls.
+/// The Java step body is entirely delegated to `executeStepHooks(this, state)`: the bb2025
+/// TakeRootBehaviour (`skill_behaviour/bb2025/take_root_behaviour.rs`) rolls, offers the re-roll
+/// (WAITING_FOR_RE_ROLL) and roots the player on a failure.
 ///
 /// `cancelPlayerAction()` (Java StepTakeRoot): adjusts the acting player's action enum back to its
 /// base action (BLITZ_MOVE→BLITZ etc.), sets going_for_it=true, dodging=false, then sets the

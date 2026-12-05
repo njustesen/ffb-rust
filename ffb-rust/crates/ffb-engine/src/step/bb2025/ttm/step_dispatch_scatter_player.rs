@@ -32,12 +32,6 @@ use crate::step::generator::bb2025::scatter_player::ScatterPlayerParams;
 ///   publish USING_BULLSEYE=usingBullseye; IS_KICKED_PLAYER=isKickedPlayer; OLD_DEFENDER_STATE=oldPlayerState
 ///   NEXT_STEP
 ///
-/// Unported utilities:
-///   TODO: ScatterPlayer sequence generator (SequenceGenerator.ScatterPlayer.pushSequence)
-///   TODO: thrownPlayer.hasUsableSkillProperty(ttmScattersInSingleDirection, oldPlayerState)
-///   TODO: game.actingPlayer.getPlayer() / fieldModel.getPlayerCoordinate
-///   TODO: ReportKickTeamMateFumble
-///
 /// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.ttm.StepDispatchScatterPlayer`.
 pub struct StepDispatchScatterPlayer {
     /// Java: thrownPlayerId
@@ -153,20 +147,8 @@ impl StepDispatchScatterPlayer {
 
         // Java bb2025 StepDispatchScatterPlayer:129-131 publishes USING_BULLSEYE,
         // IS_KICKED_PLAYER and OLD_DEFENDER_STATE after pushing the scatter sequence.
-        // Java bb2020 StepDispatchScatterPlayer publishes NOTHING (it only consumes
-        // IS_KICKED_PLAYER in setParameter, which stops the delivery). Neither edition's
-        // ScatterPlayer generator hands IS_KICKED_PLAYER to INIT_SCATTER_PLAYER either, so under
-        // BB2020 that step's isKickedPlayer is *always false* — its `isKickedPlayer && throwScatter`
-        // kickPlayer branch and its InjuryTypeKTMCrowd arm are unreachable in stock Java bb2020.
-        // Rust published unconditionally, so a BB2020 kicked Snotling booted into the crowd took
-        // the auto-KO KTMCrowd where Java rolled a CrowdPush injury (ogre bb2020 seed 73 i=231:
-        // identical scatter dice 2,7,1 out of bounds, then Java 6+5=11 -> casualty d16 Badly Hurt
-        // against Rust's dice-free knock-out).
-        // Only the IS_KICKED_PLAYER publish is edition-gated here. USING_BULLSEYE is a BB2025
-        // concept that is simply false under BB2020, and OLD_DEFENDER_STATE is published further
-        // up the BB2020 chain in stock Java (StepInitThrowTeamMate) but only here in the shared
-        // Rust chain, so suppressing either of those two loses state Java still has (measured:
-        // suppressing all three regressed ogre bb2020 seeds 5 and 55).
+        // (This class serves BB2025 only; bb2020 has its own StepDispatchScatterPlayer, which
+        // publishes nothing.)
         let mut outcome = StepOutcome::next()
             .push_seq(seq)
             .publish(StepParameter::UsingBullseye(self.using_bullseye));

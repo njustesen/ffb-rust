@@ -4,7 +4,9 @@ use ffb_model::prompts::AgentPrompt;
 use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_box::UtilBox;
 use crate::action::Action;
-use crate::mechanic::mixed::setup_mechanic::SetupMechanic;
+// Java: game.getFactory(MECHANIC) gives the bb2025 SetupMechanic here (LINEMAN swarmers, the
+// Team Captain check); the mixed one is bb2016 / bb2020's.
+use crate::mechanic::bb2025::setup_mechanic::SetupMechanic;
 use crate::mechanic::setup_mechanic::SetupMechanic as SetupMechanicTrait;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
@@ -23,7 +25,7 @@ use crate::util::util_server_setup::UtilServerSetup;
 ///     - NEXT_STEP.
 ///  3. If invalid: set `fEndSetup = false` and stay (Continue).
 ///
-/// The setup validity check (`checkSetup`) and box refresh are TODO stubs.
+/// `checkSetup` is the bb2025 SetupMechanic's (LINEMAN swarmers, the Team Captain check).
 /// The TurnData reset and `home_playing` flip are implemented.
 ///
 /// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.kickoff.StepSetup`.
@@ -223,6 +225,29 @@ mod tests {
         assert_eq!(out.pushes.len(), 2, "should push two BeforeSetup Inducement sequences");
         assert_eq!(out.pushes[0][0].step_id, StepId::InitInducement);
         assert_eq!(out.pushes[1][0].step_id, StepId::InitInducement);
+    }
+
+    /// Java bb2025 SetupMechanic.checkSetup:73-75 / 116-118 (the bb2025 class, not the mixed one):
+    /// a needsToBeSetUp player (Team Captain) left in reserves fails the setup, so the coach is
+    /// asked again and the other team does not set up yet.
+    #[test]
+    fn a_team_captain_in_reserves_fails_the_setup() {
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::enums::{PlayerState, SkillId, PS_RESERVE};
+        let mut game = make_game();
+        game.home_playing = true;
+        game.setup_offense = true;
+        game.team_home.players.push(Player {
+            id: "captain".into(), nr: 1, movement: 6, strength: 3, agility: 3, armour: 8,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::TeamCaptain, value: None }],
+            ..Default::default()
+        });
+        game.field_model.set_player_state("captain", PlayerState::new(PS_RESERVE));
+        let mut step = StepSetup::new();
+        let out = step.handle_command(&Action::ConfirmSetup, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue, "asked to set up again");
+        assert!(game.home_playing, "the other team does not set up yet");
     }
 
     #[test]

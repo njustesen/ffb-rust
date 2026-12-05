@@ -56,10 +56,7 @@ use crate::util::util_server_player_swoop::UtilServerPlayerSwoop;
 ///     retired (STANDING + INACTIVE once he has acted) exactly as Java retires him.
 ///   client-only: fieldModel animation, syncGameModel — client rendering/sync, no server-state effect.
 ///   (RESOLVED, §Q3.7) game.blitzTurnState.changeActingPlayer() is called when a blitz turn is running.
-///   TODO(hook-infra): executeStepHooks (Swoop scatter/deflection hook) — this crate's `SkillBehaviour`
-///     hook-dispatch registry is not wired into the step framework (see
-///     `skill_behaviour::bb2016::ThrowTeamMateBehaviour` for the same, project-wide limitation); where a
-///     step's behavior has actually been ported, it is inlined directly into the step instead.
+///   (RESOLVED, R4.3b) executeSwoop dispatches the hooks: bb2025 SwoopBehaviour.
 ///   convention: coordinate transform for away-team CLIENT_SWOOP command — this crate has no network
 ///     session layer, so "is the command from the home coach" (Java's `checkCommandIsFromHomePlayer`,
 ///     which checks WebSocket session identity) is approximated as "is the thrown player on the home

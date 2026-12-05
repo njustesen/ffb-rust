@@ -15,8 +15,8 @@ use crate::step::util_server_injury::drop_player_rng;
 /// Drops the player (unless already dropped or armour break required but not achieved),
 /// publishes END_TURN if flagged, and routes to the context's label if one is set.
 ///
-/// Stubbed: ModifiedInjuryContext / Pro skill re-roll — these require ModifiedInjuryContext
-/// which is not yet ported. The step skips that branch and proceeds directly to the drop.
+/// A modified injury context (Old Pro) asks the coach first and replays the modified reports on a
+/// use (`successfulSkillUse`), as Java does.
 ///
 /// Consumed parameters: DROP_PLAYER_CONTEXT.
 /// Published: parameters from drop_player() + INJURY_RESULT + END_TURN + GOTO_LABEL.

@@ -17,10 +17,9 @@ use crate::step::framework::{StepId, StepParameter};
 ///     b. Compute coordinateEnd = coordinateStart + (direction, 1 square).
 ///     c. Blast-It (HMP re-roll scatter) dialog — if HAIL_MARY_PASS action and player
 ///        has canReRollHmpScatter and not yet asked → show dialog, CONTINUE.
-///        TODO: UtilCards.hasUnusedSkillWithProperty not yet translated.
 ///     d. Accumulate roll_list / direction_list.
 ///     e. coordinateStart ← coordinateEnd.
-///  3. Report scatter (ReportScatterBall — not yet translated).
+///  3. Report scatter (ReportScatterBall).
 ///  4. Set pass_coordinate = last_valid_coordinate, field_model.range_ruler.
 ///  5. Set ball/bomb coordinate and moving flag.
 ///  6. Publish NOTHING -- the out-of-bounds routing belongs to StepResolvePass, as in Java.

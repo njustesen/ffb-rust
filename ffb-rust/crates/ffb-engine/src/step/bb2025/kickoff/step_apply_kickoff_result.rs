@@ -18,7 +18,9 @@ use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
 use crate::dice_interpreter::DiceInterpreter;
-use crate::mechanic::mixed::setup_mechanic::SetupMechanic;
+// Java: game.getFactory(MECHANIC) gives the bb2025 SetupMechanic here (LINEMAN swarmers, the
+// Team Captain check); the mixed one is bb2016 / bb2020's.
+use crate::mechanic::bb2025::setup_mechanic::SetupMechanic;
 use crate::mechanic::setup_mechanic::SetupMechanic as SetupMechanicTrait;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
