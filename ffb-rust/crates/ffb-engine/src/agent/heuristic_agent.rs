@@ -2599,7 +2599,7 @@ impl HeuristicAgent {
         // together with the `push_self` fix landing in the same gate -- and the kickoff-return
         // mover then walked four squares Java never walked (seed 33 `home_06`, (5,9) -> (9,10)),
         // which was every remaining amazon red in both editions.
-        if g.turn_mode != ffb_model::enums::TurnMode::Regular && !crate::agent::kickoff_blitz_open(g) {
+        if g.turn_mode != ffb_model::enums::TurnMode::Regular && !crate::agent::kickoff_window_played(g) {
             self.just_deselected = true;
             return Action::EndPlayerAction;
         }
@@ -2777,7 +2777,7 @@ impl HeuristicAgent {
         } else {
             g.turn_data_away.turn_nr
         };
-        if turn_nr < 1 && !crate::agent::kickoff_blitz_open(g) {
+        if turn_nr < 1 && !crate::agent::kickoff_window_played(g) {
             return Action::EndTurn;
         }
         // The kickoff-return window is ANSWERED, not played: letting the agent activate inside it
@@ -3331,7 +3331,7 @@ impl HeuristicAgent {
         } else {
             g.turn_data_away.turn_nr
         };
-        if turn_nr < 1 && !crate::agent::kickoff_blitz_open(g) {
+        if turn_nr < 1 && !crate::agent::kickoff_window_played(g) {
             return Action::EndTurn;
         }
         // The kickoff-return window is ANSWERED, not played: letting the agent activate inside it

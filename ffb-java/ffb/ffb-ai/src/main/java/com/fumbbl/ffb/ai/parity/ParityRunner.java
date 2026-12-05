@@ -624,8 +624,9 @@ public class ParityRunner {
             case APPLY_KICKOFF_RESULT: {
                 // R3.3d: under --coverage-bias a Quick Snap moves players one square each
                 // (quickSnapMove, mirrored by random_agent.rs quick_snap_move); otherwise END_TURN.
+                // Not bb2016 (its Quick Snap takes no one-square command; random_agent.rs agrees).
                 if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
-                        && game.getTurnMode() == TurnMode.QUICK_SNAP) {
+                        && game.getTurnMode() == TurnMode.QUICK_SNAP && !isBb2016(game)) {
                     Object[] qs = quickSnapMove(game);
                     if (qs != null) {
                         MatchRunner.inject(gameState, new com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer(
@@ -741,7 +742,12 @@ public class ParityRunner {
                     boolean kickoffBlitzOpen =
                         com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
                             && game.getTurnMode() == TurnMode.BLITZ;
-                    if (turn < 1 && !kickoffBlitzOpen) {
+                    // ... and the Kick-off Return window too, which keeps its single activation
+                    // (agent/mod.rs kickoff_window_played).
+                    boolean kickoffWindowPlayed = kickoffBlitzOpen
+                        || (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                            && game.getTurnMode() == TurnMode.KICKOFF_RETURN);
+                    if (turn < 1 && !kickoffWindowPlayed) {
                         probeEndTurn(game, "turn<1");
                         MatchRunner.inject(gameState, new ClientCommandEndTurn(game.getTurnMode(), null));
                         break;
@@ -1144,7 +1150,8 @@ public class ParityRunner {
                     // heuristic_agent.rs's Move-prompt deselect has the same exception.
                     boolean kickoffBlitzPlayed =
                         com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
-                            && game.getTurnMode() == TurnMode.BLITZ;
+                            && (game.getTurnMode() == TurnMode.BLITZ
+                                || game.getTurnMode() == TurnMode.KICKOFF_RETURN);
                     if (tier <= 2 || (game.getTurnMode() != TurnMode.REGULAR && !kickoffBlitzPlayed)) {
                         justDeselected = true;
                         MatchRunner.inject(gameState, new ClientCommandActingPlayer(null, null, false));

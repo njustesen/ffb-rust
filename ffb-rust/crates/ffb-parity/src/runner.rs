@@ -713,8 +713,8 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         };
         // ParityRunner records every activation; its turn guard meant none happened at turn 0.
         // R3.3c: under the coverage bias a kick-off Blitz turn (turn 0) is played, so its
-        // activations are logged too (ffb_engine::agent::kickoff_blitz_open).
-        let log_turn = turn_nr >= 1 || ffb_engine::agent::kickoff_blitz_open(&engine.game);
+        // activations are logged too (ffb_engine::agent::kickoff_window_played).
+        let log_turn = turn_nr >= 1 || ffb_engine::agent::kickoff_window_played(&engine.game);
         let half = engine.game.half;
         let pre_hash = state_hash(&engine.game);
         // FINISH_BACKLOG R2.3: the step stack at this decision, as ParityRunner.stepStackDigest.
@@ -2813,7 +2813,7 @@ pub fn run_bench_game(
         } else {
             engine.game.turn_data_away.turn_nr
         };
-        let log_turn = turn_nr >= 1 || ffb_engine::agent::kickoff_blitz_open(&engine.game);
+        let log_turn = turn_nr >= 1 || ffb_engine::agent::kickoff_window_played(&engine.game);
         let half = engine.game.half;
         let active_str = if engine.game.home_playing { "home" } else { "away" };
 

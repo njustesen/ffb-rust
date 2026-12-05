@@ -103,6 +103,17 @@ pub fn kickoff_blitz_open(game: &ffb_model::model::game::Game) -> bool {
         && game.turn_mode == ffb_model::enums::TurnMode::Blitz
 }
 
+/// R3.3c: under `--coverage-bias` the kick-off windows are played -- a Blitz turn (above) and
+/// the Kick-off Return window: the `turn < 1` guard does not close them and the activated player
+/// is not deselected at phase 2, so he moves. The Kick-off Return window keeps its single
+/// activation (`kickoff_blitz_open` is false there). Mirrored in ParityRunner
+/// (`kickoffWindowPlayed`).
+pub fn kickoff_window_played(game: &ffb_model::model::game::Game) -> bool {
+    use ffb_model::enums::TurnMode;
+    crate::agent::heuristic_agent::coverage_bias() > 0.0
+        && matches!(game.turn_mode, TurnMode::Blitz | TurnMode::KickoffReturn)
+}
+
 /// Java `StepInitSelecting` CLIENT_FOUL (bb2020 :203, bb2025 :221) and the client's
 /// `LogicModule` :363 accept a foul when `!turnData.isFoulUsed() ||
 /// player.hasSkillProperty(allowsAdditionalFoul)` -- Sneakiest of the Lot lets the Black Gobbo

@@ -470,8 +470,17 @@ cards, option switches), with the mechanic counted in both engines.
     (bb2020 :176/:220, bb2025 :231/:287, bb2016 :159/:186), so a turnover hid the activation from
     StepInitFeeding's Blitz! count (test `end_turn_alone_pushes_end_player_action_true`). Gate
     with the bias 135/135 (human, orc, elf × 3 editions); activation counts reported in 5 bb2020
-    games; without the bias 135/135 (vampire, renegades, human × 3). Left: the Kick-off Return /
-    Pass Block windows.
+    games; without the bias 135/135 (vampire, renegades, human × 3). Kick-off Return played too
+    (2026-12-05): under the bias the `turn < 1` guard and the phase-2 deselect are lifted for
+    TurnMode KICKOFF_RETURN as well (`agent::kickoff_window_played`, Java
+    `kickoffWindowPlayed`); the window keeps its single activation. Gate with the bias 135/135
+    (amazon, lizardman bb2020 / bb2025, high_elf_sk, khemri_sk, lizardman_sk, human, orc bb2016),
+    windows played in most bb2020 / bb2025 games; smoke 15/15. Left: the Pass Block window.
+    Found on the way: R3.3d's Quick Snap rule hung bb2016 (its Quick Snap takes no one-square
+    command; NO_PROGRESS khemri_sk seed 1001997); the rule is bb2020 / bb2025 only now, bb2016
+    Quick Snap is R3.3e.
+  - [ ] **R3.3e bb2016 Quick Snap**: read Java bb2016 StepApplyKickoffResult's Quick Snap (what
+    command moves a player) and give both agents that rule.
   - [x] **R3.3d Quick Snap played** (2026-12-05): under `--coverage-bias` both agents move the
     first active on-pitch player (roster order) one square, to the first free (x, y) square in
     his own half (Rust `random_agent::quick_snap_move`, Java `quickSnapMove`), until the step ends

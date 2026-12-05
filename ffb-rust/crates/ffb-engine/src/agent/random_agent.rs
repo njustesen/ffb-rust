@@ -475,7 +475,7 @@ impl Agent for RandomAgent {
                 // not started a turn this half yet (counter still 0): the window closes with
                 // zero movers and zero rng draws (amazon seed 1 i=173, home10's pass while
                 // away's half-2 counter was 0).
-                if turn_nr < 1 && !crate::agent::kickoff_blitz_open(&gs.game) {
+                if turn_nr < 1 && !crate::agent::kickoff_window_played(&gs.game) {
                     return Action::EndTurn;
                 }
                 let turn_key = (gs.game.half, turn_nr, gs.game.home_playing);
@@ -1847,9 +1847,12 @@ impl Agent for RandomAgent {
             // R3.3d: under `--coverage-bias` a Quick Snap moves players one square each
             // (`quick_snap_move`); otherwise (and for every other kick-off placement) end the turn,
             // as ParityRunner's APPLY_KICKOFF_RESULT arm does.
+            // Not bb2016: its StepApplyKickoffResult takes no one-square Quick Snap command, the
+            // move was refused and re-sent forever (NO_PROGRESS, khemri_sk bb2016 seed 1001997).
             Some(AgentPrompt::KickoffEventPlacement { .. })
                 if crate::agent::heuristic_agent::coverage_bias() > 0.0
-                    && gs.game.turn_mode == ffb_model::enums::TurnMode::QuickSnap =>
+                    && gs.game.turn_mode == ffb_model::enums::TurnMode::QuickSnap
+                    && gs.game.rules != ffb_model::enums::Rules::Bb2016 =>
             {
                 match quick_snap_move(&gs.game) {
                     Some((player_id, coord)) => Action::PlacePlayer { player_id, coord },
