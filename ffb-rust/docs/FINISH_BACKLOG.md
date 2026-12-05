@@ -245,7 +245,9 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
   player part, `ffb-ai-r21c.jar`, 35/35; send-to-box-by id left out, ids differ); **R2.1d
   cards / stars / prayers done** (` ic`, 35/35); **R2.1e Game fields done** (` g`, jar
   `ffb-ai-r21e.jar`): found Rust's `home_first_offense` default `true` vs Java's `false`
-  (every start hash differed), fixed, 30/30. Next R2.1f ActingPlayer, then FieldModel, Player. Add what it omits, both sides (`crates/ffb-model/src/util/
+  (every start hash differed), fixed, 30/30; **R2.1f ActingPlayer done** (` aq`, `ffb-ai-r21f.jar`,
+  commit `R2.1f`): found Rust's deselect kept the old player's strength / hasJumped / wasProne
+  (0/30), ported `setPlayerId(null)` 1:1, 30/30 + 20/20. Next R2.1g FieldModel, then R2.1h Player. Add what it omits, both sides (`crates/ffb-model/src/util/
   state_hash.rs`, `ParityRunner.java` `recordStep`):
   - TurnData: ttm / ktm / bomb / punt / secureTheBall / reRoll used, coachBanned, turnStarted,
     firstTurnAfterKickoff, singleUseReRolls, the one-drive re-roll buckets, wandering
@@ -1796,4 +1798,14 @@ stay red in `verdicts.log` until then and do not hold up cert16.
 - A stale exe nearly gave E4 a false green: the first E4 gate ran the E3 build (exe 4 minutes
   old, edits newer). Rebuilt, re-ran. Check the gate's "built N min ago" against the last edit.
 - Next: R4.6 (stub-marker sweep).
+
+### 2026-12-05: R4.6a-e, R7.1/R7.2, R2.1a-f
+
+- R4.6a-d closed, R4.6e partly (e1-e3 open sub-items). R7.1 and R7.2 closed (injury context port).
+- R2.1a-f: six new state-hash parts, both engines, one commit each with a unit test, smoke on a
+  fresh jar each. Two found real engine differences at once: R2.1e `home_first_offense` default
+  (every start state), R2.1f the deselect reset (`change_player_action_to_none` kept strength,
+  hasJumped, wasProne; ported `ActingPlayer.setPlayerId(null)` 1:1). After each fix 30/30.
+- Next: R2.1g FieldModel (move / pushback squares, track numbers, card effects, trap doors,
+  chomped, outOfBounds, ballMoving), then R2.1h Player.
 
