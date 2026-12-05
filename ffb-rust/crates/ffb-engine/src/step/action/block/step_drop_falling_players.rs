@@ -73,6 +73,11 @@ pub struct StepDropFallingPlayers {
     /// Java: local `success` flag from `PilingOnBehaviour.rollWeepingDagger` on the defender's
     /// initial (pre-PilingOn) injury — published as `StepParameter::DefenderPoisoned`.
     pub defender_poisoned: bool,
+    /// bb2016: the defender's `dropPlayer` parameters (Java :104) computed before the Piling On
+    /// dialog. Java publishes them to the stack at once; Rust's early return for the dialog
+    /// dropped them, so the ball the defender carried never bounced (R3.2i). Published first
+    /// when the answer arrives, before the attacker's drop, as Java's order has it.
+    pub pending_defender_drop_params: Vec<StepParameter>,
 }
 
 impl StepDropFallingPlayers {
@@ -82,6 +87,7 @@ impl StepDropFallingPlayers {
             injury_result_defender: None,
             using_piling_on: None,
             defender_poisoned: false,
+            pending_defender_drop_params: Vec::new(),
         }
     }
 }
@@ -234,16 +240,21 @@ impl StepDropFallingPlayers {
         if piling_on_supported {
             if let Some(using) = self.using_piling_on {
                 // Phase 2: PilingOn dialog answered.
+                for p in std::mem::take(&mut self.pending_defender_drop_params) {
+                    out = out.publish(p);
+                }
                 let re_roll_injury = self.injury_result_defender.as_ref()
                     .map(|ir| ir.injury_context.is_armor_broken())
                     .unwrap_or(false);
                 game.report_list.add(ReportPilingOn::new(attacker_id.clone(), using, re_roll_injury));
 
+                // Java bb2016 :79-80 / bb2020 PilingOnBehaviour: `usingPilingOn && (!usesATeamReroll
+                // || useReRoll(TEAM_RE_ROLL))` -- a DECLINED Piling On spends no team re-roll (R3.2i;
+                // Rust spent it on every answer).
                 let uses_a_team_reroll = is_option_enabled(game, PILING_ON_USES_A_TEAM_REROLL);
-                let reroll_spent = !uses_a_team_reroll
-                    || use_reroll(game, &ReRollSource::new("TRR"), &attacker_id, rng);
-
-                if using && reroll_spent {
+                if using && (!uses_a_team_reroll
+                    || use_reroll(game, &ReRollSource::new("TRR"), &attacker_id, rng))
+                {
                     // Java actingPlayer.markSkillUsed(skill)
                     crate::step::util_server_steps::mark_skill_used(game, &attacker_id, ffb_model::enums::SkillId::PilingOn);
                     // Java PilingOnBehaviour: dropPlayer(step, actingPlayer, ApothecaryMode.ATTACKER)
@@ -330,6 +341,7 @@ impl StepDropFallingPlayers {
                         target_id: defender_id.clone(),
                     });
                     if let Some(ev) = injury_event { cont_out = cont_out.with_event(ev); }
+                    self.pending_defender_drop_params = std::mem::take(&mut defender_drop_params);
                     return cont_out;
                 }
             }
@@ -644,6 +656,61 @@ mod tests {
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::DropPlayerContext(_))));
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))),
             "bb2020 must NOT wrap the defender drop in a SteadyFootingContext");
+    }
+
+    /// Java bb2016 PilingOnBehaviour :79-80: `usingPilingOn && (!usesATeamReroll ||
+    /// useReRoll(TEAM_RE_ROLL))` -- the re-roll is spent only for a USED Piling On. Rust spent it
+    /// on a decline too (R3.2i, chaos_dwarf_sk bb2016 seed 1003726: an extra "Team ReRoll" report
+    /// after `pilingOn used=false`).
+    #[test]
+    fn a_declined_piling_on_spends_no_team_re_roll() {
+        let mut game = make_game_with_rules(Rules::Bb2016);
+        game.options.set(PILING_ON_USES_A_TEAM_REROLL, "true");
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 2;
+        add_player(&mut game, "home", "atk", FieldCoordinate::new(5, 5), PS_STANDING);
+        add_player(&mut game, "away", "def", FieldCoordinate::new(6, 5), PS_FALLING);
+        add_piling_on_skill(&mut game, "atk");
+        game.acting_player.player_id = Some("atk".into());
+        game.defender_id = Some("def".into());
+
+        let mut step = StepDropFallingPlayers::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        step.handle_command(
+            &Action::UseSkill { skill_id: ffb_model::enums::SkillId::PilingOn, use_skill: false },
+            &mut game, &mut GameRng::new(0),
+        );
+        assert_eq!(game.turn_data_home.rerolls, 2, "a declined Piling On keeps the team re-roll");
+    }
+
+    /// Java bb2016 PilingOnBehaviour :104 publishes the defender's `dropPlayer` parameters before
+    /// the dialog (:141); they reach the stack whatever the answer. Rust computed them into a local
+    /// and lost them on the dialog's early return, so a ball-carrying defender's ball never
+    /// bounced after a declined Piling On (R3.2i, chaos_dwarf_sk bb2016 seed 1003731).
+    #[test]
+    fn the_defenders_ball_bounces_after_the_piling_on_answer() {
+        let mut game = make_game_with_rules(Rules::Bb2016);
+        game.options.set(PILING_ON_USES_A_TEAM_REROLL, "true");
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 2;
+        add_player(&mut game, "home", "atk", FieldCoordinate::new(5, 5), PS_STANDING);
+        add_player(&mut game, "away", "def", FieldCoordinate::new(6, 5), PS_FALLING);
+        add_piling_on_skill(&mut game, "atk");
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(6, 5));
+        game.field_model.ball_in_play = true;
+        game.acting_player.player_id = Some("atk".into());
+        game.defender_id = Some("def".into());
+
+        let mut step = StepDropFallingPlayers::new();
+        let first = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(first.prompt, Some(AgentPrompt::PilingOn { .. })), "Piling On offered");
+        let out = step.handle_command(
+            &Action::UseSkill { skill_id: ffb_model::enums::SkillId::PilingOn, use_skill: false },
+            &mut game, &mut GameRng::new(0),
+        );
+        assert!(out.published.iter().any(|p| matches!(p,
+            StepParameter::CatchScatterThrowInMode(crate::step::framework::CatchScatterThrowInMode::ScatterBall))),
+            "the defender's ball scatters, got {:?}", out.published);
     }
 
     #[test]

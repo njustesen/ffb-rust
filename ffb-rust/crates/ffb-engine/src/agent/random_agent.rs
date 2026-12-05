@@ -1215,8 +1215,12 @@ impl Agent for RandomAgent {
                 Action::UseSkill { skill_id: SkillId::Block, use_skill: true },
             // Piling On: AGENT_CONTRACT §7 — always use, 0 rng (Java has no separate PILING_ON case;
             // treated as SKILL_USE = always use). Was random-sampled via pick_bool.
+            // R3.2i: under `--coverage-bias` both harnesses DECLINE it (ParityRunner PILING_ON).
             Some(AgentPrompt::PilingOn { .. }) =>
-                Action::UseSkill { skill_id: SkillId::Block, use_skill: true },
+                Action::UseSkill {
+                    skill_id: SkillId::Block,
+                    use_skill: crate::agent::heuristic_agent::coverage_bias() <= 0.0,
+                },
             // Apothecary: AGENT_CONTRACT §7 — DECLINE, deterministically, 0 rng. Java
             // APOTHECARY_CHOICE = sendApothecaryChoice(..., playerStateOld) i.e. keep the original
             // result (decline the apothecary). Was random-sampled via pick_bool (spurious draw).

@@ -2070,7 +2070,10 @@ public class ParityRunner {
                         com.fumbbl.ffb.model.property.NamedProperties.canPileOnOpponent);
                 if (pileSkill.isPresent()) {
                     comm.clearCaptured();
-                    comm.sendUseSkill(pileSkill.get(), true, pilingOn.getPlayerId());
+                    // R3.2i: under --coverage-bias it is DECLINED (random_agent.rs PilingOn arm).
+                    comm.sendUseSkill(pileSkill.get(),
+                        com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS <= 0.0f,
+                        pilingOn.getPlayerId());
                     injectCaptured(dialog, game, gameState);
                 }
                 if (game.getDialogParameter() == dialog) {

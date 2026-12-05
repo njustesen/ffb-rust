@@ -435,8 +435,20 @@ cards, option switches), with the mechanic counted in both engines.
     zones is within two squares of the ball (`LogicModule.isSecureTheBallActionAvailable:332-343`).
     Mirrored in both eligible lists, it changes every bb2025 game's action list (re-gate all
     bb2025 cells) and the declaration then needs a movement phase to the ball in both agents.
-  - [ ] **R3.2i Piling On declined**: no squad fields Piling On where Java offers it; waits on
-    R3.7.
+  - [x] **R3.2i Piling On declined** (2026-12-05). The premise was stale: bb2016 amazon_sk,
+    chaos_dwarf_sk and khemri_fumbbl_sk field it (bb2020 Piling On registers no
+    canPileOnOpponent, so Java never offers it there). Both agents always used it; under
+    `--coverage-bias` both now decline. That reached two Rust bugs in the bb2016 / bb2020
+    `StepDropFallingPlayers` hook, both fixed: (1) a declined Piling On still spent a team
+    re-roll (Java bb2016 :79-80 `usingPilingOn && (!usesATeamReroll || useReRoll(..))`; test
+    `a_declined_piling_on_spends_no_team_re_roll`); (2) the defender's `dropPlayer` parameters
+    (Java :104, published before the dialog) were held in a local that the dialog's early
+    return dropped, so a ball-carrying defender's ball never bounced, whatever the answer; now
+    kept on the step and published first on the answer (test
+    `the_defenders_ball_bounces_after_the_piling_on_answer`). Gates: with the bias first 37/45
+    red, after both fixes the red ranges 135/135 (seeds 1003706-1003750 × the three squads);
+    Piling On declined 28 times in 25 games; without the bias 75/75 (the three squads, vampire,
+    renegades bb2016).
   - [x] **R3.2j Dump-off answered as a client would** (2026-12-05; `JAVA_DEFECTS.md:402`). With
     no team-mate in range both agents now throw the client's only move, a Quick Pass at the
     first free in-range square in (x, y) order (`legal_actions::dump_off_empty_square`, Java
@@ -585,7 +597,15 @@ cards, option switches), with the mechanic counted in both engines.
   concession, timeout and illegal procedure, `ASK_FOR_KICK_AFTER_ROLL`, `ALLOW_KTM_REROLL`,
   `EXTRA_MVP`, petty cash that transfers gold, end-game steps (winnings, fan factor, player loss)
   in the hash via R2.1.
-- [ ] **R3.7 Squads for what nothing fields or fires:** bb2016 Disposable, Fan Favourite, Kick
+- [ ] **R3.7 Squads for what nothing fields or fires.** Read 2026-12-05 against the decisions
+  already taken: the eight bb2016 skills below are on no bb2016 roster or star in this repo's
+  data (checked again), and the user ruled on 2026-11-20/21 (BACKLOG.md :10212-10252) that they
+  are not bb2016 (LRB6/CRP) skills, so they are not counted and no roster is invented; bb2020
+  Piling On is likewise on no bb2020 roster or star. The Ballista and Unsteady are green by the
+  2026-11-21 ruling ("if the two engines agree on the skill, it is green"). What is left: bb2025
+  Insignificant (snotling, underworld), Eye Gouge (reserve zombie), Indomitable / Putrid
+  Regurgitation (star specials) fired in a gate, and the rare star specials. Original text:
+  bb2016 Disposable, Fan Favourite, Kick
   Team-Mate (makes the four KTM steps reachable), Monstrous Mouth, Swarming, Swoop, Timmm-ber,
   Weeping Dagger; bb2020 Piling On; bb2025 The Ballista, Unsteady, Insignificant; Q3.9's bb2016
   skill sweep; bb2020 squads that skip positionals (`ROSTER_PROVENANCE_BB2020.md:190`). The ledger
