@@ -81,6 +81,19 @@ impl Default for StepEjectPlayer {
 impl Step for StepEjectPlayer {
     fn id(&self) -> StepId { StepId::EjectPlayer }
 
+    /// Java `toJsonValue` (:131-138): GOTO_LABEL_ON_END, FOULER_HAS_BALL and
+    /// ARGUE_THE_CALL_SUCCESSFUL (Booleans, absent while null), OFFICIOUS_REF.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        if let Some(v) = self.fouler_has_ball {
+            obj.insert("foulerHasBall".into(), v.into());
+        }
+        if let Some(v) = self.argue_the_call_successful {
+            obj.insert("argueTheCallSuccessful".into(), v.into());
+        }
+        obj.insert("officiousRef".into(), self.officious_ref.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

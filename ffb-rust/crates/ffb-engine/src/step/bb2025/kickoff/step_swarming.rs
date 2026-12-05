@@ -68,6 +68,15 @@ impl Default for StepSwarming {
 impl Step for StepSwarming {
     fn id(&self) -> StepId { StepId::Swarming }
 
+    /// Java `toJsonValue` (:209-216): END_TURN, HANDLE_RECEIVING_TEAM, SWARMING_PLAYER_ROLL,
+    /// TEAM_ID.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("handleReceivingTeam".into(), self.handle_receiving_team.into());
+        obj.insert("swarmingPlayerRoll".into(), self.rolled_amount.into());
+        obj.insert("teamId".into(), self.team_id.as_deref().into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

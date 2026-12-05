@@ -89,17 +89,16 @@ impl StepBlitzTurn {
                 UtilServerTimer::start_turn_timer(game, current_time_millis);
             }
             game.start_turn();
-            // Java: pushCurrentStepOnStack(); Select.pushSequence(gameState, true) -- the step goes
-            // back with its label (the kick-off's BLITZ_TURN).
-            let self_seq = vec![SequenceStep::labelled(
-                StepId::BlitzTurn, crate::step::generator::sequence::labels::BLITZ_TURN, Vec::new())];
+            // Java :79-82: pushCurrentStepOnStack(); Select.pushSequence(gameState, true) -- this
+            // instance goes back under the Select sequence with its label (the kick-off's
+            // BLITZ_TURN) and keeps its NEXT_STEP result.
             let select_seq = Select::build_sequence(&SelectParams {
                 update_persistence: true,
                 is_blitz_move: false,
                 rules: game.rules,
                 ..Default::default()
             });
-            return StepOutcome::next().push_seq(self_seq).push_seq(select_seq);
+            return StepOutcome::next().push_seq(select_seq).push_self();
         }
         StepOutcome::next()
     }
@@ -201,14 +200,16 @@ mod tests {
         assert!(!step.set_parameter(&StepParameter::EndTurn(false)));
     }
 
+    /// Java :79-82: pushCurrentStepOnStack() re-inserts THIS instance (push_self), then the
+    /// Select sequence is pushed on top.
     #[test]
-    fn first_entry_pushes_self_seq_and_select_seq() {
+    fn first_entry_pushes_itself_back_under_the_select_sequence() {
         let mut game = make_game();
         game.set_turn_mode(TurnMode::Kickoff);
         let mut step = StepBlitzTurn::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
-        // Java: pushCurrentStepOnStack() + Select.pushSequence → two pushed sequences
-        assert_eq!(out.pushes.len(), 2, "must push self_seq + select_seq");
-        assert_eq!(out.pushes[0][0].step_id, StepId::BlitzTurn);
+        assert!(out.push_self, "the current instance goes back on the stack");
+        assert_eq!(out.pushes.len(), 1, "only the Select sequence is pushed");
+        assert_ne!(out.pushes[0][0].step_id, StepId::BlitzTurn);
     }
 }

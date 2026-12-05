@@ -210,6 +210,12 @@ impl StepSelectBlitzTargetEnd {
 impl Step for StepSelectBlitzTargetEnd {
     fn id(&self) -> StepId { StepId::SelectBlitzTargetEnd }
 
+    /// Java `toJsonValue` (:127-132): END_TURN, PLAYER_ACTION.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("playerAction".into(), self.bloodlust_action.map(|a| a.name()).into());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

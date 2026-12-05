@@ -125,6 +125,25 @@ fn thrower_eligible_to_reroll(game: &Game) -> bool {
 impl Step for StepPass {
     fn id(&self) -> StepId { StepId::Pass }
 
+    /// Java `toJsonValue` (:357-367) after AbstractStepWithReRoll's keys. USING_MODIFYING_SKILL
+    /// and USING_SAFE_PASS are Booleans, absent while null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("gotoLabelOnMissedPass".into(), step_json::label(&self.goto_label_on_missed_pass));
+        obj.insert("gotoLabelOnSavedFumble".into(), step_json::label(&self.goto_label_on_saved_fumble));
+        if let Some(v) = self.using_modifying_skill {
+            obj.insert("usingModifyingSkill".into(), v.into());
+        }
+        obj.insert("roll".into(), self.roll.into());
+        obj.insert("minimumRoll".into(), self.minimum_roll.into());
+        if let Some(v) = self.using_safe_pass {
+            obj.insert("usingSafePass".into(), v.into());
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: `StepPass`'s CONSTRUCTOR does `pGameState.setPassState(new PassState())`
         // (`bb2020/pass/StepPass.java:75`, same in bb2025), and `PassState.populate` carries over

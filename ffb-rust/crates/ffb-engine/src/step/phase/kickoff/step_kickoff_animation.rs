@@ -30,6 +30,12 @@ impl Default for StepKickoffAnimation {
 impl Step for StepKickoffAnimation {
     fn id(&self) -> StepId { StepId::KickoffAnimation }
 
+    /// Java `toJsonValue` (:101-106): KICKING_PLAYER_COORDINATE, TOUCHBACK.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("kickingPlayerCoordinate".into(), crate::step::step_json::coordinate(self.kicking_player_coordinate));
+        obj.insert("touchback".into(), self.touchback.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -38,10 +44,13 @@ impl Step for StepKickoffAnimation {
         self.execute_step(game, rng)
     }
 
+    /// Java `setParameter` (:63-77) takes KICKED_PLAYER_COORDINATE (not the
+    /// KICKING_PLAYER_COORDINATE the kick-off scatter publishes, so on a kick-off the field stays
+    /// null and `executeStep` falls back to (2,8) / (27,8)) and TOUCHBACK.
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         match param {
-            StepParameter::KickingPlayerCoordinate(coord) => {
-                self.kicking_player_coordinate = Some(*coord);
+            StepParameter::KickedPlayerCoordinate(coord) => {
+                self.kicking_player_coordinate = *coord;
                 true
             }
             StepParameter::Touchback(v) => {
@@ -125,10 +134,15 @@ mod tests {
         assert!(!has_mode, "should NOT publish CatchScatterThrowInMode when touchback");
     }
 
+    /// Java StepKickoffAnimation.setParameter :66: KICKED_PLAYER_COORDINATE sets the field, the
+    /// kick-off scatter's KICKING_PLAYER_COORDINATE does not (the game-state dumps show the field
+    /// null on a waiting step after the scatter).
     #[test]
-    fn set_parameter_kicking_player_coordinate() {
+    fn set_parameter_takes_the_kicked_not_the_kicking_player_coordinate() {
         let mut step = StepKickoffAnimation::new();
-        assert!(step.set_parameter(&StepParameter::KickingPlayerCoordinate(FieldCoordinate::new(2, 8))));
+        assert!(!step.set_parameter(&StepParameter::KickingPlayerCoordinate(FieldCoordinate::new(17, 4))));
+        assert_eq!(step.kicking_player_coordinate, None);
+        assert!(step.set_parameter(&StepParameter::KickedPlayerCoordinate(Some(FieldCoordinate::new(2, 8)))));
         assert_eq!(step.kicking_player_coordinate, Some(FieldCoordinate::new(2, 8)));
     }
 

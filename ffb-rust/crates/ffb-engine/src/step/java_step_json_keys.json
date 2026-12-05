@@ -152,6 +152,17 @@
    ],
    "sometimes": []
   },
+  "buyInducements": {
+   "always": [
+    "inducementCommands",
+    "inducementGoldHome",
+    "inducementsSelectedParallel",
+    "stepPhase"
+   ],
+   "sometimes": [
+    "inducementGoldAway"
+   ]
+  },
   "catchScatterThrowIn": {
    "always": [
     "bombMode",
@@ -168,7 +179,9 @@
     "teamId",
     "throwInCoordinate"
    ],
-   "sometimes": []
+   "sometimes": [
+    "scatterBounds"
+   ]
   },
   "chomp": {
    "always": [
@@ -341,6 +354,28 @@
     "usingVomit"
    ],
    "sometimes": []
+  },
+  "endTurn": {
+   "always": [
+    "argueTheCallChoiceAway",
+    "endGame",
+    "half",
+    "newHalf",
+    "nextSequencePushed",
+    "playerIdTouchdown",
+    "playerIdsArgued",
+    "playerIdsFailedBribe",
+    "playerIdsNaturalOnes",
+    "removeUsedSecretWeapons",
+    "touchdown",
+    "turnNr",
+    "useStarOfTheShow",
+    "withinSecretWeaponHandling"
+   ],
+   "sometimes": [
+    "argueTheCallChoiceHome",
+    "bribesChoiceAway"
+   ]
   },
   "fallDown": {
    "always": [
@@ -672,7 +707,9 @@
     "usingSideStep",
     "usingStandFirm"
    ],
-   "sometimes": []
+   "sometimes": [
+    "startingPushbackSquare"
+   ]
   },
   "reallyStupid": {
    "always": [

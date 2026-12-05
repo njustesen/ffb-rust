@@ -82,6 +82,13 @@ impl Default for StepKickoffReturn {
 impl Step for StepKickoffReturn {
     fn id(&self) -> StepId { StepId::KickoffReturn }
 
+    /// Java `toJsonValue` (:183-189): TOUCHBACK, END_PLAYER_ACTION, END_TURN.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("touchback".into(), self.touchback.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -360,25 +360,31 @@ pub fn make_step(id: StepId) -> Box<dyn Step> {
 pub struct DriverStepEntry {
     pub step: Box<dyn Step>,
     pub label: Option<String>,
+    /// Set when the step re-inserted itself under a sequence it pushed (`push_self`, Java
+    /// `pushCurrentStepOnStack()` + NEXT_STEP): its Java step result then reads NEXT_STEP.
+    pub re_pushed: bool,
 }
 
 impl DriverStepEntry {
-    pub fn new(step: Box<dyn Step>) -> Self { DriverStepEntry { step, label: None } }
+    pub fn new(step: Box<dyn Step>) -> Self { DriverStepEntry { step, label: None, re_pushed: false } }
     pub fn labelled(step: Box<dyn Step>, label: impl Into<String>) -> Self {
-        DriverStepEntry { step, label: Some(label.into()) }
+        DriverStepEntry { step, label: Some(label.into()), re_pushed: false }
     }
     pub fn id(&self) -> StepId { self.step.id() }
 
     /// Java `AbstractStep.toJsonValue` (:222-228) followed by the subclass's keys
     /// (`Step::json_fields`): `stepId` (StepId name), `label` (IStepLabel value), `stepResult`.
     /// The step result of a step waiting on the stack is the constructor's: CONTINUE, no
-    /// parameter, no reports, no sound, synchronize (StepResult.java).
-    pub fn to_json_value(&self, rules: Rules) -> serde_json::Value {
+    /// parameter, no reports, no sound, synchronize (StepResult.java); a step that re-pushed
+    /// itself keeps NEXT_STEP (`re_pushed`). `waiting` is the current step, whose result is
+    /// CONTINUE.
+    pub fn to_json_value(&self, rules: Rules, waiting: bool) -> serde_json::Value {
         let mut obj = serde_json::Map::new();
         obj.insert("stepId".into(), crate::factory::step_id_factory::StepIdFactory::name_for(self.step.id()).into());
         obj.insert("label".into(), self.label.as_deref().map(crate::step::generator::sequence::labels::to_java).into());
+        let next_action = if self.re_pushed && !waiting { "nextStep" } else { "continue" };
         obj.insert("stepResult".into(), serde_json::json!({
-            "nextAction": "continue", "nextActionParameter": null, "reportList": { "reports": [] },
+            "nextAction": next_action, "nextActionParameter": null, "reportList": { "reports": [] },
             "sound": null, "synchronize": true,
         }));
         self.step.json_fields(rules, &mut obj);
@@ -389,7 +395,7 @@ impl DriverStepEntry {
 fn seq_step_to_driver_entry(s: SequenceStep, rules: Rules) -> DriverStepEntry {
     let mut step = make_step_for(s.step_id, rules);
     for param in &s.params { step.init_parameter(param); }
-    DriverStepEntry { step, label: s.label }
+    DriverStepEntry { step, label: s.label, re_pushed: false }
 }
 
 /// Edition-aware `make_step`. BB2016 has its own step classes for a handful of steps whose
@@ -1229,11 +1235,11 @@ impl DriverGameState {
     /// Pass, blitz-turn and prayer state, active effects and the rest follow (R5.4d).
     pub fn to_json_value(&self) -> serde_json::Value {
         let rules = self.game.rules;
-        let steps: Vec<serde_json::Value> = self.stack.steps.iter().rev().map(|e| e.to_json_value(rules)).collect();
+        let steps: Vec<serde_json::Value> = self.stack.steps.iter().rev().map(|e| e.to_json_value(rules, false)).collect();
         let mut obj = serde_json::Map::new();
         obj.insert("stepStack".into(), serde_json::json!({ "steps": steps }));
         if let Some(current) = &self.current {
-            obj.insert("currentStep".into(), current.to_json_value(rules));
+            obj.insert("currentStep".into(), current.to_json_value(rules, true));
         }
         obj.insert("game".into(), self.game.to_json_value().unwrap_or_else(|e| serde_json::json!({ "error": e })));
         serde_json::Value::Object(obj)
@@ -1838,8 +1844,11 @@ impl DriverGameState {
     /// instance (fields intact) BELOW the sequences the same outcome pushed, so it resumes
     /// after they finish. `apply_effects` has already pushed `outcome.pushes` on top of the
     /// stack, so the instance is inserted underneath those freshly pushed entries.
-    fn apply_push_self(&mut self, entry: DriverStepEntry, pushed_len: usize) {
+    fn apply_push_self(&mut self, mut entry: DriverStepEntry, pushed_len: usize) {
         let insert_at = self.stack.len().saturating_sub(pushed_len);
+        // Java's step keeps the result of the execution that pushed it (NEXT_STEP) while it waits
+        // under the pushed sequence (R5.4: `stepResult.nextAction` in the game-state JSON).
+        entry.re_pushed = true;
         self.stack.insert(insert_at, entry);
     }
 
@@ -2363,19 +2372,17 @@ mod tests {
     /// ids not ported yet are listed; the list only shrinks.
     #[test]
     fn step_json_writes_the_java_keys() {
-        const NOT_PORTED: &[&str] = &[
-            "applyKickoffResult", "bribes", "divingTackle", "dropDivingTackler", "ejectPlayer",
-            "endFouling", "endMoving", "endPassing", "fallDown", "foulAppearance", "goForIt",
-            "hailMaryPass", "handOver", "hypnoticGaze", "intercept", "kickoff", "kickoffAnimation",
-            "kickoffResultRoll", "kickoffReturn", "kickoffScatterRoll", "leap", "missedPass", "move",
-            "moveBallAndChain", "moveDodge", "mvp", "pass", "pickUp", "receiveChoice",
-            "removeTargetSelectionState", "selectBlitzTarget", "selectBlitzTargetEnd", "setup",
-            "shadowing", "swarming", "tentacles", "touchback",
-        ];
-        // Keys of Java `Boolean` fields (JsonBooleanOption skips a null): present in every dumped
-        // instance because the sequence had set them, absent in a step fresh from the factory.
+        const NOT_PORTED: &[&str] = &[];
+        // Keys of Java `Boolean` fields (JsonBooleanOption skips a null) and of fields Java writes
+        // only when set: present in every dumped instance because the sequence had set them,
+        // absent in a step fresh from the factory.
         const BOOLEAN_OBJECTS: &[(&str, &str)] = &[
             ("stab", "usingStab"), // StepStab.StepState.usingStab
+            ("ejectPlayer", "foulerHasBall"), // StepEjectPlayer.StepState.foulerHasBall
+            ("endTurn", "touchdown"), // StepEndTurn.fTouchdown
+            ("endTurn", "argueTheCallChoiceAway"), // StepEndTurn.fArgueTheCallChoiceAway
+            ("endTurn", "useStarOfTheShow"), // StepEndTurn.useStarOfTheShow
+            ("buyInducements", "inducementGoldHome"), // StepBuyInducements.availableInducementGoldHome
         ];
         let table: serde_json::Value = serde_json::from_str(include_str!("java_step_json_keys.json")).unwrap();
         let mut problems = Vec::new();
@@ -2434,6 +2441,14 @@ mod tests {
             "nextAction": "continue", "nextActionParameter": null, "reportList": { "reports": [] },
             "sound": null, "synchronize": true,
         }));
+        // A step that pushed a sequence and re-inserted itself under it (Java
+        // pushCurrentStepOnStack + NEXT_STEP, e.g. StepBlitzTurn) keeps the NEXT_STEP result.
+        let mut repushed = DriverStepEntry::new(Box::new(NoOpStep(StepId::BlitzTurn)));
+        repushed.re_pushed = true;
+        gs.stack.push(repushed);
+        let json = gs.to_json_value();
+        assert_eq!(json["stepStack"]["steps"][0]["stepResult"]["nextAction"], "nextStep");
+        assert_eq!(json["currentStep"]["stepResult"]["nextAction"], "continue");
     }
 
     #[test]

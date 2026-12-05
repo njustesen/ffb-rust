@@ -64,6 +64,19 @@ impl Default for StepSelectBlitzTarget {
 impl Step for StepSelectBlitzTarget {
     fn id(&self) -> StepId { StepId::SelectBlitzTarget }
 
+    /// Java `toJsonValue` (:275-285): GOTO_LABEL_ON_END, PLAYER_ID, END_PLAYER_ACTION, END_TURN,
+    /// SKILL, CONFIRMED, CHECK_FORGO.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("playerId".into(), self.selected_player_id.as_deref().into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("skill".into(), step_json::skill(rules, self.used_skill));
+        obj.insert("confirmed".into(), self.confirmed.into());
+        obj.insert("checkForgo".into(), self.check_forgo.into());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

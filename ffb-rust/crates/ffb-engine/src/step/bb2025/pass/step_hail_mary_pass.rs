@@ -105,6 +105,26 @@ impl StepHailMaryPass {
 impl Step for StepHailMaryPass {
     fn id(&self) -> StepId { StepId::HailMaryPass }
 
+    /// Java `toJsonValue` (:94-104) after AbstractStepWithReRoll's keys. PASS_RESULT is
+    /// `mechanics.PassResult.name()` (Rust's `PassOutcome` plus the saved-fumble flag);
+    /// USING_MODIFYING_SKILL and USING_SAFE_PASS are Booleans, absent while null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        let s = &self.state;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, s.re_rolled_action.as_deref(),
+            s.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&s.goto_label_on_failure));
+        obj.insert("passResult".into(), crate::step::step_json::pass_result(s.result, s.saved_fumble));
+        obj.insert("passSkillUsed".into(), s.pass_skill_used.into());
+        if let Some(v) = s.using_modifying_skill {
+            obj.insert("usingModifyingSkill".into(), v.into());
+        }
+        obj.insert("minimumRoll".into(), s.minimum_roll.into());
+        obj.insert("roll".into(), s.roll.into());
+        if let Some(v) = s.using_safe_pass {
+            obj.insert("usingSafePass".into(), v.into());
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

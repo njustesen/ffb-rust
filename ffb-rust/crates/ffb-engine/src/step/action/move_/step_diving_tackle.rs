@@ -72,6 +72,25 @@ impl Default for StepDivingTackle {
 impl Step for StepDivingTackle {
     fn id(&self) -> StepId { StepId::DivingTackle }
 
+    /// Java `toJsonValue` (:123-133): GOTO_LABEL_ON_SUCCESS, COORDINATE_FROM, COORDINATE_TO,
+    /// DODGE_ROLL, USING_DIVING_TACKLE and USING_MODIFYING_SKILL (Booleans, absent while null),
+    /// USING_BREAK_TACKLE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        let s = &self.state;
+        obj.insert("gotoLabelOnSuccess".into(), step_json::label(&s.goto_label_on_success));
+        obj.insert("coordinateFrom".into(), step_json::coordinate(s.coordinate_from));
+        obj.insert("coordinateTo".into(), step_json::coordinate(s.coordinate_to));
+        obj.insert("dodgeRoll".into(), s.dodge_roll.into());
+        if let Some(v) = s.using_diving_tackle {
+            obj.insert("usingDivingTackle".into(), v.into());
+        }
+        obj.insert("usingBreakTackle".into(), s.using_break_tackle.into());
+        if let Some(v) = s.using_modifying_skill {
+            obj.insert("usingModifyingSkill".into(), v.into());
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

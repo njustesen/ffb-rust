@@ -1357,6 +1357,39 @@ impl Default for StepEndTurn {
 impl Step for StepEndTurn {
     fn id(&self) -> StepId { StepId::EndTurn }
 
+    /// Java `toJsonValue` (:1002-1022). TOUCHDOWN, the four ARGUE_THE_CALL / BRIBES choices and
+    /// USE_STAR_OF_THE_SHOW are Booleans, absent while null; the two id sets are written sorted
+    /// (Java's HashSet order is not reproduced).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        for (key, value) in [
+            ("touchdown", self.touchdown),
+            ("argueTheCallChoiceHome", self.argue_the_call_choice_home),
+            ("argueTheCallChoiceAway", self.argue_the_call_choice_away),
+            ("bribesChoiceHome", self.bribes_choice_home),
+            ("bribesChoiceAway", self.bribes_choice_away),
+        ] {
+            if let Some(v) = value {
+                obj.insert(key.into(), v.into());
+            }
+        }
+        obj.insert("nextSequencePushed".into(), self.next_sequence_pushed.into());
+        obj.insert("removeUsedSecretWeapons".into(), self.remove_used_secret_weapons.into());
+        obj.insert("newHalf".into(), self.new_half.into());
+        obj.insert("endGame".into(), self.end_game.into());
+        obj.insert("withinSecretWeaponHandling".into(), self.within_secret_weapon_handling.into());
+        obj.insert("half".into(), self.half.into());
+        obj.insert("turnNr".into(), self.turn_nr.into());
+        obj.insert("playerIdsNaturalOnes".into(), step_json::strings(Some(&self.player_ids_natural_ones)));
+        let sorted = |s: &HashSet<String>| { let mut v: Vec<String> = s.iter().cloned().collect(); v.sort(); v };
+        obj.insert("playerIdsFailedBribe".into(), step_json::strings(Some(&sorted(&self.player_ids_failed_bribes))));
+        obj.insert("playerIdsArgued".into(), step_json::strings(Some(&sorted(&self.player_ids_argued))));
+        if let Some(v) = self.use_star_of_the_show {
+            obj.insert("useStarOfTheShow".into(), v.into());
+        }
+        obj.insert("playerIdTouchdown".into(), self.touchdown_player_id.as_deref().into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let out = self.execute_step(game, rng);
         match self.pending_turn_end.take() {

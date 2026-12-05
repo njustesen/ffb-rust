@@ -38,6 +38,12 @@ impl Default for StepTouchback {
 impl Step for StepTouchback {
     fn id(&self) -> StepId { StepId::Touchback }
 
+    /// Java `toJsonValue` (:137-142): TOUCHBACK, TOUCHBACK_COORDINATE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("touchback".into(), self.touchback.into());
+        obj.insert("touchbackCoordinate".into(), crate::step::step_json::coordinate(self.touchback_coordinate));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

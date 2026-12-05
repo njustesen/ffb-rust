@@ -125,6 +125,26 @@ impl StepApplyKickoffResult {
 impl Step for StepApplyKickoffResult {
     fn id(&self) -> StepId { StepId::ApplyKickoffResult }
 
+    /// Java `toJsonValue` (:846-866). KICKOFF_BOUNDS only when set.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("gotoLabelOnBlitz".into(), step_json::label(&self.goto_label_on_blitz));
+        obj.insert("kickoffResult".into(), self.kickoff_result.map(|r| r.name()).into());
+        obj.insert("touchback".into(), self.touchback.into());
+        if let Some(b) = &self.kickoff_bounds {
+            obj.insert("kickoffBounds".into(), step_json::bounds(b));
+        }
+        obj.insert("endKickoff".into(), self.end_kickoff.into());
+        obj.insert("playersAtCoordinates".into(), step_json::coordinate_map(&self.players_at_coordinates));
+        obj.insert("nrOfPlayersAllowed".into(), self.nr_of_players_allowed.into());
+        obj.insert("playerId".into(), self.moved_player.as_deref().into());
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.to_coordinate));
+        obj.insert("nrOfPlayers".into(), self.nr_of_moved_players.into());
+        obj.insert("playerIdsSelected".into(), step_json::strings(Some(&self.selected_players)));
+        obj.insert("eligiblePlayerIds".into(), step_json::strings(Some(&self.eligible_players)));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let outcome = self.execute_step(game, rng);
         Self::with_placement_prompt(outcome, game)

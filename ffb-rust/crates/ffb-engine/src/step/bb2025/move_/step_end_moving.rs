@@ -94,6 +94,24 @@ impl Default for StepEndMoving {
 impl Step for StepEndMoving {
     fn id(&self) -> StepId { StepId::EndMoving }
 
+    /// Java `toJsonValue` (:359-372). FEEDING_ALLOWED is a Boolean, absent while null; MOVE_STACK
+    /// arrives with the move sequence's parameters (an empty array when the move ended at once).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        if let Some(v) = self.feeding_allowed {
+            obj.insert("feedingAllowed".into(), v.into());
+        }
+        obj.insert("moveStack".into(), step_json::coordinates(&self.move_stack));
+        obj.insert("dispatchPlayerAction".into(), self.dispatch_player_action.map(|a| a.name()).into());
+        obj.insert("blockDefenderId".into(), self.block_defender_id.as_deref().into());
+        obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("playerAction".into(), self.bloodlust_action.map(|a| a.name()).into());
+        obj.insert("checkForgo".into(), self.check_forgo.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // A DISPATCH_PLAYER_ACTION published by an EARLIER step must be honoured here. The
         // blitz path arrives this way: StepInitMoving answers CLIENT_BLOCK by publishing

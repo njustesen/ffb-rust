@@ -28,6 +28,17 @@ pub fn coordinates(cs: &[ffb_model::types::FieldCoordinate]) -> Value {
     Value::Array(cs.iter().map(|c| c.to_json_value()).collect())
 }
 
+/// A FieldCoordinateBounds as Java writes it (FieldCoordinateBounds.toJsonValue :157-162:
+/// `{"topLeft": [x, y], "bottomRight": [x, y]}`).
+pub fn bounds(b: &ffb_model::types::FieldCoordinateBounds) -> Value {
+    serde_json::json!({ "topLeft": b.top_left.to_json_value(), "bottomRight": b.bottom_right.to_json_value() })
+}
+
+/// A player id -> FieldCoordinate map as Java writes it (`JsonFieldCoordinateMapOption`).
+pub fn coordinate_map(m: &std::collections::HashMap<String, ffb_model::types::FieldCoordinate>) -> Value {
+    Value::Object(m.iter().map(|(k, c)| (k.clone(), c.to_json_value())).collect())
+}
+
 /// A PlayerState as Java writes it (`getId()`, the int), `null` when unset.
 pub fn player_state(s: Option<ffb_model::enums::PlayerState>) -> Value {
     s.map(|s| Value::from(s.0)).unwrap_or(Value::Null)
@@ -42,6 +53,58 @@ pub fn strings(v: Option<&[String]>) -> Value {
 /// vector is written as null.
 pub fn ints_or_null(v: &[i32]) -> Value {
     if v.is_empty() { Value::Null } else { Value::Array(v.iter().map(|i| Value::from(*i)).collect()) }
+}
+
+/// Each InjuryTypeServer class (`server/injury/injuryType/*.java`) with the `getName()` of the
+/// injury type it wraps (`ffb-common/injury/*.java`, `super("name", ...)`).
+const INJURY_TYPE_NAMES: &[(&str, &str)] = &[
+    ("InjuryTypeBallAndChain", "ballAndChain"), ("InjuryTypeBitten", "bitten"),
+    ("InjuryTypeBlock", "block"), ("InjuryTypeBlockProne", "blockProne"),
+    ("InjuryTypeBlockProneForSpp", "blockProneForSpp"), ("InjuryTypeBlockStunned", "blockStunned"),
+    ("InjuryTypeBlockStunnedForSpp", "blockStunnedForSpp"), ("InjuryTypeBomb", "bomb"),
+    ("InjuryTypeBombWithModifier", "bomb"), ("InjuryTypeBombWithModifierForSpp", "bombForSpp"),
+    ("InjuryTypeBreatheFire", "breatheFire"), ("InjuryTypeBreatheFireForSpp", "breatheFireForSpp"),
+    ("InjuryTypeChainsaw", "chainsaw"), ("InjuryTypeChainsawForSpp", "chainsawForSpp"),
+    ("InjuryTypeCrowdPush", "crowdpush"), ("InjuryTypeCrowdPushForSpp", "crowdpushForSpp"),
+    ("InjuryTypeDropDodge", "dropDodge"), ("InjuryTypeDropDodgeForSpp", "dropDodgeForSpp"),
+    ("InjuryTypeDropGFI", "dropGfi"), ("InjuryTypeDropJump", "dropLeap"),
+    ("InjuryTypeEatPlayer", "eatPlayer"), ("InjuryTypeFireball", "fireball"),
+    ("InjuryTypeFumbledKtm", "ktmFumbleInjury"), ("InjuryTypeFumbledKtmApoKo", "ktmFumbleApoKoInjury"),
+    ("InjuryTypeKTMCrowd", "ktmCrowd"), ("InjuryTypeKTMInjury", "ktmInjury"),
+    ("InjuryTypeKegHit", "kegHit"), ("InjuryTypeLightning", "lightning"),
+    ("InjuryTypePilingOnArmour", "pilingOnArmor"), ("InjuryTypePilingOnInjury", "pilingOnInjury"),
+    ("InjuryTypePilingOnKnockedOut", "pilingOnKnockedOut"),
+    ("InjuryTypeProjectileVomit", "projectileVomit"), ("InjuryTypeQuickBite", "quickBite"),
+    ("InjuryTypeSabotaged", "sabotaged"), ("InjuryTypeSaboteur", "saboteur"),
+    ("InjuryTypeStab", "stab"), ("InjuryTypeStabForSpp", "stabForSpp"),
+    ("InjuryTypeTTMHitPlayer", "ttmHitPlayer"), ("InjuryTypeTTMHitPlayerForSpp", "ttmHitPlayerForSpp"),
+    ("InjuryTypeTTMLanding", "ttmLanding"), ("InjuryTypeThenIStartedBlastin", "startedBlastin"),
+    ("InjuryTypeThrowARock", "throwARock"), ("InjuryTypeThrowARockStalling", "throwARock"),
+    ("InjuryTypeTrapDoorFall", "trapdoorFall"), ("InjuryTypeTrapDoorFallForSpp", "trapdoorFallForSpp"),
+];
+
+/// An injury type as Java writes it (`INJURY_TYPE_SERVER`, `getName()`), from the server class
+/// name Rust keeps; a name with no entry is written as it is, so the comparison shows it.
+pub fn injury_type(class: Option<&str>) -> Value {
+    match class {
+        None => Value::Null,
+        Some(c) => INJURY_TYPE_NAMES.iter().find(|(k, _)| *k == c).map(|(_, v)| *v).unwrap_or(c).into(),
+    }
+}
+
+/// A pass result as Java writes it (`mechanics.PassResult.name()`: FUMBLE, SAVED_FUMBLE,
+/// WILDLY_INACCURATE, INACCURATE, ACCURATE), from Rust's `PassOutcome` and the saved-fumble flag.
+pub fn pass_result(outcome: Option<ffb_model::enums::PassOutcome>, saved_fumble: bool) -> Value {
+    use ffb_model::enums::PassOutcome;
+    match outcome {
+        None => Value::Null,
+        Some(PassOutcome::Fumble) if saved_fumble => "SAVED_FUMBLE".into(),
+        Some(PassOutcome::Fumble) => "FUMBLE".into(),
+        Some(PassOutcome::WildlyInaccurate) => "WILDLY_INACCURATE".into(),
+        Some(PassOutcome::Inaccurate) => "INACCURATE".into(),
+        Some(PassOutcome::Complete) => "ACCURATE".into(),
+        Some(other) => other.name().into(),
+    }
 }
 
 /// A Skill as Java writes it (`JsonEnumWithNameOption`: the edition's `getName()`), `null` when

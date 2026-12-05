@@ -36,6 +36,14 @@ impl Default for StepFallDown {
 impl Step for StepFallDown {
     fn id(&self) -> StepId { StepId::FallDown }
 
+    /// Java `toJsonValue` (:99-104): INJURY_TYPE_SERVER (the injury type's name),
+    /// COORDINATE_FROM.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("injuryType".into(), step_json::injury_type(self.injury_type_name.as_deref()));
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_from));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -31,6 +31,15 @@ impl Default for StepReceiveChoice {
 impl Step for StepReceiveChoice {
     fn id(&self) -> StepId { StepId::ReceiveChoice }
 
+    /// Java `toJsonValue` (:102-107): CHOOSING_TEAM_ID, RECEIVE_CHOICE (Boolean, absent while
+    /// null).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("choosingTeamId".into(), self.choosing_team_id.as_deref().into());
+        if let Some(v) = self.receive_choice {
+            obj.insert("receiveChoice".into(), v.into());
+        }
+    }
+
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         if let StepParameter::ChoosingTeamId(id) = param {
             self.choosing_team_id = id.clone();  // id is Option<String>

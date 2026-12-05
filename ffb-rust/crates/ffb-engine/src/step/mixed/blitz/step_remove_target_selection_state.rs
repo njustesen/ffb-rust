@@ -59,6 +59,11 @@ impl StepRemoveTargetSelectionState {
 impl Step for StepRemoveTargetSelectionState {
     fn id(&self) -> StepId { StepId::RemoveTargetSelectionState }
 
+    /// Java `toJsonValue` (:89-93): RETAIN_MODEL_DATA.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("retainModelData".into(), self.retain_model_data.into());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
