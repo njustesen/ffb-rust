@@ -256,6 +256,52 @@ impl InjuryContext {
     // Java: InjuryContext.setArmorRoll
     pub fn set_armor_roll(&mut self, roll: [i32; 2]) { self.armor_roll = Some(roll); }
 
+    /// Java `InjuryContext.initFrom(source, JsonObject)` (:387-...): the inverse of `write_json`
+    /// (R5.4c). Modifiers come back by name with value 0 (Java resolves them through its modifier
+    /// factories; a step waiting at a decision has rolled already, the values only fed the roll).
+    /// The injury type's server class is recovered from its Java name.
+    pub fn read_json(rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) -> InjuryContext {
+        use crate::step::step_json::JsonIn;
+        let _ = rules;
+        let j = JsonIn(obj);
+        let mode = j.opt_str("apothecaryMode").and_then(|m| ApothecaryMode::from_name(&m))
+            .unwrap_or(ApothecaryMode::Defender);
+        let mut c = InjuryContext::new(mode);
+        let pair = |key: &str| { let v = j.ints(key); (v.len() == 2).then(|| [v[0], v[1]]) };
+        let si = |key: &str| j.opt_str(key).and_then(|n| crate::mechanic::state_mechanic::serious_injury_from_display_name(&n));
+        let mods = |key: &str| -> Vec<Modifier> {
+            j.strings(key).unwrap_or_default().into_iter()
+                .map(|n| Modifier::new(intern_modifier_name(n), 0, rules)).collect()
+        };
+        c.java_type_name = j.opt_str("injuryType");
+        c.injury_type_name = j.injury_type("injuryType");
+        c.defender_id = j.opt_str("defenderId");
+        c.defender_coordinate = j.coordinate("defenderPosition");
+        c.attacker_id = j.opt_str("attackerId");
+        c.armor_roll = pair("armorRoll");
+        c.armor_broken = j.bool("armorBroken");
+        c.injury_roll = pair("injuryRoll");
+        c.injury = j.player_state("injury");
+        c.injury_decay = j.player_state("injuryDecay");
+        c.casualty_roll = pair("casualtyRoll");
+        c.serious_injury = si("seriousInjury");
+        c.original_serious_injury = si("seriousInjuryOld");
+        c.casualty_roll_decay = pair("casualtyRollDecay");
+        c.serious_injury_decay = si("seriousInjuryDecay");
+        c.apothecary_status = j.opt_str("apothecaryStatus").and_then(|s| ApothecaryStatus::from_name(&s))
+            .unwrap_or(ApothecaryStatus::NoApothecary);
+        c.send_to_box_reason = j.opt_str("sendToBoxReason").and_then(|s| SendToBoxReason::from_name(&s));
+        c.send_to_box_turn = j.i32("sendToBoxTurn");
+        c.send_to_box_half = j.i32("sendToBoxHalf");
+        c.sound = j.opt_str("sound").and_then(|s| SoundId::for_name(&s));
+        c.armor_modifiers = mods("armorModifiers");
+        c.injury_modifiers = mods("injuryModifiers");
+        c.casualty_modifiers = mods("casualtyModifiers");
+        c.modified_injury_context = obj.get("modifiedInjuryContext").and_then(|v| v.as_object())
+            .map(|m| Box::new(InjuryContext::read_json(rules, m)));
+        c
+    }
+
     /// Java `InjuryContext.toJsonValue(JsonObject)` (:339-384), keys in Java's order. Every
     /// `addTo` writes null for a null value (JsonAbstractOption.addValueTo :40-45); the modifier
     /// lists are the modifier names; MODIFIED_INJURY_CONTEXT only when there is one.
@@ -302,6 +348,19 @@ impl InjuryContext {
     }
 }
 
+/// A modifier name read from JSON as the `&'static str` `Modifier` holds: one leaked copy per
+/// distinct name for the life of the process (a few dozen names at most).
+fn intern_modifier_name(name: String) -> &'static str {
+    static NAMES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<&'static str>>> = std::sync::OnceLock::new();
+    let mut set = NAMES.get_or_init(Default::default).lock().unwrap();
+    if let Some(existing) = set.get(name.as_str()) {
+        return existing;
+    }
+    let leaked: &'static str = Box::leak(name.into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
+
 // ── InjuryResult ──────────────────────────────────────────────────────────────
 
 /// Translation of com.fumbbl.ffb.server.InjuryResult.
@@ -341,6 +400,18 @@ impl InjuryResult {
 
     pub fn injury_context(&self) -> &InjuryContext { &self.injury_context }
     pub fn injury_context_mut(&mut self) -> &mut InjuryContext { &mut self.injury_context }
+
+    /// Java `InjuryResult.initFrom` (:228-...): ALREADY_REPORTED, PRE_REGENERATION and the
+    /// injury context from the same object (R5.4c). A new identity (Java builds a new object).
+    pub fn from_json(rules: ffb_model::enums::Rules, value: &serde_json::Value) -> Option<InjuryResult> {
+        let obj = value.as_object()?;
+        let ctx = InjuryContext::read_json(rules, obj);
+        let mut result = InjuryResult::new(ctx.apothecary_mode);
+        result.injury_context = ctx;
+        result.already_reported = obj.get("alreadyReported").and_then(|v| v.as_bool()).unwrap_or(false);
+        result.pre_regeneration = obj.get("preRegeneration").and_then(|v| v.as_bool()).unwrap_or(true);
+        Some(result)
+    }
 
     /// Java `InjuryResult.toJsonValue` (:219-226): ALREADY_REPORTED, PRE_REGENERATION, then the
     /// injury context's keys in the same object.
@@ -1178,7 +1249,12 @@ mod tests {
         ctx.send_to_box_turn = 2;
         ctx.send_to_box_half = 1;
         ctx.sound = Some(SoundId::KO);
-        assert_eq!(result.to_json_value(Rules::Bb2020), serde_json::json!({
+        let json = result.to_json_value(Rules::Bb2020);
+        // InjuryResult.initFrom reads it back (R5.4c).
+        let back = InjuryResult::from_json(Rules::Bb2020, &json).unwrap();
+        assert_eq!(back.to_json_value(Rules::Bb2020), json);
+        assert_eq!(back.injury_context.injury_type_name.as_deref(), Some("InjuryTypeBlock"));
+        assert_eq!(json, serde_json::json!({
             "alreadyReported": true, "preRegeneration": true, "injuryType": "block",
             "defenderId": "teamHumanParity20Home1", "defenderPosition": [11, 10],
             "attackerId": "teamHumanParity20Away1", "armorRoll": [6, 3], "armorBroken": true,

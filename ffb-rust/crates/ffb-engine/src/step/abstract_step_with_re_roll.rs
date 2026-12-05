@@ -60,6 +60,15 @@ pub fn re_roll_json(
 }
 
 impl ReRollState {
+    /// Java `AbstractStepWithReRoll.initFrom` (:144-152): the three keys back, in the engine's
+    /// spellings (R5.4c).
+    pub fn init_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        let (action, source, single) = crate::step::step_json::JsonIn(obj).re_roll();
+        self.re_rolled_action = action.map(ReRolledAction::new);
+        self.re_roll_source = source.map(ReRollSource::new);
+        self.player_id_single_use_re_roll = single;
+    }
+
     /// `re_roll_json` over the embedded state.
     pub fn json_fields(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
         re_roll_json(obj, self.re_rolled_action.as_ref().map(|a| a.name.as_str()),

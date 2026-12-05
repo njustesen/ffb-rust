@@ -339,6 +339,19 @@ pub fn serious_injury_display_name(kind: ffb_model::enums::SeriousInjuryKind, _r
     s.to_string()
 }
 
+/// The `SeriousInjuryKind` of a Java `SeriousInjury.getName()` (the inverse of
+/// `serious_injury_display_name`, R5.4c).
+pub fn serious_injury_from_display_name(name: &str) -> Option<ffb_model::enums::SeriousInjuryKind> {
+    use ffb_model::enums::SeriousInjuryKind as K;
+    [K::SeriouslyHurt, K::SeriousInjuryNi, K::HeadInjuryAv, K::SmashedKneeMa, K::BrokenArmPa,
+     K::NeckInjuryAg, K::DislocatedHipAg, K::DislocatedShoulderSt, K::Dead, K::BrokenRibs, K::Groin,
+     K::GougedEye, K::BrokenJaw, K::FracturedArm, K::FracturedLeg, K::SmashedHand, K::PinchedNerve,
+     K::DamagedBack, K::SmashedKneeB2016, K::SmashedHip, K::SmashedAnkle, K::SeriousConcussion,
+     K::FracturedSkull, K::BrokenNeck, K::BrokenCollarBone, K::Poisoned]
+        .into_iter()
+        .find(|k| serious_injury_display_name(*k, ffb_model::enums::Rules::Bb2025) == name)
+}
+
 /// Java `InjuryType.getName()` for a report whose injury type recorded no report name: Java's
 /// names are the lower-camel class names ("block", "foul"), so derive that from the class name.
 fn fallback_java_type_name(class_name: &str) -> String {

@@ -533,6 +533,11 @@ pub trait Step: Send {
     /// before it runs (R5.4: `stepResult.nextAction` of a waiting step). CONTINUE for all but the
     /// classes constructed with `super(gameState, StepAction.NEXT_STEP)`.
     fn default_next_action(&self) -> &'static str { "continue" }
+    /// Java: the subclass part of `initFrom(source, json)` -- each key `json_fields` writes read
+    /// back into the step's fields (FINISH_BACKLOG R5.4c; `step_json::JsonIn` reads the values).
+    /// `DriverStepEntry::from_json` has already read AbstractStep's own keys. A step that has not
+    /// been ported yet reads nothing.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, _obj: &serde_json::Map<String, serde_json::Value>) {}
 }
 
 /// Test helper: create a minimal team for unit tests.

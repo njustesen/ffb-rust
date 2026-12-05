@@ -394,6 +394,25 @@ impl DriverStepEntry {
     }
 }
 
+impl DriverStepEntry {
+    /// Java `StepFactory.forJsonValue` + `AbstractStep.initFrom` (:230-240) + the subclass's
+    /// `initFrom` (FINISH_BACKLOG R5.4c): the step the edition dispatches for `stepId`, its label,
+    /// whether its step result was a re-push's NEXT_STEP, then `Step::init_json_fields`.
+    pub fn from_json(rules: Rules, value: &serde_json::Value) -> Result<DriverStepEntry, String> {
+        let obj = value.as_object().ok_or("step JSON is not an object")?;
+        let name = obj.get("stepId").and_then(|v| v.as_str()).ok_or("step JSON has no stepId")?;
+        let id = crate::factory::step_id_factory::StepIdFactory::for_name(name)
+            .ok_or_else(|| format!("unknown step id {name}"))?;
+        let mut step = make_step_for(id, rules);
+        let label = obj.get("label").and_then(|v| v.as_str())
+            .map(crate::step::generator::sequence::labels::from_java);
+        let next_action = obj.get("stepResult").and_then(|r| r.get("nextAction")).and_then(|v| v.as_str());
+        let re_pushed = next_action == Some("nextStep") && step.default_next_action() != "nextStep";
+        step.init_json_fields(rules, obj);
+        Ok(DriverStepEntry { step, label, re_pushed })
+    }
+}
+
 fn seq_step_to_driver_entry(s: SequenceStep, rules: Rules) -> DriverStepEntry {
     let mut step = make_step_for(s.step_id, rules);
     for param in &s.params { step.init_parameter(param); }
@@ -2480,6 +2499,97 @@ mod tests {
             }
         }
         assert!(problems.is_empty(), "{}\nfailing: {}", problems.join("\n"), failing.join(" "));
+    }
+
+    /// R5.4c: Java's `initFrom` read back. Every sample of `java_step_json_samples.json` (real
+    /// Java step JSON from game-state dumps, `scripts/gen_step_json_samples.py`) decoded by
+    /// `DriverStepEntry::from_json` and encoded again gives the sample back. The step ids whose
+    /// `init_json_fields` is not ported yet are listed; the list only shrinks.
+    #[test]
+    fn step_json_reads_back_the_java_json() {
+        const NOT_PORTED: &[&str] = &[
+            "bb2016:apothecary", "bb2016:applyKickoffResult", "bb2016:blockBallAndChain",
+            "bb2016:blockChainsaw", "bb2016:blockChoice", "bb2016:blockDodge", "bb2016:blockRoll",
+            "bb2016:bloodLust", "bb2016:bothDown", "bb2016:bribes", "bb2016:catchScatterThrowIn",
+            "bb2016:divingTackle", "bb2016:dropDivingTackler", "bb2016:dropFallingPlayers", "bb2016:dumpOff",
+            "bb2016:ejectPlayer", "bb2016:endBlocking", "bb2016:endMoving", "bb2016:endPassing",
+            "bb2016:endSelecting", "bb2016:endTurn", "bb2016:fallDown", "bb2016:followup",
+            "bb2016:foulAppearance", "bb2016:foulChainsaw", "bb2016:goForIt", "bb2016:hailMaryPass",
+            "bb2016:handOver", "bb2016:hypnoticGaze", "bb2016:initSelecting", "bb2016:intercept",
+            "bb2016:juggernaut", "bb2016:jumpUp", "bb2016:leap", "bb2016:move", "bb2016:moveBallAndChain",
+            "bb2016:moveDodge", "bb2016:mvp", "bb2016:pass", "bb2016:pickUp", "bb2016:pushback",
+            "bb2016:reallyStupid", "bb2016:receiveChoice", "bb2016:referee", "bb2016:safeThrow",
+            "bb2016:setup", "bb2016:shadowing", "bb2016:stab", "bb2016:standUp", "bb2016:swarming",
+            "bb2016:tentacles", "bb2016:touchback", "bb2016:wildAnimal", "bb2016:wrestle",
+            "bb2020:animalSavagery", "bb2020:apothecary", "bb2020:applyKickoffResult",
+            "bb2020:blockBallAndChain", "bb2020:blockChainsaw", "bb2020:blockChoice", "bb2020:blockDodge",
+            "bb2020:blockRoll", "bb2020:bloodLust", "bb2020:bothDown", "bb2020:breatheFire", "bb2020:bribes",
+            "bb2020:buyCardsAndInducements", "bb2020:catchScatterThrowIn", "bb2020:cloudBurster",
+            "bb2020:dispatchPassing", "bb2020:divingTackle", "bb2020:dropDivingTackler",
+            "bb2020:dropFallingPlayers", "bb2020:dumpOff", "bb2020:ejectPlayer", "bb2020:endBlocking",
+            "bb2020:endMoving", "bb2020:endPassing", "bb2020:endTurn", "bb2020:fallDown", "bb2020:followup",
+            "bb2020:foulAppearance", "bb2020:foulChainsaw", "bb2020:goForIt", "bb2020:hailMaryPass",
+            "bb2020:handOver", "bb2020:hypnoticGaze", "bb2020:initInducement", "bb2020:initSelecting",
+            "bb2020:intercept", "bb2020:juggernaut", "bb2020:jumpUp", "bb2020:leap", "bb2020:missedPass",
+            "bb2020:move", "bb2020:moveBallAndChain", "bb2020:moveDodge", "bb2020:mvp", "bb2020:pass",
+            "bb2020:passBlock", "bb2020:pickUp", "bb2020:prayer", "bb2020:projectileVomit",
+            "bb2020:pushback", "bb2020:reallyStupid", "bb2020:receiveChoice", "bb2020:referee",
+            "bb2020:removeTargetSelectionState", "bb2020:resetFumblerooskie", "bb2020:selectBlitzTarget",
+            "bb2020:setDefender", "bb2020:setup", "bb2020:shadowing", "bb2020:stab", "bb2020:standUp",
+            "bb2020:swarming", "bb2020:tentacles", "bb2020:touchback", "bb2020:trapDoor",
+            "bb2020:unchannelledFury", "bb2020:wrestle", "bb2025:animalSavagery", "bb2025:apothecary",
+            "bb2025:applyKickoffResult", "bb2025:blockChoice", "bb2025:blockDodge", "bb2025:blockRoll",
+            "bb2025:bloodLust", "bb2025:bothDown", "bb2025:bribes", "bb2025:buyInducements",
+            "bb2025:catchScatterThrowIn", "bb2025:dispatchPassing", "bb2025:divingTackle",
+            "bb2025:dropDivingTackler", "bb2025:dropFallingPlayers", "bb2025:ejectPlayer",
+            "bb2025:endBlocking", "bb2025:endMoving", "bb2025:endPassing", "bb2025:endSelecting",
+            "bb2025:endTurn", "bb2025:fallDown", "bb2025:followup", "bb2025:foulAppearance",
+            "bb2025:foulChainsaw", "bb2025:goForIt", "bb2025:hailMaryPass", "bb2025:handOver",
+            "bb2025:hypnoticGaze", "bb2025:initInducement", "bb2025:initSelecting", "bb2025:intercept",
+            "bb2025:juggernaut", "bb2025:jumpUp", "bb2025:leap", "bb2025:move", "bb2025:moveBallAndChain",
+            "bb2025:moveDodge", "bb2025:mvp", "bb2025:pass", "bb2025:passBlock", "bb2025:pickUp",
+            "bb2025:placeBall", "bb2025:pushback", "bb2025:reallyStupid", "bb2025:receiveChoice",
+            "bb2025:referee", "bb2025:removeTargetSelectionState", "bb2025:resetFumblerooskie",
+            "bb2025:selectBlitzTarget", "bb2025:setDefender", "bb2025:shadowing", "bb2025:standUp",
+            "bb2025:steadyFooting", "bb2025:swarming", "bb2025:tentacles", "bb2025:touchback",
+            "bb2025:trapDoor", "bb2025:unchannelledFury", "bb2025:wrestle",
+        ];
+        let table: serde_json::Value = serde_json::from_str(include_str!("java_step_json_samples.json")).unwrap();
+        let mut problems = Vec::new();
+        let mut failing = std::collections::BTreeSet::new();
+        for (edition, steps) in table.as_object().unwrap() {
+            let rules = match edition.as_str() {
+                "bb2016" => Rules::Bb2016, "bb2020" => Rules::Bb2020, _ => Rules::Bb2025,
+            };
+            for (name, samples) in steps.as_object().unwrap() {
+                let key = format!("{edition}:{name}");
+                let mut ok = true;
+                for sample in samples.as_array().unwrap() {
+                    let entry = DriverStepEntry::from_json(rules, sample).unwrap();
+                    let back = entry.to_json_value(rules, false);
+                    if &back != sample {
+                        ok = false;
+                        if !NOT_PORTED.contains(&key.as_str()) {
+                            let diff: Vec<String> = sample.as_object().unwrap().iter()
+                                .filter(|(k, v)| back.get(*k) != Some(*v))
+                                .map(|(k, v)| format!("{k}: java {v} rust {}", back.get(k).map(|b| b.to_string()).unwrap_or("-".into())))
+                                .chain(back.as_object().unwrap().keys().filter(|k| !sample.as_object().unwrap().contains_key(*k))
+                                    .map(|k| format!("{k}: extra")))
+                                .collect();
+                            problems.push(format!("{key}: {}", diff.join("; ")));
+                        }
+                    }
+                }
+                if !ok {
+                    failing.insert(format!("\"{key}\","));
+                } else if NOT_PORTED.contains(&key.as_str()) {
+                    problems.push(format!("{key}: reads back, remove it from NOT_PORTED"));
+                }
+            }
+        }
+        problems.dedup();
+        assert!(problems.is_empty(), "{}\nfailing: {}", problems.join("\n"),
+            failing.into_iter().collect::<Vec<_>>().join(" "));
     }
 
     /// R5.4a: GameState.toJsonValue writes the stack top first (StepStack.push inserts at 0,

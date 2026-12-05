@@ -69,6 +69,14 @@ impl Step for StepGotoLabel {
         obj.insert("gotoLabelOnBlock".into(), self.alternate_label.as_deref().map(to_java).into());
         obj.insert("useAlternateLabel".into(), self.use_alternate_label.into());
     }
+
+    /// Java `initFrom` (:81-88): GOTO_LABEL, ALTERNATE_GOTO_LABEL, USE_ALTERNATE_LABEL.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label = j.label("gotoLabel");
+        self.alternate_label = j.opt_label("gotoLabelOnBlock");
+        self.use_alternate_label = j.bool("useAlternateLabel");
+    }
 }
 
 #[cfg(test)]

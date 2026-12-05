@@ -97,6 +97,19 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
 }
 
+/// The Rust engine's name of a re-roll source read from Java's JSON (the inverse of `java_name`,
+/// FINISH_BACKLOG R5.4c): "Team ReRoll" -> "TRR"; a source named after a skill -> the skill's
+/// `SkillId` debug name, which is what `find_skill_reroll_source` stores ("Savage Blow" ->
+/// "SavageBlow"); any other source keeps its Java name ("Team Mascot", "Pro TRR").
+pub fn engine_name(java_value: &str) -> String {
+    if java_value == "Team ReRoll" {
+        return "TRR".into();
+    }
+    crate::enums::SkillId::from_class_name(java_value)
+        .map(|id| format!("{id:?}"))
+        .unwrap_or_else(|| java_value.to_string())
+}
+
 /// The Java name of a re-roll source as the Rust engine names it, for the JSON Java writes
 /// (`IServerJsonOption.RE_ROLL_SOURCE`, FINISH_BACKLOG R5.4). The engine uses "TRR" for the team
 /// re-roll, a skill's debug name ("SavageBlow"), a Java constant ("LORD_OF_CHAOS") or the Java
@@ -154,5 +167,16 @@ mod tests {
         assert_eq!(java_name("MonstrousMouth"), Some("Monstrous Mouth"));
         assert_eq!(java_name("Nothing"), None);
         assert_eq!(JAVA_CONSTANTS.len(), ReRollSources::new().values().len());
+    }
+
+    /// Reading a Java name back gives the engine's spelling, which writes back as the Java name.
+    #[test]
+    fn java_names_read_back_as_engine_names() {
+        assert_eq!(engine_name("Team ReRoll"), "TRR");
+        assert_eq!(engine_name("Savage Blow"), "SavageBlow");
+        assert_eq!(engine_name("Pro"), "Pro");
+        for (_, value) in JAVA_CONSTANTS.iter() {
+            assert_eq!(java_name(&engine_name(value)), Some(*value), "{value}");
+        }
     }
 }

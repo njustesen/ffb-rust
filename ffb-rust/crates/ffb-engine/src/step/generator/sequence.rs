@@ -111,6 +111,25 @@ pub mod labels {
     pub const FUMBLE_TTM_PASS: &str = "FUMBLE_TTM_PASS";
     pub const SKIP_PILE_DRIVER: &str = "SKIP_PILE_DRIVER";
 
+    /// The Rust label of a Java `IStepLabel` value (the inverse of `to_java`, R5.4c):
+    /// "endSelecting" -> "END_SELECTING", "kickTeamMateDoubleRolled" -> KICK_TM_DOUBLE_ROLLED,
+    /// "dodgeAgain" -> RETRY_DODGE.
+    pub fn from_java(label: &str) -> String {
+        match label {
+            "kickTeamMateDoubleRolled" => return KICK_TM_DOUBLE_ROLLED.into(),
+            "dodgeAgain" => return RETRY_DODGE.into(),
+            _ => {}
+        }
+        let mut out = String::with_capacity(label.len() + 4);
+        for c in label.chars() {
+            if c.is_ascii_uppercase() {
+                out.push('_');
+            }
+            out.extend(c.to_uppercase());
+        }
+        out
+    }
+
     /// The Java `IStepLabel` value of a Rust label: the constant's name in camel case, except
     /// `KICK_TM_DOUBLE_ROLLED` = "kickTeamMateDoubleRolled" and `RETRY_DODGE` = "dodgeAgain"
     /// (IStepLabel.java:44,49). Used where Java writes a label into JSON (FINISH_BACKLOG R5.4).
@@ -168,6 +187,7 @@ mod tests {
         assert_eq!(java.len(), 48);
         for (rust, value) in java {
             assert_eq!(to_java(rust), value, "{rust}");
+            assert_eq!(from_java(value), rust, "{value}");
         }
     }
 

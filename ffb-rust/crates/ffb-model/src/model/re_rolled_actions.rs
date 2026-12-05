@@ -144,6 +144,20 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
 }
 
+/// The Rust engine's name of a re-rolled action read from Java's JSON (the inverse of
+/// `java_name`, FINISH_BACKLOG R5.4c): the Java constant name ("Bone Head" -> "BONE_HEAD"), except
+/// the engine's three aliases, GO_FOR_IT and RUSH -> "GFI", PICK_UP -> "PICKUP",
+/// UNCHANNELED_FURY -> "UNCHANNELLED_FURY". `None` for a name Java does not have.
+pub fn engine_name(java_value: &str) -> Option<&'static str> {
+    let constant = JAVA_CONSTANTS.iter().find(|(_, v)| *v == java_value).map(|(c, _)| *c)?;
+    Some(match constant {
+        "GO_FOR_IT" | "RUSH" => "GFI",
+        "PICK_UP" => "PICKUP",
+        "UNCHANNELED_FURY" => "UNCHANNELLED_FURY",
+        other => other,
+    })
+}
+
 /// The Java `getName()` of a re-rolled action as the Rust engine names it, for the JSON Java
 /// writes (`IServerJsonOption.RE_ROLLED_ACTION`, FINISH_BACKLOG R5.4). The engine uses the Java
 /// constant name ("BONE_HEAD"), a few aliases ("PICKUP", "UNCHANNELLED_FURY") or the Java value
@@ -199,6 +213,21 @@ mod tests {
         assert_eq!(java_name("Take Root"), Some("Take Root"));
         assert_eq!(java_name("NO_SUCH_ACTION"), None);
         assert_eq!(JAVA_CONSTANTS.len(), ReRolledActions::new().values().len());
+    }
+
+    /// The inverse returns the engine's spelling, and java_name of it is the Java value again
+    /// (bb2016's "Go For It" reads as "GFI", which a bb2016 step writes back as "Go For It").
+    #[test]
+    fn java_names_read_back_as_engine_names() {
+        assert_eq!(engine_name("Bone Head"), Some("BONE_HEAD"));
+        assert_eq!(engine_name("Rush"), Some("GFI"));
+        assert_eq!(engine_name("Go For It"), Some("GFI"));
+        assert_eq!(engine_name("Pick Up"), Some("PICKUP"));
+        assert_eq!(engine_name("com.fumbbl.ffb.skill.mixed.UnchannelledFury"), Some("UNCHANNELLED_FURY"));
+        assert_eq!(engine_name("Nope"), None);
+        for (_, value) in JAVA_CONSTANTS.iter().filter(|(c, _)| *c != "GO_FOR_IT" && *c != "BONEHEAD") {
+            assert_eq!(java_name(engine_name(value).unwrap()), Some(*value), "{value}");
+        }
     }
 
 }

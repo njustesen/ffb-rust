@@ -114,6 +114,86 @@ pub fn skill(rules: ffb_model::enums::Rules, s: Option<ffb_model::enums::SkillId
         .map(Value::from).unwrap_or(Value::Null)
 }
 
+// ── Reading Java's JSON back (Java `initFrom`, FINISH_BACKLOG R5.4c) ───────────────────────────
+
+/// Read access to one step's Java JSON object, each getter the inverse of the writer above. A
+/// missing key or a null reads as the type's empty value (Java's field after `initFrom` of a
+/// null: null / false / 0), so a step's `init_json_fields` can assign every field it writes.
+pub struct JsonIn<'a>(pub &'a serde_json::Map<String, Value>);
+
+impl<'a> JsonIn<'a> {
+    pub fn has(&self, key: &str) -> bool {
+        self.0.get(key).map(|v| !v.is_null()).unwrap_or(false)
+    }
+    /// A goto label (IStepLabel value -> Rust label); "" when null.
+    pub fn label(&self, key: &str) -> String {
+        self.opt_label(key).unwrap_or_default()
+    }
+    pub fn opt_label(&self, key: &str) -> Option<String> {
+        self.0.get(key).and_then(Value::as_str).map(crate::step::generator::sequence::labels::from_java)
+    }
+    pub fn opt_str(&self, key: &str) -> Option<String> {
+        self.0.get(key).and_then(Value::as_str).map(str::to_string)
+    }
+    pub fn bool(&self, key: &str) -> bool {
+        self.opt_bool(key).unwrap_or(false)
+    }
+    /// A Java `Boolean` (absent or null = None).
+    pub fn opt_bool(&self, key: &str) -> Option<bool> {
+        self.0.get(key).and_then(Value::as_bool)
+    }
+    pub fn i32(&self, key: &str) -> i32 {
+        self.opt_i32(key).unwrap_or(0)
+    }
+    pub fn opt_i32(&self, key: &str) -> Option<i32> {
+        self.0.get(key).and_then(Value::as_i64).map(|v| v as i32)
+    }
+    pub fn coordinate(&self, key: &str) -> Option<ffb_model::types::FieldCoordinate> {
+        self.0.get(key).and_then(coordinate_from)
+    }
+    pub fn coordinates(&self, key: &str) -> Vec<ffb_model::types::FieldCoordinate> {
+        self.0.get(key).and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(coordinate_from).collect()).unwrap_or_default()
+    }
+    pub fn player_state(&self, key: &str) -> Option<ffb_model::enums::PlayerState> {
+        self.0.get(key).and_then(Value::as_u64).map(|v| ffb_model::enums::PlayerState(v as u32))
+    }
+    /// A string array; None when Java's array is null.
+    pub fn strings(&self, key: &str) -> Option<Vec<String>> {
+        self.0.get(key).and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+    }
+    pub fn ints(&self, key: &str) -> Vec<i32> {
+        self.0.get(key).and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|v| v.as_i64().map(|i| i as i32)).collect()).unwrap_or_default()
+    }
+    /// A skill under the edition's name (`SkillFactory`), None when null or unknown.
+    pub fn skill(&self, rules: ffb_model::enums::Rules, key: &str) -> Option<ffb_model::enums::SkillId> {
+        let name = self.0.get(key).and_then(Value::as_str)?;
+        ffb_model::factory::skill_factory::SkillFactory::for_name_in(rules, name)
+    }
+    /// The injury-type server class name of a Java `getName()` (inverse of `injury_type`).
+    pub fn injury_type(&self, key: &str) -> Option<String> {
+        let name = self.0.get(key).and_then(Value::as_str)?;
+        Some(INJURY_TYPE_NAMES.iter().find(|(_, v)| *v == name).map(|(k, _)| k.to_string())
+            .unwrap_or_else(|| name.to_string()))
+    }
+    /// The three AbstractStepWithReRoll keys in the engine's spellings
+    /// (`re_rolled_actions::engine_name`, `re_roll_sources::engine_name`).
+    pub fn re_roll(&self) -> (Option<String>, Option<String>, Option<String>) {
+        use ffb_model::model::{re_roll_sources, re_rolled_actions};
+        let action = self.opt_str("reRolledAction")
+            .map(|a| re_rolled_actions::engine_name(&a).map(str::to_string).unwrap_or(a));
+        let source = self.opt_str("reRollSource").map(|s| re_roll_sources::engine_name(&s));
+        (action, source, self.opt_str("playerIdSingleUseReRoll"))
+    }
+}
+
+fn coordinate_from(v: &Value) -> Option<ffb_model::types::FieldCoordinate> {
+    let a = v.as_array()?;
+    Some(ffb_model::types::FieldCoordinate::new(a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
