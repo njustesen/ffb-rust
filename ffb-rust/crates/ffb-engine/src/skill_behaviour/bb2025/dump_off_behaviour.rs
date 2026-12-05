@@ -11,7 +11,6 @@ use crate::skill_behaviour::registry::SkillRegistry;
 use crate::step::action::block::step_dump_off::StepDumpOffHookState;
 use crate::step::framework::{StepCommandStatus, StepId, StepOutcome};
 use ffb_model::enums::{PlayerAction, Rules, SkillId, TurnMode};
-use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
 use ffb_model::prompts::agent_prompt::AgentPrompt;
 use ffb_model::report::report_skill_use::ReportSkillUse;
@@ -122,7 +121,6 @@ pub fn execute(game: &mut Game, hs: &mut StepDumpOffHookState, ed: DumpOffEditio
             .map(|ts| ts.selected_player_id.clone())
             .unwrap_or_else(|| game.defender_id.clone())
     };
-    let skill_num = SkillId::DumpOff as u16;
     if using {
         // Save the turn mode, switch to DUMP_OFF, the defender throws (`setThrowerAction(DUMP_OFF)`,
         // which StepDispatchPassing routes on), the DEFENDER_ACTION dialog,
@@ -138,7 +136,8 @@ pub fn execute(game: &mut Game, hs: &mut StepDumpOffHookState, ed: DumpOffEditio
             ffb_model::dialog::dialog_parameter_factory::DialogParameter::DefenderAction(Default::default()),
             true,
         );
-        let event = GameEvent::SkillUse { player_id: defender_id.unwrap_or_default(), skill_id: skill_num, used: true };
+        // FINISH_BACKLOG R2.2b: no SkillUse event here -- Java writes no ReportSkillUse on this
+        // branch, and the event stream follows the reports (the driver bridges them).
         let seq = if game.rules == Rules::Bb2016 {
             crate::step::generator::bb2016::pass::Pass::build_sequence(
                 &crate::step::generator::bb2016::pass::PassParams { target_coordinate: None },
@@ -148,12 +147,12 @@ pub fn execute(game: &mut Game, hs: &mut StepDumpOffHookState, ed: DumpOffEditio
                 &crate::step::generator::bb2025::pass::PassParams { target_coordinate: None, rules: game.rules },
             )
         };
-        StepOutcome::next().with_event(event).push_self().push_seq(seq)
+        StepOutcome::next().push_self().push_seq(seq)
     } else {
-        // `ReportSkillUse(defenderId, skill, false, null)`: only a declined dialog gets here.
+        // `ReportSkillUse(defenderId, skill, false, null)`: only a declined dialog gets here. Its
+        // SkillUse event is bridged from this report.
         game.report_list.add(ReportSkillUse::new_without_skill_use(defender_id.clone(), SkillId::DumpOff, false));
-        let event = GameEvent::SkillUse { player_id: defender_id.unwrap_or_default(), skill_id: skill_num, used: false };
-        StepOutcome::next().with_event(event)
+        StepOutcome::next()
     }
 }
 

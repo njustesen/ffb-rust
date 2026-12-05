@@ -7,7 +7,6 @@ use crate::skill_behaviour::registry::SkillRegistry;
 use crate::step::action::block::step_juggernaut::{StepJuggernautHookState, StepJuggernautState};
 use ffb_model::enums::{PlayerAction, SkillId};
 use ffb_model::enums::BlockResult;
-use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
 use ffb_model::model::skill_use::SkillUse;
 use ffb_model::prompts::agent_prompt::AgentPrompt;
@@ -121,8 +120,8 @@ impl StepJuggernautState {
             // Rust published the starting square only).
             let pushback_params = crate::step::action::block::util_block_sequence::init_pushback(game);
 
+            // The SkillUse event is bridged from the report above (FINISH_BACKLOG R2.2b).
             let mut outcome = StepOutcome::goto(&self.goto_label_on_success)
-                .with_event(GameEvent::SkillUse { player_id, skill_id: skill_num, used: true })
                 .publish(StepParameter::BlockResult(BlockResult::Pushback));
             for p in pushback_params {
                 outcome = outcome.publish(p);
@@ -136,7 +135,6 @@ impl StepJuggernautState {
                 false,
             ));
             StepOutcome::next()
-                .with_event(GameEvent::SkillUse { player_id, skill_id: skill_num, used: false })
         }
     }
 }

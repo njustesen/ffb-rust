@@ -131,19 +131,17 @@ impl Step for StepSelectGazeTarget {
                     None
                 };
 
-                let player_id = game.acting_player.player_id.clone().unwrap_or_default();
-                let skill_event = GameEvent::SkillUse { player_id, skill_id: *skill_id as u16, used: true };
+                // No SkillUse event of its own: the event stream follows the reports, which the
+                // driver bridges (FINISH_BACKLOG R2.2b).
                 if let Some(seq) = sub_seq {
                     // Push self-return first (goes below sub-sequence), then sub-sequence on top.
                     // This mirrors Java's pushCurrentStepOnStack() + pushSequence() + NEXT_STEP.
                     return StepOutcome::next()
-                        .with_event(skill_event)
                         .push_seq(self_return_seq)
                         .push_seq(seq);
                 }
                 // No sub-sequence (e.g. GAIN_FRENZY_FOR_BLITZ): skill used, proceed directly.
-                let out = self.execute_step(game, rng);
-                return out.with_event(skill_event);
+                return self.execute_step(game, rng);
             }
             Action::UseSkill { .. } => {
                 // use_skill = false: skill not used, just execute step

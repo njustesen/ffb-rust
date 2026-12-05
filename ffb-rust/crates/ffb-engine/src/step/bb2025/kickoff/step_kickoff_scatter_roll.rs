@@ -258,14 +258,7 @@ impl StepKickoffScatterRoll {
         let kicking_coord = self.kicking_player_coordinate.unwrap();
         let touchback = self.touchback;
         let bounds = self.kickoff_bounds;
-        let kick_event = if use_kick {
-            self.kicking_player_id.as_ref().map(|pid| GameEvent::SkillUse {
-                player_id: pid.clone(),
-                skill_id: SkillId::Kick as u16,
-                used: true,
-            })
-        } else { None };
-
+        // The Kick SkillUse event is bridged from its report (FINISH_BACKLOG R2.2b).
         let mut outcome = StepOutcome::next()
             .with_event(GameEvent::KickoffScatter {
                 start: kicking_coord,
@@ -274,7 +267,6 @@ impl StepKickoffScatterRoll {
             })
             .publish(StepParameter::KickingPlayerCoordinate(kicking_coord))
             .publish(StepParameter::Touchback(touchback));
-        if let Some(ev) = kick_event { outcome = outcome.with_event(ev); }
         if let Some(b) = bounds {
             outcome = outcome.publish(StepParameter::KickoffBounds(b));
         }

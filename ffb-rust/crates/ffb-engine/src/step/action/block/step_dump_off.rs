@@ -212,13 +212,17 @@ mod tests {
         assert_eq!(game.defender_action, Some(PlayerAction::DumpOff));
     }
 
+    /// Java StepDumpOff (bb2025 behaviour): the accepted branch writes no ReportSkillUse, so there
+    /// is no SkillUse event either (FINISH_BACKLOG R2.2b: Rust emitted one, an event with no Java
+    /// report behind it -- dark elf bb2020 seed 4).
     #[test]
-    fn using_dump_off_true_emits_skill_used_event() {
+    fn using_dump_off_true_raises_no_skill_use_event() {
         let mut game = make_game(vec![SkillId::DumpOff]);
         let mut step = StepDumpOff::new();
         step.using_dump_off = Some(true);
         let outcome = step.start(&mut game, &mut GameRng::new(0));
-        assert!(outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { used: true, .. })));
+        assert!(!outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { .. })));
+        assert!(!game.report_list.has_report(ffb_model::report::report_id::ReportId::SKILL_USE));
     }
 
     #[test]

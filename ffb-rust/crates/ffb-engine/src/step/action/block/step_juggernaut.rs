@@ -216,7 +216,10 @@ mod tests {
         step.using_juggernaut = Some(false);
         let outcome = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(outcome.action, StepAction::NextStep);
-        assert!(outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { used: false, .. })));
+        // Java: ReportSkillUse(player, skill, false, null); the driver bridges it to the event
+        // (FINISH_BACKLOG R2.2b: no hand-built twin).
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::SKILL_USE));
+        assert!(!outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { .. })));
     }
 
     /// Java JuggernautBehaviour: `publishParameters(UtilBlockSequence.initPushback(step))`,

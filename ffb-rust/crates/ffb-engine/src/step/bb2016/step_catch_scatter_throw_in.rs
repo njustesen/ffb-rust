@@ -532,11 +532,6 @@ impl StepCatchScatterThrowIn {
             if choice {
                 if let Some(cid) = self.catcher_id.clone() {
                     if self.re_roll_state.re_roll_source.is_none() {
-                        self.pending_events.push(GameEvent::SkillUse {
-                            player_id: cid.clone(),
-                            skill_id: SkillId::DivingCatch as u16,
-                            used: true,
-                        });
                         game.report_list.add(ReportSkillUse::new(
                             Some(cid),
                             SkillId::DivingCatch,

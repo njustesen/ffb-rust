@@ -880,11 +880,6 @@ impl StepCatchScatterThrowIn {
                 self.diving_catchers.retain(|id| id != &cid);
                 if self.re_roll_state.re_roll_source.is_none() && !self.evaluate {
                     self.re_roll_state.re_rolled_action = None;
-                    self.pending_events.push(GameEvent::SkillUse {
-                        player_id: cid.clone(),
-                        skill_id: SkillId::DivingCatch as u16,
-                        used: true,
-                    });
                     game.report_list.add(ReportSkillUse::new(
                         Some(cid.clone()),
                         SkillId::DivingCatch,

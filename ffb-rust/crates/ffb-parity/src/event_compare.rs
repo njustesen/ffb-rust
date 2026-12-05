@@ -65,6 +65,9 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("scatterBall", "scatterBall"),
     ("selectBlitzTarget", "selectBlitzTarget"),
     ("selectGazeTarget", "selectGazeTarget"),
+    // R2.2b: StepBlockChoice's hand-built SkillUse events (Dodge / Tackle) doubled the bridged
+    // ones from the reports, landing in another apply; removed, the bridge alone is Java's set.
+    ("skillUse", "skillUse"),
     ("solidDefenceRoll", "solidDefenceRoll"),
     ("standUpRoll", "standUpRoll"),
     ("startHalf", "startHalf"),
@@ -83,7 +86,7 @@ pub const NOT_PAIRED: &[(&str, &str)] = &[
     ("confusionRoll", "R2.2b"),
     ("pushback", "R2.2b"), ("regenerationRoll", "R2.2b"), ("rightStuffRoll", "R2.2b"),
     ("scatterPlayer", "R2.2b"), ("secretWeaponBan", "R2.2b"),
-    ("skillUse", "R2.2b"), ("spellEffectRoll", "R2.2b"), ("winningsRoll", "R2.2b"),
+("spellEffectRoll", "R2.2b"), ("winningsRoll", "R2.2b"),
 ];
 
 #[derive(Debug)]

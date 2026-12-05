@@ -130,9 +130,6 @@ impl StepBlockChoice {
                                 ));
                             }
                             let mut outcome = StepOutcome::goto(&self.goto_label_on_dodge);
-                            if let Some(ref did) = defender_id {
-                                outcome = outcome.with_event(GameEvent::SkillUse { player_id: did.clone(), skill_id: SkillId::Dodge as u16, used: true });
-                            }
                             outcome
                         } else {
                             // Tackle cancels Dodge → defender falls + pushback
@@ -151,21 +148,12 @@ impl StepBlockChoice {
                             }
                             let pushback = init_pushback(game);
                             let mut outcome = StepOutcome::goto(&self.goto_label_on_pushback);
-                            if let Some(ref aid) = acting_player_id {
-                                outcome = outcome.with_event(GameEvent::SkillUse { player_id: aid.clone(), skill_id: SkillId::Tackle as u16, used: true });
-                            }
-                            if let Some(ref did) = defender_id {
-                                outcome = outcome.with_event(GameEvent::SkillUse { player_id: did.clone(), skill_id: SkillId::Dodge as u16, used: false });
-                            }
                             outcome.published.extend(pushback);
                             outcome
                         }
                     } else {
                         // No Tackle (or same-team block) → Dodge works → goto dodge
                         let mut outcome = StepOutcome::goto(&self.goto_label_on_dodge);
-                        if let Some(ref did) = defender_id {
-                            outcome = outcome.with_event(GameEvent::SkillUse { player_id: did.clone(), skill_id: SkillId::Dodge as u16, used: true });
-                        }
                         outcome
                     }
                 } else {

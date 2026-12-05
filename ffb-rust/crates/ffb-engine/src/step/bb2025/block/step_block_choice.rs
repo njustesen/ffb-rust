@@ -171,9 +171,6 @@ impl StepBlockChoice {
                                 ));
                             }
                             let mut out = StepOutcome::goto(&dodge_label);
-                            if let Some(ref did) = defender_id {
-                                out = out.with_event(GameEvent::SkillUse { player_id: did.clone(), skill_id: SkillId::Dodge as u16, used: true });
-                            }
                             out
                         } else {
                             // Tackle cancels Dodge → defender falls + pushback
@@ -192,21 +189,12 @@ impl StepBlockChoice {
                             }
                             let pushback_params = self.init_pushback(game);
                             let mut out = StepOutcome::goto(&pushback_label);
-                            if let Some(ref aid) = acting_player_id {
-                                out = out.with_event(GameEvent::SkillUse { player_id: aid.clone(), skill_id: SkillId::Tackle as u16, used: true });
-                            }
-                            if let Some(ref did) = defender_id {
-                                out = out.with_event(GameEvent::SkillUse { player_id: did.clone(), skill_id: SkillId::Dodge as u16, used: false });
-                            }
                             for p in pushback_params { out = out.publish(p); }
                             out
                         }
                     } else {
                         // No Tackle → Dodge works
                         let mut out = StepOutcome::goto(&dodge_label);
-                        if let Some(ref did) = defender_id {
-                            out = out.with_event(GameEvent::SkillUse { player_id: did.clone(), skill_id: SkillId::Dodge as u16, used: true });
-                        }
                         out
                     }
                 } else {
@@ -481,6 +469,9 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.goto_label.as_deref(), Some("dodge"));
         assert_eq!(game.field_model.player_state("def").unwrap().base(), PS_STANDING, "Dodge prevents falling");
+        // FINISH_BACKLOG R2.2b: Java writes no ReportSkillUse here (the Dodge step does), so the
+        // step raises no SkillUse event of its own; the driver's bridge raises it from the report.
+        assert!(!out.events.iter().any(|e| matches!(e, ffb_model::events::GameEvent::SkillUse { .. })), "{:?}", out.events);
     }
 
     #[test]

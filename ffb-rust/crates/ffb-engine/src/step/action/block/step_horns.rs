@@ -66,18 +66,9 @@ impl StepHorns {
         self.using_horns = hook_state.using_horns.unwrap_or(false);
 
         // Java: step.getResult().setNextAction(StepAction.NEXT_STEP) (set inside modifier)
-        // If the modifier set using_horns=true it also wrote the report; emit the GameEvent here.
-        if self.using_horns {
-            let player_id = game.acting_player.player_id.clone().unwrap_or_default();
-            let event = GameEvent::SkillUse {
-                player_id,
-                skill_id: SkillId::Horns as u16,
-                used: true,
-            };
-            StepOutcome::next().with_event(event)
-        } else {
-            StepOutcome::next()
-        }
+        // When the modifier set using_horns=true it also wrote the ReportSkillUse; the driver
+        // bridges that report to the SkillUse event (FINISH_BACKLOG R2.2b: no hand-built twin).
+        StepOutcome::next()
     }
 }
 
@@ -164,12 +155,15 @@ mod tests {
         assert!(outcome.events.is_empty());
     }
 
+    /// Java HornsModifier writes ReportSkillUse(Horns, used); the SkillUse event is the driver's
+    /// bridge of that report, the step raises none of its own (FINISH_BACKLOG R2.2b).
     #[test]
-    fn horns_with_blitz_emits_skill_used_event() {
+    fn horns_with_blitz_reports_the_skill_use() {
         let (mut game, _) = make_game(vec![SkillId::Horns], PlayerAction::Blitz);
         let outcome = StepHorns::new().start(&mut game, &mut GameRng::new(0));
         assert_eq!(outcome.action, StepAction::NextStep);
-        assert!(outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { used: true, .. })));
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::SKILL_USE));
+        assert!(!outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { .. })));
     }
 
     #[test]

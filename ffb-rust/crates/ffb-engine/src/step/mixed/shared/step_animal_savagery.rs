@@ -165,16 +165,8 @@ impl Step for StepAnimalSavagery {
                         true,
                         SkillUse::LASH_OUT_AGAINST_OPPONENT,
                     ));
-                    let skill_event = player_id_opt.map(|pid| {
-                        GameEvent::SkillUse {
-                            player_id: pid,
-                            skill_id: SkillId::PrimalSavagery as u16,
-                            used: true,
-                        }
-                    });
-                    let out = self.execute_step(game, rng);
-                    if let Some(ev) = skill_event { return out.with_event(ev); }
-                    return out;
+                    // Its SkillUse event is bridged from this report (FINISH_BACKLOG R2.2b).
+                    return self.execute_step(game, rng);
                 }
                 self.execute_step(game, rng)
             }

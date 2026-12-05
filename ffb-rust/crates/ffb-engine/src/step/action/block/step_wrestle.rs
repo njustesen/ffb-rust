@@ -236,13 +236,14 @@ mod tests {
     }
 
     #[test]
-    fn neither_can_use_wrestle_after_decline_emits_declined_event() {
+    fn neither_can_use_wrestle_after_decline_reports_the_decline() {
         let mut game = make_game(vec![SkillId::Wrestle], vec![]);
         let mut step = StepWrestle::new();
         step.using_wrestle_attacker = Some(false);
         let outcome = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(outcome.action, StepAction::NextStep);
-        assert!(outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { used: false, .. })));
+        // The SkillUse event is the driver's bridge of the report (FINISH_BACKLOG R2.2b).
+        assert!(!outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { .. })));
         // Java: addReport(new ReportSkillUse(null, skill, false, null)) — no player, null use.
         let json = game.report_list.get_reports().iter()
             .filter_map(|r| r.to_json())
@@ -275,13 +276,14 @@ mod tests {
     }
 
     #[test]
-    fn attacker_uses_wrestle_emits_skill_used_event() {
+    fn attacker_uses_wrestle_raises_no_hand_built_skill_use_event() {
         let mut game = make_game(vec![SkillId::Wrestle], vec![]);
         let mut step = StepWrestle::new();
         step.using_wrestle_attacker = Some(true);
         step.using_wrestle_defender = Some(false);
         let outcome = step.start(&mut game, &mut GameRng::new(0));
-        assert!(outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { used: true, .. })));
+        // Bridged from the ReportSkillUse by the driver (FINISH_BACKLOG R2.2b).
+        assert!(!outcome.events.iter().any(|e| matches!(e, GameEvent::SkillUse { .. })));
     }
 
     #[test]

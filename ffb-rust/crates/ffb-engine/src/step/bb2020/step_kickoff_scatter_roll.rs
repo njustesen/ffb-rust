@@ -183,20 +183,15 @@ impl StepKickoffScatterRoll {
         }
         self.touchback = self.kickoff_bounds.is_none();
 
-        let mut kick_event = None;
         if use_kick {
             if let Some(skill) = skill_reduce_kick_distance {
+                // Its SkillUse event is bridged from this report (FINISH_BACKLOG R2.2b).
                 game.report_list.add(ReportSkillUse::new(
                     kicking_player_id.clone(),
                     skill,
                     true,
                     SkillUse::HALVE_KICKOFF_SCATTER,
                 ));
-                kick_event = kicking_player_id.as_ref().map(|pid| GameEvent::SkillUse {
-                    player_id: pid.clone(),
-                    skill_id: skill as u16,
-                    used: true,
-                });
             }
         }
 
@@ -214,7 +209,6 @@ impl StepKickoffScatterRoll {
             })
             .publish(StepParameter::KickingPlayerCoordinate(kicking_coord))
             .publish(StepParameter::Touchback(self.touchback));
-        if let Some(ev) = kick_event { outcome = outcome.with_event(ev); }
         if let Some(b) = self.kickoff_bounds {
             outcome = outcome.publish(StepParameter::KickoffBounds(b));
         }

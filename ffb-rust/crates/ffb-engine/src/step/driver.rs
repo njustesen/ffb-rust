@@ -1181,15 +1181,11 @@ impl DriverGameState {
     pub fn apply(&mut self, _side: TeamSide, action: Action) -> Result<Vec<GameEvent>, String> {
         self.apply_action(action);
         let mut evs = self.take_events();
-        // Dedup against what the steps already emitted by hand. ~20 sites still build a
-        // `GameEvent::SkillUse` themselves, from before the bridge existed; where the same path
-        // also writes the report (verified for `step_horns.rs` -> `horns_behaviour.rs:74`) the
-        // bridge would otherwise raise it a second time.
-        //
-        // Deleting those sites is the right end state, but it needs each one read against its Java
-        // line first: some paths may have NO report (Java's `StepMissedPass` reports where Rust may
-        // not), and deleting those would LOSE coverage rather than deduplicate it. Suppressing the
-        // duplicate here is lossless in both directions and leaves that audit as its own unit.
+        // Dedup against what the steps emitted by hand. The ~20 hand-built `GameEvent::SkillUse`
+        // sites that predated the bridge are gone (FINISH_BACKLOG R2.2b): with the report stream
+        // identical to Java's, the bridge alone yields Java's skill uses, and the hand-built twins
+        // either doubled them across `apply` calls or had no Java report at all. The dedup stays
+        // as a guard for any variant a step and the bridge both raise.
         //
         // Each hand-emitted event cancels at most ONE bridged twin (a multiset match against the
         // step events only). The check used to run against the growing list, so two identical

@@ -167,19 +167,19 @@ pub fn ask(game: &mut Game, player_id: &str, stop_timer: bool) -> StepOutcome {
     })
 }
 
-/// `ReportSkillUse(attacker or defender, skill, true, BRING_DOWN_OPPONENT)`.
-pub fn report_bring_down(game: &mut Game, player_id: &str, attacker: bool, defender_id: &Option<String>, events: &mut Vec<GameEvent>) {
+/// `ReportSkillUse(attacker or defender, skill, true, BRING_DOWN_OPPONENT)`. The SkillUse events
+/// of both report helpers are bridged from the reports by the driver (FINISH_BACKLOG R2.2b: a
+/// hand-built twin could double them, e.g. the declined report names no player).
+pub fn report_bring_down(game: &mut Game, player_id: &str, attacker: bool, defender_id: &Option<String>, _events: &mut Vec<GameEvent>) {
     let who = if attacker { Some(player_id.to_string()) } else { defender_id.clone() };
     if let Some(who) = who {
-        game.report_list.add(ReportSkillUse::new(Some(who.clone()), SkillId::Wrestle, true, SkillUse::BRING_DOWN_OPPONENT));
-        events.push(GameEvent::SkillUse { player_id: who, skill_id: SkillId::Wrestle as u16, used: true });
+        game.report_list.add(ReportSkillUse::new(Some(who), SkillId::Wrestle, true, SkillUse::BRING_DOWN_OPPONENT));
     }
 }
 
 /// `ReportSkillUse(null, skill, false, null)`: someone had Wrestle and nobody used it.
-pub fn report_declined(game: &mut Game, player_id: &str, events: &mut Vec<GameEvent>) {
+pub fn report_declined(game: &mut Game, _player_id: &str, _events: &mut Vec<GameEvent>) {
     game.report_list.add(ReportSkillUse::new_without_skill_use(None, SkillId::Wrestle, false));
-    events.push(GameEvent::SkillUse { player_id: player_id.to_string(), skill_id: SkillId::Wrestle as u16, used: false });
 }
 
 /// Both players drop (`UtilServerInjury.dropPlayer(..., true)`, defender first, then the acting

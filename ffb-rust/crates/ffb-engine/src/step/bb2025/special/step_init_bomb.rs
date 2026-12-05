@@ -131,8 +131,8 @@ impl Step for StepInitBomb {
                     if let Some(pid) = pid {
                         // Java: getActingPlayer().markSkillUsed(skill)
                         crate::step::util_server_steps::mark_skill_used(game, &pid, *skill_id);
-                        let skill_event = GameEvent::SkillUse { player_id: pid, skill_id: *skill_id as u16, used: true };
-                        return self.execute_step(game, rng).with_event(skill_event);
+                        // The SkillUse event is bridged from the report above (R2.2b).
+                        return self.execute_step(game, rng);
                     }
                 }
             }
