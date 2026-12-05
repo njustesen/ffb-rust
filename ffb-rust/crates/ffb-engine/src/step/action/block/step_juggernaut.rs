@@ -1,5 +1,6 @@
-/// 1:1 translation of com.fumbbl.ffb.server.step.action.block.StepJuggernaut (COMMON rules)
-/// and its BB2016/BB2020/BB2025 hook com.fumbbl.ffb.server.skillbehaviour.*.JuggernautBehaviour.
+/// 1:1 translation of com.fumbbl.ffb.server.step.action.block.StepJuggernaut (COMMON rules); the
+/// hook is JuggernautBehaviour (`skill_behaviour/mixed/juggernaut_behaviour.rs`, bb2016 / bb2020;
+/// the bb2025 class runs the same body).
 ///
 /// Juggernaut lets the attacker convert a Both-Down result into a Pushback during a Blitz.
 /// The coach is prompted; random agent always declines (stub: skip dialog → NEXT_STEP).
@@ -16,17 +17,14 @@ use ffb_model::enums::{PlayerAction, SkillId};
 use ffb_model::enums::BlockResult;
 use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
-use ffb_model::model::skill_use::SkillUse;
 use ffb_model::prompts::agent_prompt::AgentPrompt;
 use ffb_model::util::rng::GameRng;
-use ffb_model::report::report_skill_use::ReportSkillUse;
 use ffb_model::report::report_id::ReportId;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::util::util_server_pushback::UtilServerPushback;
 
-pub struct StepJuggernaut {
+pub struct StepJuggernautState {
     /// Java: state.goToLabelOnSuccess — GOTO_LABEL_ON_SUCCESS init parameter.
     pub goto_label_on_success: String,
     /// Java: state.usingJuggernaut — None = waiting for coach, Some(true/false) = decided.
@@ -35,13 +33,51 @@ pub struct StepJuggernaut {
     pub old_defender_state: Option<ffb_model::enums::PlayerState>,
 }
 
-impl StepJuggernaut {
+impl StepJuggernautState {
     pub fn new() -> Self {
         Self {
             goto_label_on_success: String::new(),
             using_juggernaut: None,
             old_defender_state: None,
         }
+    }
+}
+
+impl Default for StepJuggernautState {
+    fn default() -> Self { Self::new() }
+}
+
+/// Java `StepJuggernaut`: holds the state, read and written by the edition's JuggernautBehaviour.
+pub struct StepJuggernaut {
+    pub state: StepJuggernautState,
+}
+
+impl std::ops::Deref for StepJuggernaut {
+    type Target = StepJuggernautState;
+    fn deref(&self) -> &StepJuggernautState { &self.state }
+}
+
+impl std::ops::DerefMut for StepJuggernaut {
+    fn deref_mut(&mut self) -> &mut StepJuggernautState { &mut self.state }
+}
+
+/// What the hooks see: the step's state, and the outcome they decide.
+pub struct StepJuggernautHookState {
+    pub state: StepJuggernautState,
+    pub outcome: Option<StepOutcome>,
+}
+
+impl StepJuggernaut {
+    pub fn new() -> Self {
+        Self { state: StepJuggernautState::new() }
+    }
+
+    /// Java: `getGameState().executeStepHooks(this, state)`.
+    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut hs = StepJuggernautHookState { state: std::mem::take(&mut self.state), outcome: None };
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::Juggernaut, &mut hs);
+        self.state = hs.state;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -57,9 +93,12 @@ impl Step for StepJuggernaut {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: handleCommandHook sets state.usingJuggernaut from CLIENT_USE_SKILL command.
-        if let Action::UseSkill { use_skill, .. } = action {
-            self.using_juggernaut = Some(*use_skill);
+        // Java: CLIENT_USE_SKILL -> handleSkillCommand: JuggernautBehaviour sets usingJuggernaut.
+        if let Action::UseSkill { skill_id, use_skill } = action {
+            let mut hs = StepJuggernautHookState { state: std::mem::take(&mut self.state), outcome: None };
+            crate::skill_behaviour::dispatch::handle_skill_command(
+                game, StepId::Juggernaut, &mut hs, *skill_id, *use_skill);
+            self.state = hs.state;
         }
         self.execute_step(game, rng)
     }
@@ -73,92 +112,6 @@ impl Step for StepJuggernaut {
     }
 }
 
-impl StepJuggernaut {
-    /// Java: JuggernautBehaviour.handleExecuteStepHook
-    fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        // Java (bb2025 + mixed JuggernautBehaviour): UtilServerDialog.hideDialog(step.getGameState())
-        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
-        let player_id = match game.acting_player.player_id.clone() {
-            Some(id) => id,
-            None => return StepOutcome::next(),
-        };
-
-        let is_blitz = game.acting_player.player_action == Some(PlayerAction::Blitz);
-        let has_juggernaut = game.player(&player_id)
-            .map(|p| p.has_skill(SkillId::Juggernaut) && !p.used_skills.contains(&SkillId::Juggernaut))
-            .unwrap_or(false);
-
-        if !is_blitz || !has_juggernaut {
-            return StepOutcome::next();
-        }
-
-        let skill_num = SkillId::Juggernaut as u16;
-
-        // Java: if usingJuggernaut == null → showDialog (prompt coach).
-        let using = match self.using_juggernaut {
-            Some(v) => v,
-            None => {
-                // Java: UtilServerDialog.showDialog(step.getGameState(),
-                //   new DialogSkillUseParameter(actingPlayer.getPlayer().getId(), skill, 0), false)
-                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-                    game,
-                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
-                        ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
-                            player_id: Some(player_id.clone()),
-                            skill: Some(SkillId::Juggernaut),
-                            minimum_roll: 0,
-                            ..Default::default()
-                        },
-                    ),
-                    false,
-                );
-                return StepOutcome::cont().with_prompt(AgentPrompt::SkillUse {
-                    player_id,
-                    skill_id: skill_num,
-                    skill_name: format!("{:?}", SkillId::Juggernaut),
-                });
-            }
-        };
-
-        if using {
-            // Java: publish BLOCK_RESULT(Pushback), restore defender, initPushback, goto label.
-            // Java: addReport(new ReportSkillUse(actingPlayer.getPlayerId(), skill, true, SkillUse.PUSH_BACK_OPPONENT))
-            game.report_list.add(ReportSkillUse::new(
-                Some(player_id.clone()),
-                SkillId::Juggernaut,
-                true,
-                SkillUse::PUSH_BACK_OPPONENT,
-            ));
-            let old_state = self.old_defender_state.unwrap_or_default();
-            if let Some(defender_id) = game.defender_id.clone() {
-                game.field_model.set_player_state(&defender_id, old_state);
-            }
-
-            // Java: step.publishParameters(UtilBlockSequence.initPushback(step)) -- the whole
-            // helper, Strip Ball included: a Juggernaut with Strip Ball who turns BOTH DOWN into
-            // a push knocks the ball loose (lizardman v undead + Ivan Deathshroud bb2025 seed 10;
-            // Rust published the starting square only).
-            let pushback_params = crate::step::action::block::util_block_sequence::init_pushback(game);
-
-            let mut outcome = StepOutcome::goto(&self.goto_label_on_success)
-                .with_event(GameEvent::SkillUse { player_id, skill_id: skill_num, used: true })
-                .publish(StepParameter::BlockResult(BlockResult::Pushback));
-            for p in pushback_params {
-                outcome = outcome.publish(p);
-            }
-            outcome
-        } else {
-            // Java: addReport(new ReportSkillUse(actingPlayer.getPlayerId(), skill, false, null))
-            game.report_list.add(ReportSkillUse::new_without_skill_use(
-                Some(player_id.clone()),
-                SkillId::Juggernaut,
-                false,
-            ));
-            StepOutcome::next()
-                .with_event(GameEvent::SkillUse { player_id, skill_id: skill_num, used: false })
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {

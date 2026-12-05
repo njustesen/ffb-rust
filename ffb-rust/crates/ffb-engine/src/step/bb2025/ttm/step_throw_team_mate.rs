@@ -175,25 +175,18 @@ impl Step for StepThrowTeamMate {
                     self.re_roll_source = None;
                 }
             }
-            // Java BullseyeBehaviour.handleCommandHook: usingBullseye = isSkillUsed; if used,
-            // actingPlayer.markSkillUsed(skill); addReport(ReportSkillUse(.., BULLSEYE)); publish
-            // USING_BULLSEYE + PASS_RESULT; NEXT_STEP (SKIP_STEP -- the step is not re-executed).
+            // Java: handleSkillCommand -> BullseyeBehaviour's command hook: usingBullseye, the
+            // report, USING_BULLSEYE + PASS_RESULT, NEXT_STEP (SKIP_STEP -- no re-execution).
             Action::UseSkill { skill_id, use_skill }
                 if skill_id.properties().contains(&NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW)
                     && self.pass_result == Some(PassOutcome::Complete) && self.using_bullseye.is_none() =>
             {
-                self.using_bullseye = Some(*use_skill);
-                let pid = game.acting_player.player_id.clone();
-                if *use_skill {
-                    if let Some(ref p) = pid {
-                        crate::step::util_server_steps::mark_skill_used(game, p, *skill_id);
-                    }
+                let mut hs = StepThrowTeamMateHookState { state: std::mem::take(&mut self.state), outcome: None };
+                dispatch::handle_skill_command(game, StepId::ThrowTeamMate, &mut hs, *skill_id, *use_skill);
+                self.state = hs.state;
+                if let Some(out) = hs.outcome {
+                    return out;
                 }
-                game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
-                    pid, *skill_id, *use_skill, ffb_model::model::skill_use::SkillUse::BULLSEYE));
-                return StepOutcome::next()
-                    .publish(StepParameter::UsingBullseye(*use_skill))
-                    .publish(StepParameter::PassResultParam(PassOutcome::Complete));
             }
             Action::UseSkill { use_skill, .. } => {
                 if !use_skill {
