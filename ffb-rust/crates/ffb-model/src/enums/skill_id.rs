@@ -1852,6 +1852,29 @@ impl SkillId {
 #[cfg(test)]
 mod tests {
 
+    /// Java's per-edition skill constructors (`super(name, category[, usageType])`, REGULAR when
+    /// absent): mixed Dodge / Pro / Leader and bb2016 / bb2020 Sure Feet and Swoop are REGULAR;
+    /// bb2025 Dodge / Pro / Sure Feet ONCE_PER_TURN, Leader ONCE_PER_HALF, Swoop
+    /// ONCE_PER_TURN_BY_TEAM_MATE; Blast It! bb2020 ONCE_PER_GAME, bb2025 REGULAR; bb2020 Two for
+    /// One SPECIAL (R4.5's usage-type list).
+    #[test]
+    fn usage_types_follow_each_editions_class() {
+        use super::SkillId;
+        use crate::enums::Rules::{Bb2016, Bb2020, Bb2025};
+        use crate::enums::SkillUsageType::*;
+        for (skill, rules, expected) in [
+            (SkillId::Dodge, Bb2016, Regular), (SkillId::Dodge, Bb2020, Regular), (SkillId::Dodge, Bb2025, OncePerTurn),
+            (SkillId::Pro, Bb2016, Regular), (SkillId::Pro, Bb2020, Regular), (SkillId::Pro, Bb2025, OncePerTurn),
+            (SkillId::Leader, Bb2016, Regular), (SkillId::Leader, Bb2020, Regular), (SkillId::Leader, Bb2025, OncePerHalf),
+            (SkillId::SureFeet, Bb2016, Regular), (SkillId::SureFeet, Bb2020, Regular), (SkillId::SureFeet, Bb2025, OncePerTurn),
+            (SkillId::Swoop, Bb2016, Regular), (SkillId::Swoop, Bb2020, Regular), (SkillId::Swoop, Bb2025, OncePerTurnByTeamMate),
+            (SkillId::BlastIt, Bb2020, OncePerGame), (SkillId::BlastIt, Bb2025, Regular),
+            (SkillId::TwoForOne, Bb2020, Special),
+        ] {
+            assert_eq!(skill.usage_type_for(rules), expected, "{skill:?} {rules:?}");
+        }
+    }
+
     /// Java registers a skill's NamedProperties in the PER-EDITION skill class' postConstruct, and
     /// `RightStuff` genuinely differs: bb2016 grants canBeThrown + canBeKicked, bb2020 grants
     /// canBeThrownIfStrengthIs3orLess INSTEAD of canBeThrown, bb2025 grants canBeThrown alone.
