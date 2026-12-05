@@ -639,11 +639,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     incl. the Multiple Block squads (bb2020 human_sk, bb2025 khemri_sk / undead_sk): parity,
     reports and stacks identical in all; one EVENTS red (below) reproduces on the head without
     the change.
-  - [ ] **R4.6b1 A Multiple Block injury without its event** (found 12-05). bb2020 human_sk
-    seed 1000262: 29 injury reports, 28 injury events (the block by away_04 on home_11 after
-    decision 55, armour 2+2, has no `GameEvent::Injury`); state, reports and stacks identical.
-    Pre-existing (same red on `0d3dc8763` without the R4.6b change). Next: find the step that
-    writes that ReportInjury without `state_mechanic`'s event (the multi-block drop path).
+  - [x] **R4.6b1 A Multiple Block injury without its event** (found and closed 12-05). bb2020
+    human_sk seed 1000262: 29 injury reports, 28 injury events; state, reports and stacks
+    identical, pre-existing. Cause: both editions' `StepApothecaryMultiple` called
+    `injuryResult.report(..)` and dropped the `GameEvent::Injury` it returns (bb2020: the
+    DO_REQUEST and NO_APOTHECARY groups; bb2025: the pre- and post-regeneration passes). The
+    step body now collects them and the outcome carries them, prompt returns included. Test:
+    a NO_APOTHECARY multi-block injury yields one report and one event. Seed 1000262 green;
+    40 fresh games incl. five Multiple Block squads green on the four verdicts
+    (1000291-1000330).
   - [~] **R4.6c `ffb-model` and `ffb-mechanics`** (~130), the 32 re-export model files.
     **2026-12-05:** every dialog parameter's JSON is ported now (UseChainsaw, UseIgor(s),
     UseMortuaryAssistant(s), Journeymen, TeamSetup, ReRollForTargets, ReRollBlockForTargets,

@@ -152,7 +152,16 @@ impl StepApothecaryMultiple {
         casualty && can_roll && ctx.can_use_apo
     }
 
+    /// `executeStep` with the `GameEvent::Injury` of every `injuryResult.report(this)` it makes
+    /// attached to the outcome it returns (the reports' coverage events; a prompt return keeps
+    /// the injuries reported before it).
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut events = Vec::new();
+        let outcome = self.execute_step_body(game, rng, &mut events);
+        outcome.with_events(events)
+    }
+
+    fn execute_step_body(&mut self, game: &mut Game, rng: &mut GameRng, events: &mut Vec<ffb_model::events::GameEvent>) -> StepOutcome {
         // Java init(): teamId from ACTING_TEAM. The driver has no game at construction, so it is
         // resolved here; setParameter's team filter (Java: only the team's own players are
         // added) follows from it.
@@ -190,7 +199,7 @@ impl StepApothecaryMultiple {
             let mut descriptions: Vec<serde_json::Value> = Vec::new();
             let mut player_ids = Vec::new();
             for i in do_request {
-                self.injury_results[i].report(game);
+                events.extend(self.injury_results[i].report(game));
                 let (defender_id, state, si) = {
                     let ctx = self.injury_results[i].injury_context();
                     (ctx.defender_id.clone().unwrap_or_default(), ctx.injury, ctx.serious_injury)
@@ -231,7 +240,7 @@ impl StepApothecaryMultiple {
         }
 
         for i in group(ApothecaryStatus::NoApothecary) {
-            self.injury_results[i].report(game);
+            events.extend(self.injury_results[i].report(game));
         }
 
         let (mut regeneration_types, mut uses_left) = self.regeneration_types(game);
@@ -659,6 +668,12 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         // Java: the result stays in the list; applying it leaves it at DO_NOT_USE_IGOR.
         assert_eq!(step.injury_results[0].injury_context().apothecary_status, ApothecaryStatus::DoNotUseIgor);
+        // StepApothecaryMultiple.java NO_APOTHECARY group: `injuryResult.report(this)` writes the
+        // ReportInjury; its coverage event travels with the outcome (it was dropped, R4.6b1).
+        let reports = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::INJURY).count();
+        let events = out.events.iter().filter(|e| matches!(e, ffb_model::events::GameEvent::Injury { .. })).count();
+        assert_eq!((reports, events), (1, 1));
     }
 
     #[test]

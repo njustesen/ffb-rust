@@ -171,7 +171,16 @@ impl StepApothecaryMultiple {
         }
     }
 
+    /// `executeStep` with the `GameEvent::Injury` of every `result.report(this)` it makes
+    /// attached to the outcome it returns (the reports' coverage events; a prompt return keeps
+    /// the injuries reported before it).
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut events = Vec::new();
+        let outcome = self.execute_step_body(game, rng, &mut events);
+        outcome.with_events(events)
+    }
+
+    fn execute_step_body(&mut self, game: &mut Game, rng: &mut GameRng, events: &mut Vec<ffb_model::events::GameEvent>) -> StepOutcome {
         // Step 1: Resolve team_id from game state on first call.
         if self.team_id.is_none() {
             if let Some(acting) = self.acting_team {
@@ -218,7 +227,7 @@ impl StepApothecaryMultiple {
             // Missing, a multi-block's knockdowns wrote no injury reports at all (Grim Ironjaw,
             // dwarf vs slann_fumbbl bb2025 seed 1).
             for r in self.injury_results.iter_mut() {
-                r.report(game);
+                events.extend(r.report(game));
                 r.set_already_reported(false);
             }
             let mut results_to_keep = Vec::new();
@@ -280,7 +289,7 @@ impl StepApothecaryMultiple {
         if !self.post_regeneration_reported {
             self.post_regeneration_reported = true;
             for r in self.injury_results.iter_mut() {
-                r.report(game);
+                events.extend(r.report(game));
             }
         }
 
