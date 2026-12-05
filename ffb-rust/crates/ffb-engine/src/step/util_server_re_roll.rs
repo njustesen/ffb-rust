@@ -517,6 +517,24 @@ fn re_roll_offer(
             team_re_roll_option: true,
         });
     }
+    // Java bb2025 `RollMechanic.askForReRollIfAvailable` :255-282: MASCOT is listed when
+    // `isMascotAvailable` holds -- a Team Mascot with uses left and `isTeamReRollAvailable(player,
+    // 1)`, a dummy amount, so it holds with no team re-roll left -- and MASCOT is an actual
+    // re-roll, so the dialog is shown. Rust raised no offer without a team re-roll (R3.4d, human
+    // v norse bb2025 seed 1004379: Java's mascotUsed on a failed Unchannelled Fury).
+    if game.rules == ffb_model::enums::Rules::Bb2025 {
+        if let Some(player) = player_id.and_then(|pid| game.player(pid)) {
+            if crate::mechanic::roll_mechanic_for(game.rules).is_mascot_available(game, player) {
+                return Some(AgentPrompt::ReRollOffer {
+                    source: ReRollSource::new("TRR"),
+                    action: rerolled_action.to_owned(),
+                    team_id: acting_team_id,
+                    re_roll_skill: None,
+                    team_re_roll_option: true,
+                });
+            }
+        }
+    }
     pro_offer(game, player_id, rerolled_action, acting_team_id)
 }
 
@@ -1220,6 +1238,28 @@ mod mascot_tests {
             id: "dodger".into(), name: "dodger".into(), nr: 1, ..Default::default()
         });
         assert!(!use_reroll(&mut g2, &ReRollSource::new("Lord of Chaos"), "dodger", &mut rng(&[])));
+    }
+
+    /// bb2025 askForReRollIfAvailable :255-282: a Team Mascot with uses left raises the offer
+    /// (and lists MASCOT) with no team re-roll in the bank.
+    #[test]
+    fn a_mascot_alone_raises_the_re_roll_offer() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PlayerState, ReRollProperty, PS_STANDING};
+        let mut g = game(0);
+        g.team_home.players.push(ffb_model::model::player::Player { id: "p1".into(), nr: 1, ..Default::default() });
+        g.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+        let prompt = ask_for_reroll_if_available_for(&mut g, Some("p1"), "DODGE", 4, false);
+        assert!(prompt.is_some(), "the mascot alone is an actual re-roll");
+        let Some(DialogParameter::ReRollProperties(p)) = &g.dialog_parameter else { panic!("no dialog") };
+        assert!(p.re_roll_properties.contains(&Some(ReRollProperty::Mascot)));
+        assert!(!p.re_roll_properties.contains(&Some(ReRollProperty::Trr)));
+
+        let mut g = game(0);
+        g.turn_data_home.inducement_set = Default::default();
+        g.team_home.players.push(ffb_model::model::player::Player { id: "p1".into(), nr: 1, ..Default::default() });
+        assert!(ask_for_reroll_if_available_for(&mut g, Some("p1"), "DODGE", 4, false).is_none(),
+            "no mascot, no team re-roll: no offer");
     }
 
     /// Only bb2025's mechanic knows the Mascot: elsewhere the source is no skill, no re-roll.

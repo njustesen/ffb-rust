@@ -151,6 +151,8 @@ impl StepBuyInducements {
             star_players,
             mercenaries,
             mercenary_skill_cost,
+            // bb2016's buy step hires no Infamous Coaching Staff.
+            staff: Vec::new(),
         })
     }
 

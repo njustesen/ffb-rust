@@ -342,8 +342,12 @@ pub enum AgentPrompt {
         mercenaries: Vec<(String, i32)>,
         #[serde(default)]
         mercenary_skill_cost: i32,
+        /// R3.4d: the roster's Infamous Coaching Staff positions (Java `InfamousStaffTableModel`:
+        /// every INFAMOUS_STAFF position, sorted by cost), as `(position id, gold)`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        staff: Vec<(String, i32)>,
     },
-    /// See `BuyInducements` for `star_players` / `mercenaries` / `mercenary_skill_cost`.
+    /// See `BuyInducements` for `star_players` / `mercenaries` / `mercenary_skill_cost` / `staff`.
     BuyPrayersAndInducements {
         team_id: String,
         available: Vec<(String, i32)>,
@@ -355,6 +359,8 @@ pub enum AgentPrompt {
         mercenaries: Vec<(String, i32)>,
         #[serde(default)]
         mercenary_skill_cost: i32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        staff: Vec<(String, i32)>,
     },
     PettyCash {
         team_id: String,

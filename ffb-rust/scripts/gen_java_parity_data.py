@@ -83,42 +83,49 @@ def roster_xml(d: dict, roster_id: str, drafted_star_ids: set = frozenset()) -> 
     for p in d["positions"] + staff:
         if p.get("type") in ("Star", "Infamous Staff") and p["id"] not in drafted_star_ids:
             continue
-        L.append(f'\t<position id="{escape(p["id"])}">')
-        L.append(f"\t\t<quantity>{p['quantity']}</quantity>")
-        L.append(f"\t\t<name>{escape(p['name'])}</name>")
-        if p.get("display_name"):
-            L.append(f"\t\t<displayName>{escape(p['display_name'])}</displayName>")
-        L.append(f"\t\t<type>{escape(p.get('type', 'Regular'))}</type>")
-        L.append(f"\t\t<cost>{p['cost']}</cost>")
-        L.append(f"\t\t<movement>{p['ma']}</movement>")
-        L.append(f"\t\t<strength>{p['st']}</strength>")
-        L.append(f"\t\t<agility>{p['ag']}</agility>")
-        L.append(f"\t\t<passing>{p.get('pa', 0)}</passing>")
-        L.append(f"\t\t<armour>{p['av']}</armour>")
-        skills = p.get("skills", [])
-        if skills:
-            L.append("\t\t<skillList>")
-            for s in skills:
-                L.append(f"\t\t\t{skill_xml(s)}")
-            L.append("\t\t</skillList>")
-        else:
-            L.append("\t\t<skillList/>")
-        cats = p.get("skill_categories") or {}
-        L.append("\t\t<skillCategoryList>")
-        for c in cats.get("normal", []):
-            L.append(f"\t\t\t<normal>{escape(c)}</normal>")
-        for c in cats.get("double", []):
-            L.append(f"\t\t\t<double>{escape(c)}</double>")
-        L.append("\t\t</skillCategoryList>")
-        kws = p.get("keywords") or []
-        if kws:
-            L.append("\t\t<keywords>")
-            for k in kws:
-                L.append(f"\t\t\t<keyword>{escape(k)}</keyword>")
-            L.append("\t\t</keywords>")
-        L.append("\t</position>")
+        L.extend(position_xml_lines(p))
     L.append("</roster>")
     return "\n".join(L) + "\n"
+
+
+def position_xml_lines(p: dict) -> list[str]:
+    """One roster <position> as Java's roster XML has it (tab-indented lines)."""
+    L = []
+    L.append(f'\t<position id="{escape(p["id"])}">')
+    L.append(f"\t\t<quantity>{p['quantity']}</quantity>")
+    L.append(f"\t\t<name>{escape(p['name'])}</name>")
+    if p.get("display_name"):
+        L.append(f"\t\t<displayName>{escape(p['display_name'])}</displayName>")
+    L.append(f"\t\t<type>{escape(p.get('type', 'Regular'))}</type>")
+    L.append(f"\t\t<cost>{p['cost']}</cost>")
+    L.append(f"\t\t<movement>{p['ma']}</movement>")
+    L.append(f"\t\t<strength>{p['st']}</strength>")
+    L.append(f"\t\t<agility>{p['ag']}</agility>")
+    L.append(f"\t\t<passing>{p.get('pa', 0)}</passing>")
+    L.append(f"\t\t<armour>{p['av']}</armour>")
+    skills = p.get("skills", [])
+    if skills:
+        L.append("\t\t<skillList>")
+        for s in skills:
+            L.append(f"\t\t\t{skill_xml(s)}")
+        L.append("\t\t</skillList>")
+    else:
+        L.append("\t\t<skillList/>")
+    cats = p.get("skill_categories") or {}
+    L.append("\t\t<skillCategoryList>")
+    for c in cats.get("normal", []):
+        L.append(f"\t\t\t<normal>{escape(c)}</normal>")
+    for c in cats.get("double", []):
+        L.append(f"\t\t\t<double>{escape(c)}</double>")
+    L.append("\t\t</skillCategoryList>")
+    kws = p.get("keywords") or []
+    if kws:
+        L.append("\t\t<keywords>")
+        for k in kws:
+            L.append(f"\t\t\t<keyword>{escape(k)}</keyword>")
+        L.append("\t\t</keywords>")
+    L.append("\t</position>")
+    return L
 
 
 def team_xml(team: dict, roster: dict, roster_id: str, side: str, suffix: str,
@@ -205,6 +212,10 @@ def main() -> int:
     # data/teams_skills holds the §M phase-2 SKILLED variants (scripts/draft_skill_squads.py),
     # kept out of data/teams so the certified mirror/cross/star sweeps never pick them up.
     for edition, suffix in EDITIONS.items():
+        # R3.4d: the Infamous Coaching Staff each squad's roster offers but did not draft, as
+        # (roster JSON position, Java roster-XML position) pairs. ffb-parity's hire gate splices
+        # them into both engines' rosters, as it does the stars (src/stars.rs).
+        staff_catalog = {}
         # data/teams_stats: the §M phase-2b(h) stat-increase squads (scripts/draft_stat_squads.py).
         team_files = sorted((ROOT / "data" / "teams" / edition).glob("team_*.json")) \
             + sorted((ROOT / "data" / "teams_skills" / edition).glob("team_*.json")) \
@@ -257,12 +268,19 @@ def main() -> int:
             # scripts/draft_skill_squads.py INFAMOUS_STAFF); keep exactly the drafted staff /
             # star positions in this squad's own roster XML.
             drafted = {pl["position_id"] for pl in team["players"]}
+            offered_staff = [p for p in roster.get("infamous_staff") or [] if p["id"] not in drafted]
+            if offered_staff:
+                staff_catalog[race] = [
+                    {"position": p, "position_xml": "\n".join(position_xml_lines(p)) + "\n"}
+                    for p in offered_staff]
             for server in SERVER_DIRS:
                 emit(server / "rosters" / f"roster_{race}_{edition}.xml",
                      roster_xml(roster, roster_id, drafted))
                 for side in ("home", "away"):
                     emit(server / "teams" / f"team_{race}_parity{suffix}_{side}.xml",
                          team_xml(team, roster, roster_id, side, suffix, squad=race))
+        emit(ROOT / "data" / "infamous_staff" / f"{edition}.json",
+             json.dumps({"edition": edition, "squads": staff_catalog}, indent=1) + "\n")
     if check:
         print(f"{mismatched} mismatched files")
         return 1 if mismatched else 0

@@ -217,7 +217,8 @@ impl StepBuyCardsAndInducements {
             .filter_map(|t| t.actual_cost_id(team)
                 .map(|cost_id| (t.id.clone(), ffb_model::option::util_game_option::get_int_option(game, cost_id))))
             .collect();
-        // The dialog's star-player and mercenary tables, read off the roster as the client does.
+        // The dialog's star-player, mercenary and (R3.4d) infamous-staff tables, read off the
+        // roster as the client does.
         let (star_players, mercenaries, mercenary_skill_cost) = offered_players(game, team);
         StepOutcome::cont().with_prompt(AgentPrompt::BuyInducements {
             team_id: team.id.clone(),
@@ -226,6 +227,7 @@ impl StepBuyCardsAndInducements {
             star_players,
             mercenaries,
             mercenary_skill_cost,
+            staff: crate::step::game::start::util_inducement_catalog::offered_staff(game, team),
         })
     }
 
@@ -235,7 +237,7 @@ impl StepBuyCardsAndInducements {
     /// `GameEvent::BuyInducement` per inducement id actually purchased.
     fn apply_purchase(&mut self, game: &mut Game, home: bool, purchases: &[crate::action::InducementPurchase],
                       star_player_position_ids: &[String], mercenary_position_ids: &[String],
-                      mercenary_skills: &[Option<SkillId>]) -> Vec<GameEvent> {
+                      mercenary_skills: &[Option<SkillId>], staff_position_ids: &[String]) -> Vec<GameEvent> {
         // Java `handleBuyInducements`: `turnData.getInducementSet().add(command set)`, then
         // `usedInducementGold = star + merc + inducementCosts(team, set) + staff` (assigned).
         let types = ffb_model::factory::inducement_type_factory::all_types_in(game.rules);
@@ -263,12 +265,14 @@ impl StepBuyCardsAndInducements {
         } else {
             game.turn_data_away.inducement_set.add(&set);
         }
-        // Java: `starCost = addStarPlayers(..)`, `staffCost = addStaff(..)` (no staff ids on the
-        // action), `mercCost = addMercenaries(..)`, then
-        // `usedInducementGold = starCost + mercCost + inducementCost + staffCost`.
+        // Java :166-171: `starCost = addStarPlayers(..)`, `staffCost = addStaff(..)`,
+        // `mercCost = addMercenaries(..)`, then
+        // `usedInducementGold = starCost + mercCost + inducementCost + staffCost`. R3.4d: the staff
+        // ids are on the action now (the step never hired staff before).
         let star_cost = self.add_star_players(game, home, star_player_position_ids);
+        let staff_cost = self.add_staff(game, home, staff_position_ids.to_vec());
         let merc_cost = self.add_mercenaries(game, home, mercenary_position_ids, mercenary_skills);
-        let used_inducement_gold = star_cost + merc_cost + inducement_cost;
+        let used_inducement_gold = star_cost + merc_cost + inducement_cost + staff_cost;
         let available_inducement_gold = if home {
             self.used_inducement_gold_home = used_inducement_gold;
             self.available_inducement_gold_home
@@ -279,7 +283,7 @@ impl StepBuyCardsAndInducements {
         // Java: `throw new FantasyFootballException(..)` when the gold used exceeds the gold
         // available (both shown plus the card cost; no card is ever bought in bb2020). Checked
         // when players were hired; a purchase without a hire is taken as sent, as before.
-        if star_cost + merc_cost > 0 {
+        if star_cost + merc_cost + staff_cost > 0 {
             assert!(used_inducement_gold <= available_inducement_gold,
                 "Team {team_id} spent more gold than should be available, spent {used_inducement_gold} vs available {available_inducement_gold}");
         }
@@ -663,11 +667,16 @@ impl StepBuyCardsAndInducements {
             team.players.iter().map(|p| p.nr).max().unwrap_or(0)
         };
 
+        // Java :565/:580 `pTeam.getRoster().getPositionById(id)` -- the TEAM's roster, which carries
+        // positions spliced in by the parity hire gate (R3.4d); the static roster data has its
+        // staff in a separate list `find_position` never searched.
+        let _ = &roster_id;
+        let roster = {
+            let team = if home { &game.team_home } else { &game.team_away };
+            crate::step::game::start::util_inducement_catalog::roster_of(game, team)
+        };
         for position_id in &position_ids {
-            let position = match find_position(&roster_id, position_id, game.rules) {
-                Some(p) => p,
-                None => continue,
-            };
+            let Some(position) = roster.as_ref().and_then(|r| r.position(position_id)).cloned() else { continue };
             sum += position.cost;
             if !allow_both {
                 if let Some(other_id) = other_staff_by_name.get(&position.name) {
@@ -677,25 +686,11 @@ impl StepBuyCardsAndInducements {
             }
             current_max_nr += 1;
             let idx = to_add.len() + 1;
-            let mut player = Player::default();
-            player.id = format!("{}I{}", team_id, idx);
-            player.name = position.name.clone();
-            player.nr = current_max_nr;
-            player.position_id = position.id.clone();
+            // Java :589-595: `updatePosition(position)`, name = position name, nr = max + 1, the
+            // position's gender (all three are what `Player::from_position` takes).
+            let mut player = Player::from_position(
+                format!("{}I{}", team_id, idx), position.name.clone(), current_max_nr, &position);
             player.player_type = PlayerType::InfamousStaff;
-            player.movement = position.ma;
-            player.strength = position.st;
-            player.agility = position.ag;
-            player.passing = position.pa;
-            player.armour = position.av;
-            player.position_movement = position.ma;
-            player.position_strength = position.st;
-            player.position_agility = position.ag;
-            player.position_passing = position.pa;
-            player.position_armour = position.av;
-            player.starting_skills = position.skills.iter()
-                .filter_map(|e| SkillId::from_class_name(e.name()).map(|skill_id| SkillWithValue { skill_id, value: None }))
-                .collect();
             to_add.push(player);
         }
 
@@ -763,9 +758,9 @@ impl Step for StepBuyCardsAndInducements {
         //     EXECUTE_STEP
         let mut events = Vec::new();
         if let Action::BuyInducements { home, purchases, star_player_position_ids, mercenary_position_ids,
-                                        mercenary_skills, .. } = action {
+                                        mercenary_skills, staff_position_ids } = action {
             events = self.apply_purchase(game, *home, purchases, star_player_position_ids,
-                mercenary_position_ids, mercenary_skills);
+                mercenary_position_ids, mercenary_skills, staff_position_ids);
             if !self.parallel {
                 // Java: `getNewTv(used, turnData, team)` = team value + gold used + card cost
                 // (no card is ever bought here), then `addReport(generateReport(team, used, newTv))`.

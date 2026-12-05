@@ -1,0 +1,661 @@
+{
+ "edition": "bb2020",
+ "squads": {
+  "dark_elf_league_fumbbl": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "goblin": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   },
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "halfling": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "high_elf": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "human": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "nippon": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "norse": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "nurgle": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "vampire": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "wood_elf": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "dark_elf_league_fumbbl_sk": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "goblin_sk": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   },
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "high_elf_sk": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "human_sk": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "nippon_sk": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "norse_sk": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "nurgle_sk": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "vampire_sk": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "wood_elf_sk": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ],
+  "human_st": [
+   {
+    "position": {
+     "id": "47520",
+     "name": "Josef Bugman",
+     "display_name": "Josef Bugman",
+     "type": "Infamous Staff",
+     "quantity": 1,
+     "cost": 100000,
+     "ma": 5,
+     "st": 3,
+     "ag": 3,
+     "pa": 6,
+     "av": 9,
+     "shorthand": "JB",
+     "skills": [
+      "Bugman's XXXXXX",
+      "Keen Player",
+      {
+       "name": "Loner",
+       "value": 5
+      },
+      "Tackle",
+      "Thick Skull",
+      "Wrestle"
+     ]
+    },
+    "position_xml": "\t<position id=\"47520\">\n\t\t<quantity>1</quantity>\n\t\t<name>Josef Bugman</name>\n\t\t<displayName>Josef Bugman</displayName>\n\t\t<type>Infamous Staff</type>\n\t\t<cost>100000</cost>\n\t\t<movement>5</movement>\n\t\t<strength>3</strength>\n\t\t<agility>3</agility>\n\t\t<passing>6</passing>\n\t\t<armour>9</armour>\n\t\t<skillList>\n\t\t\t<skill>Bugman's XXXXXX</skill>\n\t\t\t<skill>Keen Player</skill>\n\t\t\t<skill value=\"5\">Loner</skill>\n\t\t\t<skill>Tackle</skill>\n\t\t\t<skill>Thick Skull</skill>\n\t\t\t<skill>Wrestle</skill>\n\t\t</skillList>\n\t\t<skillCategoryList>\n\t\t</skillCategoryList>\n\t</position>\n"
+   }
+  ]
+ }
+}

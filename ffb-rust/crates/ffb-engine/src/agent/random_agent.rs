@@ -1999,51 +1999,65 @@ impl Agent for RandomAgent {
             // purchase rule as the bb2025 dialog under --coverage-bias; otherwise nothing.
             // §Q2.8 part 7: with FFB_INDUCEMENT_CASH on top, one star and one mercenary are hired
             // first (`coverage_hires`, ParityRunner.coverageHires); the inducements get the gold left.
-            Some(AgentPrompt::BuyInducements { team_id, available, budget, star_players, mercenaries, .. }) => {
-                let hires = if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
+            Some(AgentPrompt::BuyInducements { team_id, available, budget, star_players, mercenaries, staff, .. }) => {
+                let bias = crate::agent::heuristic_agent::coverage_bias() > 0.0;
+                let hires = if bias {
                     coverage_hires(&gs.game, team_id, star_players, mercenaries, *budget)
                 } else {
                     CoverageHires { left: *budget, ..Default::default() }
                 };
-                let mut purchases = if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
-                    coverage_inducements(available, hires.left)
+                // R3.4d: one infamous staff member from the gold the hires left.
+                let (staff_ids, left) = if bias {
+                    coverage_staff(&gs.game, team_id, staff, hires.left)
                 } else {
-                    vec![]
+                    (Vec::new(), hires.left)
                 };
+                let mut purchases = if bias { coverage_inducements(available, left) } else { vec![] };
                 purchases.extend(crate::step::game::start::util_inducement_catalog::selected_player_inducements(
                     gs.game.rules, hires.star_player_position_ids.len(), hires.mercenary_position_ids.len()));
+                purchases.extend(crate::step::game::start::util_inducement_catalog::selected_staff_inducement(
+                    gs.game.rules, staff_ids.len()));
                 Action::BuyInducements {
                     home: *team_id == gs.game.team_home.id, purchases,
                     star_player_position_ids: hires.star_player_position_ids,
                     mercenary_position_ids: hires.mercenary_position_ids,
-                    mercenary_skills: hires.mercenary_skills, staff_position_ids: vec![],
+                    mercenary_skills: hires.mercenary_skills, staff_position_ids: staff_ids,
                 }
             }
             // §Q2.8: under --coverage-bias buy one of each COVERAGE_INDUCEMENTS entry the dialog
             // offers, in list order, while its cost fits the gold left (ParityRunner
             // coverageInducements, same list). Otherwise the empty purchase.
             Some(AgentPrompt::BuyPrayersAndInducements { team_id, available, prayers, budget, star_players,
-                                                         mercenaries, .. }) => {
-                let hires = if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
+                                                         mercenaries, staff, .. }) => {
+                let bias = crate::agent::heuristic_agent::coverage_bias() > 0.0;
+                let hires = if bias {
                     coverage_hires(&gs.game, team_id, star_players, mercenaries, *budget)
                 } else {
                     CoverageHires { left: *budget, ..Default::default() }
                 };
-                let mut purchases = if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
+                // R3.4d: one infamous staff member from the gold the hires left.
+                let (staff_ids, left) = if bias {
+                    coverage_staff(&gs.game, team_id, staff, hires.left)
+                } else {
+                    (Vec::new(), hires.left)
+                };
+                let mut purchases = if bias {
                     // The Java dialog offers prayers next to the other types; this prompt lists
                     // them apart.
                     let offered: Vec<(String, i32)> = available.iter().chain(prayers.iter()).cloned().collect();
-                    coverage_inducements(&offered, hires.left)
+                    coverage_inducements(&offered, left)
                 } else {
                     vec![]
                 };
                 purchases.extend(crate::step::game::start::util_inducement_catalog::selected_player_inducements(
                     gs.game.rules, hires.star_player_position_ids.len(), hires.mercenary_position_ids.len()));
+                purchases.extend(crate::step::game::start::util_inducement_catalog::selected_staff_inducement(
+                    gs.game.rules, staff_ids.len()));
                 Action::BuyInducements {
                     home: *team_id == gs.game.team_home.id, purchases,
                     star_player_position_ids: hires.star_player_position_ids,
                     mercenary_position_ids: hires.mercenary_position_ids,
-                    mercenary_skills: hires.mercenary_skills, staff_position_ids: vec![],
+                    mercenary_skills: hires.mercenary_skills, staff_position_ids: staff_ids,
                 }
             }
             // Java ParityRunner PETTY_CASH case: `new ClientCommandPettyCash(0)` for the dialog's
@@ -2519,6 +2533,30 @@ fn coverage_hires_ungated(game: &Game, team_id: &str, star_players: &[(String, i
     }
 }
 
+/// R3.4d: one Infamous Coaching Staff member under the hire gate (`FFB_INDUCEMENT_CASH`, called
+/// only under `--coverage-bias`): of the staff the dialog offers, in position-id order (the away
+/// team from the end, as for stars, so the two teams do not hire the same one), the first whose
+/// gold fits (`InfamousStaffTableModel.setValueAt`: cost within the gold, under
+/// INDUCEMENT_STAFF_MAX, which an empty list already reflects). Returns the ids and the gold left.
+/// Mirrors `ParityRunner.coverageStaff`.
+pub fn coverage_staff(game: &Game, team_id: &str, staff: &[(String, i32)], left: i32) -> (Vec<String>, i32) {
+    if std::env::var_os("FFB_INDUCEMENT_CASH").is_none() {
+        return (Vec::new(), left);
+    }
+    coverage_staff_ungated(game, team_id, staff, left)
+}
+
+fn coverage_staff_ungated(game: &Game, team_id: &str, staff: &[(String, i32)], left: i32) -> (Vec<String>, i32) {
+    let mut rows: Vec<&(String, i32)> = staff.iter().collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    if game.team_home.id != team_id && std::env::var_os("FFB_HIRE_SAME_STAR").is_none() {
+        rows.reverse();
+    }
+    rows.into_iter().find(|(_, cost)| *cost <= left)
+        .map(|(id, cost)| (vec![id.clone()], left - cost))
+        .unwrap_or((Vec::new(), left))
+}
+
 /// R3.4a: the coverage mercenary's extra skill -- the first of Block (General), Dodge (Agility),
 /// Guard (Strength), Accurate (Passing) whose category is one of the position's normal-roll
 /// categories and which the position does not already have: a skill the client's mercenary table
@@ -2567,6 +2605,20 @@ mod coverage_hires_tests {
     use crate::step::game::start::util_inducement_catalog::test_hire_roster;
     use ffb_model::enums::Rules;
     use ffb_model::model::player::Player;
+
+    /// R3.4d: one staff member, by position id (the away team from the end), within the gold.
+    #[test]
+    fn one_infamous_staff_member_is_hired_by_position_id() {
+        let staff = rows(&[("bugman", 100_000), ("ayleen", 100_000), ("galandril", 50_000)]);
+        let (ids, left) = coverage_staff_ungated(&game(), "home", &staff, 120_000);
+        assert_eq!((ids, left), (vec!["ayleen".to_string()], 20_000));
+        if std::env::var_os("FFB_HIRE_SAME_STAR").is_none() {
+            let (ids, _) = coverage_staff_ungated(&game(), "away", &staff, 120_000);
+            assert_eq!(ids, vec!["galandril".to_string()]);
+        }
+        let (ids, left) = coverage_staff_ungated(&game(), "home", &staff, 60_000);
+        assert_eq!((ids, left), (vec!["galandril".to_string()], 10_000), "only the 50k one fits");
+    }
 
     /// R3.4b: after the single star, one pair is hired with both ids when the summed gold fits,
     /// two slots are free and the star maximum has room (StarPlayerTableModel :75-98).

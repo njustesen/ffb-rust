@@ -641,8 +641,28 @@ cards, option switches), with the mechanic counted in both engines.
     `coverage_hires`, Java `coverageHires`); tests `hires_stars_then_mercenaries_by_position_id`,
     `away_reads_the_star_list_from_its_end` updated. Gate `FFB_INDUCEMENT_CASH=1000000
     --coverage-bias 1` 90/90 (3 cells × 3 editions, fresh seeds); traced: two stars and two
-    skilled mercenaries per team in bb2016 (human, orc) and bb2025 (orc). Left in R3.4: infamous
-    staff, then the options suite's inducement cells (R3.8).
+    skilled mercenaries per team in bb2016 (human, orc) and bb2025 (orc).
+  - [x] **R3.4d Infamous Coaching Staff** (2026-12-05). Data: `gen_java_parity_data.py` writes
+    `data/infamous_staff/<edition>.json` (per squad, the roster's undrafted staff as roster JSON +
+    Java roster XML, from the same `position_xml_lines` the roster files use; `--check` covers
+    it); the hire gate splices them into both engines' rosters next to the stars (bb2020 /
+    bb2025 only: Java's bb2016 buy step hires no staff). Engine: the buy prompts list the staff
+    (`offered_staff`, Java `InfamousStaffTableModel`: INFAMOUS_STAFF positions by cost, shown with
+    INDUCEMENT_STAFF_MAX > 0); bb2020 `StepBuyCardsAndInducements` never hired staff from the
+    action and looked staff up in the static roster's `positions` (staff live apart): now Java
+    :166-171 order (stars, staff, mercenaries) on the team's own roster (:565/:580). Agents: one
+    staff member by position id (away from the end) within the gold the hires left, then the
+    STAFF inducement entry (`getSelectedInducements` :430-435); Rust `coverage_staff`, Java
+    `coverageStaff`. The gate reached one engine bug and two comparator gaps, all fixed: (1)
+    bb2025 `re_roll_offer` raised nothing for a Team Mascot alone; Java :255-282 lists MASCOT (an
+    actual re-roll) when `isMascotAvailable`, which uses a dummy team re-roll amount (test
+    `a_mascot_alone_raises_the_re_roll_offer`; human v norse bb2025 seed 1004379, 9/10 red);
+    (2) `report_compare::normalise_id` knew `S<n>` / `M<n>` hired ids but not staff `I<n>`, nor a
+    raised hired player `M1R1` (tests extended). Tests `one_infamous_staff_member_is_hired_by_
+    position_id`, `offer_stars_adds_...` extended. Gates `FFB_INDUCEMENT_CASH=1000000
+    --coverage-bias 1`: red ranges re-run 10/10 + 150/150 + 10/10, fresh 60/60 (norse, nurgle,
+    high_elf, wood_elf, halfling cells bb2020 / bb2025); staff act in 17 games' reports; without
+    the bias 45/45. Left in R3.4: the options suite's inducement cells (R3.8).
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:

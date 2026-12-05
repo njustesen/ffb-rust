@@ -119,12 +119,40 @@ pub fn offered_stars<'a>(cat: &'a StarCatalog, squad: &str) -> Vec<&'a StarPlaye
         .collect()
 }
 
+/// R3.4d: `data/infamous_staff/<edition>.json` (scripts/gen_java_parity_data.py): per squad, the
+/// Infamous Coaching Staff its roster offers but did not draft, as roster JSON + roster XML.
+#[derive(serde::Deserialize)]
+pub struct StaffCatalog {
+    pub edition: String,
+    pub squads: std::collections::BTreeMap<String, Vec<StarPlayer>>,
+}
+
+pub fn load_staff_catalog(edition: &str) -> Result<StaffCatalog, String> {
+    let dir = catalog_path(edition)
+        .and_then(|p| p.parent().and_then(|d| d.parent()).map(|d| d.join("infamous_staff")))
+        .ok_or_else(|| format!("no data/infamous_staff for {edition}"))?;
+    let path = dir.join(format!("{edition}.json"));
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The staff squad `squad` is offered under the hire gate: only where Java's buy step hires staff
+/// (bb2020 `StepBuyCardsAndInducements.addStaff`, bb2025 `StepBuyInducements.addStaff`).
+pub fn offered_staff<'a>(cat: &'a StaffCatalog, squad: &str) -> Vec<&'a StarPlayer> {
+    if cat.edition == "bb2016" {
+        return Vec::new();
+    }
+    cat.squads.get(squad).map(|v| v.iter().collect()).unwrap_or_default()
+}
+
 /// Under the hire gate: append the offered star positions to the roster the team carries (Java
-/// `team.getRoster()`), where the buy prompt reads them. The squad itself is untouched.
+/// `team.getRoster()`), where the buy prompt reads them. The squad itself is untouched. R3.4d:
+/// the squad's Infamous Coaching Staff too.
 pub fn offer_stars(team: &mut Team, edition: &str, squad: &str) -> Result<(), String> {
     let cat = load_catalog(edition)?;
+    let staff = load_staff_catalog(edition)?;
     let Some(roster) = team.roster.as_mut() else { return Ok(()) };
-    for sp in offered_stars(&cat, squad) {
+    for sp in offered_stars(&cat, squad).into_iter().chain(offered_staff(&staff, squad)) {
         if roster.positions.iter().all(|p| p.id != sp.position.id) {
             let rp = position_json_to_roster_position(&sp.position, &team.roster_id, false, rules_of(edition));
             roster.positions.push(rp);
@@ -191,6 +219,7 @@ pub fn prepare_java_server_dir(
     away: (&str, &str, Option<&str>),
 ) -> Result<std::path::PathBuf, String> {
     let cat = load_catalog(edition)?;
+    let staff = load_staff_catalog(edition)?;
     let rosters_out = out.join("rosters");
     let teams_out = out.join("teams");
     if out.exists() {
@@ -208,7 +237,7 @@ pub fn prepare_java_server_dir(
         // §Q2.8 part 7: under the hire gate the squad's roster offers its stars (no player added).
         if hire_gate() {
             let roster_id = xml_text(&text, "rosterId").ok_or("team XML without rosterId")?.to_string();
-            for sp in offered_stars(&cat, squad) {
+            for sp in offered_stars(&cat, squad).into_iter().chain(offered_staff(&staff, squad)) {
                 let list = splice.entry(roster_id.clone()).or_default();
                 if !list.iter().any(|(id, _)| id == &sp.position.id) {
                     list.push((sp.position.id.clone(), sp.position_xml.clone()));
@@ -340,12 +369,17 @@ mod tests {
             let cat = load_catalog(ed).unwrap();
             let offered = offered_stars(&cat, "human").len();
             assert!(offered > 0, "{ed}");
+            // R3.4d: the squad's Infamous Coaching Staff join the roster too (bb2020 / bb2025).
+            let staff = offered_staff(&load_staff_catalog(ed).unwrap(), "human").len();
+            assert_eq!(staff > 0, ed != "bb2016", "{ed}");
             offer_stars(&mut team, ed, "human").unwrap();
             offer_stars(&mut team, ed, "human").unwrap(); // no duplicates on a second call
             let roster = team.roster.as_ref().unwrap();
             let stars: Vec<_> = roster.positions.iter().filter(|p| p.player_type == PlayerType::Star).collect();
             assert_eq!(stars.len(), offered, "{ed}");
-            assert_eq!(roster.positions.len(), stock + offered, "{ed}");
+            assert_eq!(roster.positions.len(), stock + offered + staff, "{ed}");
+            assert_eq!(roster.positions.iter().filter(|p| p.player_type == PlayerType::InfamousStaff).count(),
+                staff, "{ed}");
             // A pair's price may sit on one half (the client sums both, StarPlayerTableModel :87).
             assert!(stars.iter().all(|p| p.cost > 0 || p.team_with_position_id.is_some()), "{ed}");
             // R3.4b: a pair is offered whole (both halves name each other) or not at all.

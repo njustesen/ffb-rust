@@ -307,9 +307,9 @@ impl StepBuyInducements {
         let team = if home { &game.team_home } else { &game.team_away };
         // §Q2.8: the types the Java dialog lets the coach buy -- every type of the bb2025
         // InducementTypeFactory with a cost option (`getActualCostId(team)`), availability > 0 and
-        // not `card`, priced by that option (as `inducementCosts` charges it). Stars and mercenaries
-        // are position choices the dialog reads off the roster (`offered_players`); infamous staff
-        // is not modelled here.
+        // not `card`, priced by that option (as `inducementCosts` charges it). Stars, mercenaries
+        // and (R3.4d) infamous staff are position choices the dialog reads off the roster
+        // (`offered_players`, `offered_staff`).
         let full: Vec<(String, i32)> = bb2025_inducement_types().into_iter()
             .filter(|t| t.id != "card" && t.availability(team, &game.options) > 0)
             .filter_map(|t| t.actual_cost_id(team).map(|cost_id| (t.id.clone(), get_int_option(game, cost_id))))
@@ -324,6 +324,7 @@ impl StepBuyInducements {
             star_players,
             mercenaries,
             mercenary_skill_cost,
+            staff: crate::step::game::start::util_inducement_catalog::offered_staff(game, team),
         })
     }
 

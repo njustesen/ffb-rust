@@ -197,6 +197,36 @@ pub fn offered_players(game: &ffb_model::model::game::Game, team: &Team)
     (star_players, mercenaries, merc_skill_cost)
 }
 
+/// R3.4d: what the Java buy dialog offers as Infamous Coaching Staff --
+/// `InfamousStaffTableModel.buildRowData`: every roster position of type INFAMOUS_STAFF, sorted by
+/// cost (a stable sort); the table is only shown with INDUCEMENT_STAFF_MAX > 0
+/// (`AbstractBuyInducementsDialog` :175-184). `(position id, gold)`.
+pub fn offered_staff(game: &ffb_model::model::game::Game, team: &Team) -> Vec<(String, i32)> {
+    use ffb_model::option::util_game_option::get_int_option;
+    if get_int_option(game, ffb_model::option::game_option_id::INDUCEMENT_STAFF_MAX) <= 0 {
+        return Vec::new();
+    }
+    let Some(roster) = roster_of(game, team) else { return Vec::new() };
+    let mut staff: Vec<(String, i32)> = roster.positions.iter()
+        .filter(|pos| pos.player_type == ffb_model::enums::PlayerType::InfamousStaff)
+        .map(|pos| (pos.id.clone(), pos.cost))
+        .collect();
+    staff.sort_by_key(|(_, cost)| *cost);
+    staff
+}
+
+/// R3.4d: `getSelectedInducements` :430-435 -- the STAFF-usage type with the number of ticked
+/// staff, which an agent that hires staff appends to its purchases.
+pub fn selected_staff_inducement(rules: ffb_model::enums::Rules, nr_of_staff: usize) -> Vec<InducementPurchase> {
+    if nr_of_staff == 0 {
+        return Vec::new();
+    }
+    ffb_model::factory::inducement_type_factory::all_types_in(rules).iter()
+        .find(|t| t.usages.contains(&Usage::STAFF))
+        .map(|t| vec![InducementPurchase { id: t.id.clone(), count: nr_of_staff as u32 }])
+        .unwrap_or_default()
+}
+
 /// Java `AbstractBuyInducementsDialog.getSelectedInducements`, the hired-player part: the client
 /// adds the STAR-usage type with the number of ticked stars and the LONER-usage type with the
 /// number of ticked mercenaries to the command's InducementSet (the server never does; the buy

@@ -49,11 +49,23 @@ pub fn normalise_id(s: &str) -> String {
     }
     // A player HIRED at the buy dialog (§Q2.8 part 7) carries its TEAM's id plus `S<n>` (star) or
     // `M<n>` (mercenary) in both engines (`teamHumanParity25HomeS1` / `home_human.lrb6S1`): the
-    // team id is normalised, the suffix kept (`homeS1`). Returns (team id, suffix).
+    // team id is normalised, the suffix kept (`homeS1`). Returns (team id, suffix). R3.4d: hired
+    // Infamous Coaching Staff carry `I<n>` (Java addStaff :591 `pTeam.getId() + "I" + n`).
+    // A hired player raised after death keeps both suffixes (`...HomeM1R1` / `home_..M1R1`):
+    // the suffix is `<S|M|I><n>` followed by any number of `R<n>`.
     fn split_hired(id: &str) -> Option<(&str, &str)> {
-        let i = id.rfind(['S', 'M'])?;
-        let digits = &id[i + 1..];
-        (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| (&id[..i], &id[i..]))
+        fn is_suffix(s: &str) -> bool {
+            let mut parts = s.split('R');
+            let head = parts.next().unwrap_or("");
+            let digits = &head[1..];
+            !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+                && parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        }
+        id.char_indices().rev()
+            .filter(|(_, c)| matches!(c, 'S' | 'M' | 'I'))
+            .map(|(i, _)| i)
+            .find(|&i| is_suffix(&id[i..]))
+            .map(|i| (&id[..i], &id[i..]))
     }
     if let Some(rest) = s.strip_prefix("team") {
         // Java: team<Race>Parity[16|20|25]<Home|Away>[<nr>]
@@ -234,6 +246,12 @@ mod tests {
         assert_eq!(normalise_id("teamOrcParity25AwayM1"), "awayM1");
         assert_eq!(normalise_id("away_orc.lrb6M1"), "awayM1");
         assert_eq!(normalise_id("away_4959S2"), "awayS2");
+        // R3.4d: hired staff keep their I<n> suffix.
+        assert_eq!(normalise_id("teamNorseParity20AwayI1"), "awayI1");
+        assert_eq!(normalise_id("away_norse.lrb6I1"), "awayI1");
+        // A raised hired player keeps both suffixes.
+        assert_eq!(normalise_id("teamNurgleParity25HomeM1R1"), "homeM1R1");
+        assert_eq!(normalise_id("home_nurgle.lrb6M1R1"), "homeM1R1");
         assert_eq!(normalise_id("Coach_home"), "home");
         assert_eq!(normalise_id("Home"), "home");
         assert_eq!(normalise_id("Bone Head"), "Bone Head");
