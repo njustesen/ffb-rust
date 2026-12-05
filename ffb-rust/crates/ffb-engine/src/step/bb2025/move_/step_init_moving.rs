@@ -21,7 +21,7 @@ use crate::step::framework::{StepAction, StepId, StepParameter};
 ///              MOVE_STACK (optional), BALL_AND_CHAIN_RE_ROLL_SETTING (optional).
 ///
 /// Command dispatch (Move/Block/Foul/Pass/HandOff/ThrowTeamMate/KickTeamMate/Gaze/EndTurn) ported.
-/// CLIENT_USE_FUMBLEROOSKIE / CLIENT_USE_SKILL (canAddBlockDie) not yet ported.
+/// CLIENT_USE_FUMBLEROOSKIE and CLIENT_USE_SKILL (canAddBlockDie) are handled in handle_command.
 /// UtilServerPlayerMove.isValidMove (the move's from-square must be the acting player's square)
 /// runs in ffb-server where the wire command still carries `coordinateFrom`
 /// (`server_command_handler_factory::is_valid_move`); `Action::Move` holds only the path.

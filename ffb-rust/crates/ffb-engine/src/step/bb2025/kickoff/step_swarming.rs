@@ -33,7 +33,7 @@ use crate::util::util_server_setup::UtilServerSetup;
 ///
 /// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.kickoff.StepSwarming`.
 pub struct StepSwarming {
-    /// Java: state.status — not yet ported (ActionStatus enum).
+    /// Java: state.status (ActionStatus) — declared in Java and never read or written.
     pub status: Option<String>,
     /// Java: state.endTurn — set true when CLIENT_END_TURN arrives.
     pub end_turn: bool,

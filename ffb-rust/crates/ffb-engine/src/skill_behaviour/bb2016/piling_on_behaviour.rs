@@ -29,8 +29,8 @@
 /// `handleCommandHook`: sets `state.usingPilingOn` from `useSkillCommand.isSkillUsed()`.
 /// `handleExecuteStepHook`: full logic above; hooks into `StepDropFallingPlayers`.
 ///
-/// TODO(hook-infra): `StepDropFallingPlayersHookState` not yet ported — this behaviour
-///   stub is documented but the step modifier cannot yet execute.
+/// Piling On itself runs inline in `step/action/block/step_drop_falling_players.rs`
+/// (`using_piling_on`, the Piling On injury types, ReportPilingOn); this is the registry entry.
 use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
 use crate::skill_behaviour::registry::SkillRegistry;
 use ffb_model::enums::SkillId;

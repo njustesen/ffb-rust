@@ -4,9 +4,10 @@
 /// SequenceGenerator.Type.name() (e.g. "Block", "BlitzMove", etc.).
 ///
 /// Rust: each generator is a standalone module with different parameter types, so they cannot
-/// share a single trait easily. This factory validates known generator names per edition.
-/// no-op: full generator dispatch not ported — Rust generators have incompatible parameter types
-/// (no common trait); name validation via HashSet is the correct Rust design for this factory.
+/// share a single trait easily. This factory validates known generator names per edition. The
+/// dispatch Java gets from this factory (which edition's generator class builds a sequence) is
+/// done inside each generator by `game.rules` (e.g. `step/generator/bb2025/block.rs`), checked
+/// against Java's registry by `scripts/gen_generator_dispatch.py`; nothing constructs this type.
 use std::collections::HashSet;
 use ffb_model::enums::Rules;
 

@@ -10,7 +10,7 @@
 ///
 /// Java execution logic (executeStep):
 ///   1. First call: compute `ask_for_skill` by scanning pushback squares.
-///   2. Hide dialog / run hooks (simplified: hooks not yet ported).
+///   2. Hide dialog, run the StepBlockDodge hooks.
 ///   3. If `using_dodge`: restore `old_defender_state` on the defender.
 ///   4. Otherwise: set defender to `FALLING`.
 ///   5. Publish pushback-init parameters and advance to next step.

@@ -8,11 +8,8 @@
 /// `sequence.insertHooks(StepHook.HookPoint.PASS_INTERCEPT, ...)` right after `INTERCEPT` and
 /// before `RESOLVE_PASS`, forwarding `GOTO_LABEL_ON_FAILURE = RESOLVE_PASS`.
 ///
-/// NOTE: mirroring the precedent set by `StepSafeThrow` (bb2016, the other
-/// `PASS_INTERCEPT` hook step — see its generator file comment "insertHooks skipped —
-/// StepHooks not yet ported"), this step exists as a fully-implemented, unit-tested step
-/// file but is **not yet wired into `generator/bb2020/pass.rs`**. Wiring the hook-insertion
-/// mechanism generically is a separate concern from porting the step body itself.
+/// `generator/bb2020/pass.rs` inserts the PASS_INTERCEPT hooks with
+/// `insert_hooks(Rules::Bb2020, HookPoint::PassIntercept, ..)`, which reaches this step.
 ///
 /// Flow (Java `executeStep`):
 ///  1. Guard: `!state.isDeflectionSuccessful()` or no thrower or no interceptor → goto failure.

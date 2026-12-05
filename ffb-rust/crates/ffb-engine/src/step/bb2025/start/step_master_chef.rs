@@ -41,8 +41,9 @@ impl StepMasterChef {
             events.extend(self.handle_chef_rolls(game, rng));
             // Java: setLeaders(game.getTeamHome()); setLeaders(game.getTeamAway());
             // setLeaders finds players with grantsTeamReRollWhenOnPitch property and registers
-            // them via gameState.addLeader(player). The leader registry is not yet ported;
-            // stub is intentionally left empty (zero effect, correct skip logic).
+            // them via gameState.addLeader(player). Rust has no registry: the state mechanic
+            // reads the property live (mechanic/state_mechanic.rs), which agrees with the registry
+            // because no player gains or loses Leader mid-half.
         }
         StepOutcome::next().with_events(events)
     }

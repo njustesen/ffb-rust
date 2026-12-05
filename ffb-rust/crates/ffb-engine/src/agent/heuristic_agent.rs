@@ -585,13 +585,11 @@ fn jump_over_first_step(g: &Game, player_id: &str, path: &[FieldCoordinate]) -> 
     //
     //  * On its own terms it is right: a leap a Diving Tackler can flip is worth less than the
     //    comparison below prices it, because the +2 is applied AFTER the roll is known.
-    //  * `StepJump.checkDivingTackle` is NOT ported to Rust (BACKLOG E12). In Java a SUCCESSFUL
-    //    BB2025 jump next to an eligible Diving Tackler re-opens the roll — the same pre-emptive
-    //    "Diving Tackle can make this jump fail. Reroll the jump now?" offer `StepMoveDodge` makes
-    //    for a dodge — and BB2020's raises the DIVING_TACKLE player choice instead. Rust's
-    //    `StepJump` does neither, so a jump into that situation desynchronises the engines
-    //    (slann bb2025 seed 84: Java re-rolls a jump Rust lets stand). Until that chain is ported
-    //    the agent must not create the situation.
+    //  * History: this gate was added while `StepJump.checkDivingTackle` was missing in Rust
+    //    (BACKLOG E12, slann bb2025 seed 84). Both editions port it now (bb2020 / bb2025
+    //    `step_jump.rs` `check_diving_tackle`), so the gate stays only as policy; the Java agent
+    //    (`ActivationDriver.adjacentDivingTackler`) has the same gate, and dropping it is an agent
+    //    change on both sides (R3.2).
     if adjacent_diving_tackler(g, player_id, here) || adjacent_diving_tackler(g, player_id, dest) {
         return false;
     }

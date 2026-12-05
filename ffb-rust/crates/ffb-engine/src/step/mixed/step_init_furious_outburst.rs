@@ -14,8 +14,6 @@
 ///           show dialog (FURIOUS_OUTBURST) → CONTINUE.
 ///   3. Otherwise (prone/stunned) → goto end label.
 ///
-/// TargetSelectionState, UtilPlayer, and dialog are not yet ported — stubbed.
-///
 /// Java: `StepInitFuriousOutburst extends AbstractStep` (mixed, BB2020 + BB2025).
 use std::collections::HashSet;
 use ffb_model::model::game::Game;

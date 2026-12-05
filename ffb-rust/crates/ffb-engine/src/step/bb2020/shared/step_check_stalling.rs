@@ -38,8 +38,7 @@ impl StepCheckStalling {
     }
 
     /// Java: getResult().addReport(new ReportStallerDetected(stallingPlayer.getId()))
-    /// Called when a stalling player is found. Wired here for structural completeness;
-    /// the caller (start) currently skips detection because pathfinding is not yet ported.
+    /// Called when `find_stalling_player` finds one.
     pub fn report_staller_detected(game: &mut Game, player_id: Option<String>) {
         game.report_list.add(ReportStallerDetected::new(player_id));
     }

@@ -54,7 +54,7 @@ impl SingleReRollUseState {
 ///
 /// When `source` is "LORD_OF_CHAOS", searches the acting team for players with the
 /// `grantsSingleUseTeamRerollWhenOnPitch` property (i.e. Lord of Chaos players with an
-/// unused skill).  If > 1, shows a player-choice dialog (not yet ported → returns `false`
+/// unused skill).  If > 1, shows the LORD_OF_CHAOS player-choice dialog (returns `false`
 /// to signal waiting-for-command).  If exactly 1, sets the id automatically and returns
 /// `true`.  If 0, returns `true` (no dialog needed).
 /// For all other re-roll sources always returns `true`.

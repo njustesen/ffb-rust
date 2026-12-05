@@ -4,7 +4,7 @@
 /// - EndTurn / EndPlayerAction → publish + goto end label.
 /// - First `ThrowTeamMate` with no target → selects the thrown player and publishes its state.
 /// - Second `ThrowTeamMate` with target → sets pass coordinate.
-///   (UtilRangeRuler.createRangeRuler not yet ported; stubbed → always returns NEXT_STEP.)
+///   (Java uses the range ruler only as a null check: NEXT when in TTM range, else wait.)
 ///
 /// Init parameters: GOTO_LABEL_ON_END (mandatory), TARGET_COORDINATE (opt), THROWN_PLAYER_ID (opt).
 use ffb_model::enums::{PlayerAction, PS_PICKED_UP};
