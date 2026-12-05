@@ -823,8 +823,17 @@ cards, option switches), with the mechanic counted in both engines.
     Foot" bb2016 human + orc 10/10 (substitute placed, effect in the state); smoke 20/20.
     Left for later: the Poisoned card effect (non-card path) still uses the plain
     `field_model.add_card_effect` (Java also creates the "Poisoned" source key).
-  - [ ] **R3.5e Buy and draw**: CardDeck + drawCard over the declaration order (JD-003), agents
-    buy under the bias; gate the buy up to the draw.
+  - [x] **R3.5e Buy and draw** (2026-12-05): `CardDeck` ports Java's type check in `add` and
+    `build` (the ruleset's cards of the type, declaration order per JD-003, minus the cards a
+    team holds); bb2016 StepBuyCards ports the purchase (:121-145): decks rebuilt each pass, the
+    persistent minimum price over non-empty decks, CLIENT_BUY_CARD(type) deducts the price and
+    draws `die(deckSize) - 1`, the open dialog raised again. Agents, opt-in `FFB_BUY_CARDS`: a
+    team holding no card that can afford a Magic Item buys one (random_agent.rs, ParityRunner
+    BUY_CARDS arm). Tests `build_takes_the_type_and_leaves_out_the_held_cards`,
+    `buying_a_card_deducts_its_price_and_draws_from_the_deck`. Gate per the JD-003 decision,
+    up to the draw (`scripts/card_buy_prefix.py`): `FFB_BUY_CARDS=1 FFB_INDUCEMENT_CASH=200000`
+    bb2016 human + dwarf, 10/10 games bought on both sides with identical reports up to the last
+    cardsBought (the games then part on the drawn card, as expected); default smoke 20/20.
   - [ ] **R3.5f Cards in the state hash.**
 - [ ] **R3.6 Game options and endings** (Q3.1, Q3.8): overtime, golden goal, penalty shoot-out,
   concession, timeout and illegal procedure, `ASK_FOR_KICK_AFTER_ROLL`, `ALLOW_KTM_REROLL`,

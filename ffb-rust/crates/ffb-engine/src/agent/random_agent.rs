@@ -2023,8 +2023,18 @@ impl Agent for RandomAgent {
             // SELECT_BLOCK_KIND: the plain block (ParityRunner's INIT_BLOCKING arm), zero draws.
             Some(AgentPrompt::BlockKind { defender_id, .. }) =>
                 Action::Block { defender_id: defender_id.clone() },
-            Some(AgentPrompt::BuyCards { team_id, .. }) =>
-                Action::BuyCard { home: *team_id == gs.game.team_home.id, card_type: None },
+            // R3.5e FFB_BUY_CARDS: a team holding no card that can afford a Magic Item buys one;
+            // otherwise done buying (ParityRunner's BUY_CARDS arm, same rule). JD-003: the drawn
+            // card differs between the engines.
+            Some(AgentPrompt::BuyCards { team_id, available_gold }) => {
+                let home = *team_id == gs.game.team_home.id;
+                let set = if home { &gs.game.turn_data_home.inducement_set } else { &gs.game.turn_data_away.inducement_set };
+                let price = ffb_model::option::util_game_option::get_int_option(
+                    &gs.game, ffb_model::option::game_option_id::CARDS_MAGIC_ITEM_COST);
+                let buy = std::env::var_os("FFB_BUY_CARDS").is_some()
+                    && set.get_available_cards().is_empty() && *available_gold >= price;
+                Action::BuyCard { home, card_type: buy.then(|| "magicItem".to_string()) }
+            }
             // §Q2.8 (bb2020 BUY_CARDS_AND_INDUCEMENTS, bb2016 BUY_INDUCEMENTS): the same coverage
             // purchase rule as the bb2025 dialog under --coverage-bias; otherwise nothing.
             // §Q2.8 part 7: with FFB_INDUCEMENT_CASH on top, one star and one mercenary are hired

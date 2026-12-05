@@ -2763,6 +2763,22 @@ public class ParityRunner {
             case BUY_CARDS: {
                 com.fumbbl.ffb.dialog.DialogBuyCardsParameter bc =
                     (com.fumbbl.ffb.dialog.DialogBuyCardsParameter) dialog;
+                // R3.5e FFB_BUY_CARDS: a team holding no card that can afford a Magic Item buys one
+                // (StepBuyCards keeps its dialog open after the draw, so the arm declines next);
+                // random_agent.rs, same rule. The drawn card differs between the engines (JD-003).
+                boolean buyerHome = bc.getTeamId().equals(game.getTeamHome().getId());
+                com.fumbbl.ffb.model.InducementSet buyerSet = buyerHome
+                    ? game.getTurnDataHome().getInducementSet() : game.getTurnDataAway().getInducementSet();
+                int magicPrice = com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
+                    com.fumbbl.ffb.option.GameOptionId.CARDS_MAGIC_ITEM_COST);
+                if (System.getenv("FFB_BUY_CARDS") != null && buyerSet.getAvailableCards().length == 0
+                        && bc.getAvailableGold() >= magicPrice) {
+                    MatchRunner.injectForTeam(gameState,
+                        new com.fumbbl.ffb.net.commands.ClientCommandBuyCard(
+                            com.fumbbl.ffb.inducement.bb2016.CardType.MAGIC_ITEM),
+                        buyerHome);
+                    break;
+                }
                 game.setDialogParameter(null);
                 MatchRunner.injectForTeam(gameState,
                     new com.fumbbl.ffb.net.commands.ClientCommandBuyCard(null),

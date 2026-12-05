@@ -10,8 +10,9 @@
 ///
 /// Publishes: INDUCEMENT_GOLD_HOME, INDUCEMENT_GOLD_AWAY.
 ///
-/// The dialog loop is ported (AgentPrompt::BuyCards); CardDeck / CardFactory are not, because both
-/// parity agents always decline -- a card purchase panics rather than silently diverge.
+/// The dialog loop and the purchase are ported (R3.5e): CLIENT_BUY_CARD with a type deducts its
+/// price and draws `die(deckSize) - 1` from the deck built over the declaration order; which card
+/// that is cannot match Java (identity-hash deck order, docs/JAVA_DEFECTS.md JD-003).
 use ffb_model::model::game::Game;
 use ffb_model::option::game_option_id::{CARDS_DIRTY_TRICK_COST, CARDS_MAGIC_ITEM_COST, FREE_CARD_CASH, FREE_INDUCEMENT_CASH, MAX_NR_OF_CARDS, USE_PREDEFINED_INDUCEMENTS};
 use ffb_model::prompts::AgentPrompt;
@@ -36,6 +37,14 @@ pub struct StepBuyCards {
     reported_home: bool,
     /// Java: `fReportedAway`
     reported_away: bool,
+    /// Java: `fBuyCardHome` / `fBuyCardAway` (transient): the card type a CLIENT_BUY_CARD named.
+    buy_card_home: Option<String>,
+    buy_card_away: Option<String>,
+    /// Java: `minimumCardPrice` (transient field, starts at Integer.MAX_VALUE and only shrinks).
+    minimum_card_price: i32,
+    /// The open DialogBuyCardsParameter (home?, gold): a purchase leaves it as it was (Java sets
+    /// no new dialog after a draw), so it is raised again.
+    open_dialog: Option<(bool, i32)>,
 }
 
 impl StepBuyCards {
@@ -47,10 +56,39 @@ impl StepBuyCards {
             cards_selected_away: false,
             reported_home: false,
             reported_away: false,
+            buy_card_home: None,
+            buy_card_away: None,
+            minimum_card_price: i32::MAX,
+            open_dialog: None,
         }
     }
 
-    fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+    /// Java `cardPrices.get(type)`: the type's cost option.
+    fn card_price(game: &Game, card_type: &str) -> i32 {
+        match card_type {
+            "magicItem" => get_int_option(game, CARDS_MAGIC_ITEM_COST),
+            "dirtyTrick" => get_int_option(game, CARDS_DIRTY_TRICK_COST),
+            _ => 0,
+        }
+    }
+
+    /// Java `buildDecks()` + `getDiceRoller().drawCard(deck)` = `deck.draw(rollDice(deckSize) - 1)`:
+    /// the bought card, added to the team's available cards (JD-003: Java's deck order is its
+    /// identity-hash order, Rust's the declaration order).
+    fn draw_card(game: &mut Game, rng: &mut GameRng, home: bool, card_type: &str) {
+        let mut deck = crate::card_deck::CardDeck::new(card_type);
+        deck.build(game);
+        if deck.size() == 0 {
+            return;
+        }
+        let index = (rng.die(deck.size() as u32) - 1) as usize;
+        if let Some(card) = deck.draw(index) {
+            let set = if home { &mut game.turn_data_home.inducement_set } else { &mut game.turn_data_away.inducement_set };
+            set.add_available_card(card.as_str());
+        }
+    }
+
+    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: if (MAX_NR_OF_CARDS == 0 || USE_PREDEFINED_INDUCEMENTS) → skip card buying
         if get_int_option(game, MAX_NR_OF_CARDS) == 0 || is_option_enabled(game, USE_PREDEFINED_INDUCEMENTS) {
             // Java: freeCash = FREE_INDUCEMENT_CASH; fInducementGoldHome/Away =
@@ -63,17 +101,31 @@ impl StepBuyCards {
                 .publish(StepParameter::InducementGoldHome(self.inducement_gold_home))
                 .publish(StepParameter::InducementGoldAway(self.inducement_gold_away));
         }
-        // Java `buildDecks()` + the price scan: every bb2016 CardType (MAGIC_ITEM, DIRTY_TRICK)
-        // has a full deck before any purchase (CardDeck.build adds every card of the factory and
-        // removes only cards already in an inducement set -- none at game start), so the minimum
-        // price is the cheaper of the two cost options. Building decks draws no dice.
-        let minimum_card_price = get_int_option(game, CARDS_MAGIC_ITEM_COST)
-            .min(get_int_option(game, CARDS_DIRTY_TRICK_COST));
+        // Java `buildDecks()` + the price scan (:121-131): each bb2016 CardType's deck is the
+        // factory's cards of that type minus the cards a team holds available; the minimum price
+        // takes the types whose deck is not empty, and the field only ever shrinks. Building
+        // decks draws no dice.
+        for card_type in ["magicItem", "dirtyTrick"] {
+            let mut deck = crate::card_deck::CardDeck::new(card_type);
+            deck.build(game);
+            if deck.size() > 0 {
+                self.minimum_card_price = self.minimum_card_price.min(Self::card_price(game, card_type));
+            }
+        }
+        let minimum_card_price = self.minimum_card_price;
 
-        // Java: `if (fBuyCardHome != null) {...} else if (fBuyCardAway != null) {...}` -- a card
-        // purchase draws from the deck. Both agents always decline (pregame "purchases declined"
-        // contract, ParityRunner BUY_CARDS arm), so no card is ever bought; a non-null buy would
-        // need the CardDeck/CardFactory port and is rejected in handle_command.
+        // Java :133-145: a purchase deducts the type's price from the team's gold and draws the
+        // card (`drawCard`); nothing else happens and the open dialog stays as it was.
+        if let Some(card_type) = self.buy_card_home.take() {
+            self.inducement_gold_home -= Self::card_price(game, &card_type);
+            Self::draw_card(game, rng, true, &card_type);
+            return self.reopen_dialog(game);
+        }
+        if let Some(card_type) = self.buy_card_away.take() {
+            self.inducement_gold_away -= Self::card_price(game, &card_type);
+            Self::draw_card(game, rng, false, &card_type);
+            return self.reopen_dialog(game);
+        }
         if !self.cards_selected_home && !self.cards_selected_away {
             let free_cash = get_int_option(game, FREE_INDUCEMENT_CASH) + get_int_option(game, FREE_CARD_CASH);
             self.inducement_gold_home = UtilInducementSequence::calculate_inducement_gold(Some(game), true) + free_cash;
@@ -135,12 +187,21 @@ impl StepBuyCards {
     }
 
     /// Java: `UtilServerDialog.showDialog(createDialogParameter(teamId, availableGold))`.
-    fn dialog(&self, game: &Game, home: bool) -> StepOutcome {
+    fn dialog(&mut self, game: &Game, home: bool) -> StepOutcome {
         let (team_id, gold) = if home {
             (game.team_home.id.clone(), self.inducement_gold_home)
         } else {
             (game.team_away.id.clone(), self.inducement_gold_away)
         };
+        self.open_dialog = Some((home, gold));
+        StepOutcome::cont().with_prompt(AgentPrompt::BuyCards { team_id, available_gold: gold })
+    }
+
+    /// After a purchase Java sets no new dialog: the open DialogBuyCardsParameter (with the gold
+    /// it was shown with) is still the one the coach answers.
+    fn reopen_dialog(&self, game: &Game) -> StepOutcome {
+        let Some((home, gold)) = self.open_dialog else { return StepOutcome::cont() };
+        let team_id = if home { game.team_home.id.clone() } else { game.team_away.id.clone() };
         StepOutcome::cont().with_prompt(AgentPrompt::BuyCards { team_id, available_gold: gold })
     }
 }
@@ -160,12 +221,16 @@ impl Step for StepBuyCards {
         // Java: CLIENT_BUY_CARD -- the team is keyed on the sending session; a null card type
         // marks it done. Anything else is not this step's command (Java: UNHANDLED_COMMAND).
         match action {
-            Action::BuyCard { home, card_type: None } => {
-                if *home { self.cards_selected_home = true; } else { self.cards_selected_away = true; }
+            // Java :86-99: the type the coach buys (null = done buying).
+            Action::BuyCard { home, card_type } => {
+                match (card_type, *home) {
+                    (None, true) => self.cards_selected_home = true,
+                    (None, false) => self.cards_selected_away = true,
+                    (Some(t), true) => self.buy_card_home = Some(t.clone()),
+                    (Some(t), false) => self.buy_card_away = Some(t.clone()),
+                }
                 self.execute_step(game, rng)
             }
-            Action::BuyCard { card_type: Some(t), .. } =>
-                panic!("StepBuyCards: buying card type {t} needs the CardDeck port (agents always decline)"),
             _ => StepOutcome::cont(),
         }
     }
@@ -250,6 +315,31 @@ mod tests {
         assert_eq!(StepBuyCards::cards_and_total_cost(&game, true), (2, expected));
         assert_eq!(StepBuyCards::cards_and_total_cost(&game, false), (0, 0));
         assert!(expected > 0, "the cost options have Java defaults");
+    }
+
+    /// Java :133-138 + `DiceRoller.drawCard`: CLIENT_BUY_CARD(MAGIC_ITEM) deducts the type's price
+    /// and draws one die of the deck's size (one RNG call); the card joins the team's available
+    /// cards and the same dialog is open again. The team's decline then publishes the gold left.
+    #[test]
+    fn buying_a_card_deducts_its_price_and_draws_from_the_deck() {
+        let mut game = make_game();
+        game.game_result.home.team_value = 1_000_000;
+        game.game_result.away.team_value = 1_200_000;
+        let mut step = StepBuyCards::new();
+        let mut rng = GameRng::new(0);
+        step.start(&mut game, &mut rng);
+        let calls = rng.call_count;
+        let out = step.handle_command(&Action::BuyCard { home: true, card_type: Some("magicItem".into()) }, &mut game, &mut rng);
+        assert_eq!(rng.call_count, calls + 1, "one die for the draw");
+        let cards = game.turn_data_home.inducement_set.get_available_cards();
+        assert_eq!(cards.len(), 1);
+        let card = ffb_model::factory::card_factory::card_in(game.rules, cards[0]).unwrap().unwrap();
+        assert_eq!(card.get_type_name(), "magicItem");
+        assert!(matches!(out.prompt, Some(AgentPrompt::BuyCards { available_gold: 200_000, .. })),
+            "the dialog stays as it was shown");
+        let out = step.handle_command(&Action::BuyCard { home: true, card_type: None }, &mut game, &mut rng);
+        let price = get_int_option(&game, CARDS_MAGIC_ITEM_COST);
+        assert_eq!(gold(&out).0, Some(200_000 - price));
     }
 
     /// The away underdog: the decline must come from the away coach.
