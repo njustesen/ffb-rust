@@ -80,18 +80,10 @@ impl Step for StepKickoffScatterRoll {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: CLIENT_USE_SKILL with canReduceKickDistance → sets fUseKickChoice
+        // (Java reports the skill use at the end of executeStep, after the scatter report.)
         if let Action::UseSkill { use_skill, .. } = action {
             if self.use_kick_choice.is_none() {
                 self.use_kick_choice = Some(*use_skill);
-                if *use_skill {
-                    let pid = self.kicking_player_id.clone();
-                    game.report_list.add(ReportSkillUse::new(
-                        pid,
-                        SkillId::Kick,
-                        true,
-                        SkillUse::HALVE_KICKOFF_SCATTER,
-                    ));
-                }
             }
         }
         self.execute_step(game, rng)
@@ -132,6 +124,15 @@ impl StepKickoffScatterRoll {
             self.scatter_direction = Some(direction);
             self.scatter_distance = distance;
             self.scatter_direction_roll = dir_roll;
+
+            // Java :124-127: the scatter is reported here, on the full distance, BEFORE the Kick
+            // dialog -- not after the answer with the halved distance.
+            game.report_list.add(ReportKickoffScatter::new(
+                start.step(direction, distance),
+                direction,
+                dir_roll,
+                distance,
+            ));
 
             // Java: kicking player coordinate; the (0,7)/(25,7) stub when nobody is on the field.
             let default_kicker = if game.home_playing {
@@ -174,13 +175,6 @@ impl StepKickoffScatterRoll {
 
             let ball_end = start.step(direction, distance);
 
-            game.report_list.add(ReportKickoffScatter::new(
-                ball_end,
-                direction,
-                self.scatter_direction_roll,
-                self.scatter_distance, // raw distance before halving
-            ));
-
             // Java: walk back along scatter path until on field
             let mut d = distance;
             let mut last_valid = ball_end;
@@ -212,6 +206,17 @@ impl StepKickoffScatterRoll {
             self.touchback = self.kickoff_bounds.is_none();
             // Java: game.getFieldModel().setOutOfBounds(touchback)
             game.field_model.out_of_bounds = self.touchback;
+
+            // Java :175-178: `if (fUseKickChoice && skillReduceKickDistance != null)` report the
+            // halved scatter, after the scatter report of phase 1.
+            if use_kick {
+                game.report_list.add(ReportSkillUse::new(
+                    self.kicking_player_id.clone(),
+                    SkillId::Kick,
+                    true,
+                    SkillUse::HALVE_KICKOFF_SCATTER,
+                ));
+            }
 
             let kicking_coord = self.kicking_player_coordinate.unwrap_or(FieldCoordinate::new(0, 7));
             let touchback = self.touchback;
@@ -407,6 +412,39 @@ mod tests {
         step.use_kick_choice = Some(true); // halved → 4
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java bb2016 StepKickoffScatterRoll:124-178: the scatter is reported when it is rolled, on
+    /// the full distance and before the Kick dialog; an accepted Kick adds its skill use at the
+    /// end, after it (high_elf_sk bb2016: Rust reported them the other way round).
+    #[test]
+    fn the_scatter_report_comes_before_the_kick_skill_use() {
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::report::report_id::ReportId;
+        let mut home = test_team("home", 0);
+        home.players.push(Player {
+            id: "kicker".into(), nr: 1, movement: 6, strength: 3, agility: 3, armour: 8,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::Kick, value: None }],
+            ..Default::default()
+        });
+        let mut game = Game::new(home, test_team("away", 0), Rules::Bb2016);
+        game.home_playing = true;
+        game.field_model.set_player_coordinate("kicker", FieldCoordinate::new(8, 7));
+        let start = FieldCoordinate::new(19, 7);
+        let mut step = StepKickoffScatterRoll::new();
+        step.kickoff_start_coordinate = Some(start);
+        let out = step.start(&mut game, &mut GameRng::new(5));
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::KickSkill { .. })));
+        let ids: Vec<ReportId> = game.report_list.get_reports().iter().map(|r| r.get_id()).collect();
+        assert_eq!(ids, vec![ReportId::KICKOFF_SCATTER], "reported before the dialog is answered");
+        let full_end = start.step(step.scatter_direction.unwrap(), step.scatter_distance);
+        let json = game.report_list.get_reports()[0].to_json().expect("json");
+        assert_eq!(json["ballCoordinateEnd"], serde_json::json!([full_end.x, full_end.y]), "the full distance");
+
+        step.handle_command(&Action::UseSkill { skill_id: SkillId::Kick, use_skill: true }, &mut game, &mut GameRng::new(5));
+        let ids: Vec<ReportId> = game.report_list.get_reports().iter().map(|r| r.get_id()).collect();
+        assert_eq!(ids, vec![ReportId::KICKOFF_SCATTER, ReportId::SKILL_USE]);
     }
 
     #[test]
