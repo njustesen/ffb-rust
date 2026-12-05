@@ -499,41 +499,14 @@ pub fn change_player_action_to_none(game: &mut Game) {
         // Java UtilActingPlayer.changeActingPlayer `if (changed)` block: reset transient
         // BLOCKED/MOVING states (same as the non-null path in change_player_action).
         reset_blocked_and_moving_players(game);
+        // Java UtilActingPlayer.changeActingPlayer:72 `pGame.getActingPlayer().setPlayer(null)`,
+        // inside the `oldPlayer != null` branch: ActingPlayer.setPlayerId(null) (ActingPlayer.java:70-103)
+        // resets every per-activation field, used skills and skillsGrantedBy included, and sets
+        // strength 0. With no old player Java changes nothing (setPlayerId's same-id early return).
+        // FINISH_BACKLOG R2.1f: Rust reset a hand-written subset here and kept the deselected
+        // player's strength, hasJumped, wasProne and jumpsWithoutModifiers.
+        game.acting_player.clear_player_id();
     }
-    // Java ActingPlayer.setPlayer(null): full field reset (mirrors set_player's reset list).
-    let ap = &mut game.acting_player;
-    ap.player_id = None;
-    ap.player_action = None;
-    ap.defender_id = None;
-    ap.current_move = 0;
-    ap.goes_for_it = false;
-    ap.dodging = false;
-    ap.has_blocked = false;
-    ap.has_fouled = false;
-    ap.has_passed = false;
-    ap.has_moved = false;
-    ap.has_fed = false;
-    ap.has_acted = false;
-    ap.standing_up = false;
-    ap.took_square = false;
-    ap.old_player_state = None;
-    // Java setPlayerId resets the rest of the activation too -- fUsedSkills.clear() above all.
-    // Rust kept the used skills of the deselected player, so the GUI server's model sync told
-    // the client to mark e.g. Dodge used on an acting player with no player (the client's
-    // markSkillUsed -> getPlayer() NPE; the server fell back to sending the whole game).
-    ap.set_jumping(false);
-    ap.suffering_blood_lust = false;
-    ap.blood_lust_discards_move_stack = false;
-    ap.suffering_animosity = false;
-    ap.fumblerooskie_pending = false;
-    ap.held_in_place = false;
-    ap.must_complete_action = false;
-    ap.fell_from_rush = false;
-    ap.has_triggered_effect = false;
-    ap.forgone = false;
-    ap.used_skills.clear();
-    // Java setPlayerId: skillsGrantedBy.clear().
-    ap.skills_granted_by.clear();
 }
 
 /// Java `checkTouchdown(GameState)`.
@@ -730,6 +703,27 @@ mod tests {
         assert_eq!(game.acting_player.player_id.as_deref(), Some("p01"));
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::Blitz));
         assert!(game.acting_player.jumping);
+    }
+
+    /// UtilActingPlayer.changeActingPlayer:72 -> ActingPlayer.setPlayerId(null) (ActingPlayer.java:70-103):
+    /// deselecting resets strength to 0 and the jump / prone flags; with nobody acting it is a no-op.
+    #[test]
+    fn deselect_resets_the_whole_acting_player_as_java() {
+        let mut game = make_game();
+        change_player_action(&mut game, "p01", PlayerAction::Move, false);
+        game.acting_player.strength = 3;
+        game.acting_player.has_jumped = true;
+        game.acting_player.was_prone = true;
+        game.acting_player.jumps_without_modifiers = true;
+        change_player_action_to_none(&mut game);
+        assert!(game.acting_player.player_id.is_none());
+        assert_eq!(game.acting_player.strength, 0);
+        assert!(!game.acting_player.has_jumped && !game.acting_player.was_prone);
+        assert!(!game.acting_player.jumps_without_modifiers);
+        // Nobody acting: Java's setPlayerId(null) returns early, nothing changes.
+        game.acting_player.strength = 5;
+        change_player_action_to_none(&mut game);
+        assert_eq!(game.acting_player.strength, 5);
     }
 
     #[test]

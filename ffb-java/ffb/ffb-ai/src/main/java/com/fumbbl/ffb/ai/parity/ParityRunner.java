@@ -2704,6 +2704,24 @@ public class ParityRunner {
             + (game.isConcededLegally() ? 1 : 0) + (game.isTimeoutPossible() ? 1 : 0) + (game.isTimeoutEnforced() ? 1 : 0);
     }
 
+    /** FINISH_BACKLOG R2.1f: the ActingPlayer fields actingDetail leaves out, emitted whether or not a
+     *  player is activated: strength, then the dodging hasJumped wasProne heldInPlace mustCompleteAction
+     *  fellFromRush forgone fumblerooskiePending jumpsWithoutModifiers bits, the old PlayerState id
+     *  (`-` for none) and the used skills by name, sorted and `;`-joined (`-` when empty), `/`-joined.
+     *  Must stay byte-identical with ffb-rust `state_hash.rs` `acting_rest_part`. */
+    private static String actingRestPart(ActingPlayer ap) {
+        if (ap == null) return "0/000000000/-/-";
+        boolean[] f = { ap.isDodging(), ap.hasJumped(), ap.wasProne(), ap.isHeldInPlace(), ap.isMustCompleteAction(),
+            ap.isFellFromRush(), ap.isForgone(), ap.isFumblerooskiePending(), ap.isJumpsWithoutModifiers() };
+        StringBuilder bits = new StringBuilder();
+        for (boolean b : f) bits.append(b ? '1' : '0');
+        String skills = java.util.Arrays.stream(ap.getUsedSkills()).map(s -> s.getName()).sorted()
+            .collect(java.util.stream.Collectors.joining(";"));
+        return ap.getStrength() + "/" + bits + "/"
+            + (ap.getOldPlayerState() != null ? String.valueOf(ap.getOldPlayerState().getId()) : "-")
+            + "/" + (skills.isEmpty() ? "-" : skills);
+    }
+
     /** FINISH_BACKLOG R2.1d: a team's cards (available / active / deactivated, by name), star-player
      *  position ids and prayers (by constant name), each sorted and `;`-joined (`-` when empty),
      *  the five lists `/`-joined. Must stay byte-identical with ffb-rust `state_hash.rs` `card_part`. */
@@ -2781,6 +2799,8 @@ public class ParityRunner {
         sb.append(" ic").append(cardPart(game.getTurnDataHome().getInducementSet())).append(',').append(cardPart(game.getTurnDataAway().getInducementSet()));
         // R2.1e: Game fields. Must match state_hash.rs game_part.
         sb.append(" g").append(gamePart(game));
+        // R2.1f: the rest of the ActingPlayer. Must match state_hash.rs acting_rest_part.
+        sb.append(" aq").append(actingRestPart(game.getActingPlayer()));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));
@@ -2835,6 +2855,8 @@ public class ParityRunner {
         sb.append(" ic").append(cardPart(game.getTurnDataHome().getInducementSet())).append(',').append(cardPart(game.getTurnDataAway().getInducementSet()));
         // R2.1e: Game fields. Must match state_hash.rs game_part.
         sb.append(" g").append(gamePart(game));
+        // R2.1f: the rest of the ActingPlayer. Must match state_hash.rs acting_rest_part.
+        sb.append(" aq").append(actingRestPart(game.getActingPlayer()));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));

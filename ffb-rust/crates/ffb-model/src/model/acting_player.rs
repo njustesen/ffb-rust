@@ -166,6 +166,8 @@ impl ActingPlayer {
             self.blood_lust_discards_move_stack = false;
             self.suffering_animosity = false;
             self.fumblerooskie_pending = false;
+            // ActingPlayer.java:93.
+            self.jumps_without_modifiers = false;
             self.held_in_place = false;
             self.must_complete_action = false;
             self.fell_from_rush = false;

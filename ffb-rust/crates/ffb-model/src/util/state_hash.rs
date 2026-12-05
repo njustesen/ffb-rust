@@ -99,6 +99,9 @@ pub fn state_string(game: &Game) -> String {
     // R2.1e: Game fields. Must match ParityRunner.gamePart.
     s.push_str(" g");
     s.push_str(&game_part(game));
+    // R2.1f: the rest of the ActingPlayer. Must match ParityRunner.actingRestPart.
+    s.push_str(" aq");
+    s.push_str(&acting_rest_part(game));
     s.push_str(" k");
     match game.field_model.bomb_coordinate {
         None => s.push('-'),
@@ -292,6 +295,25 @@ fn game_part(game: &Game) -> String {
         b(game.timeout_possible), b(game.timeout_enforced))
 }
 
+/// FINISH_BACKLOG R2.1f: the ActingPlayer fields `acting_detail` leaves out, emitted whether or not
+/// a player is activated: strength, then the dodging hasJumped wasProne heldInPlace mustCompleteAction
+/// fellFromRush forgone fumblerooskiePending jumpsWithoutModifiers bits, the old PlayerState id (`-`
+/// for none) and the used skills by Java name, sorted and `;`-joined (`-` when empty), `/`-joined.
+/// (hasTriggeredEffect has no Java getter.) Byte-identical with `ParityRunner.actingRestPart`.
+fn acting_rest_part(game: &Game) -> String {
+    let ap = &game.acting_player;
+    let bits: String = [ap.dodging, ap.has_jumped, ap.was_prone, ap.held_in_place, ap.must_complete_action,
+        ap.fell_from_rush, ap.forgone, ap.fumblerooskie_pending, ap.jumps_without_modifiers]
+        .iter().map(|b| if *b { '1' } else { '0' }).collect();
+    let mut skills: Vec<&str> = ap.used_skills.iter()
+        .map(|id| crate::factory::skill_factory::SkillFactory::name_in(game.rules, *id).unwrap_or("?"))
+        .collect();
+    skills.sort();
+    format!("{}/{}/{}/{}", ap.strength, bits,
+        ap.old_player_state.map(|s| s.id().to_string()).unwrap_or_else(|| "-".to_string()),
+        if skills.is_empty() { "-".to_string() } else { skills.join(";") })
+}
+
 /// FINISH_BACKLOG R2.1d: available / active / deactivated cards, star position ids, prayers, each
 /// sorted and `;`-joined (`-` when empty), `/`-joined. Byte-identical with `ParityRunner.cardPart`.
 fn card_part(set: &crate::model::inducement_set::InducementSet) -> String {
@@ -453,6 +475,20 @@ mod tests {
         g.defender_id = Some("d".into());
         g.pass_coordinate = Some(crate::types::FieldCoordinate::new(3, 7));
         assert!(state_string(&g).contains(" g3,7/a00/"), "{}", state_string(&g));
+    }
+
+    /// R2.1f: the rest of the ActingPlayer is in the state (`ParityRunner.actingRestPart`). A fresh
+    /// ActingPlayer (ActingPlayer.java:61, fields default 0 / false / null, empty used skills).
+    #[test]
+    fn the_rest_of_the_acting_player_is_part_of_the_state() {
+        use crate::enums::SkillId;
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        assert!(state_string(&g).contains(" aq0/000000000/-/- "), "{}", state_string(&g));
+        g.acting_player.strength = 4;
+        g.acting_player.fell_from_rush = true;
+        g.acting_player.used_skills.insert(SkillId::Sprint);
+        g.acting_player.used_skills.insert(SkillId::Dodge);
+        assert!(state_string(&g).contains(" aq4/000001000/-/Dodge;Sprint "), "{}", state_string(&g));
     }
 
     #[test]
