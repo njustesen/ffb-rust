@@ -663,22 +663,14 @@ impl StepCatchScatterThrowIn {
                     return self.catch_ball(game, rng);
                 }
 
-                // Java: UtilServerReRoll.askForReRollIfAvailable(gameState, state.catcher, CATCH, ...)
-                // — the re-roll availability is the CATCHER's. A team re-roll needs the catcher on
-                // the ACTING team (RollMechanic.isTeamReRollAvailable checks actingTeam.hasPlayer).
-                // A ball scattered/bounced onto an OPPONENT during your turn (e.g. a fumbled pass
-                // landing on a defender) gives that opponent NO team re-roll. The shared
-                // ask_for_reroll_if_available uses the ACTIVE team without a catcher check, so it
-                // wrongly offered the active team's re-roll to an opponent catcher (seed3 i=2:
-                // home_01 catches away's fumbled ball during away's turn; Java bounces, Rust
-                // rerolled the catch → RNG/ball desync). Gate on the catcher's own eligibility.
-                let catcher_can_team_re_roll = game.player(&cid)
-                    .map(|c| crate::util::util_server_re_roll::UtilServerReRoll::is_team_re_roll_available(game, c))
-                    .unwrap_or(false);
-                // The player argument must be the CATCHER for the SKILL source too, not only for
-                // the team gate: Java looks the re-roll source up on `state.catcher`, so a thrower
-                // holding Catch must not produce a `Catch` offer for a team-mate's failed catch.
-                if catcher_can_team_re_roll {
+                // Java :412 `UtilServerReRoll.askForReRollIfAvailable(gameState, state.catcher,
+                // CATCH, minimumRoll, false)` -- the PLAYER overload, no gate in front of it: the
+                // mechanic decides (team re-roll only for a catcher on the acting team, which
+                // `re_roll_offer` checks on the roller; Pro / single-die skill for anyone). Rust
+                // gated the call on the catcher's team re-roll, a workaround from when the shared
+                // helper used the ACTIVE team (seed3 i=2), so a bb2016 Pro catcher at the kick-off
+                // was never asked (R3.2g, nippon_sk bb2016 seed 1002759).
+                {
                     if let Some(prompt) = ask_for_reroll_if_available_for(
                         game, Some(cid.as_str()), "CATCH", min_roll, false)
                     {

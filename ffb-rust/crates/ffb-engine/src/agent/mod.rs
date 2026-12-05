@@ -117,15 +117,21 @@ pub fn kickoff_window_played(game: &ffb_model::model::game::Game) -> bool {
 /// R3.2g: under `--coverage-bias` a bb2025 re-roll dialog that lists Pro is answered with the
 /// Pro source, else one that lists the Team Mascot with the Mascot source (Java
 /// `ReRollSources.PRO` "Pro" / `MASCOT` "Team Mascot"), zero draws, before the team re-roll is
-/// weighed. bb2016 / bb2020 are not covered: their Rust re-roll offer carries no Pro option.
-/// Mirrored by ParityRunner's RE_ROLL_PROPERTIES arm.
+/// weighed. bb2016 / bb2020: their DialogReRollParameter's Pro option, the same way (Java
+/// `isProReRollOption`). Mirrored by ParityRunner's RE_ROLL / RE_ROLL_PROPERTIES arms.
 pub(crate) fn bias_re_roll_source(game: &ffb_model::model::game::Game) -> Option<&'static str> {
     use ffb_model::enums::ReRollProperty;
-    if crate::agent::heuristic_agent::coverage_bias() <= 0.0 || game.rules != ffb_model::enums::Rules::Bb2025 {
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+    if crate::agent::heuristic_agent::coverage_bias() <= 0.0 {
         return None;
     }
-    let Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollProperties(p)) =
-        &game.dialog_parameter else { return None };
+    if game.rules != ffb_model::enums::Rules::Bb2025 {
+        return match &game.dialog_parameter {
+            Some(DialogParameter::ReRoll(p)) if p.pro_re_roll_option => Some("Pro"),
+            _ => None,
+        };
+    }
+    let Some(DialogParameter::ReRollProperties(p)) = &game.dialog_parameter else { return None };
     if p.re_roll_properties.contains(&Some(ReRollProperty::Pro)) {
         Some("Pro")
     } else if p.re_roll_properties.contains(&Some(ReRollProperty::Mascot)) {

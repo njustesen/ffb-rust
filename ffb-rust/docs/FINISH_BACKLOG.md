@@ -390,9 +390,17 @@ cards, option switches), with the mechanic counted in both engines.
     send-to-box reason / turn / half were never recorded (state hash, khemri_sk seed 1002432);
     ported, test `a_regenerated_casualty_is_still_applied`. Gate with the bias 105/105 (khemri_sk,
     necromantic, undead, vampire, human_sk, orc_sk, imperial_nobility bb2025), Pro / Mascot taken
-    in most games; without the bias 105/105 on the same rosters. Left: bb2016 / bb2020, whose
-    Rust offer carries no Pro option (port the
-    DialogReRollParameter's proOption / singleUseReRollSource first).
+    in most games; without the bias 105/105 on the same rosters.
+    bb2016 / bb2020 done 2026-12-05: Rust showed no DialogReRollParameter there at all (the GUI
+    got no re-roll question); `show_re_roll_dialog` now shows Java's (bb2016 RollMechanic
+    :219-249, bb2020 :239-269: team / Pro / single-use LORD_OF_CHAOS / skill), and a Pro-only
+    offer is raised with `team_re_roll_option: false`, declined draw-free unless the bias takes
+    Pro. The bb2016 catch asked only when the catcher could take a TEAM re-roll (a workaround
+    from when the helper used the active team); Java :412 asks unconditionally, ported. Two unit
+    tests updated to the Java contract (Pro-only offers in every edition). Gates: with the bias
+    150/150 + 90/90 (lizardman_sk, necromantic_sk, nippon_sk bb2016; black_orc_sk, dark_elf_sk,
+    orc_sk bb2020; human, orc), Pro taken in most games; without the bias 165/165 (vampire,
+    renegades, human, Pro squads, amazon). Left: the single-use (Lord of Chaos) source taken.
     Original text: Java's dialog lists Pro (`isProReRollAvailable`) and
     a single-use source (bb2020 `LORD_OF_CHAOS`, `RollMechanic:245-265`) beside the team
     re-roll; Rust's offer records "TRR" for all of them (`util_server_re_roll.rs:497-503`,

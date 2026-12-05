@@ -108,13 +108,29 @@ fn ask_for_reroll_if_available_inner(
     fumble: bool,
     reroll_skill: Option<ReRollSource>,
 ) -> Option<AgentPrompt> {
-    let prompt = re_roll_offer(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill.clone());
-    if prompt.is_some() {
-        // Java `reRollSkill`: the caller-supplied (action-keyed) skill, resolved to its Skill.
-        let dialog_re_roll_skill = reroll_skill.as_ref().and_then(|src| {
-            player_id.and_then(|pid| game.player(pid))
-                .and_then(|p| p.all_skill_ids().find(|id| format!("{:?}", id) == src.name))
-        });
+    let mut prompt = re_roll_offer(game, player_id, rerolled_action, minimum_roll, fumble, reroll_skill.clone());
+    // Java `reRollSkill`: the caller-supplied (action-keyed) skill, resolved to its Skill.
+    let dialog_re_roll_skill = reroll_skill.as_ref().and_then(|src| {
+        player_id.and_then(|pid| game.player(pid))
+            .and_then(|p| p.all_skill_ids().find(|id| format!("{:?}", id) == src.name))
+    });
+    if game.rules != ffb_model::enums::Rules::Bb2025 {
+        // bb2016 / bb2020: Java's DialogReRollParameter (R3.2g). A Pro-only offer is a real
+        // question there too; it is raised with `team_re_roll_option: false`, which every agent
+        // declines draw-free as ParityRunner's `reRollSourceFor` does -- unless the coverage bias
+        // takes the listed Pro.
+        let pro_option = show_re_roll_dialog(game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill);
+        if prompt.is_none() && pro_option {
+            let acting_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+            prompt = Some(AgentPrompt::ReRollOffer {
+                source: ReRollSource::new("TRR"),
+                action: rerolled_action.to_owned(),
+                team_id: acting_team_id,
+                re_roll_skill: None,
+                team_re_roll_option: false,
+            });
+        }
+    } else if prompt.is_some() {
         show_re_roll_properties_dialog(
             game, player_id, rerolled_action, minimum_roll, fumble, dialog_re_roll_skill, None, Vec::new());
     }
@@ -275,6 +291,61 @@ pub fn show_re_roll_properties_dialog(
         ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollProperties(parameter),
         !on_acting_team,
     );
+}
+
+/// Java bb2016 / bb2020 `RollMechanic.askForReRollIfAvailable` (bb2016 :219-249, bb2020
+/// :239-269): `dialogShown = teamReRollOption || proOption || singleUseReRollOption ||
+/// reRollSkill != null || modificationSkill != null`, then `showDialog(new
+/// DialogReRollParameter(playerId, action, minimumRoll, teamReRollOption, proOption, fumble,
+/// reRollSkill, singleUse ? LORD_OF_CHAOS : null, modificationSkill, ...),
+/// !actingTeam.hasPlayer(player))`. Rust showed no dialog in these editions (R3.2g; the GUI saw
+/// no re-roll question either). Returns Java's `proOption` for the offer.
+pub fn show_re_roll_dialog(
+    game: &mut Game,
+    player_id: Option<&str>,
+    rerolled_action: &str,
+    minimum_roll: i32,
+    fumble: bool,
+    re_roll_skill: Option<ffb_model::enums::SkillId>,
+) -> bool {
+    use ffb_model::model::property::named_properties::NamedProperties;
+    if game.rules == ffb_model::enums::Rules::Bb2025 || minimum_roll < 0 {
+        return false;
+    }
+    let Some(player) = player_id.and_then(|pid| game.player(pid)).cloned() else { return false };
+    let on_acting_team = if game.home_playing {
+        game.team_home.has_player(&player.id)
+    } else {
+        game.team_away.has_player(&player.id)
+    };
+    let team_option = on_acting_team && team_re_roll_available(game, Some(&player.id));
+    let single_use = crate::util::util_server_re_roll::UtilServerReRoll::is_single_use_re_roll_available(game, &player);
+    let pro_option = crate::util::util_server_re_roll::UtilServerReRoll::is_pro_re_roll_available(game, &player);
+    let re_roll_skill = re_roll_skill.or_else(|| {
+        player.all_skill_ids()
+            .filter(|id| !player.used_skills.contains(id))
+            .find(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
+    });
+    if !(team_option || pro_option || single_use || re_roll_skill.is_some()) {
+        return false;
+    }
+    let parameter = ffb_model::dialog::dialog_re_roll_parameter::DialogReRollParameter {
+        player_id: Some(player.id.clone()),
+        re_rolled_action: java_re_rolled_action_name(game.rules, rerolled_action).map(str::to_owned),
+        minimum_roll,
+        team_re_roll_option: team_option,
+        pro_re_roll_option: pro_option,
+        fumble,
+        single_use_re_roll_source: single_use.then(|| ReRollSource::new("Lord of Chaos")),
+        re_roll_skill,
+        ..Default::default()
+    };
+    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+        game,
+        ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRoll(parameter),
+        !on_acting_team,
+    );
+    pro_option
 }
 
 /// Java (bb2025 StepPuntDirection / StepPuntDistance): when
@@ -1120,9 +1191,20 @@ mod tests {
 
             let offer = ask_for_reroll_if_available_inner(
                 &mut game, Some("pro1"), "GFI", 2, false, None);
-            // Only bb2025's dialog reaches the agent; see the edition note on the Pro branch.
-            assert_eq!(offer.is_some(), rules == Rules::Bb2025,
-                "{rules:?}: only bb2025 consults the agent for a Pro-only offer");
+            // Every edition asks (Java shows the dialog). bb2016 / bb2020 (R3.2g) raise it with
+            // `team_re_roll_option: false` -- Java's DialogReRollParameter.isTeamReRollOption --
+            // so the agents decline it draw-free as ParityRunner does; bb2025's
+            // DialogReRollPropertiesParameter passes `true`. The bb2016 / bb2020 dialog lists Pro.
+            match offer {
+                Some(AgentPrompt::ReRollOffer { team_re_roll_option, .. }) =>
+                    assert_eq!(team_re_roll_option, rules == Rules::Bb2025, "{rules:?}"),
+                other => panic!("{rules:?}: expected a Pro-only offer, got {other:?}"),
+            }
+            if rules != Rules::Bb2025 {
+                assert!(matches!(&game.dialog_parameter,
+                    Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRoll(p)) if p.pro_re_roll_option),
+                    "{rules:?}: DialogReRollParameter with the Pro option");
+            }
 
             // A player without Pro is asked nothing once the bank is empty.
             game.team_home.players.push(ffb_model::model::player::Player {
@@ -1166,9 +1248,12 @@ mod tests {
             assert!(ask_for_reroll_if_available_inner(
                 &mut mk(Rules::Bb2025), Some("pro1"), action, 2, false, None).is_none(),
                 "bb2025 must not offer Pro for the passive {action}");
-            assert!(ask_for_reroll_if_available_inner(
-                &mut mk(Rules::Bb2020), Some("pro1"), action, 2, false, None).is_none(),
-                "bb2020 never consults the agent for a Pro-only offer at all");
+            // bb2020 has no passive exclusion: Pro is listed (an offer the agents decline
+            // draw-free, `team_re_roll_option: false`).
+            assert!(matches!(ask_for_reroll_if_available_inner(
+                &mut mk(Rules::Bb2020), Some("pro1"), action, 2, false, None),
+                Some(AgentPrompt::ReRollOffer { team_re_roll_option: false, .. })),
+                "bb2020 lists Pro for {action}");
         }
     }
 
