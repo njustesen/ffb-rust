@@ -735,7 +735,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   CLIENT_USE_FUMBLEROOSKIE (R5.1); the multi-block Foul Appearance `failedRollEffect` site has
   no game handle (R4.3). The remaining bb2020 / bb2016 twin sites (≈45) go in with each twin's
   re-port (R4.2 / R4.3); the server hosts BB2025 only, so none of them reaches the wire.
-- [ ] **R5.2 What the GUI is never sent** (Q4.4, Q4.1, Q2.8): live steps that set no dialog
+- [x] **R5.2 What the GUI is never sent** (Q4.4, Q4.1, Q2.8): live steps that set no dialog
   (`bb2025/shared/step_init_selecting`, punt direction and distance; `server_game_sync.rs:249`
   only logs it); dialogs never produced (BlockRollPartialReRoll, BuyInducements, Journeymen,
   PilingOn, TeamSetup, UseIgors, UseMortuaryAssistant); the 31 ModelChange kinds; Mascot and Pro
@@ -782,8 +782,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     `ReportDoubleHiredStaff`), costed into the used gold; bb2016 / bb2020 ignore the list as
     their Java has no staff; the server decodes `staffPositionIds`. Tests: hire then double
     hire, the decode. Smoke 15/15, seeds 1000156-1000170.
-  - [ ] **R5.2d3** the dialogs never produced, the ModelChange kinds,
-    `ServerCommandModelSync.transform(rules)`.
+  - [x] **R5.2d3** the dialogs never produced, the ModelChange kinds,
+    `ServerCommandModelSync.transform(rules)`. **Closed 12-05 on evidence:** `transform` is in
+    (`transform_list` for the changes, `transform_report` for the reports, the away coach's
+    copy); only the animation is missing, owned by R5.1. Of the seven dialogs, Java's server
+    builds DialogPilingOnParameter (bb2016 / bb2020 PilingOnBehaviour), DialogBuyInducements
+    (bb2016 StepBuyInducements), DialogUseMortuaryAssistant and DialogBlockRollPartialReRoll
+    (bb2020 StepApothecary / StepBlockRoll) only in bb2016 / bb2020 code, and Journeymen,
+    TeamSetup and UseIgors nowhere (`grep "new Dialog...Parameter"` over ffb-server): none of
+    them reaches a BB2025 game in Java either. The Rust bb2016 / bb2020 twins that should set
+    them go with the twin re-ports (R4.2). The never-produced ModelChange kinds are a property
+    of the server's diff (`model_change_diff`); a change it cannot express sends the whole game,
+    which the client takes as Java's `serverGameState`.
+  - R5.2 closed with its four sub-items (a, b, c, d1-d3).
 - [x] **R5.3 Turn timer.** `util/util_server_timer.rs` is three no-ops: turn timer, timeout
   possible, illegal procedure, time in the game state. Split 12-05 (25 Java call sites in 17
   files), closed 12-05 (a, b, c):
