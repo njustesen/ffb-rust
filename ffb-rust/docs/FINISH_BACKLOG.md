@@ -456,7 +456,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     (`4f38456b5`; bb2016's StepEjectPlayer hook is still inline in its step); Take Root, all
     editions (`e1748cb21`; for R4.6: `cancel_take_root_player_action` still stubs Java's
     `updateMoveSquares(false)` for SECURE_THE_BALL / PUNT_MOVE / MOVE in all three step files);
-    Dump-Off, all editions (`cf5e3b1a0`; not reached in 90 squad games, held by 35 unit tests). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
+    Dump-Off, all editions (`cf5e3b1a0`; not reached in 90 squad games, held by 35 unit tests);
+    Foul Appearance bb2020 + bb2025 (`bd7dec1e7`). Rows still inline in an edition's own step:
+    bb2016 Tentacles, bb2016 StepEjectPlayer (Sneaky Git), bb2016 Foul Appearance, the
+    StepFoulAppearanceMultiple hook (bb2020 / bb2025). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
     with `--coverage-bias 1` when no drafted team fields it) plus vampire / negatrait cells.
   - [ ] **R4.3c** the empty containers (bb2025 animal_savagery, bullseye, stat_increase,
     unchannelled_fury, mixed juggernaut): port the Java hooks or record why none.
