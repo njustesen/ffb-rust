@@ -1,14 +1,15 @@
-/// 1:1 translation of com.fumbbl.ffb.server.skillbehaviour.bb2016.SneakyGitBehaviour, its
-/// StepReferee hook: the armour dice (when looked at) and the injury dice decide; no Under
-/// Scrutiny, no Biased Referee; the bb2016 ReportReferee. Its StepEjectPlayer hook is carried by
-/// bb2016's own StepEjectPlayer, which does not dispatch hooks (R4.3b).
+/// 1:1 translation of com.fumbbl.ffb.server.skillbehaviour.bb2016.SneakyGitBehaviour: its
+/// StepEjectPlayer hook (the fouler RESERVE / KNOCKED_OUT / BANNED, the send-to-box record) and
+/// its StepReferee hook (the armour dice when looked at and the injury dice decide; no Under
+/// Scrutiny, no Biased Referee; the bb2016 ReportReferee).
 use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
 use crate::model::step_modifier::StepModifierTrait;
 use crate::skill_behaviour::bb2025::sneaky_git_behaviour::armour_dice_checked;
 use crate::skill_behaviour::registry::SkillRegistry;
 use crate::step::action::foul::step_referee::StepRefereeHookState;
+use crate::step::bb2016::foul::step_eject_player::StepEjectPlayerHookState;
 use crate::step::framework::{StepId, StepOutcome};
-use ffb_model::enums::SkillId;
+use ffb_model::enums::{SendToBoxReason, SkillId, PS_BANNED, PS_KNOCKED_OUT, PS_RESERVE};
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
 
@@ -17,8 +18,48 @@ pub struct SneakyGitBehaviour;
 impl SneakyGitBehaviour {
     pub fn register_into(registry: &mut SkillRegistry) {
         let mut sb = SbContainer::new();
+        sb.register_step_modifier(Box::new(SneakyGitEjectPlayerModifier));
         sb.register_step_modifier(Box::new(SneakyGitRefereeModifier));
         registry.register(SkillId::SneakyGit, sb);
+    }
+}
+
+/// Java: the StepEjectPlayer modifier.
+pub struct SneakyGitEjectPlayerModifier;
+
+impl StepModifierTrait for SneakyGitEjectPlayerModifier {
+    fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::EjectPlayer }
+    fn priority(&self) -> i32 { 0 }
+
+    /// Java bb2016 :41-64.
+    fn handle_execute_step(&self, game: &mut Game, _rng: &mut GameRng, step_state: &mut dyn std::any::Any) -> bool {
+        let hs = step_state.downcast_mut::<StepEjectPlayerHookState>().expect("StepEjectPlayerHookState");
+        let Some(player_id) = game.acting_player.player_id.clone() else { return false };
+        // Java: UtilCards.hasSkill(actingPlayer, skill) && SNEAKY_GIT_BAN_TO_KO
+        let has_sneaky_git = game.player(&player_id).map(|p| p.has_skill(SkillId::SneakyGit)).unwrap_or(false);
+        let sneaky_git_ban_to_ko = game.options.is_enabled("sneakyGitBanToKo");
+        let argue_success = hs.argue_the_call_successful == Some(true);
+        let new_base = if argue_success {
+            PS_RESERVE
+        } else if has_sneaky_git && sneaky_git_ban_to_ko {
+            PS_KNOCKED_OUT
+        } else {
+            PS_BANNED
+        };
+        if let Some(current_state) = game.field_model.player_state(&player_id) {
+            game.field_model.set_player_state(&player_id, current_state.change_base(new_base));
+        }
+        if !argue_success {
+            // Java: attackerResult.setSendToBoxReason(FOUL_BAN) / Turn / Half
+            let turn_nr = game.turn_data().turn_nr;
+            let half = game.half;
+            let is_home = game.team_home.player(&player_id).is_some();
+            let pr = game.game_result.team_result_mut(is_home).player_result_mut(&player_id);
+            pr.send_to_box_reason = Some(SendToBoxReason::FoulBan);
+            pr.send_to_box_turn = turn_nr;
+            pr.send_to_box_half = half;
+        }
+        false
     }
 }
 

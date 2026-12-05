@@ -1,10 +1,8 @@
 /// 1:1 translation of `com.fumbbl.ffb.server.step.bb2016.foul.StepEjectPlayer`.
 ///
 /// Step in foul sequence to handle ejecting a spotted fouler (BB2016).
-/// Logic from `SneakyGitBehaviour.handleExecuteStepHook(StepEjectPlayer)` is inlined:
-///   - If `argue_the_call_successful` → set state to RESERVE (not banned).
-///   - Else if SneakyGit + SNEAKY_GIT_BAN_TO_KO option → set to KNOCKED_OUT.
-///   - Else → set to BANNED.
+/// The hooks run first: the bb2016 SneakyGitBehaviour sets the fouler RESERVE (argued the call),
+/// KNOCKED_OUT (Sneaky Git with SNEAKY_GIT_BAN_TO_KO) or BANNED.
 /// Then: puts fouler in the box, updates player-state-dependent properties.
 /// Publishes END_TURN.
 /// If fouler had the ball: publishes CATCH_SCATTER_THROW_IN_MODE::SCATTER_BALL + NEXT_STEP.
@@ -16,13 +14,19 @@
 ///
 /// Publishes ReportSkillWasted for any unused single-use-reroll skills on the ejected player.
 use ffb_model::events::GameEvent;
-use ffb_model::enums::{PS_RESERVE, PS_BANNED, PS_KNOCKED_OUT, SkillId, SendToBoxReason};
+use ffb_model::enums::{PS_RESERVE, PS_BANNED, SkillId};
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_box::UtilBox;
 use crate::action::Action;
 use crate::step::framework::{CatchScatterThrowInMode, Step, StepOutcome, StepId, StepParameter};
 use crate::util::util_server_game::UtilServerGame;
+
+/// What the hooks see of Java's `StepEjectPlayer.StepState`.
+pub struct StepEjectPlayerHookState {
+    /// Java: `state.argueTheCallSuccessful`
+    pub argue_the_call_successful: Option<bool>,
+}
 
 /// Java: `StepEjectPlayer` (bb2016/foul).
 pub struct StepEjectPlayer {
@@ -43,43 +47,13 @@ impl StepEjectPlayer {
         }
     }
 
-    fn execute_step(&self, game: &mut Game) -> StepOutcome {
+    fn execute_step(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java: getGameState().executeStepHooks(this, state) -- the bb2016 SneakyGitBehaviour sets
+        // the fouler RESERVE / KNOCKED_OUT / BANNED before he goes into the box.
+        let mut hs = StepEjectPlayerHookState { argue_the_call_successful: self.argue_the_call_successful };
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::EjectPlayer, &mut hs);
         let mut ejected_event: Option<GameEvent> = None;
         if let Some(player_id) = game.acting_player.player_id.clone() {
-            // Java: executeStepHooks(this, state) → SneakyGitBehaviour.handleExecuteStepHook
-            // Sets player state to RESERVE/KNOCKED_OUT/BANNED before putPlayerIntoBox.
-            let has_sneaky_git = game.player(&player_id)
-                .map(|p| p.has_skill(SkillId::SneakyGit))
-                .unwrap_or(false);
-
-            // Java: game.getOptions().getGameOption(GameOptionId.SNEAKY_GIT_BAN_TO_KO).isEnabled()
-            let sneaky_git_ban_to_ko = game.options.is_enabled("sneakyGitBanToKo");
-
-            // Java: state.argueTheCallSuccessful != null && state.argueTheCallSuccessful
-            let argue_success = self.argue_the_call_successful == Some(true);
-            let state_new_base = if argue_success {
-                PS_RESERVE // argue succeeded → not ejected
-            } else if has_sneaky_git && sneaky_git_ban_to_ko {
-                PS_KNOCKED_OUT
-            } else {
-                PS_BANNED
-            };
-
-            if let Some(current_state) = game.field_model.player_state(&player_id) {
-                game.field_model.set_player_state(&player_id, current_state.change_base(state_new_base));
-            }
-
-            // Java: attackerResult.setSendToBoxReason/Turn/Half(...) for the KNOCKED_OUT and BANNED branches.
-            if !argue_success {
-                let turn_nr = game.turn_data().turn_nr;
-                let half = game.half;
-                let is_home = game.team_home.player(&player_id).is_some();
-                let pr = game.game_result.team_result_mut(is_home).player_result_mut(&player_id);
-                pr.send_to_box_reason = Some(SendToBoxReason::FoulBan);
-                pr.send_to_box_turn = turn_nr;
-                pr.send_to_box_half = half;
-            }
-
             UtilBox::put_player_into_box(game, &player_id);
             // Coverage: mirrors the shared `mixed/foul/step_eject_player.rs` emission. BB2016 runs
             // this step instead, so ejections were invisible for the whole edition. Report-only.
@@ -113,12 +87,12 @@ impl Default for StepEjectPlayer {
 impl Step for StepEjectPlayer {
     fn id(&self) -> StepId { StepId::EjectPlayer }
 
-    fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        self.execute_step(game)
+    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.execute_step(game, rng)
     }
 
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
@@ -214,7 +188,7 @@ mod tests {
 
     #[test]
     fn fouler_set_to_banned_without_sneaky_git() {
-        use ffb_model::enums::{PS_STANDING, PlayerState};
+        use ffb_model::enums::PS_STANDING;
         let mut game = make_game();
         add_player_with_state(&mut game, "fouler", PS_STANDING, vec![]);
         game.acting_player.player_id = Some("fouler".into());
@@ -271,7 +245,7 @@ mod tests {
 
     #[test]
     fn argue_the_call_success_sets_player_to_reserve() {
-        use ffb_model::enums::{PS_STANDING, PlayerState};
+        use ffb_model::enums::PS_STANDING;
         let mut game = make_game();
         add_player_with_state(&mut game, "fouler", PS_STANDING, vec![]);
         game.acting_player.player_id = Some("fouler".into());
