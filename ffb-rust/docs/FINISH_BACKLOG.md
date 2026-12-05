@@ -582,7 +582,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     duplicate files removed. Left: the blitz-target special-skill arms (R4.4 owns), Take
     Root's `updateMoveSquares` (client-only highlight, no engine reader), the "not yet" /
     "deferred" / "placeholder" classes (~150 lines).
-  - [ ] **R4.6c `ffb-model` and `ffb-mechanics`** (~130), the 32 re-export model files.
+  - [~] **R4.6c `ffb-model` and `ffb-mechanics`** (~130), the 32 re-export model files.
+    **2026-12-05:** every dialog parameter's JSON is ported now (UseChainsaw, UseIgor(s),
+    UseMortuaryAssistant(s), Journeymen, TeamSetup, ReRollForTargets, ReRollBlockForTargets,
+    OpponentBlockSelection, with BlockRoll's codec), each with a round-trip test. Left: the
+    client-side model-change decoders (`model_change_processor` enhancements, ZappedPlayer,
+    non-empty modifier / property sets: R5.2 / R6 own them), the "String stub" notes on
+    skill modifier fields, `ffb-mechanics`.
   - [ ] **R4.6d `ffb-protocol`, `ffb-parity`, `ffb-server`** (~75; server items owned by R5 are
     named, not fixed here).
   - [ ] **R4.6e `ffb-client`** (~237, mostly "placeholder" in the logic modules).
