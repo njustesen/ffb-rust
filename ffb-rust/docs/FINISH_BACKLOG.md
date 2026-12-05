@@ -570,9 +570,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     fields from JSON after the no-arg constructor, so it is persistence), talk injury test R5.8.
     The client's three `unimplemented!()` and bb2016 `AgilityMechanic.minimumRoll(int, Set)`
     are Java's own `UnsupportedOperationException`s.
-  - [ ] **R4.6b `ffb-engine` comments** (~350): each read against its Java line, resolved or
+  - [~] **R4.6b `ffb-engine` comments** (~350): each read against its Java line, resolved or
     deleted; the 17 "Stub placeholder" step files; Take Root's `updateMoveSquares`; the Hail
-    Mary modifying-skill offer.
+    Mary modifying-skill offer. **2026-12-05, done so far** (each with a test from the Java and
+    a 5-seed gate): bb2016 StepWinnings' re-roll dialog; bb2025 StepPickUp's pick-up choice;
+    the gaze's hasSkillToCancelProperty; the last two rng-less drop sites (drop helpers now
+    cfg(test)); bb2016 StepEndBlocking hideDialog; bb2025 Violent Innovator grantsSpp; the
+    Sneakiest of the Lot foul guard; **the driver ignored `StepOutcome::clear_stack`** (fixed,
+    80-game wide gate) and had no `cleanupStepStack` (added, used by bb2016
+    StepEndKickTeamMate, which now ends the action). About 40 stale notes corrected, two
+    duplicate files removed. Left: the blitz-target special-skill arms (R4.4 owns), Take
+    Root's `updateMoveSquares` (client-only highlight, no engine reader), the "not yet" /
+    "deferred" / "placeholder" classes (~150 lines).
   - [ ] **R4.6c `ffb-model` and `ffb-mechanics`** (~130), the 32 re-export model files.
   - [ ] **R4.6d `ffb-protocol`, `ffb-parity`, `ffb-server`** (~75; server items owned by R5 are
     named, not fixed here).
