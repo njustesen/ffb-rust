@@ -2082,10 +2082,15 @@ impl Agent for RandomAgent {
             Some(AgentPrompt::DumpOffTarget { thrower_id }) => {
                 let receivers = crate::legal_actions::dump_off_receivers(&gs.game, thrower_id);
                 if receivers.is_empty() {
-                    Action::ActivatePlayer {
-                        player_id: String::new(),
-                        player_action: PlayerActionChoice::Move,
-                        block_defender_id: None,
+                    // R3.2j: no team-mate in range -- the client's Quick Pass at the first free
+                    // in-range square (zero draws); only with none at all the old deselect.
+                    match crate::legal_actions::dump_off_empty_square(&gs.game, thrower_id) {
+                        Some(coord) => Action::Pass { coord },
+                        None => Action::ActivatePlayer {
+                            player_id: String::new(),
+                            player_action: PlayerActionChoice::Move,
+                            block_defender_id: None,
+                        },
                     }
                 } else {
                     let idx = self.pick_action(receivers.len());

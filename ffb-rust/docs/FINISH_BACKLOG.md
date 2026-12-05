@@ -427,8 +427,14 @@ cards, option switches), with the mechanic counted in both engines.
     bb2025 cells) and the declaration then needs a movement phase to the ball in both agents.
   - [ ] **R3.2i Piling On declined**: no squad fields Piling On where Java offers it; waits on
     R3.7.
-  - [ ] **R3.2j Dump-off answered as a client would** (`JAVA_DEFECTS.md:402`): read the defect
-    first; Java NPEs in StepBlockStatistics on the dump-off path the runner cannot drive.
+  - [x] **R3.2j Dump-off answered as a client would** (2026-12-05; `JAVA_DEFECTS.md:402`). With
+    no team-mate in range both agents now throw the client's only move, a Quick Pass at the
+    first free in-range square in (x, y) order (`legal_actions::dump_off_empty_square`, Java
+    `dumpOffEmptySquare`), instead of the CLIENT_ACTING_PLAYER(null) no client can send; the
+    heuristic's no-receiver decline pin is lifted under `--coverage-bias` (both agents), so the
+    path is played there and default runs are unchanged. Gate with the bias 135/135 (the nine
+    Dump-Off squads, 3 editions); Dump-Off offered in 91 games (the skill counter does not tell
+    the no-receiver case apart).
   - [x] **R3.2f Blood Lust: change to the alternate action** (2026-12-05): under
     `--coverage-bias` both agents answer the action-change dialog with change = true. It
     reached two Rust engine bugs, both fixed: (1) a changed action owed the deferred move-stack

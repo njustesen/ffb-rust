@@ -1403,6 +1403,37 @@ pub fn dump_off_receivers(game: &Game, thrower_id: &str) -> Vec<PlayerId> {
     out.into_iter().map(|(_, _, id)| id).collect()
 }
 
+/// R3.2j: a Dump-Off with no team-mate in range. A real client cannot deselect there
+/// (`DumpOffLogicModule` only passes); it throws a Quick Pass at any square in range, an empty one
+/// included. The agents' square: the first free on-pitch square in (x, y) order, not the
+/// thrower's, at Quick Pass distance (the edition's `findPassingDistance`). Mirrors
+/// `ParityRunner.dumpOffEmptySquare`.
+pub fn dump_off_empty_square(game: &Game, thrower_id: &str) -> Option<FieldCoordinate> {
+    use ffb_mechanics::pass_mechanic::PassMechanic as _;
+    use ffb_model::enums::PassingDistance;
+    let from = game.field_model.player_coordinate(thrower_id)?;
+    let distance = |to: FieldCoordinate| match game.rules {
+        ffb_model::enums::Rules::Bb2016 => ffb_mechanics::bb2016::pass_mechanic::PassMechanic::new()
+            .find_passing_distance(game, Some(from), Some(to), false),
+        ffb_model::enums::Rules::Bb2020 => ffb_mechanics::bb2020::pass_mechanic::PassMechanic::new()
+            .find_passing_distance(game, Some(from), Some(to), false),
+        _ => ffb_mechanics::bb2025::pass_mechanic::PassMechanic::new()
+            .find_passing_distance(game, Some(from), Some(to), false),
+    };
+    for x in 0..=25 {
+        for y in 0..=14 {
+            let to = FieldCoordinate::new(x, y);
+            if to != from
+                && game.field_model.player_at(to).is_none()
+                && distance(to) == Some(PassingDistance::QuickPass)
+            {
+                return Some(to);
+            }
+        }
+    }
+    None
+}
+
 /// Returns all prone/stunned opponent players adjacent to the given player (valid foul targets).
 pub fn legal_foul_targets(game: &Game, player_id: &str, side: TeamSide) -> Vec<PlayerId> {
     let coord = match game.field_model.player_coordinate(player_id) {

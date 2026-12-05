@@ -185,7 +185,9 @@ public final class HeuristicDriver {
         float wUse = (float) row.useMilli / 1000.0f;
         // DumpOff needs an in-range receiver (ParityRunner.dumpOffReceivers); with none it keeps
         // the decline pin. The one board-dependent row, in code in both agents.
-        if ("DumpOff".equals(skillName)
+        // R3.2j: under --coverage-bias the pin is lifted (the no-receiver dump-off is driven as the
+        // client drives it, ParityRunner.dumpOffEmptySquare); heuristic_agent.rs mirrors it.
+        if ("DumpOff".equals(skillName) && COVERAGE_BIAS <= 0.0f
             && (game == null || playerId == null
                 || com.fumbbl.ffb.ai.parity.ParityRunner.dumpOffReceivers(game, playerId).isEmpty())) {
             wUse = 0.0f;

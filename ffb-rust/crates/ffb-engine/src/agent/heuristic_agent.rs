@@ -4638,7 +4638,10 @@ impl HeuristicAgent {
                 // DEFENDER_ACTION arm), but only with an in-range team-mate to throw to; with
                 // none it keeps the decline pin (an accepted dump-off with no receiver would end
                 // the activation instead). The one board-dependent row, in code in both agents.
+                // R3.2j: under `--coverage-bias` the pin is lifted -- the no-receiver dump-off is
+                // driven as the client drives it (a Quick Pass at an empty square).
                 if skill_name == "DumpOff"
+                    && coverage_bias() <= 0.0
                     && crate::legal_actions::dump_off_receivers(g, &player_id).is_empty()
                 {
                     w_use = 0.0;

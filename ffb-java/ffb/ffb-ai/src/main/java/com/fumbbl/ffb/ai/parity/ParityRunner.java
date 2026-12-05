@@ -3951,12 +3951,48 @@ public class ParityRunner {
         return out;
     }
 
+    /**
+     * R3.2j: the first free on-pitch square in (x, y) order, not the thrower's, at Quick Pass
+     * distance (the edition's PassMechanic.findPassingDistance). Mirrors legal_actions
+     * dump_off_empty_square.
+     */
+    public static FieldCoordinate dumpOffEmptySquare(Game game, String throwerId) {
+        Player<?> thrower = game.getPlayerById(throwerId);
+        FieldModel fm = game.getFieldModel();
+        FieldCoordinate from = thrower == null ? null : fm.getPlayerCoordinate(thrower);
+        if (from == null) {
+            return null;
+        }
+        com.fumbbl.ffb.mechanics.PassMechanic mechanic = (com.fumbbl.ffb.mechanics.PassMechanic)
+            game.getFactory(com.fumbbl.ffb.FactoryType.Factory.MECHANIC)
+                .forName(com.fumbbl.ffb.mechanics.Mechanic.Type.PASS.name());
+        for (int x = 0; x <= 25; x++) {
+            for (int y = 0; y <= 14; y++) {
+                FieldCoordinate to = new FieldCoordinate(x, y);
+                if (!to.equals(from) && fm.getPlayer(to) == null
+                        && mechanic.findPassingDistance(game, from, to, false) == com.fumbbl.ffb.PassingDistance.QUICK_PASS) {
+                    return to;
+                }
+            }
+        }
+        return null;
+    }
+
     /** The Dump-Off throw: see the DEFENDER_ACTION arm. Injected for the THROWER's team. */
     private void sendDumpOffPass(Game game, GameState gameState, String throwerId) {
         Player<?> thrower = game.getPlayerById(throwerId);
         boolean throwerHome = game.getTeamHome().hasPlayer(thrower);
         List<Player<?>> receivers = dumpOffReceivers(game, throwerId);
         if (receivers.isEmpty()) {
+            // R3.2j: the client cannot deselect here (DumpOffLogicModule only passes); it throws a
+            // Quick Pass at any square in range, an empty one included. Zero draws; only with no
+            // such square at all the old deselect. random_agent.rs DumpOffTarget mirrors it.
+            FieldCoordinate empty = dumpOffEmptySquare(game, throwerId);
+            if (empty != null) {
+                MatchRunner.injectForTeam(gameState,
+                    new ClientCommandPass(throwerId, throwerHome ? empty : empty.transform()), throwerHome);
+                return;
+            }
             MatchRunner.injectForTeam(gameState, new ClientCommandActingPlayer(null, null, false), throwerHome);
             return;
         }
