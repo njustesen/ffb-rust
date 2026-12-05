@@ -371,8 +371,15 @@ cards, option switches), with the mechanic counted in both engines.
     single-die skill re-rolls). Smoke with the bias on: 15/15 green on the head (seeds
     1000446-1000460), apothecaryChoice and apothecaryRoll fired in both engines.
   - [ ] **R3.2b Branches still missing**: Leader / Mascot / Pro / Consummate as the re-roll
-    taken, Blood Lust, Diving Catch, Piling On / Pile Driver declined, touchback choice, the
-    dump-off answered as a client would, Secure the Ball.
+    taken, Blood Lust, Piling On declined, the dump-off answered as a client would, Secure the
+    Ball. (Touchback: the heuristic already scores the receiver, `heuristic.touchback`; the
+    random rule picks nearest to the centre; no fixed answer left.)
+  - [x] **R3.2e Pile Driver declined** (2026-12-05): under `--coverage-bias` both agents answer
+    the Pile Driver dialog with no player (zero draws), so StepEndBlocking `:81` sets
+    usePileDriver = false and pushes no foul. The bias is read once per process
+    (`FFB_COVERAGE_BIAS`), so the gate is the check for this agent-only rule. Gate 60/60 (khemri_sk,
+    nippon_sk, slann_sk bb2020; black_orc_sk, ogre_sk, old_world_alliance_treeman_sk bb2025);
+    the skill counter has Pile Driver in 44 games and no Pile Driver foul was reported.
   - [x] **R3.2d Diving Catch** (2026-12-05): under `--coverage-bias` both agents declare the
     first eligible diver (player-nr order in both engines) and pick the first when two divers
     remain. The engine's CLIENT_PLAYER_CHOICE handler in bb2020 / bb2025 StepCatchScatterThrowIn

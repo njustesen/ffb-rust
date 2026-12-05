@@ -1579,12 +1579,20 @@ impl Agent for RandomAgent {
             Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. })
                 if reason == "pileDriver" =>
             {
-                let best = eligible_players.iter().min_by_key(|pid| {
-                    gs.game.field_model.player_coordinate(pid)
-                        .map(|c| (c.x, c.y))
-                        .unwrap_or((i32::MAX, i32::MAX))
-                });
-                Action::SelectPlayer { player_id: best.cloned().unwrap_or_default() }
+                // R3.2b: under `--coverage-bias` DECLINE (empty selection, zero draws): Java
+                // StepEndBlocking `:81` sets usePileDriver = false and `:373` pushes no Pile Driver
+                // foul, the branch the default answer never takes. ParityRunner's PILE_DRIVER arm
+                // mirrors it.
+                if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
+                    Action::SelectPlayer { player_id: String::new() }
+                } else {
+                    let best = eligible_players.iter().min_by_key(|pid| {
+                        gs.game.field_model.player_coordinate(pid)
+                            .map(|c| (c.x, c.y))
+                            .unwrap_or((i32::MAX, i32::MAX))
+                    });
+                    Action::SelectPlayer { player_id: best.cloned().unwrap_or_default() }
+                }
             }
             Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. })
                 if reason == "PICK_ME_UP" =>

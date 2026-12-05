@@ -1989,6 +1989,11 @@ public class ParityRunner {
                     }
                 }
                 sortPlayersByCoordinate(pdCands, game.getFieldModel());
+                // R3.2b: under --coverage-bias DECLINE (null), zero draws: StepEndBlocking :81 sets
+                // usePileDriver = false and pushes no Pile Driver foul; random_agent.rs mirrors it.
+                if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f) {
+                    pdCands.clear();
+                }
                 comm.clearCaptured();
                 comm.sendPileDriver(pdCands.isEmpty() ? null : pdCands.get(0).getId());
                 injectCaptured(dialog, game, gameState);
