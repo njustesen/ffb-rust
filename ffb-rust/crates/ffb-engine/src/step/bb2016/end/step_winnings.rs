@@ -1,118 +1,157 @@
 /// 1:1 translation of `com.fumbbl.ffb.server.step.bb2016.end.StepWinnings`.
 ///
-/// Step in end game sequence to roll winnings (BB2016).
+/// Step in end game sequence to roll winnings (BB2016), an `AbstractStepWithReRoll`:
 /// - Rolls D6 for both teams; adds fame and +1 if tied/winning.
-/// - Admin mode: if the winning team's roll is under 3, the whole roll (both teams) is redone
-///   automatically (Java: `StepWinnings.executeStep()` admin-mode reroll block).
-/// - Winner may re-roll via dialog (client-only, headless skips).
-/// - If team conceded illegally: transfer their winnings to the opposing team.
-/// - Emits ReportWinningsRoll twice (initial + concede adjustment).
-///
-/// client-only: DialogWinningsReRollParameter — winner re-roll choice requires dialog; headless skips.
-/// client-only: WINNINGS re-roll (AbstractStepWithReRoll) — coach triggers re-roll via dialog; headless skips.
-/// WinningsRoll GameEvent wired.
+/// - With a winner, shows `DialogWinningsReRollParameter` to the winning coach and waits for
+///   CLIENT_USE_RE_ROLL(WINNINGS, source): with a source only the winner's roll is redone.
+/// - Admin mode: if the winning team's roll is under 3, the roll is redone automatically and the
+///   dialog is hidden again.
+/// - If a team conceded illegally: its winnings go to the opposing team (second report).
+use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+use ffb_model::dialog::dialog_winnings_re_roll_parameter::DialogWinningsReRollParameter;
 use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
+use ffb_model::prompts::AgentPrompt;
 use ffb_model::util::rng::GameRng;
 use ffb_model::report::bb2016::report_winnings_roll::ReportWinningsRoll;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
+use crate::util::util_server_dialog::UtilServerDialog;
 
 /// Java: `StepWinnings` (bb2016/end).
-pub struct StepWinnings;
+#[derive(Default)]
+pub struct StepWinnings {
+    /// Java `getReRolledAction() == ReRolledActions.WINNINGS` (the only re-roll this step takes).
+    re_rolled: bool,
+    /// Java `getReRollSource() != null` (ReRollSources.WINNINGS).
+    re_roll_source: bool,
+}
 
 impl StepWinnings {
-    pub fn new() -> Self { Self }
+    pub fn new() -> Self { Self::default() }
 
-    /// Java: `rollWinnings()` — rolls D6 for both teams and applies base winnings.
-    fn roll_winnings(game: &mut Game, rng: &mut GameRng) -> (i32, i32) {
+    /// Java: `rollWinnings()`. On a re-roll only the winner rolls; the first roll shows the winner
+    /// the re-roll dialog.
+    fn roll_winnings(&self, game: &mut Game, rng: &mut GameRng) -> ReportWinningsRoll {
         let score_diff_home = game.game_result.home.score - game.game_result.away.score;
-        // Roll home
-        let roll_home = rng.d6();
-        let winnings_home = roll_home + game.game_result.home.fame + if score_diff_home >= 0 { 1 } else { 0 };
-        game.game_result.home.winnings = winnings_home * 10_000;
-        // Roll away
-        let roll_away = rng.d6();
-        let winnings_away = roll_away + game.game_result.away.fame + if score_diff_home <= 0 { 1 } else { 0 };
-        game.game_result.away.winnings = winnings_away * 10_000;
-        (roll_home, roll_away)
+        let mut roll_home = 0;
+        if !self.re_rolled || score_diff_home > 0 {
+            roll_home = rng.d6();
+            let mut winnings_home = roll_home + game.game_result.home.fame;
+            if score_diff_home >= 0 {
+                winnings_home += 1;
+            }
+            game.game_result.home.winnings = winnings_home * 10_000;
+        }
+        let mut roll_away = 0;
+        if !self.re_rolled || score_diff_home < 0 {
+            roll_away = rng.d6();
+            let mut winnings_away = roll_away + game.game_result.away.fame;
+            if score_diff_home <= 0 {
+                winnings_away += 1;
+            }
+            game.game_result.away.winnings = winnings_away * 10_000;
+        }
+        if !self.re_rolled {
+            if score_diff_home > 0 {
+                let team_id = game.team_home.id.clone();
+                UtilServerDialog::show_dialog(game, DialogParameter::WinningsReRoll(
+                    DialogWinningsReRollParameter { team_id: Some(team_id), old_roll: roll_home }), false);
+            }
+            if score_diff_home < 0 {
+                let team_id = game.team_away.id.clone();
+                UtilServerDialog::show_dialog(game, DialogParameter::WinningsReRoll(
+                    DialogWinningsReRollParameter { team_id: Some(team_id), old_roll: roll_away }), false);
+            }
+        }
+        ReportWinningsRoll::new(roll_home, game.game_result.home.winnings, roll_away, game.game_result.away.winnings)
     }
 
-    /// Java: `concedeWinnings()` — transfer winnings on illegal concede.
-    fn concede_winnings(game: &mut Game) {
+    /// Java: `concedeWinnings()` — an illegal concession hands the conceding team's winnings over.
+    fn concede_winnings(game: &mut Game) -> Option<ReportWinningsRoll> {
+        let mut report = None;
         if game.game_result.home.conceded && !game.conceded_legally {
             game.game_result.away.winnings += game.game_result.home.winnings;
             game.game_result.home.winnings = 0;
+            report = Some(ReportWinningsRoll::new(0, game.game_result.home.winnings, 0, game.game_result.away.winnings));
         }
         if game.game_result.away.conceded && !game.conceded_legally {
             game.game_result.home.winnings += game.game_result.away.winnings;
             game.game_result.away.winnings = 0;
+            report = Some(ReportWinningsRoll::new(0, game.game_result.home.winnings, 0, game.game_result.away.winnings));
         }
+        report
     }
 
     /// Java: `if (game.isAdminMode()) { if (((scoreDiffHome > 0) && (rollHome < 3))
     ///           || ((scoreDiffHome < 0) && (rollAway < 3))) { reportWinnings = rollWinnings(); } }`
-    /// True when the winning team rolled less than 3 in admin mode, triggering an automatic re-roll.
     fn admin_mode_should_reroll(admin_mode: bool, score_diff_home: i32, roll_home: i32, roll_away: i32) -> bool {
         admin_mode
             && ((score_diff_home > 0 && roll_home < 3) || (score_diff_home < 0 && roll_away < 3))
     }
 
-    fn execute_step(game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        let (mut roll_home, mut roll_away) = Self::roll_winnings(game, rng);
-        // Java: if (game.isAdminMode()) { roll winnings, reroll on a 1 or 2 --> ... <-- }
-        let score_diff_home = game.game_result.home.score - game.game_result.away.score;
-        if Self::admin_mode_should_reroll(game.admin_mode, score_diff_home, roll_home, roll_away) {
-            let (rh2, ra2) = Self::roll_winnings(game, rng);
-            roll_home = rh2;
-            roll_away = ra2;
+    fn execute_step(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        UtilServerDialog::hide_dialog(game);
+        let mut events = Vec::new();
+        if !self.re_rolled || self.re_roll_source {
+            let mut report = self.roll_winnings(game, rng);
+            if game.admin_mode {
+                // roll winnings, reroll on a 1 or 2 -->
+                let score_diff_home = game.game_result.home.score - game.game_result.away.score;
+                if Self::admin_mode_should_reroll(true, score_diff_home, report.winnings_roll_home, report.winnings_roll_away) {
+                    report = self.roll_winnings(game, rng);
+                }
+                // <--
+                UtilServerDialog::hide_dialog(game);
+            }
+            events.push(GameEvent::WinningsRoll {
+                team_id: game.team_home.id.clone(), base: game.game_result.home.fame,
+                roll: report.winnings_roll_home, total: game.game_result.home.winnings,
+            });
+            events.push(GameEvent::WinningsRoll {
+                team_id: game.team_away.id.clone(), base: game.game_result.away.fame,
+                roll: report.winnings_roll_away, total: game.game_result.away.winnings,
+            });
+            game.report_list.add(report);
         }
-        // Capture winnings after roll, before concession transfer
-        let home_id = game.team_home.id.clone();
-        let away_id = game.team_away.id.clone();
-        let winnings_home_initial = game.game_result.home.winnings;
-        let winnings_away_initial = game.game_result.away.winnings;
-        let fame_home = game.game_result.home.fame;
-        let fame_away = game.game_result.away.fame;
-        // Java: getResult().addReport(reportWinnings) — initial roll report
-        game.report_list.add(ReportWinningsRoll::new(roll_home, winnings_home_initial, roll_away, winnings_away_initial));
-        // client-only: DialogWinningsReRollParameter shown to winning coach — headless skips re-roll
-        Self::concede_winnings(game);
-        // Java: getResult().addReport(concedeWinnings()) — concede transfer report (if any)
-        let concede_home = game.game_result.home.winnings;
-        let concede_away = game.game_result.away.winnings;
-        if concede_home != winnings_home_initial || concede_away != winnings_away_initial {
-            game.report_list.add(ReportWinningsRoll::new(0, concede_home, 0, concede_away));
+        let mut out = match &game.dialog_parameter {
+            None => {
+                if let Some(report) = Self::concede_winnings(game) {
+                    game.report_list.add(report);
+                }
+                StepOutcome::next()
+            }
+            Some(DialogParameter::WinningsReRoll(p)) => StepOutcome::cont().with_prompt(AgentPrompt::WinningsReRoll {
+                team_id: p.team_id.clone().unwrap_or_default(),
+                old_roll: p.old_roll,
+            }),
+            Some(_) => StepOutcome::cont(),
+        };
+        for e in events {
+            out = out.with_event(e);
         }
-        StepOutcome::next()
-            .with_event(GameEvent::WinningsRoll {
-                team_id: home_id.clone(),
-                base: fame_home,
-                roll: roll_home,
-                total: winnings_home_initial,
-            })
-            .with_event(GameEvent::WinningsRoll {
-                team_id: away_id.clone(),
-                base: fame_away,
-                roll: roll_away,
-                total: winnings_away_initial,
-            })
+        out
     }
-}
-
-impl Default for StepWinnings {
-    fn default() -> Self { Self::new() }
 }
 
 impl Step for StepWinnings {
     fn id(&self) -> StepId { StepId::Winnings }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        Self::execute_step(game, rng)
+        self.execute_step(game, rng)
     }
 
-    fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        Self::execute_step(game, rng)
+    /// Java `AbstractStepWithReRoll.handleCommand`: CLIENT_USE_RE_ROLL sets the re-rolled action
+    /// and its source, then EXECUTE_STEP.
+    fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        match action {
+            Action::UseReRoll { use_reroll } => {
+                self.re_rolled = true;
+                self.re_roll_source = *use_reroll;
+                self.execute_step(game, rng)
+            }
+            _ => StepOutcome::cont(),
+        }
     }
 
     fn set_parameter(&mut self, _param: &StepParameter) -> bool { false }
@@ -124,6 +163,8 @@ impl Step for StepWinnings {
 mod tests {
     use super::*;
     use crate::step::framework::{StepAction, test_team};
+    use ffb_model::prompts::AgentPrompt;
+    use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
     use ffb_model::enums::Rules;
 
     fn make_game(home_score: i32, away_score: i32) -> Game {
@@ -153,7 +194,10 @@ mod tests {
         let mut game = make_game(3, 1);
         game.game_result.home.conceded = true;
         game.conceded_legally = false;
-        StepWinnings::new().start(&mut game, &mut GameRng::new(42));
+        let mut step = StepWinnings::new();
+        let mut rng = GameRng::new(42);
+        step.start(&mut game, &mut rng);
+        step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
         assert_eq!(game.game_result.home.winnings, 0);
         assert!(game.game_result.away.winnings > 0);
     }
@@ -163,7 +207,10 @@ mod tests {
         let mut game = make_game(1, 3);
         game.game_result.away.conceded = true;
         game.conceded_legally = false;
-        StepWinnings::new().start(&mut game, &mut GameRng::new(42));
+        let mut step = StepWinnings::new();
+        let mut rng = GameRng::new(42);
+        step.start(&mut game, &mut rng);
+        step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
         assert_eq!(game.game_result.away.winnings, 0);
         assert!(game.game_result.home.winnings > 0);
     }
@@ -246,11 +293,55 @@ mod tests {
         let mut game = make_game(3, 1);
         game.game_result.home.conceded = true;
         game.conceded_legally = false;
-        StepWinnings::new().start(&mut game, &mut GameRng::new(42));
+        let mut step = StepWinnings::new();
+        let mut rng = GameRng::new(42);
+        step.start(&mut game, &mut rng);
+        step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
         // Should have at least 2 WINNINGS_ROLL reports (initial + concede transfer)
         let count = game.report_list.get_reports().iter()
             .filter(|r| r.get_id() == ReportId::WINNINGS_ROLL)
             .count();
         assert!(count >= 2, "illegal concede should add a second ReportWinningsRoll, got {}", count);
+    }
+
+    /// Java StepWinnings.rollWinnings:99-107: with a winner, the winning team is shown
+    /// DialogWinningsReRollParameter and the step waits (no NEXT_STEP, no concession yet).
+    #[test]
+    fn a_winner_is_asked_to_keep_or_re_roll() {
+        let mut game = make_game(2, 1);
+        let out = StepWinnings::new().start(&mut game, &mut GameRng::new(3));
+        assert!(matches!(out.action, StepAction::Continue));
+        assert!(matches!(&out.prompt, Some(AgentPrompt::WinningsReRoll { team_id, .. }) if *team_id == game.team_home.id));
+        assert!(matches!(game.dialog_parameter, Some(DialogParameter::WinningsReRoll(_))));
+    }
+
+    /// Java StepWinnings.executeStep:53-55 + rollWinnings:81-98: CLIENT_USE_RE_ROLL with a source
+    /// rolls the winner again (one die) and leaves the loser's winnings as they were.
+    #[test]
+    fn a_re_roll_rolls_only_the_winner() {
+        let mut game = make_game(1, 2);
+        let mut step = StepWinnings::new();
+        let mut rng = GameRng::new(5);
+        step.start(&mut game, &mut rng);
+        let home_before = game.game_result.home.winnings;
+        let calls = rng.call_count;
+        let out = step.handle_command(&Action::UseReRoll { use_reroll: true }, &mut game, &mut rng);
+        assert!(matches!(out.action, StepAction::NextStep));
+        assert_eq!(rng.call_count, calls + 1, "one die, the winner's");
+        assert_eq!(game.game_result.home.winnings, home_before);
+        assert!(game.dialog_parameter.is_none());
+    }
+
+    /// Java: CLIENT_USE_RE_ROLL with no source keeps the roll: no die, NEXT_STEP.
+    #[test]
+    fn keeping_the_roll_rolls_nothing() {
+        let mut game = make_game(2, 1);
+        let mut step = StepWinnings::new();
+        let mut rng = GameRng::new(5);
+        step.start(&mut game, &mut rng);
+        let before = (game.game_result.home.winnings, game.game_result.away.winnings, rng.call_count);
+        let out = step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
+        assert!(matches!(out.action, StepAction::NextStep));
+        assert_eq!((game.game_result.home.winnings, game.game_result.away.winnings, rng.call_count), before);
     }
 }

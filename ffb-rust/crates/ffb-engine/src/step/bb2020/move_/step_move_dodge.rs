@@ -28,10 +28,8 @@ use ffb_mechanics::modifiers::dodge_context::DodgeContext;
 ///   1. Skill re-roll (Dodge — property canRerollDodge) — auto-used
 ///   2. Team Re-Roll token (TRR) — offered via ReRollOffer prompt
 ///
-/// client-only: BreakTackle / canAddStrengthToDodge dialog — headless skips
-/// client-only: canChooseToIgnoreDodgeModifierAfterRoll dialog — headless skips
-/// client-only: ArmBar (DialogPlayerChoiceParameter) — headless skips
-/// client-only: DivingTackle pre-roll check / dtRerollAsked — headless skips
+/// Break Tackle / canAddStrengthToDodge, the ignore-modifier choice, Arm Bar and the Diving
+/// Tackle pre-roll offer (dtRerollAsked) are ported in the body below.
 /// STAND_FIRM_NO_DROP_ON_FAILED_DODGE game option → wired in execute_step (final fail path only).
 /// isDodging guard, SteadyFootingContext publish on failDodge, re-roll infra, and DodgeModifierFactory are wired.
 /// failDodge: SteadyFootingContext(InjuryTypeDropDodge) published — corrected from InjuryTypeFallDown

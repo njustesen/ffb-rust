@@ -846,7 +846,7 @@ pub fn make_step_for(id: StepId, rules: Rules) -> Box<dyn Step> {
             // maths and `winningsRoll` was absent from the report stream across all 8,700 bb2016
             // games (`winnings` showed 32,997 of 33,000 instead).
             StepId::Winnings =>
-                return Box::new(crate::step::bb2016::end::step_winnings::StepWinnings),
+                return Box::new(crate::step::bb2016::end::step_winnings::StepWinnings::new()),
             StepId::PlayerLoss =>
                 return Box::new(crate::step::bb2016::end::step_player_loss::StepPlayerLoss::new()),
             StepId::Mvp =>

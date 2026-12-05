@@ -1813,6 +1813,9 @@ impl Agent for RandomAgent {
             // 50k treasury.)
             Some(AgentPrompt::PettyCash { team_id, .. }) =>
                 Action::PettyCash { home: *team_id == gs.game.team_home.id, amount: 0 },
+            // Java ParityRunner WINNINGS_RE_ROLL case: CLIENT_USE_RE_ROLL(WINNINGS, null), keep the
+            // roll. No RNG consumed.
+            Some(AgentPrompt::WinningsReRoll { .. }) => Action::UseReRoll { use_reroll: false },
             // AgentPrompt::SwarmingPlayers is (mis)named — in the live engine it is emitted ONLY by
             // StepCatchScatterThrowIn::diving_catch as the DIVING CATCH declaration dialog (Java
             // DialogParameterDivingCatch), NOT by StepSwarming. The step advances its DivingCatchPhase

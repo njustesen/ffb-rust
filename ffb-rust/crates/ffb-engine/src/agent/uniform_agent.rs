@@ -510,6 +510,8 @@ impl Agent for UniformAgent {
             // BloodlustAction: a genuine binary choice (switch action after failed blood lust,
             // or don't) — sampled uniformly rather than left as an Acknowledge no-op.
             Some(AgentPrompt::BloodlustAction { .. }) => Action::BloodlustAction { change: self.pick_bool() },
+            // Winnings re-roll: keep or re-roll, a genuine binary choice.
+            Some(AgentPrompt::WinningsReRoll { .. }) => Action::UseReRoll { use_reroll: self.pick_bool() },
             // Genuinely single-valid-response / informational prompts: Acknowledge is the only
             // legal action, not a shortcut.
             Some(AgentPrompt::KickoffReturn { .. })

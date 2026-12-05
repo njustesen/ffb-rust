@@ -356,6 +356,13 @@ pub enum AgentPrompt {
         team_id: String,
         amount: i32,
     },
+    /// Java `DialogWinningsReRollParameter(teamId, oldRoll)` (bb2016 StepWinnings): the winning
+    /// coach keeps the winnings roll or re-rolls it, answered with CLIENT_USE_RE_ROLL(WINNINGS,
+    /// source) = `Action::UseReRoll { use_reroll }` (true = source WINNINGS, re-roll).
+    WinningsReRoll {
+        team_id: String,
+        old_roll: i32,
+    },
     /// Java `DialogUseInducementParameter(teamId, inducementTypes)` (StepInitInducement): the coach
     /// answers CLIENT_USE_INDUCEMENT with one of the types (`Action::UseInducement`) or declines
     /// (`Action::Acknowledge`, Java's null type).

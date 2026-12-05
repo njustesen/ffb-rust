@@ -26,7 +26,7 @@ use ffb_mechanics::modifiers::pickup_context::PickupContext;
 ///   2. Team Re-Roll token (TRR) — offered via ReRollOffer prompt
 ///
 /// secureTheBall: set from PlayerAction::SecureTheBall — uses agility 2 for minimum roll, skips skill reroll, publishes EndPlayerAction(true) on success.
-/// client-only: CLIENT_PICK_UP_CHOICE (Trickster optional path) — dialog is client-side; headless skips.
+/// CLIENT_PICK_UP_CHOICE (Trickster optional path, the dialog is StepTrickster's) sets attemptPickUp.
 pub struct StepPickUp {
     /// Java: fGotoLabelOnFailure
     pub goto_label_on_failure: String,
@@ -78,7 +78,12 @@ impl Step for StepPickUp {
                 self.re_roll_state.re_roll_source = None;
                 self.execute_step(game, rng)
             }
-            // UseReRoll { true } and any other command (e.g. PickUpChoice) → execute
+            // Java :128-131: CLIENT_PICK_UP_CHOICE sets attemptPickUp, then EXECUTE_STEP.
+            Action::PickUpChoice { pick_up } => {
+                self.attempt_pick_up = *pick_up;
+                self.execute_step(game, rng)
+            }
+            // UseReRoll { true } and any other command → execute
             _ => self.execute_step(game, rng),
         }
     }
@@ -402,6 +407,20 @@ mod tests {
         step.attempt_pick_up = false;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java StepPickUp:128-131: CLIENT_PICK_UP_CHOICE carries the coach's answer into
+    /// attemptPickUp; a "pick up" answer on the optional path rolls the pick-up.
+    #[test]
+    fn pick_up_choice_command_sets_attempt_pick_up() {
+        let mut game = make_game();
+        add_player_at_ball(&mut game, "p1");
+        let mut step = StepPickUp::new("fail".into());
+        step.optional_pick_up = true;
+        let mut rng = GameRng::new(0);
+        step.handle_command(&Action::PickUpChoice { pick_up: true }, &mut game, &mut rng);
+        assert!(step.attempt_pick_up);
+        assert!(rng.call_count >= 1, "the pick-up is rolled");
     }
 
     #[test]

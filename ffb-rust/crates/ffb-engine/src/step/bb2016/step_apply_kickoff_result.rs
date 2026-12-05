@@ -427,8 +427,8 @@ impl StepApplyKickoffResult {
             let coord = game.field_model.player_coordinate(hit_id)
                 .unwrap_or(FieldCoordinate::new(0, 0));
             // Java: startCoordinate = new FieldCoordinate(rollXCoordinate(), 0|14) for the
-            // THROW_A_ROCK animation (rollXCoordinate = rollDice(26)-1). Headless skips the
-            // animation, but the d26 roll MUST be consumed to keep the RNG stream aligned
+            // THROW_A_ROCK animation (rollXCoordinate = rollDice(26)-1). The animation is for the
+            // client (bb2016 is not served to the GUI), but the d26 roll MUST be consumed to keep the RNG stream aligned
             // (amazon bb2016 seed9 pregame: Rust was 1 die short here → later pass desync).
             let _ = rng.die(26);
             // Java: `UtilServerInjury.dropPlayer(this, player, ApothecaryMode.HOME|AWAY)` -- the
