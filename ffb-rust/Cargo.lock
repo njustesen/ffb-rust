@@ -645,6 +645,7 @@ dependencies = [
  "rand_xoshiro",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 1.0.69",
 ]
 

@@ -40,6 +40,10 @@ pub struct GameCache {
     game_state_by_id: HashMap<i64, GameState>,
     /// Java: `fGameIdByName`
     game_id_by_name: HashMap<String, i64>,
+    /// Java: `fServer.getFortuna()` -- the server's one Fortuna behind every game's
+    /// `DiceRoller`. `None` for a cache built without a server (tests): the engine's seeded
+    /// stream then rolls.
+    fortuna: Option<std::sync::Arc<std::sync::Mutex<ffb_engine::util::rng::fortuna::Fortuna>>>,
 }
 
 impl GameCache {
@@ -48,7 +52,22 @@ impl GameCache {
         Self {
             game_state_by_id: HashMap::new(),
             game_id_by_name: HashMap::new(),
+            fortuna: None,
         }
+    }
+
+    /// The server's Fortuna (`new GameCache(server)` keeps the server).
+    pub fn set_fortuna(&mut self, fortuna: std::sync::Arc<std::sync::Mutex<ffb_engine::util::rng::fortuna::Fortuna>>) {
+        self.fortuna = Some(fortuna);
+    }
+
+    /// Java `DiceRoller.rollDice`: `getGameState().getServer().getFortuna().getDieRoll(..)`,
+    /// as the die source a game's engine draws from.
+    pub fn die_source(&self) -> Option<Box<dyn ffb_model::util::rng::DieSource>> {
+        self.fortuna.as_ref().map(|f| {
+            Box::new(ffb_engine::util::rng::fortuna::SharedFortuna(std::sync::Arc::clone(f)))
+                as Box<dyn ffb_model::util::rng::DieSource>
+        })
     }
 
     /// Java: `getGameStateById(long)`
@@ -492,6 +511,23 @@ mod tests {
     fn unknown_id_returns_none() {
         let cache = GameCache::new();
         assert!(cache.get_game_state_by_id(999).is_none());
+    }
+
+    /// DiceRoller.rollDice(int):44,54: a game's dice come from the server's Fortuna; the
+    /// started engine draws its pregame dice from it (Fortuna's byte count moves, the seeded
+    /// stream's call count is the source's).
+    #[test]
+    fn a_started_game_rolls_on_the_servers_fortuna() {
+        use ffb_engine::util::rng::fortuna::Fortuna;
+        use std::sync::{Arc, Mutex};
+        let fortuna = Arc::new(Mutex::new(Fortuna::seeded([1u8; 32])));
+        let mut cache = GameCache::new();
+        assert!(cache.die_source().is_none());
+        cache.set_fortuna(Arc::clone(&fortuna));
+        let mut source = cache.die_source().expect("source");
+        let mut twin = Fortuna::seeded([1u8; 32]);
+        assert_eq!(source.get_die_roll(6), twin.get_die_roll(6));
+        assert!(fortuna.lock().unwrap().get_number_of_bytes() > 0);
     }
 
     fn team(id: &str, coach: &str, player_ids: &[&str]) -> Team {

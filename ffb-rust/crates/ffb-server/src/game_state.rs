@@ -78,12 +78,21 @@ impl GameState {
     /// `GameCache.addTeamToGame`: hands the joined `Game` to the engine, which pushes the
     /// edition's `StartGame` sequence and runs to the first prompt.
     pub fn start_joined_game(&mut self, seed: u64) {
+        self.start_joined_game_with_source(seed, None);
+    }
+
+    /// As `start_joined_game`, the dice from `source` (the server's Fortuna) when given.
+    pub fn start_joined_game_with_source(
+        &mut self,
+        seed: u64,
+        source: Option<Box<dyn ffb_model::util::rng::DieSource>>,
+    ) {
         let mut game = std::mem::replace(
             &mut self.pending_game,
             new_server_game(),
         );
         game.id = self.game_id as u64;
-        self.driver = Some(DriverGameState::start_joined_game(game, seed));
+        self.driver = Some(DriverGameState::start_joined_game_with_source(game, seed, source));
     }
 
     /// Java: `getId()`
@@ -120,6 +129,14 @@ impl GameState {
     pub fn start_game(&mut self, home: Team, away: Team, rules: Rules, seed: u64) {
         let driver = DriverGameState::new(home, away, rules, seed);
         self.driver = Some(driver);
+    }
+
+    /// The engine's dice from `source` (the server's Fortuna) from now on; nothing without a
+    /// started engine or a source.
+    pub fn set_die_source(&mut self, source: Option<Box<dyn ffb_model::util::rng::DieSource>>) {
+        if let (Some(driver), Some(source)) = (self.driver.as_mut(), source) {
+            driver.rng.set_source(source);
+        }
     }
 
     /// Java: `generateCommandNr()`

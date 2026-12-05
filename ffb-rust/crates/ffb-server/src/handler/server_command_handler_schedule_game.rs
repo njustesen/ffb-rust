@@ -67,8 +67,10 @@ impl ServerCommandHandlerScheduleGame {
         };
 
         let mut gc = self.game_cache.lock().unwrap();
+        let source = gc.die_source();
         if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
             gs.start_game(team_home, team_away, Rules::Bb2025, seed());
+            gs.set_die_source(source);
         }
     }
 }

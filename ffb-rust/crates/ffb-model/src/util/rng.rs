@@ -45,18 +45,97 @@ fn die_at_positions() -> &'static [u64] {
 /// Die rolls use rejection sampling: threshold = u64::MAX - (u64::MAX % sides);
 /// accept only if raw u64 < threshold; result = raw % sides + 1.
 /// This matches Java's getDieRoll(int s) exactly.
+///
+/// It also stands in for the server's `DiceRoller` (DiceRoller.java): the test rolls a coach
+/// queues with `/roll` come first, per dice category, and a `DieSource` (the server's Fortuna)
+/// can replace the seeded stream, as `Fortuna.setDelegate` replaces Fortuna in the other
+/// direction for parity runs.
 pub struct GameRng {
     inner: Xoshiro256StarStar,
     pub call_count: u64,
+    /// The die source when it is not the seeded Xoshiro stream (the server's Fortuna).
+    source: Option<Box<dyn DieSource>>,
+    /// Java `DiceRoller.testRolls`: category name -> queued test rolls, in order.
+    test_rolls: Vec<(String, Vec<i32>)>,
 }
+
+/// A die source other than the seeded stream: Java `DiceRoller` reading
+/// `getServer().getFortuna().getDieRoll(sides)`.
+pub trait DieSource: Send {
+    fn get_die_roll(&mut self, sides: i32) -> i32;
+}
+
+/// Java `DiceCategory.name` of the plain category (`new DiceCategory()`).
+pub const GENERAL_DICE_CATEGORY: &str = "General";
 
 impl GameRng {
     pub fn new(seed: u64) -> Self {
-        GameRng { inner: Xoshiro256StarStar::seed_from_u64(seed), call_count: 0 }
+        GameRng { inner: Xoshiro256StarStar::seed_from_u64(seed), call_count: 0, source: None, test_rolls: Vec::new() }
+    }
+
+    /// Dice from `source` from now on (the server's Fortuna).
+    pub fn set_source(&mut self, source: Box<dyn DieSource>) {
+        self.source = Some(source);
+    }
+
+    /// Java `DiceRoller.addTestRoll(roll)` / `addTestRoll(category)`: queue a test roll.
+    pub fn add_test_roll(&mut self, category: &str, roll: i32) {
+        match self.test_rolls.iter_mut().find(|(name, _)| name == category) {
+            Some((_, list)) => list.push(roll),
+            None => self.test_rolls.push((category.to_string(), vec![roll])),
+        }
+    }
+
+    /// Java `DiceRoller.getTestRolls()`.
+    pub fn test_rolls(&self) -> &[(String, Vec<i32>)] {
+        &self.test_rolls
+    }
+
+    /// Java `DiceRoller.clearTestRolls()`.
+    pub fn clear_test_rolls(&mut self) {
+        self.test_rolls.clear();
+    }
+
+    /// Java `DiceRoller.rollDice(int)` / `rollDice(DiceCategory)`'s queue: test rolls are taken
+    /// from the front; one larger than the die is dropped and the next is tried.
+    fn take_test_roll(&mut self, category: &str, sides: u32) -> Option<i32> {
+        let (_, list) = self.test_rolls.iter_mut().find(|(name, _)| name == category)?;
+        while !list.is_empty() {
+            let roll = list.remove(0);
+            if roll <= sides as i32 {
+                return Some(roll);
+            }
+        }
+        None
+    }
+
+    /// Java `DiceRoller.rollDice(DiceCategory)`: the category's test rolls, then
+    /// `rollDice(category.diceType())`.
+    pub fn roll_category(&mut self, category: &str, dice_type: u32) -> i32 {
+        if !self.test_rolls.is_empty() {
+            if let Some(roll) = self.take_test_roll(category, dice_type) {
+                return roll;
+            }
+        }
+        self.die(dice_type)
     }
 
     /// Roll n-sided die (1..=sides) using rejection sampling.
+    /// Java `DiceRoller.rollDice(int)`: the "General" test rolls first, then the die source.
     pub fn die(&mut self, sides: u32) -> i32 {
+        if !self.test_rolls.is_empty() {
+            if let Some(roll) = self.take_test_roll(GENERAL_DICE_CATEGORY, sides) {
+                return roll;
+            }
+        }
+        if let Some(source) = self.source.as_mut() {
+            let result = source.get_die_roll(sides as i32);
+            self.call_count += 1;
+            if dice_trace_enabled() {
+                eprintln!("DICE_TRACE pos={} sides={} result={}", self.call_count, sides, result);
+            }
+            return result;
+        }
         let s = sides as u64;
         let threshold = u64::MAX - (u64::MAX % s);
         loop {
@@ -174,6 +253,55 @@ mod tests {
         // both ends distinguishes this from the old mapping rather than merely bounding it.
         assert_eq!(lo, 0, "x must be able to reach 0; `die(24)` starts at 1");
         assert_eq!(hi, 25, "x must be able to reach 25; `die(24)` stops at 24");
+    }
+
+    /// DiceRoller.rollDice(int):45-53: General test rolls come first, a roll above the die is
+    /// dropped and the next one tried; once the queue is empty the stream resumes untouched.
+    #[test]
+    fn general_test_rolls_come_first_and_oversized_ones_are_dropped() {
+        let mut plain = GameRng::new(3);
+        let expected = plain.d6();
+        let mut rng = GameRng::new(3);
+        rng.add_test_roll(GENERAL_DICE_CATEGORY, 9);
+        rng.add_test_roll(GENERAL_DICE_CATEGORY, 4);
+        assert_eq!(rng.d6(), 4);
+        assert_eq!(rng.call_count, 0, "a test roll draws nothing from the stream");
+        assert_eq!(rng.d6(), expected);
+    }
+
+    /// DiceRoller.rollDice(DiceCategory):73-85: the category's queue, then rollDice(diceType),
+    /// which still reads the General queue.
+    #[test]
+    fn a_category_roll_reads_its_queue_then_the_general_one() {
+        let mut rng = GameRng::new(3);
+        rng.add_test_roll("Block", 6);
+        rng.add_test_roll(GENERAL_DICE_CATEGORY, 2);
+        assert_eq!(rng.roll_category("Block", 6), 6);
+        assert_eq!(rng.roll_category("Block", 6), 2);
+        rng.add_test_roll("Direction", 3);
+        assert_eq!(rng.d8(), {
+            let mut fresh = GameRng::new(3);
+            fresh.d8()
+        }, "a plain die never reads another category's queue");
+        rng.clear_test_rolls();
+        assert!(rng.test_rolls().is_empty());
+    }
+
+    struct Fixed(i32);
+    impl DieSource for Fixed {
+        fn get_die_roll(&mut self, sides: i32) -> i32 {
+            self.0.min(sides)
+        }
+    }
+
+    /// DiceRoller.rollDice(int):54: `fortuna.getDieRoll(pType)` once no test roll applies.
+    #[test]
+    fn a_source_replaces_the_seeded_stream() {
+        let mut rng = GameRng::new(3);
+        rng.set_source(Box::new(Fixed(5)));
+        assert_eq!(rng.d6(), 5);
+        assert_eq!(rng.d3(), 3);
+        assert_eq!(rng.call_count, 2);
     }
 
     /// The x die consumes exactly one draw, which is why D3 could not desync the shared stream.

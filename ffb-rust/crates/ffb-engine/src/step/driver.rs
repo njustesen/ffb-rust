@@ -1084,8 +1084,21 @@ impl DriverGameState {
     /// edition's `StartGame` sequence and `startNextStep()`. Unlike `new_full_pregame` no
     /// CLIENT_START_GAME is synthesized -- the connected clients send their own.
     pub fn start_joined_game(game: Game, seed: u64) -> Self {
+        Self::start_joined_game_with_source(game, seed, None)
+    }
+
+    /// As `start_joined_game`, with the dice from `source` when given (Java: the server's
+    /// `DiceRoller` reads `getServer().getFortuna()`), from the first pregame die on.
+    pub fn start_joined_game_with_source(
+        game: Game,
+        seed: u64,
+        source: Option<Box<dyn ffb_model::util::rng::DieSource>>,
+    ) -> Self {
         let rules = game.rules;
         let mut gs = DriverGameState::from_game(game, seed);
+        if let Some(source) = source {
+            gs.rng.set_source(source);
+        }
         gs.initial_hash = state_hash(&gs.game);
         let seq = match rules {
             Rules::Bb2016 => crate::step::generator::bb2016::start_game::StartGame::build_sequence(),

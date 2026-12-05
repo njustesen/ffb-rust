@@ -5,14 +5,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use ffb_engine::util::rng::fortuna::Fortuna;
 
-/// Java: `NetworkEntropySource.getEntropy()` always mixes in `System.currentTimeMillis()`
-/// twice (before and after probing endpoints) and hard-codes pool 0 as the target —
-/// Java's `Fortuna.addEntropy(byte)` internally cycles through pools itself, but this
-/// crate's `Fortuna::add_entropy` takes an explicit `pool_index` (a divergence already
-/// present from an earlier translation phase); pool 0 is used here as the simplest
-/// faithful choice until that divergence is reconciled.
-const ENTROPY_POOL_INDEX: usize = 0;
-
 pub struct ServerNetworkEntropyTask {
     pub endpoints: Vec<String>,
 }
@@ -45,7 +37,8 @@ impl ServerNetworkEntropyTask {
     /// the guard always passes and this always feeds Fortuna.
     pub fn run(&self, fortuna: &Arc<Mutex<Fortuna>>) {
         let entropy_byte = self.get_entropy();
-        fortuna.lock().unwrap().add_entropy(ENTROPY_POOL_INDEX, entropy_byte);
+        // Java `Fortuna.addEntropy(byte)` picks the pool itself (it cycles through all 32).
+        fortuna.lock().unwrap().add_entropy(entropy_byte);
     }
 
     /// Java: `NetworkEntropySource.getEntropy()`.
@@ -97,9 +90,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn run_feeds_fortuna_pool_zero() {
+    fn run_feeds_fortuna() {
         let task = ServerNetworkEntropyTask::new();
-        let fortuna = Arc::new(Mutex::new(Fortuna::new()));
+        let fortuna = Arc::new(Mutex::new(Fortuna::seeded([0u8; 32])));
         task.run(&fortuna);
         // Fortuna has no public "byte count per pool" accessor; running once
         // more should not panic, which is the extent unit-testable without

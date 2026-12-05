@@ -459,12 +459,14 @@ impl ServerCommandHandlerJoinApproved {
         if let Some(gs) = taken.as_mut() {
             if !gs.is_started() {
                 // Java: `startGame` on a fresh game pushes the `StartGame` sequence and runs
-                // `startNextStep()` (the dice come from the server's own `DiceRoller`).
+                // `startNextStep()` (the dice come from the server's own `DiceRoller`, i.e. the
+                // server's Fortuna; the clock seed only matters for a cache with no server).
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_nanos() as u64)
                     .unwrap_or(0);
-                gs.start_joined_game(seed);
+                let source = self.game_cache.lock().unwrap().die_source();
+                gs.start_joined_game_with_source(seed, source);
             }
             let _ = start_game(gs, false, &self.session_manager, db, false, None).await;
         }
