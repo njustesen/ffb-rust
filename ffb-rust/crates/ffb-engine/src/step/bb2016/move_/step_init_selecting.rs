@@ -458,8 +458,8 @@ impl StepInitSelecting {
     fn execute_step_inner(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         let label = self.goto_label_on_end.clone();
 
-        // no-op: headless engine has no turn timer; game.isTimeoutEnforced() always treated as false
-        if self.end_turn {
+        // Java :270-272: `if (game.isTimeoutEnforced() || fEndTurn)`.
+        if game.timeout_enforced || self.end_turn {
             return StepOutcome::goto(&label)
                 .publish(StepParameter::EndTurn(true));
         }

@@ -723,9 +723,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   PilingOn, TeamSetup, UseIgors, UseMortuaryAssistant); the 31 ModelChange kinds; Mascot and Pro
   re-roll sources refused; hired stars and mercenaries not forwarded (`serverAddPlayer` /
   `serverRemovePlayer`, factory `:1299`); `ServerCommandModelSync.transform(rules)`.
-- [~] **R5.3 Turn timer.** `util/util_server_timer.rs` is three no-ops: turn timer, timeout
+- [x] **R5.3 Turn timer.** `util/util_server_timer.rs` is three no-ops: turn timer, timeout
   possible, illegal procedure, time in the game state. Split 12-05 (25 Java call sites in 17
-  files):
+  files), closed 12-05 (a, b, c):
   - [x] **R5.3a** the timer itself. `UtilServerTimer` start / stop / sync ported
     (UtilServerTimer.java:14-45) on `Game::turn_time_started` (Java `GameState.fTurnTimeStarted`;
     on the Game like the additional assists, because the steps reach only the Game);
@@ -745,8 +745,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     `game.started`). Tests: dialog stop / restart, the Blitz! restart. Smoke 25 games (human v
     orc bb2025, amazon bb2020, dwarf bb2016, vampire bb2025 / bb2020): parity, reports,
     events, stacks 25/25.
-  - [ ] **R5.3c** timeout and illegal procedure: the client's timeout command, the
-    `timeoutEnforced` path, the task's `syncGameModel(WHISTLE)` when `timeoutPossible` flips.
+  - [x] **R5.3c** timeout and illegal procedure. **Done 12-05:** CLIENT_ILLEGAL_PROCEDURE was
+    already handled by the server (AbstractStep.handleIllegalProcedure); what was missing is the
+    consumer: no StepInitSelecting read `timeoutEnforced`. Now `if (timeoutEnforced || fEndTurn)`
+    in all three (bb2025 also publishes CHECK_FORGO for the timeout, :457-462). The time task
+    syncs the model when `timeoutPossible` flips (ServerGameTimeTask.java:29-31). The whistle
+    it passes is not sent: the server's model sync sends no sounds at all (R5.2). Tests: the
+    enforced timeout ends the turn (bb2025 with, bb2020 without CHECK_FORGO), the task syncs
+    after a flip. Smoke 15 games, three editions: parity, reports, events, stacks 15/15.
 - [ ] **R5.4 Persistence and resume.** `GameCache::queue_db_update` is called only from tests and
   writes an empty blob; `query_from_db` returns undecoded gzip; `GameState::init_from` reads
   Rust's own format with no step stack; `load_game_state_by_id` reads the cache only. Port the

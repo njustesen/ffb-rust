@@ -1021,7 +1021,8 @@ impl StepInitSelecting {
     fn execute_step(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         let label = &self.goto_label_on_end;
 
-        if self.end_turn {
+        // Java :422-424: `if (game.isTimeoutEnforced() || fEndTurn)`.
+        if game.timeout_enforced || self.end_turn {
             return StepOutcome::goto(label)
                 .publish(StepParameter::EndTurn(true))
         }
@@ -1695,6 +1696,18 @@ mod tests {
         let mut step = StepInitSelecting::new("end_label".into());
         step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
         assert!(game.stalling);
+    }
+
+    #[test]
+    fn an_enforced_timeout_ends_the_turn_without_check_forgo() {
+        // Java bb2020/shared/StepInitSelecting:422-424.
+        let mut game = make_game();
+        game.timeout_enforced = true;
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.goto_label.as_deref(), Some("end_label"));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(_))));
     }
 
     #[test]

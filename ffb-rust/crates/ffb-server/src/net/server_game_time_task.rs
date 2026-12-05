@@ -90,12 +90,11 @@ impl ServerGameTimeTask {
 
             if timeout_possible_before != timeout_possible_after {
                 // Java: `UtilServerGame.syncGameModel(gameState, null, null, SoundId.WHISTLE)`.
-                // Not wired from here yet (R5.3c): the model sync of the server lives in
-                // `util::server_game_sync`, which this task does not reach.
-                log::debug!(
-                    "game {} timeout_possible changed but UtilServerGame::sync_game_model is not yet ported",
-                    game_id
-                );
+                // The server's model sync sends no sounds yet (R5.2), so the whistle is missing.
+                let mut gc = game_cache.lock().unwrap();
+                if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
+                    crate::util::server_game_sync::sync_game(gs, session_manager);
+                }
             }
         }
     }
@@ -201,6 +200,35 @@ mod tests {
 
         let value: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
         assert_eq!(value["gameTime"], 60_000);
+    }
+
+    /// ServerGameTimeTask.java:25-31: when syncTime makes a timeout possible, the game model is
+    /// synced to the clients after the game time.
+    #[test]
+    fn tick_syncs_the_model_when_a_timeout_becomes_possible() {
+        let gc = Arc::new(Mutex::new(GameCache::new()));
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        let game_id = {
+            let mut cache = gc.lock().unwrap();
+            let id = cache.create_game_state();
+            let gs = cache.get_game_state_by_id_mut(id).unwrap();
+            gs.start_game(empty_team("home"), empty_team("away"), Rules::Bb2025, 1);
+            let g = gs.get_game_mut().unwrap();
+            g.started = Some(ffb_model::util::java_json::format_date_millis(1_000));
+            g.turn_mode = ffb_model::enums::TurnMode::Regular;
+            g.options.set("turntime", "2");
+            g.turn_time_started = 5_000;
+            id
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Coach".into(), ffb_model::model::ClientMode::PLAYER, true, vec![], tx);
+
+        ServerGameTimeTask::tick(&gc, &sm, 8_000);
+
+        assert!(gc.lock().unwrap().get_game_state_by_id(game_id).unwrap().get_game().unwrap().timeout_possible);
+        let first: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(first["netCommandId"], "serverGameTime");
+        assert!(rx.try_recv().is_ok(), "a model sync follows the game time");
     }
 
     #[test]

@@ -1087,6 +1087,13 @@ impl StepInitSelecting {
     fn execute_step(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         let label = &self.goto_label_on_end;
 
+        // Java :457-462: `if (game.isTimeoutEnforced() || fEndTurn)` -- an enforced timeout
+        // (AbstractStep.handleIllegalProcedure) ends the turn with CHECK_FORGO.
+        if game.timeout_enforced && !self.end_turn {
+            return StepOutcome::goto(label)
+                .publish(StepParameter::CheckForgo(true))
+                .publish(StepParameter::EndTurn(true));
+        }
         if self.end_turn {
             return StepOutcome::goto(label)
                 .publish(StepParameter::EndTurn(true))
@@ -1775,6 +1782,20 @@ mod tests {
         let mut game = make_game();
         let mut step = StepInitSelecting::new("end_label".into());
         let out = step.handle_command(&Action::EndTurn, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("end_label"));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(true))));
+    }
+
+    /// Java bb2025/shared/StepInitSelecting:457-462: an enforced timeout ends the turn (with
+    /// CHECK_FORGO) whatever the coach sent.
+    #[test]
+    fn an_enforced_timeout_ends_the_turn() {
+        let mut game = make_game();
+        game.timeout_enforced = true;
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
         assert_eq!(out.goto_label.as_deref(), Some("end_label"));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
