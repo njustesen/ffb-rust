@@ -104,8 +104,11 @@ impl StepBlitzTurn {
                 // constructor is (teamId, roll, amount); Rust's `new` is (team_id, amount, roll), so
                 // the two ints were SWAPPED here (nrOfPlayers carried the die, roll the limit; H.50).
                 game.report_list.add(ReportBlitzRoll::new(Some(blitzing_team_id.clone()), limit, roll));
-                // Java: pushCurrentStepOnStack(); Select.pushSequence(gameState, true)
-                let self_seq = vec![SequenceStep::new(StepId::BlitzTurn)];
+                // Java: pushCurrentStepOnStack(); Select.pushSequence(gameState, true). The step goes
+                // back with its label (the kick-off's BLITZ_TURN); Rust re-pushed it bare, which the
+                // step-stack digest saw (amazon bb2020 seed 1000178, step 30).
+                let self_seq = vec![SequenceStep::labelled(
+                    StepId::BlitzTurn, crate::step::generator::sequence::labels::BLITZ_TURN, Vec::new())];
                 let select_seq = Select::build_sequence(&SelectParams {
                     update_persistence: true,
                     is_blitz_move: false,
@@ -221,6 +224,8 @@ mod tests {
         assert!(game.blitz_turn_state.is_some());
         // Java: pushCurrentStepOnStack() + Select.pushSequence → two pushed sequences
         assert_eq!(out.pushes.len(), 2, "must push self_seq + select_seq");
+        // pushCurrentStepOnStack pushes the step itself, label and all.
+        assert_eq!(out.pushes[0][0].label.as_deref(), Some(crate::step::generator::sequence::labels::BLITZ_TURN));
 
         // limit = d3 + 3, so must be in range [4..6]
         let bts = game.blitz_turn_state.as_ref().unwrap();

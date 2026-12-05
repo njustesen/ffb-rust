@@ -21,8 +21,11 @@ SKILL_GREEN = re.compile(r"parity=(\d+)/\1 reports=(\d+)/\2 rc=0")
 VIEW_GREEN = re.compile(r"^OK .*CLIENT VIEW: (\d+) steps, \1 identical")
 
 
+UNHANDLED = re.compile(r"unhandled=(\d+)")
+
+
 def tally(label, files, marker, green_re, expect):
-    judged = green = 0
+    judged = green = unhandled = 0
     reds = []
     for f in files:
         for line in open(f, encoding="utf-8", errors="replace"):
@@ -33,8 +36,14 @@ def tally(label, files, marker, green_re, expect):
                 green += 1
             else:
                 reds.append("%s: %s" % (f, line.strip()[:300]))
-    status = "GREEN" if judged == expect and green == expect else "open"
-    print("%-6s judged %5d/%d  green %5d  red %d  %s" % (label, judged, expect, green, len(reds), status))
+            # FINISH_BACKLOG R1.2: dialogs ParityRunner left to the unseeded RandomStrategy
+            # (the workers append `unhandled=N`); any one fails the suite.
+            m = UNHANDLED.search(line)
+            if m:
+                unhandled += int(m.group(1))
+    status = "GREEN" if judged == expect and green == expect and unhandled == 0 else "open"
+    print("%-6s judged %5d/%d  green %5d  red %d  unhandled-dialogs %d  %s"
+          % (label, judged, expect, green, len(reds), unhandled, status))
     for r in reds[:30]:
         print("   RED", r)
     return status == "GREEN"

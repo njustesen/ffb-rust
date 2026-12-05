@@ -2574,6 +2574,17 @@ public class ParityRunner {
                 }
                 break;
 
+            // FINISH_BACKLOG R1.2: explicit deterministic answers, no longer UNHANDLED. They are
+            // RandomStrategy's own, which draw no random number: the first position (Raise
+            // Dead), the first keyword (Getting Even), every apothecary declined (multi-block).
+            // The Rust agents answer the same (random_agent / uniform_agent SelectPosition,
+            // SelectKeyword, UseApothecaries).
+            case SELECT_POSITION:
+            case SELECT_KEYWORD:
+            case USE_APOTHECARIES:
+                respondWithRandomStrategy(dialog, game, gameState);
+                break;
+
             // ── Default: fall back to RandomStrategy for truly rare dialogs ────
             // DEBUG: print dialog IDs to diagnose any remaining loops
             // Use RandomStrategy (non-seeded RANDOM) rather than simply clearing,
@@ -2586,25 +2597,30 @@ public class ParityRunner {
                 // silent nondeterminism for parity. Always log it so the discovery pass
                 // can promote it to an explicit deterministic case.
                 System.err.println("UNHANDLED_DIALOG: " + dialog.getId() + " turnMode=" + game.getTurnMode());
-                comm.clearCaptured();
-                RandomStrategy.respondToDialog(dialog, game, comm);
-                com.fumbbl.ffb.net.commands.ClientCommand captured = comm.getCapturedCommand();
-                if (captured != null) {
-                    String teamId = getDialogTeamId(dialog);
-                    try {
-                        if (teamId != null) {
-                            MatchRunner.injectForTeam(gameState, captured,
-                                teamId.equals(game.getTeamHome().getId()));
-                        } else {
-                            MatchRunner.inject(gameState, captured);
-                        }
-                    } catch (RuntimeException e) {
-                        game.setDialogParameter(null);
-                    }
-                } else {
-                    game.setDialogParameter(null);
-                }
+                respondWithRandomStrategy(dialog, game, gameState);
                 break;
+        }
+    }
+
+    /** RandomStrategy's answer to a dialog, injected for the dialog's team (or cleared). */
+    private void respondWithRandomStrategy(IDialogParameter dialog, Game game, GameState gameState) {
+        comm.clearCaptured();
+        RandomStrategy.respondToDialog(dialog, game, comm);
+        com.fumbbl.ffb.net.commands.ClientCommand captured = comm.getCapturedCommand();
+        if (captured != null) {
+            String teamId = getDialogTeamId(dialog);
+            try {
+                if (teamId != null) {
+                    MatchRunner.injectForTeam(gameState, captured,
+                        teamId.equals(game.getTeamHome().getId()));
+                } else {
+                    MatchRunner.inject(gameState, captured);
+                }
+            } catch (RuntimeException e) {
+                game.setDialogParameter(null);
+            }
+        } else {
+            game.setDialogParameter(null);
         }
     }
 

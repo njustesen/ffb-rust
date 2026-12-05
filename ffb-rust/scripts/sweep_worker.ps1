@@ -54,17 +54,20 @@ foreach ($line in (Get-Content $jobfile)) {
   $p.WaitForExit()
   # Scrape the verdict from BOTH streams, preferring the "games match" line; the REPORTS line
   # too, because report identity is the bar (§J) and a steps-only verdict hid 120 report diffs.
-  $v = $null; $rep = $null
+  $v = $null; $rep = $null; $unhandled = 0
   foreach ($g in @($out,"$out.err")) {
     if (Test-Path $g) {
       $c = Get-Content $g -ErrorAction SilentlyContinue
       $h = ($c | Where-Object {$_ -match '^PARITY: '} | Select-Object -Last 1)
       if ($h) { if (-not $v -or $h -match 'games match') { $v = $h } }
       if (-not $rep) { $rep = ($c | Where-Object {$_ -match '^REPORTS: '} | Select-Object -Last 1) }
+      # FINISH_BACKLOG R1.2: a dialog ParityRunner left to the unseeded RandomStrategy.
+      $unhandled += @($c | Where-Object {$_ -match 'UNHANDLED_DIALOG'}).Count
     }
   }
   if (-not $v) { $v = "NO VERDICT exit=" + $p.ExitCode }
   if ($rep) { $v = $v + "  " + $rep }
+  if ($unhandled -gt 0) { $v = $v + "  unhandled=" + $unhandled }
   $v = $v + "  seeds=" + $gs
   Add-Content $log ("{0,-34} {1,5}m  {2}" -f ("$race $ed @$sc"), [math]::Round(((Get-Date)-$t0).TotalMinutes,1), $v)
 }

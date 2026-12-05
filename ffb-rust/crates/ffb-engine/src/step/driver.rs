@@ -1636,14 +1636,10 @@ impl DriverGameState {
                 }
                 ReportId::KICKOFF_THROW_A_ROCK => {
                     if let Some(r) = any.downcast_ref::<ReportKickoffThrowARock>() {
-                        // bb2016's rock can hit a player on each team; one event per victim, and
-                        // one with no player when the rock misses everyone.
-                        if r.players_hit.is_empty() {
-                            out.push(GameEvent::KickoffThrowARock { player_id: None });
-                        }
-                        for pid in &r.players_hit {
-                            out.push(GameEvent::KickoffThrowARock { player_id: Some(pid.clone()) });
-                        }
+                        // One event per report, as the EVENTS verdict pairs them: bb2016's rock
+                        // can hit a player on each team in ONE report; the event names the first
+                        // (dwarf bb2016 seed 1000206: two victims gave two events to Java's one).
+                        out.push(GameEvent::KickoffThrowARock { player_id: r.players_hit.first().cloned() });
                     }
                 }
                 ReportId::BOMB_EXPLODES_AFTER_CATCH => {
@@ -2234,6 +2230,22 @@ mod tests {
         gs.game.report_list.add(ReportPlayerAction::new("home_03".into(), PlayerAction::GazeMove));
         let evs = gs.drain_report_events();
         assert_eq!(evs, vec![GameEvent::PlayerAction { player_id: "home_03".into(), action: PlayerAction::GazeMove }]);
+    }
+
+    /// One KickoffThrowARock event per ReportKickoffThrowARock, however many players the bb2016
+    /// rock hits (Java writes one report; the EVENTS verdict pairs one to one).
+    #[test]
+    fn a_rock_report_becomes_one_event_whatever_it_hits() {
+        use ffb_model::report::bb2016::report_kickoff_throw_a_rock::ReportKickoffThrowARock;
+        let mut gs = new_game(1);
+        gs.reports_evented = gs.game.report_list.size();
+        gs.game.report_list.add(ReportKickoffThrowARock::new(6, 6, vec!["h1".into(), "a1".into()]));
+        gs.game.report_list.add(ReportKickoffThrowARock::new(1, 2, vec![]));
+        let evs = gs.drain_report_events();
+        assert_eq!(evs, vec![
+            GameEvent::KickoffThrowARock { player_id: Some("h1".into()) },
+            GameEvent::KickoffThrowARock { player_id: None },
+        ]);
     }
 
     /// R2.2b: one ConfusionRoll event per ReportConfusionRoll, Take Root's included (it had none).

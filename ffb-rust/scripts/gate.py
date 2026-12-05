@@ -92,10 +92,13 @@ for g in gates:
     rr = re.search(r"REPORTS: (\d+)/(\d+)", r)
     ee = re.search(r"EVENTS: (\d+)/(\d+)", e)
     ss = re.search(r"STACK: (\d+)/(\d+)", s)
+    # FINISH_BACKLOG R1.2: a dialog ParityRunner left to the unseeded RandomStrategy is red.
+    unhandled = sum(1 for l in lines if "UNHANDLED_DIALOG" in l)
     green = bool(mm and mm.group(1) == mm.group(2) and (not rr or rr.group(1) == rr.group(2))
                  and (not ee or ee.group(1) == ee.group(2)) and (not ss or ss.group(1) == ss.group(2))
-                 and "JAVA-CRASH" not in v)
-    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}  {e}  {s}  seeds={seeds}", flush=True)
+                 and "JAVA-CRASH" not in v and unhandled == 0)
+    uh = f"  unhandled={unhandled}" if unhandled else ""
+    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}  {e}  {s}{uh}  seeds={seeds}", flush=True)
     if not green:
         bad += 1
         for l in [l for l in lines if re.search(r"PARITY FAIL|EVENTS DIFF|STACK DIFF|panicked|JAVA-CRASH|stalled|UNHANDLED", l)][:6]:

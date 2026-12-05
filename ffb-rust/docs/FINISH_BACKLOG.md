@@ -227,10 +227,18 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
   (list in the appendix), 33 of 200 steps (August, random agent), about 25 player actions, about
   40 of 129 event kinds (November), 31 ModelChange kinds, 7 dialogs.
   Done: the file is produced by one script from one frozen build.
-- [ ] **R1.2 Unhandled dialogs.** `cert_tally.py` counts `UNHANDLED` dialog lines and fails on any
+- [~] **R1.2 Unhandled dialogs.** `cert_tally.py` counts `UNHANDLED` dialog lines and fails on any
   (cert13: `SELECT_KEYWORD` 273 / 164 / 89 in mirror / cross / star, `SELECT_POSITION` about 20
   per suite, `USE_APOTHECARIES` 2). Both agents get a mirrored rule for each.
-  Done: 0 unhandled in the mirror suite of the next approved run.
+  Done: 0 unhandled in the mirror suite of the next approved run. **12-05:** the three are
+  explicit cases in ParityRunner (RandomStrategy's own answers, which draw no random number:
+  first position, first keyword, decline every apothecary; the Rust agents already answer the
+  same), so no behaviour changes; the workers append `unhandled=N`, `cert_tally.py` fails a suite
+  on any, `gate.py` turns a gate red on any. Jar `D:/ffb_star/bin/ffb-ai-r24.jar`. The smoke on
+  it found two older gaps on new seeds, both fixed: the bb2020 / bb2025 StepBlitzTurn re-pushed
+  itself without its BLITZ_TURN label (STACK, amazon bb2020 seed 1000178), and the bb2016 rock
+  report bridged to one event per victim (EVENTS, dwarf bb2016 seed 1000206). Left: the count in
+  the next approved mirror run.
 - [ ] **R1.3 Classify the never-reached.** Every zero in the census gets one of: the R3 item that
   will reach it, or "Java cannot reach it" with the Java line that proves it (vestigial steps,
   rosters that field nothing, client-only kinds).
@@ -990,6 +998,22 @@ traced to the Java method, line by line.
   `gui_check` all scenarios, all on the R2 verdict. Census: every zero Java-proved. Tracker: 0 ○, 0 ~, 0 dead twin outside the
   GUI. R4.1 allow-list empty. Manifest, README, HISTORY written from that run; pushed; merged to
   main.
+
+## R9 — BC-model parity matches (user, 2026-12-05)
+
+- [ ] **R9.1 A new parity set driven by the BC model.** Not an option on the existing suites:
+  its own set, more expensive and run occasionally (a milestone run the user starts, like the
+  other suites). Each game: two teams sampled from the FUMBBL replays (the home and away team need
+  not come from the same replay), always BB2025 rules, both sides played by the behaviour-cloning
+  model (`ffb-parity` `model_agent.rs` / the game BC network). The model plays **probabilistically**
+  (it samples its policy rather than taking the argmax), with each game's randomness taken from
+  the game's unique seed (`scripts/seed_alloc.py`, never-played seeds; the verdict line names
+  them, so a red game can be replayed). Java plays the same decisions (the harness mirrors the
+  model's choices on the Java side, as for the heuristic agent), and the verdict is the usual
+  one: parity, reports, events, stack. **Size: 1,000 games.** Parts: (a) team sampling from the
+  replay corpus into team specs both engines load; (b) seeded sampling in the model agent on both
+  sides; (c) a worker / `gate.py` mode and a tally line in `cert_tally.py`; (d) a first small
+  run to shake out reds, then the 1,000 when the user says go.
 
 ---
 

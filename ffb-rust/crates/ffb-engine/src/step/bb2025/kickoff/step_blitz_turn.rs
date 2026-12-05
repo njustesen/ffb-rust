@@ -89,8 +89,10 @@ impl StepBlitzTurn {
                 UtilServerTimer::start_turn_timer(game, current_time_millis);
             }
             game.start_turn();
-            // Java: pushCurrentStepOnStack(); Select.pushSequence(gameState, true)
-            let self_seq = vec![SequenceStep::new(StepId::BlitzTurn)];
+            // Java: pushCurrentStepOnStack(); Select.pushSequence(gameState, true) -- the step goes
+            // back with its label (the kick-off's BLITZ_TURN).
+            let self_seq = vec![SequenceStep::labelled(
+                StepId::BlitzTurn, crate::step::generator::sequence::labels::BLITZ_TURN, Vec::new())];
             let select_seq = Select::build_sequence(&SelectParams {
                 update_persistence: true,
                 is_blitz_move: false,
