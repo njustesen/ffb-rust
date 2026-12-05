@@ -466,14 +466,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     square; no bb2016 team fields Swoop, held by 4 unit tests until R3.7); Throw Team-Mate, all
     editions (`c11de9587`; bb2020 / bb2016 had no registration); Pass, the StepHailMaryPass
     execute hook, all editions (`0dc139f90`; no Hail Mary thrown in the bb2020 cells, held by
-    the step tests; its gate also found the bb2016 Kick report order, fixed in `9de98e0f1`).
+    the step tests; its gate also found the bb2016 Kick report order, fixed in `9de98e0f1`);
+    Animal Savagery bb2020 + bb2025 (`927b620d3`; also R4.3c's bb2025 container).
     Rows still inline: the Pass command hooks (the Pass skill answer on StepPass /
     StepHailMaryPass in all editions, bb2016's THROW_TEAM_MATE answer on StepThrowTeamMate);
     bb2016 Tentacles, bb2016 StepEjectPlayer (Sneaky Git), bb2016 Foul Appearance, the
     StepFoulAppearanceMultiple hook (bb2020 / bb2025). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
     with `--coverage-bias 1` when no drafted team fields it) plus vampire / negatrait cells.
-  - [~] **R4.3c** the empty containers (bb2025 animal_savagery, bullseye, stat_increase,
-    ~~unchannelled_fury~~ (`400a7db84`), mixed juggernaut): port the Java hooks or record why none.
+  - [~] **R4.3c** the empty containers (~~bb2025 animal_savagery~~ (`927b620d3`), bullseye,
+    stat_increase, ~~unchannelled_fury~~ (`400a7db84`), mixed juggernaut): port the Java hooks or record why none.
 
 - [ ] **R4.4 Live BB2025 stubs** *(verify each; header comments are known to be stale)*:
   `bb2025/ttm/step_dispatch_scatter_player.rs:36`, `step_end_scatter_player.rs:29`,
