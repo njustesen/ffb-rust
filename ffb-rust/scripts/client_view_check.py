@@ -100,6 +100,23 @@ def keyed(v):
     return v
 
 
+# HARDENING Q1.4b: scalar lists are compared IN ORDER, except these, which are Java sets (their JSON
+# order is hash order): Team.specialRules (Team.java:69 `Set<SpecialRule>`), the values of
+# RosterPlayer.temporaryModifiers (RosterPlayer.java:82 `Map<String, Set<TemporaryStatModifier>>`)
+# and a roster position's skill categories. The old member-wise compare for EVERY scalar list let a
+# transposed playerCoordinate ([5,2] v [2,5]) pass.
+UNORDERED = [
+    r"team(Home|Away)\.specialRules",
+    r"team(Home|Away)\.playerArray\.[^.]+\.temporaryModifiersMap\.[^.]+",
+    r"team(Home|Away)\.roster\.positionArray\.\d+\.skillCategories(Double|Normal)?",
+]
+
+
+def unordered(path):
+    p = ".".join(path)
+    return any(re.fullmatch(u, p) for u in UNORDERED)
+
+
 def walk(j, r, path, out):
     j, r = keyed(j), keyed(r)
     if isinstance(j, dict) and isinstance(r, dict):
@@ -111,8 +128,9 @@ def walk(j, r, path, out):
         for n, (a, b) in enumerate(zip(j, r)):
             walk(a, b, path + [str(n)], out)
         return
-    if isinstance(j, list) and isinstance(r, list) and sorted(map(json.dumps, j)) == sorted(map(json.dumps, r)):
-        return  # same members, order only (sets serialized from Java/Rust hash sets)
+    if (isinstance(j, list) and isinstance(r, list) and unordered(path)
+            and sorted(map(json.dumps, j)) == sorted(map(json.dumps, r))):
+        return  # same members, order only: a Java HashSet, serialized in hash order
     if j != r:
         out.append((path, j, r))
 
