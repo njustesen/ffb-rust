@@ -2773,6 +2773,24 @@ public class ParityRunner {
             + "/" + sortedOrDash(perPlayer.stream());
     }
 
+    /** FINISH_BACKLOG R2.1g2: the FieldModel markers the client draws, `/`-joined, each list sorted and
+     *  `;`-joined (`-` when empty): move squares `x,y:dodge:gfi`, pushback squares
+     *  `x,y:Direction:selected locked homeChoice bits`, track numbers `x,y:n`, dice decorations
+     *  `x,y:nrOfDice:BLOCKKIND` (`-` for no kind). Must stay byte-identical with ffb-rust
+     *  `state_hash.rs` `field_markers_part`. */
+    private static String fieldMarkersPart(FieldModel fm) {
+        java.util.function.Function<FieldCoordinate, String> xy = c -> c == null ? "-" : c.getX() + "," + c.getY();
+        return sortedOrDash(java.util.Arrays.stream(fm.getMoveSquares())
+                .map(m -> xy.apply(m.getCoordinate()) + ":" + m.getMinimumRollDodge() + ":" + m.getMinimumRollGoForIt()))
+            + "/" + sortedOrDash(java.util.Arrays.stream(fm.getPushbackSquares())
+                .map(p -> xy.apply(p.getCoordinate()) + ":" + (p.getDirection() != null ? p.getDirection().getName() : "-") + ":"
+                    + (p.isSelected() ? 1 : 0) + (p.isLocked() ? 1 : 0) + (p.isHomeChoice() ? 1 : 0)))
+            + "/" + sortedOrDash(java.util.Arrays.stream(fm.getTrackNumbers())
+                .map(t -> xy.apply(t.getCoordinate()) + ":" + t.getNumber()))
+            + "/" + sortedOrDash(java.util.Arrays.stream(fm.getDiceDecorations())
+                .map(d -> xy.apply(d.getCoordinate()) + ":" + d.getNrOfDice() + ":" + (d.getBlockKind() != null ? d.getBlockKind().name() : "-")));
+    }
+
     /** FINISH_BACKLOG R2.1d: a team's cards (available / active / deactivated, by name), star-player
      *  position ids and prayers (by constant name), each sorted and `;`-joined (`-` when empty),
      *  the five lists `/`-joined. Must stay byte-identical with ffb-rust `state_hash.rs` `card_part`. */
@@ -2854,6 +2872,8 @@ public class ParityRunner {
         sb.append(" aq").append(actingRestPart(game.getActingPlayer()));
         // R2.1g1: FieldModel rules state. Must match state_hash.rs field_model_part.
         sb.append(" fm").append(fieldModelPart(game));
+        // R2.1g2: FieldModel markers. Must match state_hash.rs field_markers_part.
+        sb.append(" fx").append(fieldMarkersPart(fm));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));
@@ -2912,6 +2932,8 @@ public class ParityRunner {
         sb.append(" aq").append(actingRestPart(game.getActingPlayer()));
         // R2.1g1: FieldModel rules state. Must match state_hash.rs field_model_part.
         sb.append(" fm").append(fieldModelPart(game));
+        // R2.1g2: FieldModel markers. Must match state_hash.rs field_markers_part.
+        sb.append(" fx").append(fieldMarkersPart(fm));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));

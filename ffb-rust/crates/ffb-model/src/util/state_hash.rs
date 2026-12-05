@@ -105,6 +105,9 @@ pub fn state_string(game: &Game) -> String {
     // R2.1g1: FieldModel rules state. Must match ParityRunner.fieldModelPart.
     s.push_str(" fm");
     s.push_str(&field_model_part(game));
+    // R2.1g2: FieldModel markers. Must match ParityRunner.fieldMarkersPart.
+    s.push_str(" fx");
+    s.push_str(&field_markers_part(&game.field_model));
     s.push_str(" k");
     match game.field_model.bomb_coordinate {
         None => s.push('-'),
@@ -340,6 +343,25 @@ fn field_model_part(game: &Game) -> String {
         sorted_or_dash(per_player))
 }
 
+/// FINISH_BACKLOG R2.1g2: the FieldModel markers the client draws, `/`-joined, each list sorted and
+/// `;`-joined (`-` when empty): move squares `x,y:dodge:gfi`, pushback squares
+/// `x,y:Direction:selected locked homeChoice bits`, track numbers `x,y:n`, dice decorations
+/// `x,y:nrOfDice:BLOCKKIND`. Byte-identical with `ParityRunner.fieldMarkersPart`.
+fn field_markers_part(fm: &crate::model::field_model::FieldModel) -> String {
+    let xy = |c: Option<&crate::types::FieldCoordinate>| c.map(|c| format!("{},{}", c.x, c.y)).unwrap_or_else(|| "-".to_string());
+    format!("{}/{}/{}/{}",
+        sorted_or_dash(fm.move_squares.values()
+            .map(|m| format!("{}:{}:{}", xy(Some(&m.coordinate)), m.minimum_roll_dodge, m.minimum_roll_gfi)).collect()),
+        sorted_or_dash(fm.pushback_squares.iter()
+            .map(|p| format!("{}:{}:{}{}{}", xy(Some(&p.coordinate)), p.direction.name(),
+                p.selected as u8, p.locked as u8, p.home_choice as u8)).collect()),
+        sorted_or_dash(fm.track_numbers.iter()
+            .map(|t| format!("{}:{}", xy(t.coordinate.as_ref()), t.number)).collect()),
+        sorted_or_dash(fm.dice_decorations.iter()
+            .map(|d| format!("{}:{}:{}", xy(d.coordinate.as_ref()), d.nr_of_dice,
+                d.block_kind.map(|k| format!("{k:?}")).unwrap_or_else(|| "-".to_string()))).collect()))
+}
+
 /// FINISH_BACKLOG R2.1f: the ActingPlayer fields `acting_detail` leaves out, emitted whether or not
 /// a player is activated: strength, then the dodging hasJumped wasProne heldInPlace mustCompleteAction
 /// fellFromRush forgone fumblerooskiePending jumpsWithoutModifiers bits, the old PlayerState id (`-`
@@ -553,6 +575,18 @@ mod tests {
         g.field_model.chomped.insert("v".into(), vec![]);
         g.field_model.card_effects.entry("v".into()).or_default().insert(CardEffect::Poisoned);
         assert!(state_string(&g).contains(" fm10/20,13;5,1/-/-/-/h00>a00/a00:/Poisoned "), "{}", state_string(&g));
+    }
+
+    /// R2.1g2: the client markers are in the state (`ParityRunner.fieldMarkersPart`).
+    #[test]
+    fn the_field_markers_are_part_of_the_state() {
+        use crate::model::block_kind::BlockKind;
+        use crate::model::dice_decoration::DiceDecoration;
+        use crate::types::FieldCoordinate;
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        assert!(state_string(&g).contains(" fx-/-/-/- "), "{}", state_string(&g));
+        g.field_model.dice_decorations.push(DiceDecoration::new(FieldCoordinate::new(4, 5), 2, BlockKind::STAB));
+        assert!(state_string(&g).contains(" fx-/-/-/4,5:2:STAB "), "{}", state_string(&g));
     }
 
     #[test]
