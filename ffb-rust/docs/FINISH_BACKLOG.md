@@ -514,7 +514,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   `model/player.rs:213,217,891` decoders; `model/skill/skill.rs:12-29` placeholder types;
   `InjuryTypeServerFactory`; `injury/context/InjuryContext` (72 / 330), `model/ZappedPlayer`
   (30 / 221), bb2025 `RollMechanic` (53 %); Getting Even ungated in `finish_tail`.
-- [ ] **R4.5 Old open engine findings:** prayer compared by display name
+- [~] **R4.5 Old open engine findings.** **2026-12-05:** fixed the prayer set lookup
+  (`0469488da`: availablePrayerRolls asked the set by display name, the set holds enum
+  names), the XML `<rule>` loader (`461145818`: the matched rule's name, once), the nine
+  rng-less `drop_player` sites (`e9069b591`, Java's ApothecaryMode each, Ball & Chain test);
+  pinned the usage types with a test (`38ddc4350`, already right); verified already done: bb2016
+  `removeUsedSecretWeapons` (ported, tested), bb2020 Hail Mary saved-fumble cascade (the
+  SAVED_FUMBLE arm), mixed StepKickoff turn mode (tested). Left below from canStillJump on.
+  Original list: prayer compared by display name
   (`ffb-model/src/factory/prayer_factory.rs:48`); the XML team loader pushes raw `<rule>` text
   where Java uses `SpecialRule.from`; usage-type mismatches (Dodge, Pro, Leader, Sure Feet, Swoop
   in bb2016 / bb2020, Blast It, Two for One); bb2020 Hail Mary saved-fumble cascade; mixed
