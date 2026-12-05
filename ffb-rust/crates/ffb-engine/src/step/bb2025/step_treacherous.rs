@@ -94,12 +94,12 @@ impl StepTreacherous {
 
         // Java: treacherousTarget — find adjacent active-team player with ball
         // Condition: !hasActedIgnoringNegativeTraits() || justStoodUp()
-        let can_try = !game.acting_player.has_acted || game.acting_player.standing_up;
+        let can_try = Self::can_try(game, &player_id);
 
         let outcome = if can_try {
             let actor_coord = game.field_model.player_coordinate(&player_id);
             let target = actor_coord.and_then(|ac| {
-                Self::find_treacherous_target(game, &player_id, ac)
+                Self::find_treacherous_target(game, ac)
             });
 
             if let Some(target_id) = target {
@@ -139,24 +139,26 @@ impl StepTreacherous {
     }
 
     /// Java: treacherousTarget — find adjacent active-team player with ball who hasn't been stung.
+    /// Java treacherousTarget: `!actingPlayer.hasActedIgnoringNegativeTraits() || actingPlayer.justStoodUp()`.
+    fn can_try(game: &Game, player_id: &str) -> bool {
+        let ap = &game.acting_player;
+        let player = game.player(player_id);
+        let jump_up = player.and_then(|p| p.skill_id_with_property(ffb_model::model::property::named_properties::NamedProperties::CAN_STAND_UP_FOR_FREE));
+        let jump_up_used = jump_up.map(|s| ap.used_skills.contains(&s) || player.map(|p| p.used_skills.contains(&s)).unwrap_or(false)).unwrap_or(false);
+        let movement = player.map(|p| p.movement_with_modifiers()).unwrap_or(0);
+        !ap.has_acted_ignoring_negative_traits(game.rules) || ap.just_stood_up(jump_up, jump_up_used, movement)
+    }
+
     fn find_treacherous_target(
         game: &Game,
-        actor_id: &str,
         actor_coord: ffb_model::types::FieldCoordinate,
     ) -> Option<String> {
-        // Java: UtilPlayer.findAdjacentBlockablePlayers for active team
-        game.active_team().players.iter()
-            .filter(|p| p.id != actor_id)
-            .find(|p| {
-                if let Some(pc) = game.field_model.player_coordinate(&p.id) {
-                    let has_ball = game.field_model.ball_coordinate == Some(pc);
-                    let adjacent = pc.is_adjacent(actor_coord);
-                    has_ball && adjacent
-                } else {
-                    false
-                }
-            })
-            .map(|p| p.id.clone())
+        // Java: Arrays.stream(UtilPlayer.findAdjacentBlockablePlayers(game, game.getActingTeam(), coord))
+        //   .filter(adjacentPlayer -> UtilPlayer.hasBall(game, adjacentPlayer)).findFirst()
+        ffb_model::util::util_player::UtilPlayer::find_adjacent_blockable_players(game, game.active_team(), actor_coord)
+            .into_iter()
+            .find(|id| ffb_model::util::util_player::UtilPlayer::has_ball(game, id))
+            .cloned()
     }
 
     fn mark_action_used(game: &mut Game, player_id: &str) {
@@ -266,7 +268,7 @@ mod tests {
     #[test]
     fn has_acted_skips_target_search() {
         let (mut game, actor_id) = make_game_with_treacherous();
-        game.acting_player.has_acted = true;
+        game.acting_player.has_moved = true;
         // Place adjacent teammate with ball
         let mate_id = "mate".to_string();
         game.team_home.players.push(make_player(&mate_id, None));
@@ -274,6 +276,7 @@ mod tests {
         game.field_model.set_player_coordinate(&mate_id, adj);
         game.field_model.set_player_state(&mate_id, PlayerState::new(PS_STANDING).change_active(true));
         game.field_model.ball_coordinate = Some(adj);
+        game.field_model.ball_in_play = true;
 
         let mut step = StepTreacherous::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
@@ -291,6 +294,7 @@ mod tests {
         game.field_model.set_player_coordinate(&mate_id, adj);
         game.field_model.set_player_state(&mate_id, PlayerState::new(PS_STANDING).change_active(true));
         game.field_model.ball_coordinate = Some(adj);
+        game.field_model.ball_in_play = true;
 
         let mut step = StepTreacherous::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
@@ -367,8 +371,67 @@ mod tests {
         game.field_model.set_player_coordinate(&mate_id, adj);
         game.field_model.set_player_state(&mate_id, PlayerState::new(PS_STANDING).change_active(true));
         game.field_model.ball_coordinate = Some(adj);
+        game.field_model.ball_in_play = true;
         let mut step = StepTreacherous::new();
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.report_list.has_report(ReportId::SKILL_USE));
+    }
+
+    fn add_mate_with_ball(game: &mut Game) {
+        let mate_id = "mate".to_string();
+        game.team_home.players.push(make_player(&mate_id, None));
+        let adj = FieldCoordinate::new(11, 7);
+        game.field_model.set_player_coordinate(&mate_id, adj);
+        game.field_model.set_player_state(&mate_id, PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.ball_coordinate = Some(adj);
+        game.field_model.ball_in_play = true;
+    }
+
+    fn stabbed(out: &StepOutcome) -> bool {
+        out.published.iter().any(|p| matches!(p, StepParameter::DropPlayerContext(_)))
+    }
+
+    /// Java treacherousTarget: `UtilPlayer.hasBall` is `ballInPlay && !ballMoving && on the square`.
+    #[test]
+    fn a_moving_ball_is_not_held() {
+        let (mut game, _) = make_game_with_treacherous();
+        add_mate_with_ball(&mut game);
+        game.field_model.ball_moving = true;
+        let out = StepTreacherous::new().start(&mut game, &mut GameRng::new(0));
+        assert!(!stabbed(&out));
+    }
+
+    /// Java hasActedIgnoringNegativeTraits: a used negative trait (Bone Head) is not acting.
+    #[test]
+    fn a_used_negative_trait_does_not_count_as_acting() {
+        let (mut game, _) = make_game_with_treacherous();
+        add_mate_with_ball(&mut game);
+        game.acting_player.used_skills.insert(SkillId::BoneHead);
+        let out = StepTreacherous::new().start(&mut game, &mut GameRng::new(0));
+        assert!(stabbed(&out));
+    }
+
+    /// Java hasActedIgnoringNegativeTraits: any other used skill is acting.
+    #[test]
+    fn a_used_skill_counts_as_acting() {
+        let (mut game, _) = make_game_with_treacherous();
+        add_mate_with_ball(&mut game);
+        game.acting_player.used_skills.insert(SkillId::Dodge);
+        let out = StepTreacherous::new().start(&mut game, &mut GameRng::new(0));
+        assert!(!stabbed(&out));
+    }
+
+    /// Java justStoodUp: a prone player who spent the 3 stand-up squares has just stood up, so it
+    /// may still stab although it has moved.
+    #[test]
+    fn a_player_who_just_stood_up_may_stab() {
+        let (mut game, _) = make_game_with_treacherous();
+        add_mate_with_ball(&mut game);
+        game.acting_player.set_standing_up(true);
+        game.acting_player.set_standing_up(false);
+        game.acting_player.has_moved = true;
+        game.acting_player.current_move = 3;
+        let out = StepTreacherous::new().start(&mut game, &mut GameRng::new(0));
+        assert!(stabbed(&out));
     }
 }

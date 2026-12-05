@@ -705,7 +705,7 @@ impl ModelChangeProcessor {
             }
             Id::ActingPlayerSetPlayerAction => game.acting_player.player_action = opt_player_action(change)?,
             Id::ActingPlayerSetPlayerId => java_set_acting_player_id(game, opt_string(change)?),
-            Id::ActingPlayerSetStandingUp => game.acting_player.standing_up = unbox_bool(change)?,
+            Id::ActingPlayerSetStandingUp => game.acting_player.set_standing_up(unbox_bool(change)?),
             Id::ActingPlayerSetStrength => game.acting_player.strength = unbox_int(change)?,
             Id::ActingPlayerSetSufferingAnimosity => game.acting_player.suffering_animosity = unbox_bool(change)?,
             Id::ActingPlayerSetSufferingBloodLust => game.acting_player.suffering_blood_lust = unbox_bool(change)?,

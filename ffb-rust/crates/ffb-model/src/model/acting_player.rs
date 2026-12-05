@@ -32,6 +32,10 @@ pub struct ActingPlayer {
     /// the bb2020 `JumpMechanic.canStillJump`. Not part of Java's `toJsonValue`.
     #[serde(default)]
     pub has_jumped: bool,
+    /// Java: `wasProne` -- set by `setStandingUp(true)` (write it through [`Self::set_standing_up`]),
+    /// cleared by `setPlayerId`; read by `justStoodUp()`. Not part of Java's `toJsonValue`.
+    #[serde(default)]
+    pub was_prone: bool,
     pub has_acted: bool,
     pub has_fouled: bool,
     pub held_in_place: bool,
@@ -157,6 +161,7 @@ impl ActingPlayer {
             self.old_player_state = None;
             self.set_jumping(false);
             self.has_jumped = false;
+            self.was_prone = false;
             self.suffering_blood_lust = false;
             self.blood_lust_discards_move_stack = false;
             self.suffering_animosity = false;
@@ -189,6 +194,42 @@ impl ActingPlayer {
         self.player_id = None;
         self.player_action = None;
         self.strength = 0;
+    }
+
+    /// Java `setStandingUp(boolean)`: a no-op when unchanged; setting it true also sets `wasProne`.
+    pub fn set_standing_up(&mut self, standing_up: bool) {
+        if standing_up == self.standing_up {
+            return;
+        }
+        if standing_up {
+            self.was_prone = true;
+        }
+        self.standing_up = standing_up;
+    }
+
+    /// Java `hasActedIgnoringNegativeTraits()`:
+    /// `hasMoved() || hasFouled() || hasBlocked() || hasPassed()
+    ///  || fUsedSkills.stream().anyMatch(skill -> !skill.isNegativeTrait() || isForgone())`.
+    /// `isForgone()` sits inside the lambda, so it counts only when some skill was used.
+    pub fn has_acted_ignoring_negative_traits(&self, rules: crate::enums::Rules) -> bool {
+        self.has_moved
+            || self.has_fouled
+            || self.has_blocked
+            || self.has_passed
+            || self.used_skills.iter().any(|s| !s.is_negative_trait_in(rules) || self.forgone)
+    }
+
+    /// Java `justStoodUp()`. `player` is the acting player (Java `getPlayer()`), `jump_up` its
+    /// `canStandUpForFree` skill and `jump_up_used` Java's `isSkillUsed(jumpUp)` (the activation's
+    /// set or the player's). `Constant.MINIMUM_MOVE_TO_STAND_UP` is 3.
+    pub fn just_stood_up(&self, jump_up: Option<SkillId>, jump_up_used: bool, movement_with_modifiers: i32) -> bool {
+        let has_jump_up = jump_up.is_some();
+        let jump_up_used_for_block = has_jump_up && jump_up_used
+            && self.player_action.map(|a| a.is_block_action()).unwrap_or(false);
+        let just_stood_up = (self.standing_up || self.was_prone) && !has_jump_up
+            && self.current_move == 3.min(movement_with_modifiers);
+        let just_stood_up_for_free = self.standing_up && has_jump_up && self.current_move == 0;
+        jump_up_used_for_block || just_stood_up || just_stood_up_for_free
     }
 
     /// Java: `setJumping(boolean)` -- clearing the flag also clears `jumpsWithoutModifiers`.
@@ -371,6 +412,55 @@ impl ActingPlayer {
 mod tests {
     use super::*;
     use crate::enums::PlayerAction;
+
+    /// Java ActingPlayer.setStandingUp: true sets wasProne; setPlayerId clears it.
+    #[test]
+    fn standing_up_sets_was_prone_until_the_player_changes() {
+        let mut ap = ActingPlayer::new();
+        ap.set_player("p1".into(), PlayerAction::Move);
+        ap.set_standing_up(true);
+        ap.set_standing_up(false);
+        assert!(ap.was_prone);
+        ap.set_player("p2".into(), PlayerAction::Move);
+        assert!(!ap.was_prone);
+    }
+
+    /// Java ActingPlayer.justStoodUp, its three branches.
+    #[test]
+    fn just_stood_up_branches() {
+        let mut ap = ActingPlayer::new();
+        ap.set_player("p1".into(), PlayerAction::Move);
+        ap.set_standing_up(true);
+        // no Jump Up: current move == min(3, MA)
+        ap.current_move = 3;
+        assert!(ap.just_stood_up(None, false, 6));
+        ap.current_move = 2;
+        assert!(ap.just_stood_up(None, false, 2));
+        assert!(!ap.just_stood_up(None, false, 6));
+        // Jump Up: standing up for free at move 0
+        ap.current_move = 0;
+        assert!(ap.just_stood_up(Some(SkillId::JumpUp), false, 6));
+        // Jump Up used for a block action
+        ap.set_standing_up(false);
+        ap.current_move = 4;
+        ap.player_action = Some(PlayerAction::Block);
+        assert!(ap.just_stood_up(Some(SkillId::JumpUp), true, 6));
+        assert!(!ap.just_stood_up(Some(SkillId::JumpUp), false, 6));
+    }
+
+    /// Java hasActedIgnoringNegativeTraits: isForgone counts only inside the used-skill lambda.
+    #[test]
+    fn acted_ignoring_negative_traits() {
+        use crate::enums::Rules;
+        let mut ap = ActingPlayer::new();
+        ap.forgone = true;
+        assert!(!ap.has_acted_ignoring_negative_traits(Rules::Bb2025));
+        ap.used_skills.insert(SkillId::BoneHead);
+        assert!(ap.has_acted_ignoring_negative_traits(Rules::Bb2025));
+        ap.forgone = false;
+        assert!(!ap.has_acted_ignoring_negative_traits(Rules::Bb2025));
+        assert!(ap.has_acted_ignoring_negative_traits(Rules::Bb2016));
+    }
 
     #[test]
     fn set_and_clear() {

@@ -278,7 +278,8 @@ pub fn change_acting_player(game: &mut Game, player_id: &str, action: PlayerActi
         // same-player RE-DISPATCH recomputed `was_prone` from the CURRENT state — by then MOVING, not
         // PRONE — and silently cleared the flag mid-activation, skipping the stand-up.
         if changed {
-            game.acting_player.standing_up = was_prone;
+            // Java setStandingUp: setting it true also sets wasProne (read by justStoodUp).
+            game.acting_player.set_standing_up(was_prone);
         }
         game.acting_player.set_jumping(jumping);
         // Java UtilActingPlayer.changeActingPlayer: "// show acting player as moving" —

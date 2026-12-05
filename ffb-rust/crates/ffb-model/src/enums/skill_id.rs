@@ -456,6 +456,15 @@ impl SkillId {
         }
     }
 
+    /// Java `Skill.isNegativeTrait()` of this ruleset's class: the constructors that pass
+    /// `negativeTrait = true` are bb2020 / bb2025 BoneHead and ReallyStupid, and the mixed
+    /// (BB2020 + BB2025) AnimalSavagery, Bloodlust, TakeRoot and UnchannelledFury. No bb2016 class.
+    pub fn is_negative_trait_in(self, rules: crate::enums::Rules) -> bool {
+        rules != crate::enums::Rules::Bb2016
+            && matches!(self, SkillId::BoneHead | SkillId::ReallyStupid | SkillId::AnimalSavagery
+                | SkillId::BloodLust | SkillId::TakeRoot | SkillId::UnchannelledFury)
+    }
+
     /// Java: Skill.getSkillUsageType() of the EDITION's class. `usage_type()` holds one value per
     /// skill (the latest edition where they differ); the bb2020 classes that differ are overridden
     /// here (Java skill/bb2020/special): Wisdom of the White Dwarf ONCE_PER_TURN_BY_TEAM_MATE (bb2025:
