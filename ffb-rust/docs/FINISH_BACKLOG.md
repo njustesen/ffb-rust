@@ -105,8 +105,13 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    `FFB_CARDS=<home>;<away>`, the buy check `FFB_BUY_CARDS=1` + `scripts/card_buy_prefix.py`).
    R3.6 a-e closed 12-05 night (last `4c86ebb52`: overtime tie, predefined inducements; jar
    `D:/ffb_star/bin/ffb-ai-r66.jar` matches the head). **Next concrete step:** R3.8 (the options
-   suite) needs the user. R3.4f's remaining option cells go there. Day work continues with R5.5b2,
-   R5.7 (no DB) and R4.6e1.
+   suite) needs the user. R3.4f's remaining option cells go there.
+   **R5.4 (12-06):** a (dump + step base) and b (every step id's JSON, three editions) closed;
+   `FFB_GAMESTATE_DIR` + `scripts/gamestate_check.py` compare the engines' server game state at
+   each activation (jar `D:/ffb_star/bin/ffb-ai-r67.jar` has the dump). **Next concrete step:**
+   R5.4d (the rest of GameState: gameStatus, playerIds, passState, prayerState, activeEffects,
+   blitzTurnState), then R5.4c (initFrom: read a step's JSON back, round trip every fixture),
+   R5.4b2 (contexts), R5.4e (resume).
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -1482,12 +1487,28 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     0 stack differences, 19 step ids missing their own keys. Java's "dlg" lines are the fixture
     source (86 step ids in one game). Tests `labels_map_to_the_java_istep_label_values`,
     `game_state_json_lists_the_stack_top_first_with_abstract_step_keys`.
-  - [ ] **R5.4b Step fields to JSON** per family (`json_fields` from the Java class's
-    `toJsonValue`). Done when `gamestate_check.py` shows no MISSING / DIFFER on a 2-game gate per
-    edition plus the "dlg" step ids (fixture test: Java's JSON of each step id). Start with
-    AbstractStepWithReRoll (reRolledAction, reRollSource, playerIdSingleUseReRoll), then the
-    select / activation family. Re-pushed steps (Java wrestle, resolvePass) carry
-    `nextAction: nextStep` in their step result.
+  - [x] **R5.4b Step fields to JSON** (closed 2026-12-06, `6f12b7d15`, `da52f7ca0`,
+    `81cc687d8`, `d451bf23d`, `b12d11eac`, `423714442`). `Step::json_fields` from each Java
+    class's `toJsonValue` for every step id the dumps show: bb2025 94, bb2020 90, bb2016 74
+    (the bb2020 / bb2016 edition classes ported by two parallel agents, edition directories
+    only, reviewed: no removed lines). Helpers: `step/step_json.rs` (labels, coordinates, player
+    states, skills per edition, injury-type and pass-result names), re-roll names
+    (`re_rolled_actions::java_name`, `re_roll_sources::java_name`), `InjuryResult::to_json_value`.
+    Step results: `push_self` steps and Java's `super(gs, NEXT_STEP)` constructors write
+    NEXT_STEP. Test `step_json_writes_the_java_keys` over `java_step_json_keys.json`
+    (`scripts/gen_step_json_keys.py`), NOT_PORTED empty; `gamestate_check.py` (ids paired by
+    team and shirt number) shows 0 differences on 22 games across the three editions (human, orc
+    v skaven, dwarf v elf, undead v amazon with a pass-block kick-off). Engine fixes found on
+    the way, each 1:1 with a test: StepKickoffAnimation's parameter key, bb2025 StepBlitzTurn and
+    mixed StepPassBlock re-push themselves (push_self), bb2020 / bb2016 StepApothecary no
+    passedRegeneration, mixed StepSwarming limitingAmount / -1 defaults, StepMissedPass doRoll
+    default. Known gaps, each in the step's doc comment: Java Boolean fields Rust keeps as
+    `bool` (written when Java would / when true), StepMoveDodge `rollModifiers` (Rust keeps no
+    modifier list), StepJump `status`, Java HashSet orders written sorted, bb2020 blockRoll's
+    `proIndex` / `blockDieIndex` from one Rust field.
+  - [ ] **R5.4b2 The context objects**: `DropPlayerContext` (StepHandleDropPlayerContext) and
+    `SteadyFootingContext` (StepSteadyFooting) `toJsonValue`; written by Java only when set, so
+    they show only in games where a dropped player is being handled at a decision.
   - [ ] **R5.4c Step JSON back** (`initFrom`): `StepFactory.forJsonValue`, each step's fields
     read back; round trip of every fixture.
   - [ ] **R5.4d The rest of GameState**: gameStatus, playerIds, swarmingPlayerActual,
@@ -2935,3 +2956,17 @@ stay red in `verdicts.log` until then and do not hold up cert16.
 - R3.6e green in the batch.
 - Not reachable for want of a squad (R1.3): Piling On bb2020 / bb2025, Brawler / KTM / Ball
   & Chain / Animal Savagery bb2016, TTM bb2020.
+
+### 2026-12-06 night: R5.4a and R5.4b closed (server game state in Java's JSON)
+
+- R5.4a `84c000f92`: `FFB_GAMESTATE_DIR` in both harnesses (Java GameState.toJsonValue at each
+  activation and dialog; Rust DriverGameState::to_json_value at each activation); step base
+  (stack top first, IStepLabel values, StepResult); `scripts/gamestate_check.py`.
+- R5.4b in six commits: every step id of three editions writes Java's keys (fixture test) and,
+  on 22 games, Java's values. bb2020 / bb2016 edition classes by two parallel agents in disjoint
+  directories (both reported, diff reviewed: additions only), shared structs by hand.
+- Engine fixes the comparison found (tests from the Java): StepKickoffAnimation listened to
+  KICKING_PLAYER_COORDINATE instead of KICKED_; bb2025 StepBlitzTurn and mixed StepPassBlock
+  rebuilt themselves instead of re-pushing the instance; bb2020 / bb2016 StepApothecary called
+  passedRegeneration; mixed StepSwarming lacked limitingAmount; StepMissedPass doRoll default.
+- Jar r67 (adds the dump) current, r66 deleted; gate roots gs* removed.
