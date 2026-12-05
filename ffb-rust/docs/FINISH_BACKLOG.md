@@ -621,7 +621,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       `MoveLogicModule.java:34-463`, the bb2025 / mixed plugins).
     - [ ] **R4.6e2** ZapPlayer / UnzapPlayer / UpdateLocalPlayerMarkers handlers exist without an
       `impl ClientCommandHandler` and are not registered (Java `ClientCommandHandlerZapPlayer`
-      :23-34): the client model keeps the unzapped player.
+      :23-34). **Checked 12-05:** their game logic is ported and tested (`handle_net_command(&mut
+      Game, ..)`); what is hollow is the factory: no registered handler reaches a live `Game`
+      either (AddPlayer's trait method only notes `apply_to_game`). The item is therefore the
+      client dispatch wiring (`ClientCommandHandlerFactory::handle_net_command` handing the
+      client's game to each handler), done together with registering these three. Needed only
+      once something drives the Rust client.
     - [ ] **R4.6e3** correct the 22 stale client comments (list in the 12-05 Log).
 
 ## R5 — Server: Java's features, BB2025, 1:1
