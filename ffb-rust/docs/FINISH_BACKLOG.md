@@ -662,7 +662,18 @@ cards, option switches), with the mechanic counted in both engines.
     position_id`, `offer_stars_adds_...` extended. Gates `FFB_INDUCEMENT_CASH=1000000
     --coverage-bias 1`: red ranges re-run 10/10 + 150/150 + 10/10, fresh 60/60 (norse, nurgle,
     high_elf, wood_elf, halfling cells bb2020 / bb2025); staff act in 17 games' reports; without
-    the bias 45/45. Left in R3.4: the options suite's inducement cells (R3.8).
+    the bias 45/45.
+  - [ ] **R3.4e The special-rule inducements** (probed 2026-12-05, not committed): appending
+    `igor`, `briberyAndCorruption`, `riotousRookies` to COVERAGE_INDUCEMENTS (both lists, last)
+    and gating with `FFB_INDUCEMENT_CASH=2000000 --coverage-bias 1` gave: bb2016 vampire v
+    necromantic 7/10 and undead v goblin 9/10 with `UNHANDLED_DIALOG: USE_IGOR` and
+    `UNHANDLED_STEP: APOTHECARY` in ParityRunner (Igor needs a harness arm on both sides, then the
+    engine path); bb2020 / bb2025 goblin v snotling 0/10 with `UNHANDLED_STEP: SWARMING` (more
+    reserves after Riotous Rookies make Swarming reachable where the harness has no step arm);
+    underworld v ogre 0/10 in both editions, parting at step 0 (the rookies' setup). Work order:
+    Igor (dialog + apothecary arms, then reds), Riotous Rookies (setup of the added linemen in
+    both canonical setups, the Swarming arm), Bribery and Corruption (argue re-roll). The list
+    change was reverted to keep the head green. Then the options suite's inducement cells (R3.8).
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:
