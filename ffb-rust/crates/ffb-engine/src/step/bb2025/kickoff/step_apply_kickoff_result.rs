@@ -608,13 +608,9 @@ impl StepApplyKickoffResult {
                 }
             }
         }
+        // Java: setNextAction(GOTO_LABEL, fGotoLabelOnBlitz) -- the kick-off sequences thread the
+        // BLITZ_TURN label in bb2025 too (FINISH_BACKLOG R2.3; a pushed BlitzTurn stood in for it).
         let label = self.goto_label_on_blitz.clone();
-        if label.is_empty() {
-            // The flattened bb2025 kick-off sequences (`sequences.rs`) thread no BLITZ_TURN label:
-            // a goto would drain the stack and end the game. Run the step the label names next;
-            // the kick-off animation and what follows it stay where the goto would continue.
-            return StepOutcome::next().push_seq(vec![crate::step::framework::SequenceStep::new(StepId::BlitzTurn)]);
-        }
         StepOutcome::goto(&label)
     }
 

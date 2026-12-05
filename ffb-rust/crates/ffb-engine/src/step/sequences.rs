@@ -116,7 +116,12 @@ fn kickoff_tail(rules: ffb_model::enums::Rules) -> Vec<SequenceStep> {
         SequenceStep::new(StepId::CatchScatterThrowIn),
         SequenceStep::new(StepId::EndKickoff),
     ];
-    if bb2020 {
+    if rules == Rules::Bb2025 {
+        // Java `generator/bb2025/Kickoff.java` has no APOTHECARY steps after APPLY_KICKOFF_RESULT
+        // (the mixed generator does); FINISH_BACKLOG R2.3's step-stack digest shows the stacks.
+        seq.retain(|s| s.step_id != StepId::Apothecary);
+    }
+    if bb2020 || rules == Rules::Bb2025 {
         add_bb2020_kickoff_labels(&mut seq);
     }
     if rules == Rules::Bb2025 {
@@ -273,6 +278,10 @@ pub fn h2_kickoff_sequence_for(rules: ffb_model::enums::Rules) -> Vec<SequenceSt
         add_bb2020_kickoff_labels(&mut seq);
     }
     if rules == ffb_model::enums::Rules::Bb2025 {
+        // Java `generator/bb2025/Kickoff.java:47-57` threads the same labels, the jump and the
+        // BLITZ_TURN step as the mixed generator (FINISH_BACKLOG R2.3: the step-stack digest showed
+        // them missing at every bb2025 Kick-off Return decision, amazon / lizardman seeds).
+        add_bb2020_kickoff_labels(&mut seq);
         reorder_swarming_before_kickoff(&mut seq);
         insert_master_chef_before_kickoff(&mut seq);
     }
@@ -436,7 +445,9 @@ mod tests {
     #[test]
     fn kickoff_sequence_applies_kickoff_event_injuries() {
         use ffb_model::enums::Rules;
-        for rules in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+        // Java `generator/mixed/Kickoff.java:45-46`; the bb2025 generator has no such steps
+        // (`kickoff_sequences_follow_java_bb2025_kickoff` below).
+        for rules in [Rules::Bb2016, Rules::Bb2020] {
             let seq = kickoff_tail(rules);
             let akr = seq.iter().position(|st| st.step_id == StepId::ApplyKickoffResult)
                 .unwrap_or_else(|| panic!("{rules:?}: no ApplyKickoffResult"));
@@ -502,18 +513,41 @@ mod tests {
         }
     }
 
-    /// The other editions keep the lighter flattened sequences untouched: BB2025 has no BLITZ
-    /// kickoff result, and BB2016 reroutes through StepSpectators' full generator.
+    /// BB2016 keeps the lighter flattened sequences: it reroutes through StepSpectators' full
+    /// generator.
     #[test]
-    fn non_bb2020_kickoff_sequences_are_unchanged() {
+    fn bb2016_kickoff_sequences_are_unchanged() {
         use ffb_model::enums::Rules;
-        for rules in [Rules::Bb2016, Rules::Bb2025] {
-            for seq in [start_game_sequence_for(rules), h2_kickoff_sequence_for(rules)] {
-                assert!(!seq.iter().any(|st| st.step_id == StepId::BlitzTurn),
-                    "{rules:?} must not gain a BlitzTurn step");
-                let akr = seq.iter().find(|st| st.step_id == StepId::ApplyKickoffResult).unwrap();
-                assert!(akr.params.is_empty(), "{rules:?} ApplyKickoffResult must stay bare");
-            }
+        for seq in [start_game_sequence_for(Rules::Bb2016), h2_kickoff_sequence_for(Rules::Bb2016)] {
+            assert!(!seq.iter().any(|st| st.step_id == StepId::BlitzTurn), "Bb2016 must not gain a BlitzTurn step");
+            let akr = seq.iter().find(|st| st.step_id == StepId::ApplyKickoffResult).unwrap();
+            assert!(akr.params.is_empty(), "Bb2016 ApplyKickoffResult must stay bare");
+        }
+    }
+
+    /// Java `generator/bb2025/Kickoff.java:44-57`, after the scatter: KICKOFF_RETURN,
+    /// KICKOFF_RESULT_ROLL, APPLY_KICKOFF_RESULT(END_KICKOFF, BLITZ_TURN), jump(KICKOFF_ANIMATION),
+    /// BLITZ_TURN [BLITZ_TURN], KICKOFF_ANIMATION [KICKOFF_ANIMATION], CATCH_SCATTER_THROW_IN,
+    /// TOUCHBACK, CATCH_SCATTER_THROW_IN, END_KICKOFF [END_KICKOFF] -- no APOTHECARY steps. Both
+    /// flattened entry points follow it (FINISH_BACKLOG R2.3's step-stack digest found them apart).
+    #[test]
+    fn kickoff_sequences_follow_java_bb2025_kickoff() {
+        use ffb_model::enums::Rules;
+        use crate::step::generator::sequence::labels;
+        for seq in [opening_kickoff_sequence_for(Rules::Bb2025), h2_kickoff_sequence_for(Rules::Bb2025)] {
+            let from = seq.iter().position(|s| s.step_id == StepId::KickoffReturn).unwrap();
+            let tail: Vec<(StepId, Option<&str>)> = seq[from..].iter()
+                .map(|s| (s.step_id, s.label.as_deref())).collect();
+            assert_eq!(tail, vec![
+                (StepId::KickoffReturn, None), (StepId::KickoffResultRoll, None), (StepId::ApplyKickoffResult, None),
+                (StepId::GotoLabel, None), (StepId::BlitzTurn, Some(labels::BLITZ_TURN)),
+                (StepId::KickoffAnimation, Some(labels::KICKOFF_ANIMATION)), (StepId::CatchScatterThrowIn, None),
+                (StepId::Touchback, None), (StepId::CatchScatterThrowIn, None),
+                (StepId::EndKickoff, Some(labels::END_KICKOFF)),
+            ]);
+            let akr = seq.iter().find(|s| s.step_id == StepId::ApplyKickoffResult).unwrap();
+            assert!(akr.params.iter().any(|p| matches!(p, StepParameter::GotoLabelOnBlitz(l) if l == labels::BLITZ_TURN)));
+            assert!(akr.params.iter().any(|p| matches!(p, StepParameter::GotoLabelOnEnd(l) if l == labels::END_KICKOFF)));
         }
     }
 
