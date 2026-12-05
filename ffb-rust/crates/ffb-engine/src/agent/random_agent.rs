@@ -126,6 +126,10 @@ pub struct RandomAgent {
     /// (server coordinates); each is set up there again before the turn ends. Mirrors
     /// `ParityRunner.solidDefenceSquares`.
     solid_defence_squares: Vec<(String, FieldCoordinate)>,
+    /// R3.3g: the coverage-bias Perfect Defence / bb2020 Solid Defence move was made this
+    /// kick-off (`defence_reset_move`); cleared when the turn ends. Mirrors
+    /// `ParityRunner.defenceMoved`.
+    defence_moved: bool,
 }
 
 /// Mirror of `ParityRunner.isHandledActingAction` — the `PlayerAction`s whose
@@ -272,6 +276,7 @@ impl RandomAgent {
             pending_move: None,
             pending_gaze_target: None,
             solid_defence_squares: Vec::new(),
+            defence_moved: false,
         }
     }
 
@@ -294,6 +299,7 @@ impl RandomAgent {
             pending_move: None,
             pending_gaze_target: None,
             solid_defence_squares: Vec::new(),
+            defence_moved: false,
         }
     }
 
@@ -1929,7 +1935,8 @@ impl Agent for RandomAgent {
             // he left (in the coach's view), first in choice order, then ends the turn.
             Some(AgentPrompt::KickoffEventPlacement { .. })
                 if crate::agent::heuristic_agent::coverage_bias() > 0.0
-                    && gs.game.turn_mode == ffb_model::enums::TurnMode::SolidDefence =>
+                    && gs.game.turn_mode == ffb_model::enums::TurnMode::SolidDefence
+                    && gs.game.rules == ffb_model::enums::Rules::Bb2025 =>
             {
                 let next = self.solid_defence_squares.iter().find(|(id, at)| {
                     gs.game.field_model.player_coordinate(id) != Some(*at)
@@ -1945,7 +1952,28 @@ impl Agent for RandomAgent {
                     }
                 }
             }
-            Some(AgentPrompt::KickoffEventPlacement { .. }) => Action::EndTurn,
+            // R3.3g: a coverage-bias bb2016 Perfect Defence / bb2020 Solid Defence moves one open
+            // player one square (`defence_reset_move`), then ends the turn.
+            Some(AgentPrompt::KickoffEventPlacement { .. })
+                if crate::agent::heuristic_agent::coverage_bias() > 0.0
+                    && matches!(gs.game.turn_mode,
+                        ffb_model::enums::TurnMode::PerfectDefence | ffb_model::enums::TurnMode::SolidDefence)
+                    && gs.game.rules != ffb_model::enums::Rules::Bb2025
+                    && !self.defence_moved =>
+            {
+                self.defence_moved = true;
+                if std::env::var("FFB_TRACE").is_ok() {
+                    eprintln!("RUST_DEFENCE_MOVE {:?} {:?}", gs.game.turn_mode, defence_reset_move(&gs.game));
+                }
+                match defence_reset_move(&gs.game) {
+                    Some((player_id, coord)) => Action::PlacePlayer { player_id, coord },
+                    None => Action::EndTurn,
+                }
+            }
+            Some(AgentPrompt::KickoffEventPlacement { .. }) => {
+                self.defence_moved = false;
+                Action::EndTurn
+            }
             // Inducement / pre-game: always decline / acknowledge with no RNG consumed.
             // bb2016 cards: ParityRunner BUY_CARDS arm sends CLIENT_BUY_CARD(null) for the team.
             // Kick: ParityRunner KICK_SKILL arm declines (CLIENT_USE_SKILL false), zero RNG.
@@ -2226,6 +2254,48 @@ pub(crate) fn quick_snap_move(game: &Game) -> Option<(String, FieldCoordinate)> 
         if let Some(c) = squares.first() {
             let sent = if game.home_playing { *c } else { c.transform() };
             return Some((p.id.clone(), sent));
+        }
+    }
+    None
+}
+
+/// R3.3g: the coverage-bias re-set-up move of a bb2016 Perfect Defence / bb2020 Solid Defence
+/// (TurnMode PERFECT_DEFENCE / SOLID_DEFENCE, CLIENT_SETUP_PLAYER into
+/// `UtilServerSetup.setupPlayer`): the first acting-team player (roster order) who is on the
+/// pitch, active and off the line of scrimmage, to the first free adjacent square in (x, y) order
+/// that stays off the line, inside his setup half and in his wide-zone band (y 0-3 / 4-10 /
+/// 11-14), so `SetupMechanic.checkSetup` keeps passing. Coach's view (mirrored for away). One
+/// move per kick-off (the caller remembers it). Mirrors `ParityRunner.defenceResetMove`.
+pub(crate) fn defence_reset_move(game: &Game) -> Option<(String, FieldCoordinate)> {
+    let band = |y: i32| if y <= 3 { 0 } else if y <= 10 { 1 } else { 2 };
+    let home = game.home_playing;
+    let (lo, hi, los) = if home { (1, 11, 12) } else { (14, 24, 13) };
+    let team = if home { &game.team_home } else { &game.team_away };
+    for p in &team.players {
+        let Some(at) = game.field_model.player_coordinate(&p.id) else { continue };
+        if at.x < lo || at.x > hi || at.y < 0 || at.y > 14 || at.x == los {
+            continue;
+        }
+        if !game.field_model.player_state(&p.id).is_some_and(|s| s.is_active()) {
+            continue;
+        }
+        let mut squares: Vec<FieldCoordinate> = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let c = FieldCoordinate::new(at.x + dx, at.y + dy);
+                if c.x >= lo && c.x <= hi && c.y >= 0 && c.y <= 14 && band(c.y) == band(at.y)
+                    && game.field_model.player_at(c).is_none()
+                {
+                    squares.push(c);
+                }
+            }
+        }
+        squares.sort_by_key(|c| (c.x, c.y));
+        if let Some(c) = squares.first() {
+            return Some((p.id.clone(), if home { *c } else { c.transform() }));
         }
     }
     None
@@ -3235,6 +3305,33 @@ mod rng_trace_tests {
             "ties go to the smaller (x, y): (6,4) before (6,5) and (6,6)");
         game.field_model.ball_coordinate = Some(FieldCoordinate::new(20, 5));
         assert_eq!(secure_the_ball_path(&game, "s").len(), 6, "capped by MA");
+    }
+
+    /// R3.3g: the Perfect Defence / Solid Defence move skips a line-of-scrimmage player and keeps
+    /// the mover in his half and wide-zone band, so bb2016 / bb2020 `checkSetup` keeps passing;
+    /// an away move goes out in the coach's view.
+    #[test]
+    fn defence_reset_move_keeps_the_setup_legal() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        let mut game = Game::new(crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0), ffb_model::enums::Rules::Bb2020);
+        game.home_playing = true;
+        for (id, at) in [("los", (12, 7)), ("w", (8, 3))] {
+            game.team_home.players.push(ffb_model::model::player::Player {
+                id: id.into(), nr: 1, ..Default::default()
+            });
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(at.0, at.1));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(true));
+        }
+        assert_eq!(defence_reset_move(&game), Some(("w".to_string(), FieldCoordinate::new(7, 2))),
+            "the LOS player stays; (7,2) is the first free square in the top wide-zone band");
+
+        game.home_playing = false;
+        game.team_away.players.push(ffb_model::model::player::Player { id: "a".into(), nr: 1, ..Default::default() });
+        game.field_model.set_player_coordinate("a", FieldCoordinate::new(24, 7));
+        game.field_model.set_player_state("a", PlayerState::new(PS_STANDING).change_active(true));
+        assert_eq!(defence_reset_move(&game), Some(("a".to_string(), FieldCoordinate::new(23, 6).transform())),
+            "(23,6) in server coordinates, sent mirrored");
     }
 
     /// `ParityRunner.sendConcreteAction`'s switch handles only MOVE/STAND_UP/BLOCK/BLITZ*/FOUL*/

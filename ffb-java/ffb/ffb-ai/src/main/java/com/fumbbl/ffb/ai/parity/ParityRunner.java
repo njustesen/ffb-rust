@@ -664,6 +664,22 @@ public class ParityRunner {
                     }
                     solidDefenceSquares.clear();
                 }
+                // R3.3g: a coverage-bias bb2016 Perfect Defence / bb2020 Solid Defence moves one
+                // open player one square (defenceResetMove), then ends the turn.
+                if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                        && (game.getTurnMode() == TurnMode.PERFECT_DEFENCE
+                            || game.getTurnMode() == TurnMode.SOLID_DEFENCE)
+                        && !isBb2025(game) && !defenceMoved) {
+                    defenceMoved = true;
+                    Object[] dm = defenceResetMove(game);
+                    if (dm != null) {
+                        MatchRunner.inject(gameState, new com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer(
+                            (String) dm[0], (FieldCoordinate) dm[1]));
+                        break;
+                    }
+                } else {
+                    defenceMoved = false;
+                }
                 MatchRunner.inject(gameState, new ClientCommandEndTurn(game.getTurnMode(), null));
                 break;
             }
@@ -3697,6 +3713,8 @@ public class ParityRunner {
      * turn ends. Mirrors random_agent.rs solid_defence_squares.
      */
     private final List<Object[]> solidDefenceSquares = new ArrayList<>();
+    /** R3.3g: the coverage-bias Perfect Defence / bb2020 Solid Defence move was made this kick-off. */
+    private boolean defenceMoved = false;
 
     /** Clear the PLAYER_CHOICE dialog once this answer is injected (R3.3b, Solid Defence). */
     private boolean clearPlayerChoiceAfterAnswer;
@@ -4392,6 +4410,56 @@ public class ParityRunner {
             }
         }
         return null;
+    }
+
+    /**
+     * R3.3g: the coverage-bias re-set-up move of a bb2016 Perfect Defence / bb2020 Solid Defence:
+     * the first acting-team player (roster order) on the pitch, active and off the line of
+     * scrimmage, to the first free adjacent square in (x, y) order that stays off the line, in his
+     * setup half and in his wide-zone band (y 0-3 / 4-10 / 11-14), so SetupMechanic.checkSetup
+     * keeps passing. Coach's view. Mirrors random_agent.rs defence_reset_move.
+     */
+    private Object[] defenceResetMove(Game game) {
+        FieldModel fm = game.getFieldModel();
+        boolean home = game.isHomePlaying();
+        int lo = home ? 1 : 14;
+        int hi = home ? 11 : 24;
+        int los = home ? 12 : 13;
+        Team team = home ? game.getTeamHome() : game.getTeamAway();
+        for (Player<?> p : team.getPlayers()) {
+            FieldCoordinate at = fm.getPlayerCoordinate(p);
+            if (at == null || at.getX() < lo || at.getX() > hi || at.getY() < 0 || at.getY() > 14
+                    || at.getX() == los) {
+                continue;
+            }
+            PlayerState ps = fm.getPlayerState(p);
+            if (ps == null || !ps.isActive()) {
+                continue;
+            }
+            List<FieldCoordinate> squares = new ArrayList<>();
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (dx == 0 && dy == 0) {
+                        continue;
+                    }
+                    FieldCoordinate c = new FieldCoordinate(at.getX() + dx, at.getY() + dy);
+                    if (c.getX() >= lo && c.getX() <= hi && c.getY() >= 0 && c.getY() <= 14
+                            && wideZoneBand(c.getY()) == wideZoneBand(at.getY()) && fm.getPlayer(c) == null) {
+                        squares.add(c);
+                    }
+                }
+            }
+            squares.sort(Comparator.comparingInt(FieldCoordinate::getX).thenComparingInt(FieldCoordinate::getY));
+            if (!squares.isEmpty()) {
+                FieldCoordinate c = squares.get(0);
+                return new Object[] { p.getId(), home ? c : c.transform() };
+            }
+        }
+        return null;
+    }
+
+    private static int wideZoneBand(int y) {
+        return y <= 3 ? 0 : (y <= 10 ? 1 : 2);
     }
 
     /**

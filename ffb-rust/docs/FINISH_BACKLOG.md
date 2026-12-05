@@ -484,7 +484,8 @@ cards, option switches), with the mechanic counted in both engines.
     (chaos_pact, ogre, wood_elf, halfling × 3 editions, 10 fresh seeds each, steps, reports,
     events, stack identical); throwTeamMateRoll still fires in chaos_pact / ogre / halfling in all
     three editions; wood_elf has none (nothing throwable).
-- [ ] **R3.3 Kick-off placements and non-regular turns** (Q2.4): Quick Snap, Solid Defence, High
+- [x] **R3.3 Kick-off placements and non-regular turns** (Q2.4; all sub-items a-g done
+  2026-12-05, each under `--coverage-bias`; joins the options suite in R3.8): Quick Snap, Solid Defence, High
   Kick, Perfect Defence, Charge, and real movement in Blitz! / Pass Block / Kick-off Return turns
   (today: one player activated, then deselected). Live stub *(verify)*:
   `step/bb2025/kickoff/step_apply_kickoff_result.rs:38-64` has no player-choice dialogs. Both
@@ -536,6 +537,16 @@ cards, option switches), with the mechanic counted in both engines.
     Found on the way: R3.3d's Quick Snap rule hung bb2016 (its Quick Snap takes no one-square
     command; NO_PROGRESS khemri_sk seed 1001997); the rule is bb2020 / bb2025 only now, bb2016
     Quick Snap is R3.3e.
+  - [x] **R3.3g bb2016 Perfect Defence / bb2020 Solid Defence played** (2026-12-05): both
+    re-set-up turns (TurnMode PERFECT_DEFENCE / SOLID_DEFENCE, no choice dialog in these
+    editions) ended with the setup untouched. Under `--coverage-bias` both agents now move one
+    active player off the line of scrimmage one square, to the first free square in (x, y) order
+    that stays in his setup half and wide-zone band, so `checkSetup` keeps passing (Rust
+    `defence_reset_move`, Java `defenceResetMove`), then end the turn; the bb2025 Solid Defence
+    arm (R3.3b) is bb2025-only now. No engine change (bb2016 :154-158, bb2020 :188-190 place the
+    player). Test `defence_reset_move_keeps_the_setup_legal`. Gate with the bias 90/90 (human,
+    orc, elf bb2016 / bb2020); traced moves: Perfect Defence in 8 of 15 bb2016 elf games, Solid
+    Defence in 3 of 6 bb2020 elf; smoke without the bias 15/15.
   - [x] **R3.3e bb2016 Quick Snap** (2026-12-05): the Rust bb2016 StepApplyKickoffResult ignored
     CLIENT_SETUP_PLAYER (a comment where Java :154-158 places the player and SKIP_STEPs), so a
     Quick Snap / Perfect Defence move was dropped -- the GUI path too. Ported (test
