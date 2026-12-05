@@ -106,6 +106,31 @@ public class HeadlessGameSetup {
             gameState.getGame().getOptions().addOption(cash);
         }
 
+        // R3.6a FFB_GAME_OPTIONS=<name>=<value>,...: any game option by its GameOptionId name (the
+        // options suite, R3.6 / R3.8); unknown names are skipped. The Rust parity runner reads the
+        // same variable (game_option_overrides).
+        String gameOptions = System.getenv("FFB_GAME_OPTIONS");
+        if (gameOptions != null) {
+            com.fumbbl.ffb.factory.GameOptionIdFactory idFactory = new com.fumbbl.ffb.factory.GameOptionIdFactory();
+            GameOptionFactory optionFactory = new GameOptionFactory();
+            for (String entry : gameOptions.split(",")) {
+                String[] kv = entry.split("=", 2);
+                if (kv.length < 2) {
+                    continue;
+                }
+                GameOptionId id = idFactory.forName(kv[0].trim());
+                if (id == null) {
+                    continue;
+                }
+                com.fumbbl.ffb.option.IGameOption option = optionFactory.createGameOption(id);
+                if (option == null) {
+                    continue;
+                }
+                option.setValue(kv[1].trim());
+                gameState.getGame().getOptions().addOption(option);
+            }
+        }
+
         // 2. Initialize rule-dependent members and rules
         Game game = gameState.getGame();
         game.setHomePlaying(true);

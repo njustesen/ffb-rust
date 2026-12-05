@@ -1287,6 +1287,20 @@ mod tests {
         Game::new(home, away, Rules::Bb2020)
     }
 
+    /// Java `FieldModel.addCardEffect` (:397-407) creates the effect's temporary-skill source even
+    /// for an effect without skills (POISONED), and `removeCardEffect` (:471-485) removes it.
+    #[test]
+    fn a_card_effect_adds_and_removes_its_source() {
+        use crate::enums::CardEffect;
+        let mut g = game();
+        java_add_card_effect(&mut g, Some("h1"), Some(CardEffect::Poisoned)).unwrap();
+        assert!(g.field_model.has_card_effect("h1", CardEffect::Poisoned));
+        assert!(g.player("h1").unwrap().temporary_skills_map.iter().any(|(s, _)| s == "Poisoned"));
+        assert!(java_remove_card_effect(&mut g, "h1", CardEffect::Poisoned));
+        assert!(!g.player("h1").unwrap().temporary_skills_map.iter().any(|(s, _)| s == "Poisoned"));
+        assert!(!java_remove_card_effect(&mut g, "h1", CardEffect::Poisoned), "removing twice is false");
+    }
+
     fn apply(game: &mut Game, id: &str, key: Option<&str>, value: serde_json::Value) -> Result<bool, String> {
         let change = ModelChange::init_from(&json!({"modelChangeId": id, "modelChangeKey": key, "modelChangeValue": value}))?;
         let decoded = DecodedModelChange::decode(game, &change)?;

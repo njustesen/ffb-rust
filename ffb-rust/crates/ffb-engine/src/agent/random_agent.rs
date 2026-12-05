@@ -1663,6 +1663,16 @@ impl Agent for RandomAgent {
             // ZERO draws — `ParityRunner.sortPlayersByCoordinate` then index 0 on the Java side.
             // `PlayerChoice` is `PromptClass::Other` and the heuristic delegates it here by
             // contract, so no decision draw may be spent. Board coordinates are engine-agnostic.
+            // R3.6b bb2020 StepAssignTouchdowns (a concession, PlayerChoiceMode.ASSIGN_TOUCHDOWN,
+            // min = max = 1): the eligible player with the lowest shirt number, zero draws;
+            // ParityRunner's ASSIGN_TOUCHDOWN arm uses the same rule.
+            Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. })
+                if reason == "ASSIGN_TOUCHDOWN" =>
+            {
+                let best = eligible_players.iter()
+                    .min_by_key(|pid| gs.game.player(pid).map(|p| p.nr).unwrap_or(i32::MAX));
+                Action::SelectPlayer { player_id: best.cloned().unwrap_or_default() }
+            }
             // R3.5d StepPlayCard: the card's target ("card", PlayerChoiceMode.CARD) and Chop Block's
             // stunned opponent ("cardBlockablePlayer", PlayerChoiceMode.BLOCK): the min-(x,y)
             // candidate, zero draws; ParityRunner's CARD / BLOCK arm sorts the same way.

@@ -215,20 +215,20 @@ pub fn end_game_sequence(admin_mode: bool) -> Vec<SequenceStep> {
 /// `fanFactorRoll` (2d6/3d6 per team, `StepFanFactor`) never happened in Rust while Java
 /// reported it in 5,765 games of the 2026-09-17 sweep (oracle check). Hash-safe: the game-end
 /// hash carries the score, not the fan factor, and Java rolls these dice too.
+/// The edition's `EndGame` generator (Java `factory.forName("EndGame").pushSequence`). bb2020's
+/// alone has ASSIGN_TOUCHDOWNS after INIT_END_GAME (`generator/bb2020/EndGame.java:27`); the
+/// hand-written list this replaced left it out, so a bb2020 concession never awarded the
+/// winning team its touchdowns (orc bb2020 seed 1006018: Java "is awarded a touchdown").
 pub fn end_game_sequence_for(rules: ffb_model::enums::Rules, admin_mode: bool) -> Vec<SequenceStep> {
-    let fans = if rules == ffb_model::enums::Rules::Bb2016 { StepId::FanFactor } else { StepId::DedicatedFans };
-    vec![
-        SequenceStep::with_params(StepId::InitEndGame, vec![
-            StepParameter::GotoLabelOnEnd("END_GAME".into()),
-            StepParameter::AdminMode(admin_mode),
-        ]),
-        SequenceStep::new(StepId::PenaltyShootout),
-        SequenceStep::new(StepId::Mvp),
-        SequenceStep::new(StepId::Winnings),
-        SequenceStep::new(fans),
-        SequenceStep::new(StepId::PlayerLoss),
-        SequenceStep::labelled(StepId::EndGame, "END_GAME", vec![]),
-    ]
+    use crate::step::generator::{bb2016, bb2020, bb2025};
+    match rules {
+        ffb_model::enums::Rules::Bb2016 =>
+            bb2016::end_game::EndGame::build_sequence(&bb2016::end_game::EndGameParams { admin_mode }),
+        ffb_model::enums::Rules::Bb2020 =>
+            bb2020::end_game::EndGame::build_sequence(&bb2020::end_game::EndGameParams { admin_mode }),
+        ffb_model::enums::Rules::Bb2025 | ffb_model::enums::Rules::Common =>
+            bb2025::end_game::EndGame::build_sequence(&bb2025::end_game::EndGameParams { admin_mode }),
+    }
 }
 
 /// The half-2 / post-touchdown kickoff. BB2020 needs the same labels as `kickoff_tail` — its
@@ -575,6 +575,21 @@ mod tests {
             assert!(ids(rules).contains(&StepId::DedicatedFans), "{rules:?}");
             assert!(!ids(rules).contains(&StepId::FanFactor), "{rules:?}");
         }
+    }
+
+    /// Java `generator/bb2020/EndGame.java:25-33`: ASSIGN_TOUCHDOWNS comes right after
+    /// INIT_END_GAME (a concession's touchdowns), in bb2020 only (bb2016 / bb2025 EndGame have
+    /// none). The edition-blind list left it out.
+    #[test]
+    fn bb2020_end_game_assigns_the_conceded_touchdowns() {
+        use ffb_model::enums::Rules;
+        let ids = |rules| end_game_sequence_for(rules, false).iter().map(|s| s.step_id).collect::<Vec<_>>();
+        assert_eq!(ids(Rules::Bb2020), vec![
+            StepId::InitEndGame, StepId::AssignTouchdowns, StepId::PenaltyShootout, StepId::Mvp,
+            StepId::Winnings, StepId::DedicatedFans, StepId::PlayerLoss, StepId::EndGame,
+        ]);
+        assert!(!ids(Rules::Bb2025).contains(&StepId::AssignTouchdowns));
+        assert!(!ids(Rules::Bb2016).contains(&StepId::AssignTouchdowns));
     }
 
     #[test]

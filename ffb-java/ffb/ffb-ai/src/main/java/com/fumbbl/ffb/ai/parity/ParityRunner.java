@@ -787,6 +787,20 @@ public class ParityRunner {
                         eligibleThisTurn = computeEligiblePlayers(game);
                         usedThisTurn.clear();
                     }
+                    // R3.6b FFB_CONCEDE=<half>:<turn>:<home|away>: at that team's activation choice
+                    // of that turn (REGULAR mode, nobody acting) the coach concedes
+                    // (CLIENT_CONCEDE_GAME CONFIRMED), logged as a "Concede" step; runner.rs mirrors
+                    // it. Needs allowConcessions (FFB_GAME_OPTIONS).
+                    if (tier >= 3 && !concedeSent && game.getTurnMode() == TurnMode.REGULAR
+                            && concedeNow(game.getHalf(), turn, homePlaying)) {
+                        concedeSent = true;
+                        recordStep(game, gameState, "Concede", gameState.getDiceRoller().getCallCount());
+                        MatchRunner.injectForTeam(gameState,
+                            new com.fumbbl.ffb.net.commands.ClientCommandConcedeGame(
+                                com.fumbbl.ffb.ConcedeGameStatus.CONFIRMED),
+                            homePlaying);
+                        break;
+                    }
                     // Non-Regular modes (kickoff Blitz!, QuickSnap): one activation then EndTurn.
                     if (game.getTurnMode() != TurnMode.REGULAR && !kickoffBlitzOpen && !usedThisTurn.isEmpty()) {
                         justDeselected = true;
@@ -1339,6 +1353,27 @@ public class ParityRunner {
 
     /** R3.5d: true once this Illegal Substitution turn has set up its player. */
     private boolean illegalSubstitutionPlaced;
+
+    /** R3.6b: true once the FFB_CONCEDE concession has been sent. */
+    private boolean concedeSent;
+
+    /** R3.6b: FFB_CONCEDE=<half>:<turn>:<home|away> names this half, turn and playing team. */
+    private static boolean concedeNow(int half, int turn, boolean homePlaying) {
+        String spec = System.getenv("FFB_CONCEDE");
+        if (spec == null) {
+            return false;
+        }
+        String[] p = spec.split(":");
+        if (p.length < 3) {
+            return false;
+        }
+        try {
+            return Integer.parseInt(p[0].trim()) == half && Integer.parseInt(p[1].trim()) == turn
+                && ("home".equals(p[2].trim()) == homePlaying) && ("home".equals(p[2].trim()) || "away".equals(p[2].trim()));
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
 
     /**
      * R3.5d: the Illegal Substitution set-up -- the first acting-team player in roster order who is
@@ -2670,6 +2705,18 @@ public class ParityRunner {
                         }
                         sortPlayersByCoordinate(shCands, game.getFieldModel());
                         selection = shCands.isEmpty() ? new Player[0] : new Player[]{ shCands.get(0) };
+                    } else if (mode == PlayerChoiceMode.ASSIGN_TOUCHDOWN && pids != null && pids.length > 0) {
+                        // R3.6b bb2020 StepAssignTouchdowns after a concession (min = max = 1): the
+                        // eligible player with the lowest shirt number, no draw; random_agent.rs
+                        // ASSIGN_TOUCHDOWN arm.
+                        Player<?> best = null;
+                        for (String pid : pids) {
+                            Player<?> cand = game.getPlayerById(pid);
+                            if (cand != null && (best == null || cand.getNr() < best.getNr())) {
+                                best = cand;
+                            }
+                        }
+                        selection = (best == null) ? new Player[0] : new Player[]{ best };
                     } else if ((mode == PlayerChoiceMode.CARD || mode == PlayerChoiceMode.BLOCK)
                             && pids != null && pids.length > 0) {
                         // R3.5d StepPlayCard: the card's target (CARD) and Chop Block's stunned

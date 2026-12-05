@@ -36,7 +36,8 @@ use crate::step::framework::{StepAction, StepId, StepParameter};
 /// If BH or KO: auto-cures (emits `ReportApothecaryChoice`).
 /// If CAS: rolls new casualty, emits both reports and asks the coach to pick
 /// (`AgentPrompt::ApothecaryChoice`, Java's DialogApothecaryChoice).
-fn roll_apothecary_for_injury(result: &mut Box<InjuryResult>, rng: &mut GameRng, game: &mut Game) -> Option<ffb_model::prompts::AgentPrompt> {
+fn roll_apothecary_for_injury(result: &mut Box<InjuryResult>, rng: &mut GameRng, game: &mut Game,
+                              events: &mut Vec<ffb_model::events::GameEvent>) -> Option<ffb_model::prompts::AgentPrompt> {
     let ctx = result.injury_context();
     let defender_id = ctx.defender_id.clone().unwrap_or_default();
     let base = ctx.injury.map(|ps| ps.base()).unwrap_or(0);
@@ -59,6 +60,13 @@ fn roll_apothecary_for_injury(result: &mut Box<InjuryResult>, rng: &mut GameRng,
             Some(defender_id.clone()), casualty_roll.to_vec(), new_state, new_si.map(si_name),
             new_ctx.original_serious_injury.map(si_name), casualty_modifiers,
         ));
+        // The report's coverage event, as the single-target StepApothecary raises it.
+        events.push(ffb_model::events::GameEvent::ApothecaryRoll {
+            player_id: defender_id.clone(),
+            roll: Some(casualty_roll[0]),
+            new_state: new_state.map(|s| s.base() as u16),
+            new_serious_injury: None,
+        });
         if apothecary_choice {
             let (old_state, old_si) = (result.injury_context().injury, result.injury_context().serious_injury);
             crate::util::util_server_dialog::UtilServerDialog::show_dialog(game,
@@ -226,7 +234,7 @@ impl StepApothecaryMultiple {
         }
 
         for i in group(ApothecaryStatus::UseApothecary) {
-            if let Some(prompt) = roll_apothecary_for_injury(&mut self.injury_results[i], rng, game) {
+            if let Some(prompt) = roll_apothecary_for_injury(&mut self.injury_results[i], rng, game, events) {
                 self.injury_results[i].injury_context_mut().apothecary_status = ApothecaryStatus::WaitForApothecaryChoice;
                 return StepOutcome::cont().with_prompt(prompt);
             }
@@ -237,6 +245,14 @@ impl StepApothecaryMultiple {
             let ctx = self.injury_results[i].injury_context();
             let modifiers: Vec<String> = ctx.casualty_modifiers.iter().map(|m| m.name.to_string()).collect();
             game.report_list.add(ReportApothecaryRoll::new(ctx.defender_id.clone(), vec![], None, None, None, modifiers));
+            // The report's coverage event (the declined apothecary), as StepApothecary raises it
+            // (bb2020 human_sk seed 1005887: a Multiple Block casualty, 4 events for 5 reports).
+            events.push(ffb_model::events::GameEvent::ApothecaryRoll {
+                player_id: ctx.defender_id.clone().unwrap_or_default(),
+                roll: None,
+                new_state: None,
+                new_serious_injury: None,
+            });
         }
 
         for i in group(ApothecaryStatus::NoApothecary) {
@@ -673,6 +689,24 @@ mod tests {
         let reports = game.report_list.get_reports().iter()
             .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::INJURY).count();
         let events = out.events.iter().filter(|e| matches!(e, ffb_model::events::GameEvent::Injury { .. })).count();
+        assert_eq!((reports, events), (1, 1));
+    }
+
+    /// Java StepApothecaryMultiple (bb2020) DO_NOT_USE_APOTHECARY group: a ReportApothecaryRoll
+    /// per declined result; its coverage event travels with the outcome as the single-target
+    /// StepApothecary's does (bb2020 human_sk seed 1005887: 4 events for 5 reports).
+    #[test]
+    fn a_declined_apothecary_reports_with_its_event() {
+        let mut game = make_game();
+        game.team_home.players.push(ffb_model::model::player::Player { id: "home_1".into(), nr: 1, ..Default::default() });
+        game.field_model.set_player_coordinate("home_1", FieldCoordinate::new(5, 7));
+        let mut step = StepApothecaryMultiple::default();
+        step.team_id = Some("home".to_string());
+        step.injury_results.push(make_injury("home_1", ApothecaryMode::HitPlayer, ApothecaryStatus::DoNotUseApothecary));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let reports = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::APOTHECARY_ROLL).count();
+        let events = out.events.iter().filter(|e| matches!(e, ffb_model::events::GameEvent::ApothecaryRoll { .. })).count();
         assert_eq!((reports, events), (1, 1));
     }
 

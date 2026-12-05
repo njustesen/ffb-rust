@@ -42,6 +42,9 @@ pub struct StepKickoffScatterRollAskAfter {
     pub kickoff_bounds: Option<FieldCoordinateBounds>,
     /// Java: fTouchback.
     pub touchback: bool,
+    /// The direction roll of phase 1, kept for the KickoffScatter coverage event (not a Java
+    /// field: Java's report carries it, and phase 2 may run on a later call).
+    pub scatter_direction_roll: i32,
 }
 
 impl StepKickoffScatterRollAskAfter {
@@ -55,6 +58,7 @@ impl StepKickoffScatterRollAskAfter {
             kicking_player_id: None,
             kickoff_bounds: None,
             touchback: false,
+            scatter_direction_roll: 0,
         }
     }
 }
@@ -98,6 +102,7 @@ impl StepKickoffScatterRollAskAfter {
         // ── Phase 1: roll direction + raw distance (once) ────────────────────
         if self.scatter_direction.is_none() {
             let dir_roll = rng.roll_scatter_direction();
+            self.scatter_direction_roll = dir_roll;
             self.scatter_direction = Direction::for_roll(dir_roll);
             self.scatter_distance = rng.d6();
 
@@ -264,7 +269,14 @@ impl StepKickoffScatterRollAskAfter {
         let touchback = self.touchback;
         let bounds = self.kickoff_bounds;
 
+        // The ReportKickoffScatter's coverage event, as StepKickoffScatterRoll raises it (bb2025
+        // askForKickAfterRoll human_sk: 0 events for 2-4 reports per game).
         let mut outcome = StepOutcome::next()
+            .with_event(ffb_model::events::GameEvent::KickoffScatter {
+                start: kicking_coord,
+                direction: self.scatter_direction_roll,
+                distance,
+            })
             .publish(StepParameter::KickingPlayerCoordinate(kicking_coord))
             .publish(StepParameter::Touchback(touchback));
         if let Some(b) = bounds {
@@ -303,6 +315,19 @@ mod tests {
         step.kickoff_start_coordinate = Some(FieldCoordinate::new(13, 7));
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java StepKickoffScatterRollAskAfter adds ReportKickoffScatter like StepKickoffScatterRoll;
+    /// its coverage event goes with the outcome as the plain step's does (askForKickAfterRoll
+    /// gate: the event was never raised).
+    #[test]
+    fn the_scatter_report_has_its_event() {
+        let mut game = make_game();
+        let mut step = StepKickoffScatterRollAskAfter::new();
+        step.kickoff_start_coordinate = Some(FieldCoordinate::new(13, 7));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.events.iter()
+            .filter(|e| matches!(e, ffb_model::events::GameEvent::KickoffScatter { .. })).count(), 1);
     }
 
     #[test]

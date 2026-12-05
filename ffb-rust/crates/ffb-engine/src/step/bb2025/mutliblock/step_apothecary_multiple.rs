@@ -56,7 +56,8 @@ use crate::step::framework::{StepAction, StepId, StepParameter};
 /// If BH or KO: auto-cures (emits `ReportApothecaryChoice`).
 /// If CAS: rolls new casualty, emits both reports and asks the coach to pick
 /// (`AgentPrompt::ApothecaryChoice`, Java's DialogApothecaryChoice).
-fn roll_apothecary_for_injury(result: &mut Box<InjuryResult>, rng: &mut GameRng, game: &mut Game) -> Option<ffb_model::prompts::AgentPrompt> {
+fn roll_apothecary_for_injury(result: &mut Box<InjuryResult>, rng: &mut GameRng, game: &mut Game,
+                              events: &mut Vec<ffb_model::events::GameEvent>) -> Option<ffb_model::prompts::AgentPrompt> {
     let ctx = result.injury_context();
     let defender_id = ctx.defender_id.clone().unwrap_or_default();
     let base = ctx.injury.map(|ps| ps.base()).unwrap_or(0);
@@ -79,6 +80,13 @@ fn roll_apothecary_for_injury(result: &mut Box<InjuryResult>, rng: &mut GameRng,
             Some(defender_id.clone()), casualty_roll.to_vec(), new_state, new_si.map(si_name),
             new_ctx.original_serious_injury.map(si_name), casualty_modifiers,
         ));
+        // The report's coverage event, as the single-target StepApothecary raises it.
+        events.push(ffb_model::events::GameEvent::ApothecaryRoll {
+            player_id: defender_id.clone(),
+            roll: Some(casualty_roll[0]),
+            new_state: new_state.map(|s| s.base() as u16),
+            new_serious_injury: None,
+        });
         if apothecary_choice {
             let (old_state, old_si) = (result.injury_context().injury, result.injury_context().serious_injury);
             crate::util::util_server_dialog::UtilServerDialog::show_dialog(game,
@@ -355,7 +363,7 @@ impl StepApothecaryMultiple {
             if self.injury_results[i].injury_context().apothecary_status != ApothecaryStatus::UseApothecary {
                 continue;
             }
-            if let Some(prompt) = roll_apothecary_for_injury(&mut self.injury_results[i], rng, game) {
+            if let Some(prompt) = roll_apothecary_for_injury(&mut self.injury_results[i], rng, game, events) {
                 self.injury_results[i].injury_context_mut().apothecary_status = ApothecaryStatus::WaitForApothecaryChoice;
                 return StepOutcome::cont().with_prompt(prompt);
             }

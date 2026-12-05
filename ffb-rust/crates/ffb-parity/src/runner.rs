@@ -604,6 +604,31 @@ pub fn fixed_card_hands(rules: ffb_model::enums::Rules) -> (Vec<String>, Vec<Str
     (home, away)
 }
 
+/// R3.6b: `FFB_CONCEDE=<half>:<turn>:<home|away>` -- the turn at whose start that team concedes.
+pub fn concede_spec() -> Option<(i32, i32, bool)> {
+    let spec = std::env::var("FFB_CONCEDE").ok()?;
+    let mut parts = spec.split(':');
+    let half = parts.next()?.trim().parse().ok()?;
+    let turn = parts.next()?.trim().parse().ok()?;
+    let home = match parts.next()?.trim() {
+        "home" => true,
+        "away" => false,
+        _ => return None,
+    };
+    Some((half, turn, home))
+}
+
+/// R3.6a: the `FFB_GAME_OPTIONS=<name>=<value>,...` entries (Java `GameOptionId` names), in order.
+/// Java's `HeadlessGameSetup.create` skips names its `GameOptionIdFactory` does not know.
+pub fn game_option_overrides() -> Vec<(String, String)> {
+    let Ok(spec) = std::env::var("FFB_GAME_OPTIONS") else { return Vec::new() };
+    spec.split(',')
+        .filter_map(|entry| entry.split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .filter(|(k, _)| !k.is_empty())
+        .collect()
+}
+
 pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, edition: &str, verbose: bool, tier: u8, agent_spec: AgentSpec) -> (Vec<LogLine>, Vec<GameEvent>, i32, i32) {
     let rust_path = rust_log_path_for(seed, edition, home_roster, away_roster);
     let dir = std::path::Path::new(&rust_path).parent().unwrap_or(std::path::Path::new("parity"));
@@ -618,6 +643,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     let _ = ffb_model::skill_touch::take();
     // §Q3.1: `FFB_OVERTIME=1` switches OVERTIME on in BOTH engines (HeadlessGameSetup reads the
     // same variable), so drawn games play half 3. Off by default, as Java's commented-out addOption.
+    let overrides = game_option_overrides();
     let mut options: Vec<(&str, &str)> = BASELINE_SETUP_OPTIONS.to_vec();
     if std::env::var_os("FFB_OVERTIME").is_some() {
         options.push(("overtime", "true"));
@@ -632,6 +658,11 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     let inducement_cash = std::env::var("FFB_INDUCEMENT_CASH").ok();
     if let Some(cash) = inducement_cash.as_deref() {
         options.push(("freeInducementCash", cash));
+    }
+    // R3.6a: `FFB_GAME_OPTIONS=<name>=<value>,...` sets any game option by its Java name in both
+    // engines (HeadlessGameSetup.create mirrors it); later entries win, as Java's addOption.
+    for (name, value) in &overrides {
+        options.push((name.as_str(), value.as_str()));
     }
     // R3.5d: `FFB_CARDS=<home>;<away>` hands the teams those bb2016 cards as available before the
     // start sequence (HeadlessGameSetup.create mirrors it), so card play is gated on fixed hands
@@ -697,6 +728,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     let mut stall: (String, u64, Option<std::mem::Discriminant<AgentPrompt>>) =
         (String::new(), 0, None);
     let mut stall_count = 0u32;
+    let mut conceded = false;
     // Why the loop ended, written to the game_end line (§Q1.2): only "finished" is a played game.
     let mut end_reason = "max_iterations";
     // True once `reset_current_team` ran for the setup attempt now being answered.
@@ -804,6 +836,39 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         } else {
             stall = probe;
             stall_count = 0;
+        }
+
+        // R3.6b `FFB_CONCEDE=<half>:<turn>:<home|away>`: at that team's activation choice of that
+        // turn (REGULAR mode, nobody acting) the coach concedes (CLIENT_CONCEDE_GAME CONFIRMED),
+        // logged as a "Concede" step; ParityRunner's activation branch mirrors it. Needs
+        // allowConcessions (FFB_GAME_OPTIONS).
+        if tier >= 3 && !conceded {
+            if let Some((c_half, c_turn, c_home)) = concede_spec() {
+                let at_choice = matches!(engine.current_prompt(), Some(AgentPrompt::ActivatePlayer { .. }))
+                    && !engine.game.acting_player.is_active()
+                    && engine.game.turn_mode == ffb_model::enums::TurnMode::Regular;
+                if at_choice && half == c_half && turn_nr == c_turn && engine.game.home_playing == c_home {
+                    conceded = true;
+                    if log_turn {
+                        pending_steps.push(PendingStep {
+                            i: step_index,
+                            turn: turn_nr,
+                            half,
+                            active: active_str.to_string(),
+                            hash: pre_hash.clone(),
+                            chosen: "Concede".to_string(),
+                            state: pre_state_str.clone(),
+                            stack: pre_stack.clone(),
+                        });
+                        step_index += 1;
+                    }
+                    let home = engine.game.home_playing;
+                    engine.concede_game(ffb_model::model::ConcedeGameStatus::CONFIRMED, home);
+                    all_events.extend(engine.take_events());
+                    collect_reports(&engine, step_index.saturating_sub(1), &mut report_lines, &mut reports_seen);
+                    continue;
+                }
+            }
         }
 
         let side = engine.active_side();

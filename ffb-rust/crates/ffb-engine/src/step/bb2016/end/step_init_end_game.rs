@@ -35,7 +35,8 @@ fn handle_poisoned_players(game: &mut Game) {
             team_result.player_result_mut(&player_id).serious_injury =
                 Some(SeriousInjuryKind::Poisoned);
         }
-        game.field_model.remove_card_effect(&player_id, CardEffect::Poisoned);
+        // Java `FieldModel.removeCardEffect`: the effect and its temporary-skill source.
+        ffb_model::model::change::model_change_processor::java_remove_card_effect(game, &player_id, CardEffect::Poisoned);
     }
 }
 

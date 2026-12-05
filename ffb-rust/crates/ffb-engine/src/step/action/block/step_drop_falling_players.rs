@@ -33,7 +33,9 @@ fn roll_weeping_dagger(game: &mut Game, rng: &mut GameRng, source_id: &str, targ
     let roll = rng.d6();
     let successful = DiceInterpreter::is_skill_roll_successful(roll, minimum_roll);
     if successful {
-        game.field_model.add_card_effect(target_id, CardEffect::Poisoned);
+        // Java `FieldModel.addCardEffect`: the effect plus its (empty) temporary-skill source.
+        let _ = ffb_model::model::change::model_change_processor::java_add_card_effect(
+            game, Some(target_id), Some(CardEffect::Poisoned));
     }
     game.report_list.add(ReportWeepingDaggerRoll::new(
         Some(source_id.to_string()), successful, roll, minimum_roll, false, vec![],

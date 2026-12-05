@@ -620,7 +620,7 @@ impl StepApothecary {
         let should_cure = matches!(mode, ApothecaryMode::Defender) && self.defender_poisoned
             || matches!(mode, ApothecaryMode::Attacker) && self.attacker_poisoned;
         if should_cure {
-            game.field_model.remove_card_effect(&player_id, CardEffect::Poisoned);
+            ffb_model::model::change::model_change_processor::java_remove_card_effect(game, &player_id, CardEffect::Poisoned);
         }
     }
 
