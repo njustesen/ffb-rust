@@ -6,7 +6,6 @@ use ffb_mechanics::modifiers::modifier_type::ModifierType;
 use ffb_mechanics::modifiers::pass_context::PassContext;
 use ffb_mechanics::modifiers::pass_modifier::PassModifier;
 use ffb_mechanics::modifiers::pass_modifier_factory::PassModifierFactory;
-use ffb_mechanics::pass_mechanic::PassMechanic;
 use ffb_mechanics::pass_result::PassResult;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
@@ -15,8 +14,7 @@ use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
 // minimumRoll, fumble, modificationSkill, null)` -- the PLAYER overload with reRollSkill = null, so
 // an action-keyed skill source is NOT offered on a pass (star tier: Morg's The Ballista registers a
 // PASS source; Rust offered it after a fumble and the heuristic spent draws Java never did).
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, ask_for_reroll_if_available_for, use_reroll};
-use crate::step::abstract_step_with_re_roll::find_skill_reroll_source;
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_reroll};
 
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.pass.StepPass.
 /// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.pass.StepPass` with its
@@ -126,17 +124,21 @@ impl Step for StepPass {
         // Java: CLIENT_USE_SKILL → dontDropFumbles      → usingSafePass = isSkillUsed()
         // Java: otherwise → handleSkillCommand(commandUseSkill, passState) [pass reroll dialog]
         match action {
-            // Java `AbstractPassBehaviour`'s StepPass modifier, verbatim:
-            //   step.setReRolledAction(PASS);
-            //   step.setReRollSource(useSkillCommand.isSkillUsed() ? getReRollSource() : null);
-            // A DECLINE therefore does not fall back on the team re-roll: `executeStep` sees the
-            // re-rolled action set with a null source and goes straight to the failed-pass path.
-            // Matched on the outstanding OFFER rather than on the skill id, because the same
-            // command carries the two modifying-skill answers below.
-            Action::UseSkill { use_skill, .. } if self.pass_skill_source.is_some() => {
-                let source = self.pass_skill_source.take();
-                self.re_rolled_action = Some("PASS".into());
-                self.re_roll_source = if *use_skill { source } else { None };
+            // Java bb2016 StepPass: CLIENT_USE_SKILL -> handleSkillCommand(command, state), the
+            // skill's command hook (Pass: the re-roll).
+            Action::UseSkill { skill_id, use_skill } => {
+                let mut hs = crate::model::step_modifier::RerollHookState {
+                    re_rolled_action: self.re_rolled_action.clone(),
+                    re_roll_source: self.re_roll_source.clone(),
+                    kicked: false,
+                };
+                let status = crate::skill_behaviour::dispatch::handle_skill_command(
+                    game, StepId::Pass, &mut hs, *skill_id, *use_skill);
+                if status == crate::step::framework::StepCommandStatus::ExecuteStep {
+                    self.re_rolled_action = hs.re_rolled_action;
+                    self.re_roll_source = hs.re_roll_source;
+                }
+                self.pass_skill_source = None;
             }
             Action::UseReRoll { use_reroll: false } => {
                 // Player declined re-roll — keep re_rolled_action set so we don't re-offer.

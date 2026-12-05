@@ -491,10 +491,10 @@ mod tests {
     }
 
     #[test]
-    fn bb2020_registry_contains_the_ballista_with_two_step_modifiers() {
+    fn bb2020_registry_contains_the_ballista_with_three_step_modifiers() {
         let reg = SkillRegistry::build_bb2020();
         let sb = reg.get(SkillId::TheBallista).expect("TheBallista must be registered in BB2020");
-        assert_eq!(sb.get_step_modifiers().len(), 2);
+        assert_eq!(sb.get_step_modifiers().len(), 3);
     }
 
     #[test]

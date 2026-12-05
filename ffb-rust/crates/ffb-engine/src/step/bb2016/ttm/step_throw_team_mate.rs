@@ -112,9 +112,20 @@ impl Step for StepThrowTeamMate {
             // bb2016 TTM must stay fumbled: renegades seed6 i=130 (home_04 Troll TTM accuracy 1).
             // Java PassBehaviour (bb2016) StepThrowTeamMate modifier: CLIENT_USE_SKILL(Pass) →
             // setReRolledAction(THROW_TEAM_MATE); setReRollSource(isSkillUsed ? PASS : null).
-            Action::UseSkill { skill_id: ffb_model::enums::SkillId::Pass, use_skill } => {
-                self.re_rolled_action = Some("THROW_TEAM_MATE".into());
-                self.re_roll_source = use_skill.then(|| format!("{:?}", ffb_model::enums::SkillId::Pass));
+            // Java bb2016 StepThrowTeamMate: CLIENT_USE_SKILL -> handleSkillCommand(command, state), the
+            // skill's command hook (Pass: the re-roll).
+            Action::UseSkill { skill_id: skill_id @ ffb_model::enums::SkillId::Pass, use_skill } => {
+                let mut hs = crate::model::step_modifier::RerollHookState {
+                    re_rolled_action: self.re_rolled_action.clone(),
+                    re_roll_source: self.re_roll_source.clone(),
+                    kicked: false,
+                };
+                let status = crate::skill_behaviour::dispatch::handle_skill_command(
+                    game, StepId::ThrowTeamMate, &mut hs, *skill_id, *use_skill);
+                if status == crate::step::framework::StepCommandStatus::ExecuteStep {
+                    self.re_rolled_action = hs.re_rolled_action;
+                    self.re_roll_source = hs.re_roll_source;
+                }
             }
             Action::UseSkill { use_skill: false, .. } => {
                 self.re_roll_source = None;

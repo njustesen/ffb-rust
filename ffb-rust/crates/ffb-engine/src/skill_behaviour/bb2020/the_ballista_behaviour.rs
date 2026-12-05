@@ -44,6 +44,8 @@ impl TheBallistaBehaviour {
     /// Java: `TheBallistaBehaviour()` constructor's two `registerModifier(...)` calls.
     pub fn register_into(registry: &mut SkillRegistry) {
         let mut sb = SbContainer::new();
+        // Java: super() (AbstractPassBehaviour) registers the StepPass modifier first.
+        sb.register_step_modifier(Box::new(TheBallistaPassModifier));
         sb.register_step_modifier(Box::new(TheBallistaThrowTeamMateModifier));
         sb.register_step_modifier(Box::new(TheBallistaHailMaryPassModifier));
         registry.register(SkillId::TheBallista, sb);
@@ -144,6 +146,28 @@ impl StepModifierTrait for TheBallistaHailMaryPassModifier {
     }
 }
 
+/// Java: `AbstractPassBehaviour`'s StepPass modifier, which TheBallistaBehaviour inherits:
+/// setReRolledAction(PASS); setReRollSource(isSkillUsed ? THE_BALLISTA : null).
+pub struct TheBallistaPassModifier;
+
+impl StepModifierTrait for TheBallistaPassModifier {
+    fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::Pass }
+
+    fn handle_command(
+        &self,
+        _game: &mut ffb_model::model::game::Game,
+        step_state: &mut dyn std::any::Any,
+        _skill_id: SkillId,
+        skill_used: bool,
+    ) -> StepCommandStatus {
+        if let Some(state) = step_state.downcast_mut::<RerollHookState>() {
+            state.re_rolled_action = Some("PASS".to_string());
+            state.re_roll_source = skill_used.then(|| THE_BALLISTA_RE_ROLL_SOURCE.to_string());
+        }
+        StepCommandStatus::ExecuteStep
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,11 +209,12 @@ mod tests {
     }
 
     #[test]
-    fn register_into_adds_two_step_modifiers() {
+    fn register_into_adds_three_step_modifiers() {
+        // Java: AbstractPassBehaviour's StepPass modifier, then ThrowTeamMate, then HailMaryPass.
         let mut reg = SkillRegistry::empty();
         TheBallistaBehaviour::register_into(&mut reg);
         let sb = reg.get(SkillId::TheBallista).expect("TheBallista must be registered");
-        assert_eq!(sb.get_step_modifiers().len(), 2);
+        assert_eq!(sb.get_step_modifiers().len(), 3);
     }
 
     #[test]

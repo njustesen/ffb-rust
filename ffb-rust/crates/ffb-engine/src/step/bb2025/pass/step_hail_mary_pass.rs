@@ -1,11 +1,8 @@
 use ffb_model::enums::{PassOutcome, SkillId};
 use ffb_model::model::game::Game;
-use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::util::rng::GameRng;
 use crate::action::Action;
-use crate::model::step_modifier::RerollHookState;
-use crate::skill_behaviour::dispatch;
-use crate::step::framework::{Step, StepCommandStatus, StepOutcome};
+use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 
 /// Java: `ReRolledActions.PASS` — the re-rolled-action key this step registers itself under.
@@ -117,45 +114,28 @@ impl Step for StepHailMaryPass {
         // Java: CLIENT_USE_SKILL -> dontDropFumbles      -> usingSafePass = isSkillUsed()
         // Java: otherwise -> handleSkillCommand(cmd, state)  [pass skill re-roll, e.g. TheBallista]
         match action {
-            Action::UseSkill { skill_id, use_skill } if *skill_id == SkillId::TheBallista => {
-                // Java: AbstractStep.handleSkillCommand -> TheBallistaBehaviour's StepHailMaryPass
-                // modifier presets reRolledAction=PASS/reRollSource before the step re-executes;
-                // execute_step's retry-consumption branch resets `roll` and re-rolls (Phase AAZ).
-                let mut hook_state = RerollHookState {
-                    re_rolled_action: self.re_rolled_action.clone(),
-                    re_roll_source: self.re_roll_source.clone(),
-                    kicked: false,
-                };
-                let status = dispatch::handle_skill_command(
-                    game, StepId::HailMaryPass, &mut hook_state, *skill_id, *use_skill,
-                );
-                if status == StepCommandStatus::ExecuteStep {
-                    self.re_rolled_action = hook_state.re_rolled_action;
-                    self.re_roll_source = hook_state.re_roll_source;
-                }
-            }
-            Action::UseSkill { skill_id, use_skill }
-                if !skill_id.properties().contains(&NamedProperties::CAN_ADD_STRENGTH_TO_PASS)
-                    && !skill_id.properties().contains(&NamedProperties::DONT_DROP_FUMBLES)
-                    && self.pass_skill_source.is_some() =>
-            {
-                // Java PassBehaviour's StepHailMaryPass handleCommandHook, verbatim:
-                //   step.setReRolledAction(PASS);
-                //   step.setReRollSource(useSkillCommand.isSkillUsed() ? getReRollSource() : null);
-                // A DECLINE does not fall back on the team re-roll: the re-entry sees the
-                // re-rolled action set with a null source and stands on the fumbled roll.
-                // Same contract as StepPass.pass_skill_source (elf bb2025 seed 51).
-                let source = self.pass_skill_source.take();
-                self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
-                self.re_roll_source = if *use_skill { source } else { None };
-            }
+            // Java: CLIENT_USE_SKILL -> a canAddStrengthToPass skill sets usingModifyingSkill, a
+            // dontDropFumbles skill usingSafePass, any other skill goes to handleSkillCommand: its
+            // StepHailMaryPass modifier's command hook (Pass, The Ballista) sets the re-roll.
             Action::UseSkill { skill_id, use_skill } => {
+                use ffb_model::model::property::named_properties::NamedProperties;
                 if skill_id.properties().contains(&NamedProperties::CAN_ADD_STRENGTH_TO_PASS) {
                     self.using_modifying_skill = Some(*use_skill);
                 } else if skill_id.properties().contains(&NamedProperties::DONT_DROP_FUMBLES) {
                     self.using_safe_pass = Some(*use_skill);
                 } else {
-                    self.using_modifying_skill = Some(*use_skill);
+                    let mut hs = crate::model::step_modifier::RerollHookState {
+                        re_rolled_action: self.re_rolled_action.clone(),
+                        re_roll_source: self.re_roll_source.clone(),
+                        kicked: false,
+                    };
+                    let status = crate::skill_behaviour::dispatch::handle_skill_command(
+                        game, StepId::HailMaryPass, &mut hs, *skill_id, *use_skill);
+                    if status == crate::step::framework::StepCommandStatus::ExecuteStep {
+                        self.re_rolled_action = hs.re_rolled_action;
+                        self.re_roll_source = hs.re_roll_source;
+                    }
+                    self.pass_skill_source = None;
                 }
             }
             // Java: the declined RE_ROLL dialog clears the re-roll source
@@ -602,11 +582,21 @@ mod tests {
 
     #[test]
     fn modifying_skill_use_unaffected_by_ballista_wiring() {
+        // Java StepHailMaryPass.handleCommand: a canAddStrengthToPass skill (Strong Passing Game)
+        // sets usingModifyingSkill; any other skill goes to handleSkillCommand, and one without a
+        // StepHailMaryPass modifier (Dauntless) changes nothing.
         let mut game = make_game();
         let mut step = StepHailMaryPass::new("fail".into());
         step.roll = 3;
         step.handle_command(
             &Action::UseSkill { skill_id: SkillId::Dauntless, use_skill: true },
+            &mut game, &mut GameRng::new(0),
+        );
+        assert_eq!(step.using_modifying_skill, None, "Dauntless has no hook on this step");
+        let mut step = StepHailMaryPass::new("fail".into());
+        step.roll = 3;
+        step.handle_command(
+            &Action::UseSkill { skill_id: SkillId::StrongPassingGame, use_skill: true },
             &mut game, &mut GameRng::new(0),
         );
         assert_eq!(step.using_modifying_skill, Some(true));

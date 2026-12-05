@@ -31,6 +31,7 @@ impl PassBehaviour {
     pub fn register_into(registry: &mut SkillRegistry) {
         let mut sb = SbContainer::new();
         sb.register_step_modifier(Box::new(PassStepModifier));
+        sb.register_step_modifier(Box::new(PassStepPassModifier));
         registry.register(SkillId::Pass, sb);
     }
 }
@@ -46,6 +47,13 @@ impl crate::model::step_modifier::StepModifierTrait for PassStepModifier {
     fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::HailMaryPass }
 
     fn priority(&self) -> i32 { 0 }
+
+    /// Java: handleCommandHook -- setReRolledAction(PASS); setReRollSource(isSkillUsed ? PASS : null).
+    /// (The modifying-skill and Safe Pass answers never reach it: the step routes them first.)
+    fn handle_command(&self, _game: &mut Game, step_state: &mut dyn std::any::Any, _skill_id: ffb_model::enums::SkillId,
+                      skill_used: bool) -> crate::step::framework::StepCommandStatus {
+        set_re_roll(step_state, "PASS", skill_used)
+    }
 
     /// Java: PassBehaviour.handleExecuteStepHook(StepHailMaryPass step, StepState state)
     fn handle_execute_step(&self, game: &mut Game, rng: &mut GameRng, step_state: &mut dyn std::any::Any) -> bool {
@@ -373,6 +381,30 @@ impl StepHailMaryPassState {
     }
 }
 
+
+/// The re-roll a Pass command hook sets: Java `step.setReRolledAction(action)` and
+/// `step.setReRollSource(isSkillUsed ? ReRollSources.PASS : null)`.
+fn set_re_roll(step_state: &mut dyn std::any::Any, action: &str, skill_used: bool) -> crate::step::framework::StepCommandStatus {
+    if let Some(hs) = step_state.downcast_mut::<crate::model::step_modifier::RerollHookState>() {
+        hs.re_rolled_action = Some(action.to_string());
+        hs.re_roll_source = skill_used.then(|| format!("{:?}", ffb_model::enums::SkillId::Pass));
+    }
+    crate::step::framework::StepCommandStatus::ExecuteStep
+}
+
+/// Java (AbstractPassBehaviour): the StepPass modifier -- its execute hook does nothing, its command hook takes the
+/// Pass skill's re-roll answer.
+pub struct PassStepPassModifier;
+
+impl crate::model::step_modifier::StepModifierTrait for PassStepPassModifier {
+    fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::Pass }
+
+    fn handle_command(&self, _game: &mut Game, step_state: &mut dyn std::any::Any, _skill_id: ffb_model::enums::SkillId,
+                      skill_used: bool) -> crate::step::framework::StepCommandStatus {
+        set_re_roll(step_state, "PASS", skill_used)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,5 +414,26 @@ mod tests {
         let reg = crate::skill_behaviour::registry::registry_for(ffb_model::enums::Rules::Bb2025);
         let name = reg.get(SkillId::Pass).expect("registered").get_step_modifiers()[0].type_name();
         assert!(name.contains("::bb2025::pass_behaviour::"), "{name}");
+    }
+
+    /// Java AbstractPassBehaviour:22-24 (Pass and The Ballista): the StepPass command hook sets
+    /// PASS and the skill's source when used, PASS and no source when declined.
+    #[test]
+    fn the_step_pass_command_hooks_set_the_skill_re_roll() {
+        use crate::model::step_modifier::RerollHookState;
+        let mut game = Game::new(crate::step::framework::test_team("h", 0),
+            crate::step::framework::test_team("a", 0), ffb_model::enums::Rules::Bb2025);
+        for (skill, used, source) in [
+            (SkillId::Pass, true, Some("Pass")),
+            (SkillId::Pass, false, None),
+            (SkillId::TheBallista, true, Some("TheBallista")),
+        ] {
+            let mut hs = RerollHookState::default();
+            let status = crate::skill_behaviour::dispatch::handle_skill_command(
+                &mut game, StepId::Pass, &mut hs, skill, used);
+            assert_eq!(status, crate::step::framework::StepCommandStatus::ExecuteStep, "{skill:?}");
+            assert_eq!(hs.re_rolled_action.as_deref(), Some("PASS"), "{skill:?}");
+            assert_eq!(hs.re_roll_source.as_deref(), source, "{skill:?} {used}");
+        }
     }
 }

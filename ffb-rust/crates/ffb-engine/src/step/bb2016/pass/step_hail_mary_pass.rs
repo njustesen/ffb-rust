@@ -100,12 +100,20 @@ impl Step for StepHailMaryPass {
         // Java: handleCommandHook sets reRolledAction=PASS and reRollSource=PASS or null.
         // Java: AbstractStepWithReRoll.handleCommand sets reRollSource=null on "decline".
         match action {
-            Action::UseSkill { use_skill, .. } => {
-                // Pass skill use dialog response
-                if !use_skill {
-                    self.re_roll_source = None; // declined Pass skill
+            // Java bb2016 StepHailMaryPass: CLIENT_USE_SKILL -> handleSkillCommand(command, state), the
+            // skill's command hook (Pass: the re-roll).
+            Action::UseSkill { skill_id, use_skill } => {
+                let mut hs = crate::model::step_modifier::RerollHookState {
+                    re_rolled_action: self.re_rolled_action.clone(),
+                    re_roll_source: self.re_roll_source.clone(),
+                    kicked: false,
+                };
+                let status = crate::skill_behaviour::dispatch::handle_skill_command(
+                    game, StepId::HailMaryPass, &mut hs, *skill_id, *use_skill);
+                if status == crate::step::framework::StepCommandStatus::ExecuteStep {
+                    self.re_rolled_action = hs.re_rolled_action;
+                    self.re_roll_source = hs.re_roll_source;
                 }
-                // If use_skill=true, re_roll_source stays as "Pass" (pre-set)
             }
             Action::UseReRoll { use_reroll: false } => {
                 self.re_roll_source = None; // declined TRR

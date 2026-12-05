@@ -25,6 +25,8 @@ impl PassBehaviour {
     pub fn register_into(registry: &mut SkillRegistry) {
         let mut sb = SbContainer::new();
         sb.register_step_modifier(Box::new(PassStepModifier));
+        sb.register_step_modifier(Box::new(PassStepPassModifier));
+        sb.register_step_modifier(Box::new(PassThrowTeamMateModifier));
         registry.register(SkillId::Pass, sb);
     }
 }
@@ -40,6 +42,13 @@ impl crate::model::step_modifier::StepModifierTrait for PassStepModifier {
     fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::HailMaryPass }
 
     fn priority(&self) -> i32 { 0 }
+
+    /// Java: handleCommandHook -- setReRolledAction(PASS); setReRollSource(isSkillUsed ? PASS : null).
+    /// (The modifying-skill and Safe Pass answers never reach it: the step routes them first.)
+    fn handle_command(&self, _game: &mut Game, step_state: &mut dyn std::any::Any, _skill_id: ffb_model::enums::SkillId,
+                      skill_used: bool) -> crate::step::framework::StepCommandStatus {
+        set_re_roll(step_state, "PASS", skill_used)
+    }
 
     /// Java: PassBehaviour.handleExecuteStepHook(StepHailMaryPass step, StepState state)
     fn handle_execute_step(&self, game: &mut Game, rng: &mut GameRng, step_state: &mut dyn std::any::Any) -> bool {
@@ -189,6 +198,43 @@ impl StepHailMaryPassState {
             }
             StepOutcome::next().publish(StepParameter::PassFumble(false))
         }
+    }
+}
+
+
+/// The re-roll a Pass command hook sets: Java `step.setReRolledAction(action)` and
+/// `step.setReRollSource(isSkillUsed ? ReRollSources.PASS : null)`.
+fn set_re_roll(step_state: &mut dyn std::any::Any, action: &str, skill_used: bool) -> crate::step::framework::StepCommandStatus {
+    if let Some(hs) = step_state.downcast_mut::<crate::model::step_modifier::RerollHookState>() {
+        hs.re_rolled_action = Some(action.to_string());
+        hs.re_roll_source = skill_used.then(|| format!("{:?}", ffb_model::enums::SkillId::Pass));
+    }
+    crate::step::framework::StepCommandStatus::ExecuteStep
+}
+
+/// Java: the StepPass modifier -- its execute hook does nothing, its command hook takes the
+/// Pass skill's re-roll answer.
+pub struct PassStepPassModifier;
+
+impl crate::model::step_modifier::StepModifierTrait for PassStepPassModifier {
+    fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::Pass }
+
+    fn handle_command(&self, _game: &mut Game, step_state: &mut dyn std::any::Any, _skill_id: ffb_model::enums::SkillId,
+                      skill_used: bool) -> crate::step::framework::StepCommandStatus {
+        set_re_roll(step_state, "PASS", skill_used)
+    }
+}
+
+/// Java (bb2016): the StepThrowTeamMate modifier -- the Pass skill re-rolls a Throw Team-Mate
+/// (THROW_TEAM_MATE, source PASS); its execute hook does nothing.
+pub struct PassThrowTeamMateModifier;
+
+impl crate::model::step_modifier::StepModifierTrait for PassThrowTeamMateModifier {
+    fn applies_to(&self, step_id: StepId) -> bool { step_id == StepId::ThrowTeamMate }
+
+    fn handle_command(&self, _game: &mut Game, step_state: &mut dyn std::any::Any, _skill_id: ffb_model::enums::SkillId,
+                      skill_used: bool) -> crate::step::framework::StepCommandStatus {
+        set_re_roll(step_state, "THROW_TEAM_MATE", skill_used)
     }
 }
 
