@@ -561,7 +561,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   Left, each with an owner: the blitz-turn timer (R5.3); the player.rs JSON decoders for
   temporary modifiers / properties and ZappedPlayer (replay and resume only: R5.4, R6);
   `model/skill/skill.rs` placeholder types, `InjuryTypeServerFactory`, InjuryContext,
-  ZappedPlayer and bb2025 RollMechanic sizes (R4.6 sweep). Original list:
+  ZappedPlayer and bb2025 RollMechanic sizes (R4.6 sweep). **12-05:** bb2025 RollMechanic
+  checked method by method against Java: all 15 present; `askForReRollIfAvailable` and
+  `useReRoll` live in `step/util_server_re_roll.rs` (R5.2b), which is the size difference.
+  Original list:
   `bb2025/ttm/step_dispatch_scatter_player.rs:36`, `step_end_scatter_player.rs:29`,
   `step_swoop.rs:59`; `bb2025/shared/step_take_root.rs:32` (no re-roll path);
   `bb2025/pass/step_missed_pass.rs:20`; `bb2025/shared/step_handle_drop_player_context.rs:19`;
@@ -782,6 +785,22 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   (`server_command_handler_factory.rs:1449`): SetBlockTargetSelection,
   UnsetBlockTargetSelection, ThrowKeg, UseFumblerooskie, UseTeamMatesWisdom, SkillSelection (Q4.2:
   two-command declarations). A server test names each decoded command (about 42 have none).
+  - [x] **R5.1a Multi-block target selection** (12-05). CLIENT_SET / UNSET_BLOCK_TARGET_SELECTION
+    were refused. In Java only bb2020 / bb2025 `StepInitSelecting` takes them, and only to change
+    the field model (`addMultiBlockTarget` / `removeMultiBlockTarget`, then
+    `updateDiceDecorations`) -- no dice, nothing the engine decides. Ported
+    `FieldModel.add/removeMultiBlockTarget` 1:1 (sets: a target once) and the server applies
+    them to the waiting InitSelecting step's game and syncs; any other step leaves them
+    unhandled. The engine never added targets itself (the harness sends only the final
+    CLIENT_SYNCHRONOUS_MULTI_BLOCK, Java as Rust), so parity is unaffected. Tests from
+    FieldModel.java:137-159 and StepInitSelecting :514-525, and the step gate.
+    UseFumblerooskie and SkillSelection (as clientPrayerSelection) decode already.
+  - [ ] **R5.1b ThrowKeg and UseTeamMatesWisdom** are the second half of a two-command
+    declaration (CLIENT_ACTING_PLAYER, then the command; StepInitSelecting :425-434). The
+    engine folds the pair into one `ActivatePlayer` and treats a target-less THROW_KEG
+    declaration as a deselect (to match the harness, which never declares without a target).
+    A GUI coach sends the pair, so this needs a two-phase InitSelecting state for the GUI path
+    without changing the folded agent path: a flow change (vampire / negatrait gates).
 - [x] **R5.2a Sounds.** The server's model sync sent `"sound": null` always; Java's
   `syncGameModel(step)` sends the step result's sound (141 `setSound` sites in 107 server
   files; the Rust engine had ~15, none reaching the wire). **Infrastructure done 12-05:**

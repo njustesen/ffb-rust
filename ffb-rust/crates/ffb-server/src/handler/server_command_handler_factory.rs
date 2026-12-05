@@ -777,6 +777,25 @@ impl ServerCommandHandlerFactory {
             return;
         };
 
+        // Java bb2020 / bb2025 StepInitSelecting CLIENT_SET_BLOCK_TARGET_SELECTION /
+        // CLIENT_UNSET_BLOCK_TARGET_SELECTION (handleSetBlockTarget / handleUnsetBlockTarget): the
+        // field model's multi-block target is added or removed and the dice decorations redone;
+        // no dice, so the server applies it to the waiting step's game and syncs. Any other step
+        // leaves the command unhandled, as Java.
+        if matches!(client_command, AnyClientCommand::ClientSetBlockTargetSelection(_) | AnyClientCommand::ClientUnsetBlockTargetSelection(_)) {
+            let mut gc = self.game_cache.lock().unwrap();
+            let Some(gs) = gc.get_game_state_by_id_mut(game_id) else { return };
+            let waiting = gs.driver.as_ref().and_then(|d| d.current_step_id());
+            if waiting != Some(ffb_engine::step::StepId::InitSelecting) {
+                return;
+            }
+            let Some(game) = gs.get_game_mut() else { return };
+            if apply_block_target_selection(game, &client_command) {
+                crate::util::server_game_sync::sync_game(gs, &self.session_manager);
+            }
+            return;
+        }
+
         // Java StepSetup: CLIENT_TEAM_SETUP_LOAD -> UtilServerSetup.loadTeamSetup (a server-side
         // lookup the engine step cannot do; save/delete need the DB and are ignored).
         if let AnyClientCommand::ClientTeamSetupLoad(cmd) = &client_command {
@@ -1283,6 +1302,26 @@ pub fn acting_player_change(
 /// instead, so this is the bridge; §P P4 replaces the mappings marked `NotImplemented` (and
 /// re-checks every mapping against the Java step that consumes the command). Session-level
 /// commands (join, ping, talk, ...) are routed before this is reached.
+/// Java bb2020 / bb2025 `StepInitSelecting.handleSetBlockTarget` / `handleUnsetBlockTarget`:
+/// `fieldModel.addMultiBlockTarget(playerId, kind)` or `removeMultiBlockTarget(playerId)`, then
+/// `ServerUtilBlock.updateDiceDecorations`. False when the command is not one of the two or lacks
+/// its player (Java would throw on a null player there).
+pub fn apply_block_target_selection(game: &mut ffb_model::model::game::Game, command: &AnyClientCommand) -> bool {
+    match command {
+        AnyClientCommand::ClientSetBlockTargetSelection(c) => {
+            let (Some(player_id), Some(kind)) = (c.player_id.as_deref(), c.kind) else { return false };
+            game.field_model.add_multi_block_target(player_id, kind);
+        }
+        AnyClientCommand::ClientUnsetBlockTargetSelection(c) => {
+            let Some(player_id) = c.player_id.as_deref() else { return false };
+            game.field_model.remove_multi_block_target(player_id);
+        }
+        _ => return false,
+    }
+    ffb_engine::util::server_util_block::ServerUtilBlock::update_dice_decorations(game);
+    true
+}
+
 pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, DecodeError> {
     fn missing(what: &str) -> DecodeError {
         DecodeError::NotImplemented(format!("missing field {what}"))
@@ -2957,6 +2996,57 @@ mod tests {
         factory.handle_command(ReceivedCommand::new_internal(AnyInternalServerCommand::FumbblTeamLoaded(cmd), 1)).await;
 
         assert_eq!(sm_arc.lock().unwrap().get_coach_for_session(1), Some("Home"));
+    }
+
+    /// StepInitSelecting.handleSetBlockTarget / handleUnsetBlockTarget (bb2025 :514-525): the
+    /// target goes into the field model's multi-block set with its selection bit and comes out
+    /// again; a command without its player changes nothing.
+    #[test]
+    fn block_target_selection_is_applied_to_the_field_model() {
+        use ffb_protocol::commands::client_command_set_block_target_selection::ClientCommandSetBlockTargetSelection;
+        use ffb_protocol::commands::client_command_unset_block_target_selection::ClientCommandUnsetBlockTargetSelection;
+        let mut game = ffb_model::model::game::Game::new(gm_team("home"), gm_team("away"), ffb_model::enums::Rules::Bb2025);
+        game.field_model.set_player_state("away_1", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING));
+        game.field_model.set_player_coordinate("away_1", ffb_model::types::FieldCoordinate::new(8, 7));
+        let set = AnyClientCommand::ClientSetBlockTargetSelection(
+            ClientCommandSetBlockTargetSelection::with_target("away_1", ffb_model::model::BlockKind::BLOCK));
+        assert!(apply_block_target_selection(&mut game, &set));
+        assert!(game.field_model.is_multi_block_target("away_1"));
+        assert!(game.field_model.player_state("away_1").unwrap().is_selected_block_target());
+
+        let mut unset_cmd = ClientCommandUnsetBlockTargetSelection::default();
+        unset_cmd.player_id = Some("away_1".into());
+        assert!(apply_block_target_selection(&mut game, &AnyClientCommand::ClientUnsetBlockTargetSelection(unset_cmd)));
+        assert!(!game.field_model.is_multi_block_target("away_1"));
+
+        let empty = AnyClientCommand::ClientSetBlockTargetSelection(ClientCommandSetBlockTargetSelection::new());
+        assert!(!apply_block_target_selection(&mut game, &empty));
+    }
+
+    /// Only StepInitSelecting takes the two commands; while another step waits they are
+    /// unhandled and change nothing (Java: no other step has the case).
+    #[tokio::test]
+    async fn block_target_selection_outside_init_selecting_is_unhandled() {
+        use ffb_model::model::ClientMode;
+        use ffb_protocol::commands::client_command_set_block_target_selection::ClientCommandSetBlockTargetSelection;
+        use tokio::sync::mpsc;
+        let gc = Arc::new(Mutex::new(crate::game_cache::GameCache::new()));
+        let sm_arc = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
+        let game_id = gc.lock().unwrap().create_game_state();
+        gc.lock().unwrap().get_game_state_by_id_mut(game_id).unwrap().start_game(
+            gm_team("home"), gm_team("away"), ffb_model::enums::Rules::Bb2025, 0,
+        );
+        let (tx1, _rx1) = mpsc::unbounded_channel();
+        sm_arc.lock().unwrap().add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
+        let factory = ServerCommandHandlerFactory::new(Arc::clone(&gc), Arc::clone(&sm_arc), db());
+        assert_ne!(
+            gc.lock().unwrap().get_game_state_by_id(game_id).unwrap().driver.as_ref().and_then(|d| d.current_step_id()),
+            Some(ffb_engine::step::StepId::InitSelecting)
+        );
+        let set = AnyClientCommand::ClientSetBlockTargetSelection(
+            ClientCommandSetBlockTargetSelection::with_target("away_1", ffb_model::model::BlockKind::BLOCK));
+        factory.handle_command(ReceivedCommand::new(set, 1)).await;
+        assert!(gc.lock().unwrap().get_game_state_by_id(game_id).unwrap().get_game().unwrap().field_model.multi_block_targets.is_empty());
     }
 
     /// ServerCommunication.handleByGameState: only the home or away coach's session reaches the

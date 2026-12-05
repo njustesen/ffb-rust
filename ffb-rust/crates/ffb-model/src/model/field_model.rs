@@ -331,6 +331,39 @@ impl FieldModel {
             .map(|(id, _)| id)
     }
 
+    /// Java: FieldModel.addMultiBlockTarget(playerId, blockKind) (FieldModel.java:137-149): the
+    /// player state's selected STAB or BLOCK target bit, then the player, its square and the
+    /// trickster-blocked square into the (Java: set) collections.
+    pub fn add_multi_block_target(&mut self, player_id: &str, block_kind: crate::model::block_kind::BlockKind) {
+        if let Some(state) = self.player_state(player_id) {
+            let state = if block_kind == crate::model::block_kind::BlockKind::STAB {
+                state.change_selected_stab_target(true)
+            } else {
+                state.change_selected_block_target(true)
+            };
+            self.set_player_state(player_id, state);
+        }
+        if !self.multi_block_targets.iter().any(|id| id == player_id) {
+            self.multi_block_targets.push(player_id.to_string());
+        }
+        if let Some(coordinate) = self.player_coordinate(player_id) {
+            self.multi_block_target_coordinates.insert(coordinate);
+            self.blocked_for_trickster_coordinates.insert(coordinate);
+        }
+    }
+
+    /// Java: FieldModel.removeMultiBlockTarget(playerId) (FieldModel.java:151-159).
+    pub fn remove_multi_block_target(&mut self, player_id: &str) {
+        if let Some(state) = self.player_state(player_id) {
+            self.set_player_state(player_id, state.change_selected_stab_target(false).change_selected_block_target(false));
+        }
+        self.multi_block_targets.retain(|id| id != player_id);
+        if let Some(coordinate) = self.player_coordinate(player_id) {
+            self.multi_block_target_coordinates.remove(&coordinate);
+            self.blocked_for_trickster_coordinates.remove(&coordinate);
+        }
+    }
+
     /// Java: FieldModel.isMultiBlockTarget — returns true if the player is a multi-block target.
     pub fn is_multi_block_target(&self, player_id: &str) -> bool {
         self.multi_block_targets.iter().any(|id| id == player_id)
@@ -1213,6 +1246,32 @@ mod tests {
         fm.remove_player("p1");
         assert!(fm.player_coordinate("p1").is_none());
         assert!(fm.player_state("p1").is_none());
+    }
+
+    /// FieldModel.java:137-159: add sets the STAB or BLOCK selection bit and records the player
+    /// and its square once (sets); remove clears both bits and the entries.
+    #[test]
+    fn add_and_remove_multi_block_target() {
+        let mut fm = FieldModel::new();
+        fm.set_player_state("p1", PlayerState(PS_STANDING));
+        fm.set_player_coordinate("p1", FieldCoordinate::new(5, 7));
+        fm.set_player_state("p2", PlayerState(PS_STANDING));
+        fm.set_player_coordinate("p2", FieldCoordinate::new(6, 7));
+
+        fm.add_multi_block_target("p1", BlockKind::BLOCK);
+        fm.add_multi_block_target("p1", BlockKind::BLOCK);
+        fm.add_multi_block_target("p2", BlockKind::STAB);
+        assert_eq!(fm.multi_block_targets, vec!["p1".to_string(), "p2".to_string()]);
+        assert!(fm.player_state("p1").unwrap().is_selected_block_target());
+        assert!(fm.player_state("p2").unwrap().is_selected_stab_target());
+        assert!(fm.was_multi_block_target_square(FieldCoordinate::new(5, 7)));
+        assert!(fm.is_blocked_for_trickster(FieldCoordinate::new(6, 7)));
+
+        fm.remove_multi_block_target("p1");
+        assert_eq!(fm.multi_block_targets, vec!["p2".to_string()]);
+        assert!(!fm.player_state("p1").unwrap().is_selected_block_target());
+        assert!(!fm.was_multi_block_target_square(FieldCoordinate::new(5, 7)));
+        assert!(!fm.is_blocked_for_trickster(FieldCoordinate::new(5, 7)));
     }
 
     #[test]
