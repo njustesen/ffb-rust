@@ -92,8 +92,12 @@ impl StepInitScatterPlayer {
             // Java: UtilThrowTeamMateSequence.kickPlayer(this, thrownPlayerCoordinate, startCoordinate)
             kick_player(game, rng, thrown_player_coordinate, start_coordinate)
         } else if self.deviate {
-            let (result, published) = Self::deviate(game, rng, thrown_player_coordinate);
-            outcome = outcome.publish(published);
+            let (result, published, rolls) = Self::deviate(game, rng, thrown_player_coordinate);
+            // FINISH_BACKLOG R2.2b: deviate's ReportPassDeviate had no event.
+            outcome = outcome.publish(published).with_event(ffb_model::events::GameEvent::PassDeviate {
+                from: thrown_player_coordinate,
+                scatter_directions: rolls,
+            });
             result
         } else if let Some(direction) = self.swoop_direction {
             let (result, published) = Self::swoop(game, rng, start_coordinate, direction);
@@ -185,7 +189,7 @@ impl StepInitScatterPlayer {
 
     /// Java: deviate(game, throwerCoordinate) -- d8 direction, then d6 distance, from the
     /// THROWN PLAYER's square; publishes THROWN_PLAYER_COORDINATE and reports the deviation.
-    fn deviate(game: &mut Game, rng: &mut GameRng, thrower_coordinate: FieldCoordinate) -> (ScatterResult, StepParameter) {
+    fn deviate(game: &mut Game, rng: &mut GameRng, thrower_coordinate: FieldCoordinate) -> (ScatterResult, StepParameter, Vec<i32>) {
         let direction_roll = rng.d8();
         let distance_roll = rng.d6();
         let direction = Direction::for_roll(direction_roll).expect("d8 is 1..=8");
@@ -202,7 +206,8 @@ impl StepInitScatterPlayer {
         }
         game.report_list.add(ReportPassDeviate::new(coordinate_end, direction, direction_roll, distance_roll, true));
         (ScatterResult::new(last_valid_coordinate, coordinate_end.is_on_pitch()),
-         StepParameter::ThrownPlayerCoordinate(Some(last_valid_coordinate)))
+         StepParameter::ThrownPlayerCoordinate(Some(last_valid_coordinate)),
+         vec![direction_roll, distance_roll])
     }
 
     /// Java: swoop(throwerCoordinate, direction) -- the SWOOP_DISTANCE option, or a d3 when it

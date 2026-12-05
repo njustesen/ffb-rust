@@ -228,6 +228,8 @@ impl StepInitBomb {
                 bomb_out = true;
             }
             let mut catch_bomb = false;
+            // FINISH_BACKLOG R2.2b: the bounce's ReportScatterBall had no event.
+            let mut bounce_event: Option<GameEvent> = None;
             if let Some(bomb_coord) = self.bomb_coordinate {
                 // Java: `game.getOptions().getOptionWithDefault(BOMB_BOUNCES_ON_EMPTY_SQUARES)`
                 // — the factory DEFAULT is true. Reading the raw store with `is_enabled` returned
@@ -250,6 +252,7 @@ impl StepInitBomb {
                     let bounce_to = UtilServerCatchScatterThrowIn::find_scatter_coordinate(bomb_coord, direction, 1);
                     // Java: getResult().addReport(new ReportScatterBall(new Direction[]{direction}, new int[]{scatterRoll}, false))
                     game.report_list.add(ReportScatterBall::new(vec![direction], vec![scatter_roll], false));
+                    bounce_event = Some(GameEvent::ScatterBall { from: bomb_coord, directions: vec![scatter_roll] });
                     if !FieldCoordinateBounds::FIELD.is_in_bounds(bounce_to) {
                         bomb_out = true;
                     } else if game.field_model.player_at(bounce_to).is_some() {
@@ -277,6 +280,9 @@ impl StepInitBomb {
             }
             // Java: leaveStep(null) → publishParameter(CATCHER_ID=null); NEXT_STEP
             let mut outcome = StepOutcome::next().publish(StepParameter::CatcherId(None));
+            if let Some(ev) = bounce_event {
+                outcome = outcome.with_event(ev);
+            }
             if catch_bomb {
                 // `bb2025/special/StepInitBomb.java:201` publishes the catch mode and nothing else.
                 // (This port once also published SKIP = false for a `StepRecheckExplodeSkill`;

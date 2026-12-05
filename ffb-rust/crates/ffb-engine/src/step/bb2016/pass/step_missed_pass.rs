@@ -63,6 +63,8 @@ impl StepMissedPass {
         );
 
         let (coordinate_end, last_valid_coordinate);
+        // FINISH_BACKLOG R2.2b: one event per report below (both had none).
+        let roll_event;
 
         if self.pass_deviates {
             // Java: coordinateStart = fieldModel.getPlayerCoordinate(game.getThrower())
@@ -90,9 +92,11 @@ impl StepMissedPass {
             last_valid_coordinate = lvc;
             // Java: getResult().addReport(new ReportPassDeviate(coordinateEnd, direction, directionRoll, distanceRoll, false))
             game.report_list.add(ReportPassDeviate::new(coordinate_end, direction, dir_roll, dist_roll, false));
+            roll_event = ffb_model::events::GameEvent::PassDeviate { from: start, scatter_directions: vec![dir_roll, dist_roll] };
         } else {
             // Java: coordinateStart = game.getPassCoordinate()
             let mut coord_start = game.pass_coordinate.unwrap_or(FieldCoordinate::new(0, 0));
+            let scatter_from = coord_start;
             let mut coord_end = coord_start;
             let mut lvc = coord_start;
             let mut roll_list: Vec<i32> = Vec::new();
@@ -113,6 +117,7 @@ impl StepMissedPass {
             coordinate_end = coord_end;
             last_valid_coordinate = lvc;
             // Java: getResult().addReport(new ReportScatterBall(directions, rolls, false))
+            roll_event = ffb_model::events::GameEvent::ScatterBall { from: scatter_from, directions: roll_list.clone() };
             game.report_list.add(ReportScatterBall::new(direction_list, roll_list, false));
         }
 
@@ -122,7 +127,7 @@ impl StepMissedPass {
         // Java: UtilServerGame.syncGameModel(this) — skip (server sync not translated)
 
         // Java: out-of-bounds dispatch
-        let mut outcome = StepOutcome::next();
+        let mut outcome = StepOutcome::next().with_event(roll_event);
         if !coordinate_end.is_on_pitch() {
             game.field_model.out_of_bounds = true;
             if is_bomb {

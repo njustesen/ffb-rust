@@ -105,6 +105,9 @@ impl StepAlwaysHungry {
             .map(|p| UtilCards::has_skill_with_property(p, NamedProperties::MIGHT_EAT_PLAYER_TO_THROW))
             .unwrap_or(false);
         let mut do_escape = has_eat_skill && !do_always_hungry;
+        // FINISH_BACKLOG R2.2b: a failed Always Hungry roll that falls through to the escape
+        // keeps its event (Java reports both rolls; this was dropped).
+        let mut carried: Option<GameEvent> = None;
 
         if do_always_hungry {
             // Java bb2025 StepAlwaysHungry: `setKtmUsed(true)` if kicked, else `setTtmUsed(true)`.
@@ -167,7 +170,7 @@ impl StepAlwaysHungry {
                 }
                 // No re-roll or already re-rolled → fall through to doEscape with the event emitted
                 // (The escape roll below will emit its own event; always-hungry event goes to cont for now)
-                let _ = event; // event is moved above; escape block emits its own event
+                carried = Some(event);
             }
         }
 
@@ -214,7 +217,7 @@ impl StepAlwaysHungry {
                     false // player declined
                 };
                 if !consumed {
-                    return StepOutcome::goto(&self.goto_label_on_failure);
+                    return StepOutcome::goto(&self.goto_label_on_failure).with_events(carried.into_iter().collect());
                 }
             }
 
@@ -238,6 +241,7 @@ impl StepAlwaysHungry {
 
             if successful {
                 return StepOutcome::goto(&self.goto_label_on_success)
+                    .with_events(carried.into_iter().collect())
                     .with_event(escape_event)
                     .publish(StepParameter::PassResultParam(PassOutcome::Fumble));
             }
@@ -247,10 +251,10 @@ impl StepAlwaysHungry {
                 if let Some(prompt) = ask_for_reroll_if_available(game, "ESCAPE", 2, false) {
                     self.re_rolled_action = Some("ESCAPE".into());
                     self.re_roll_source = Some("TRR".into());
-                    return StepOutcome::cont().with_event(escape_event).with_prompt(prompt);
+                    return StepOutcome::cont().with_events(carried.into_iter().collect()).with_event(escape_event).with_prompt(prompt);
                 }
             }
-            return StepOutcome::goto(&self.goto_label_on_failure).with_event(escape_event);
+            return StepOutcome::goto(&self.goto_label_on_failure).with_events(carried.into_iter().collect()).with_event(escape_event);
         }
 
         // Java: if (!doAlwaysHungry && !doEscape) → NEXT_STEP
@@ -367,6 +371,20 @@ mod tests {
             matches!(out.action, StepAction::GotoLabel),
             "no TRR → immediate escape: got {:?}", out.action
         );
+    }
+
+    /// Java bb2025 StepAlwaysHungry: a failed roll with no re-roll reports ReportAlwaysHungryRoll,
+    /// then the escape reports ReportEscapeRoll -- two events (FINISH_BACKLOG R2.2b: the first
+    /// was dropped on the fall-through).
+    #[test]
+    fn failed_roll_falling_through_to_escape_keeps_both_events() {
+        let seed = seed_for_d6(1);
+        let mut game = make_game_with_always_hungry();
+        let mut step = StepAlwaysHungry::new("fail".into(), "ok".into());
+        step.thrown_player_id = Some("thrown".into());
+        let out = step.start(&mut game, &mut GameRng::new(seed));
+        assert!(out.events.iter().any(|e| matches!(e, GameEvent::AlwaysHungry { success: false, .. })), "{:?}", out.events);
+        assert!(out.events.iter().any(|e| matches!(e, GameEvent::EscapeRoll { .. })), "{:?}", out.events);
     }
 
     #[test]

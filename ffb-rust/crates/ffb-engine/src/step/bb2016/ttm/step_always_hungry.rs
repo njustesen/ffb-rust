@@ -48,7 +48,17 @@ impl StepAlwaysHungry {
         }
     }
 
+    /// FINISH_BACKLOG R2.2b: one AlwaysHungry / EscapeRoll event per report, as the bb2020 and
+    /// bb2025 twins emit them; this bb2016 class emitted none. Collected across the skill re-roll
+    /// recursion and attached to whichever outcome ends the call.
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut events = Vec::new();
+        let out = self.execute_step_inner(game, rng, &mut events);
+        out.with_events(events)
+    }
+
+    fn execute_step_inner(&mut self, game: &mut Game, rng: &mut GameRng,
+                          events: &mut Vec<ffb_model::events::GameEvent>) -> StepOutcome {
         // Java: if (thrownPlayer == null) return
         let thrown_player_id = match &self.thrown_player_id {
             Some(id) => id.clone(),
@@ -108,6 +118,8 @@ impl StepAlwaysHungry {
                 re_rolled,
                 vec![],
             ));
+            events.push(ffb_model::events::GameEvent::AlwaysHungry {
+                player_id: acting_id.clone(), roll: self.roll_ah, success: successful });
 
             if successful {
                 return StepOutcome::next();
@@ -123,7 +135,7 @@ impl StepAlwaysHungry {
                     use_reroll(game, &source, &acting_id, rng);
                     self.re_roll_state.re_roll_source = Some(source);
                     self.roll_ah = 0;
-                    return self.execute_step(game, rng);
+                    return self.execute_step_inner(game, rng, events);
                 }
 
                 if let Some(prompt) = ask_for_reroll_if_available(game, "ALWAYS_HUNGRY", 2, false) {
@@ -176,6 +188,8 @@ impl StepAlwaysHungry {
                     false,
                     vec![],
                 ));
+                events.push(ffb_model::events::GameEvent::EscapeRoll {
+                    player_id: thrown_player_id.clone(), roll: self.roll_escape, success: successful });
 
                 if successful {
                     let label = self.goto_label_on_success.clone();
@@ -194,7 +208,7 @@ impl StepAlwaysHungry {
                         use_reroll(game, &source, &acting_id, rng);
                         self.re_roll_state.re_roll_source = Some(source);
                         self.roll_escape = 0;
-                        return self.execute_step(game, rng);
+                        return self.execute_step_inner(game, rng, events);
                     }
 
                     if let Some(prompt) = ask_for_reroll_if_available(game, "ESCAPE", 2, false) {
@@ -469,5 +483,26 @@ mod tests {
         step.thrown_player_id = Some("gob".into());
         step.start(&mut game, &mut GameRng::new(5));
         assert!(game.report_list.has_report(ReportId::ESCAPE_ROLL));
+    }
+
+    /// FINISH_BACKLOG R2.2b: one event per AlwaysHungry / Escape report (bb2016 emitted none).
+    #[test]
+    fn each_roll_report_has_its_event() {
+        use ffb_model::report::report_id::ReportId;
+        for seed in 0..12u64 {
+            let mut game = make_game();
+            add_always_hungry_player(&mut game, "ogre");
+            add_thrown_player(&mut game, "gob");
+            let mut step = StepAlwaysHungry::new();
+            step.goto_label_on_failure = "fail".into();
+            step.goto_label_on_success = "success".into();
+            step.thrown_player_id = Some("gob".into());
+            let out = step.start(&mut game, &mut GameRng::new(seed));
+            let count = |id: ReportId| game.report_list.get_reports().iter().filter(|r| r.get_id() == id).count();
+            let ah = out.events.iter().filter(|e| matches!(e, ffb_model::events::GameEvent::AlwaysHungry { .. })).count();
+            let esc = out.events.iter().filter(|e| matches!(e, ffb_model::events::GameEvent::EscapeRoll { .. })).count();
+            assert_eq!(ah, count(ReportId::ALWAYS_HUNGRY_ROLL), "seed {seed}");
+            assert_eq!(esc, count(ReportId::ESCAPE_ROLL), "seed {seed}");
+        }
     }
 }

@@ -56,6 +56,9 @@ pub struct StepMissedPass {
     /// Java `PassState.usingBlastIt` (tri-state for the pass): set true once Blast It! is used
     /// (it is then re-offered on every later square), false only on "never use".
     pub using_blast_it: Option<bool>,
+    /// One `GameEvent::ScatterBall` per `ReportScatterBall`, attached at the step's returns
+    /// (FINISH_BACKLOG R2.2b: a missed pass scattered with no event).
+    pending_scatter: Vec<GameEvent>,
 }
 
 impl StepMissedPass {
@@ -73,14 +76,18 @@ impl StepMissedPass {
             re_rolling: false,
             pass_result: None,
             using_blast_it: None,
+            pending_scatter: Vec::new(),
         }
     }
 
     /// Java `reportDirectionRoll()`: ReportScatterBall of the current single square, plus the
     /// out-of-bounds notice when it would leave the pitch.
-    fn report_direction_roll(&self, game: &mut Game) {
+    fn report_direction_roll(&mut self, game: &mut Game) {
         if let Some(dir) = self.direction {
             game.report_list.add(ReportScatterBall::new(vec![dir], vec![self.roll], false));
+            if let Some(from) = self.coordinate_start {
+                self.pending_scatter.push(GameEvent::ScatterBall { from, directions: vec![self.roll] });
+            }
         }
         if let Some(end) = self.coordinate_end {
             if !end.is_on_pitch() {
@@ -258,7 +265,7 @@ impl StepMissedPass {
                         player_id: game.thrower_id.clone().unwrap_or_default(),
                         skill_id: sk as u16,
                         skill_name: format!("{:?}", sk),
-                    });
+                    }).with_events(std::mem::take(&mut self.pending_scatter));
                 }
             }
 
@@ -285,6 +292,10 @@ impl StepMissedPass {
             self.roll_list.clone(),
             false,
         )); // end of Java's `else` arm — everything below is shared by both branches
+        // The scatter's start is the pass square, still in game.pass_coordinate here.
+        if let Some(from) = game.pass_coordinate {
+            self.pending_scatter.push(GameEvent::ScatterBall { from, directions: self.roll_list.clone() });
+        }
 
         // Java: game.setPassCoordinate(lastValidCoordinate)
         game.pass_coordinate = self.last_valid_coordinate;
@@ -338,10 +349,11 @@ impl StepMissedPass {
         // woke up with a stale mode and ran a whole throw-in/bounce/catch chain: ten dice Java
         // never rolls (lineman bb2025 seed 58 i=171, reachable only once an agent moves far enough
         // to stand in a pass corridor -- see docs/HISTORY.md (formerly PARITY_HEURISTIC_CAMPAIGN.md) ITER8/ITER9).
-        match self.pending_deviate.take() {
+        let out = match self.pending_deviate.take() {
             Some(ev) => StepOutcome::next().with_event(ev),
             None => StepOutcome::next(),
-        }
+        };
+        out.with_events(std::mem::take(&mut self.pending_scatter))
     }
 }
 
@@ -375,6 +387,22 @@ mod tests {
     }
 
     // ── basic execution ────────────────────────────────────────────────────────
+
+    /// Java bb2025 StepMissedPass writes one ReportScatterBall for the scatter; the event stream
+    /// carries one ScatterBall from the pass square (FINISH_BACKLOG R2.2b: it carried none).
+    #[test]
+    fn the_scatter_report_has_its_event() {
+        let mut game = make_game();
+        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+        let mut step = StepMissedPass::new();
+        let out = step.start(&mut game, &mut GameRng::new(42));
+        let reports = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::SCATTER_BALL).count();
+        let events: Vec<_> = out.events.iter().filter_map(|e| match e {
+            GameEvent::ScatterBall { from, directions } => Some((*from, directions.len())), _ => None }).collect();
+        assert_eq!(reports, 1);
+        assert_eq!(events, vec![(FieldCoordinate::new(10, 5), step.roll_list.len())]);
+    }
 
     #[test]
     fn start_returns_next_step() {

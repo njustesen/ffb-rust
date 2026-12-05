@@ -16,6 +16,8 @@ use std::collections::HashMap;
 
 /// (GameEvent `type`, Java `reportId`).
 pub const PAIRS: &[(&str, &str)] = &[
+    // R2.2b: bb2016's Always Hungry step emitted neither this nor escapeRoll.
+    ("alwaysHungry", "alwaysHungryRoll"),
     ("animosityRoll", "animosityRoll"),
     ("apothecaryRoll", "apothecaryRoll"),
     // R2.2b: bridged from every argue report (StepEndTurn's argue had no event).
@@ -23,7 +25,9 @@ pub const PAIRS: &[(&str, &str)] = &[
     // R2.2b: bb2016's Dodge-skill re-roll dropped the first roll's event.
     ("dodgeRoll", "dodgeRoll"),
     ("bloodLustRoll", "bloodLustRoll"),
+    ("bombOutOfBounds", "bombOutOfBounds"),
     ("catchRoll", "catchRoll"),
+    ("chainsawRoll", "chainsawRoll"),
     ("cheeringFans", "cheeringFans"),
     ("coinThrow", "coinThrow"),
     ("dodgySnackRoll", "dodgySnackRoll"),
@@ -57,6 +61,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("reRoll", "reRoll"),
     ("receiveChoice", "receiveChoice"),
     ("refereeSpotsFoul", "referee"),
+    // R2.2b: kickoff gust, missed pass and bomb bounce scattered with no event.
+    ("scatterBall", "scatterBall"),
     ("selectBlitzTarget", "selectBlitzTarget"),
     ("selectGazeTarget", "selectGazeTarget"),
     ("solidDefenceRoll", "solidDefenceRoll"),
@@ -76,7 +82,7 @@ pub const NOT_PAIRED: &[(&str, &str)] = &[
     ("block", "one event per block action; Java reports every roll"),
     ("confusionRoll", "R2.2b"),
     ("pushback", "R2.2b"), ("regenerationRoll", "R2.2b"), ("rightStuffRoll", "R2.2b"),
-    ("scatterBall", "R2.2b"), ("scatterPlayer", "R2.2b"), ("secretWeaponBan", "R2.2b"),
+    ("scatterPlayer", "R2.2b"), ("secretWeaponBan", "R2.2b"),
     ("skillUse", "R2.2b"), ("spellEffectRoll", "R2.2b"), ("winningsRoll", "R2.2b"),
 ];
 
@@ -124,7 +130,8 @@ mod tests {
 
     #[test]
     fn equal_counts_agree_and_a_lost_event_is_a_difference() {
-        let reports = m(&[("goForItRoll", 3), ("pickUpRoll", 1), ("injury", 9)]);
+        // pushback is not paired: its count does not matter.
+        let reports = m(&[("goForItRoll", 3), ("pickUpRoll", 1), ("pushback", 9)]);
         assert!(compare_counts(&m(&[("goForItRoll", 3), ("pickupRoll", 1)]), &reports).differ.is_empty());
         // The heatExhaustion case: the engine stops emitting a kind, the reports stay.
         let c = compare_counts(&m(&[("pickupRoll", 1)]), &reports);

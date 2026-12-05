@@ -344,6 +344,7 @@ impl StepApplyKickoffResult {
         }
 
         // Java: if !touchback && weather == NICE → scatter ball 1 step
+        let mut gust_event = None;
         if !self.touchback && weather == Weather::Nice {
             if let Some(ball_coord) = game.field_model.ball_coordinate {
                 let roll = rng.d8();
@@ -354,6 +355,8 @@ impl StepApplyKickoffResult {
                     .unwrap_or_else(|| FieldCoordinateBounds::FIELD.is_in_bounds(new_coord));
                 // Java: getResult().addReport(new ReportScatterBall(new Direction[] { direction }, new int[] { roll }, true))
                 game.report_list.add(ReportScatterBall::new(vec![direction], vec![roll], true));
+                // FINISH_BACKLOG R2.2b: the gust's ReportScatterBall had no event.
+                gust_event = Some(GameEvent::ScatterBall { from: ball_coord, directions: vec![roll] });
                 if in_bounds {
                     game.field_model.ball_coordinate = Some(new_coord);
                 } else {
@@ -362,9 +365,11 @@ impl StepApplyKickoffResult {
             }
         }
 
-        StepOutcome::next()
+        let mut out = StepOutcome::next()
             .with_event(GameEvent::WeatherChange { weather })
-            .publish(StepParameter::Touchback(self.touchback))
+            .publish(StepParameter::Touchback(self.touchback));
+        if let Some(ev) = gust_event { out = out.with_event(ev); }
+        out
     }
 
     fn handle_quick_snap(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {

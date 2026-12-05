@@ -707,6 +707,7 @@ impl StepApplyKickoffResult {
             }
         }
 
+        let mut gust_event = None;
         if !self.touchback && weather == Weather::Nice {
             if let Some(ball_coord) = game.field_model.ball_coordinate {
                 let mut last_valid = ball_coord;
@@ -730,13 +731,17 @@ impl StepApplyKickoffResult {
                         break;
                     }
                 }
+                // FINISH_BACKLOG R2.2b: the gust's ReportScatterBall had no event.
+                gust_event = Some(GameEvent::ScatterBall { from: ball_coord, directions: scatter_rolls.clone() });
                 game.report_list.add(ReportScatterBall::new(scatter_dirs, scatter_rolls, true));
             }
         }
 
-        StepOutcome::next()
+        let mut out = StepOutcome::next()
             .with_event(GameEvent::WeatherChange { weather })
-            .publish(StepParameter::Touchback(self.touchback))
+            .publish(StepParameter::Touchback(self.touchback));
+        if let Some(ev) = gust_event { out = out.with_event(ev); }
+        out
     }
 
     // ── QuickSnap ─────────────────────────────────────────────────────────────
