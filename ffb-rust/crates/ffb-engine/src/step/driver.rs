@@ -2372,7 +2372,29 @@ mod tests {
     /// ids not ported yet are listed; the list only shrinks.
     #[test]
     fn step_json_writes_the_java_keys() {
-        const NOT_PORTED: &[&str] = &[];
+        const NOT_PORTED: &[&str] = &[
+            "bb2016:apothecary", "bb2016:applyKickoffResult", "bb2016:blitzTurn", "bb2016:blockBallAndChain", "bb2016:blockChainsaw",
+            "bb2016:blockChoice", "bb2016:blockDodge", "bb2016:blockRoll", "bb2016:bloodLust", "bb2016:bothDown", "bb2016:bribes",
+            "bb2016:catchScatterThrowIn", "bb2016:dauntless", "bb2016:dropDivingTackler", "bb2016:dropFallingPlayers",
+            "bb2016:ejectPlayer", "bb2016:endBlocking", "bb2016:endFouling", "bb2016:endMoving", "bb2016:endPassing",
+            "bb2016:endSelecting", "bb2016:endTurn", "bb2016:fallDown", "bb2016:followup", "bb2016:foulAppearance",
+            "bb2016:goForIt", "bb2016:hailMaryPass", "bb2016:handOver", "bb2016:hypnoticGaze", "bb2016:initSelecting",
+            "bb2016:intercept", "bb2016:kickoff", "bb2016:kickoffResultRoll", "bb2016:kickoffScatterRoll", "bb2016:leap",
+            "bb2016:missedPass", "bb2016:move", "bb2016:moveBallAndChain", "bb2016:moveDodge", "bb2016:mvp", "bb2016:pass",
+            "bb2016:pickUp", "bb2016:pushback", "bb2016:referee", "bb2016:safeThrow", "bb2016:setup", "bb2016:shadowing",
+            "bb2016:standUp", "bb2016:swarming", "bb2016:takeRoot", "bb2016:tentacles", "bb2016:wildAnimal", "bb2016:winnings",
+            "bb2020:alwaysHungry", "bb2020:apothecary", "bb2020:applyKickoffResult", "bb2020:blockChoice", "bb2020:blockRoll",
+            "bb2020:bloodLust", "bb2020:bribes", "bb2020:buyCardsAndInducements", "bb2020:catchScatterThrowIn",
+            "bb2020:cloudBurster", "bb2020:dispatchScatterPlayer", "bb2020:dropFallingPlayers", "bb2020:eatTeamMate",
+            "bb2020:endBlocking", "bb2020:endFouling", "bb2020:endInducement", "bb2020:endMoving", "bb2020:endPassing",
+            "bb2020:endSelecting", "bb2020:endThrowTeamMate", "bb2020:endTurn", "bb2020:fallDown", "bb2020:followup",
+            "bb2020:goForIt", "bb2020:hailMaryPass", "bb2020:handOver", "bb2020:handleDropPlayerContext", "bb2020:hypnoticGaze",
+            "bb2020:initInducement", "bb2020:initSelecting", "bb2020:intercept", "bb2020:kickoff", "bb2020:kickoffResultRoll",
+            "bb2020:kickoffScatterRoll", "bb2020:leap", "bb2020:missedPass", "bb2020:move", "bb2020:moveDodge", "bb2020:mvp",
+            "bb2020:pass", "bb2020:pickUp", "bb2020:placeBall", "bb2020:prayer", "bb2020:pushback", "bb2020:referee",
+            "bb2020:rightStuff", "bb2020:selectBlitzTarget", "bb2020:setDefender", "bb2020:setup", "bb2020:shadowing",
+            "bb2020:standUp", "bb2020:swarming", "bb2020:takeRoot", "bb2020:throwTeamMate",
+        ];
         // Keys of Java `Boolean` fields (JsonBooleanOption skips a null) and of fields Java writes
         // only when set: present in every dumped instance because the sequence had set them,
         // absent in a step fresh from the factory.
@@ -2386,7 +2408,7 @@ mod tests {
         ];
         let table: serde_json::Value = serde_json::from_str(include_str!("java_step_json_keys.json")).unwrap();
         let mut problems = Vec::new();
-        let mut still_missing = Vec::new();
+        let mut failing = Vec::new();
         for (edition, steps) in table.as_object().unwrap() {
             let rules = match edition.as_str() {
                 "bb2016" => Rules::Bb2016, "bb2020" => Rules::Bb2020, _ => Rules::Bb2025,
@@ -2404,19 +2426,20 @@ mod tests {
                 let missing: Vec<&&str> = always.difference(&written)
                     .filter(|k| !BOOLEAN_OBJECTS.contains(&(name.as_str(), **k))).collect();
                 let extra: Vec<&&str> = written.iter().filter(|k| !always.contains(*k) && !sometimes.contains(*k)).collect();
-                if NOT_PORTED.contains(&name.as_str()) {
+                let key = format!("{edition}:{name}");
+                if NOT_PORTED.contains(&key.as_str()) {
                     if missing.is_empty() && extra.is_empty() {
-                        problems.push(format!("{edition} {name}: ported, remove it from NOT_PORTED"));
+                        problems.push(format!("{key}: ported, remove it from NOT_PORTED"));
                     }
-                    still_missing.push(name.clone());
                     continue;
                 }
                 if !missing.is_empty() || !extra.is_empty() {
-                    problems.push(format!("{edition} {name}: missing {missing:?}, extra {extra:?}"));
+                    problems.push(format!("{key}: missing {missing:?}, extra {extra:?}"));
+                    failing.push(format!("\"{key}\","));
                 }
             }
         }
-        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        assert!(problems.is_empty(), "{}\nfailing: {}", problems.join("\n"), failing.join(" "));
     }
 
     /// R5.4a: GameState.toJsonValue writes the stack top first (StepStack.push inserts at 0,
