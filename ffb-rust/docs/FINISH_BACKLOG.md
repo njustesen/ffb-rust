@@ -289,8 +289,13 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
   re-roll events, the `apply` dedup (multiset), bb2016 playerMoved (E7). Event-only kinds with no
   report counterpart (playerMoved, touchdown, mvpRoll, ballPickedUp, ...) are Rust's GUI /
   census channel and are not compared. Smokes 50-80 games each, parity / reports / events equal.
-- [ ] **R2.3 Step stack.** A digest of the step stack (step ids and labels) is compared at each
-  decision. It is what makes R4's re-routing visible.
+- [x] **R2.3 Step stack.** DONE 2026-12-05. A digest of the step stack (step ids and labels) is
+  compared at each decision. It is what makes R4's re-routing visible. Both harnesses write a
+  `stack` field per step line (current step, then the stack top first, ids and labels normalised
+  to lowercase without `_`); `STACK: n/n games identical` is counted by gate.py / view_suite.py.
+  First run found the bb2025 kick-off sequences missing Java's labels, jump and BLITZ_TURN (and
+  carrying two APOTHECARY steps Java's bb2025 Kickoff lacks); fixed. Smoke 80/80 on all four
+  verdicts. Jar `D:/ffb_star/bin/ffb-ai-r23.jar`.
 - [ ] **R2.4 The wider verdict in the suites.** R2.1–R2.3 are proved by unit tests on the
   hash, the event comparison and the digest; the smoke runs on them. The mirror suite (660
   games) runs on the wider verdict when the user approves a run; every red gets a unit test and
@@ -1837,5 +1842,9 @@ stay red in `verdicts.log` until then and do not hold up cert16.
 - R2.2b continued and closed: skillUse, confusionRoll, dodgeRoll, five roll kinds and the
   pitch invasion bridged from their reports (hand-built emits deleted), scatterPlayer at the
   report sites, E7. R2.2 closed with 57 pairs.
-- Next: R2.3 (step-stack digest at each decision).
+- R2.3 closed: step-stack digest in the gate; it found the bb2025 kick-off sequence gap (labels,
+  jump, BLITZ_TURN; stray APOTHECARY steps) and the PlayerAction events moved to the bridge
+  (gaze moves had none). Smoke 80/80 on parity, reports, events and stacks.
+- R2.4 waits for the user's word on a mirror suite run (suites are milestone runs). Next day-sized
+  work: R3 / R4 items.
 
