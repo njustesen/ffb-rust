@@ -261,23 +261,32 @@ async fn admin_get_handler(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     let now = ffb_engine::util::util_server_timer::now_millis();
-    let (xml, effects) = state.servlet.lock().unwrap().handle_get_with_effects(
-        &command, &params, &state.admin_password, &state.admin_salt, now, None,
-    );
-    apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx);
+    let blocking = state.game_cache.lock().unwrap().is_blocking_new_games();
+    let (mut xml, effects) = {
+        let mut servlet = state.servlet.lock().unwrap();
+        servlet.blocking_new_games = blocking;
+        servlet.handle_get_with_effects(&command, &params, &state.admin_password, &state.admin_salt, now, None)
+    };
+    if let Some(game_id) = apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx) {
+        // Java handleSchedule: `latch.await()`, then `addValueElement(GAME_ID, gameIdHolder.get())`.
+        let id = game_id.await.unwrap_or(0);
+        xml = xml.replacen("<status>", &format!("<gameId>{id}</gameId><status>"), 1);
+    }
     ([(axum::http::header::CONTENT_TYPE, "text/xml; charset=UTF-8")], xml).into_response()
 }
 
 /// The server side of the admin commands: internal commands onto the dispatch queue (Java
 /// `getCommunication().handleCommand`), admin messages to every session
-/// (`sendAdminMessage`), the blocking flag (`setBlockingNewGames`).
+/// (`sendAdminMessage`), the blocking flag (`setBlockingNewGames`). Returns the game-id wait of
+/// `/schedule`, if any.
 fn apply_admin_effects(
     effects: Vec<crate::admin::admin_servlet::AdminEffect>,
     game_cache: &Mutex<GameCache>,
     session_manager: &Mutex<SessionManager>,
     dispatch_tx: &tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
-) {
+) -> Option<tokio::sync::oneshot::Receiver<i64>> {
     use crate::admin::admin_servlet::AdminEffect;
+    let mut wait = None;
     for effect in effects {
         match effect {
             AdminEffect::Internal(command) => {
@@ -293,8 +302,10 @@ fn apply_admin_effects(
                 }
             }
             AdminEffect::SetBlockingNewGames(blocking) => game_cache.lock().unwrap().set_blocking_new_games(blocking),
+            AdminEffect::AwaitGameId(rx) => wait = Some(rx),
         }
     }
+    wait
 }
 
 /// Java: `FileServlet.doGet` reached via the `/*` servlet mapping.

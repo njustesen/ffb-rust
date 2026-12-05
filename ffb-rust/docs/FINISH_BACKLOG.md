@@ -859,7 +859,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     The game-id commands write their element before the error, as Java. Tests: each effect,
     the element order, the flag at the join, the route merge.
   - [ ] **R5.5b2** what is left of the admin commands: list / cache / stats / portrait need the
-    DB queries and the GameCache view, schedule its game-id listener, backup / forcelog /
+    DB queries and the GameCache view, ~~schedule its game-id listener~~ (done 12-05: the
+    schedule command carries Java's game-id listener, the handler notifies it, `/schedule`
+    validates, refuses while blocked, dispatches, awaits the id and writes `<gameId>`), backup / forcelog /
     loglevel the request processor (R5.6) and a debug log, redeploy and shutdown the process;
     `/gamestate/*` and `/backup/*` mounted; `ClearCache`, `FumbblGameCreated`.
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,

@@ -4,11 +4,26 @@ use super::internal_server_command::InternalServerCommand;
 pub struct InternalServerCommandScheduleGame {
     pub team_home_id: String,
     pub team_away_id: String,
+    /// Java `fGameIdListener`: told the new game's id once it is scheduled (AdminServlet's
+    /// `/schedule` waits for it).
+    game_id_listener: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<i64>>>,
 }
 
 impl InternalServerCommandScheduleGame {
     pub fn new(team_home_id: String, team_away_id: String) -> Self {
-        Self { team_home_id, team_away_id }
+        Self { team_home_id, team_away_id, game_id_listener: std::sync::Mutex::new(None) }
+    }
+
+    /// Java `setGameIdListener`.
+    pub fn set_game_id_listener(&mut self, listener: tokio::sync::oneshot::Sender<i64>) {
+        self.game_id_listener = std::sync::Mutex::new(Some(listener));
+    }
+
+    /// Java `getGameIdListener().setGameId(gameId)` (once; nothing without a listener).
+    pub fn notify_game_id(&self, game_id: i64) {
+        if let Some(listener) = self.game_id_listener.lock().unwrap().take() {
+            let _ = listener.send(game_id);
+        }
     }
 
     pub fn get_team_home_id(&self) -> &str {

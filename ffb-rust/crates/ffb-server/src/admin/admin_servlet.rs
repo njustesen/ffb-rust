@@ -14,6 +14,8 @@
 /// ([`super::admin_challenge`], [`super::admin_response`]).
 pub struct AdminServlet {
     last_challenge: Option<String>,
+    /// Java `getServer().isBlockingNewGames()` as the route last read it (for `/schedule`).
+    pub blocking_new_games: bool,
 }
 
 /// What a command does to the server beyond its XML (Java calls the server directly; the route
@@ -25,6 +27,9 @@ pub enum AdminEffect {
     AdminMessage(Vec<String>),
     /// `getServer().setBlockingNewGames(blocking)`.
     SetBlockingNewGames(bool),
+    /// `/schedule`'s `latch.await()` on the game-id listener; the route writes
+    /// `<gameId>` before the status once the id is heard.
+    AwaitGameId(tokio::sync::oneshot::Receiver<i64>),
 }
 
 impl AdminServlet {
@@ -72,6 +77,7 @@ impl AdminServlet {
     pub fn new() -> Self {
         Self {
             last_challenge: None,
+            blocking_new_games: false,
         }
     }
 
@@ -250,7 +256,30 @@ impl AdminServlet {
             }
             // Java delegates these to live server subsystems (SkillFactory/session
             // manager/GameCache/RedeployHandler/DB queries) that do not exist here yet.
-            Self::STATS | Self::PORTRAIT | Self::SCHEDULE | Self::REDEPLOY => {
+            // Java handleSchedule (:383-417).
+            Self::SCHEDULE => {
+                let team_home_id = get(Self::PARAMETER_TEAM_HOME_ID);
+                if team_home_id.is_empty() || team_home_id == "0" {
+                    return (Self::wrap_admin_xml(false, &format!("<error>Invalid parameter {}</error>", Self::PARAMETER_TEAM_HOME_ID)), vec![]);
+                }
+                let team_away_id = get(Self::PARAMETER_TEAM_AWAY_ID);
+                if team_away_id.is_empty() || team_away_id == "0" {
+                    return (Self::wrap_admin_xml(false, &format!("<error>Invalid parameter {}</error>", Self::PARAMETER_TEAM_AWAY_ID)), vec![]);
+                }
+                let element = format!("<schedule teamHomeId=\"{team_home_id}\" teamAwayId=\"{team_away_id}\"/>");
+                if self.blocking_new_games {
+                    return (Self::wrap_admin_xml(false, &format!("{element}<error>No new games allowed</error>")), vec![]);
+                }
+                let mut schedule = crate::net::commands::internal_server_command_schedule_game::InternalServerCommandScheduleGame::new(
+                    team_home_id.to_string(), team_away_id.to_string());
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                schedule.set_game_id_listener(tx);
+                return (
+                    Self::wrap_admin_xml(true, &element),
+                    vec![AdminEffect::Internal(Internal::ScheduleGame(schedule)), AdminEffect::AwaitGameId(rx)],
+                );
+            }
+            Self::STATS | Self::PORTRAIT | Self::REDEPLOY => {
                 Self::wrap_admin_xml(false, "<error>not implemented</error>")
             }
             _ => Self::wrap_admin_xml(false, ""),
@@ -366,6 +395,33 @@ mod tests {
         params.insert(AdminServlet::PARAMETER_MESSAGE.to_string(), "down soon".to_string());
         let (_, effects) = servlet.handle_get_with_effects(AdminServlet::MESSAGE, &params, pw, "salt", 1000, None);
         assert!(matches!(effects.as_slice(), [AdminEffect::AdminMessage(m)] if m == &vec!["down soon".to_string()]));
+    }
+
+    /// Java handleSchedule (:383-417): the schedule element; blocked -> "No new games allowed";
+    /// otherwise the schedule command goes out with a game-id listener the route awaits.
+    #[test]
+    fn schedule_dispatches_and_waits_for_the_game_id_unless_blocked() {
+        use crate::net::commands::any_internal_server_command::AnyInternalServerCommand as Internal;
+        let pw = "5ebe2294ecd0e0f08eab7690d2a6ee69";
+        let mut servlet = AdminServlet::new();
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_TEAM_HOME_ID.to_string(), "h1".to_string());
+        params.insert(AdminServlet::PARAMETER_TEAM_AWAY_ID.to_string(), "a1".to_string());
+        servlet.blocking_new_games = true;
+        let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::SCHEDULE, &params, pw, "salt", 1000, None);
+        assert!(xml.contains("<schedule teamHomeId=\"h1\" teamAwayId=\"a1\"/><error>No new games allowed</error>"));
+        assert!(effects.is_empty());
+
+        servlet.blocking_new_games = false;
+        let mut params2 = authorized_params(&mut servlet);
+        params2.extend(params.into_iter().filter(|(k, _)| k != AdminServlet::PARAMETER_RESPONSE));
+        let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::SCHEDULE, &params2, pw, "salt", 1000, None);
+        assert!(xml.contains("<status>ok</status>"));
+        let mut effects = effects.into_iter();
+        let Some(AdminEffect::Internal(Internal::ScheduleGame(cmd))) = effects.next() else { panic!("schedule") };
+        let Some(AdminEffect::AwaitGameId(mut rx)) = effects.next() else { panic!("wait") };
+        cmd.notify_game_id(77);
+        assert_eq!(rx.try_recv().unwrap(), 77);
     }
 
     /// Java writes the command's element before the gameId error (:421-430).

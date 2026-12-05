@@ -30,6 +30,8 @@ impl ServerCommandHandlerScheduleGame {
     pub fn handle_command(&self, cmd: &InternalServerCommandScheduleGame) -> bool {
         let game_id = self.create_scheduled_game();
         self.load_teams(game_id, cmd);
+        // Java: `if (getGameIdListener() != null) getGameIdListener().setGameId(gameState.getId())`.
+        cmd.notify_game_id(game_id);
         true
     }
 
@@ -119,6 +121,19 @@ mod tests {
             Arc::clone(&gc), Arc::new(TeamCache::new()), Arc::new(RosterCache::new()),
         );
         let game_id = h.create_scheduled_game();
+        assert!(gc.lock().unwrap().get_game_state_by_id(game_id).is_some());
+    }
+
+    /// Java handleCommand: the listener is told the new game's id (AdminServlet waits for it).
+    #[test]
+    fn the_game_id_listener_hears_the_new_game() {
+        let gc = Arc::new(Mutex::new(GameCache::new()));
+        let h = ServerCommandHandlerScheduleGame::new(Arc::clone(&gc), Arc::new(TeamCache::new()), Arc::new(RosterCache::new()));
+        let mut cmd = InternalServerCommandScheduleGame::new("h".into(), "a".into());
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        cmd.set_game_id_listener(tx);
+        assert!(h.handle_command(&cmd));
+        let game_id = rx.try_recv().expect("told");
         assert!(gc.lock().unwrap().get_game_state_by_id(game_id).is_some());
     }
 
