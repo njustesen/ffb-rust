@@ -815,10 +815,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     whose implementations take the chosen PLAYER. Now 1:1: the dialog `initEffect` set up is
     read back and hidden, skills match the edition's display name, `applySelection` /
     `apply_skill_selection` get the player (and skill), the sync only at the end. Test: Knuckle
-    Dusters' player choice answered with `/prayer 5 7`. 53 of 65 handlers wired.
-    **Left:** Card (the model's `Card` has no short name for `forShortName`), Roll (the dice
-    roller's test rolls, R5.9), Redeploy (server redeploy), ResetState (`GameStateService`,
-    R5.5).
+    Dusters' player choice answered with `/prayer 5 7`. **Card:** `CardFactory.forShortName`
+    ported (`card_for_short_name_in`, short names generated from the 24 `new Card(name,
+    shortName, ...)` of bb2016 `Cards.java`; bb2020's deck is empty; BB2025 has no `Cards`, so
+    Java throws and the talk is chat), `/card` wired, tests. 54 of 65 handlers wired.
+    **Left (each waits on another item):** Roll (the dice roller's test rolls, R5.9), Redeploy
+    (server redeploy), ResetState (`GameStateService.resetStepStack`, R5.5).
 - [ ] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
   seed).
 - [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved

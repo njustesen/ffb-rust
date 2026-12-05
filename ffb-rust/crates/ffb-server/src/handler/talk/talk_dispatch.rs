@@ -158,7 +158,34 @@ pub fn handlers() -> Vec<Box<dyn TalkCommand>> {
         Box::new(TeamCommand::live_per_team_ctx("/injury", 2, injury_live).without_own_sync()),
         // TalkHandlerPrayer has only this form (`super("/prayer", 0, PLAYER, TEST_GAME)`).
         Box::new(TeamCommand::test_ctx("/prayer", 0, prayer).without_own_sync()),
+        Box::new(CardCmd::new()),
     ]
+}
+
+/// Java `TalkHandlerCard`: `super("/card", 2, PLAYER, TEST_GAME)` (identity adapter). The card by
+/// short name (`_` as space) from the game's `CardFactory` -- a ruleset without cards throws
+/// there (the talk becomes chat); no card found ends quietly; else added to / removed from the
+/// coach's available cards, `sendPlayerTalk`, `syncGameModel`.
+struct CardCmd { base: TalkHandler }
+impl CardCmd {
+    fn new() -> Self { Self { base: config(&["/card"], 2, Client::Player, Environment::TestGame, &[]) } }
+}
+impl TalkCommand for CardCmd {
+    fn base(&self) -> &TalkHandler { &self.base }
+    fn run(&self, ctx: &mut TalkContext<'_>, commands: &[String]) -> Result<(), String> {
+        let team = IdentityCommandAdapter::new().determine_team(ctx.game, ctx.session_manager, ctx.session, commands)?.clone();
+        if commands.len() <= 2 {
+            return Ok(());
+        }
+        let short_name = commands[2].replace('_', " ");
+        let Some(card) = ffb_model::factory::card_factory::card_for_short_name_in(ctx.game.rules, &short_name)? else {
+            return Ok(());
+        };
+        let infos = super::talk_handler_card::TalkHandlerCard::new().handle(ctx.game, commands, &team, Some(&card.name));
+        infos.into_iter().for_each(|info| ctx.sent.push(TalkSend::PlayerTalk(info)));
+        ctx.sync = true;
+        Ok(())
+    }
 }
 
 /// Java `TalkHandlerPrayer.handle` (needs the game's dice for `initEffect`); syncs only when it
@@ -373,6 +400,18 @@ mod tests {
         assert_eq!(sent[0], TalkSend::AddPlayer { home: true, player_id: "h1".into() });
         assert!(matches!(&sent[1], TalkSend::PlayerTalk(t) if t.starts_with("Player Hank suffers a injury: ")));
         assert!(game.game_result.team_result(true).player_result("h1").unwrap().serious_injury.is_some());
+    }
+
+    /// TalkHandlerCard: BB2025 has no cards (CardFactory throws, the talk is chat); in a bb2016
+    /// game the card is found by its short name and added for the coach.
+    #[test]
+    fn card_follows_the_games_deck() {
+        let (sm, mut game) = fixture();
+        assert_eq!(talk(&sm, &mut game, 1, "/card add Force_Shield").0, None);
+        game.rules = ffb_model::enums::Rules::Bb2016;
+        let (handled, sent) = talk(&sm, &mut game, 1, "/card add Invulnerability_Belt");
+        assert_eq!(handled, Some(true));
+        assert!(matches!(&sent[0], TalkSend::PlayerTalk(t) if t.starts_with("Added card Belt of Invulnerability for coach")));
     }
 
     /// TalkHandlerReRoll: clamped to 0..9, no talk; the Test form syncs nothing itself.

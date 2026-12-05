@@ -69,9 +69,41 @@ pub fn card_in(rules: crate::enums::Rules, name: &str) -> Result<Option<Card>, S
     }
 }
 
+/// Java `CardFactory.forShortName(String)` (CardFactory.java:31-38): the card whose
+/// `getShortName()` matches ignoring case; a ruleset with no `Cards` is Java's
+/// NullPointerException (`Err`).
+pub fn card_for_short_name_in(rules: crate::enums::Rules, short_name: &str) -> Result<Option<Card>, String> {
+    use crate::enums::Rules;
+    let short_names = match rules {
+        Rules::Bb2016 => super::card_short_names::BB2016,
+        Rules::Bb2020 => super::card_short_names::BB2020,
+        Rules::Bb2025 | Rules::Common => {
+            return Err(format!("CardFactory.forShortName({short_name}): no Cards for {rules:?} (NullPointerException)"))
+        }
+    };
+    let card_name = short_names.iter()
+        .find(|(_, s)| crate::util::java_json::java_equals_ignore_case(s, short_name))
+        .map(|(n, _)| *n);
+    match card_name {
+        Some(name) => card_in(rules, name),
+        None => Ok(None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CardFactory.java:31-38 with the bb2016 deck: by short name, ignoring case; BB2025 has no
+    /// deck (NullPointerException in Java).
+    #[test]
+    fn card_for_short_name_in_follows_java() {
+        use crate::enums::Rules;
+        let card = card_for_short_name_in(Rules::Bb2016, "invulnerability belt").unwrap().unwrap();
+        assert_eq!(card.name, "Belt of Invulnerability");
+        assert!(card_for_short_name_in(Rules::Bb2016, "Belt of Invulnerability").unwrap().is_none());
+        assert!(card_for_short_name_in(Rules::Bb2025, "Force Shield").is_err());
+    }
 
     #[test]
     fn for_name_in_is_per_ruleset() {

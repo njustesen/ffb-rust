@@ -8,6 +8,7 @@ pub mod bb2025;
 
 pub mod block_result_factory;
 pub mod card_factory;
+pub mod card_short_names;
 pub mod card_type_factory;
 pub mod client_mode_factory;
 pub mod inducement_type_factory;
