@@ -7,6 +7,7 @@ pub mod dump_off_behaviour;
 pub mod foul_appearance_behaviour;
 pub mod grab_behaviour;
 pub mod monstrous_mouth_behaviour;
+pub mod pass_behaviour;
 pub mod piling_on_behaviour;
 pub mod really_stupid_behaviour;
 pub mod shadowing_behaviour;

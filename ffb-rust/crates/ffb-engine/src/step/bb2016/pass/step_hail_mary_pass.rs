@@ -14,18 +14,15 @@
 ///
 /// Init parameter: GOTO_LABEL_ON_FAILURE (mandatory).
 /// Sets stepParameter PASS_FUMBLE and CATCH_SCATTER_THROW_IN_MODE for all steps on the stack.
-use ffb_model::enums::{PassOutcome, PlayerAction, ReRollSource, SkillId};
-use ffb_model::events::GameEvent;
-use ffb_model::enums::PassingDistance;
+use ffb_model::enums::{PassOutcome, PlayerAction, SkillId};
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
 use ffb_model::prompts::AgentPrompt;
 use crate::action::Action;
 use crate::step::framework::{CatchScatterThrowInMode, Step, StepOutcome, StepId, StepParameter};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 
 /// Java: `StepHailMaryPass` (bb2016/pass).
-pub struct StepHailMaryPass {
+pub struct StepHailMaryPassState {
     /// Java: `state.goToLabelOnFailure` — mandatory init param.
     pub goto_label_on_failure: String,
     /// Java: `state.result` — FUMBLE or INACCURATE, persisted across re-roll wait.
@@ -38,7 +35,7 @@ pub struct StepHailMaryPass {
     pub re_roll_source: Option<String>,
 }
 
-impl StepHailMaryPass {
+impl StepHailMaryPassState {
     pub fn new() -> Self {
         Self {
             goto_label_on_failure: String::new(),
@@ -47,6 +44,44 @@ impl StepHailMaryPass {
             re_rolled_action: None,
             re_roll_source: None,
         }
+    }
+}
+
+impl Default for StepHailMaryPassState {
+    fn default() -> Self { Self::new() }
+}
+
+/// Java `StepHailMaryPass`: holds the state, read and written by the edition's PassBehaviour.
+pub struct StepHailMaryPass {
+    pub state: StepHailMaryPassState,
+}
+
+impl std::ops::Deref for StepHailMaryPass {
+    type Target = StepHailMaryPassState;
+    fn deref(&self) -> &StepHailMaryPassState { &self.state }
+}
+
+impl std::ops::DerefMut for StepHailMaryPass {
+    fn deref_mut(&mut self) -> &mut StepHailMaryPassState { &mut self.state }
+}
+
+/// What the hooks see: the step's state, and the outcome they decide.
+pub struct StepHailMaryPassHookState {
+    pub state: StepHailMaryPassState,
+    pub outcome: Option<StepOutcome>,
+}
+
+impl StepHailMaryPass {
+    pub fn new() -> Self {
+        Self { state: StepHailMaryPassState::new() }
+    }
+
+    /// Java: `getGameState().executeStepHooks(this, state)`.
+    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut hs = StepHailMaryPassHookState { state: std::mem::take(&mut self.state), outcome: None };
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::HailMaryPass, &mut hs);
+        self.state = hs.state;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -89,148 +124,6 @@ impl Step for StepHailMaryPass {
     }
 }
 
-impl StepHailMaryPass {
-    /// Java: `PassBehaviour.handleExecuteStepHook` for `StepHailMaryPass`.
-    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        let (thrower_id, thrower_action) = match (game.thrower_id.clone(), game.thrower_action) {
-            (Some(id), Some(a)) => (id, a),
-            _ => return StepOutcome::next(),
-        };
-
-        let is_bomb = thrower_action == PlayerAction::HailMaryBomb;
-        if is_bomb {
-            game.field_model.bomb_moving = true;
-        } else {
-            game.field_model.ball_moving = true;
-        }
-
-        let re_rolled = self.re_rolled_action.as_deref() == Some("PASS");
-        let do_roll;
-        let mut do_next_step = false;
-
-        if re_rolled {
-            // Java: if (source == null || !useReRoll(...)) → doRoll=false, doNextStep=true
-            if let Some(ref source_str) = self.re_roll_source.clone() {
-                let source = ReRollSource::new(source_str.as_str());
-                if use_reroll(game, &source, &thrower_id, rng) {
-                    do_roll = true;
-                } else {
-                    do_roll = false;
-                    do_next_step = true;
-                }
-            } else {
-                do_roll = false;
-                do_next_step = true;
-            }
-        } else {
-            do_roll = true;
-        }
-
-        if do_roll {
-            let roll = rng.d6();
-            let result = if roll == 1 { PassOutcome::Fumble } else { PassOutcome::Inaccurate };
-            self.result = Some(result);
-            let rerolled = re_rolled && self.re_roll_source.is_some();
-            // Java: addReport(new ReportPassRoll(throwerId, roll, reRolled, bomb, result)) — the
-            // 5-arg constructor: minimumRoll 2, no distance, hailMaryPass true, so `successful` is
-            // INACCURATE (HMP never lands ACCURATE). Missing, every bb2016 Hail Mary lost its
-            // passRoll report (Longstride, wood_elf vs elf bb2016 seed 1).
-            game.report_list.add(ffb_model::report::mixed::report_pass_roll::ReportPassRoll::new(
-                Some(thrower_id.clone()),
-                result == PassOutcome::Inaccurate,
-                roll,
-                2,
-                rerolled,
-                vec![],
-                None,
-                is_bomb,
-                Some(if result == PassOutcome::Fumble { "FUMBLE" } else { "INACCURATE" }.to_string()),
-                true,
-                None,
-            ));
-
-            let event = GameEvent::PassRoll {
-                player_id: thrower_id.clone(),
-                target: 2,
-                distance: PassingDistance::LongBomb,
-                roll,
-                result,
-                rerolled,
-            };
-
-            do_next_step = true;
-
-            if result == PassOutcome::Fumble && !re_rolled {
-                // Java: if (reRolledAction != PASS) → offer re-roll
-                self.re_rolled_action = Some("PASS".into());
-
-                // Try Pass skill dialog first.
-                // Java: `UtilCards.hasSkill(game.getThrower(), skill) && !state.passSkillUsed` —
-                // gated only by the per-step `passSkillUsed` flag, not by the player's
-                // turn-level `used_skills` set (that would block a legitimate re-offer here).
-                let has_pass = game.player(&thrower_id)
-                    .map(|p| p.has_skill(SkillId::Pass))
-                    .unwrap_or(false);
-
-                if has_pass && !self.pass_skill_used {
-                    self.pass_skill_used = true;
-                    self.re_roll_source = Some("Pass".into()); // pre-set, cleared on decline
-                    let prompt = AgentPrompt::SkillUse {
-                        player_id: thrower_id.clone(),
-                        skill_id: SkillId::Pass as u16,
-                        skill_name: "Pass".into(),
-                    };
-                    return StepOutcome::cont().with_event(event).with_prompt(prompt);
-                }
-
-                // Try TRR if no Pass skill
-                if let Some(prompt) = ask_for_reroll_if_available(game, "PASS", 2, false) {
-                    self.re_roll_source = Some("TRR".into());
-                    return StepOutcome::cont().with_event(event).with_prompt(prompt);
-                }
-            }
-
-            if do_next_step {
-                return self.proceed(game, &thrower_id, is_bomb).with_event(event);
-            }
-        }
-
-        if do_next_step {
-            self.proceed(game, &thrower_id, is_bomb)
-        } else {
-            StepOutcome::next()
-        }
-    }
-
-    /// Publish final outcome after roll is settled (FUMBLE or INACCURATE).
-    fn proceed(&self, game: &mut Game, thrower_id: &str, is_bomb: bool) -> StepOutcome {
-        let result = self.result.unwrap_or(PassOutcome::Inaccurate);
-        let thrower_coord = game.field_model.player_coordinate(thrower_id);
-
-        if result == PassOutcome::Fumble {
-            if is_bomb {
-                game.field_model.bomb_coordinate = thrower_coord;
-            } else {
-                game.field_model.ball_coordinate = thrower_coord;
-            }
-            let mut out = StepOutcome::goto(&self.goto_label_on_failure)
-                .publish(StepParameter::PassFumble(true));
-            if !is_bomb {
-                out = out.publish(StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::ScatterBall));
-            }
-            out
-        } else {
-            // INACCURATE
-            if is_bomb {
-                game.field_model.bomb_coordinate = thrower_coord;
-                game.field_model.bomb_moving = false;
-            } else {
-                game.field_model.ball_coordinate = game.pass_coordinate;
-            }
-            StepOutcome::next().publish(StepParameter::PassFumble(false))
-        }
-    }
-}
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
