@@ -3047,11 +3047,29 @@ public class ParityRunner {
                 + "/" + (pr.getSendToBoxReason() != null ? pr.getSendToBoxReason().getName() : "-")
                 + "/" + pr.getSendToBoxTurn() + "/" + pr.getSendToBoxHalf()
                 + "/" + (pr.isDefecting() ? 1 : 0) + "/" + (pr.hasUsedSecretWeapon() ? 1 : 0);
-            out.add(String.format("%s%02d:%d,%d,%s,%d/%d/%d/%d,%d,%d,%d,%s,t%d,r%s", prefix, i, x, y, state,
+            out.add(String.format("%s%02d:%d,%d,%s,%d/%d/%d/%d,%d,%d,%d,%s,t%d,r%s,k%s", prefix, i, x, y, state,
                 p.getMovementWithModifiers(), p.getStrengthWithModifiers(),
                 p.getAgilityWithModifiers(), p.getArmourWithModifiers(), activeBit,
-                psId, p.getPassingWithModifiers(), res, tempSkills, more));
+                psId, p.getPassingWithModifiers(), res, tempSkills, more, playerSkillPart(p)));
         }
+    }
+
+    /** FINISH_BACKLOG R2.1h: a player's permanent skills (getSkills, duplicates kept), used skills
+     *  (RosterPlayer.usedSkills, no getter: read by reflection), lasting injuries, recovering injury
+     *  and enhancement sources, each by name, sorted, `;`-joined (`-` when empty), `/`-joined.
+     *  Must stay byte-identical with ffb-rust `state_hash.rs` `player_skill_part`. */
+    private static String playerSkillPart(Player<?> p) {
+        java.util.function.Function<java.util.stream.Stream<String>, String> join = st -> {
+            String r = st.sorted().collect(java.util.stream.Collectors.joining(";"));
+            return r.isEmpty() ? "-" : r;
+        };
+        Set<com.fumbbl.ffb.model.skill.Skill> used = (p instanceof com.fumbbl.ffb.model.RosterPlayer)
+            ? privateField(p, com.fumbbl.ffb.model.RosterPlayer.class, "usedSkills") : new HashSet<>();
+        return join.apply(java.util.Arrays.stream(p.getSkills()).map(s -> s.getName()))
+            + "/" + join.apply(used.stream().map(s -> s.getName()))
+            + "/" + join.apply(java.util.Arrays.stream(p.getLastingInjuries()).map(s -> s == null ? "null" : s.getName()))
+            + "/" + (p.getRecoveringInjury() != null ? p.getRecoveringInjury().getName() : "-")
+            + "/" + join.apply(p.getEnhancementSources().stream());
     }
 
     private static String playerStateStr(PlayerState ps) {

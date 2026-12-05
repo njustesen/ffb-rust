@@ -224,14 +224,15 @@ fn collect_player_parts(game: &Game, out: &mut Vec<String>, home: bool) {
                     r.send_to_box_turn, r.send_to_box_half, r.defecting as u8, r.has_used_secret_weapon as u8)
             }
         };
-        out.push(format!("{prefix}{i:02}:{x},{y},{state_str},{}/{}/{}/{},{},{},{},{res},t{temp_skills},r{more}",
+        out.push(format!("{prefix}{i:02}:{x},{y},{state_str},{}/{}/{}/{},{},{},{},{res},t{temp_skills},r{more},k{}",
             player.movement_with_modifiers(),
             player.strength_with_modifiers(),
             player.agility_with_modifiers(),
             player.armour_with_modifiers(),
             active_bit,
             ps_id,
-            player.passing_with_modifiers()));
+            player.passing_with_modifiers(),
+            player_skill_part(game, player)));
     }
 }
 
@@ -299,6 +300,37 @@ fn game_part(game: &Game) -> String {
         game.last_turn_mode.map(|t| t.name()).unwrap_or("-"),
         b(game.home_first_offense), b(game.setup_offense), b(game.conceded_legally),
         b(game.timeout_possible), b(game.timeout_enforced))
+}
+
+/// FINISH_BACKLOG R2.1h: a player's permanent skills (Java getSkills, duplicates kept), used skills,
+/// lasting injuries, recovering injury and enhancement sources (the union `has_active_enhancement`
+/// reads), each by Java name, sorted, `;`-joined (`-` when empty), `/`-joined.
+/// Byte-identical with `ParityRunner.playerSkillPart`.
+fn player_skill_part(game: &Game, player: &crate::model::player::Player) -> String {
+    use crate::factory::skill_factory::SkillFactory;
+    let skill = |id: &crate::enums::SkillId| SkillFactory::name_in(game.rules, *id).unwrap_or("?").to_string();
+    let si = |k: Option<crate::enums::SeriousInjuryKind>| {
+        crate::factory::serious_injury_factory::kind_to_json(game.rules, k).ok()
+            .and_then(|v| v.as_str().map(|s| s.to_string()))
+    };
+    let mut sources: Vec<String> = Vec::new();
+    for s in player.temporary_modifiers_map.iter().map(|(s, _)| s)
+        .chain(player.temporary_properties_map.iter().map(|(s, _)| s))
+        .chain(player.temporary_skills_map.iter().map(|(s, _)| s))
+        .chain(player.temporary_stat_mods.iter().map(|(s, ..)| s))
+        .chain(player.temporary_skill_sources.iter().map(|(s, _)| s))
+        .chain(player.temporary_properties.iter().map(|(s, _)| s))
+    {
+        if !sources.contains(s) {
+            sources.push(s.clone());
+        }
+    }
+    format!("{}/{}/{}/{}/{}",
+        sorted_or_dash(player.get_skills().iter().map(skill).collect()),
+        sorted_or_dash(player.used_skills.iter().map(skill).collect()),
+        sorted_or_dash(player.lasting_injuries.iter().map(|k| si(*k).unwrap_or_else(|| "null".to_string())).collect()),
+        si(player.recovering_injury).unwrap_or_else(|| "-".to_string()),
+        sorted_or_dash(sources))
 }
 
 /// `;`-joined after sorting, `-` when empty.
@@ -587,6 +619,21 @@ mod tests {
         assert!(state_string(&g).contains(" fx-/-/-/- "), "{}", state_string(&g));
         g.field_model.dice_decorations.push(DiceDecoration::new(FieldCoordinate::new(4, 5), 2, BlockKind::STAB));
         assert!(state_string(&g).contains(" fx-/-/-/4,5:2:STAB "), "{}", state_string(&g));
+    }
+
+    /// R2.1h: each player part ends with `,k` skills / used / lasting injuries / recovering /
+    /// enhancement sources (`ParityRunner.playerSkillPart`).
+    #[test]
+    fn the_player_skills_are_part_of_the_state() {
+        use crate::enums::SkillId;
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        g.team_home.players.push(crate::model::player::Player { id: "p1".into(), nr: 1, ..Default::default() });
+        assert!(state_string(&g).contains(",k-/-/-/-/-"), "{}", state_string(&g));
+        g.team_home.players[0].add_skill(SkillId::Dodge);
+        g.team_home.players[0].add_skill(SkillId::Block);
+        g.team_home.players[0].used_skills.insert(SkillId::Dodge);
+        g.team_home.players[0].add_skill_enhancement("Wisdom", &[SkillId::Sprint]);
+        assert!(state_string(&g).contains(",kBlock;Dodge/Dodge/-/-/Wisdom"), "{}", state_string(&g));
     }
 
     #[test]
