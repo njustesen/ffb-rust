@@ -176,6 +176,7 @@ impl SkillRegistry {
         // BB2020-specific implementations
         use crate::skill_behaviour::bb2020::{
             blood_lust_behaviour::BloodLustBehaviour,
+            diving_tackle_behaviour::DivingTackleBehaviour,
             dump_off_behaviour::DumpOffBehaviour,
             foul_appearance_behaviour::FoulAppearanceBehaviour,
             sneaky_git_behaviour::SneakyGitBehaviour,
@@ -205,6 +206,7 @@ impl SkillRegistry {
         AnimosityBehaviour::register_into(&mut reg);
         BloodLustBehaviour::register_into(&mut reg);
         BombardierBehaviour::register_into(&mut reg);
+        DivingTackleBehaviour::register_into(&mut reg);
         DumpOffBehaviour::register_into(&mut reg);
         FoulAppearanceBehaviour::register_into(&mut reg);
         JumpUpBehaviour::register_into(&mut reg);
@@ -257,6 +259,7 @@ impl SkillRegistry {
         // BB2016-specific implementations
         use crate::skill_behaviour::bb2016::{
             animosity_behaviour::AnimosityBehaviour,
+            diving_tackle_behaviour::DivingTackleBehaviour,
             dump_off_behaviour::DumpOffBehaviour,
             blood_lust_behaviour::BloodLustBehaviour,
             sneaky_git_behaviour::SneakyGitBehaviour,
@@ -281,6 +284,7 @@ impl SkillRegistry {
         AnimosityBehaviour::register_into(&mut reg);
         BloodLustBehaviour::register_into(&mut reg);
         BombardierBehaviour::register_into(&mut reg);
+        DivingTackleBehaviour::register_into(&mut reg);
         DumpOffBehaviour::register_into(&mut reg);
         FoulAppearanceBehaviour::register_into(&mut reg);
         JumpUpBehaviour::register_into(&mut reg);
@@ -448,15 +452,15 @@ mod tests {
     }
 
     #[test]
-    fn bb2016_registry_has_twenty_seven_entries() {
+    fn bb2016_registry_has_twenty_eight_entries() {
         let reg = SkillRegistry::build_bb2016();
-        assert_eq!(reg.len(), 27, "BB2016 registry should have 27 registered skill entries (20 + Catch + MonstrousMouth + 4 stat increases + SneakyGit, Java's bb2016.SneakyGitBehaviour)");
+        assert_eq!(reg.len(), 28, "BB2016 registry should have 28 registered skill entries (20 + Catch + MonstrousMouth + 4 stat increases + SneakyGit + DivingTackle, Java's bb2016 classes)");
     }
 
     #[test]
-    fn bb2020_registry_has_thirty_entries() {
+    fn bb2020_registry_has_thirty_one_entries() {
         let reg = SkillRegistry::build_bb2020();
-        assert_eq!(reg.len(), 30, "BB2020 registry should have 30 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + 5 stat increases)");
+        assert_eq!(reg.len(), 31, "BB2020 registry should have 31 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + 5 stat increases)");
     }
 
     #[test]
