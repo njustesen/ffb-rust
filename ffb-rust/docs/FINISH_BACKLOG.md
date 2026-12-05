@@ -639,6 +639,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     incl. the Multiple Block squads (bb2020 human_sk, bb2025 khemri_sk / undead_sk): parity,
     reports and stacks identical in all; one EVENTS red (below) reproduces on the head without
     the change.
+    **12-05, Take Root:** `cancelPlayerAction`'s MOVE arm (bb2025 also PUNT_MOVE and
+    SECURE_THE_BALL) skipped `UtilServerPlayerMove.updateMoveSquares(gameState, false)` as "move
+    squares not yet tracked" -- they are (`update_move_squares`); now called before rooting in
+    all three editions, and bb2020 / bb2016 set the ROOT sound as Java. The step's "re-roll
+    stubbed" notes were stale (the behaviour hook offers the re-roll). Test from
+    StepTakeRoot.java; gate 45 games incl. halfling and wood elf in all three editions, Take
+    Root rolled in all 30 Treeman games, all identical (seeds 1000331-1000375).
   - [x] **R4.6b1 A Multiple Block injury without its event** (found and closed 12-05). bb2020
     human_sk seed 1000262: 29 injury reports, 28 injury events; state, reports and stacks
     identical, pre-existing. Cause: both editions' `StepApothecaryMultiple` called

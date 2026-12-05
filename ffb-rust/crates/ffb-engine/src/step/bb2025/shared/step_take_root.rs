@@ -185,14 +185,11 @@ pub fn cancel_take_root_player_action(game: &mut Game, player_id: &str) -> StepO
         Some(PlayerAction::FoulMove) => {
             game.acting_player.player_action = Some(PlayerAction::Foul);
         }
-        Some(PlayerAction::SecureTheBall) => {
-            // Java: publishParameter(END_PLAYER_ACTION, true)  // fall through to PUNT_MOVE/MOVE
-            // then → UtilServerPlayerMove.updateMoveSquares(false)
-            // (move-squares update is a server-state op; stubbed)
-        }
-        Some(PlayerAction::PuntMove) | Some(PlayerAction::Move) => {
-            // Java: UtilServerPlayerMove.updateMoveSquares(getGameState(), false)
-            // Stubbed — move squares are not yet tracked in Rust.
+        Some(PlayerAction::SecureTheBall) | Some(PlayerAction::PuntMove) | Some(PlayerAction::Move) => {
+            // Java: SECURE_THE_BALL publishes END_PLAYER_ACTION (below) and falls through to
+            // PUNT_MOVE / MOVE: `UtilServerPlayerMove.updateMoveSquares(getGameState(), false)`,
+            // before the player is rooted.
+            crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(game, false);
         }
         _ => {}
     }
@@ -205,8 +202,8 @@ pub fn cancel_take_root_player_action(game: &mut Game, player_id: &str) -> StepO
     // Java: getResult().setSound(SoundId.ROOT).
     game.step_sound = Some(ffb_model::model::SoundId::ROOT);
 
-    // Java: state.status = FAILURE → executeStep falls through to NEXT_STEP
-    // (WAITING_FOR_RE_ROLL path is stubbed; always NEXT_STEP here)
+    // Java: the behaviour's status is not WAITING_FOR_RE_ROLL here, so executeStep goes NEXT_STEP
+    // (the re-roll offer is the behaviour's, before it cancels the action).
     let out = StepOutcome::next();
 
     // Java: if (playerAction == SECURE_THE_BALL) publishParameter(END_PLAYER_ACTION, true)
@@ -435,6 +432,25 @@ mod tests {
 
         let state = game.field_model.player_state("p1").unwrap();
         assert!(state.is_rooted());
+    }
+
+    /// StepTakeRoot.java cancelPlayerAction, MOVE / PUNT_MOVE / SECURE_THE_BALL:
+    /// `UtilServerPlayerMove.updateMoveSquares(gameState, false)` -- the field's move squares are
+    /// rebuilt, so one left from before the roll is gone (the arm was a stub). Same in the bb2020
+    /// and bb2016 classes' MOVE arm.
+    #[test]
+    fn cancel_action_rebuilds_the_move_squares() {
+        let mut game = make_game();
+        add_player_with_take_root(&mut game, "p1");
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        let stale = ffb_model::types::FieldCoordinate::new(20, 1);
+        game.field_model.move_squares.insert(stale, ffb_model::types::MoveSquare::new(stale, 0, 0));
+
+        cancel_take_root_player_action(&mut game, "p1");
+
+        assert!(!game.field_model.move_squares.contains_key(&stale));
+        assert_eq!(game.step_sound, Some(ffb_model::model::SoundId::ROOT));
     }
 
     /// cancel_take_root_player_action: BLITZ_MOVE → BLITZ.

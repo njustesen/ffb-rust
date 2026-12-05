@@ -192,8 +192,8 @@ pub fn cancel_take_root_player_action(game: &mut Game, player_id: &str) -> StepO
         }
         // Java bb2020 has no SECURE_THE_BALL and no PUNT_MOVE case (bb2025 only).
         Some(PlayerAction::Move) => {
-            // Java: UtilServerPlayerMove.updateMoveSquares(getGameState(), false)
-            // Stubbed — move squares are not yet tracked in Rust.
+            // Java: UtilServerPlayerMove.updateMoveSquares(getGameState(), false), before rooting.
+            crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(game, false);
         }
         _ => {}
     }
@@ -203,10 +203,10 @@ pub fn cancel_take_root_player_action(game: &mut Game, player_id: &str) -> StepO
         game.field_model.set_player_state(player_id, state.change_rooted(true));
     }
 
-    // Java: getResult().setSound(SoundId.ROOT) — sound not tracked in Rust engine; no-op.
+    // Java: getResult().setSound(SoundId.ROOT).
+    game.step_sound = Some(ffb_model::model::SoundId::ROOT);
 
-    // Java: state.status = FAILURE → executeStep falls through to NEXT_STEP
-    // (WAITING_FOR_RE_ROLL path is stubbed; always NEXT_STEP here)
+    // Java: the behaviour's status is not WAITING_FOR_RE_ROLL here, so executeStep goes NEXT_STEP.
     StepOutcome::next()
 }
 
