@@ -209,6 +209,7 @@ impl SkillRegistry {
         FoulAppearanceBehaviour::register_into(&mut reg);
         crate::skill_behaviour::mixed::jump_up_behaviour::JumpUpBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2020::shadowing_behaviour::ShadowingBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2020::swoop_behaviour::SwoopBehaviour::register_into(&mut reg);
         UnchannelledFuryBehaviour::register_into(&mut reg);
         // Java has its own `skillbehaviour/bb2020/SneakyGitBehaviour` (@RulesCollection BB2020)
         // whose StepEjectPlayer modifier is byte-identical to the BB2025 one — it is the ONLY
@@ -286,6 +287,7 @@ impl SkillRegistry {
         FoulAppearanceBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::jump_up_behaviour::JumpUpBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::shadowing_behaviour::ShadowingBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2016::swoop_behaviour::SwoopBehaviour::register_into(&mut reg);
         StabBehaviour::register_into(&mut reg);
         TakeRootBehaviour::register_into(&mut reg);
         TentaclesBehaviour::register_into(&mut reg);
@@ -449,15 +451,15 @@ mod tests {
     }
 
     #[test]
-    fn bb2016_registry_has_twenty_eight_entries() {
+    fn bb2016_registry_has_twenty_nine_entries() {
         let reg = SkillRegistry::build_bb2016();
-        assert_eq!(reg.len(), 28, "BB2016 registry should have 28 registered skill entries (20 + Catch + MonstrousMouth + 4 stat increases + SneakyGit + DivingTackle, Java's bb2016 classes)");
+        assert_eq!(reg.len(), 29, "BB2016 registry should have 29 registered skill entries (20 + Catch + MonstrousMouth + 4 stat increases + SneakyGit + DivingTackle + Swoop, Java's bb2016 classes)");
     }
 
     #[test]
-    fn bb2020_registry_has_thirty_two_entries() {
+    fn bb2020_registry_has_thirty_three_entries() {
         let reg = SkillRegistry::build_bb2020();
-        assert_eq!(reg.len(), 32, "BB2020 registry should have 32 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + UnchannelledFury + 5 stat increases)");
+        assert_eq!(reg.len(), 33, "BB2020 registry should have 33 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + UnchannelledFury + Swoop + 5 stat increases)");
     }
 
     #[test]

@@ -186,8 +186,7 @@ impl StepSwoop {
     /// SWOOP_DIRECTION re-roll, then publish DIRECTION + USING_SWOOP. The swooping player is the
     /// ACTING player (`changeActingPlayer(thrownPlayerId, SWOOP)` above).
     fn execute_swoop_bb2025(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        use crate::model::step_modifier::StepModifierTrait;
-        use crate::skill_behaviour::bb2025::swoop_behaviour::{SwoopStepHookState, SwoopStepModifier};
+        use crate::skill_behaviour::bb2025::swoop_behaviour::SwoopStepHookState;
         let mut state = SwoopStepHookState {
             using_swoop: self.using_swoop.unwrap_or(false),
             coordinate_from: self.coordinate_from,
@@ -198,7 +197,8 @@ impl StepSwoop {
             player_id: game.acting_player.player_id.clone(),
             outcome: None,
         };
-        SwoopStepModifier.handle_execute_step(game, rng, &mut state);
+        // Java: `getGameState().executeStepHooks(this, state)`.
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::Swoop, &mut state);
         self.coordinate_from = state.coordinate_from;
         self.swoop_direction = state.swoop_direction;
         match state.outcome {

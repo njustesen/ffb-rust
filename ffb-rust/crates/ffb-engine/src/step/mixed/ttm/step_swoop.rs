@@ -1,13 +1,11 @@
-use ffb_model::enums::{Direction, PlayerAction, PlayerState, Rules};
+use ffb_model::enums::{Direction, PlayerAction, PlayerState};
 use ffb_model::types::FieldCoordinate;
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
-use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::prompts::agent_prompt::AgentPrompt;
-use ffb_model::util::util_cards::UtilCards;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
-use crate::step::framework::{StepAction, StepId, StepParameter};
+use crate::step::framework::{StepId, StepParameter};
 use crate::util::util_server_player_swoop::UtilServerPlayerSwoop;
 
 /// Handles the Swoop skill: deflects a scattered TTM player toward a chosen target square.
@@ -67,7 +65,9 @@ use crate::util::util_server_player_swoop::UtilServerPlayerSwoop;
 ///     (see `step_init_throw_team_mate.rs`, `step_wizard.rs`, etc.).
 ///
 /// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.ttm.StepSwoop`.
-pub struct StepSwoop {
+/// Java `StepSwoop.StepState` (the bb2025 fields are unused by this class).
+#[derive(Default)]
+pub struct StepSwoopState {
     /// Java: state.status (ActionStatus)
     pub status: Option<String>,
     /// Java: state.thrownPlayerId (mandatory init param)
@@ -96,9 +96,30 @@ pub struct StepSwoop {
     pub re_roll_source: Option<String>,
 }
 
+/// Java `StepSwoop`: holds the state, read and written by the edition's SwoopBehaviour.
+pub struct StepSwoop {
+    pub state: StepSwoopState,
+}
+
+impl std::ops::Deref for StepSwoop {
+    type Target = StepSwoopState;
+    fn deref(&self) -> &StepSwoopState { &self.state }
+}
+
+impl std::ops::DerefMut for StepSwoop {
+    fn deref_mut(&mut self) -> &mut StepSwoopState { &mut self.state }
+}
+
+/// What the hooks see: the step's state, and the outcome they decide (None: Java sets no next
+/// action and the step keeps waiting for a CLIENT_SWOOP).
+pub struct StepSwoopHookState {
+    pub state: StepSwoopState,
+    pub outcome: Option<StepOutcome>,
+}
+
 impl StepSwoop {
     pub fn new(goto_label_on_fall_down: String) -> Self {
-        Self {
+        Self { state: StepSwoopState {
             status: None,
             thrown_player_id: None,
             thrown_player_state: None,
@@ -112,7 +133,7 @@ impl StepSwoop {
             swoop_direction: None,
             re_rolled_action: None,
             re_roll_source: None,
-        }
+        } }
     }
 }
 
@@ -140,7 +161,7 @@ impl Step for StepSwoop {
                     .unwrap_or(game.home_playing);
                 let to = if is_home_player { *coord } else { coord.transform() };
                 self.coordinate_to = Some(to);
-                return self.execute_swoop(game, rng, to);
+                return self.execute_swoop(game, rng);
             }
             // §Q3.7: the old `Action::Pass` arm (a no-op NEXT_STEP that skipped the hook) and the
             // non-bb2025 re-roll arm are gone: CLIENT_SWOOP is `Action::Swoop` (above), and Java's
@@ -168,37 +189,19 @@ impl Step for StepSwoop {
 }
 
 impl StepSwoop {
-    /// Java `bb2020/SwoopBehaviour.handleExecuteStepHook` (the bb2016 twin is the same shape): the
-    /// chosen square only picks the TEMPLATE direction — the actual deflection is a throw-in
-    /// direction roll interpreted against it, so a swoop still spreads over three directions.
-    fn execute_swoop(
-        &mut self, game: &mut Game, rng: &mut GameRng, to: ffb_model::types::FieldCoordinate,
-    ) -> StepOutcome {
-        use ffb_mechanics::throw_in_mechanic::ThrowInMechanic;
-        let player_id = match self.thrown_player_id.as_deref() {
-            Some(id) => id.to_string(),
-            None => return StepOutcome::next(),
-        };
-        let from = game.field_model.player_coordinate(&player_id)
-            .unwrap_or(self.coordinate_from.unwrap_or(to));
-        self.coordinate_from = Some(from);
-
-        // Java: rollThrowInDirection() — a d6, drawn BEFORE the direction is interpreted.
-        let roll = rng.d6();
-        let template = if from.x < to.x {
-            Direction::East
-        } else if from.x > to.x {
-            Direction::West
-        } else if from.y < to.y {
-            Direction::South
-        } else {
-            Direction::North
-        };
-        // Any edition's impl serves: the Direction-template interpretation is defined once on the
-        // trait and is identical across rulesets.
-        let mechanic = ffb_mechanics::bb2020::throw_in_mechanic::ThrowInMechanic::new();
-        let direction = mechanic.interpret_throw_in_direction_roll_with_template(template, roll);
-        StepOutcome::next().publish(StepParameter::Direction(direction))
+    /// Java `executeSwoop()`: `getGameState().executeStepHooks(this, state)`, the edition's
+    /// SwoopBehaviour (bb2020: roll the direction, publish DIRECTION; bb2016: move the player one
+    /// square per CLIENT_SWOOP). A hook that sets no next action leaves the step waiting for the
+    /// next CLIENT_SWOOP, which the headless driver needs as a prompt naming the offered squares.
+    fn execute_swoop(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut hs = StepSwoopHookState { state: std::mem::take(&mut self.state), outcome: None };
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::Swoop, &mut hs);
+        self.state = hs.state;
+        hs.outcome.unwrap_or_else(|| {
+            let player_id = game.acting_player.player_id.clone().unwrap_or_default();
+            let squares: Vec<FieldCoordinate> = game.field_model.move_squares.keys().copied().collect();
+            StepOutcome::cont().with_prompt(AgentPrompt::SwoopTarget { player_id, squares })
+        })
     }
 
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -441,6 +444,9 @@ mod tests {
         let mut step = StepSwoop::new("fall".into());
         step.thrown_player_id = Some("p1".into());
         step.thrown_player_coordinate = Some(FieldCoordinate { x: 3, y: 3 });
+        game.team_home.players[0].starting_skills.push(
+            ffb_model::model::skill_def::SkillWithValue { skill_id: ffb_model::enums::SkillId::Swoop, value: None });
+        game.acting_player.set_player("p1".into(), PlayerAction::Swoop);
         let mut rng = GameRng::new(4);
         let out = step.handle_command(
             &Action::Swoop { coord: FieldCoordinate { x: 4, y: 3 } }, &mut game, &mut rng);
