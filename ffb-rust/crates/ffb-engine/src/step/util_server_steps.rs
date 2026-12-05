@@ -210,6 +210,10 @@ pub fn change_player_action(game: &mut Game, player_id: &str, action: PlayerActi
             .map(|old| old.action_type() != action.action_type())
             .unwrap_or(true);
         if (player_changed && different_action) || action.force_log() {
+            // Java UtilServerGame:85-87: CLICK when there was no action before.
+            if old_player_action.is_none() {
+                game.step_sound = Some(ffb_model::model::SoundId::CLICK);
+            }
             game.report_list.add(ffb_model::report::report_player_action::ReportPlayerAction::new(
                 player_id.to_owned(),
                 action,
@@ -703,6 +707,18 @@ mod tests {
         assert_eq!(game.acting_player.player_id.as_deref(), Some("p01"));
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::Blitz));
         assert!(game.acting_player.jumping);
+    }
+
+    /// UtilServerGame.changeActingPlayer:84-87: CLICK only when there was no action before the
+    /// reported change; a second, different player with an action already set gets no sound.
+    #[test]
+    fn change_player_action_clicks_only_from_no_action() {
+        let mut game = make_game();
+        change_player_action(&mut game, "p01", PlayerAction::Blitz, false);
+        assert_eq!(game.step_sound, Some(ffb_model::model::SoundId::CLICK));
+        game.step_sound = None;
+        change_player_action(&mut game, "p02", PlayerAction::Move, false);
+        assert_eq!(game.step_sound, None);
     }
 
     /// UtilActingPlayer.changeActingPlayer:72 -> ActingPlayer.setPlayerId(null) (ActingPlayer.java:70-103):

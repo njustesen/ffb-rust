@@ -86,6 +86,8 @@ pub fn cancel_negatrait_player_action(game: &mut Game, player_id: &str) {
     }
 
     game.pass_coordinate = None;
+    // Java bb2025 BoneHeadBehaviour:155 / ReallyStupidBehaviour:172: setSound(DUH).
+    game.step_sound = Some(ffb_model::model::SoundId::DUH);
 }
 
 #[cfg(test)]
@@ -119,6 +121,15 @@ mod tests {
         assert_eq!(state.base(), PS_PRONE);
         assert!(!state.is_confused(), "bb2025 standing-up failure is Prone, not confused");
         assert!(!state.is_active());
+    }
+
+    /// Java bb2025 BoneHeadBehaviour:154-155: `game.setPassCoordinate(null);
+    /// step.getResult().setSound(SoundId.DUH);` closes cancelPlayerAction.
+    #[test]
+    fn cancel_sets_the_duh_sound() {
+        let (mut game, pid) = make_game(false);
+        cancel_negatrait_player_action(&mut game, &pid);
+        assert_eq!(game.step_sound, Some(ffb_model::model::SoundId::DUH));
     }
 
     #[test]
