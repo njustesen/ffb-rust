@@ -166,6 +166,7 @@ impl StepSelectBlitzTarget {
                     ffb_model::dialog::dialog_parameter_factory::DialogParameter::SelectBlitzTarget(Default::default()),
                     false,
                 );
+                game.step_sound = Some(ffb_model::model::SoundId::CLICK);
                 let gain_skill = if self.used_skill.is_none() {
                     Self::unused_blitz_gain_skill(game, &acting_id)
                 } else {
@@ -202,6 +203,7 @@ impl StepSelectBlitzTarget {
                     ts.commit();
                 }
                 ts.select();
+                game.step_sound = Some(ffb_model::model::SoundId::CLICK);
                 // Java: addReport(new ReportSelectBlitzTarget(actingPlayerId, selectedPlayerId))
                 game.report_list.add(ReportSelectBlitzTarget::new(
                     Some(acting_id.clone()),

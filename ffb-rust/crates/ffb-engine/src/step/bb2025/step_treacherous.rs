@@ -110,6 +110,7 @@ impl StepTreacherous {
                 }
                 // Java: getResult().addReport(new ReportSkillUse(actingPlayer.getPlayerId(), skill, true, SkillUse.TREACHEROUS))
                 game.report_list.add(ReportSkillUse::new(Some(player_id.clone()), SkillId::Treacherous, true, SkillUse::TREACHEROUS));
+                game.step_sound = Some(ffb_model::model::SoundId::STAB);
 
                 // Java: UtilServerInjury.handleInjury(this, new InjuryTypeStab(true, true), ...)
                 let defender_coord = game.field_model.player_coordinate(&target_id)

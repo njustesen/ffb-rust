@@ -1254,6 +1254,12 @@ impl StepEndTurn {
             for ev in pending_events { outcome = outcome.with_event(ev); }
             // Java fEndGame: the end-game sequence is pushed below.
             let mut end_game = false;
+            // Java bb2025/StepEndTurn:385-408: WHISTLE for a new half or a touchdown, DING otherwise.
+            game.step_sound = Some(if self.new_half || touchdown {
+                ffb_model::model::SoundId::WHISTLE
+            } else {
+                ffb_model::model::SoundId::DING
+            });
             if self.new_half {
                 // Java: half > 2 → end_game; half > 1 → overtime check or end_game; else → H2 kickoff
                 let ended_half = if self.half_started_early { game.half - 1 } else { game.half };

@@ -164,6 +164,7 @@ impl StepLookIntoMyEyes {
                 if let Some(coord) = player_coord {
                     game.field_model.ball_coordinate = Some(coord);
                 }
+                game.step_sound = Some(ffb_model::model::SoundId::PICKUP);
                 // Java: leave(actingPlayer, skill, true, false)
                 return self.leave(game, &player_id, true, true, false);
             } else if self.re_rolled_action.is_none() {

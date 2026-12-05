@@ -168,8 +168,7 @@ impl StepAutoGazeZoat {
         // Java: FieldModel fieldModel = game.getFieldModel(); Player<?> player = game.getPlayerById(playerId);
         //       if (StringTool.isProvided(playerId)) { ... }
         if let Some(pid) = self.player_id.clone() {
-            // client-only: SoundId.HYPNO — sound playback is client-side only (dropped, per
-            // established convention, e.g. step_hypnotic_gaze.rs).
+            game.step_sound = Some(ffb_model::model::SoundId::HYPNO);
             if let Some(old_state) = game.field_model.player_state(&pid) {
                 game.field_model.set_player_state(&pid, old_state.change_confused(true));
             }

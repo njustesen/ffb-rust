@@ -190,6 +190,7 @@ impl StepRaidingParty {
             game.report_list.add(ffb_model::report::mixed::report_raiding_party::ReportRaidingParty::new(
                 Some(player_id.clone()), Some(pid.clone()), direction,
             ));
+            game.step_sound = Some(ffb_model::model::SoundId::STEP);
             game.field_model.update_player_and_ball_position(&pid, coordinate);
             // Java: actingPlayer.markSkillUsed(skill) — Raiding Party's usage type is
             // OncePerDrive (trackOutsideActivation), so it lands on the PLAYER too.

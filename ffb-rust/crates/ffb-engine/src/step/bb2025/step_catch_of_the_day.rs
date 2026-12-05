@@ -110,7 +110,7 @@ impl StepCatchOfTheDay {
                 None => true,
             };
             if declined_or_failed {
-                // client-only: SoundId.BOUNCE — sound playback is client-side only (dropped).
+                game.step_sound = Some(ffb_model::model::SoundId::BOUNCE);
                 return StepOutcome::next();
             }
         } else {
@@ -146,6 +146,7 @@ impl StepCatchOfTheDay {
             if success {
                 game.field_model.ball_coordinate = Some(player_coord);
                 game.field_model.ball_moving = false;
+                game.step_sound = Some(ffb_model::model::SoundId::YOINK);
             }
 
             // Java writes `ReportCatchOfTheDayRoll(.., getReRolledAction() == CATCH_OF_THE_DAY)`
@@ -164,7 +165,9 @@ impl StepCatchOfTheDay {
                         offer = Some(prompt);
                     }
                 }
-                // client-only: SoundId.BOUNCE — sound playback is client-side only (dropped).
+                if offer.is_none() {
+                    game.step_sound = Some(ffb_model::model::SoundId::BOUNCE);
+                }
             }
             let reported_rerolled = self.re_rolled_action.as_deref() == Some("CATCH_OF_THE_DAY");
             game.report_list.add(ReportCatchOfTheDayRoll::new(Some(player_id.clone()), success, roll, 3, reported_rerolled));

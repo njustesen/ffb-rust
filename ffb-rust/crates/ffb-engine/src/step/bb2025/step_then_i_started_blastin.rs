@@ -279,6 +279,7 @@ impl StepThenIStartedBlastin {
             StepOutcome::next()
         } else {
             game.home_playing = !game.home_playing;
+            game.step_sound = Some(ffb_model::model::SoundId::QUESTION);
             // Java: the OPPOSING coach now picks the replacement victim (within 3 of the
             // original target, either team, not the star) via CLIENT_TARGET_SELECTED.
             let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
@@ -326,6 +327,7 @@ impl StepThenIStartedBlastin {
             requires_armour_break: true,
             ..DropPlayerContext::new()
         };
+        game.step_sound = Some(ffb_model::model::SoundId::EXPLODE);
 
         self.restore_turn_modes(game);
 

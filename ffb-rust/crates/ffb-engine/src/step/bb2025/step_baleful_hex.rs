@@ -207,6 +207,7 @@ impl StepBalefulHex {
                 re_rolled,
                 self.player_id.clone(),
             ));
+            game.step_sound = Some(ffb_model::model::SoundId::HYPNO);
 
             if successful {
                 if let Some(ref target_id) = self.player_id.clone() {

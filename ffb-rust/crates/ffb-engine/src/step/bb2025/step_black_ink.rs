@@ -165,6 +165,7 @@ impl StepBlackInk {
 
         // Java: player = game.getPlayerById(playerId); confuse + mark skill used
         if let Some(ref target_id) = self.player_id.clone() {
+            game.step_sound = Some(ffb_model::model::SoundId::HYPNO);
             // Java bb2025: changeConfused(true); bb2020/StepBlackInk: changeHypnotized(true).
             if let Some(state) = game.field_model.player_state(target_id) {
                 let gazed = state.change_confused(true);
