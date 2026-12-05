@@ -13,9 +13,11 @@
 # STOP_SWEEP (each finishes its current gate, then exits).
 # SIZES (user, 2026-12-04, "Mirror 2 seeds, Cross all 2 seeds, Star all 2 seeds, Skills 10 seeds"):
 #   mirror 330 cells x 2 = 660 games, cross 4012 x 2 = 8,024, star 4012 x 2 = 8,024,
-#   skill 121 squads x 10 = 1,210. The seed counts are the workers' defaults and the "1-10" of
-#   the sksweep call below. Before this the chain played 33,000 + 12,036 + 8,024 + 2,420 games.
-#   Do not raise them without asking.
+#   skill 121 squads x 10 = 1,210. The seed counts are the workers' defaults ("fresh:2") and the
+#   "fresh:10" of the sksweep call below. Before this the chain played 33,000 + 12,036 + 8,024 +
+#   2,420 games. Do not raise them without asking.
+# SEEDS (user, 2026-12-05, "One unique seed per run"): every cell draws never-played seeds from
+#   scripts/seed_alloc.py; each verdict line ends with the seeds it played.
 # -name certN selects the frozen pair D:/ffb_star/bin/ffb-parity-certN.exe + ffb-ai-certN.jar and
 # the output dirs ../mirror_certN, ../cross_certN, ../starjobs_certN (scratch + sweep logs),
 # D:/ffb_star/{mirror_certN,cross_certN,certN} (game roots) and D:/ffb_sksweep/certN (skill).
@@ -62,7 +64,7 @@ foreach ($suite in $suites) {
     # §M 2b(h): the stat-increase squads (data/teams_stats) belong to the skill suite too.
     $env:SKSWEEP_DIRS = "teams_skills,teams_stats"
     $procs += Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @(
-      "-I","$repo\scripts\sksweep.py",$exe,"D:/ffb_sksweep/$name","1-10","1.0","0","$maxRun")
+      "-I","$repo\scripts\sksweep.py",$exe,"D:/ffb_sksweep/$name","fresh:10","1.0","0","$maxRun")
   }
   "[" + (Get-Date) + "] started $suite (" + $jobs.Count + " job files, max $maxRun at once)"
   $next = 0

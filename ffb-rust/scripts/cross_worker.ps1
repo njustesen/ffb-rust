@@ -19,8 +19,10 @@ param(
   [Parameter(Mandatory=$true)][string]$tag,
   [Parameter(Mandatory=$true)][string]$scratch,
   [string]$root = "D:/ffb_cross/sweep",
-  # User, 2026-12-04: the cross suite plays every cell on 2 seeds (was 1-3).
-  [string]$seeds = "1-2",
+  # User, 2026-12-04: the cross suite plays every cell on 2 seeds (was 1-3). User, 2026-12-05:
+  # "One unique seed per run" -- "fresh:N" draws N never-played seeds per cell
+  # (scripts/seed_alloc.py); an explicit "a-b" reproduces a run.
+  [string]$seeds = "fresh:2",
   [string]$scale = "1.0",
   # A frozen copy of the binary, so a certification never runs whatever target/release holds.
   [string]$exe = ""
@@ -48,10 +50,12 @@ foreach ($line in (Get-Content $jobfile)) {
   $key = "$cell $ed @$scale "
   if (@($judged | Where-Object { $_.StartsWith($key) }).Count -gt 0) { continue }
   $out = Join-Path $scratch ("cw_" + $cell + "_" + $ed + ".log")
+  $gs = $seeds
+  if ($seeds.StartsWith("fresh:")) { $gs = (& python -I (Join-Path $repo "scripts\seed_alloc.py") $seeds.Substring(6)).Trim() }
   $t0 = Get-Date
   $p = Start-Process -FilePath $exe -WorkingDirectory $repo `
      -NoNewWindow -PassThru -ArgumentList @("--home",$hm,"--away",$aw,"--edition",$ed,"--tier","3",
-       "--seeds",$seeds,"--no-abort","--agent","heuristic","--heur-scale",$scale,"--heur-classes","all") `
+       "--seeds",$gs,"--no-abort","--agent","heuristic","--heur-scale",$scale,"--heur-classes","all") `
      -RedirectStandardOutput $out -RedirectStandardError "$out.err"
   Start-Sleep -Milliseconds 300
   try { $p.ProcessorAffinity = [IntPtr]$mask } catch {}
@@ -71,6 +75,7 @@ foreach ($line in (Get-Content $jobfile)) {
   if (-not $v) { $v = "NO VERDICT exit=" + $p.ExitCode }
   if ($ff -and $ff -match '^PARITY FAIL seed=(\d+)[^,]*, step (\d+)') { $v = $v + "  first-fail seed=" + $matches[1] + " step=" + $matches[2] }
   if ($rep) { $v = $v + "  " + $rep }
+  $v = $v + "  seeds=" + $gs
   $line = ("{0,-50} {1,5}m  {2}" -f ("$cell $ed @$scale"), [math]::Round(((Get-Date)-$t0).TotalMinutes,1), $v)
   $ok = $false
   for ($try = 0; $try -lt 20 -and -not $ok; $try++) {

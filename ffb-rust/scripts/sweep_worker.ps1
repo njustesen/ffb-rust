@@ -17,9 +17,10 @@ param(
   [string]$root = "D:/ffb_sweep",
   # A frozen copy of the binary, so a certification never runs whatever target/release holds.
   [string]$exe = "",
-  # Seed range per gate; the mirror cert is 1-100, re-gates (e.g. a §M supervisor directive) use 1-20.
-  # User, 2026-12-04: the mirror suite plays 2 seeds per cell (was 1-100 = 33,000 games).
-  [string]$seeds = "1-2"
+  # Seeds per gate. User, 2026-12-04: the mirror suite plays 2 seeds per cell. User, 2026-12-05:
+  # "One unique seed per run" -- "fresh:N" draws N seeds no earlier run played
+  # (scripts/seed_alloc.py), per cell; an explicit "a-b" reproduces a run.
+  [string]$seeds = "fresh:2"
 )
 $repo = "C:\Users\Admin\niels\ffb-rust\ffb-rust"
 if (-not $exe) { $exe = Join-Path $repo "target\release\ffb-parity.exe" }
@@ -41,10 +42,12 @@ foreach ($line in (Get-Content $jobfile)) {
   # event and report logs, which does not fit next to the repo. FFB_PARITY_ROOT takes an absolute
   # path and both engines create the directory tree under it.
   $env:FFB_PARITY_ROOT = $root + "/parity_" + $race + "_" + $ed + "_" + $sc
+  $gs = $seeds
+  if ($seeds.StartsWith("fresh:")) { $gs = (& python -I (Join-Path $repo "scripts\seed_alloc.py") $seeds.Substring(6)).Trim() }
   $t0 = Get-Date
   $p = Start-Process -FilePath $exe -WorkingDirectory $repo `
      -NoNewWindow -PassThru -ArgumentList @("--home",$race,"--away",$race,"--edition",$ed,"--tier","3",
-       "--seeds",$seeds,"--no-abort","--agent","heuristic","--heur-scale",$sc,"--heur-classes","all") `
+       "--seeds",$gs,"--no-abort","--agent","heuristic","--heur-scale",$sc,"--heur-classes","all") `
      -RedirectStandardOutput $out -RedirectStandardError "$out.err"
   Start-Sleep -Milliseconds 300
   try { $p.ProcessorAffinity = [IntPtr]$mask } catch {}
@@ -62,6 +65,7 @@ foreach ($line in (Get-Content $jobfile)) {
   }
   if (-not $v) { $v = "NO VERDICT exit=" + $p.ExitCode }
   if ($rep) { $v = $v + "  " + $rep }
+  $v = $v + "  seeds=" + $gs
   Add-Content $log ("{0,-34} {1,5}m  {2}" -f ("$race $ed @$sc"), [math]::Round(((Get-Date)-$t0).TotalMinutes,1), $v)
 }
 Add-Content $log ("[" + $tag + "] shard done")

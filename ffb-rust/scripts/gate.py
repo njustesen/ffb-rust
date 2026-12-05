@@ -26,7 +26,10 @@ REPO = Path(__file__).resolve().parent.parent  # ffb-rust/ (the harness's workin
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--exe", default="target/release/ffb-parity.exe")
-ap.add_argument("--seeds", default="1-20")
+# User, 2026-12-05: "One unique seed per run". Without --seeds every gate draws --n seeds no
+# earlier run played (scripts/seed_alloc.py); --seeds a-b reproduces a run.
+ap.add_argument("--seeds", default=None)
+ap.add_argument("--n", type=int, default=5)
 ap.add_argument("--root", default="D:/ffb_scratch/gate")
 ap.add_argument("--mask", default="0xF800")
 ap.add_argument("--extra", default="")
@@ -45,7 +48,9 @@ exe = (REPO / a.exe).resolve()
 if not exe.exists():
     sys.exit(f"no harness at {exe}")
 age_min = (time.time() - exe.stat().st_mtime) / 60
-print(f"exe {exe} (built {age_min:.0f} min ago), seeds {a.seeds}")
+print(f"exe {exe} (built {age_min:.0f} min ago), seeds {a.seeds or f'{a.n} fresh per gate'}")
+sys.path.insert(0, str(REPO / "scripts"))
+from seed_alloc import allocate
 mask = int(a.mask, 0)
 bad = 0
 for g in gates:
@@ -57,7 +62,8 @@ for g in gates:
     root = Path(a.root) / tag
     root.mkdir(parents=True, exist_ok=True)
     env["FFB_PARITY_ROOT"] = root.as_posix()
-    cmd = [str(exe), "--home", home, "--away", away, "--edition", ed, "--tier", "3", "--seeds", a.seeds,
+    seeds = a.seeds or allocate(a.n)
+    cmd = [str(exe), "--home", home, "--away", away, "--edition", ed, "--tier", "3", "--seeds", seeds,
            "--no-abort", "--agent", "heuristic", "--heur-scale", scale, "--heur-classes", "all"] + a.extra.split()
     out = root / "gate.log"
     t0 = time.time()
@@ -89,7 +95,7 @@ for g in gates:
     green = bool(mm and mm.group(1) == mm.group(2) and (not rr or rr.group(1) == rr.group(2))
                  and (not ee or ee.group(1) == ee.group(2)) and (not ss or ss.group(1) == ss.group(2))
                  and "JAVA-CRASH" not in v)
-    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}  {e}  {s}", flush=True)
+    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}  {e}  {s}  seeds={seeds}", flush=True)
     if not green:
         bad += 1
         for l in [l for l in lines if re.search(r"PARITY FAIL|EVENTS DIFF|STACK DIFF|panicked|JAVA-CRASH|stalled|UNHANDLED", l)][:6]:

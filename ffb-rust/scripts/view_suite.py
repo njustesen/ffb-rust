@@ -83,9 +83,15 @@ def run(ed, home, away, hs, aws):
     if jar:
         env["PARITY_CP"] = jar
     logp = os.path.join(root, name + ".log")
+    # User, 2026-12-05: "One unique seed per run" -- "fresh:N" draws N never-played seeds per job.
+    job_seeds = seeds
+    if seeds.startswith("fresh:"):
+        sys.path.insert(0, os.path.join(REPO, "scripts"))
+        from seed_alloc import allocate
+        job_seeds = allocate(int(seeds[6:]))
     with open(logp, "w") as log:
         subprocess.run([exe, "--home", home, "--away", away] + stars + [
-            "--edition", ed, "--tier", "3", "--seeds", seeds, "--no-abort", "--agent", "heuristic",
+            "--edition", ed, "--tier", "3", "--seeds", job_seeds, "--no-abort", "--agent", "heuristic",
             "--heur-scale", scale, "--heur-classes", "all", "--quiet", "--out", d],
             cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT)
     verdict = [l.strip() for l in open(logp, errors="replace") if "PARITY:" in l or "REPORTS:" in l or "EVENTS:" in l or "STACK:" in l]
@@ -98,7 +104,7 @@ def run(ed, home, away, hs, aws):
     if ok:
         shutil.rmtree(vd, ignore_errors=True)
         shutil.rmtree(d, ignore_errors=True)
-    line = f"{'OK ' if ok else 'BAD'} {name} | {' | '.join(verdict)} | {last}"
+    line = f"{'OK ' if ok else 'BAD'} {name} | {' | '.join(verdict)} | {last} | seeds={job_seeds}"
     with lock:
         with open(os.path.join(root, "summary.txt"), "a") as s:
             s.write(line + "\n")

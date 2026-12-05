@@ -78,6 +78,18 @@ and the sksweep call in `scripts/cert_chain.ps1`. A new suite (for example the p
 This gives something up, knowingly: a difference that shows only on particular seeds stays
 undetected until a suite seed or a real game reaches it. That is accepted.
 
+### Seeds: never the same twice
+
+> "Make sure that the order of seeds are not the same over and over in the parity matches. One
+> unique seed per run." (user, 2026-12-05)
+
+Every run plays seeds no earlier run played: `scripts/seed_alloc.py` hands out consecutive
+ranges from a counter (`D:/ffb_scratch/parity_seed_counter.txt`, from 1,000,001 up, locked for
+parallel workers). The suite workers (`sweep_worker.ps1`, `cross_worker.ps1`, `star_worker.ps1`
+default `fresh:2`), `sksweep.py` (`fresh:10` from `cert_chain.ps1`), `view_suite.py`
+(`fresh:N`) and `gate.py` (`--n 5` without `--seeds`) draw a fresh range per cell, and every
+verdict line ends with `seeds=a-b`. An explicit range is only for reproducing a red cell.
+
 ### When a parity match is red
 
 1. Localise it (the recipes are in `docs/PARITY_PROCESS.md` and the backlog Log).

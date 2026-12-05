@@ -45,6 +45,11 @@ STAR = {(ed, sq): st for ed, m in _hires.items() if not ed.startswith("_") for s
 def run(job):
     ed, sq, rng = job
     lab = _label(job)
+    # User, 2026-12-05: "One unique seed per run" -- "fresh:N" draws N never-played seeds per squad.
+    if rng.startswith("fresh:"):
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        from seed_alloc import allocate
+        rng = allocate(int(rng[6:]))
     env = dict(os.environ, FFB_PARITY_ROOT=f"{out}/root_{ed}_{lab.replace('@', '_at_')}", PARITY_JVM_CORES="2")
     star = ["--home-star", STAR[(ed, sq)]] if (ed, sq) in STAR else []
     p = subprocess.run([exe, "--home", sq, "--away", sq, "--edition", ed, "--tier", "3", "--seeds", rng,
@@ -55,7 +60,7 @@ def run(job):
     par = re.search(r"PARITY: (\d+)/(\d+)", txt)
     rep = re.search(r"REPORTS: (\d+)/(\d+) games identical", txt)
     line = f"{ed} {lab} parity={par.group(1)+'/'+par.group(2) if par else 'NONE'} " \
-           f"reports={rep.group(1)+'/'+rep.group(2) if rep else 'NONE'} rc={p.returncode}"
+           f"reports={rep.group(1)+'/'+rep.group(2) if rep else 'NONE'} rc={p.returncode} seeds={rng}"
     with lock:
         with open(res_path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
