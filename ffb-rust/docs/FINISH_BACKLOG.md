@@ -85,10 +85,10 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    the jump flag; E13 / E15 / Secure the Ball moved to R3). R4.6 under way (a done; b, c
    mostly; d closed; e: e2a and e3 closed 12-05, e1 and e2b open). R2.1, R2.2, R2.3 closed
    12-05 (wider hash, event stream, step-stack digest in the gate); R2.4 waits for the user's
-   suite run. 12-05: R5.3 (timer), R5.2a (sounds), R5.9 (dice) closed; R5.8 at 55 of 65
-   talk handlers. **Next concrete step:** R4.6e1's plugin actions, R7.2
-   (`ruleset_skill_names.rs`, the server handlers), then R5.4 / R5.5 / R5.7 pieces that need
-   no DB.
+   suite run. 12-05: R5.3 (timer), R5.2 (all), R5.9 (dice), R5.5a (PasswordChallenge),
+   R5.5b1 (/admin mounted) closed; R5.8 at 55 of 65 talk handlers. **Next concrete step:**
+   R5.5b2 (`/gamestate/*`, `/backup/*` mounted; schedule's game-id listener), R5.7 pieces
+   that need no DB (spectator join and sync), R4.6e1's plugin actions.
    `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
    accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
    is the union over the editions and wrong where the classes differ; 86 such triples are
@@ -2078,4 +2078,22 @@ stay red in `verdicts.log` until then and do not hold up cert16.
   (gaze moves had none). Smoke 80/80 on parity, reports, events and stacks.
 - R2.4 waits for the user's word on a mirror suite run (suites are milestone runs). Next day-sized
   work: R3 / R4 items.
+
+### 2026-12-05 weekend loop: R5.3, R5.8, R5.2, R5.9, R5.5a/b1; unique seeds
+
+- User: "One unique seed per run". `scripts/seed_alloc.py` hands out never-played ranges from a
+  locked counter (D:/ffb_scratch/parity_seed_counter.txt); every gate / worker draws fresh seeds
+  and names them in its verdict (`95ae98d7d`). All smokes below ran on fresh seeds from 1000001.
+- R5.3 timer (a, b, c), R5.8 talk commands to 55 of 65 (Roll with R5.9), R5.2a sounds (BB2025
+  sites; `51cb139e1` ... `5bf3a37bc`).
+- R5.9 dice (`661cb8af4`, `56566e909`): Fortuna / EntropyPool / AES ported with Java-printed
+  known answers; GameRng carries DiceRoller's test-roll queues; the server's games roll on the
+  server's Fortuna; client entropy feeds it; DiceCategory family re-ported; 42 category sites.
+- R5.2b-d (`70b890f34` ... `a8eff61ce`): Mascot / Pro re-roll sources (the engine had no
+  Mascot), StepInitSelecting deselect + CLIENT_CONFIRM in bb2025 / bb2020 (flow gate 60 games
+  in all three editions; it found the chainsaw-roll event gap), hired stars / mercenaries
+  forwarded with serverRemovePlayer, infamous staff (addStaff), the rest closed on evidence.
+- R5.5a (`dadcef2fe`): PasswordChallenge was an empty holder; MD5 challenge / response ported,
+  seven placeholder sites replaced. R5.5b1 (`1b85b6ed7`): /admin/* mounted, its commands act.
+- D: cleanup: star_seeds run dirs (6.4 GB), cert15 outputs and frozen pair, seeds6 probe exe.
 
