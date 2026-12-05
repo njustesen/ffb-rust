@@ -44,7 +44,8 @@ fn model_sync_json(command_nr: i64, changes: &ModelChangeList, reports: &[serde_
     o.insert("modelChangeList".into(), list_to_json_value(changes));
     // ReportList.toJsonValue: {"reports": [IReport.toJsonValue ...]}.
     o.insert("reportList".into(), serde_json::json!({ "reports": reports }));
-    o.insert("sound".into(), serde_json::Value::Null);
+    // The step's sound (Java `StepResult.getSound()`), `SoundId` by name.
+    o.insert("sound".into(), game.step_sound.map_or(serde_json::Value::Null, |s| s.get_name().into()));
     o.insert("gameTime".into(), game.game_time.into());
     o.insert("turnTime".into(), game.turn_time.into());
     serde_json::Value::Object(o).to_string()
@@ -228,7 +229,8 @@ fn transform_report(mut v: serde_json::Value) -> serde_json::Value {
 /// A sync that only carries reports (after a whole-game send, which has none).
 fn send_reports(game_state: &mut GameState, upto: Option<usize>, game: &Game, session_manager: &Mutex<SessionManager>) {
     let reports = new_reports(game_state, upto);
-    if reports.is_empty() {
+    // Java syncGameModel: model changes, reports, an animation OR a sound.
+    if reports.is_empty() && game.step_sound.is_none() {
         return;
     }
     let away_reports: Vec<serde_json::Value> = reports.iter().cloned().map(transform_report).collect();
@@ -268,6 +270,10 @@ pub fn sync_game(game_state: &mut GameState, session_manager: &Mutex<SessionMana
     }
     if let Some(after) = game_state.get_game().cloned() {
         sync_to(game_state, after, None, session_manager);
+    }
+    // The step the engine waits in has had its sound sent with this last sync.
+    if let Some(game) = game_state.get_game_mut() {
+        game.step_sound = None;
     }
 }
 

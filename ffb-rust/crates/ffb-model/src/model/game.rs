@@ -121,6 +121,11 @@ pub struct Game {
     /// reach only the Game.
     #[serde(default)]
     pub turn_time_started: i64,
+    /// Java `StepResult.fSound` of the step that just ran (`getResult().setSound(...)`); the
+    /// server sends it with that step's model sync, the driver clears it after every step. Not
+    /// game state: never hashed, not in the game's JSON.
+    #[serde(skip)]
+    pub step_sound: Option<crate::model::SoundId>,
     /// Java: `fGameTime` (no notification for observers); see `turn_time`.
     #[serde(default)]
     pub game_time: i64,
@@ -259,6 +264,7 @@ impl Game {
             testing: false,
             turn_time: 0,
             turn_time_started: 0,
+            step_sound: None,
             game_time: 0,
             turnover: false,
             home_additional_assists: 0,

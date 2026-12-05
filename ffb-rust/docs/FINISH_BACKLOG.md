@@ -717,6 +717,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   (`server_command_handler_factory.rs:1449`): SetBlockTargetSelection,
   UnsetBlockTargetSelection, ThrowKeg, UseFumblerooskie, UseTeamMatesWisdom, SkillSelection (Q4.2:
   two-command declarations). A server test names each decoded command (about 42 have none).
+- [~] **R5.2a Sounds.** The server's model sync sent `"sound": null` always; Java's
+  `syncGameModel(step)` sends the step result's sound (141 `setSound` sites in 107 server
+  files; the Rust engine had ~15, none reaching the wire). **Infrastructure done 12-05:**
+  `Game::step_sound` (Java `StepResult.fSound`, transient, not hashed, not in the game JSON);
+  the driver snapshots after a step that reported OR set a sound and clears it after every step
+  (`getResult().reset()`); `model_sync_json` sends it, a sound-only step is synced, the final
+  sync clears the waiting step's sound. `StateMechanic.reportInjury` sets the injury sound
+  (with Java's `playSound` rule) and Pump Up the Crowd its sound (test). **Left:** the step
+  and skill-behaviour `setSound` sites, family by family.
 - [ ] **R5.2 What the GUI is never sent** (Q4.4, Q4.1, Q2.8): live steps that set no dialog
   (`bb2025/shared/step_init_selecting`, punt direction and distance; `server_game_sync.rs:249`
   only logs it); dialogs never produced (BlockRollPartialReRoll, BuyInducements, Journeymen,

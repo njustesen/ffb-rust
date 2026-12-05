@@ -51,6 +51,10 @@ pub trait StateMechanic: Send + Sync {
     fn report_injury(&self, game: &mut Game, injury_result: &mut InjuryResult) -> Option<GameEvent> {
         let ctx = injury_result.injury_context();
         let pre_regen = injury_result.is_pre_regeneration();
+        // Java `playSound = false` only for a modified context not reported yet.
+        let play_sound = !(ctx.modification == InjuryModification::NONE
+            && ctx.modified_injury_context.is_some()
+            && !injury_result.is_already_reported());
 
         // Determine which parts of the injury to skip in the report.
         let mut skip = if pre_regen { SkipInjuryParts::Cas } else { SkipInjuryParts::EverythingButCas };
@@ -80,7 +84,18 @@ pub trait StateMechanic: Send + Sync {
             }
         }
 
-        self.add_injury_report(game, injury_result, skip)
+        self.add_injury_report_with_sound(game, injury_result, skip, play_sound)
+    }
+
+    /// `add_injury_report`, then Java's `if (playSound) step.getResult().setSound(injuryContext
+    /// .getSound())` when the report was added (bb2025 / mixed StateMechanic.reportInjury).
+    fn add_injury_report_with_sound(&self, game: &mut Game, injury_result: &mut InjuryResult, skip: SkipInjuryParts, play_sound: bool) -> Option<GameEvent> {
+        let reported_before = injury_result.is_already_reported();
+        let event = self.add_injury_report(game, injury_result, skip);
+        if !reported_before && play_sound {
+            game.step_sound = injury_result.injury_context().sound;
+        }
+        event
     }
 
     /// The shared tail of `reportInjury`: the `alreadyReported` guard, the `ReportInjury`, and the
@@ -460,6 +475,22 @@ mod tests {
         ir.injury_context.serious_injury = Some(SeriousInjuryKind::HeadInjuryAv);
         let ev = m.report_injury(&mut g, &mut ir).expect("an injury event");
         assert!(matches!(ev, GameEvent::Injury { serious_injury: Some(SeriousInjuryKind::HeadInjuryAv), .. }));
+    }
+
+    /// Java StateMechanic.reportInjury: `if (playSound) step.getResult().setSound(injuryContext
+    /// .getSound())` with the report; a second call (already reported) leaves it alone.
+    #[test]
+    fn report_injury_sets_the_steps_sound() {
+        let m = TestMechanic;
+        let mut g = make_game();
+        let mut ir = InjuryResult::new(ApothecaryMode::Defender);
+        ir.injury_context.defender_id = Some("p1".into());
+        ir.injury_context.sound = Some(ffb_model::model::SoundId::KO);
+        m.report_injury(&mut g, &mut ir);
+        assert_eq!(g.step_sound, Some(ffb_model::model::SoundId::KO));
+        g.step_sound = None;
+        m.report_injury(&mut g, &mut ir);
+        assert_eq!(g.step_sound, None);
     }
 
     #[test]

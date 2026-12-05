@@ -155,7 +155,8 @@ impl StateMechanicTrait for StateMechanic {
 
         game.mark_skill_used(&attacker_id, SkillId::PumpUpTheCrowd);
         // NOTE: caller emits GameEvent::PumpUpTheCrowdReRoll { player_id: attacker_id } when this returns true.
-        // SoundId::PUMP_CROWD is client-side only — not modelled in the engine event stream.
+        // Java `pStep.getResult().setSound(SoundId.PUMP_CROWD)`.
+        game.step_sound = Some(ffb_model::model::SoundId::PUMP_CROWD);
         true
     }
 }

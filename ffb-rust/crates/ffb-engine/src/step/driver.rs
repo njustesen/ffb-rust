@@ -1049,11 +1049,14 @@ impl DriverGameState {
     fn snapshot_reports(&mut self) {
         if let Some((last, v)) = &mut self.report_snapshots {
             let n = self.game.report_list.get_reports().len();
-            if n > *last {
+            // Java `syncGameModel(step)` also syncs a step whose only news is its sound.
+            if n > *last || self.game.step_sound.is_some() {
                 *last = n;
                 v.push((self.game.clone(), n));
             }
         }
+        // Java `pStep.getResult().reset()` after that sync: the sound belonged to that one step.
+        self.game.step_sound = None;
     }
 
     pub fn new(home: Team, away: Team, rules: Rules, seed: u64) -> Self {

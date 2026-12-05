@@ -47,6 +47,10 @@ impl StateMechanicTrait for StateMechanic {
         use ffb_model::injury::context::InjuryModification;
         use ffb_model::report::SkipInjuryParts;
         let ctx = injury_result.injury_context();
+        // Java `playSound = false` only for a modified context not reported yet.
+        let play_sound = !(ctx.modification == InjuryModification::NONE
+            && ctx.modified_injury_context.is_some()
+            && !injury_result.is_already_reported());
         let mut skip = SkipInjuryParts::None;
         if ctx.modification != InjuryModification::NONE {
             if ctx.modification == InjuryModification::INJURY {
@@ -69,7 +73,7 @@ impl StateMechanicTrait for StateMechanic {
                 };
             }
         }
-        self.add_injury_report(game, injury_result, skip)
+        self.add_injury_report_with_sound(game, injury_result, skip, play_sound)
     }
 
     /// Java: updateLeaderReRollsForTeam.
@@ -201,7 +205,8 @@ impl StateMechanicTrait for StateMechanic {
 
         game.mark_skill_used(&attacker_id, SkillId::PumpUpTheCrowd);
         // NOTE: caller emits GameEvent::PumpUpTheCrowdReRoll { player_id: attacker_id } when this returns true.
-        // SoundId::PUMP_CROWD is client-side only — not modelled in the engine event stream.
+        // Java `pStep.getResult().setSound(SoundId.PUMP_CROWD)`.
+        game.step_sound = Some(ffb_model::model::SoundId::PUMP_CROWD);
         true
     }
 }
