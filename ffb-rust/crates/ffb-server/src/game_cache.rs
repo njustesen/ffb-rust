@@ -44,6 +44,9 @@ pub struct GameCache {
     /// `DiceRoller`. `None` for a cache built without a server (tests): the engine's seeded
     /// stream then rolls.
     fortuna: Option<std::sync::Arc<std::sync::Mutex<ffb_engine::util::rng::fortuna::Fortuna>>>,
+    /// Java `FantasyFootballServer.fBlockingNewGames` (`/admin/block`): no new game is created
+    /// on a join while set.
+    blocking_new_games: bool,
 }
 
 impl GameCache {
@@ -53,7 +56,18 @@ impl GameCache {
             game_state_by_id: HashMap::new(),
             game_id_by_name: HashMap::new(),
             fortuna: None,
+            blocking_new_games: false,
         }
+    }
+
+    /// Java `FantasyFootballServer.isBlockingNewGames()`.
+    pub fn is_blocking_new_games(&self) -> bool {
+        self.blocking_new_games
+    }
+
+    /// Java `FantasyFootballServer.setBlockingNewGames(boolean)`.
+    pub fn set_blocking_new_games(&mut self, blocking: bool) {
+        self.blocking_new_games = blocking;
     }
 
     /// The server's Fortuna (`new GameCache(server)` keeps the server).

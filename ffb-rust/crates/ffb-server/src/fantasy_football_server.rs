@@ -120,6 +120,22 @@ impl FantasyFootballServer {
         let command_servlet = CommandServlet::new(command_compression);
         let mut app: Router = command_servlet.configure(Router::new()).with_state(state);
 
+        // Java: `context.addServlet(new ServletHolder(new AdminServlet(this)), "/admin/*")`. The
+        // admin password (the hex of its MD5) and salt are Java's ADMIN_PASSWORD / ADMIN_SALT
+        // properties, here `FFB_ADMIN_PASSWORD` / `FFB_ADMIN_SALT`.
+        let admin_state = AdminRouteState {
+            servlet: Arc::new(Mutex::new(crate::admin::admin_servlet::AdminServlet::new())),
+            game_cache: Arc::clone(&self.game_cache),
+            session_manager: Arc::clone(&self.session_manager),
+            dispatch_tx: server_comms.sender(),
+            admin_password: std::env::var("FFB_ADMIN_PASSWORD").unwrap_or_default(),
+            admin_salt: std::env::var("FFB_ADMIN_SALT").unwrap_or_default(),
+        };
+        let admin_router: Router = Router::new()
+            .route("/admin/*command", axum::routing::get(admin_get_handler))
+            .with_state(admin_state);
+        app = app.merge(admin_router);
+
         // Java:
         // ```java
         // ServletHolder fileServletHolder = new ServletHolder(new FileServlet(this));
@@ -224,6 +240,63 @@ fn env_u64(name: &str) -> Option<u64> {
     std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok()).filter(|&v| v > 0)
 }
 
+/// What the `/admin/*` route needs of the server (Java's `AdminServlet` holds the server).
+#[derive(Clone)]
+struct AdminRouteState {
+    servlet: Arc<Mutex<crate::admin::admin_servlet::AdminServlet>>,
+    game_cache: Arc<Mutex<GameCache>>,
+    session_manager: Arc<Mutex<SessionManager>>,
+    dispatch_tx: tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
+    admin_password: String,
+    admin_salt: String,
+}
+
+/// Java `AdminServlet.doGet` reached via `/admin/*`: the path after `/admin/` is the command, the
+/// query its parameters; the servlet's effects are carried out on the server, and the XML is
+/// answered as `text/xml; charset=UTF-8`.
+async fn admin_get_handler(
+    axum::extract::State(state): axum::extract::State<AdminRouteState>,
+    axum::extract::Path(command): axum::extract::Path<String>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let now = ffb_engine::util::util_server_timer::now_millis();
+    let (xml, effects) = state.servlet.lock().unwrap().handle_get_with_effects(
+        &command, &params, &state.admin_password, &state.admin_salt, now, None,
+    );
+    apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx);
+    ([(axum::http::header::CONTENT_TYPE, "text/xml; charset=UTF-8")], xml).into_response()
+}
+
+/// The server side of the admin commands: internal commands onto the dispatch queue (Java
+/// `getCommunication().handleCommand`), admin messages to every session
+/// (`sendAdminMessage`), the blocking flag (`setBlockingNewGames`).
+fn apply_admin_effects(
+    effects: Vec<crate::admin::admin_servlet::AdminEffect>,
+    game_cache: &Mutex<GameCache>,
+    session_manager: &Mutex<SessionManager>,
+    dispatch_tx: &tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
+) {
+    use crate::admin::admin_servlet::AdminEffect;
+    for effect in effects {
+        match effect {
+            AdminEffect::Internal(command) => {
+                let _ = dispatch_tx.send(crate::model::received_command::ReceivedCommand::new_internal(command, 0));
+            }
+            AdminEffect::AdminMessage(messages) => {
+                let json = ffb_protocol::commands::server_command_admin_message::ServerCommandAdminMessage::new(messages)
+                    .to_json_value()
+                    .to_string();
+                let sm = session_manager.lock().unwrap();
+                for s in sm.get_all_sessions() {
+                    sm.send_to(s, &json);
+                }
+            }
+            AdminEffect::SetBlockingNewGames(blocking) => game_cache.lock().unwrap().set_blocking_new_games(blocking),
+        }
+    }
+}
+
 /// Java: `FileServlet.doGet` reached via the `/*` servlet mapping.
 async fn file_get_handler(
     axum::extract::State(root_dir): axum::extract::State<std::path::PathBuf>,
@@ -292,6 +365,47 @@ mod tests {
         let a = server.fortuna();
         let b = server.fortuna();
         assert!(Arc::ptr_eq(&a, &b));
+    }
+
+    /// AdminServlet's server calls: setBlockingNewGames, handleCommand(internal), sendAdminMessage.
+    #[test]
+    fn admin_effects_reach_the_server() {
+        use crate::admin::admin_servlet::AdminEffect;
+        use crate::net::commands::any_internal_server_command::AnyInternalServerCommand;
+        use crate::net::commands::internal_server_command_close_game::InternalServerCommandCloseGame;
+        use ffb_model::model::ClientMode;
+        let gc = Mutex::new(GameCache::new());
+        let sm = Mutex::new(SessionManager::new());
+        let (session_tx, mut session_rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, 5, "Coach".into(), ClientMode::PLAYER, true, vec![], session_tx);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        apply_admin_effects(vec![
+            AdminEffect::SetBlockingNewGames(true),
+            AdminEffect::Internal(AnyInternalServerCommand::CloseGame(InternalServerCommandCloseGame::new(42))),
+            AdminEffect::AdminMessage(vec!["down soon".into()]),
+        ], &gc, &sm, &tx);
+        assert!(gc.lock().unwrap().is_blocking_new_games());
+        assert!(matches!(rx.try_recv().map(|r| r.command),
+            Ok(crate::model::received_command::ReceivedNetCommand::Internal(AnyInternalServerCommand::CloseGame(_)))));
+        assert!(session_rx.try_recv().unwrap().contains("down soon"));
+    }
+
+    /// Java maps `/admin/*` beside the file servlet's `/*`; the two routes must coexist in one
+    /// router (axum panics on a conflicting merge).
+    #[test]
+    fn the_admin_route_coexists_with_the_file_route() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let admin_state = AdminRouteState {
+            servlet: Arc::new(Mutex::new(crate::admin::admin_servlet::AdminServlet::new())),
+            game_cache: Arc::new(Mutex::new(GameCache::new())),
+            session_manager: Arc::new(Mutex::new(SessionManager::new())),
+            dispatch_tx: tx,
+            admin_password: String::new(),
+            admin_salt: String::new(),
+        };
+        let admin: Router = Router::new().route("/admin/*command", axum::routing::get(admin_get_handler)).with_state(admin_state);
+        let files: Router<std::path::PathBuf> = Router::new().route("/*path", axum::routing::get(file_get_handler));
+        let _app: Router = admin.merge(files.with_state(std::path::PathBuf::from(".")));
     }
 
     #[test]

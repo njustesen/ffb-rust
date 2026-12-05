@@ -841,10 +841,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     `createResponse` = MD5(OPAD + MD5(IPAD + CHL))); MD5 written out (no crate offline),
     checked on the RFC 1321 suite; the challenge / response values in the tests were printed by
     Java's own class. The admin password property is the MD5 hex, as Java reads it.
-  - [ ] **R5.5b** the servlets mounted on the router, and their commands doing what Java's do
-    (close / delete / upload / concede / schedule through the internal commands, list and
-    cache from the GameCache and DB, stats, portrait, redeploy), `ClearCache`,
-    `FumbblGameCreated`.
+  - [x] **R5.5b1** `/admin/*` mounted (12-05), as Java beside `/command/*` and before the file
+    servlet's `/*` (a test builds both routes together); the password and salt are
+    `FFB_ADMIN_PASSWORD` (MD5 hex) / `FFB_ADMIN_SALT`. The servlet returns its effects and the
+    route carries them out: close (`InternalServerCommandCloseGame`), delete (close, then
+    `DeleteGame(id, true)`), upload, concede (`UploadGame(id, team)`), message
+    (`sendAdminMessage` to every session), block / unblock (the blocking flag, now on the
+    GameCache as Java's server holds it; JoinApproved:77 creates no game while it is set).
+    The game-id commands write their element before the error, as Java. Tests: each effect,
+    the element order, the flag at the join, the route merge.
+  - [ ] **R5.5b2** what is left of the admin commands: list / cache / stats / portrait need the
+    DB queries and the GameCache view, schedule its game-id listener, backup / forcelog /
+    loglevel the request processor (R5.6) and a debug log, redeploy and shutdown the process;
+    `/gamestate/*` and `/backup/*` mounted; `ClearCache`, `FumbblGameCreated`.
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430).

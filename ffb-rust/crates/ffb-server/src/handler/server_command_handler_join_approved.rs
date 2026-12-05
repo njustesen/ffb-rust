@@ -95,15 +95,16 @@ impl ServerCommandHandlerJoinApproved {
                     game_found = true;
                 }
                 None => {
-                    // Java: `!getServer().isBlockingNewGames()` gate — no equivalent
-                    // server-wide flag exists yet, so new games are always created,
-                    // matching the common (non-blocking) case.
+                    // Java :77 `(gameState == null) && !getServer().isBlockingNewGames()`: no
+                    // new game while `/admin/block` is in force.
                     let _testing = game_name.starts_with(TEST_PREFIX);
                     let mut gc = self.game_cache.lock().unwrap();
-                    let id = gc.create_game_state();
-                    gc.map_game_name_to_id(game_name.to_string(), id);
-                    game_id = id;
-                    game_found = true;
+                    if !gc.is_blocking_new_games() {
+                        let id = gc.create_game_state();
+                        gc.map_game_name_to_id(game_name.to_string(), id);
+                        game_id = id;
+                        game_found = true;
+                    }
                 }
             }
         }
@@ -580,6 +581,21 @@ mod tests {
         }
         let msg = rx.try_recv().expect("expected a real serverJoin broadcast");
         assert!(msg.contains("serverJoin"));
+    }
+
+    /// Java :77 `(gameState == null) && !getServer().isBlockingNewGames()`: while blocked, a
+    /// join by an unknown name creates no game.
+    #[tokio::test]
+    async fn no_new_game_while_new_games_are_blocked() {
+        let (gc, sm, db, tc, rc, cp) = setup();
+        gc.lock().unwrap().set_blocking_new_games(true);
+        let h = handler(Arc::clone(&gc), Arc::clone(&sm), db, tc, rc, cp);
+        let cmd = InternalServerCommandJoinApproved::new(
+            0, "NewGame".to_string(), "Watcher".to_string(), String::new(), "SPECTATOR".to_string(), vec![],
+        );
+        let (tx, _rx) = mpsc::unbounded_channel();
+        h.handle_command(&cmd, 7, tx).await;
+        assert!(gc.lock().unwrap().get_game_state_by_name("NewGame").is_none());
     }
 
     #[tokio::test]

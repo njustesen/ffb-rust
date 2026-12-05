@@ -14,7 +14,17 @@
 /// ([`super::admin_challenge`], [`super::admin_response`]).
 pub struct AdminServlet {
     last_challenge: Option<String>,
-    blocking_new_games: bool,
+}
+
+/// What a command does to the server beyond its XML (Java calls the server directly; the route
+/// carries these out with the server's handles).
+pub enum AdminEffect {
+    /// `getServer().getCommunication().handleCommand(internalCommand)`.
+    Internal(crate::net::commands::any_internal_server_command::AnyInternalServerCommand),
+    /// `getServer().getCommunication().sendAdminMessage(messages)`.
+    AdminMessage(Vec<String>),
+    /// `getServer().setBlockingNewGames(blocking)`.
+    SetBlockingNewGames(bool),
 }
 
 impl AdminServlet {
@@ -62,17 +72,12 @@ impl AdminServlet {
     pub fn new() -> Self {
         Self {
             last_challenge: None,
-            blocking_new_games: false,
         }
     }
 
     /// Java `handleChallenge` (:237-240): MD5 of `ADMIN_SALT + currentTimeMillis`, hex.
     fn hash_challenge(salt: &str, now_millis: i64) -> String {
         super::admin_challenge(salt, now_millis)
-    }
-
-    pub fn is_blocking_new_games(&self) -> bool {
-        self.blocking_new_games
     }
 
     pub fn parse_game_id(&self, s: &str) -> i64 {
@@ -102,8 +107,7 @@ impl AdminServlet {
         )
     }
 
-    /// Routes a GET command. `admin_salt`/`now_millis` are used only for [`Self::CHALLENGE`];
-    /// `admin_password` gates every other command via [`Self::check_response`].
+    /// Routes a GET command (the XML only; see [`Self::handle_get_with_effects`]).
     pub fn handle_get(
         &mut self,
         command: &str,
@@ -113,65 +117,109 @@ impl AdminServlet {
         now_millis: i64,
         admin_list: Option<&super::admin_list::AdminList>,
     ) -> String {
+        self.handle_get_with_effects(command, params, admin_password, admin_salt, now_millis, admin_list).0
+    }
+
+    /// Java `doGet` (:144-233). `admin_salt`/`now_millis` are used only for [`Self::CHALLENGE`];
+    /// `admin_password` gates every other command via [`Self::check_response`]. Returns the XML
+    /// and what the command does to the server, for the caller to carry out.
+    pub fn handle_get_with_effects(
+        &mut self,
+        command: &str,
+        params: &std::collections::HashMap<String, String>,
+        admin_password: &str,
+        admin_salt: &str,
+        now_millis: i64,
+        admin_list: Option<&super::admin_list::AdminList>,
+    ) -> (String, Vec<AdminEffect>) {
+        use crate::net::commands::any_internal_server_command::AnyInternalServerCommand as Internal;
+        use crate::net::commands::internal_server_command_close_game::InternalServerCommandCloseGame;
+        use crate::net::commands::internal_server_command_delete_game::InternalServerCommandDeleteGame;
+        use crate::net::commands::internal_server_command_upload_game::InternalServerCommandUploadGame;
         if command == Self::CHALLENGE {
             let challenge = Self::hash_challenge(admin_salt, now_millis);
             self.last_challenge = Some(challenge.clone());
-            return Self::wrap_admin_xml(true, &format!("<challenge>{}</challenge>", challenge));
+            return (Self::wrap_admin_xml(true, &format!("<challenge>{}</challenge>", challenge)), vec![]);
         }
         if command == Self::CACHE {
-            // Java renders live GameCache entries; no cache exists in this crate yet.
-            return Self::wrap_admin_xml(true, "<cache size=\"0\" activeGames=\"0\"></cache>");
+            // Java renders live GameCache entries (R5.5b).
+            return (Self::wrap_admin_xml(true, "<cache size=\"0\" activeGames=\"0\"></cache>"), vec![]);
         }
 
         let response = params.get(Self::PARAMETER_RESPONSE).map(|s| s.as_str()).unwrap_or("");
         if !self.check_response(response, admin_password) {
-            return Self::wrap_admin_xml(false, "");
+            return (Self::wrap_admin_xml(false, ""), vec![]);
         }
 
         let get = |key: &str| params.get(key).map(|s| s.as_str()).unwrap_or("");
+        let game_id_string = get(Self::PARAMETER_GAME_ID);
+        let game_id = self.parse_game_id(game_id_string);
 
-        match command {
+        let xml = match command {
             Self::SHUTDOWN => Self::wrap_admin_xml(true, &format!("<shutdown initiated=\"{}\"/>", now_millis)),
             Self::REFRESH => Self::wrap_admin_xml(true, &format!("<refresh initiated=\"{}\"/>", now_millis)),
+            // Java handleBlock (:459-468).
             Self::BLOCK => {
-                self.blocking_new_games = true;
-                Self::wrap_admin_xml(true, "<block/>")
+                return (Self::wrap_admin_xml(true, "<block/>"), vec![AdminEffect::SetBlockingNewGames(true)]);
             }
             Self::UNBLOCK => {
-                self.blocking_new_games = false;
-                Self::wrap_admin_xml(true, "<unblock/>")
+                return (Self::wrap_admin_xml(true, "<unblock/>"), vec![AdminEffect::SetBlockingNewGames(false)]);
             }
             Self::LOGLEVEL => {
                 let value = get(Self::PARAMETER_VALUE);
                 Self::wrap_admin_xml(true, &format!("<loglevel value=\"{}\"/>", value))
             }
-            Self::CLOSE => self.game_id_command(get(Self::PARAMETER_GAME_ID), "close"),
-            Self::FORCE_LOG => self.game_id_command(get(Self::PARAMETER_GAME_ID), "forcelog"),
-            Self::DELETE => self.game_id_command(get(Self::PARAMETER_GAME_ID), "delete"),
-            Self::UPLOAD => self.game_id_command(get(Self::PARAMETER_GAME_ID), "upload"),
-            Self::BACKUP => self.game_id_command(get(Self::PARAMETER_GAME_ID), "backup"),
+            // Java handleClose (:419-432): InternalServerCommandCloseGame.
+            Self::CLOSE => {
+                let effects = if game_id > 0 { vec![AdminEffect::Internal(Internal::CloseGame(InternalServerCommandCloseGame::new(game_id)))] } else { vec![] };
+                return (self.game_id_command(game_id_string, "close"), effects);
+            }
+            Self::FORCE_LOG => self.game_id_command(game_id_string, "forcelog"),
+            // Java handleDelete (:481-495): close, then delete with the games info.
+            Self::DELETE => {
+                let effects = if game_id > 0 {
+                    vec![
+                        AdminEffect::Internal(Internal::CloseGame(InternalServerCommandCloseGame::new(game_id))),
+                        AdminEffect::Internal(Internal::DeleteGame(InternalServerCommandDeleteGame::new(game_id, true))),
+                    ]
+                } else {
+                    vec![]
+                };
+                return (self.game_id_command(game_id_string, "delete"), effects);
+            }
+            // Java handleUpload (:509-522): InternalServerCommandUploadGame(gameId).
+            Self::UPLOAD => {
+                let effects = if game_id > 0 { vec![AdminEffect::Internal(Internal::UploadGame(InternalServerCommandUploadGame::new(game_id)))] } else { vec![] };
+                return (self.game_id_command(game_id_string, "upload"), effects);
+            }
+            // Java handleBackup adds a ServerRequestSaveReplay to the request processor, which
+            // is not running yet (R5.6).
+            Self::BACKUP => self.game_id_command(game_id_string, "backup"),
+            // Java handleConcede (:539-558): InternalServerCommandUploadGame(gameId, teamId).
             Self::CONCEDE => {
                 let team_id = get(Self::PARAMETER_TEAM_ID);
                 if team_id.is_empty() || team_id == "0" {
-                    return Self::wrap_admin_xml(false, "<error>Invalid or missing teamId parameter</error>");
+                    return (Self::wrap_admin_xml(false, "<error>Invalid or missing teamId parameter</error>"), vec![]);
                 }
-                let game_id_string = get(Self::PARAMETER_GAME_ID);
-                let game_id = self.parse_game_id(game_id_string);
                 if game_id > 0 {
-                    Self::wrap_admin_xml(
-                        true,
-                        &format!("<concede gameId=\"{}\" teamId=\"{}\"/>", game_id_string, team_id),
-                    )
-                } else {
-                    Self::wrap_admin_xml(false, "<error>Invalid or missing gameId parameter</error>")
+                    let upload = InternalServerCommandUploadGame::new_with_conceding(game_id, Some(team_id.to_string()));
+                    return (
+                        Self::wrap_admin_xml(true, &format!("<concede gameId=\"{}\" teamId=\"{}\"/>", game_id_string, team_id)),
+                        vec![AdminEffect::Internal(Internal::UploadGame(upload))],
+                    );
                 }
+                Self::wrap_admin_xml(false, "<error>Invalid or missing gameId parameter</error>")
             }
+            // Java handleMessage (:497-507): sendAdminMessage to every session.
             Self::MESSAGE => {
                 let message = get(Self::PARAMETER_MESSAGE);
                 if message.is_empty() {
                     Self::wrap_admin_xml(false, "<message/>")
                 } else {
-                    Self::wrap_admin_xml(true, &format!("<message>{}</message>", message))
+                    return (
+                        Self::wrap_admin_xml(true, &format!("<message>{}</message>", message)),
+                        vec![AdminEffect::AdminMessage(vec![message.to_string()])],
+                    );
                 }
             }
             Self::LIST => {
@@ -188,7 +236,7 @@ impl AdminServlet {
             Self::PURGE_TEST => {
                 let limit = get(Self::PARAMETER_LIMIT);
                 if limit.is_empty() || limit.parse::<i64>().map(|v| v < 1).unwrap_or(true) {
-                    return Self::wrap_admin_xml(false, "");
+                    return (Self::wrap_admin_xml(false, ""), vec![]);
                 }
                 let list = admin_list.map(|l| l.size()).unwrap_or(0);
                 let perform = params
@@ -206,15 +254,23 @@ impl AdminServlet {
                 Self::wrap_admin_xml(false, "<error>not implemented</error>")
             }
             _ => Self::wrap_admin_xml(false, ""),
-        }
+        };
+        (xml, vec![])
     }
 
+    /// Java's game-id handlers (close, forcelog, delete, upload, backup): the element with the
+    /// `gameId` attribute as given is written first (`addAttribute` skips a null value), then
+    /// the error when the id is not a positive number.
     fn game_id_command(&self, game_id_string: &str, tag: &str) -> String {
-        let game_id = self.parse_game_id(game_id_string);
-        if game_id > 0 {
-            Self::wrap_admin_xml(true, &format!("<{} gameId=\"{}\"/>", tag, game_id_string))
+        let element = if game_id_string.is_empty() {
+            format!("<{tag}/>")
         } else {
-            Self::wrap_admin_xml(false, "<error>Invalid or missing gameId parameter</error>")
+            format!("<{tag} gameId=\"{game_id_string}\"/>")
+        };
+        if self.parse_game_id(game_id_string) > 0 {
+            Self::wrap_admin_xml(true, &element)
+        } else {
+            Self::wrap_admin_xml(false, &format!("{element}<error>Invalid or missing gameId parameter</error>"))
         }
     }
 }
@@ -275,16 +331,52 @@ mod tests {
         params
     }
 
+    /// Java handleBlock (:459-468): `setBlockingNewGames(true / false)` on the server.
     #[test]
-    fn block_and_unblock_toggle_flag() {
+    fn block_and_unblock_set_the_servers_flag() {
         let mut servlet = AdminServlet::new();
         let params = authorized_params(&mut servlet);
-        servlet.handle_get(AdminServlet::BLOCK, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
-        assert!(servlet.is_blocking_new_games());
+        let (_, effects) = servlet.handle_get_with_effects(AdminServlet::BLOCK, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
+        assert!(matches!(effects.as_slice(), [AdminEffect::SetBlockingNewGames(true)]));
 
         let params = authorized_params(&mut servlet);
-        servlet.handle_get(AdminServlet::UNBLOCK, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
-        assert!(!servlet.is_blocking_new_games());
+        let (_, effects) = servlet.handle_get_with_effects(AdminServlet::UNBLOCK, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
+        assert!(matches!(effects.as_slice(), [AdminEffect::SetBlockingNewGames(false)]));
+    }
+
+    /// Java handleDelete (:481-495) closes, then deletes with the games info; handleConcede
+    /// (:552) uploads with the conceding team; handleMessage (:501) messages every session.
+    #[test]
+    fn delete_concede_and_message_reach_the_server() {
+        use crate::net::commands::any_internal_server_command::AnyInternalServerCommand as Internal;
+        let pw = "5ebe2294ecd0e0f08eab7690d2a6ee69";
+        let mut servlet = AdminServlet::new();
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "42".to_string());
+        let (_, effects) = servlet.handle_get_with_effects(AdminServlet::DELETE, &params, pw, "salt", 1000, None);
+        assert!(matches!(effects.as_slice(), [AdminEffect::Internal(Internal::CloseGame(_)), AdminEffect::Internal(Internal::DeleteGame(_))]));
+
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "42".to_string());
+        params.insert(AdminServlet::PARAMETER_TEAM_ID.to_string(), "t1".to_string());
+        let (_, effects) = servlet.handle_get_with_effects(AdminServlet::CONCEDE, &params, pw, "salt", 1000, None);
+        assert!(matches!(effects.as_slice(), [AdminEffect::Internal(Internal::UploadGame(_))]));
+
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_MESSAGE.to_string(), "down soon".to_string());
+        let (_, effects) = servlet.handle_get_with_effects(AdminServlet::MESSAGE, &params, pw, "salt", 1000, None);
+        assert!(matches!(effects.as_slice(), [AdminEffect::AdminMessage(m)] if m == &vec!["down soon".to_string()]));
+    }
+
+    /// Java writes the command's element before the gameId error (:421-430).
+    #[test]
+    fn an_invalid_game_id_still_writes_the_element_first() {
+        let mut servlet = AdminServlet::new();
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "x".to_string());
+        let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::CLOSE, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
+        assert_eq!(xml, "<admin><close gameId=\"x\"/><error>Invalid or missing gameId parameter</error><status>fail</status></admin>");
+        assert!(effects.is_empty());
     }
 
     #[test]
