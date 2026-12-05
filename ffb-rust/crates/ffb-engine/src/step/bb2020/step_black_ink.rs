@@ -25,8 +25,8 @@ pub struct StepBlackInk {
     pub end_turn: bool,
     /// Java: goToLabelOnFailure — GOTO_LABEL_ON_FAILURE init parameter.
     pub goto_label_on_failure: String,
-    /// Java: oldPlayerState — OLD_PLAYER_STATE init parameter (stored; the Java decline path
-    /// restores it, which is not yet translated here).
+    /// Java: oldPlayerState — OLD_PLAYER_STATE init parameter (restored on a decline when the
+    /// acting player has not acted).
     pub old_player_state: Option<ffb_model::enums::PlayerState>,
     /// Java: playerId — set from CLIENT_PLAYER_CHOICE command.
     pub player_id: Option<String>,
@@ -71,7 +71,12 @@ impl Step for StepBlackInk {
                             skill_use,
                         ));
                     }
-                    // Declined: restore old player state (not translated), report not used, NEXT_STEP
+                    // Java :96-98: if (!actingPlayer.hasActed()) setPlayerState(player, oldPlayerState)
+                    if !game.acting_player.acted() {
+                        if let (Some(pid), Some(state)) = (game.acting_player.player_id.clone(), self.old_player_state) {
+                            game.field_model.set_player_state(&pid, state);
+                        }
+                    }
                     return StepOutcome::next();
                 }
                 self.player_id = Some(player_id.clone());

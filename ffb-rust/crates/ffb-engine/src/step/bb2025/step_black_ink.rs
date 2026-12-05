@@ -22,8 +22,8 @@ pub struct StepBlackInk {
     pub end_turn: bool,
     /// Java: goToLabelOnFailure — GOTO_LABEL_ON_FAILURE init parameter.
     pub goto_label_on_failure: String,
-    /// Java: oldPlayerState — OLD_PLAYER_STATE init parameter (stored; the Java decline path
-    /// restores it, which is not yet translated here).
+    /// Java: oldPlayerState — OLD_PLAYER_STATE init parameter (restored on a decline when the
+    /// acting player has not acted).
     pub old_player_state: Option<ffb_model::enums::PlayerState>,
     /// Java: playerId — set from CLIENT_PLAYER_CHOICE command.
     pub player_id: Option<String>,
@@ -68,7 +68,12 @@ impl Step for StepBlackInk {
                             skill_use,
                         ));
                     }
-                    // Declined: restore old player state (not translated), report not used, NEXT_STEP
+                    // Java :96-98: if (!actingPlayer.hasActed()) setPlayerState(player, oldPlayerState)
+                    if !game.acting_player.acted() {
+                        if let (Some(pid), Some(state)) = (game.acting_player.player_id.clone(), self.old_player_state) {
+                            game.field_model.set_player_state(&pid, state);
+                        }
+                    }
                     return StepOutcome::next();
                 }
                 self.player_id = Some(player_id.clone());
@@ -373,6 +378,17 @@ mod tests {
         );
         assert!(game.report_list.has_report(ReportId::SKILL_USE),
             "SKILL_USE(used=false) report must be added when player declines");
+    }
+
+    /// Java StepBlackInk:96-98: a decline by a player who has not acted restores oldPlayerState.
+    #[test]
+    fn declining_restores_the_old_state_when_not_acted() {
+        use ffb_model::enums::PS_PRONE;
+        let (mut game, pid) = make_game_with_black_ink();
+        let mut step = StepBlackInk::new();
+        step.old_player_state = Some(PlayerState::new(PS_PRONE));
+        step.handle_command(&Action::SelectPlayer { player_id: String::new() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.field_model.player_state(&pid).unwrap().base(), PS_PRONE);
     }
 
     // ── Bug fix regression test ────────────────────────────────────────────
