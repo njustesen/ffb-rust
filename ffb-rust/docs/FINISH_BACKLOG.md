@@ -688,6 +688,26 @@ cards, option switches), with the mechanic counted in both engines.
       :232-275 differs: any REGENERATION type by priority, mercenaries excluded, the Plague
       Doctor count, DialogUseMortuaryAssistantParameter), then Riotous Rookies, Bribery and
       Corruption.
+    - [x] **R3.4e2 bb2020 Mortuary Assistant / Plague Doctor** (2026-12-05): the bb2020
+      StepApothecary offer and answer ported like R3.4e1 but to bb2020's Java (:260-270 any
+      REGENERATION inducement, not for a star or a mercenary, DialogUseMortuaryAssistantParameter;
+      :238-252 the lowest-priority type, ReportInducement, curePoison, the Plague Doctor count);
+      ParityRunner gains a USE_MORTUARY_ASSISTANT arm; the random agent keys its use on the open
+      dialog (Igor / Mortuary Assistant), so the multi-block dialogs stay declined. The 2M-gold gate
+      reached two more bugs, fixed in all three editions' apothecary steps: (1) `Action::
+      UseApothecary` carries no apothecary type and the steps took TEAM, where Java takes the
+      command's type and the harness sends the dialog's first one: a mercenary (WANDERING only)
+      spent a team apothecary (`dialog_apothecary_type`; vampire v necromantic seed 1004696, test
+      `a_mercenary_spends_the_wandering_apothecary`); (2) Java `useApo` (bb2020 :285-292, bb2025
+      :449-459) also spends a use of the Plague Doctor inducement on a PLAGUE apothecary
+      (`use_apo`; nurgle v human seed 1004691, test `a_plague_apothecary_spends_the_plague_doctor_
+      inducement`). Test `a_failed_regeneration_offers_the_mortuary_assistant`. Gates
+      `FFB_INDUCEMENT_CASH=2000000 --coverage-bias 1`: red ranges 135/135, fresh bb2020 30/30,
+      bb2016 15/15; bb2025 at 1M 45/45; without the bias 60/60.
+    - [ ] **R3.4e3 bb2025 at 2M gold**: bb2025 nurgle v human 13/15, vampire v necromantic 11/15,
+      undead v nurgle 4/15 (one parting at step 0, turn 0). Start with bb2025 StepApothecary's
+      Regeneration-inducement branch (the "Igor inducement" arm of the pre-regeneration block,
+      noted absent in the Rust port), then the step-0 seed (undead v nurgle seed 1004806).
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:

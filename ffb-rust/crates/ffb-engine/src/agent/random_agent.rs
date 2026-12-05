@@ -2172,12 +2172,16 @@ impl Agent for RandomAgent {
             // ParityRunner: USE_INDUCEMENT -> RandomStrategy's sendUseInducement(null) and
             // RE_ROLL_REGENERATION_MULTIPLE -> sendUseInducement(type, null): no player, the
             // failed Regeneration stands.
-            // R3.4e1: the bb2016 Igor offer (same prompt, ParityRunner USE_IGOR) is USED under
-            // --coverage-bias: the one listed player. The multi-player bb2025 dialog stays declined.
+            // R3.4e1/e2: the bb2016 Igor and bb2020 Mortuary Assistant offers (same prompt,
+            // ParityRunner USE_IGOR / USE_MORTUARY_ASSISTANT) are USED under --coverage-bias: the one
+            // listed player. The multi-block dialogs stay declined.
             Some(AgentPrompt::RegenerationReRolls { inducement_type, player_ids, .. }) => Action::UseInducement {
                 inducement_type: inducement_type.clone(), card_id: None,
                 player_ids: if crate::agent::heuristic_agent::coverage_bias() > 0.0
-                    && gs.game.rules == ffb_model::enums::Rules::Bb2016 && player_ids.len() == 1
+                    && matches!(gs.game.dialog_parameter,
+                        Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::UseIgor(_))
+                        | Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::UseMortuaryAssistant(_)))
+                    && player_ids.len() == 1
                 {
                     player_ids.clone()
                 } else {

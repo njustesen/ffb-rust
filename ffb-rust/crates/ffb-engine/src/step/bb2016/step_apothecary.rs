@@ -544,7 +544,7 @@ impl Step for StepApothecary {
                     };
                     // Java: apothecaryType = useApothecaryCommand.getApothecaryType()
                     // Action::UseApothecary doesn't carry type yet — default to Team
-                    self.apothecary_type = Some(ApothecaryType::Team);
+                    self.apothecary_type = Some(crate::step::util_server_injury::dialog_apothecary_type(game));
                     self.injury_result.as_mut().unwrap().injury_context.apothecary_status = new_status;
                     return self.execute_step(game, rng);
                 }

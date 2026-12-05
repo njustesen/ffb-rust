@@ -454,11 +454,9 @@ impl StepApothecary {
             .and_then(|ir| ir.injury_context.defender_id.as_deref())
             .map(|id| game.team_home.has_player(id))
             .unwrap_or(false);
-        if defender_on_home {
-            game.turn_data_home.use_apothecary(apo_type);
-        } else {
-            game.turn_data_away.use_apothecary(apo_type);
-        }
+        // Java `useApo(turnData, type)` :449-459 (a PLAGUE use spends the Plague Doctor inducement).
+        crate::step::util_server_injury::use_apo(
+            if defender_on_home { &mut game.turn_data_home } else { &mut game.turn_data_away }, apo_type);
 
         let ir = match self.injury_result.as_ref() {
             Some(ir) => ir,
@@ -767,7 +765,7 @@ impl Step for StepApothecary {
                     };
                     // Java: apothecaryType = useApothecaryCommand.getApothecaryType()
                     // Action::UseApothecary doesn't carry type yet — default to Team
-                    self.apothecary_type = Some(ApothecaryType::Team);
+                    self.apothecary_type = Some(crate::step::util_server_injury::dialog_apothecary_type(game));
                     self.injury_result.as_mut().unwrap().injury_context.apothecary_status = new_status;
                     return self.execute_step(game, rng);
                 }

@@ -2761,6 +2761,28 @@ public class ParityRunner {
                 break;
             }
 
+            // R3.4e2: bb2020 StepApothecary :260-270, the same question for a Mortuary Assistant /
+            // Plague Doctor (DialogUseMortuaryAssistantParameter); the server takes any REGENERATION
+            // type and applies the lowest-priority one it holds (:241-242). Used under
+            // --coverage-bias, declined otherwise; random_agent.rs mirrors it.
+            case USE_MORTUARY_ASSISTANT: {
+                com.fumbbl.ffb.dialog.DialogUseMortuaryAssistantParameter ma =
+                    (com.fumbbl.ffb.dialog.DialogUseMortuaryAssistantParameter) dialog;
+                com.fumbbl.ffb.factory.InducementTypeFactory maFactory =
+                    game.getFactory(com.fumbbl.ffb.FactoryType.Factory.INDUCEMENT_TYPE);
+                com.fumbbl.ffb.inducement.InducementType regen = maFactory.allTypes().stream()
+                    .filter(t -> t.hasUsage(com.fumbbl.ffb.inducement.Usage.REGENERATION))
+                    .findFirst().orElse(null);
+                comm.clearCaptured();
+                comm.sendUseInducement(regen,
+                    com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f ? ma.getPlayerId() : (String) null);
+                injectCaptured(dialog, game, gameState);
+                if (game.getDialogParameter() == dialog) {
+                    game.setDialogParameter(null);
+                }
+                break;
+            }
+
             case DEFENDER_ACTION:
                 game.setDialogParameter(null);
                 if (game.getTurnMode() == TurnMode.DUMP_OFF

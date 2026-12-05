@@ -238,6 +238,40 @@ fn can_use_apo_for_edition(game: &Game, defender: &ffb_model::model::player::Pla
 /// Returns `true` if the player regenerated (casualty → reserve).
 /// Callers must update the injury context themselves if needed.
 /// Thin wrapper kept for the callers that do not report — see `handle_regeneration_reporting`.
+/// The apothecary type of a CLIENT_USE_APOTHECARY answer (Java StepApothecary
+/// `apothecaryType = useApothecaryCommand.getApothecaryType()`). `Action::UseApothecary` carries
+/// none, so the answer is the open DialogUseApothecaryParameter's FIRST type -- what ParityRunner's
+/// USE_APOTHECARY arm sends (`types.get(0)`) and the client's default -- else TEAM. A mercenary
+/// may only take a WANDERING apothecary (bb2020 `ApothecaryType.forPlayer`), and spending a TEAM one
+/// instead left `wanderingApothecaries` one too high (R3.4e2, vampire v necromantic bb2020 seed
+/// 1004696).
+pub fn dialog_apothecary_type(game: &Game) -> ffb_model::enums::ApothecaryType {
+    match &game.dialog_parameter {
+        Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::UseApothecary(p)) =>
+            p.apothecary_types.first().copied().unwrap_or(ffb_model::enums::ApothecaryType::Team),
+        _ => ffb_model::enums::ApothecaryType::Team,
+    }
+}
+
+/// Java bb2020 / bb2025 StepApothecary `useApo(turnData, type)` (bb2020 :285-292, bb2025
+/// :449-459): `turnData.useApothecary(type)`, and a PLAGUE use also spends one use of the
+/// REGENERATION + APOTHECARY_JOURNEYMEN inducement (the Plague Doctor). Rust only lowered the
+/// turn data's count (R3.4e2, nurgle v human bb2020 seed 1004691: Java `plagueDoctor:1:1`).
+pub fn use_apo(td: &mut ffb_model::model::turn_data::TurnData, apo_type: ffb_model::enums::ApothecaryType) {
+    use ffb_model::inducement::usage::Usage;
+    td.use_apothecary(apo_type);
+    if apo_type == ffb_model::enums::ApothecaryType::Plague {
+        let plague = td.inducement_set.get_inducements().iter()
+            .find(|i| i.has_usage(Usage::REGENERATION) && i.has_usage(Usage::APOTHECARY_JOURNEYMEN)
+                && td.inducement_set.has_uses_left(&i.type_id))
+            .map(|i| i.type_id.clone());
+        if let Some(plague) = plague {
+            crate::util::util_server_inducement_use::UtilServerInducementUse::use_inducement_in_set(
+                &plague, 1, &mut td.inducement_set);
+        }
+    }
+}
+
 pub fn handle_regeneration(
     game: &mut Game,
     rng: &mut GameRng,
