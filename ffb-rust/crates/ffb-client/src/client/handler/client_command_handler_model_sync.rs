@@ -19,7 +19,7 @@ use ffb_model::report::report_list::ReportList;
 use ffb_model::types::FieldCoordinate;
 use ffb_protocol::commands::any_server_command::AnyServerCommand;
 
-use crate::client::handler::client_command_handler::ClientCommandHandler;
+use crate::client::handler::client_command_handler::{handle_without_client, ClientCommandHandler, ClientContext};
 use crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode;
 
 /// Java: the boolean fields computed by `findUpdates(ModelChangeList)`.
@@ -186,17 +186,18 @@ impl ClientCommandHandler for ClientCommandHandlerModelSync {
 
     /// Java: `handleNetCommand(NetCommand, ClientCommandHandlerMode)` without a game.
     fn handle_net_command(&mut self, net_command: &AnyServerCommand, mode: ClientCommandHandlerMode) -> bool {
-        self.handle_net_command_with_game(None, None, net_command, mode)
+        handle_without_client(self, net_command, mode)
     }
 
     /// Java: `handleNetCommand` (ClientCommandHandlerModelSync.java:71-150) on the client's game.
-    fn handle_net_command_with_game(
+    fn handle_net_command_in(
         &mut self,
-        mut game: Option<&mut Game>,
-        client_mode: Option<ClientMode>,
+        client: &mut ClientContext<'_>,
         net_command: &AnyServerCommand,
         mode: ClientCommandHandlerMode,
     ) -> bool {
+        let mut game = client.game.as_mut();
+        let client_mode = client.mode;
         self.mode = Some(mode);
 
         if let AnyServerCommand::ServerModelSync(sync_command) = net_command {
@@ -248,6 +249,7 @@ impl ClientCommandHandler for ClientCommandHandlerModelSync {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::handler::client_command_handler::run_on_game;
     use ffb_model::enums::{ModelChangeDataType, Rules};
     use ffb_model::model::change::model_change::ModelChange;
     use ffb_model::model::team::Team;
@@ -414,16 +416,16 @@ mod tests {
         let mut handler = ClientCommandHandlerModelSync::new();
 
         let mut game = make_game();
-        assert!(handler.handle_net_command_with_game(Some(&mut game), Some(ClientMode::PLAYER),
+        assert!(run_on_game(&mut handler, &mut game, Some(ClientMode::PLAYER),
             &sync_command(half.clone(), 900, 60), ClientCommandHandlerMode::QUEUING));
         assert_eq!((game.game_time, game.turn_time, game.half), (900, 60, 1));
 
-        assert!(handler.handle_net_command_with_game(Some(&mut game), Some(ClientMode::PLAYER),
+        assert!(run_on_game(&mut handler, &mut game, Some(ClientMode::PLAYER),
             &sync_command(half.clone(), 1000, 70), ClientCommandHandlerMode::PLAYING));
         assert_eq!((game.game_time, game.turn_time, game.half), (1000, 70, 2));
 
         let mut game = make_game();
-        assert!(handler.handle_net_command_with_game(Some(&mut game), Some(ClientMode::REPLAY),
+        assert!(run_on_game(&mut handler, &mut game, Some(ClientMode::REPLAY),
             &sync_command(half, 1000, 70), ClientCommandHandlerMode::REPLAYING));
         assert_eq!((game.game_time, game.half), (0, 2));
     }
@@ -437,7 +439,7 @@ mod tests {
             {"modelChangeId": "gameSetHalf", "modelChangeValue": 1}]);
         let mut handler = ClientCommandHandlerModelSync::new();
         let mut game = make_game();
-        handler.handle_net_command_with_game(Some(&mut game), Some(ClientMode::SPECTATOR),
+        run_on_game(&mut handler, &mut game, Some(ClientMode::SPECTATOR),
             &sync_command(changes, 0, 0), ClientCommandHandlerMode::PLAYING);
         assert_eq!(game.half, 1);
         assert!(game.field_model.get_player_markers().is_empty());

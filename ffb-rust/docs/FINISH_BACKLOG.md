@@ -665,7 +665,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       RemovePlayer now run their `apply_to_game` on it. Tests: the factory holds 22 handlers;
       a zap and an unzap through the factory change the game (ZapPlayer.java:24-36,
       UnzapPlayer.java:24-35).
-    - [~] **R4.6e2b** ModelSync and GameState left the game alone. **ModelSync done 12-05:**
+    - [x] **R4.6e2b** ModelSync and GameState left the game alone. **GameState done 12-05:**
+      the handler trait now takes a `ClientContext` (the client's game slot, mode, ClientData,
+      manual-marking setting) instead of a bare game, so GameState merges the markers
+      (`SubHandlerGameStateMarking`) and adopts the incoming game with `setGame` semantics
+      (ClientData cleared); before the first game state the existing game is Java's
+      constructor game (id 0, no markers, FantasyFootballClient.java:67). Tests: the game is
+      set and ClientData cleared, the first state on a client with no game, and end to end
+      `FantasyFootballClient::handle_net_command(ServerGameState)` sets `game_id`.
+      **ModelSync done 12-05:**
       `ModelChangeList::apply_to(game, ignore)` ported (ModelChangeList.java:71-79, test);
       the handler sets game / turn time, stops when queuing, applies the list with
       IGNORE_PLAYER_MARKER unless the client is a PLAYER (the trait now also carries the

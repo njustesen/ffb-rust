@@ -14,7 +14,7 @@ use ffb_model::enums::NetCommandId;
 use ffb_protocol::commands::any_server_command::AnyServerCommand;
 use ffb_protocol::net_command::NetCommand;
 
-use crate::client::handler::client_command_handler::ClientCommandHandler;
+use crate::client::handler::client_command_handler::{ClientCommandHandler, ClientContext};
 use crate::client::handler::client_command_handler_add_player::ClientCommandHandlerAddPlayer;
 use crate::client::handler::client_command_handler_add_sketches::ClientCommandHandlerAddSketches;
 use crate::client::handler::client_command_handler_admin_message::ClientCommandHandlerAdminMessage;
@@ -94,17 +94,15 @@ impl ClientCommandHandlerFactory {
     /// has no meaningful single-threaded Rust translation and is omitted; this
     /// returns the handler's own completion result (or `true`, matching Java's
     /// "no handler found" branch which calls `updateClientState` immediately)
-    /// instead of blocking. `game` is the client's game (`getClient().getGame()` in the
-    /// handlers).
+    /// instead of blocking. `client` is what the handlers reach through `getClient()`.
     pub fn handle_net_command(
         &mut self,
-        game: Option<&mut Game>,
-        client_mode: Option<ffb_model::model::ClientMode>,
+        client: &mut ClientContext<'_>,
         net_command: &AnyServerCommand,
         mode: ClientCommandHandlerMode,
     ) -> bool {
         match self.command_handler_by_id.get_mut(&net_command.get_id()) {
-            Some(handler) => handler.handle_net_command_with_game(game, client_mode, net_command, mode),
+            Some(handler) => handler.handle_net_command_in(client, net_command, mode),
             None => {
                 // java: updateClientState(pNetCommand, false);
                 true
@@ -150,10 +148,13 @@ mod tests {
     #[test]
     fn handle_net_command_dispatches_to_the_registered_handler() {
         let mut factory = ClientCommandHandlerFactory::new();
+        let mut game = None;
+        let mut client_data = crate::client::client_data::ClientData::new();
+        let mut client = ClientContext { game: &mut game, mode: None, client_data: &mut client_data, manual_player_marking: false };
         let cmd = AnyServerCommand::ServerAdminMessage(ServerCommandAdminMessage::new(vec!["hi".into()]));
-        assert!(factory.handle_net_command(None, None, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(factory.handle_net_command(&mut client, &cmd, ClientCommandHandlerMode::PLAYING));
         let cmd = AnyServerCommand::ServerSound(ServerCommandSound::new(SoundId::TOUCHDOWN));
-        assert!(factory.handle_net_command(None, None, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(factory.handle_net_command(&mut client, &cmd, ClientCommandHandlerMode::PLAYING));
     }
 
     /// Java `ClientCommandHandlerFactory.handleNetCommand` -> the registered
@@ -172,16 +173,18 @@ mod tests {
             players: vec![Player { id: player.into(), position_id: "lineman".into(), ..Default::default() }],
             vampire_lord: false, roster: None, base_icon_path: None, logo_url: None, necromancer: false,
         };
-        let mut game = Game::new(team("home", "home_01"), team("away", "away_01"), Rules::Bb2025);
+        let mut game = Some(Game::new(team("home", "home_01"), team("away", "away_01"), Rules::Bb2025));
+        let mut client_data = crate::client::client_data::ClientData::new();
+        let mut client = ClientContext { game: &mut game, mode: None, client_data: &mut client_data, manual_player_marking: false };
         let mut factory = ClientCommandHandlerFactory::new();
         let cmd = AnyServerCommand::ServerZapPlayer(
             ffb_protocol::commands::server_command_zap_player::ServerCommandZapPlayer::new("home", "home_01"));
-        assert!(factory.handle_net_command(Some(&mut game), None, &cmd, ClientCommandHandlerMode::PLAYING));
-        assert!(game.is_zapped_player("home_01"));
+        assert!(factory.handle_net_command(&mut client, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(client.game.as_ref().unwrap().is_zapped_player("home_01"));
         let cmd = AnyServerCommand::ServerUnzapPlayer(
             ffb_protocol::commands::server_command_unzap_player::ServerCommandUnzapPlayer::new("home", "home_01"));
-        assert!(factory.handle_net_command(Some(&mut game), None, &cmd, ClientCommandHandlerMode::PLAYING));
-        assert!(!game.is_zapped_player("home_01"));
+        assert!(factory.handle_net_command(&mut client, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(!game.unwrap().is_zapped_player("home_01"));
     }
 
     #[test]

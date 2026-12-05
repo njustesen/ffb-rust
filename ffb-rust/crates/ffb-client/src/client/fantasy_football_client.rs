@@ -62,6 +62,10 @@ pub struct FantasyFootballClient {
     /// doc), so this is represented as a plain field instead, per this project's established
     /// "Swing/abstract-store type becomes plain data" convention.
     debug_client_state: bool,
+    /// Java: `SETTING_PLAYER_MARKING_TYPE_MANUAL.equals(getProperty(SETTING_PLAYER_MARKING_TYPE))`,
+    /// read by `SubHandlerGameStateMarking`; a plain field for the same reason as
+    /// `debug_client_state`.
+    manual_player_marking: bool,
 }
 
 impl FantasyFootballClient {
@@ -81,6 +85,7 @@ impl FantasyFootballClient {
             communication: ClientCommunication::new(),
             command_endpoint: CommandEndpoint::default(),
             debug_client_state: false,
+            manual_player_marking: false,
         }
     }
 
@@ -132,7 +137,23 @@ impl FantasyFootballClient {
         net_command: &ffb_protocol::commands::any_server_command::AnyServerCommand,
         mode: crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode,
     ) -> bool {
-        self.command_handler_factory.handle_net_command(self.game.as_mut(), self.mode, net_command, mode)
+        let mut client = crate::client::handler::client_command_handler::ClientContext {
+            game: &mut self.game,
+            mode: self.mode,
+            client_data: &mut self.client_data,
+            manual_player_marking: self.manual_player_marking,
+        };
+        self.command_handler_factory.handle_net_command(&mut client, net_command, mode)
+    }
+
+    pub fn is_manual_player_marking(&self) -> bool {
+        self.manual_player_marking
+    }
+
+    /// Java `setProperty(SETTING_PLAYER_MARKING_TYPE, ..)`, reduced to "manual or not" (see the
+    /// field).
+    pub fn set_manual_player_marking(&mut self, manual: bool) {
+        self.manual_player_marking = manual;
     }
 
     /// Java: `public Game getGame()`.
@@ -255,6 +276,22 @@ mod tests {
         game.id = 7;
         client.set_game(game);
         assert_eq!(client.game_id(), 7);
+    }
+
+    /// ClientCommunication -> getCommandHandlerFactory().handleNetCommand -> the game state
+    /// handler's setGame (SubHandlerGameStateMarking.java:36): the client holds the server's game.
+    #[test]
+    fn a_game_state_command_sets_the_clients_game() {
+        use crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode;
+        use ffb_protocol::commands::any_server_command::AnyServerCommand;
+        use ffb_protocol::commands::server_command_game_state::ServerCommandGameState;
+        let mut client = FantasyFootballClient::new(parameters_with_mode(ClientMode::SPECTATOR));
+        assert!(client.game().is_none());
+        let mut game = Game::new(make_team("home"), make_team("away"), ffb_model::enums::Rules::Bb2025);
+        game.id = 42;
+        let cmd = AnyServerCommand::ServerGameState(ServerCommandGameState::new(Some(game)));
+        assert!(client.handle_net_command(&cmd, ClientCommandHandlerMode::PLAYING));
+        assert_eq!(client.game_id(), 42);
     }
 
     #[test]

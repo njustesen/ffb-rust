@@ -11,7 +11,8 @@ use ffb_model::model::client_mode::ClientMode;
 use ffb_model::model::game::Game;
 use ffb_protocol::commands::any_server_command::AnyServerCommand;
 
-use crate::client::handler::client_command_handler::ClientCommandHandler;
+use crate::client::handler::client_command_handler::{handle_without_client, ClientCommandHandler, ClientContext};
+use ffb_model::model::team::Team;
 use crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode;
 use crate::client::handler::sub_handler_game_state_marking::SubHandlerGameStateMarking;
 
@@ -66,12 +67,31 @@ impl ClientCommandHandler for ClientCommandHandlerGameState {
         NetCommandId::ServerGameState
     }
 
-    /// Java: `handleNetCommand(NetCommand, ClientCommandHandlerMode)`.
-    fn handle_net_command(&mut self, net_command: &AnyServerCommand, _mode: ClientCommandHandlerMode) -> bool {
-        if let AnyServerCommand::ServerGameState(_command) = net_command {
-            // java: Self::apply_game_state(...) would run here once a live existing Game and
-            // client mode are reachable from a working FantasyFootballClient; see
-            // `apply_game_state`.
+    /// Java: `handleNetCommand(NetCommand, ClientCommandHandlerMode)` with no client behind it.
+    fn handle_net_command(&mut self, net_command: &AnyServerCommand, mode: ClientCommandHandlerMode) -> bool {
+        handle_without_client(self, net_command, mode)
+    }
+
+    /// Java: `handleNetCommand` (ClientCommandHandlerGameState.java:50-158): the sub-handler
+    /// merges the markers and the client adopts the incoming game (`client.setGame`,
+    /// SubHandlerGameStateMarking.java:36); the rest is icons and Swing.
+    fn handle_net_command_in(
+        &mut self,
+        client: &mut ClientContext<'_>,
+        net_command: &AnyServerCommand,
+        _mode: ClientCommandHandlerMode,
+    ) -> bool {
+        if let AnyServerCommand::ServerGameState(command) = net_command {
+            if let Some(incoming) = command.game.as_deref() {
+                let Some(client_mode) = client.mode else { return true };
+                // Before its first game state the Java client holds the game its constructor
+                // made (FantasyFootballClient.java:67): id 0, no markers.
+                let existing = client.game.take().unwrap_or_else(|| {
+                    Game::new(Team::default(), Team::default(), incoming.rules)
+                });
+                let game = self.apply_game_state(&existing, incoming.clone(), client_mode, client.manual_player_marking);
+                client.set_game(game);
+            }
         }
         true
     }
@@ -142,6 +162,51 @@ mod tests {
         let mut handler = ClientCommandHandlerGameState::new();
         let cmd = AnyServerCommand::ServerSound(ServerCommandSound::new(SoundId::TOUCHDOWN));
         assert!(handler.handle_net_command(&cmd, ClientCommandHandlerMode::PLAYING));
+    }
+
+    /// ClientCommandHandlerGameState.java:54 -> SubHandlerGameStateMarking.java:25-59: the
+    /// client adopts the incoming game (`setGame`, which clears the client data) and, in the
+    /// initial state, keeps the markers it had.
+    #[test]
+    fn handle_net_command_in_sets_the_incoming_game_on_the_client() {
+        use crate::client::client_data::ClientData;
+        let mut existing = make_game();
+        existing.field_model.player_markers.push(PlayerMarker::with_player_id("p1"));
+        let mut incoming = make_game();
+        incoming.half = 2;
+        let mut slot = Some(existing);
+        let mut client_data = ClientData::new();
+        client_data.set_end_turn_button_hidden(true);
+        let mut client = ClientContext {
+            game: &mut slot, mode: Some(ClientMode::PLAYER), client_data: &mut client_data,
+            manual_player_marking: false,
+        };
+        let mut handler = ClientCommandHandlerGameState::new();
+        let cmd = AnyServerCommand::ServerGameState(ServerCommandGameState::new(Some(incoming)));
+        assert!(handler.handle_net_command_in(&mut client, &cmd, ClientCommandHandlerMode::PLAYING));
+        let game = slot.unwrap();
+        assert_eq!(game.half, 2);
+        assert_eq!(game.field_model.player_markers.len(), 1);
+        assert!(!client_data.is_end_turn_button_hidden());
+    }
+
+    /// FantasyFootballClient.java:67: before the first game state the client holds an empty
+    /// game (id 0), so the first game state is the initial state.
+    #[test]
+    fn the_first_game_state_lands_on_a_client_without_a_game() {
+        use crate::client::client_data::ClientData;
+        let mut slot = None;
+        let mut client_data = ClientData::new();
+        let mut client = ClientContext {
+            game: &mut slot, mode: Some(ClientMode::SPECTATOR), client_data: &mut client_data,
+            manual_player_marking: false,
+        };
+        let mut incoming = make_game();
+        incoming.field_model.player_markers.push(PlayerMarker::with_player_id("server"));
+        let cmd = AnyServerCommand::ServerGameState(ServerCommandGameState::new(Some(incoming)));
+        assert!(ClientCommandHandlerGameState::new().handle_net_command_in(&mut client, &cmd, ClientCommandHandlerMode::PLAYING));
+        // The initial state keeps the (empty) existing markers, not the server's.
+        assert!(slot.unwrap().field_model.player_markers.is_empty());
     }
 
     #[test]

@@ -2,7 +2,6 @@
 
 use ffb_model::enums::NetCommandId;
 use ffb_model::model::game::Game;
-use ffb_model::model::ClientMode;
 use ffb_protocol::commands::any_server_command::AnyServerCommand;
 use ffb_protocol::commands::server_command_add_player::ServerCommandAddPlayer;
 
@@ -59,7 +58,7 @@ fn convert_send_to_box_reason(
     }
 }
 
-use crate::client::handler::client_command_handler::ClientCommandHandler;
+use crate::client::handler::client_command_handler::{handle_without_client, ClientCommandHandler, ClientContext};
 use crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode;
 
 #[derive(Debug, Default)]
@@ -141,17 +140,17 @@ impl ClientCommandHandler for ClientCommandHandlerAddPlayer {
 
     /// Java: `handleNetCommand(NetCommand, ClientCommandHandlerMode)`.
     fn handle_net_command(&mut self, net_command: &AnyServerCommand, mode: ClientCommandHandlerMode) -> bool {
-        self.handle_net_command_with_game(None, None, net_command, mode)
+        handle_without_client(self, net_command, mode)
     }
 
     /// Java: `handleNetCommand`, with the game `getClient().getGame()` returns.
-    fn handle_net_command_with_game(
+    fn handle_net_command_in(
         &mut self,
-        game: Option<&mut Game>,
-        _client_mode: Option<ClientMode>,
+        client: &mut ClientContext<'_>,
         net_command: &AnyServerCommand,
         mode: ClientCommandHandlerMode,
     ) -> bool {
+        let game = client.game.as_mut();
         if let AnyServerCommand::ServerAddPlayer(command) = net_command {
             if let Some(game) = game {
                 if !Self::apply_to_game(command, game) {
