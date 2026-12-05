@@ -459,7 +459,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Dump-Off, all editions (`cf5e3b1a0`; not reached in 90 squad games, held by 35 unit tests);
     Foul Appearance bb2020 + bb2025 (`bd7dec1e7`); Diving Tackle, all editions (`0dbee6c84`; bb2016
     and bb2020 had no registration before); Unchannelled Fury bb2020 + bb2025 (`400a7db84`; also
-    R4.3c's bb2025 unchannelled_fury container). Rows still inline in an edition's own step:
+    R4.3c's bb2025 unchannelled_fury container); Jump Up, mixed class for bb2020 + bb2025 and
+    the bb2016 class (`89089d5ba`; the bb2025 stub container removed). Rows still inline in an edition's own step:
     bb2016 Tentacles, bb2016 StepEjectPlayer (Sneaky Git), bb2016 Foul Appearance, the
     StepFoulAppearanceMultiple hook (bb2020 / bb2025). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
     with `--coverage-bias 1` when no drafted team fields it) plus vampire / negatrait cells.
