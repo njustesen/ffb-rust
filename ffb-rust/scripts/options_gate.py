@@ -89,11 +89,20 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--editions", default="bb2016,bb2020,bb2025")
     ap.add_argument("--n", default="5")
+    ap.add_argument("--extra", default="", help="passed to gate.py --extra (e.g. \"--coverage-bias 1\")")
+    ap.add_argument("--set", default="", help="option list replacing OPTIONS: name=value:skill,...")
     a = ap.parse_args()
+    options = OPTIONS
+    if a.set:
+        options = []
+        for entry in a.set.split(","):
+            nv, _, skill = entry.partition(":")
+            name, _, value = nv.partition("=")
+            options.append((name, value, skill or None))
     only = {s for s in a.only.split(",") if s}
     os.makedirs(a.root, exist_ok=True)
     lines = []
-    for name, value, skill in OPTIONS:
+    for name, value, skill in options:
         if only and name not in only:
             continue
         for ed in a.editions.split(","):
@@ -107,7 +116,10 @@ def main():
             env["FFB_GAME_OPTIONS"] = f"{name}={value}"
             root = os.path.join(a.root, f"{name}_{value}_{ed}")
             cmd = [sys.executable, "-I", os.path.join(HERE, "gate.py"), "--exe", a.exe, "--root", root,
-                   "--mask", "0x1F", "--n", a.n, f"PARITY_CP={a.jar}", f"{ed}:{squad}"]
+                   "--mask", "0x1F", "--n", a.n]
+            if a.extra:
+                cmd += ["--extra", a.extra]
+            cmd += [f"PARITY_CP={a.jar}", f"{ed}:{squad}"]
             p = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace")
             verdict = next((l for l in p.stdout.splitlines() if l.startswith(("ok ", "RED "))), p.stdout.strip()[-200:])
             lines.append(f"{tag} {squad}: {verdict.strip()}")

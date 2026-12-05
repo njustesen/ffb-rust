@@ -194,14 +194,17 @@ impl StepModifierTrait for SaboteurStepModifier {
         //
         // Java `Player.hasUsableSkillProperty(property, state)`:
         //   hasSkillProperty(property) && state.isStanding() && !state.isDistracted()
-        let defender_state_now = game.field_model.player_state(&defender_id);
+        // Java reads `defenderState` ONCE at the top of the hook (:69): a defender the attacker's
+        // successful Saboteur has just made FALLING is still the pre-hook state here, so he is not
+        // asked in the same pass (dwarf_sk bb2025 seed 1006123: Rust rolled the defender's
+        // Saboteur where Java rolled the sabotaged armour).
         let defender_eligible = block_action
             && !state.saboteur_triggered_defender
             && game.player(&defender_id)
                 .map(|p| p.has_skill_property(NamedProperties::CAN_SABOTAGE_BLOCKER_ON_KNOCKDOWN))
                 .unwrap_or(false)
             && state.old_defender_state.map(|s| s.is_standing() && !s.is_distracted()).unwrap_or(false)
-            && defender_state_now.map(|s| s.base() == PS_FALLING).unwrap_or(false);
+            && defender_state.map(|s| s.base() == PS_FALLING).unwrap_or(false);
 
         if defender_eligible {
             if state.using_saboteur_defender.is_none() {
@@ -244,8 +247,8 @@ impl StepModifierTrait for SaboteurStepModifier {
                     state.saboteur_triggered_defender = true;
                     // Java: if (attackerState != null && attackerState.getBase() != FALLING)
                     //           field.setPlayerState(attacker, attackerState.changeBase(FALLING));
-                    let attacker_state_now = game.field_model.player_state(&attacker_id);
-                    if let Some(ats) = attacker_state_now {
+                    // Java: the `attackerState` read at the top of the hook (:68).
+                    if let Some(ats) = attacker_state {
                         if ats.base() != PS_FALLING {
                             game.field_model.set_player_state(
                                 &attacker_id,
@@ -502,6 +505,35 @@ mod tests {
             }
         }
         assert!(found, "should find a seed where attacker Saboteur roll >= 4 succeeds");
+    }
+
+    /// Java `handleExecuteStepHook` reads both player states once (:68-69). When the attacker's
+    /// Saboteur succeeds and makes a standing defender FALLING, the defender check (:109-112) still
+    /// sees the old standing state: a defender with Saboteur is not asked in that pass.
+    #[test]
+    fn a_defender_the_attacker_sabotaged_is_not_asked_in_the_same_pass() {
+        let m = SaboteurStepModifier;
+        for seed in 0u64..100 {
+            let mut g = make_game();
+            let coord = FieldCoordinate::new(5, 5);
+            add_player(&mut g, "home", "atk", coord, PS_FALLING);
+            add_player(&mut g, "away", "def", coord, PS_STANDING);
+            give_saboteur(&mut g, "home", "atk");
+            give_saboteur(&mut g, "away", "def");
+            g.acting_player.player_id = Some("atk".into());
+            g.acting_player.player_action = Some(PlayerAction::Block);
+            g.defender_id = Some("def".into());
+            let mut st = StepDropFallingPlayersHookState::new();
+            st.using_saboteur_attacker = Some(true);
+            st.old_defender_state = Some(PlayerState::new(PS_STANDING));
+            let parked = m.handle_execute_step(&mut g, &mut GameRng::new(seed), &mut st);
+            if st.saboteur_triggered_attacker {
+                assert!(!parked, "no defender dialog in this pass");
+                assert!(st.dialog.is_none());
+                return;
+            }
+        }
+        panic!("should find a seed where the attacker's Saboteur succeeds");
     }
 
     #[test]
