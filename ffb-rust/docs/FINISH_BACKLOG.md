@@ -734,6 +734,14 @@ cards, option switches), with the mechanic counted in both engines.
       goblin bb2020, goblin v orc bb2016 60/60; but bb2025 snotling v goblin 12/15 (seeds
       1005071 activation choice at report 65, 1005072 a bomb catch vs a spell effect), so the
       list entry is reverted until those are root-caused (next step); without the bias 30/30.
+      Second engine bug, fixed: the hand-built rookie lacked its position's keywords (Java
+      `updatePosition`), so the bb2025 Swarming rule (LINEMAN keyword) skipped a rookie Java set
+      up (seed 1005071, h16); now `Player::from_position` (test assertion `is_lineman`); the red
+      range 15/15. A fresh gate with the entry then gave 87/90: bb2025 goblin v snotling seed
+      1005201 (the goblin star S1's GFI in Java, a different move in Rust at report 402) and two
+      event-count-only differences (`scatterPlayer` 15 vs 16, bb2020 ogre v goblin seed 1005246;
+      bb2025 snotling v goblin). The entry stays out; next: seed 1005201, then the
+      `scatterPlayer` event count.
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:

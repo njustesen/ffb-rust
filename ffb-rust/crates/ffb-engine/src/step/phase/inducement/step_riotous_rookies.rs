@@ -131,30 +131,20 @@ impl StepRiotousRookies {
         // fallback (Java's spelling, no space) used.
         let name = self.rookie_name("", &format!("RiotousRookie #{}", index));
 
-        let mut player = Player::default();
-        player.id = id;
-        player.name = name;
-        player.nr = nr;
+        // Java :76-84: `updatePosition(position)` -- the whole position: stats, its skills, its
+        // KEYWORDS (a bb2025 rookie lineman is a LINEMAN, which StepSwarming's swarmer rule reads;
+        // the hand-built player lacked them, R3.4e5 snotling v goblin bb2025 seed 1005071) --
+        // then name, number, gender, type RIOTOUS_ROOKIE, Loner, JOURNEYMAN.
+        let mut player = match position {
+            Some(pos) => Player::from_position(id, name, nr, pos),
+            None => Player { id, name, nr, ..Default::default() },
+        };
         // Java: riotousPlayer.setGender(gender)
         player.gender = gender;
         player.player_type = PlayerType::RiotousRookie;
-        player.player_status = PlayerStatus::JOURNEYMAN;
         // Java: SkillFactory adds Loner to the rookie's skill set
         player.add_skill(SkillId::Loner);
-
-        // Java: riotousPlayer.updatePosition(position, ...) sets position_id, stats,
-        // and adds the position's starting skills, in addition to the explicit Loner add above.
-        if let Some(pos) = position {
-            player.position_id = pos.id.clone();
-            player.movement = pos.movement;
-            player.strength = pos.strength;
-            player.agility = pos.agility;
-            player.passing = pos.passing;
-            player.armour = pos.armour;
-            for skill in &pos.skills {
-                player.add_skill(skill.skill_id);
-            }
-        }
+        player.player_status = PlayerStatus::JOURNEYMAN;
 
         let team_mut = if home { &mut game.team_home } else { &mut game.team_away };
         team_mut.players.push(player);
@@ -238,6 +228,7 @@ mod tests {
         assert_eq!(rookies.iter().map(|p| p.gender).collect::<Vec<_>>(),
             vec![PlayerGender::Female, PlayerGender::Nonbinary, PlayerGender::Neutral]);
         assert_eq!(rookies[0].name, "RiotousRookie #0");
+        assert!(rookies.iter().all(|p| p.is_lineman), "updatePosition carries the LINEMAN keyword");
     }
 
     /// Java: roll = rollRiotousRookies()[0] + rollRiotousRookies()[1] + 1.
