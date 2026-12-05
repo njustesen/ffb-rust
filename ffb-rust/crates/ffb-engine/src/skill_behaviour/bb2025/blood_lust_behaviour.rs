@@ -96,7 +96,15 @@ pub fn execute(game: &mut Game, rng: &mut GameRng, state: &mut StepBloodLustHook
             out = out.publish(StepParameter::DispatchPlayerAction(player_action));
         } else {
             out = out.publish(StepParameter::MoveStack(vec![]));
-            owe_move_stack_discard(game);
+            // A CHANGED action (the coach took the dialog's alternate) jumps to the failure label,
+            // whose step (StepEndSelecting / StepEndBlocking / StepSelectBlitzTargetEnd) pushes a
+            // FRESH Move sequence; Java's client then sends a new path to its StepInitMoving, which
+            // nothing discards. Owing the discard here ate exactly that path (R3.2b: vampire bb2025
+            // seed 1000793 Block -> Move, bb2020 seed 1000799 Blitz -> Move; Java walked, Rust
+            // stood). A kept action continues (NEXT_STEP) and still owes it.
+            if state.bloodlust_action.is_none() {
+                owe_move_stack_discard(game);
+            }
         }
         state.outcome = Some(out.publish(StepParameter::BloodLustAction(state.bloodlust_action)));
         return;

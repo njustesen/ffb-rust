@@ -371,8 +371,20 @@ cards, option switches), with the mechanic counted in both engines.
     single-die skill re-rolls). Smoke with the bias on: 15/15 green on the head (seeds
     1000446-1000460), apothecaryChoice and apothecaryRoll fired in both engines.
   - [ ] **R3.2b Branches still missing**: Leader / Mascot / Pro / Consummate as the re-roll
-    taken, Blood Lust, Piling On declined, the dump-off answered as a client would, Secure the
-    Ball. (Touchback: the heuristic already scores the receiver, `heuristic.touchback`; the
+    taken, Piling On declined, the dump-off answered as a client would, Secure the Ball.
+  - [x] **R3.2f Blood Lust: change to the alternate action** (2026-12-05): under
+    `--coverage-bias` both agents answer the action-change dialog with change = true. It
+    reached two Rust engine bugs, both fixed: (1) a changed action owed the deferred move-stack
+    discard, so the path the vampire walked after the change was eaten (Java jumps to the
+    failure label and the follow-up Move sequence takes a fresh path): the shared
+    BloodLustBehaviour owes it only for a kept action (test
+    `a_changed_action_owes_no_move_stack_discard`); (2) bb2025 StepEndBlocking handed the
+    blood-lust action to the follow-up Move sequence, Java `:241` passes none. Harness: Java's
+    BloodLustBehaviour never hides its dialog, so a changed bb2020 blitz reached INIT_MOVING with
+    it set and the runner looped (DIALOG_LOOP_CLEARED, states identical); the runner now clears
+    it after answering, like the PILE_DRIVER arm. Red seeds 1000781-1000810 green (bb2025
+    15/15, bb2020 15/15); fresh gate with the bias 90/90 (vampire, renegades × 3); without the
+    bias 135/135 (vampire, renegades, human × 3). (Touchback: the heuristic already scores the receiver, `heuristic.touchback`; the
     random rule picks nearest to the centre; no fixed answer left.)
   - [x] **R3.2e Pile Driver declined** (2026-12-05): under `--coverage-bias` both agents answer
     the Pile Driver dialog with no player (zero draws), so StepEndBlocking `:81` sets

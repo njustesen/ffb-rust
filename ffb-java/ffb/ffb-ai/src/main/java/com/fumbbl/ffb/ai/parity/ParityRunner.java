@@ -1748,11 +1748,21 @@ public class ParityRunner {
                 // explicitly here instead of falling through to the default dialog handler.
                 String bltTeamId = getDialogTeamId(dialog);
                 com.fumbbl.ffb.net.commands.ClientCommandBloodlustAction bltCmd =
-                    new com.fumbbl.ffb.net.commands.ClientCommandBloodlustAction(false);
+                    // R3.2b: under --coverage-bias CHANGE to the alternate action (feed); the Rust
+                    // agent mirrors it. Zero draws either way.
+                    new com.fumbbl.ffb.net.commands.ClientCommandBloodlustAction(
+                        com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f);
                 if (bltTeamId != null) {
                     MatchRunner.injectForTeam(gameState, bltCmd, bltTeamId.equals(game.getTeamHome().getId()));
                 } else {
                     MatchRunner.inject(gameState, bltCmd);
+                }
+                // Neither edition's BloodLustBehaviour hides this dialog once answered. A CHANGED
+                // bb2020 blitz reaches INIT_MOVING with it still set, and the runner re-answered it
+                // until DIALOG_LOOP_CLEARED (R3.2b, vampire bb2020 seeds 1000797-1000803; states
+                // identical). A client closes its own dialog after answering; do the same.
+                if (game.getDialogParameter() == dialog) {
+                    game.setDialogParameter(null);
                 }
                 break;
             }

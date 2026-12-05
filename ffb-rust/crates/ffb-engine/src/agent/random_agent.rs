@@ -1635,8 +1635,11 @@ impl Agent for RandomAgent {
             // Blood Lust (vampire failed the roll): keep the declared action rather than switching to
             // feed — deterministic, NO rng. Java's RandomStrategy uses an unseeded Random here, so
             // ParityRunner is given a matching deterministic BLOODLUST_ACTION handler (change=false).
+            // R3.2b: under `--coverage-bias` CHANGE to the alternate action (StepBloodLust
+            // `getAlternateAction`: a Pass becomes Pass Move, a Block a Move, ...) so the vampire
+            // goes to feed; zero draws either way, ParityRunner's BLOODLUST_ACTION arm mirrors it.
             Some(AgentPrompt::BloodlustAction { .. }) =>
-                Action::BloodlustAction { change: false },
+                Action::BloodlustAction { change: crate::agent::heuristic_agent::coverage_bias() > 0.0 },
             // §Q3.2 Weather Mage choice: the option whose Java constant name (the dialog's key)
             // sorts first, zero draws (ParityRunner SELECT_WEATHER arm, same rule).
             Some(AgentPrompt::SelectWeather { options }) => {

@@ -342,6 +342,23 @@ mod tests {
         assert_eq!(ba, Some(PlayerAction::PassMove));
     }
 
+    /// R3.2b: CHANGING the action jumps to the failure label, whose step pushes a fresh Move
+    /// sequence; Java's client sends that sequence a new path and nothing discards it, so no
+    /// discard is owed. Keeping the action continues (NEXT_STEP) and still owes it. Java
+    /// `BloodLustBehaviour` :49-64 (`bloodlustAction != null` -> GOTO_LABEL).
+    #[test]
+    fn a_changed_action_owes_no_move_stack_discard() {
+        for (change, owed) in [(true, false), (false, true)] {
+            let seed = seed_for_d6(1);
+            let mut game = make_game(vec![SkillId::BloodLust], Some(PlayerAction::Block));
+            game.acting_player.has_moved = false;
+            let mut step = StepBloodLust::new("fail");
+            step.start(&mut game, &mut GameRng::new(seed));
+            step.handle_command(&Action::BloodlustAction { change }, &mut game, &mut GameRng::new(0));
+            assert_eq!(game.acting_player.blood_lust_discards_move_stack, owed, "change={change}");
+        }
+    }
+
     #[test]
     fn bloodlust_dialog_no_proceeds_to_action() {
         // Java WAIT_FOR_ACTION_CHANGE: keeping a BLOCK (bloodlustAction == null, not passing) routes to

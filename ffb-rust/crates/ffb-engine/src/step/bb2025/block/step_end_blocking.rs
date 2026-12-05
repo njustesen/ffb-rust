@@ -298,8 +298,12 @@ impl StepEndBlocking {
             if let (Some(pid), Some(action)) = (game.acting_player.player_id.clone(), self.bloodlust_action) {
                 change_player_action(game, &pid, action, false);
             }
+            // Java :241 `moveGenerator.pushSequence(new Move.SequenceParams(getGameState()))` --
+            // NO blood-lust action for END_MOVING (that constructor passes null). Handing it the
+            // action made StepEndMoving treat the follow-up move as already re-dispatched, so the
+            // vampire's delivered path was dropped (R3.2b, vampire bb2025 seed 1000793).
             let seq = Move::build_sequence(&MoveParams {
-                bloodlust_action: self.bloodlust_action,
+                bloodlust_action: None,
                 rules: game.rules,
                 ..Default::default()
             });
