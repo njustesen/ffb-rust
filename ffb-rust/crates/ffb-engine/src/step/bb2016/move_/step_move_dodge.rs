@@ -226,20 +226,13 @@ impl StepMoveDodge {
         // `dodge success`/`dodge failure` as ZERO for every run while dodges obviously happened.
         // Events are not compared between engines and are not in the state hash, so this is
         // observability only.
-        let dodge_event = ffb_model::events::GameEvent::DodgeRoll {
-            player_id: player_id.clone().unwrap_or_default(),
-            target: minimum_roll,
-            roll: self.dodge_roll,
-            success: successful,
-            rerolled: re_rolled,
-        };
+        // The DodgeRoll event is bridged from the ReportDodgeRoll (FINISH_BACKLOG R2.2b).
 
         if successful {
             let re_rolled = self.re_roll_state.re_rolled_action.as_ref()
                 .map(|a| a.name == "DODGE").unwrap_or(false)
                 && self.re_roll_state.re_roll_source.is_some();
             return StepOutcome::next()
-                .with_event(dodge_event)
                 .publish(StepParameter::ReRollUsed(self.re_roll_used || re_rolled))
                 .publish(StepParameter::UsingBreakTackle(self.using_break_tackle));
         }
@@ -280,11 +273,8 @@ impl StepMoveDodge {
                 // (Dodge, successful=false, the skill now spent) that Java never writes.
                 self.re_roll_state.re_roll_source = Some(source);
                 self.dodge_roll = 0;
-                // The failed first roll keeps its event, ahead of the re-roll's: Java reports both
-                // ReportDodgeRolls (FINISH_BACKLOG R2.2b; this branch dropped the first event).
-                let mut out = self.execute_step(game, rng);
-                out.events.insert(0, dodge_event);
-                return out;
+                // Java reports both ReportDodgeRolls; the driver bridges each to a DodgeRoll event.
+                return self.execute_step(game, rng);
             }
 
             // TRR offer. Java bb2016: `askForReRollIfAvailable(getGameState(), actingPlayer.getPlayer(),
@@ -303,17 +293,16 @@ impl StepMoveDodge {
                 // offers the re-roll prompt. This is where a failed dodge is actually counted:
                 // the later declined-re-roll exit returns before a roll is resolved, so without
                 // this `dodge failure` stayed at zero while `dodge success` was correct.
-                return StepOutcome::cont().with_prompt(prompt).with_event(dodge_event);
+                return StepOutcome::cont().with_prompt(prompt);
             }
         }
 
         // Java: if (UtilGameOption.isOptionEnabled(game, GameOptionId.STAND_FIRM_NO_DROP_ON_FAILED_DODGE))
         if game.options.is_enabled("standFirmNoDropOnFailedDodge") {
             return StepOutcome::next()
-                .with_event(dodge_event)
                 .publish(StepParameter::EndPlayerAction(true));
         }
-        self.fail_dodge().with_event(dodge_event)
+        self.fail_dodge()
     }
 
     /// Computes the minimum dodge roll and the reporting-string names of the applicable
@@ -626,10 +615,10 @@ mod tests {
     }
 
     /// Java bb2016 StepMoveDodge: a failed dodge re-rolled with the Dodge skill writes two
-    /// ReportDodgeRolls (the first roll, then the re-roll); the event stream carries one event per
-    /// report (FINISH_BACKLOG R2.2b: the skill branch dropped the first).
+    /// ReportDodgeRolls (the first roll, then the re-roll); the driver bridges each to an event, the
+    /// step raises none of its own (FINISH_BACKLOG R2.2b).
     #[test]
-    fn a_dodge_skill_re_roll_keeps_the_first_roll_event() {
+    fn a_dodge_skill_re_roll_reports_both_rolls() {
         let mut game = make_game();
         game.set_turn_mode(TurnMode::Regular);
         game.home_playing = true;
@@ -638,15 +627,14 @@ mod tests {
         let mut step = StepMoveDodge::new("fail".into());
         step.dodge_roll = 1;
         let out = step.start(&mut game, &mut GameRng::new(0));
-        let rolls: Vec<_> = out.events.iter()
-            .filter_map(|e| match e { ffb_model::events::GameEvent::DodgeRoll { roll, rerolled, .. } => Some((*roll, *rerolled)), _ => None })
+        let rolls: Vec<_> = game.report_list.get_reports().iter()
+            .filter_map(|r| (r.as_ref() as &dyn std::any::Any).downcast_ref::<ReportDodgeRoll>())
+            .map(|r| (r.base.roll, r.base.re_rolled))
             .collect();
-        let reports = game.report_list.get_reports().iter()
-            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::DODGE_ROLL).count();
-        assert_eq!(reports, 2, "Dodge skill re-roll: two dodge reports");
-        assert_eq!(rolls.len(), 2, "{:?}", out.events);
+        assert_eq!(rolls.len(), 2, "Dodge skill re-roll: two dodge reports");
         assert_eq!(rolls[0], (1, false));
         assert!(rolls[1].1);
+        assert!(!out.events.iter().any(|e| matches!(e, ffb_model::events::GameEvent::DodgeRoll { .. })));
     }
 
     /// Java bb2016: `if (!fReRollUsed && reRolledAction != DODGE)` — the Diving Tackle

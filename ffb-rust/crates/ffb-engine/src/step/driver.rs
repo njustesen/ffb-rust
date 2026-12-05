@@ -1468,6 +1468,64 @@ impl DriverGameState {
                         });
                     }
                 }
+                // FINISH_BACKLOG R2.2b: one event per report for these five; the hand-built emits
+                // missed whole editions (bb2016 Right Stuff, bb2016 / bb2025 Blitz, regeneration
+                // outside the apothecary path, special effects that report without a die).
+                ReportId::DODGE_ROLL => {
+                    // Both shapes (bb2016's and the mixed one) carry the same skill-roll base. The
+                    // steps' hand-built events re-fired on the Diving Tackle re-evaluation, which
+                    // Java does not report again (dwarf bb2025: 3 events for 1 report).
+                    let base = any.downcast_ref::<ffb_model::report::mixed::report_dodge_roll::ReportDodgeRoll>()
+                        .map(|r| &r.base)
+                        .or_else(|| any.downcast_ref::<ffb_model::report::bb2016::report_dodge_roll::ReportDodgeRoll>().map(|r| &r.base));
+                    if let Some(b) = base {
+                        out.push(GameEvent::DodgeRoll {
+                            player_id: b.player_id.clone().unwrap_or_default(),
+                            target: b.minimum_roll,
+                            roll: b.roll,
+                            success: b.successful,
+                            rerolled: b.re_rolled,
+                        });
+                    }
+                }
+                ReportId::RIGHT_STUFF_ROLL => {
+                    if let Some(r) = any.downcast_ref::<ffb_model::report::report_right_stuff_roll::ReportRightStuffRoll>() {
+                        out.push(GameEvent::RightStuffRoll {
+                            player_id: r.base.player_id.clone().unwrap_or_default(),
+                            roll: r.base.roll,
+                            success: r.base.successful,
+                        });
+                    }
+                }
+                ReportId::REGENERATION_ROLL => {
+                    if let Some(r) = any.downcast_ref::<ffb_model::report::report_regeneration_roll::ReportRegenerationRoll>() {
+                        out.push(GameEvent::RegenerationRoll {
+                            player_id: r.base.player_id.clone().unwrap_or_default(),
+                            roll: r.base.roll,
+                            success: r.base.successful,
+                        });
+                    }
+                }
+                ReportId::SPELL_EFFECT_ROLL => {
+                    if let Some(r) = any.downcast_ref::<ffb_model::report::report_special_effect_roll::ReportSpecialEffectRoll>() {
+                        out.push(GameEvent::SpellEffectRoll { roll: r.roll });
+                    }
+                }
+                ReportId::BLITZ_ROLL => {
+                    if let Some(r) = any.downcast_ref::<ffb_model::report::mixed::report_blitz_roll::ReportBlitzRoll>() {
+                        out.push(GameEvent::BlitzRoll {
+                            team_id: r.team_id.clone().unwrap_or_default(),
+                            roll: r.roll,
+                            limit: r.amount,
+                        });
+                    }
+                }
+                ReportId::KICKOFF_PITCH_INVASION => {
+                    // bb2016's per-player report keeps its own KickoffPitchInvasionBb2016 event.
+                    if let Some(r) = any.downcast_ref::<ffb_model::report::mixed::report_kickoff_pitch_invasion::ReportKickoffPitchInvasion>() {
+                        out.push(GameEvent::KickoffPitchInvasion { home_roll: r.roll_home, away_roll: r.roll_away });
+                    }
+                }
                 ReportId::LOOK_INTO_MY_EYES_ROLL => {
                     if let Some(r) = any.downcast_ref::<ReportLookIntoMyEyesRoll>() {
                         out.push(GameEvent::LookIntoMyEyesRoll {
@@ -2132,6 +2190,27 @@ mod tests {
             GameEvent::ConfusionRoll { player_id: "home_03".into(), roll: 1, confused: true },
             GameEvent::ConfusionRoll { player_id: "home_03".into(), roll: 5, confused: false },
         ]);
+    }
+
+    /// R2.2b: Right Stuff, regeneration, special effect, Blitz and (mixed) pitch-invasion reports
+    /// each become one event.
+    #[test]
+    fn five_roll_reports_become_events() {
+        use ffb_model::report::report_right_stuff_roll::ReportRightStuffRoll;
+        use ffb_model::report::report_regeneration_roll::ReportRegenerationRoll;
+        use ffb_model::report::mixed::report_blitz_roll::ReportBlitzRoll;
+        use ffb_model::report::mixed::report_kickoff_pitch_invasion::ReportKickoffPitchInvasion;
+        let mut gs = new_game(1);
+        gs.reports_evented = gs.game.report_list.size();
+        gs.game.report_list.add(ReportRightStuffRoll::new(Some("away_02".into()), false, 1, 2, false, vec![]));
+        gs.game.report_list.add(ReportRegenerationRoll::new(Some("home_04".into()), true, 5, 4, false, vec![]));
+        gs.game.report_list.add(ReportBlitzRoll::new(Some("home".into()), 3, 4));
+        gs.game.report_list.add(ReportKickoffPitchInvasion::new(2, 6, 1, vec![]));
+        let evs = gs.drain_report_events();
+        assert!(evs.contains(&GameEvent::RightStuffRoll { player_id: "away_02".into(), roll: 1, success: false }), "{evs:?}");
+        assert!(evs.contains(&GameEvent::RegenerationRoll { player_id: "home_04".into(), roll: 5, success: true }));
+        assert!(evs.contains(&GameEvent::BlitzRoll { team_id: "home".into(), roll: 4, limit: 3 }));
+        assert!(evs.contains(&GameEvent::KickoffPitchInvasion { home_roll: 2, away_roll: 6 }));
     }
 
     /// R2.2b: one ArgueTheCall event per argue report, whichever step wrote it (Java writes

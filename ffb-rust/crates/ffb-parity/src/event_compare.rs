@@ -24,6 +24,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("argueTheCall", "argueTheCall"),
     // R2.2b: bb2016's Dodge-skill re-roll dropped the first roll's event.
     ("dodgeRoll", "dodgeRoll"),
+    // R2.2b: bridged from the report (bb2016 / bb2025 had no event).
+    ("blitzRoll", "blitzRoll"),
     ("bloodLustRoll", "bloodLustRoll"),
     ("bombOutOfBounds", "bombOutOfBounds"),
     ("catchRoll", "catchRoll"),
@@ -47,6 +49,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("jumpUpRoll", "jumpUpRoll"),
     ("kickoffDodgySnack", "kickoffDodgySnack"),
     ("kickoffOfficiousRef", "kickoffOfficiousRef"),
+    // R2.2b: the mixed report is bridged; bb2016 keeps its own per-player event variant.
+    ("kickoffPitchInvasion|kickoffPitchInvasionBb2016", "kickoffPitchInvasion"),
     ("kickoffResultEvent", "kickoffResult"),
     ("kickoffRiot", "kickoffRiot"),
     ("kickoffScatter", "kickoffScatter"),
@@ -64,6 +68,9 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("reRoll", "reRoll"),
     ("receiveChoice", "receiveChoice"),
     ("refereeSpotsFoul", "referee"),
+    // R2.2b: bridged from the reports (bb2016 Right Stuff, some regeneration paths had none).
+    ("regenerationRoll", "regenerationRoll"),
+    ("rightStuffRoll", "rightStuffRoll"),
     // R2.2b: kickoff gust, missed pass and bomb bounce scattered with no event.
     ("scatterBall", "scatterBall"),
     ("selectBlitzTarget", "selectBlitzTarget"),
@@ -72,6 +79,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     // ones from the reports, landing in another apply; removed, the bridge alone is Java's set.
     ("skillUse", "skillUse"),
     ("solidDefenceRoll", "solidDefenceRoll"),
+    // R2.2b: bridged from ReportSpecialEffectRoll.
+    ("spellEffectRoll", "spellEffectRoll"),
     ("standUpRoll", "standUpRoll"),
     ("startHalf", "startHalf"),
     ("throwIn", "throwIn"),
@@ -82,13 +91,16 @@ pub const PAIRS: &[(&str, &str)] = &[
 /// Same-named kinds whose counts differ from Java's reports in the sample. "R2.2b" = still open
 /// in FINISH_BACKLOG R2.2b (a Rust emit gap to fix, or not 1:1 by design, to be decided per kind).
 pub const NOT_PAIRED: &[(&str, &str)] = &[
-    ("animalSavagery", "R2.2b"), ("blitzRoll", "R2.2b"),
+    ("animalSavagery", "R2.2b"),
     // Not 1:1 by design: the event is one per block ACTION (the coverage census counts block
     // actions with it); Java writes ReportBlock on every roll, re-rolls included.
     ("block", "one event per block action; Java reports every roll"),
-    ("pushback", "R2.2b"), ("regenerationRoll", "R2.2b"), ("rightStuffRoll", "R2.2b"),
-    ("scatterPlayer", "R2.2b"), ("secretWeaponBan", "R2.2b"),
-("spellEffectRoll", "R2.2b"), ("winningsRoll", "R2.2b"),
+    // Not 1:1 by design: one event per push; Java's ReportPushback marks only special push modes.
+    ("pushback", "one event per push; Java reports special push modes only"),
+    ("scatterPlayer", "R2.2b"),
+    // Not 1:1 by design: one event per banned player; Java's report lists every rolled weapon.
+    ("secretWeaponBan", "one event per banned player; one Java report lists all"),
+    ("winningsRoll", "R2.2b"),
 ];
 
 #[derive(Debug)]
@@ -117,9 +129,12 @@ pub fn compare_events(seed: u64, edition: &str, home: &str, away: &str) -> Optio
     Some(compare_counts(&events, &reports))
 }
 
+/// An event entry may name several kinds joined by `|`; their counts are summed (one Java report
+/// id that Rust splits by edition, e.g. bb2016's per-player pitch invasion).
 pub fn compare_counts(events: &HashMap<String, usize>, reports: &HashMap<String, usize>) -> EventCompare {
     let differ = PAIRS.iter()
-        .map(|(e, r)| (*e, events.get(*e).copied().unwrap_or(0), reports.get(*r).copied().unwrap_or(0)))
+        .map(|(e, r)| (*e, e.split('|').map(|k| events.get(k).copied().unwrap_or(0)).sum::<usize>(),
+                       reports.get(*r).copied().unwrap_or(0)))
         .filter(|(_, a, b)| a != b)
         .collect();
     EventCompare { differ }
@@ -146,7 +161,16 @@ mod tests {
     #[test]
     fn a_kind_is_paired_or_listed_never_both() {
         for (e, _) in PAIRS {
-            assert!(!NOT_PAIRED.iter().any(|(n, _)| n == e), "{e}");
+            for k in e.split('|') {
+                assert!(!NOT_PAIRED.iter().any(|(n, _)| *n == k), "{k}");
+            }
         }
+    }
+
+    #[test]
+    fn a_split_kind_is_summed() {
+        let reports = m(&[("kickoffPitchInvasion", 2)]);
+        let c = compare_counts(&m(&[("kickoffPitchInvasion", 1), ("kickoffPitchInvasionBb2016", 1)]), &reports);
+        assert!(c.differ.is_empty(), "{:?}", c.differ);
     }
 }

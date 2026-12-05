@@ -323,12 +323,9 @@ pub fn handle_regeneration_with_state(
                 rerolled,
                 Vec::new(),
             ));
-            let event = ffb_model::events::GameEvent::RegenerationRoll {
-                player_id: player_id.to_string(),
-                roll,
-                success: successful,
-            };
-            return (successful, Some(event));
+            // The RegenerationRoll event is bridged from this report by the driver (FINISH_BACKLOG
+            // R2.2b), so every regeneration roll gets one, whichever caller drops the second value.
+            return (successful, None);
         }
     }
     (false, None)

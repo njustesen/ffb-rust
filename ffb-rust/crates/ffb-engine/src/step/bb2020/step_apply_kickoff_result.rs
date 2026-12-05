@@ -872,8 +872,8 @@ impl StepApplyKickoffResult {
             roll_home, roll_away, affected.len() as i32, affected,
         ));
         // client-only: setAnimation(KICKOFF_PITCH_INVASION)
-        let mut out = StepOutcome::next()
-            .with_event(GameEvent::KickoffPitchInvasion { home_roll: roll_home, away_roll: roll_away });
+        // The KickoffPitchInvasion event is bridged from the report (FINISH_BACKLOG R2.2b).
+        let mut out = StepOutcome::next();
         for ev in stun_events { out = out.with_event(ev); }
         // Java: `dropPlayer` published INJURY_RESULT per Ball & Chain victim; the kickoff
         // sequence's APOTHECARY(HOME)/(AWAY) steps consume and apply it. Same idiom as the

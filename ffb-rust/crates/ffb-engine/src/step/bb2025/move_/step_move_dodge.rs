@@ -539,13 +539,7 @@ impl StepMoveDodge {
         }
         // Emit one GameEvent per resolved roll (monolith parity: initial roll and
         // re-rolled resolution each produce their own DodgeRoll event).
-        let roll_event = ffb_model::events::GameEvent::DodgeRoll {
-            player_id: player_id.clone().unwrap_or_default(),
-            target: minimum_roll,
-            roll: self.dodge_roll,
-            success: successful,
-            rerolled: re_rolled,
-        };
+        // The DodgeRoll event is bridged from the ReportDodgeRoll (FINISH_BACKLOG R2.2b).
 
         if successful {
             // Java bb2025 StepMoveDodge (the success branch, :439-475): when the dodge SUCCEEDS
@@ -669,7 +663,7 @@ impl StepMoveDodge {
                             use ffb_model::model::re_rolled_action::ReRolledAction;
                             self.re_roll_state.re_rolled_action = Some(ReRolledAction::new("DODGE"));
                             self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
-                            return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);
+                            return StepOutcome::cont().with_prompt(prompt);
                         }
                     }
                     // Reaching here: DT can't flip it, BT saved it, or no re-roll available —
@@ -691,7 +685,6 @@ impl StepMoveDodge {
                 }
             }
             StepOutcome::next()
-                .with_event(roll_event)
                 .publish(StepParameter::ReRollUsed(self.re_roll_used || re_rolled))
                 .publish(StepParameter::UsingBreakTackle(self.using_break_tackle))
         } else {
@@ -734,7 +727,7 @@ impl StepMoveDodge {
                     //   showDialog(DialogSkillUseParameter(pid, modifyingSkill, 0)); WAITING }` —
                     // Incorporeal is offered BEFORE the Dodge skill re-roll is spent.
                     if let (Some(skill), None) = (modifying_skill, self.using_modifying_skill) {
-                        return self.modifying_skill_prompt(game, skill, 0).with_event(roll_event);
+                        return self.modifying_skill_prompt(game, skill, 0);
                     }
                     // Java: `else if (ignoreModifierSkill.isPresent()) { addReport(
                     // ReportModifiedDodgeResultSuccessful(skill)); showDialog(DialogSkillUse
@@ -742,7 +735,7 @@ impl StepMoveDodge {
                     // The Breeze is offered BEFORE the Dodge skill re-roll is spent.
                     if let Some(skill) = ignore_modifier_skill {
                         self.using_modifier_ignoring_skill = None;
-                        return self.modifying_skill_prompt(game, skill, 0).with_event(roll_event);
+                        return self.modifying_skill_prompt(game, skill, 0);
                     }
                     // Java `RollMechanic.askForReRollIfAvailable` only SETS reRolledAction +
                     // reRollSource for a skill source; the single `useReRoll` happens on the
@@ -754,7 +747,6 @@ impl StepMoveDodge {
                     self.dodge_roll = 0;
                     // Failed initial roll resolved — event goes first, re-roll events follow.
                     let mut out = self.execute_step(game, rng);
-                    out.events.insert(0, roll_event);
                     return out;
                 }
 
@@ -809,32 +801,31 @@ impl StepMoveDodge {
                     }
                     self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
                     self.dodge_roll = 0; // reset so the re-roll gets a fresh d6
-                    return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);
+                    return StepOutcome::cont().with_prompt(prompt);
                 }
                 if modifying_skill.is_some() {
                     // bb2020: dialog shown, answered null → `failDodge()` on re-entry.
-                    return self.fail_dodge(game).with_event(roll_event);
+                    return self.fail_dodge(game);
                 }
             } else if let Some(skill) = modifying_skill {
                 // Java: `else if (modifyingSkill != null) { addReport(ReportModifiedDodgeResult
                 // Successful); showDialog(DialogSkillUseParameter(pid, modifyingSkill, minimumRoll)) }`
                 // — e.g. after Incorporeal was DECLINED, the Dodge re-roll spent and the fresh die
                 // failed again.
-                return self.modifying_skill_prompt(game, skill, minimum_roll).with_event(roll_event);
+                return self.modifying_skill_prompt(game, skill, minimum_roll);
             } else if let Some(skill) = ignore_modifier_skill {
                 // Java: `else if (ignoreModifierSkill.isPresent()) { …report; showDialog(…);
                 // usingModifierIgnoringSkill = null; }`
                 self.using_modifier_ignoring_skill = None;
-                return self.modifying_skill_prompt(game, skill, 0).with_event(roll_event);
+                return self.modifying_skill_prompt(game, skill, 0);
             }
 
             // Java: if (UtilGameOption.isOptionEnabled(game, GameOptionId.STAND_FIRM_NO_DROP_ON_FAILED_DODGE))
             if game.options.is_enabled("standFirmNoDropOnFailedDodge") {
                 return StepOutcome::next()
-                    .with_event(roll_event)
                     .publish(StepParameter::EndPlayerAction(true));
             }
-            self.fail_dodge(game).with_event(roll_event)
+            self.fail_dodge(game)
         }
     }
 

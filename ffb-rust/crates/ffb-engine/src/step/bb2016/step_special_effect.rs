@@ -90,12 +90,11 @@ impl StepSpecialEffect {
         }
 
         // Java: if fRollForEffect → roll; DiceInterpreter.isSpecialEffectSuccessful
-        let mut spell_roll_event: Option<GameEvent> = None;
         let mut last_roll: i32 = 0;
         let successful = if self.roll_for_effect {
             let roll = rng.d6();
             last_roll = roll;
-            spell_roll_event = Some(GameEvent::SpellEffectRoll { roll });
+            // The SpellEffectRoll event is bridged from the report (FINISH_BACKLOG R2.2b).
             is_special_effect_successful(self.special_effect, game, &player_id, roll)
         } else {
             true
@@ -104,7 +103,6 @@ impl StepSpecialEffect {
         if !successful {
             let label = self.goto_label_on_failure.clone();
             let mut out = StepOutcome::goto(&label);
-            if let Some(ev) = spell_roll_event { out = out.with_event(ev); }
             // Java: addReport(new ReportSpecialEffectRoll(effect, playerId, roll, false))
             if let Some(effect) = self.special_effect {
                 game.report_list.add(ReportSpecialEffectRoll::new(effect, Some(player_id.clone()), last_roll, false));
@@ -113,7 +111,6 @@ impl StepSpecialEffect {
         }
 
         let mut outcome = StepOutcome::next();
-        if let Some(ev) = spell_roll_event { outcome = outcome.with_event(ev); }
 
         let effect = match self.special_effect {
             Some(e) => e,

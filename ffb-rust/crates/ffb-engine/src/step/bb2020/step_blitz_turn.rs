@@ -105,8 +105,9 @@ impl StepBlitzTurn {
                     is_blitz_move: false,
                     block_targets: vec![],
                 });
+                // The BlitzRoll event is bridged from the report (FINISH_BACKLOG R2.2b).
+                let _ = (blitzing_team_id, roll, limit);
                 return StepOutcome::next()
-                    .with_event(GameEvent::BlitzRoll { team_id: blitzing_team_id, roll, limit })
                     .push_seq(self_seq).push_seq(select_seq);
             }
         }
