@@ -300,6 +300,34 @@ fn send_added_players(game_state: &mut GameState, before: &mut Game, after: &Gam
     }
 }
 
+/// Java `ServerCommunication.sendRemovePlayer(gameState, playerId)`: a player that left a team
+/// (bb2025 `StepBuyInducements.addStarPlayers`: a star the other team hires too, unless both may
+/// field it) goes to every session as `serverRemovePlayer`. `before` (the clients' game) gets what
+/// `ClientCommandHandlerRemovePlayer` does with it: off the field model, off its team, its player
+/// result removed.
+fn send_removed_players(game_state: &mut GameState, before: &mut Game, after: &Game, session_manager: &Mutex<SessionManager>) {
+    for home in [true, false] {
+        let (b, a) = if home { (&before.team_home, &after.team_home) } else { (&before.team_away, &after.team_away) };
+        let removed: Vec<String> = b.players.iter().filter(|p| !a.has_player(&p.id)).map(|p| p.id.clone()).collect();
+        for player_id in removed {
+            let mut o = serde_json::Map::new();
+            o.insert("netCommandId".into(), "serverRemovePlayer".into());
+            o.insert("commandNr".into(), game_state.generate_command_nr().into());
+            o.insert("playerId".into(), player_id.clone().into());
+            let text = client_form(serde_json::Value::Object(o)).to_string();
+            {
+                let sm = session_manager.lock().unwrap();
+                sm.send_home_and_spectators(game_state.get_id(), &text);
+                sm.send_away(game_state.get_id(), &text);
+            }
+            before.field_model.remove_player(&player_id);
+            let team = if home { &mut before.team_home } else { &mut before.team_away };
+            team.players.retain(|p| p.id != player_id);
+            before.game_result.team_result_mut(home).player_results.remove(&player_id);
+        }
+    }
+}
+
 /// Java `ServerCommunication.sendAddPlayer(gameState, teamId, player, playerState, playerResult)`
 /// for a player of the current game (the talk commands `/stat` and `/skill` send the changed
 /// player this way); the clients' copy (`synced`) gets what their handler does with it.
@@ -386,6 +414,8 @@ fn sync_to(game_state: &mut GameState, after: Game, upto: Option<usize>, session
         send_game(game_state, Some(after), session_manager);
         return;
     };
+    // Java StepBuyInducements.addStarPlayers sends the removals before the additions.
+    send_removed_players(game_state, &mut before, &after, session_manager);
     send_added_players(game_state, &mut before, &after, session_manager);
     let list = match diff(&before, &after) {
         Ok(list) => list,
@@ -491,6 +521,43 @@ mod tests {
         client_add_player(&mut before, true, raised, PlayerState::new(PS_RESERVE), &result);
         let list = diff(&before, &after).expect("the rest diffs");
         self_check(&before, &after, &list).expect("and reproduces the game");
+    }
+
+    /// bb2025 StepBuyInducements.addStarPlayers :476-481: a star the other team hires too leaves
+    /// its team; `sendRemovePlayer` reaches every session and the clients' copy drops it as
+    /// ClientCommandHandlerRemovePlayer does (field model, team, player result), so the rest
+    /// diffs.
+    #[test]
+    fn a_removed_player_travels_as_remove_player() {
+        use ffb_model::enums::Rules;
+        use ffb_model::model::player::Player;
+        use ffb_model::model::team::Team;
+        use ffb_model::model::ClientMode;
+        let mut home = Team::default();
+        home.id = "h".into();
+        home.players.push(Player { id: "h1".into(), nr: 1, ..Default::default() });
+        let mut away = Team::default();
+        away.id = "a".into();
+        away.players.push(Player { id: "aS1".into(), nr: 12, ..Default::default() });
+        let mut before = Game::new(home, away, Rules::Bb2025);
+        before.game_result.team_result_mut(false).player_result_mut("aS1");
+        let mut after = before.clone();
+        after.team_away.players.retain(|p| p.id != "aS1");
+        after.game_result.team_result_mut(false).player_results.remove("aS1");
+
+        let mut sm = SessionManager::new();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.add_session(1, 9, "Home".into(), ClientMode::PLAYER, true, vec![], tx);
+        let sm = Mutex::new(sm);
+        let mut gs = GameState::new(9);
+        send_removed_players(&mut gs, &mut before, &after, &sm);
+
+        let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("sent")).unwrap();
+        assert_eq!(sent["netCommandId"], json!("serverRemovePlayer"));
+        assert_eq!(sent["playerId"], json!("aS1"));
+        assert!(!before.team_away.has_player("aS1"));
+        assert!(before.game_result.team_result(false).player_result("aS1").is_none());
+        diff(&before, &after).expect("the rest diffs");
     }
 
     #[test]

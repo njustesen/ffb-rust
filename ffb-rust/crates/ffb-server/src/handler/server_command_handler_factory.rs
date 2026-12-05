@@ -1390,11 +1390,22 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
                 .map(|i| ffb_engine::action::InducementPurchase { id: i.type_id, count: i.value as u32 })
                 .collect();
             purchases.sort_by(|a, b| a.id.cmp(&b.id));
-            // The command's star-player / mercenary position ids are not forwarded yet: the server
-            // has no serverAddPlayer for the hired players (HARDENING_BACKLOG §Q2.8), so nobody is hired.
+            // The hired stars and mercenaries (the sync sends them as serverAddPlayer, and a
+            // double-hired star's removal as serverRemovePlayer). Java initFrom reads the
+            // mercenaries only when both arrays are provided; a skill name the factory does not
+            // know ("" for none) is null. The infamous staff (`staffPositionIds`) are not
+            // forwarded yet (FINISH_BACKLOG R5.2d2).
+            let (mercenary_position_ids, mercenary_skills) =
+                if c.mercenary_position_ids.is_empty() || c.mercenary_skill_ids.is_empty() {
+                    (vec![], vec![])
+                } else {
+                    let skills = c.mercenary_skill_ids.iter().map(|name| parse_skill_id(name)).collect();
+                    (c.mercenary_position_ids.clone(), skills)
+                };
             Ok(Action::BuyInducements {
                 home: side == TeamSide::Home, purchases,
-                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+                star_player_position_ids: c.star_player_position_ids.clone(),
+                mercenary_position_ids, mercenary_skills,
             })
         }
 
@@ -1738,6 +1749,22 @@ mod tests {
         let r = decode(serde_json::json!({"netCommandId": "clientUseReRoll", "reRolledAction": "dodge",
             "reRollSource": "Bribery and Corruption"}), TeamSide::Home);
         assert!(r.is_err(), "{r:?}");
+    }
+
+    /// Java ClientCommandBuyInducements.initFrom :138-148 -> StepBuyInducements.handleTeamInducements:
+    /// the star and mercenary position ids reach the step (mercenary skills by name, "" = none).
+    #[test]
+    fn buy_inducements_forwards_the_hired_players() {
+        let r = decode(serde_json::json!({"netCommandId": "clientBuyInducements", "teamId": "a",
+            "availableGold": 300000, "starPlayerPositionIds": ["griff"],
+            "mercenaryPositionIds": ["lineman", "blitzer"], "mercenarySkills": ["", "Block"]}), TeamSide::Away);
+        let Ok(Action::BuyInducements { home, star_player_position_ids, mercenary_position_ids, mercenary_skills, .. }) = r else {
+            panic!("{r:?}");
+        };
+        assert!(!home);
+        assert_eq!(star_player_position_ids, vec!["griff".to_string()]);
+        assert_eq!(mercenary_position_ids, vec!["lineman".to_string(), "blitzer".to_string()]);
+        assert_eq!(mercenary_skills, vec![None, Some(SkillId::Block)]);
     }
 
     /// §Q3.7 Java UtilServerPlayerMove.isValidMove: only a move from the acting player's own

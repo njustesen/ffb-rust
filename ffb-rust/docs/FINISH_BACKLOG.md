@@ -766,8 +766,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     bb2025 seed 1000085); emitted on every exit now. Tests from the Java for each. Gate: smoke
     15 + vampire, goblin, ogre, khemri, undead × three editions × 3 seeds = 60 games, all four
     verdicts identical (seeds 1000096-1000155).
-  - [ ] **R5.2d** the dialogs never produced, the ModelChange kinds, hired stars and
-    mercenaries forwarded, `ServerCommandModelSync.transform(rules)`.
+  - [x] **R5.2d1** hired stars and mercenaries (12-05): the server decodes the command's star
+    and mercenary position ids (mercenary skills by name, "" = none, both arrays or neither as
+    Java's `initFrom`) into the step's hire lists; the engine already hires them and the sync
+    already sent added players as `serverAddPlayer`. New: a player that leaves a team (a star
+    the other side hires too, `addStarPlayers` :476-481) goes out as `serverRemovePlayer`
+    before the additions, and the clients' copy drops it as `ClientCommandHandlerRemovePlayer`
+    does. Tests: the decode, the removal and the diff after it.
+  - [ ] **R5.2d2** infamous staff: `Action::BuyInducements` has no staff list and bb2025
+    `StepBuyInducements.addStaff` (:495-552, `ReportDoubleHiredStaff`, ALLOW_STAFF_ON_BOTH_TEAMS)
+    is not ported; the decode drops `staffPositionIds`. Adding the field touches ~25 sites
+    (agents, decision records).
+  - [ ] **R5.2d3** the dialogs never produced, the ModelChange kinds,
+    `ServerCommandModelSync.transform(rules)`.
 - [x] **R5.3 Turn timer.** `util/util_server_timer.rs` is three no-ops: turn timer, timeout
   possible, illegal procedure, time in the game state. Split 12-05 (25 Java call sites in 17
   files), closed 12-05 (a, b, c):
