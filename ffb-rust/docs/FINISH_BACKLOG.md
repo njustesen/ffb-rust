@@ -242,8 +242,10 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
   on the part, the smoke on a freshly built harness jar (copied to `D:/ffb_star/bin/`):
   **R2.1a TurnData done** (` td` part, jar `ffb-ai-r21a.jar`, smoke 30/30); **R2.1b
   TeamResult done** (` tr`, `ffb-ai-r21b.jar`, 30/30); **R2.1c PlayerResult done** (`,r` on each
-  player part, `ffb-ai-r21c.jar`, 35/35; send-to-box-by id left out, ids differ). Next R2.1d
-  InducementSet cards / stars / prayers, then Game, ActingPlayer, FieldModel, Player. Add what it omits, both sides (`crates/ffb-model/src/util/
+  player part, `ffb-ai-r21c.jar`, 35/35; send-to-box-by id left out, ids differ); **R2.1d
+  cards / stars / prayers done** (` ic`, 35/35); **R2.1e Game fields done** (` g`, jar
+  `ffb-ai-r21e.jar`): found Rust's `home_first_offense` default `true` vs Java's `false`
+  (every start hash differed), fixed, 30/30. Next R2.1f ActingPlayer, then FieldModel, Player. Add what it omits, both sides (`crates/ffb-model/src/util/
   state_hash.rs`, `ParityRunner.java` `recordStep`):
   - TurnData: ttm / ktm / bomb / punt / secureTheBall / reRoll used, coachBanned, turnStarted,
     firstTurnAfterKickoff, singleUseReRolls, the one-drive re-roll buckets, wandering
