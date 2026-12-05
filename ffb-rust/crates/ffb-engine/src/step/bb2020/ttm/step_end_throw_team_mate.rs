@@ -72,7 +72,7 @@ impl Step for StepEndThrowTeamMate {
                     pushes: vec![seq],
                     published: vec![],
                     prompt: None,
-                    clear_stack: false, push_self: false
+                    clear_stack: false, push_self: false, cleanup_to_label: None
                 };
             }
             _ => {}

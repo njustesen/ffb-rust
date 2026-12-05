@@ -432,29 +432,39 @@ pub struct StepOutcome {
     /// followed by pushing a sub-sequence — the step re-runs after the sequence finishes.
     /// Only meaningful with `StepAction::NextStep`.
     pub push_self: bool,
+    /// Java `GameState.cleanupStepStack(label)`, applied by the driver before `pushes` (after
+    /// `clear_stack`): pop steps until one with this label is on top; if none has it, the stack
+    /// is left as it was.
+    pub cleanup_to_label: Option<String>,
 }
 
 impl StepOutcome {
     pub fn next() -> Self {
-        StepOutcome { action: StepAction::NextStep, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false }
+        StepOutcome { action: StepAction::NextStep, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None }
     }
     pub fn cont() -> Self {
-        StepOutcome { action: StepAction::Continue, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false }
+        StepOutcome { action: StepAction::Continue, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None }
     }
     /// Java `getResult().setNextAction(StepAction.NEXT_STEP_AND_REPEAT)`: advance to the next
     /// step in the sequence AND re-deliver the command that produced this outcome to it
     /// (Java's `StepCommandStatus.SKIP_STEP` leaves the received command unconsumed).
     pub fn next_and_repeat() -> Self {
-        StepOutcome { action: StepAction::NextStepAndRepeat, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false }
+        StepOutcome { action: StepAction::NextStepAndRepeat, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None }
     }
     pub fn goto(label: &str) -> Self {
-        StepOutcome { action: StepAction::GotoLabel, goto_label: Some(label.to_owned()), published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false }
+        StepOutcome { action: StepAction::GotoLabel, goto_label: Some(label.to_owned()), published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None }
     }
     pub fn repeat() -> Self {
-        StepOutcome { action: StepAction::Repeat, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false }
+        StepOutcome { action: StepAction::Repeat, goto_label: None, published: Vec::new(), pushes: Vec::new(), events: Vec::new(), prompt: None, clear_stack: false, push_self: false, cleanup_to_label: None }
     }
     /// Mark this outcome to clear the entire step stack before pushing sub-sequences.
     /// Java: `getGameState().getStepStack().clear()`.
+    /// Java `getGameState().cleanupStepStack(label)`.
+    pub fn with_cleanup_step_stack(mut self, label: &str) -> Self {
+        self.cleanup_to_label = Some(label.to_owned());
+        self
+    }
+
     pub fn with_clear_stack(mut self) -> Self {
         self.clear_stack = true;
         self

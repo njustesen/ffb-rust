@@ -913,6 +913,18 @@ impl DriverStepStack {
     /// Java: `StepStack.clear()`.
     pub fn clear(&mut self) { self.steps.clear(); }
 
+    /// Java `GameState.cleanupStepStack(pGotoLabel)`: pop until the top step carries the label;
+    /// if no step does, push every popped step back (the stack is unchanged).
+    pub fn cleanup_step_stack(&mut self, label: &str) {
+        if label.is_empty() {
+            return;
+        }
+        match self.steps.iter().rposition(|e| e.label.as_deref() == Some(label)) {
+            Some(i) => self.steps.truncate(i + 1),
+            None => {}
+        }
+    }
+
     pub fn goto_label(&mut self, label: &str) -> Result<(), String> {
         while let Some(top) = self.steps.last() {
             if top.label.as_deref() == Some(label) { return Ok(()); }
@@ -1631,6 +1643,16 @@ impl DriverGameState {
         if let Some(ir) = entry.step.shared_injury_result_mut().map(|ir| ir.clone()) {
             self.stack.sync_injury_result(&ir);
         }
+        // Java: a step that calls `getStepStack().clear()` (StepResetToMove, Look Into My Eyes'
+        // blitz cancel, StepSelectBlitzTarget's end turn, StepEndThenIStartedBlastin) or
+        // `cleanupStepStack(label)` (StepEndKickTeamMate) does so before pushing its sequence.
+        // The driver ignored `clear_stack` until 2026-12-05 (R4.6b).
+        if outcome.clear_stack {
+            self.stack.clear();
+        }
+        if let Some(label) = outcome.cleanup_to_label.take() {
+            self.stack.cleanup_step_stack(&label);
+        }
         for seq in outcome.pushes.drain(..) {
             // Java bb2020 / bb2025 `StepPass(GameState)`: `pGameState.setPassState(new PassState())`
             // -- building a pass sequence forgets PassState.usingBlastIt.
@@ -2066,6 +2088,27 @@ mod tests {
         assert_eq!(stack.len(), 2);
         stack.clear();
         assert!(stack.is_empty());
+    }
+
+    /// Java GameState.cleanupStepStack:330-343: pop until the labelled step is on top; with no
+    /// such step every popped step goes back.
+    #[test]
+    fn cleanup_step_stack_pops_to_the_label_or_restores() {
+        let entry = |label: Option<&str>| {
+            let mut e = DriverStepEntry::new(Box::new(NoOpStep(StepId::NoOp)));
+            e.label = label.map(|l| l.to_owned());
+            e
+        };
+        let mut stack = DriverStepStack::new();
+        stack.push(entry(None));
+        stack.push(entry(Some("END_MOVING")));
+        stack.push(entry(None));
+        stack.push(entry(None));
+        stack.cleanup_step_stack("END_MOVING");
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack.peek().unwrap().label.as_deref(), Some("END_MOVING"));
+        stack.cleanup_step_stack("NOWHERE");
+        assert_eq!(stack.len(), 2);
     }
 
     #[test]

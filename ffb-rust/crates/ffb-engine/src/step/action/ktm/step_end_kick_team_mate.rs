@@ -3,8 +3,10 @@
 /// Final cleanup step of the KTM sequence. Resets the kicked player to their original
 /// position if the sequence was aborted before they landed. Clears pass_coordinate.
 ///
-/// Stub: EndPlayerAction/Select sequence push omitted pending generator integration.
-/// Stub: cleanupStepStack(END_MOVING) omitted.
+/// Then `cleanupStepStack(END_MOVING)` and the game's EndPlayerAction sequence (feeding allowed,
+/// end player action, END_TURN); a CLIENT_ACTING_PLAYER pushes the Select sequence and repeats.
+/// Java builds both through the game's SequenceGeneratorFactory: bb2016's generators for BB2016
+/// (the only edition whose sequences contain this step), the bb2025 classes otherwise.
 use ffb_model::enums::PlayerState;
 use ffb_model::model::game::Game;
 use ffb_model::types::FieldCoordinate;
@@ -54,9 +56,8 @@ impl Step for StepEndKickTeamMate {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         match action {
-            // Java: CLIENT_ACTING_PLAYER → push Select, NEXT_STEP_AND_REPEAT
-            // Stub: Select sequence not yet translated; return NextStep.
-            Action::ActivatePlayer { .. } => StepOutcome::next(),
+            // Java :105-110: CLIENT_ACTING_PLAYER → Select.pushSequence(false), NEXT_STEP_AND_REPEAT.
+            Action::ActivatePlayer { .. } => StepOutcome::next_and_repeat().push_seq(Self::select_sequence(game)),
             _ => self.execute_step(game),
         }
     }
@@ -99,7 +100,8 @@ impl StepEndKickTeamMate {
         crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         // Java: game.setPassCoordinate(null)
         game.pass_coordinate = None;
-        // Java: game.getFieldModel().setRangeRuler(null) — not yet implemented, skip.
+        // Java: game.getFieldModel().setRangeRuler(null)
+        game.field_model.range_ruler = None;
 
         // Java: reset thrown/kicked player if sequence was aborted before landing
         if let (Some(ref kicked_id), Some(coord), Some(state)) = (
@@ -116,8 +118,38 @@ impl StepEndKickTeamMate {
             }
         }
 
-        // Java: cleanupStepStack(END_MOVING) + pushSequence(EndPlayerAction) — stub: omitted.
+        // Java :134-138: cleanupStepStack(END_MOVING), then EndPlayerAction(true, true, fEndTurn).
         StepOutcome::next()
+            .with_cleanup_step_stack(crate::step::generator::sequence::labels::END_MOVING)
+            .push_seq(self.end_player_action_sequence(game))
+    }
+
+    fn end_player_action_sequence(&self, game: &Game) -> Vec<crate::step::framework::SequenceStep> {
+        if game.rules == ffb_model::enums::Rules::Bb2016 {
+            use crate::step::generator::bb2016::end_player_action::{EndPlayerAction, EndPlayerActionParams};
+            EndPlayerAction::build_sequence(&EndPlayerActionParams {
+                feeding_allowed: true, end_player_action: true, end_turn: self.end_turn,
+            })
+        } else {
+            use crate::step::generator::bb2025::EndPlayerAction;
+            use crate::step::generator::bb2025::end_player_action::EndPlayerActionParams;
+            EndPlayerAction::build_sequence(&EndPlayerActionParams {
+                feeding_allowed: true, end_player_action: true, end_turn: self.end_turn,
+                check_forgo: false, rules: game.rules,
+            })
+        }
+    }
+
+    fn select_sequence(game: &Game) -> Vec<crate::step::framework::SequenceStep> {
+        if game.rules == ffb_model::enums::Rules::Bb2016 {
+            use crate::step::generator::bb2016::Select;
+            use crate::step::generator::bb2016::select::SelectParams;
+            Select::build_sequence(&SelectParams { update_persistence: false })
+        } else {
+            use crate::step::generator::bb2025::Select;
+            use crate::step::generator::bb2025::select::SelectParams;
+            Select::build_sequence(&SelectParams { update_persistence: false, is_blitz_move: false, rules: game.rules, ..Default::default() })
+        }
     }
 }
 
@@ -193,6 +225,24 @@ mod tests {
         step.start(&mut game, &mut GameRng::new(0));
         // Coordinate should NOT be changed
         assert_eq!(game.field_model.player_coordinate("k3"), Some(original_coord));
+    }
+
+    /// Java StepEndKickTeamMate:134-138: cleanupStepStack(END_MOVING) and the EndPlayerAction
+    /// sequence; :105-110: CLIENT_ACTING_PLAYER pushes Select and repeats the command.
+    #[test]
+    fn ends_the_player_action_and_selects_on_a_new_activation() {
+        let mut game = make_game();
+        game.rules = Rules::Bb2016;
+        let mut step = StepEndKickTeamMate::new();
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.cleanup_to_label.as_deref(), Some("END_MOVING"));
+        // bb2016 EndPlayerAction: INIT_FEEDING, END_FEEDING.
+        assert!(out.pushes.iter().flatten().any(|s| s.step_id == StepId::InitFeeding), "{:?}", out.pushes);
+        let out = step.handle_command(&Action::ActivatePlayer {
+            player_id: "p".into(), player_action: crate::action::PlayerActionChoice::Move, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStepAndRepeat);
+        assert!(out.pushes.iter().flatten().any(|s| s.step_id == StepId::InitSelecting));
     }
 
     #[test]
