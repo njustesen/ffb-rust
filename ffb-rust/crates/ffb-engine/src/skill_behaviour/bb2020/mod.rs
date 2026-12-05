@@ -1,3 +1,4 @@
+pub mod animal_savagery_behaviour;
 pub mod blood_lust_behaviour;
 pub mod bone_head_behaviour;
 pub mod catch_behaviour;

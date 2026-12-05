@@ -212,6 +212,7 @@ impl SkillRegistry {
         crate::skill_behaviour::bb2020::swoop_behaviour::SwoopBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2020::throw_team_mate_behaviour::ThrowTeamMateBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2020::pass_behaviour::PassBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2020::animal_savagery_behaviour::AnimalSavageryBehaviour::register_into(&mut reg);
         UnchannelledFuryBehaviour::register_into(&mut reg);
         // Java has its own `skillbehaviour/bb2020/SneakyGitBehaviour` (@RulesCollection BB2020)
         // whose StepEjectPlayer modifier is byte-identical to the BB2025 one — it is the ONLY
@@ -461,9 +462,9 @@ mod tests {
     }
 
     #[test]
-    fn bb2020_registry_has_thirty_five_entries() {
+    fn bb2020_registry_has_thirty_six_entries() {
         let reg = SkillRegistry::build_bb2020();
-        assert_eq!(reg.len(), 35, "BB2020 registry should have 35 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + UnchannelledFury + Swoop + ThrowTeamMate + Pass + 5 stat increases)");
+        assert_eq!(reg.len(), 36, "BB2020 registry should have 36 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + UnchannelledFury + Swoop + ThrowTeamMate + Pass + AnimalSavagery + 5 stat increases)");
     }
 
     #[test]
