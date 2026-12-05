@@ -463,7 +463,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     the bb2016 class (`89089d5ba`; the bb2025 stub container removed); Shadowing, all editions
     (`c84dbf867`; bb2020 / bb2016 registered the bb2025 stub before); Swoop, all editions
     (`4825ce8aa`; bb2016's class is new: Rust ran the bb2020 body there, Java swoops square by
-    square; no bb2016 team fields Swoop, held by 4 unit tests until R3.7). Rows still inline in an edition's own step:
+    square; no bb2016 team fields Swoop, held by 4 unit tests until R3.7); Throw Team-Mate, all
+    editions (`c11de9587`; bb2020 / bb2016 had no registration). Rows still inline in an edition's own step:
     bb2016 Tentacles, bb2016 StepEjectPlayer (Sneaky Git), bb2016 Foul Appearance, the
     StepFoulAppearanceMultiple hook (bb2020 / bb2025). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
     with `--coverage-bias 1` when no drafted team fields it) plus vampire / negatrait cells.
