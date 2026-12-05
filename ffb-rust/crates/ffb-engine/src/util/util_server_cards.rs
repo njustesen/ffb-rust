@@ -240,11 +240,14 @@ impl UtilServerCards {
 
         let mut events = Vec::new();
 
-        // Collect all (player_id, card_name) pairs where the player no longer holds the ball
-        // and the card has WHILE_HOLDING_THE_BALL duration.
-        let to_deactivate: Vec<(String, String)> = game.field_model.player_cards.iter()
-            .flat_map(|(player_id, cards)| {
-                cards.iter()
+        // Java: `for (Player<?> player : game.getPlayers())` -- home roster then away, in roster
+        // order -- `for (Card card : fieldModel.getCards(player))`. The order is the order of the
+        // deactivation reports; Rust walked the player_cards HashMap (HARDENING Q1.6b).
+        let player_ids: Vec<String> = game.team_home.players.iter().chain(game.team_away.players.iter())
+            .map(|p| p.id.clone()).collect();
+        let to_deactivate: Vec<(String, String)> = player_ids.iter()
+            .flat_map(|player_id| {
+                game.field_model.player_cards.get(player_id).into_iter().flatten()
                     .filter(|card| card.get_duration() == Some(InducementDuration::WhileHoldingTheBall))
                     .map(|card| (player_id.clone(), card.name.clone()))
                     .collect::<Vec<_>>()
@@ -471,7 +474,9 @@ mod tests {
     #[test]
     fn deactivate_while_holding_ball_deactivates_non_carrier() {
         let mut game = make_game();
-        // Player p1 is on the field without the ball; card assigned to them
+        // Player p1 is on the field without the ball; card assigned to them (Java walks
+        // game.getPlayers(), so p1 must be on a roster)
+        add_player(&mut game, true, "p1", ffb_model::types::FieldCoordinate::new(4, 4));
         let card = make_card("Illegal Substitution", InducementDuration::WhileHoldingTheBall);
         game.field_model.add_card("p1", card.clone());
         game.turn_data_home.inducement_set.add_available_card("Illegal Substitution");
@@ -479,6 +484,33 @@ mod tests {
         // No ball in play → p1 doesn't have ball
         let events = UtilServerCards::deactivate_while_holding_ball(&mut game);
         assert_eq!(events.len(), 1);
+    }
+
+    /// bb2025 StepCatchScatterThrowIn.deactivateCards (Java :432-441): `for (Player<?> player :
+    /// game.getPlayers())`, home roster then away, in roster order -- the deactivations come in
+    /// that order (Q1.6b; Rust walked a HashMap).
+    #[test]
+    fn deactivate_while_holding_ball_walks_the_rosters_in_order() {
+        use ffb_model::types::FieldCoordinate;
+        for _ in 0..10 {
+            let mut game = make_game();
+            add_player(&mut game, false, "away1", FieldCoordinate::new(20, 4));
+            add_player(&mut game, true, "zeta", FieldCoordinate::new(4, 4));
+            add_player(&mut game, true, "alpha", FieldCoordinate::new(5, 4));
+            for (pid, name, home) in [("away1", "Card A", false), ("alpha", "Card B", true), ("zeta", "Card C", true)] {
+                let card = make_card(name, InducementDuration::WhileHoldingTheBall);
+                game.field_model.add_card(pid, card.clone());
+                let set = if home { &mut game.turn_data_home.inducement_set } else { &mut game.turn_data_away.inducement_set };
+                set.add_available_card(name);
+                set.activate_card_full(card);
+            }
+            let events = UtilServerCards::deactivate_while_holding_ball(&mut game);
+            let names: Vec<String> = events.iter().map(|e| match e {
+                GameEvent::CardDeactivated { card_id } => card_id.clone(),
+                other => format!("{other:?}"),
+            }).collect();
+            assert_eq!(names, ["Card C", "Card B", "Card A"]);
+        }
     }
 
     #[test]

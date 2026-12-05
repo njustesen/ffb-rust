@@ -312,11 +312,14 @@ impl FieldModel {
     }
 
     pub fn player_at(&self, coord: FieldCoordinate) -> Option<&PlayerId> {
-        // Java `getPlayer(coordinate)`: the LAST player to arrive on the square.
+        // Java `getPlayer(coordinate)`: the LAST player to arrive on the square. Every
+        // set_player_coordinate stamps a unique arrival number; two players tie only when a
+        // coordinate was written into the map directly (no stamp, 0). The id breaks that tie, so
+        // the answer no longer depends on HashMap iteration order (HARDENING Q1.6b).
         self.player_coordinates
             .iter()
             .filter(|(_, &c)| c == coord)
-            .max_by_key(|(id, _)| self.coordinate_arrival.get(*id).copied().unwrap_or(0))
+            .max_by_key(|(id, _)| (self.coordinate_arrival.get(*id).copied().unwrap_or(0), (*id).clone()))
             .map(|(id, _)| id)
     }
 
@@ -1108,6 +1111,20 @@ mod tests {
             fm.set_player_coordinate("shadower", coord);
             fm.set_player_coordinate("treeman", coord); // unchanged: no re-append
             assert_eq!(fm.player_at(coord).map(|s| s.as_str()), Some("shadower"));
+        }
+    }
+
+    /// Q1.6b: two coordinates written into the map without an arrival stamp tie; the id decides,
+    /// the same way on every run (fresh maps get fresh hash seeds).
+    #[test]
+    fn player_at_tie_without_arrival_stamps_is_deterministic() {
+        for _ in 0..20 {
+            let mut fm = FieldModel::new();
+            let coord = FieldCoordinate::new(3, 3);
+            for id in ["m", "z", "a", "q"] {
+                fm.player_coordinates.insert(id.to_string(), coord);
+            }
+            assert_eq!(fm.player_at(coord).map(|s| s.as_str()), Some("z"));
         }
     }
 
