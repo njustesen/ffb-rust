@@ -184,7 +184,7 @@ impl StepBribes {
             game.report_list.add(
                 ffb_model::report::bb2016::report_argue_the_call_roll::ReportArgueTheCallRoll::new(
                     fouler_id.clone(), successful, coach_banned, roll));
-            self.events.push(GameEvent::ArgueTheCall { player_id: fouler_id.clone(), roll, success: successful });
+            // The ArgueTheCall event is bridged from the report (driver drain_report_events, R2.2b).
             if coach_banned {
                 game.turn_data_mut().coach_banned = true;
             }

@@ -18,6 +18,10 @@ use std::collections::HashMap;
 pub const PAIRS: &[(&str, &str)] = &[
     ("animosityRoll", "animosityRoll"),
     ("apothecaryRoll", "apothecaryRoll"),
+    // R2.2b: bridged from every argue report (StepEndTurn's argue had no event).
+    ("argueTheCall", "argueTheCall"),
+    // R2.2b: bb2016's Dodge-skill re-roll dropped the first roll's event.
+    ("dodgeRoll", "dodgeRoll"),
     ("bloodLustRoll", "bloodLustRoll"),
     ("catchRoll", "catchRoll"),
     ("cheeringFans", "cheeringFans"),
@@ -55,11 +59,17 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("turnEnd", "turnEnd"),
 ];
 
-/// Same-named kinds whose counts differ from Java's reports in the sample; each is open in
-/// FINISH_BACKLOG R2.2b (a Rust emit gap to fix, or not 1:1 by design, to be decided per kind).
+/// Same-named kinds whose counts differ from Java's reports in the sample. "R2.2b" = still open
+/// in FINISH_BACKLOG R2.2b (a Rust emit gap to fix, or not 1:1 by design, to be decided per kind).
 pub const NOT_PAIRED: &[(&str, &str)] = &[
-    ("animalSavagery", "R2.2b"), ("argueTheCall", "R2.2b"), ("blitzRoll", "R2.2b"),
-    ("block", "R2.2b"), ("confusionRoll", "R2.2b"), ("dodgeRoll", "R2.2b"), ("injury", "R2.2b"),
+    ("animalSavagery", "R2.2b"), ("blitzRoll", "R2.2b"),
+    // Not 1:1 by design: the event is one per block ACTION (the coverage census counts block
+    // actions with it); Java writes ReportBlock on every roll, re-rolls included.
+    ("block", "one event per block action; Java reports every roll"),
+    ("confusionRoll", "R2.2b"),
+    // Open: StateMechanic emits one event per ReportInjury, but some are lost on the KO /
+    // casualty path (seen: goblin bb2025, the second of each doubled report).
+    ("injury", "R2.2b"),
     ("pushback", "R2.2b"), ("regenerationRoll", "R2.2b"), ("rightStuffRoll", "R2.2b"),
     ("scatterBall", "R2.2b"), ("scatterPlayer", "R2.2b"), ("secretWeaponBan", "R2.2b"),
     ("skillUse", "R2.2b"), ("spellEffectRoll", "R2.2b"), ("winningsRoll", "R2.2b"),

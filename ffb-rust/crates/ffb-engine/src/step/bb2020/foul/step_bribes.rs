@@ -304,7 +304,7 @@ impl StepBribes {
             let coach_banned = DiceInterpreter::is_coach_banned(modified);
             game.report_list.add(ReportArgueTheCallRoll::new(
                 Some(fouler_id.to_string()), successful, coach_banned, roll, true, friends, biased_ref_bonus));
-            self.events.push(GameEvent::ArgueTheCall { player_id: fouler_id.to_string(), roll, success: successful });
+            // The ArgueTheCall event is bridged from the report (driver drain_report_events, R2.2b).
             let could_re_roll = roll == 1 && !self.re_roll_source_bribery
                 && bribery.as_deref().is_some_and(|t| game.turn_data().inducement_set.has_uses_left(t));
             if could_re_roll && coach_banned {

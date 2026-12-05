@@ -1190,8 +1190,16 @@ impl DriverGameState {
         // line first: some paths may have NO report (Java's `StepMissedPass` reports where Rust may
         // not), and deleting those would LOSE coverage rather than deduplicate it. Suppressing the
         // duplicate here is lossless in both directions and leaves that audit as its own unit.
+        //
+        // Each hand-emitted event cancels at most ONE bridged twin (a multiset match against the
+        // step events only). The check used to run against the growing list, so two identical
+        // reports in one action -- two interception rolls of one player and die, two doubled
+        // injuries -- became one event (FINISH_BACKLOG R2.2b, bb2016 human seed 1).
+        let mut hand: Vec<GameEvent> = evs.clone();
         for ev in self.drain_report_events() {
-            if !evs.contains(&ev) {
+            if let Some(pos) = hand.iter().position(|h| h == &ev) {
+                hand.remove(pos);
+            } else {
                 evs.push(ev);
             }
         }
@@ -1423,15 +1431,23 @@ impl DriverGameState {
                     // `coachBanned` is set deep inside `argue_and_remove_secret_weapons`, which
                     // returns no `StepOutcome` to hang an event on; the report already carries the
                     // bit, so the bridge is the natural site.
-                    // BB2016 writes the 4-field bb2016 class; read the same two fields from either.
-                    let banned_pid: Option<String> = if let Some(r) = any.downcast_ref::<ReportArgueTheCallRoll>() {
-                        r.coach_banned.then(|| r.player_id.clone().unwrap_or_default())
+                    // BB2016 writes the 4-field bb2016 class; read the same fields from either.
+                    // FINISH_BACKLOG R2.2b: the ArgueTheCall event comes from here too, one per
+                    // report. StepBribes emitted it itself and StepEndTurn (the secret-weapon argue,
+                    // Java StepEndTurn's ReportArgueTheCallRoll) not at all, so end-of-drive argues
+                    // never reached the event stream.
+                    let argue: Option<(String, i32, bool, bool)> = if let Some(r) = any.downcast_ref::<ReportArgueTheCallRoll>() {
+                        Some((r.player_id.clone().unwrap_or_default(), r.roll, r.successful, r.coach_banned))
                     } else if let Some(r) = any.downcast_ref::<
                         ffb_model::report::bb2016::report_argue_the_call_roll::ReportArgueTheCallRoll>() {
-                        r.coach_banned.then(|| r.player_id.clone())
+                        Some((r.player_id.clone(), r.roll, r.successful, r.coach_banned))
                     } else {
                         None
                     };
+                    if let Some((pid, roll, success, _)) = &argue {
+                        out.push(GameEvent::ArgueTheCall { player_id: pid.clone(), roll: *roll, success: *success });
+                    }
+                    let banned_pid = argue.and_then(|(pid, _, _, banned)| banned.then_some(pid));
                     {
                         if let Some(pid) = banned_pid {
                             let team_id = if self.game.team_home.players.iter().any(|p| p.id == pid) {
@@ -2078,6 +2094,40 @@ mod tests {
 
         // The watermark is monotonic: a second drain over the same reports yields nothing.
         assert!(gs.drain_report_events().is_empty());
+    }
+
+    /// R2.2b: two reports that bridge to EQUAL events (an interception roll and its re-roll on
+    /// the same die: the event has no reRolled field) are two events; `apply` used to keep one.
+    #[test]
+    fn equal_bridged_events_from_two_reports_are_both_kept() {
+        use ffb_model::report::report_interception_roll::ReportInterceptionRoll;
+        let mut gs = new_game(1);
+        gs.reports_evented = gs.game.report_list.size();
+        gs.game.report_list.add(ReportInterceptionRoll::new(Some("home_08".into()), false, 3, 6, false, vec![], false, false));
+        gs.game.report_list.add(ReportInterceptionRoll::new(Some("home_08".into()), false, 3, 6, true, vec![], false, false));
+        let evs = gs.apply(TeamSide::Home, Action::EndTurn).unwrap_or_default();
+        let n = evs.iter().filter(|e| matches!(e, GameEvent::InterceptionRoll { .. })).count();
+        assert_eq!(n, 2, "{evs:?}");
+    }
+
+    /// R2.2b: one ArgueTheCall event per argue report, whichever step wrote it (Java writes
+    /// ReportArgueTheCallRoll in StepBribes AND in StepEndTurn's secret-weapon argue), plus the
+    /// CoachBanned event when the report says so.
+    #[test]
+    fn every_argue_the_call_report_becomes_one_event() {
+        use ffb_model::report::mixed::report_argue_the_call_roll::ReportArgueTheCallRoll;
+        let mut gs = new_game(1);
+        gs.reports_evented = gs.game.report_list.size();
+        let pid = "home_11".to_string();
+        gs.game.report_list.add(ReportArgueTheCallRoll::new(Some(pid.clone()), true, false, 6, false, false, 0));
+        gs.game.report_list.add(ReportArgueTheCallRoll::new(Some(pid.clone()), false, true, 1, false, false, 0));
+        let evs = gs.drain_report_events();
+        let argues: Vec<_> = evs.iter().filter(|e| matches!(e, GameEvent::ArgueTheCall { .. })).collect();
+        assert_eq!(argues, vec![
+            &GameEvent::ArgueTheCall { player_id: pid.clone(), roll: 6, success: true },
+            &GameEvent::ArgueTheCall { player_id: pid.clone(), roll: 1, success: false },
+        ]);
+        assert_eq!(evs.iter().filter(|e| matches!(e, GameEvent::CoachBanned { .. })).count(), 1);
     }
 
     #[test]

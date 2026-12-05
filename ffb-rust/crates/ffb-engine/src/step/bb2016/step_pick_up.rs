@@ -205,7 +205,11 @@ impl StepPickUp {
                 self.re_roll_state.re_roll_source = Some(source);
                 self.roll = 0;
                 let pid = player_id.to_owned();
-                return self.pick_up(game, rng, &pid);
+                // The failed first roll keeps its event, ahead of the re-roll's: Java reports both
+                // ReportPickupRolls (FINISH_BACKLOG R2.2b; this branch dropped the first event).
+                let mut out = self.pick_up(game, rng, &pid);
+                out.events.insert(0, pickup_event);
+                return out;
             }
 
             // TRR offer
@@ -306,6 +310,29 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
         assert_eq!(out.goto_label.as_deref(), Some("fail"));
+    }
+
+    /// Java bb2016 StepPickUp: a failed pick-up re-rolled with Sure Hands writes two
+    /// ReportPickupRolls; the event stream carries one event per report (FINISH_BACKLOG R2.2b:
+    /// the skill branch dropped the first).
+    #[test]
+    fn a_sure_hands_re_roll_keeps_the_first_roll_event() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        game.home_playing = true;
+        add_player_at_ball(&mut game, "p1");
+        game.team_home.players[0].add_skill(ffb_model::enums::SkillId::SureHands);
+        let mut step = StepPickUp::new("fail".into());
+        step.roll = 1;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let rolls: Vec<_> = out.events.iter()
+            .filter_map(|e| match e { ffb_model::events::GameEvent::PickupRoll { roll, rerolled, .. } => Some((*roll, *rerolled)), _ => None })
+            .collect();
+        let reports = game.report_list.get_reports().iter().filter(|r| r.get_id() == ReportId::PICK_UP_ROLL).count();
+        assert_eq!(reports, 2, "Sure Hands re-roll: two pick-up reports");
+        assert_eq!(rolls.len(), 2, "{:?}", out.events);
+        assert_eq!(rolls[0], (1, false));
+        assert!(rolls[1].1);
     }
 
     #[test]

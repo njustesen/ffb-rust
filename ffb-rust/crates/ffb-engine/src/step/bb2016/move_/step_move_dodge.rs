@@ -280,7 +280,11 @@ impl StepMoveDodge {
                 // (Dodge, successful=false, the skill now spent) that Java never writes.
                 self.re_roll_state.re_roll_source = Some(source);
                 self.dodge_roll = 0;
-                return self.execute_step(game, rng);
+                // The failed first roll keeps its event, ahead of the re-roll's: Java reports both
+                // ReportDodgeRolls (FINISH_BACKLOG R2.2b; this branch dropped the first event).
+                let mut out = self.execute_step(game, rng);
+                out.events.insert(0, dodge_event);
+                return out;
             }
 
             // TRR offer. Java bb2016: `askForReRollIfAvailable(getGameState(), actingPlayer.getPlayer(),
@@ -619,6 +623,30 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Continue);
         assert!(out.prompt.is_some());
+    }
+
+    /// Java bb2016 StepMoveDodge: a failed dodge re-rolled with the Dodge skill writes two
+    /// ReportDodgeRolls (the first roll, then the re-roll); the event stream carries one event per
+    /// report (FINISH_BACKLOG R2.2b: the skill branch dropped the first).
+    #[test]
+    fn a_dodge_skill_re_roll_keeps_the_first_roll_event() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        game.home_playing = true;
+        add_player(&mut game, "p1");
+        game.team_home.players[0].add_skill(ffb_model::enums::SkillId::Dodge);
+        let mut step = StepMoveDodge::new("fail".into());
+        step.dodge_roll = 1;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let rolls: Vec<_> = out.events.iter()
+            .filter_map(|e| match e { ffb_model::events::GameEvent::DodgeRoll { roll, rerolled, .. } => Some((*roll, *rerolled)), _ => None })
+            .collect();
+        let reports = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::DODGE_ROLL).count();
+        assert_eq!(reports, 2, "Dodge skill re-roll: two dodge reports");
+        assert_eq!(rolls.len(), 2, "{:?}", out.events);
+        assert_eq!(rolls[0], (1, false));
+        assert!(rolls[1].1);
     }
 
     /// Java bb2016: `if (!fReRollUsed && reRolledAction != DODGE)` — the Diving Tackle
