@@ -6319,6 +6319,8 @@ public class ParityRunner {
         "igor",
         // R3.4e4: Bribery and Corruption, after it.
         "briberyAndCorruption",
+        // R3.4e5: Riotous Rookies, last.
+        "riotousRookies",
     };
 
     /**

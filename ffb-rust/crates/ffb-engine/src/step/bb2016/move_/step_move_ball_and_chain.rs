@@ -78,7 +78,9 @@ impl StepMoveBallAndChain {
         //           publishParameter(INJURY_TYPE, new InjuryTypeCrowdPush());
         //           GOTO_LABEL fGotoLabelOnFallDown
         if !FieldCoordinateBounds::FIELD.is_in_bounds(new_coord) {
+            // The scatter was reported above; its event goes with this outcome too.
             return StepOutcome::goto(&self.goto_label_on_fall_down.clone())
+                .with_events(vec![scatter_event])
                 .publish(StepParameter::InjuryTypeName("InjuryTypeCrowdPush".into()));
         }
 
@@ -279,6 +281,10 @@ mod tests {
         assert!(out.published.iter().any(|p|
             matches!(p, StepParameter::InjuryTypeName(n) if n == "InjuryTypeCrowdPush")));
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CoordinateTo(_))));
+        // Java adds the ReportScatterPlayer before the in-bounds check, so the off-pitch scatter
+        // is reported; its ScatterPlayer event rides on this outcome.
+        assert_eq!(out.events.iter()
+            .filter(|e| matches!(e, ffb_model::events::GameEvent::ScatterPlayer { .. })).count(), 1);
     }
 
     /// Java bb2016 `setParameter` has no BALL_AND_CHAIN_RE_ROLL_SETTING case.

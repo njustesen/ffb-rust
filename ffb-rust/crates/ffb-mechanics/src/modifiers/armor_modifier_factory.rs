@@ -286,10 +286,19 @@ fn skill_to_armor_modifier(
                 // post-state hash unchanged because nothing happened at all).
                 //
                 // Exactly the Mighty Blow case a few arms below, same cause, same fix.
-                Some(Box::new(VariableArmourModifier::new("Dirty Player", false)
-                    .with_modifier_fn(|a, _d| {
-                        a.map(|p| p.get_skill_value_int(SkillId::DirtyPlayer, 1)).unwrap_or(1)
-                    })))
+                //
+                // bb2020 only: `bb2016/DirtyPlayer.java:31` and `bb2025/DirtyPlayer.java:29`
+                // register a StaticArmourModifier("Dirty Player", 1). The bb2025 class has no
+                // default value, so an Intensive Training grant carries "0" and a variable
+                // modifier read 0 where Java adds 1 (goblin v snotling bb2025 seed 1005201).
+                if context.game.rules == Rules::Bb2020 {
+                    Some(Box::new(VariableArmourModifier::new("Dirty Player", false)
+                        .with_modifier_fn(|a, _d| {
+                            a.map(|p| p.get_skill_value_int(SkillId::DirtyPlayer, 1)).unwrap_or(1)
+                        })))
+                } else {
+                    Some(Box::new(StaticArmourModifier::new("Dirty Player", 1, false)))
+                }
             } else {
                 None
             }
@@ -562,6 +571,24 @@ mod tests {
         let mods = f.find_armor_modifiers(&game, Some(&attacker), &defender, false, true);
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].get_name(), "Dirty Player");
+    }
+
+    /// `bb2025/DirtyPlayer.java:29`: StaticArmourModifier("Dirty Player", 1) -- +1 even for an
+    /// Intensive Training grant, whose value is the class default "0".
+    #[test]
+    fn find_armor_modifiers_dirty_player_is_static_in_bb2025() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        let f = ArmorModifierFactory::new(Rules::Bb2025);
+        let game = make_game(Rules::Bb2025);
+        let mut attacker = dummy_player("a");
+        attacker.temporary_skills = vec![SkillWithValue {
+            skill_id: SkillId::DirtyPlayer,
+            value: Some("0".into()),
+        }];
+        let defender = dummy_player("d");
+        let mods = f.find_armor_modifiers(&game, Some(&attacker), &defender, false, true);
+        assert_eq!(mods.len(), 1);
+        assert_eq!(mods[0].get_modifier(Some(&attacker), &defender), 1);
     }
 
     #[test]

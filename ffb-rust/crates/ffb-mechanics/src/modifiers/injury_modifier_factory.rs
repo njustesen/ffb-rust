@@ -220,13 +220,16 @@ fn skill_to_injury_modifier_untagged(
                 // (`bb2016/DirtyPlayer.java:37`), bb2020 a VariableInjuryModifierAttacker whose value is
                 // the attacker's own skill value (`bb2020/DirtyPlayer.java:38`) -- 2 for the dwarf
                 // Deathroller's "Dirty Player (2)".
-                if context.game.rules == Rules::Bb2016 {
-                    Some(Box::new(StaticInjuryModifierAttacker::new("Dirty Player", 1, false)))
-                } else {
+                // bb2025 is static again (`bb2025/DirtyPlayer.java:35`,
+                // StaticInjuryModifierAttacker("Dirty Player", 1)): its class has no default value,
+                // so an Intensive Training grant carries "0" and the variable form read 0.
+                if context.game.rules == Rules::Bb2020 {
                     Some(Box::new(VariableInjuryModifierAttacker::new("Dirty Player", false)
                         .with_modifier_fn(|a, _d| {
                             a.map(|p| p.get_skill_value_int(SkillId::DirtyPlayer, 1)).unwrap_or(1)
                         })))
+                } else {
+                    Some(Box::new(StaticInjuryModifierAttacker::new("Dirty Player", 1, false)))
                 }
             } else {
                 None
@@ -504,6 +507,26 @@ mod tests {
         attacker.starting_skills = vec![SkillWithValue {
             skill_id: SkillId::DirtyPlayer,
             value: Some("2".into()),
+        }];
+        let defender = bare_player("d");
+        let mods = f.find_injury_modifiers_without_niggling(&game, Some(&attacker), &defender, false, true, false, false);
+        assert_eq!(mods.len(), 1);
+        assert_eq!(mods[0].get_modifier(Some(&attacker), &defender), 1);
+    }
+
+    /// `bb2025/DirtyPlayer.java:35` registers StaticInjuryModifierAttacker("Dirty Player", 1). Its
+    /// constructor passes no default value, so Intensive Training (`IntensiveTrainingHandler`
+    /// `applySelection`, `String.valueOf(skill.getDefaultSkillValue())`) grants it as "0"; the
+    /// foul injury bonus is still +1 (goblin v snotling bb2025 seed 1005201).
+    #[test]
+    fn find_injury_modifiers_dirty_player_is_static_in_bb2025() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        let f = InjuryModifierFactory::new(Rules::Bb2025);
+        let game = make_game(Rules::Bb2025);
+        let mut attacker = bare_player("a");
+        attacker.temporary_skills = vec![SkillWithValue {
+            skill_id: SkillId::DirtyPlayer,
+            value: Some("0".into()),
         }];
         let defender = bare_player("d");
         let mods = f.find_injury_modifiers_without_niggling(&game, Some(&attacker), &defender, false, true, false, false);

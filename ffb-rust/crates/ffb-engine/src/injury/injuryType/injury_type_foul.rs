@@ -515,11 +515,13 @@ mod tests {
     /// Java registers Dirty Player as a `VariableArmourModifier` (`bb2020/DirtyPlayer.java:32`),
     /// so the armour bonus is the attacker's OWN skill value — the dwarf Deathroller's
     /// "Dirty Player (2)" is +2, not +1. A hardcoded +1 left a foul armour roll of 7 against AV9
-    /// unbroken where Java reports `modTotal=2 broken=true`.
+    /// unbroken where Java reports `modTotal=2 broken=true`. bb2020 only: bb2016 and bb2025
+    /// register a StaticArmourModifier(+1) (`bb2025/DirtyPlayer.java:29`).
     #[test]
     fn dirty_player_armour_bonus_is_the_attackers_own_skill_value() {
         use ffb_model::model::SkillWithValue;
         let mut game = game_with_attacker_and_defender(vec![], 13);
+        game.rules = Rules::Bb2020;
         let att = game.team_home.players.last_mut().unwrap();
         att.starting_skills.push(SkillWithValue {
             skill_id: SkillId::DirtyPlayer,

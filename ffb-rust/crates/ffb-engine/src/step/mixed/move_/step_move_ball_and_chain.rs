@@ -224,7 +224,10 @@ impl StepMoveBallAndChain {
                 // wandering off the pitch on its own compulsory move wrongly ended the team's turn
                 // (and took the wrong injury) — InjuryTypeCrowdPush.fallingDownCausesTurnover=false,
                 // so it is NOT a turnover (goblin seed 27 i=105).
+                // The scatter's event goes with it: Java reported the off-pitch scatter above,
+                // and this fresh outcome dropped the event (ogre v goblin bb2020 seed 1005246).
                 return StepOutcome::goto(&self.goto_label_on_fall_down.clone())
+                    .with_events(std::mem::take(&mut outcome.events))
                     .publish(StepParameter::InjuryTypeName("InjuryTypeCrowdPush".into()));
             }
 
@@ -580,6 +583,31 @@ mod tests {
         let mut rng = GameRng::new(2);
         step.start(&mut game, &mut rng);
         assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::SCATTER_PLAYER));
+    }
+
+    /// Java `mixed/move/StepMoveBallAndChain` adds the ReportScatterPlayer inside `if (doRoll)`,
+    /// before the `FieldCoordinateBounds.FIELD.isInBounds` check, so an off-pitch scatter is
+    /// reported too: its ScatterPlayer event must ride on the crowd-push GOTO (ogre v goblin
+    /// bb2020 seed 1005246: rust 15 events, java 16 reports).
+    #[test]
+    fn off_pitch_scatter_keeps_its_scatter_event() {
+        let at = FieldCoordinate::new(10, 0);
+        let mut seed = 0u64;
+        // moving east along the top sideline: a 1-2 scatters north-east, off the pitch
+        while GameRng::new(seed).d6() > 2 { seed += 1; assert!(seed < 500); }
+        let mut step = StepMoveBallAndChain::new();
+        step.coordinate_from = Some(at);
+        step.coordinate_to = Some(FieldCoordinate::new(11, 0));
+        step.original_coordinate_to = Some(FieldCoordinate::new(11, 0));
+        step.goto_label_on_end = "end".into();
+        step.goto_label_on_fall_down = "fall".into();
+        let mut game = make_game();
+        add_ball_and_chain_acting_player(&mut game);
+        game.field_model.set_player_coordinate("mover", at);
+        let out = step.start(&mut game, &mut GameRng::new(seed));
+        assert_eq!(out.goto_label.as_deref(), Some("fall"));
+        assert_eq!(out.events.iter()
+            .filter(|e| matches!(e, ffb_model::events::GameEvent::ScatterPlayer { .. })).count(), 1);
     }
 
     /// Regression test: Java gates the whole step on

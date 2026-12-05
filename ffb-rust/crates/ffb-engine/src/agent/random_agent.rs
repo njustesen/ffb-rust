@@ -2422,6 +2422,8 @@ pub const COVERAGE_INDUCEMENTS: &[&str] = &[
     "igor",
     // R3.4e4: Bribery and Corruption (the argue re-roll), after it.
     "briberyAndCorruption",
+    // R3.4e5: Riotous Rookies, last.
+    "riotousRookies",
 ];
 
 /// What [`coverage_hires`] hires, and the gold it leaves for the inducements.
