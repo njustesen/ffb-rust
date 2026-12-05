@@ -282,9 +282,12 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
         Action::PlaceBallSquare { coord } =>
             Some(ClientCommand::ClientMove(ClientMove { move_squares: vec![coord] })),
 
-        // Block-specific re-roll actions: not yet encoded in the Java protocol.
-        // Java uses dedicated command types (ClientCommandUseBrawler, etc.) but these
-        // are not yet added to ffb-protocol. The engine handles these internally.
+        // Block-specific re-roll actions and card purchase: Java's dedicated commands are ported
+        // (`ffb_protocol::commands`: `AnyClientCommand::ClientUseBrawler`, `ClientUseHatred`,
+        // `ClientUseProReRollForBlock`, `ClientUseConsummateReRollForBlock`,
+        // `ClientUseSingleBlockDieReRoll`, `ClientUseMultiBlockDiceReRoll`, `ClientBuyCard`), but
+        // this encoder's simplified `ClientCommand` enum has no variants for them (client wiring:
+        // FINISH_BACKLOG R4.6e2 / R5.1).
         Action::UseBrawler { .. } => None,
         Action::UseHatred => None,
         Action::BuyCard { .. } => None,

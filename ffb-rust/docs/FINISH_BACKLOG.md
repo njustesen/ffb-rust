@@ -664,7 +664,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       client dispatch wiring (`ClientCommandHandlerFactory::handle_net_command` handing the
       client's game to each handler), done together with registering these three. Needed only
       once something drives the Rust client.
-    - [ ] **R4.6e3** correct the 22 stale client comments (list in the 12-05 Log).
+    - [x] **R4.6e3** correct the stale client comments. **Done 2026-12-05:** the marker list
+      re-derived (95 non-banner lines in live `ffb-client` code) and read against the code; the
+      stale ones corrected (factory, logic plugin / module notes, stab, encoder). Two were real
+      gaps behind the note: 8 of Java's 22 client handlers translated but never registered (now
+      registered; the Zap family stays R4.6e2), and ffb-model's `StringTool.formatThousands` not
+      Java's for negatives (ported 1:1, the client's private copy removed). The `PlayerState` /
+      `PlayerGender` description notes in the report messages are true (the model lacks them; the
+      messages translate locally).
 
 ## R5 — Server: Java's features, BB2025, 1:1
 
