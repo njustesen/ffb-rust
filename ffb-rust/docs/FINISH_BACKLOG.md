@@ -85,9 +85,9 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    the jump flag; E13 / E15 / Secure the Ball moved to R3). R4.6 under way (a done; b, c
    mostly; d closed; e: e2a and e3 closed 12-05, e1 and e2b open). R2.1, R2.2, R2.3 closed
    12-05 (wider hash, event stream, step-stack digest in the gate); R2.4 waits for the user's
-   suite run. **Next concrete step:** R4.6e2b (ModelSync applies its change list to the
-   client's game), R4.6e1's plugin actions; then R7.2 (`ruleset_skill_names.rs`, the server
-   handlers).
+   suite run. 12-05: R5.3 (timer), R5.2a (sounds) closed; R5.8 at 54 of 65 talk handlers.
+   **Next concrete step:** R5.9 (DiceRoller / Fortuna as Java; unblocks `/roll`), then
+   R4.6e1's plugin actions, R7.2 (`ruleset_skill_names.rs`, the server handlers).
    `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
    accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
    is the union over the editions and wrong where the classes differ; 86 such triples are
@@ -717,15 +717,23 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   (`server_command_handler_factory.rs:1449`): SetBlockTargetSelection,
   UnsetBlockTargetSelection, ThrowKeg, UseFumblerooskie, UseTeamMatesWisdom, SkillSelection (Q4.2:
   two-command declarations). A server test names each decoded command (about 42 have none).
-- [~] **R5.2a Sounds.** The server's model sync sent `"sound": null` always; Java's
+- [x] **R5.2a Sounds.** The server's model sync sent `"sound": null` always; Java's
   `syncGameModel(step)` sends the step result's sound (141 `setSound` sites in 107 server
   files; the Rust engine had ~15, none reaching the wire). **Infrastructure done 12-05:**
   `Game::step_sound` (Java `StepResult.fSound`, transient, not hashed, not in the game JSON);
   the driver snapshots after a step that reported OR set a sound and clears it after every step
   (`getResult().reset()`); `model_sync_json` sends it, a sound-only step is synced, the final
   sync clears the waiting step's sound. `StateMechanic.reportInjury` sets the injury sound
-  (with Java's `playSound` rule) and Pump Up the Crowd its sound (test). **Left:** the step
-  and skill-behaviour `setSound` sites, family by family.
+  (with Java's `playSound` rule) and Pump Up the Crowd its sound (test). **Sites closed 12-05**
+  (`51cb139e1`, `29008f491`, `c12620b93`, `5bf3a37bc`): every BB2025-reachable `setSound` site,
+  i.e. the bb2025 steps and behaviours, the mixed steps, touchback, raise dead (ORGAN), eat
+  team-mate (NOMNOM), the bb2025 Bone-head / Really Stupid cancel (DUH), changeActingPlayer
+  (CLICK), plus bb2016/bb2020 Bone-head / Really Stupid and bb2020 InitMoving. Smoke 15/15 on
+  all four verdicts, seeds 1000021-1000035. Known gaps, each owned elsewhere: TOUCHDOWN is a
+  direct `sendSound` (R5.2); the StepInitSelecting Fumblerooskie BOUNCE waits on
+  CLIENT_USE_FUMBLEROOSKIE (R5.1); the multi-block Foul Appearance `failedRollEffect` site has
+  no game handle (R4.3). The remaining bb2020 / bb2016 twin sites (≈45) go in with each twin's
+  re-port (R4.2 / R4.3); the server hosts BB2025 only, so none of them reaches the wire.
 - [ ] **R5.2 What the GUI is never sent** (Q4.4, Q4.1, Q2.8): live steps that set no dialog
   (`bb2025/shared/step_init_selecting`, punt direction and distance; `server_game_sync.rs:249`
   only logs it); dialogs never produced (BlockRollPartialReRoll, BuyInducements, Journeymen,
