@@ -22,6 +22,20 @@ pub struct AdminServlet {
     /// `/portrait`'s answer: the coach's SETTING_UI_LAYOUT equals SETTING_LAYOUT_PORTRAIT
     /// (Java `handlePortrait` reads it with DbUserSettingsQuery), filled by the route.
     pub portrait: bool,
+    /// What `/stats` reports (Java `handleStats` reads the server's parts), filled by the route.
+    pub stats_view: StatsView,
+}
+
+/// Java `handleStats` (:652-711): the command queue, Fortuna, the cache, the sessions.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StatsView {
+    pub queue_length: usize,
+    pub rekeyings: u64,
+    pub num_bytes: u64,
+    pub cache_size: usize,
+    pub cache_active: usize,
+    pub sessions_open: usize,
+    pub sessions_closed: usize,
 }
 
 /// One game of Java `handleCache` (:619-647).
@@ -69,6 +83,8 @@ pub enum AdminEffect {
     /// `/schedule`'s `latch.await()` on the game-id listener; the route writes
     /// `<gameId>` before the status once the id is heard.
     AwaitGameId(tokio::sync::oneshot::Receiver<i64>),
+    /// `/shutdown`: `new Thread(() -> getServer().stop(0)).start()`.
+    Shutdown,
 }
 
 impl AdminServlet {
@@ -119,6 +135,7 @@ impl AdminServlet {
             blocking_new_games: false,
             cache_view: Vec::new(),
             portrait: false,
+            stats_view: StatsView::default(),
         }
     }
 
@@ -207,8 +224,27 @@ impl AdminServlet {
         let game_id = self.parse_game_id(game_id_string);
 
         let xml = match command {
-            Self::SHUTDOWN => Self::wrap_admin_xml(true, &format!("<shutdown initiated=\"{}\"/>", now_millis)),
-            Self::REFRESH => Self::wrap_admin_xml(true, &format!("<refresh initiated=\"{}\"/>", now_millis)),
+            // Java handleShutdown (:713-720): `initiated` in _TIMESTAMP_FORMAT
+            // (yyyy-MM-dd'T'HH:mm:ss.SSS), then the server stops.
+            Self::SHUTDOWN => {
+                let initiated = ffb_model::util::java_json::format_date_millis(now_millis);
+                return (Self::wrap_admin_xml(true, &format!("<shutdown initiated=\"{initiated}\"/>")), vec![AdminEffect::Shutdown]);
+            }
+            // Java handleRefresh (:722-727).
+            Self::REFRESH => Self::wrap_admin_xml(true, &format!(
+                "<refresh initiated=\"{}\"/>", ffb_model::util::java_json::format_date_millis(now_millis))),
+            // Java handleStats (:652-711).
+            Self::STATS => {
+                let s = &self.stats_view;
+                Self::wrap_admin_xml(true, &format!(
+                    "<stats><communication queueLength=\"{}\"></communication>\
+                     <fortuna rekeyings=\"{}\" numBytes=\"{}\"></fortuna>\
+                     <cache size=\"{}\" active=\"{}\" inactive=\"{}\"></cache>\
+                     <sessions size=\"{}\" open=\"{}\" closed=\"{}\"></sessions></stats>",
+                    s.queue_length, s.rekeyings, s.num_bytes,
+                    s.cache_size, s.cache_active, s.cache_size - s.cache_active,
+                    s.sessions_open + s.sessions_closed, s.sessions_open, s.sessions_closed))
+            }
             // Java handleBlock (:459-468).
             Self::BLOCK => {
                 return (Self::wrap_admin_xml(true, "<block/>"), vec![AdminEffect::SetBlockingNewGames(true)]);
@@ -296,23 +332,33 @@ impl AdminServlet {
                     Self::wrap_admin_xml(true, &format!("<list{attributes}>{entries}</list>"))
                 }
             }
+            // Java handlePurge (:730-769): the oldest `limit` test games (DbTestGameListQuery, run
+            // by the route into `admin_list`) as a list; with perform each is deleted
+            // (InternalServerCommandDeleteGame(id, true)).
             Self::PURGE_TEST => {
                 let limit = get(Self::PARAMETER_LIMIT);
                 if limit.is_empty() || limit.parse::<i64>().map(|v| v < 1).unwrap_or(true) {
                     return (Self::wrap_admin_xml(false, ""), vec![]);
                 }
-                let list = admin_list.map(|l| l.size()).unwrap_or(0);
+                let entries: Vec<&super::admin_list_entry::AdminListEntry> =
+                    admin_list.map(|l| l.get_entries().iter().collect()).unwrap_or_default();
+                let list_xml = if entries.is_empty() {
+                    "<list size=\"0\"/>".to_string()
+                } else {
+                    format!("<list size=\"{}\">{}</list>", entries.len(), entries.iter().map(|e| e.to_xml()).collect::<String>())
+                };
                 let perform = params
                     .get(Self::PARAMETER_PERFORM)
                     .map(|v| v.eq_ignore_ascii_case("true"))
                     .unwrap_or(false);
-                Self::wrap_admin_xml(
-                    true,
-                    &format!("<list size=\"{}\"/><deleted>{}</deleted>", list, perform),
-                )
+                let effects = if perform {
+                    entries.iter().map(|e| AdminEffect::Internal(Internal::DeleteGame(
+                        InternalServerCommandDeleteGame::new(e.get_game_id(), true)))).collect()
+                } else {
+                    vec![]
+                };
+                return (Self::wrap_admin_xml(true, &format!("{list_xml}<deleted>{perform}</deleted>")), effects);
             }
-            // Java delegates these to live server subsystems (SkillFactory/session
-            // manager/GameCache/RedeployHandler/DB queries) that do not exist here yet.
             // Java handleSchedule (:383-417).
             Self::SCHEDULE => {
                 let team_home_id = get(Self::PARAMETER_TEAM_HOME_ID);
@@ -338,7 +384,7 @@ impl AdminServlet {
             }
             // Java handlePortrait (:593-603).
             Self::PORTRAIT => Self::wrap_admin_xml(true, &format!("<isPortrait>{}</isPortrait>", self.portrait)),
-            Self::STATS | Self::REDEPLOY => {
+            Self::REDEPLOY => {
                 Self::wrap_admin_xml(false, "<error>not implemented</error>")
             }
             _ => Self::wrap_admin_xml(false, ""),
@@ -499,6 +545,33 @@ mod tests {
             <connections players=\"2\" spectators=\"0\"/></game>\
             <game id=\"9\"><status>scheduled</status><connections players=\"0\" spectators=\"1\"/></game>\
             </cache><status>ok</status></admin>");
+    }
+
+    /// Java handleStats (:681-708), handleShutdown (:715-718), handlePurge (:755-765).
+    #[test]
+    fn stats_shutdown_and_purge_as_java() {
+        use crate::net::commands::any_internal_server_command::AnyInternalServerCommand as Internal;
+        let pw = "5ebe2294ecd0e0f08eab7690d2a6ee69";
+        let mut servlet = AdminServlet::new();
+        servlet.stats_view = StatsView { queue_length: 0, rekeyings: 3, num_bytes: 80, cache_size: 4, cache_active: 1, sessions_open: 2, sessions_closed: 0 };
+        let params = authorized_params(&mut servlet);
+        let xml = servlet.handle_get(AdminServlet::STATS, &params, pw, "salt", 1000, None);
+        assert!(xml.contains("<fortuna rekeyings=\"3\" numBytes=\"80\"></fortuna><cache size=\"4\" active=\"1\" inactive=\"3\"></cache>\
+            <sessions size=\"2\" open=\"2\" closed=\"0\"></sessions>"), "{xml}");
+
+        let params = authorized_params(&mut servlet);
+        let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::SHUTDOWN, &params, pw, "salt", 0, None);
+        assert!(xml.contains("<shutdown initiated=\"1970-01-01T00:00:00.000\"/>"));
+        assert!(matches!(effects.as_slice(), [AdminEffect::Shutdown]));
+
+        let mut list = super::super::admin_list::AdminList::new();
+        list.add(super::super::admin_list_entry::AdminListEntry::new(5));
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_LIMIT.to_string(), "10".to_string());
+        params.insert(AdminServlet::PARAMETER_PERFORM.to_string(), "TRUE".to_string());
+        let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::PURGE_TEST, &params, pw, "salt", 0, Some(&list));
+        assert!(xml.contains("<list size=\"1\"><game") && xml.contains("<deleted>true</deleted>"), "{xml}");
+        assert!(matches!(effects.as_slice(), [AdminEffect::Internal(Internal::DeleteGame(_))]));
     }
 
     /// Java handlePortrait (:600): `<isPortrait>` with the coach's layout.

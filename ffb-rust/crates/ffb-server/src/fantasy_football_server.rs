@@ -279,14 +279,25 @@ async fn admin_get_handler(
     let admin_list = if command == crate::admin::admin_servlet::AdminServlet::LIST {
         let db = state.db.lock().unwrap().clone();
         Some(admin_list_from_db(&db, &params).await)
+    } else if command == crate::admin::admin_servlet::AdminServlet::PURGE_TEST {
+        let db = state.db.lock().unwrap().clone();
+        let limit = params.get(crate::admin::admin_servlet::AdminServlet::PARAMETER_LIMIT)
+            .and_then(|l| l.parse::<i64>().ok()).unwrap_or(0);
+        Some(test_games_from_db(&db, limit).await)
     } else {
         None
+    };
+    let stats_view = if command == crate::admin::admin_servlet::AdminServlet::STATS {
+        admin_stats_view(&state)
+    } else {
+        Default::default()
     };
     let (mut xml, effects) = {
         let mut servlet = state.servlet.lock().unwrap();
         servlet.blocking_new_games = blocking;
         servlet.cache_view = cache_view;
         servlet.portrait = portrait;
+        servlet.stats_view = stats_view;
         servlet.handle_get_with_effects(&command, &params, &state.admin_password, &state.admin_salt, now, admin_list.as_ref())
     };
     if let Some(game_id) = apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx) {
@@ -328,6 +339,42 @@ async fn admin_list_from_db(
     }
     let _ = db.close_db_connection(conn).await;
     list
+}
+
+/// Java `AdminServlet.handlePurge` (:749-752): the oldest `limit` test games
+/// (`DbTestGameListQuery`). Without a database the list stays empty.
+async fn test_games_from_db(db: &DbConnectionManager, limit: i64) -> crate::admin::admin_list::AdminList {
+    let mut list = crate::admin::admin_list::AdminList::new();
+    if limit < 1 || !db.pool_ready() {
+        return list;
+    }
+    let Ok(mut conn) = db.open_db_connection().await else { return list };
+    let query = crate::db::query::db_test_game_list_query::DbTestGameListQuery::new();
+    if let Ok(entries) = query.execute(&mut conn, limit).await {
+        entries.into_iter().for_each(|e| list.add(e));
+    }
+    let _ = db.close_db_connection(conn).await;
+    list
+}
+
+/// Java `AdminServlet.handleStats` (:655-679): Fortuna's rekeyings and bytes, the cache and its
+/// ACTIVE games, the sessions. The Rust server keeps only open sessions (a closed one is
+/// removed), so none is counted closed; the dispatch queue (tokio's unbounded channel) does not
+/// expose its length to senders, so queueLength reads 0.
+fn admin_stats_view(state: &AdminRouteState) -> crate::admin::admin_servlet::StatsView {
+    let (cache_size, cache_active, fortuna) = {
+        let gc = state.game_cache.lock().unwrap();
+        let states = gc.all_game_states();
+        let active = states.iter().filter(|gs| gs.get_status() == Some(ffb_model::enums::GameStatus::Active)).count();
+        (states.len(), active, gc.fortuna())
+    };
+    let (rekeyings, num_bytes) = fortuna
+        .map(|f| { let f = f.lock().unwrap(); (f.get_rekeyings(), f.get_number_of_bytes()) })
+        .unwrap_or((0, 0));
+    let sessions_open = state.session_manager.lock().unwrap().get_all_sessions().len();
+    crate::admin::admin_servlet::StatsView {
+        queue_length: 0, rekeyings, num_bytes, cache_size, cache_active, sessions_open, sessions_closed: 0,
+    }
 }
 
 /// Java `AdminServlet.handlePortrait` (:596-599): the coach's user settings
@@ -403,6 +450,14 @@ fn apply_admin_effects(
             }
             AdminEffect::SetBlockingNewGames(blocking) => game_cache.lock().unwrap().set_blocking_new_games(blocking),
             AdminEffect::AwaitGameId(rx) => wait = Some(rx),
+            // Java `new Thread(() -> getServer().stop(0)).start()`: the answer goes out first.
+            AdminEffect::Shutdown => {
+                tokio::spawn(async {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    log::warn!("admin shutdown");
+                    std::process::exit(0);
+                });
+            }
         }
     }
     wait
