@@ -16,6 +16,42 @@ pub struct AdminServlet {
     last_challenge: Option<String>,
     /// Java `getServer().isBlockingNewGames()` as the route last read it (for `/schedule`).
     pub blocking_new_games: bool,
+    /// What `/cache` renders (Java `handleCache` reads the GameCache and the session manager),
+    /// filled by the route.
+    pub cache_view: Vec<CacheGame>,
+}
+
+/// One game of Java `handleCache` (:619-647).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CacheGame {
+    pub id: i64,
+    pub name: Option<String>,
+    pub status: Option<String>,
+    pub team_home: Option<String>,
+    pub team_away: Option<String>,
+    /// `DateTool.formatTimestamp(game.getStarted())`.
+    pub started: Option<String>,
+    pub finished: Option<String>,
+    pub players: usize,
+    pub spectators: usize,
+}
+
+impl CacheGame {
+    fn to_xml(&self) -> String {
+        let mut s = format!("<game id=\"{}\"", self.id);
+        if let Some(name) = &self.name {
+            s.push_str(&format!(" name=\"{name}\""));
+        }
+        s.push('>');
+        for (tag, value) in [("status", &self.status), ("teamHome", &self.team_home), ("teamAway", &self.team_away),
+                             ("started", &self.started), ("finished", &self.finished)] {
+            if let Some(v) = value {
+                s.push_str(&format!("<{tag}>{v}</{tag}>"));
+            }
+        }
+        s.push_str(&format!("<connections players=\"{}\" spectators=\"{}\"/></game>", self.players, self.spectators));
+        s
+    }
 }
 
 /// What a command does to the server beyond its XML (Java calls the server directly; the route
@@ -78,6 +114,7 @@ impl AdminServlet {
         Self {
             last_challenge: None,
             blocking_new_games: false,
+            cache_view: Vec::new(),
         }
     }
 
@@ -148,8 +185,12 @@ impl AdminServlet {
             return (Self::wrap_admin_xml(true, &format!("<challenge>{}</challenge>", challenge)), vec![]);
         }
         if command == Self::CACHE {
-            // Java renders live GameCache entries (R5.5b).
-            return (Self::wrap_admin_xml(true, "<cache size=\"0\" activeGames=\"0\"></cache>"), vec![]);
+            // Java handleCache (:605-650): the games sorted by id, how many are ACTIVE, each game.
+            let mut games = self.cache_view.clone();
+            games.sort_by_key(|g| g.id);
+            let active = games.iter().filter(|g| g.status.as_deref() == Some(ffb_model::enums::GameStatus::Active.name())).count();
+            let body: String = games.iter().map(|g| g.to_xml()).collect();
+            return (Self::wrap_admin_xml(true, &format!("<cache size=\"{}\" activeGames=\"{active}\">{body}</cache>", games.len())), vec![]);
         }
 
         let response = params.get(Self::PARAMETER_RESPONSE).map(|s| s.as_str()).unwrap_or("");
@@ -422,6 +463,24 @@ mod tests {
         let Some(AdminEffect::AwaitGameId(mut rx)) = effects.next() else { panic!("wait") };
         cmd.notify_game_id(77);
         assert_eq!(rx.try_recv().unwrap(), 77);
+    }
+
+    /// Java handleCache (:605-650): size, active games, the games sorted by id with their
+    /// optional elements and connections; no response check.
+    #[test]
+    fn cache_lists_the_games_by_id() {
+        let mut servlet = AdminServlet::new();
+        servlet.cache_view = vec![
+            CacheGame { id: 9, status: Some("scheduled".into()), players: 0, spectators: 1, ..Default::default() },
+            CacheGame { id: 3, name: Some("G".into()), status: Some("active".into()), team_home: Some("Reds".into()),
+                started: Some("2026-12-05 10:00:00.000".into()), players: 2, ..Default::default() },
+        ];
+        let xml = servlet.handle_get(AdminServlet::CACHE, &std::collections::HashMap::new(), "", "", 0, None);
+        assert_eq!(xml, "<admin><cache size=\"2\" activeGames=\"1\">\
+            <game id=\"3\" name=\"G\"><status>active</status><teamHome>Reds</teamHome><started>2026-12-05 10:00:00.000</started>\
+            <connections players=\"2\" spectators=\"0\"/></game>\
+            <game id=\"9\"><status>scheduled</status><connections players=\"0\" spectators=\"1\"/></game>\
+            </cache><status>ok</status></admin>");
     }
 
     /// Java writes the command's element before the gameId error (:421-430).

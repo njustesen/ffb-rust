@@ -262,9 +262,15 @@ async fn admin_get_handler(
     use axum::response::IntoResponse;
     let now = ffb_engine::util::util_server_timer::now_millis();
     let blocking = state.game_cache.lock().unwrap().is_blocking_new_games();
+    let cache_view = if command == crate::admin::admin_servlet::AdminServlet::CACHE {
+        admin_cache_view(&state.game_cache, &state.session_manager)
+    } else {
+        Vec::new()
+    };
     let (mut xml, effects) = {
         let mut servlet = state.servlet.lock().unwrap();
         servlet.blocking_new_games = blocking;
+        servlet.cache_view = cache_view;
         servlet.handle_get_with_effects(&command, &params, &state.admin_password, &state.admin_salt, now, None)
     };
     if let Some(game_id) = apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx) {
@@ -273,6 +279,35 @@ async fn admin_get_handler(
         xml = xml.replacen("<status>", &format!("<gameId>{id}</gameId><status>"), 1);
     }
     ([(axum::http::header::CONTENT_TYPE, "text/xml; charset=UTF-8")], xml).into_response()
+}
+
+/// What Java `AdminServlet.handleCache` reads per game: id, mapped name, the GameState's status,
+/// the team names, started / finished (`DateTool.formatTimestamp`), and the connected players
+/// (all sessions minus spectators) and spectators.
+fn admin_cache_view(game_cache: &Mutex<GameCache>, session_manager: &Mutex<SessionManager>) -> Vec<crate::admin::admin_servlet::CacheGame> {
+    use ffb_model::util::date_tool::DateTool;
+    use ffb_model::util::java_json::parse_date_millis;
+    let gc = game_cache.lock().unwrap();
+    let sm = session_manager.lock().unwrap();
+    let timestamp = |d: &Option<String>| d.as_deref().and_then(parse_date_millis).map(DateTool::format_timestamp);
+    gc.all_game_states().into_iter().map(|gs| {
+        let id = gs.get_id();
+        let game = gs.get_game();
+        let name = |t: Option<&String>| t.filter(|n| !n.is_empty()).cloned();
+        let all = sm.get_sessions_for_game_id(id).len();
+        let spectators = sm.get_sessions_of_spectators(id).len();
+        crate::admin::admin_servlet::CacheGame {
+            id,
+            name: gc.get_game_name(id),
+            status: gs.get_status().map(|s| s.name().to_string()),
+            team_home: name(game.map(|g| &g.team_home.name)),
+            team_away: name(game.map(|g| &g.team_away.name)),
+            started: game.and_then(|g| timestamp(&g.started)),
+            finished: game.and_then(|g| timestamp(&g.finished)),
+            players: all.saturating_sub(spectators),
+            spectators,
+        }
+    }).collect()
 }
 
 /// The server side of the admin commands: internal commands onto the dispatch queue (Java
@@ -399,6 +434,24 @@ mod tests {
         assert!(matches!(rx.try_recv().map(|r| r.command),
             Ok(crate::model::received_command::ReceivedNetCommand::Internal(AnyInternalServerCommand::CloseGame(_)))));
         assert!(session_rx.try_recv().unwrap().contains("down soon"));
+    }
+
+    /// AdminServlet.handleCache's reads: the mapped name, players = sessions minus spectators.
+    #[test]
+    fn the_cache_view_reads_the_game_cache_and_sessions() {
+        use ffb_model::model::ClientMode;
+        let gc = Mutex::new(GameCache::new());
+        let id = gc.lock().unwrap().create_game_state();
+        gc.lock().unwrap().map_game_name_to_id("Friendly".into(), id);
+        let sm = Mutex::new(SessionManager::new());
+        for (sid, mode) in [(1, ClientMode::PLAYER), (2, ClientMode::PLAYER), (3, ClientMode::SPECTATOR)] {
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            sm.lock().unwrap().add_session(sid, id, format!("c{sid}"), mode, sid == 1, vec![], tx);
+        }
+        let view = admin_cache_view(&gc, &sm);
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0].name.as_deref(), Some("Friendly"));
+        assert_eq!((view[0].players, view[0].spectators), (2, 1));
     }
 
     /// Java maps `/admin/*` beside the file servlet's `/*`; the two routes must coexist in one

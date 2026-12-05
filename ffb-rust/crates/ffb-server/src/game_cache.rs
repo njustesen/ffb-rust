@@ -60,6 +60,16 @@ impl GameCache {
         }
     }
 
+    /// Java: `allGameStates()`.
+    pub fn all_game_states(&self) -> Vec<&GameState> {
+        self.game_state_by_id.values().collect()
+    }
+
+    /// Java: `getGameName(gameId)`: the name a game was mapped under, if any.
+    pub fn get_game_name(&self, game_id: i64) -> Option<String> {
+        self.game_id_by_name.iter().find(|(_, id)| **id == game_id).map(|(name, _)| name.clone())
+    }
+
     /// Java `FantasyFootballServer.isBlockingNewGames()`.
     pub fn is_blocking_new_games(&self) -> bool {
         self.blocking_new_games
