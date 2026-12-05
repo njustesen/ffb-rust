@@ -107,12 +107,13 @@ impl StepHypnoticGaze {
                 do_gaze = false; // Player declined
             }
         } else {
-            let has_gaze_skill = acting_player_id.as_deref()
+            // Java: gazeSkill.isPresent() && !UtilCards.hasSkillToCancelProperty(player, inflictsConfusion)
+            do_gaze = acting_player_id.as_deref()
                 .and_then(|id| game.player(id))
-                .map(|p| p.has_skill_property(NamedProperties::INFLICTS_CONFUSION))
+                .map(|p| p.skill_id_with_property(NamedProperties::INFLICTS_CONFUSION).is_some()
+                    && !ffb_model::util::util_cards::UtilCards::has_skill_to_cancel_property_in(
+                        p, game.rules, NamedProperties::INFLICTS_CONFUSION))
                 .unwrap_or(false);
-            // hasSkillToCancelProperty — stub as false (not ported)
-            do_gaze = has_gaze_skill;
         }
 
         let mut goto_end_label = true;
@@ -122,8 +123,13 @@ impl StepHypnoticGaze {
             // ActingPlayer.markSkillUsed: the activation's set (and the player's only if the skill
             // is tracked outside the activation) -- the gaze may be declared again next
             // activation (vampire bb2025 seed 4, §K).
+            // gazeSkill = UtilCards.getSkillWithProperty(player, inflictsConfusion)
             if let Some(pid) = acting_player_id.clone() {
-                crate::step::util_server_steps::mark_skill_used(game, &pid, SkillId::HypnoticGaze);
+                let gaze_skill = game.player(&pid)
+                    .and_then(|p| p.skill_id_with_property(NamedProperties::INFLICTS_CONFUSION));
+                if let Some(skill) = gaze_skill {
+                    crate::step::util_server_steps::mark_skill_used(game, &pid, skill);
+                }
             }
 
             let roll = rng.d6();
