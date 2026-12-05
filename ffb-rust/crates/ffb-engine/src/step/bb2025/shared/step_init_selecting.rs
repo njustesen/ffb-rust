@@ -790,6 +790,24 @@ impl StepInitSelecting {
                 }
                 return self.execute_step(game, rng);
             }
+            // Java StepInitSelecting CLIENT_HAND_OVER (bb2025 :279-289, bb2020 the same): with an
+            // acting player, publish the catcher's square as TARGET_COORDINATE, re-declare
+            // HAND_OVER and dispatch it. Before this arm the give only arrived folded into the
+            // declaration (ActivatePlayer.block_defender_id).
+            Action::HandOff { receiver_id } => {
+                if let Some(pid) = game.acting_player.player_id.clone() {
+                    let catcher_coordinate = game.field_model.player_coordinate(receiver_id);
+                    util_server_steps::change_player_action(game, &pid, PlayerAction::HandOver, false);
+                    self.dispatch_player_action = Some(PlayerAction::HandOver);
+                    let mut out = StepOutcome::goto(&self.goto_label_on_end)
+                        .publish(StepParameter::DispatchPlayerAction(Some(PlayerAction::HandOver)));
+                    if let Some(c) = catcher_coordinate {
+                        out = out.publish(StepParameter::TargetCoordinate(c));
+                    }
+                    return out;
+                }
+                return self.execute_step(game, rng);
+            }
             // Java: CLIENT_USE_SKILL — selected skills that are resolved immediately (SKIP_STEP).
             Action::UseSkill { skill_id, use_skill: true } => {
                 // Java StepInitSelecting:354-378 — the star-special dispatch chain: a
@@ -1543,6 +1561,34 @@ mod tests {
         let mut step = StepInitSelecting::new("end".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(matches!(out.prompt, Some(AgentPrompt::ActivatePlayer { .. })));
+    }
+
+    /// Java StepInitSelecting:279-289 CLIENT_HAND_OVER: with an acting player, the catcher's square
+    /// is published as TARGET_COORDINATE and HAND_OVER is declared and dispatched.
+    #[test]
+    fn hand_over_command_dispatches_hand_over_to_the_catcher_square() {
+        use ffb_model::enums::{PlayerType, PlayerGender, PlayerState, PS_STANDING};
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.home_playing = true;
+        for (id, x) in [("h1", 12), ("h2", 13)] {
+            game.team_home.players.push(Player {
+                id: id.into(), name: id.into(), nr: x, position_id: "lineman".into(),
+                player_type: PlayerType::Regular, gender: PlayerGender::Male,
+                movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+                ..Default::default()
+            });
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, 7));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING).change_active(true));
+        }
+        crate::step::util_server_steps::change_player_action(&mut game, "h1", PlayerAction::HandOverMove, false);
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::HandOff { receiver_id: "h2".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.dispatch_player_action, Some(PlayerAction::HandOver));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::HandOver));
+        assert!(out.published.iter().any(|p| matches!(p,
+            StepParameter::TargetCoordinate(c) if *c == FieldCoordinate::new(13, 7))));
     }
 
     /// §9 UseSkill special chain (Java StepInitSelecting:354-378): a CLIENT_USE_SKILL whose

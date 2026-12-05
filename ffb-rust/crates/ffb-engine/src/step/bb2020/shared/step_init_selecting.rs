@@ -769,6 +769,24 @@ impl StepInitSelecting {
                 }
                 return self.execute_step(game, rng);
             }
+            // Java StepInitSelecting CLIENT_HAND_OVER (bb2025 :279-289, bb2020 the same): with an
+            // acting player, publish the catcher's square as TARGET_COORDINATE, re-declare
+            // HAND_OVER and dispatch it. Before this arm the give only arrived folded into the
+            // declaration (ActivatePlayer.block_defender_id).
+            Action::HandOff { receiver_id } => {
+                if let Some(pid) = game.acting_player.player_id.clone() {
+                    let catcher_coordinate = game.field_model.player_coordinate(receiver_id);
+                    util_server_steps::change_player_action(game, &pid, PlayerAction::HandOver, false);
+                    self.dispatch_player_action = Some(PlayerAction::HandOver);
+                    let mut out = StepOutcome::goto(&self.goto_label_on_end)
+                        .publish(StepParameter::DispatchPlayerAction(Some(PlayerAction::HandOver)));
+                    if let Some(c) = catcher_coordinate {
+                        out = out.publish(StepParameter::TargetCoordinate(c));
+                    }
+                    return out;
+                }
+                return self.execute_step(game, rng);
+            }
             // Java: CLIENT_USE_SKILL — selected skills that are resolved immediately (SKIP_STEP).
             Action::UseSkill { skill_id, use_skill: true } => {
                 // Java StepInitSelecting:354-378 — the star-special dispatch chain: a
