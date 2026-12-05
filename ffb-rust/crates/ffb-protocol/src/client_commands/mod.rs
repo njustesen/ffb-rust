@@ -149,7 +149,8 @@ pub struct ClientActingPlayer {
     /// `None` = deselect the acting player (Java sends a null playerId to end the activation).
     pub player_id: Option<PlayerId>,
     pub player_action: Option<PlayerAction>,
-    pub standing_up: bool,
+    /// Java `ClientCommandActingPlayer.jumping` (the client's Jump toggle, `MoveLogicModule:84`).
+    pub jumping: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -506,13 +507,13 @@ mod tests {
         rt(&ClientCommand::ClientActingPlayer(ClientActingPlayer {
             player_id: Some("p1".into()),
             player_action: Some(PlayerAction::Move),
-            standing_up: false,
+            jumping: true,
         }));
         // Deselect form: null playerId/playerAction ends the activation (Java parity).
         rt(&ClientCommand::ClientActingPlayer(ClientActingPlayer {
             player_id: None,
             player_action: None,
-            standing_up: false,
+            jumping: false,
         }));
     }
 

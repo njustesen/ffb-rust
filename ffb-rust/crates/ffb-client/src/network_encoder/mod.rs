@@ -6,7 +6,8 @@ use ffb_protocol::client_commands::*;
 /// for transmission to the Java server.
 ///
 /// Returns `None` if the action has no network equivalent (e.g. `Acknowledge`).
-pub fn encode(action: Action, active_player_id: Option<&str>) -> Option<ClientCommand> {
+/// `active_player_action` is the acting player's current action, which the jump toggle resends.
+pub fn encode(action: Action, active_player_id: Option<&str>, active_player_action: Option<PlayerAction>) -> Option<ClientCommand> {
     match action {
         Action::CoinChoice { heads } => Some(ClientCommand::ClientCoinChoice(ClientCoinChoice {
             home_choice: heads,
@@ -38,7 +39,7 @@ pub fn encode(action: Action, active_player_id: Option<&str>) -> Option<ClientCo
             Some(ClientCommand::ClientActingPlayer(ClientActingPlayer {
                 player_id: Some(player_id),
                 player_action: Some(action),
-                standing_up: false,
+                jumping: false,
             }))
         }
 
@@ -47,17 +48,20 @@ pub fn encode(action: Action, active_player_id: Option<&str>) -> Option<ClientCo
             Some(ClientCommand::ClientActingPlayer(ClientActingPlayer {
                 player_id: None,
                 player_action: None,
-                standing_up: false,
+                jumping: false,
             }))
         }
 
-        // Java is `ClientCommandActingPlayer(playerId, action, jumping = true)`, but this crate's
-        // `ClientActingPlayer` carries `standing_up` where the Java command carries `jumping`, so
-        // there is no field to put the flag in. The headless parity harness never goes through the
-        // network encoder — it hands `Action` straight to the step — so the declaration is only
-        // unrepresentable on the WIRE. Filed in BACKLOG E12; encoding it needs the protocol struct
-        // to grow the `jumping` field Java has.
-        Action::DeclareJump => None,
+        // Java MoveLogicModule:84 (BlitzLogicModule:106, PassBlockLogicModule:74): the Jump button
+        // resends the acting player with its current action and the jump flag set.
+        Action::DeclareJump => match (active_player_id, active_player_action) {
+            (Some(pid), Some(action)) => Some(ClientCommand::ClientActingPlayer(ClientActingPlayer {
+                player_id: Some(pid.to_string()),
+                player_action: Some(action),
+                jumping: true,
+            })),
+            _ => None,
+        },
         Action::ChangePlayerAction { .. } => None,
         Action::BlockKind { .. } => None,
         Action::ThrowTeamMateCommand { .. } => None,
@@ -334,7 +338,18 @@ mod tests {
     use ffb_protocol::client_commands::ClientCommand;
 
     fn enc(action: Action) -> ClientCommand {
-        encode(action, None).expect("encode must return Some")
+        encode(action, None, None).expect("encode must return Some")
+    }
+
+    /// Java MoveLogicModule:84 `sendActingPlayer(player, actingPlayer.getPlayerAction(), !isJumping())`.
+    #[test]
+    fn encode_declare_jump_resends_the_acting_player_with_jumping() {
+        let cmd = encode(Action::DeclareJump, Some("p1"), Some(ffb_model::enums::PlayerAction::Blitz));
+        if let Some(ClientCommand::ClientActingPlayer(a)) = cmd {
+            assert_eq!(a.player_id.as_deref(), Some("p1"));
+            assert_eq!(a.player_action, Some(ffb_model::enums::PlayerAction::Blitz));
+            assert!(a.jumping);
+        } else { panic!("expected ClientActingPlayer, got {cmd:?}") }
     }
 
     #[test]
@@ -431,7 +446,7 @@ mod tests {
 
     #[test]
     fn encode_acknowledge_returns_none() {
-        assert!(encode(Action::Acknowledge, None).is_none(), "Acknowledge must encode to None");
+        assert!(encode(Action::Acknowledge, None, None).is_none(), "Acknowledge must encode to None");
     }
 
     #[test]
