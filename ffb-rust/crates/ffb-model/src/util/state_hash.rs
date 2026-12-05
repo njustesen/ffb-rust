@@ -86,6 +86,11 @@ pub fn state_string(game: &Game) -> String {
     s.push_str(&turn_data_part(&game.turn_data_home));
     s.push(',');
     s.push_str(&turn_data_part(&game.turn_data_away));
+    // R2.1b: each team's TeamResult. Must match ParityRunner.teamResultPart.
+    s.push_str(" tr");
+    s.push_str(&team_result_part(&game.game_result.home));
+    s.push(',');
+    s.push_str(&team_result_part(&game.game_result.away));
     s.push_str(" k");
     match game.field_model.bomb_coordinate {
         None => s.push('-'),
@@ -231,6 +236,16 @@ fn turn_data_part(td: &crate::model::turn_data::TurnData) -> String {
         td.plague_doctors, td.leader_state.name())
 }
 
+/// FINISH_BACKLOG R2.1b: a team's TeamResult, `:`-joined in `ParityRunner.teamResultPart`'s order.
+fn team_result_part(tr: &crate::model::game_result::TeamResult) -> String {
+    [tr.score, tr.fame, tr.spectators, tr.winnings, tr.fan_factor_modifier, tr.dedicated_fans_modifier,
+        tr.fan_factor, tr.conceded as i32, tr.stalled as i32, tr.raised_dead, tr.team_value,
+        tr.petty_cash_from_tv_diff, tr.penalty_score, tr.petty_cash_transferred, tr.petty_cash_used,
+        tr.spiralling_expenses, tr.badly_hurt_suffered, tr.serious_injury_suffered, tr.rip_suffered,
+        tr.treasury_spent_on_inducements]
+        .iter().map(|v| v.to_string()).collect::<Vec<_>>().join(":")
+}
+
 /// §Q2.8: `name:value:uses;...` of an InducementSet, sorted by name; `-` when empty.
 fn inducement_part(set: &crate::model::inducement_set::InducementSet) -> String {
     let mut parts: Vec<String> = set.get_inducements().iter()
@@ -327,6 +342,17 @@ mod tests {
         assert_ne!(state_hash(&g), before);
         let before = state_hash(&g);
         g.turn_data_away.coach_banned = true;
+        assert_ne!(state_hash(&g), before);
+    }
+
+    /// R2.1b: each team's TeamResult is in the state (`ParityRunner.teamResultPart`, 20 values).
+    #[test]
+    fn the_team_results_are_part_of_the_state() {
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        let part = state_string(&g).split(" tr").nth(1).unwrap().split(' ').next().unwrap().to_string();
+        assert_eq!(part.split(',').next().unwrap().split(':').count(), 20, "{part}");
+        let before = state_hash(&g);
+        g.game_result.away.badly_hurt_suffered = 1;
         assert_ne!(state_hash(&g), before);
     }
 

@@ -2672,6 +2672,22 @@ public class ParityRunner {
         return sb.toString();
     }
 
+    /** FINISH_BACKLOG R2.1b: a team's TeamResult, `:`-joined: score, fame, spectators, winnings,
+     *  fanFactorModifier, dedicatedFansModifier, fanFactor, conceded, stalled, raisedDead, teamValue,
+     *  pettyCashFromTvDiff, penaltyScore, pettyCashTransferred, pettyCashUsed, spirallingExpenses,
+     *  badlyHurtSuffered, seriousInjurySuffered, ripSuffered, treasurySpentOnInducements.
+     *  Must stay byte-identical with ffb-rust `state_hash.rs` `team_result_part`. */
+    private static String teamResultPart(com.fumbbl.ffb.model.TeamResult tr) {
+        if (tr == null) return "-";
+        return tr.getScore() + ":" + tr.getFame() + ":" + tr.getSpectators() + ":" + tr.getWinnings()
+            + ":" + tr.getFanFactorModifier() + ":" + tr.getDedicatedFansModifier() + ":" + tr.getFanFactor()
+            + ":" + (tr.hasConceded() ? 1 : 0) + ":" + (tr.hasStalled() ? 1 : 0) + ":" + tr.getRaisedDead()
+            + ":" + tr.getTeamValue() + ":" + tr.getPettyCashFromTvDiff() + ":" + tr.getPenaltyScore()
+            + ":" + tr.getPettyCashTransferred() + ":" + tr.getPettyCashUsed() + ":" + tr.getSpirallingExpenses()
+            + ":" + tr.getBadlyHurtSuffered() + ":" + tr.getSeriousInjurySuffered() + ":" + tr.getRipSuffered()
+            + ":" + tr.getTreasurySpentOnInducements();
+    }
+
     /** Per-team once-per-turn flags, fixed order: blitz, foul, hand-over, pass (the other TurnData
      *  flags are in `turnDataPart`). Must stay byte-identical with ffb-rust `state_hash.rs`. */
     private static String turnFlags(com.fumbbl.ffb.model.TurnData td) {
@@ -2711,6 +2727,8 @@ public class ParityRunner {
         sb.append(" o").append(game.getTurnDataHome().getApothecaries()).append(',').append(game.getTurnDataAway().getApothecaries());
         // R2.1a: the rest of each team's TurnData. Must match state_hash.rs turn_data_part.
         sb.append(" td").append(turnDataPart(game.getTurnDataHome())).append(',').append(turnDataPart(game.getTurnDataAway()));
+        // R2.1b: each team's TeamResult. Must match state_hash.rs team_result_part.
+        sb.append(" tr").append(teamResultPart(game.getGameResult().getTeamResultHome())).append(',').append(teamResultPart(game.getGameResult().getTeamResultAway()));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));
@@ -2759,6 +2777,8 @@ public class ParityRunner {
         sb.append(" o").append(game.getTurnDataHome().getApothecaries()).append(',').append(game.getTurnDataAway().getApothecaries());
         // R2.1a: the rest of each team's TurnData. Must match state_hash.rs turn_data_part.
         sb.append(" td").append(turnDataPart(game.getTurnDataHome())).append(',').append(turnDataPart(game.getTurnDataAway()));
+        // R2.1b: each team's TeamResult. Must match state_hash.rs team_result_part.
+        sb.append(" tr").append(teamResultPart(game.getGameResult().getTeamResultHome())).append(',').append(teamResultPart(game.getGameResult().getTeamResultAway()));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));
