@@ -43,8 +43,8 @@ impl Fortuna {
     }
 
     pub fn get_die_roll(&mut self, die_type: i32) -> i32 {
-        // Phase ZU: AES-CTR random byte generation
-        todo!("Phase ZU: Fortuna AES-CTR die roll")
+        // FINISH_BACKLOG R5.9: AES-CTR random byte generation
+        todo!("FINISH_BACKLOG R5.9: Fortuna AES-CTR die roll")
     }
 
     pub fn add_entropy(&mut self, pool_index: usize, data: u8) {

@@ -559,6 +559,24 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   ADD_STRENGTH_TO_ROLL skill use) is not ported (the DEVIATION notes in the Hail Mary body;
   `check_skill_behaviours.py`'s 3 KNOWN entries); Take Root's cancel stubs `updateMoveSquares`.
   Done: tracker 0 ○, 0 ~, 0 dead twin outside the GUI; R4.1 allow-list empty.
+  **Count 2026-12-05** (live code, before `#[cfg(test)]`): about 1,000 marker lines in 374 files
+  (engine ~350, client ~237, model ~114, server ~45, protocol ~22, mechanics ~17, parity 6);
+  many are false positives ("deferred" for a deferred apply). Split by crate:
+  - [x] **R4.6a `todo!()` / `unimplemented!()`** (2026-12-05): the engine's
+    `fantasy_football_server`, `game_state`, `game_cache` and `team_setup_cache` duplicated the
+    live `ffb-server` files and had no user: removed (tracker now points at `ffb-server`). The
+    rest name their owner in the message: `dice_roller` and `util/rng/*` R5.9, `db_updater`,
+    `util_server_db` and the bb2025 `DeferredCommandFactory` R5.4 (Java fills the commands'
+    fields from JSON after the no-arg constructor, so it is persistence), talk injury test R5.8.
+    The client's three `unimplemented!()` and bb2016 `AgilityMechanic.minimumRoll(int, Set)`
+    are Java's own `UnsupportedOperationException`s.
+  - [ ] **R4.6b `ffb-engine` comments** (~350): each read against its Java line, resolved or
+    deleted; the 17 "Stub placeholder" step files; Take Root's `updateMoveSquares`; the Hail
+    Mary modifying-skill offer.
+  - [ ] **R4.6c `ffb-model` and `ffb-mechanics`** (~130), the 32 re-export model files.
+  - [ ] **R4.6d `ffb-protocol`, `ffb-parity`, `ffb-server`** (~75; server items owned by R5 are
+    named, not fixed here).
+  - [ ] **R4.6e `ffb-client`** (~237, mostly "placeholder" in the logic modules).
 
 ## R5 — Server: Java's features, BB2025, 1:1
 

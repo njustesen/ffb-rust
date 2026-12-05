@@ -75,14 +75,8 @@ pub mod db_updater;
 pub mod debug_log;
 /// 1:1 translation of com.fumbbl.ffb.server.DiceRoller (server variant).
 pub mod dice_roller;
-/// 1:1 translation of com.fumbbl.ffb.server.FantasyFootballServer.
-pub mod fantasy_football_server;
-/// 1:1 translation of com.fumbbl.ffb.server.GameCache.
-pub mod game_cache;
 /// 1:1 translation of com.fumbbl.ffb.server.GameLog.
 pub mod game_log;
-/// 1:1 translation of com.fumbbl.ffb.server.GameState (server package).
-pub mod game_state;
 /// 1:1 translation of com.fumbbl.ffb.server.IGameIdListener.
 pub mod i_game_id_listener;
 /// 1:1 translation of com.fumbbl.ffb.server.IServerJsonOption.
@@ -101,8 +95,6 @@ pub mod server_replayer;
 pub mod server_sketch_manager;
 /// 1:1 translation of com.fumbbl.ffb.server.ServerUrlProperty.
 pub mod server_url_property;
-/// 1:1 translation of com.fumbbl.ffb.server.TeamSetupCache.
-pub mod team_setup_cache;
 
 /// Parity debug tracing, enabled by setting the FFB_TRACE env var.
 /// Used to gate stderr diagnostics (dodge rolls, negatrait rolls, agent picks)

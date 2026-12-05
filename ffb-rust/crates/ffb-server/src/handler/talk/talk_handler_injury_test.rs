@@ -53,7 +53,7 @@ impl TalkHandlerInjuryTest {
     }
 
     fn update_position_stats(_game: &mut Game, _player_id: &str) {
-        todo!("Phase ZV: needs RosterPlayer::update_position (stat recalculation via StatsMechanic) wiring — ffb-server has no dependency on ffb-mechanics yet")
+        todo!("FINISH_BACKLOG R5.8: needs RosterPlayer::update_position (stat recalculation via StatsMechanic) wiring — ffb-server has no dependency on ffb-mechanics yet")
     }
 }
 
@@ -99,7 +99,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Phase ZV: needs RosterPlayer::update_position")]
+    #[should_panic(expected = "FINISH_BACKLOG R5.8: needs RosterPlayer::update_position")]
     fn apply_injury_with_attribute_hits_unwired_stats_recalculation() {
         // The `SeriousInjuryFactory::for_attribute` lookup is wired up (see
         // `talk_handler_injury.rs::resolve_lasting_injury`); this now panics further

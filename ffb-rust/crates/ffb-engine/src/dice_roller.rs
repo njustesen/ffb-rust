@@ -20,8 +20,8 @@ impl DiceRoller {
                 }
             }
         }
-        // Phase ZU: delegate to Fortuna PRNG
-        todo!("Phase ZU: delegate to Fortuna PRNG")
+        // FINISH_BACKLOG R5.9: delegate to Fortuna PRNG
+        todo!("FINISH_BACKLOG R5.9: delegate to Fortuna PRNG")
     }
 
     pub fn roll_dice_n(&mut self, count: usize, die_type: i32) -> Vec<i32> {

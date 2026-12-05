@@ -24,8 +24,8 @@ impl NetworkEntropySource {
     }
 
     pub fn run(&mut self, fortuna: &mut Fortuna) {
-        // Phase ZU: read entropy bytes from server and feed into fortuna pools
-        todo!("Phase ZU: entropy pipeline from socket to Fortuna")
+        // FINISH_BACKLOG R5.9: read entropy bytes from server and feed into fortuna pools
+        todo!("FINISH_BACKLOG R5.9: entropy pipeline from socket to Fortuna")
     }
 }
 

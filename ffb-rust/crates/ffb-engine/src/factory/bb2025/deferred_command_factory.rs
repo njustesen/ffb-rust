@@ -9,13 +9,13 @@ impl DeferredCommandFactory {
     }
 
     pub fn create(&self, command_id: &str) -> Option<Box<dyn std::any::Any>> {
-        // Phase ZU: construct the correct DeferredCommand variant by ID
-        todo!("Phase ZU: deferred command construction by ID")
+        // FINISH_BACKLOG R5.4: construct the correct DeferredCommand variant by ID
+        todo!("FINISH_BACKLOG R5.4: deferred command construction by ID")
     }
 
     pub fn all_ids(&self) -> Vec<&str> {
-        // Phase ZU: return all registered deferred command IDs
-        todo!("Phase ZU: deferred command ID registry")
+        // FINISH_BACKLOG R5.4: return all registered deferred command IDs
+        todo!("FINISH_BACKLOG R5.4: deferred command ID registry")
     }
 }
 

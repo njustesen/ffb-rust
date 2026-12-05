@@ -18,8 +18,8 @@ impl EntropyPool {
 
     pub fn get_entropy(&mut self) -> Vec<u8> {
         self.byte_count = 0;
-        // Phase ZU: return SHA-256 digest of accumulated bytes
-        todo!("Phase ZU: SHA-256 digest of accumulated entropy bytes")
+        // FINISH_BACKLOG R5.9: return SHA-256 digest of accumulated bytes
+        todo!("FINISH_BACKLOG R5.9: SHA-256 digest of accumulated entropy bytes")
     }
 
     pub fn has_enough_entropy(&self) -> bool {

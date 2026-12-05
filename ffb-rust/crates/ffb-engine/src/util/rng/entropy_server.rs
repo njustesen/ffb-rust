@@ -33,13 +33,13 @@ impl EntropyServer {
     }
 
     pub fn run(&mut self) {
-        // Phase ZU: accept TCP socket connections and buffer entropy bytes
-        todo!("Phase ZU: TCP entropy socket server")
+        // FINISH_BACKLOG R5.9: accept TCP socket connections and buffer entropy bytes
+        todo!("FINISH_BACKLOG R5.9: TCP entropy socket server")
     }
 
     pub fn read_byte(&mut self) -> Option<u8> {
-        // Phase ZU: read from ring buffer (blocking wait until data available)
-        todo!("Phase ZU: ring-buffer entropy read")
+        // FINISH_BACKLOG R5.9: read from ring buffer (blocking wait until data available)
+        todo!("FINISH_BACKLOG R5.9: ring-buffer entropy read")
     }
 }
 

@@ -2,13 +2,13 @@ use std::collections::VecDeque;
 
 /// Async DB write queue — 1:1 translation of Java DbUpdater.
 ///
-/// Processes DB transactions from a background queue. All actual DB work is Phase ZU.
+/// Processes DB transactions from a background queue. All actual DB work is FINISH_BACKLOG R5.4.
 pub struct DbUpdater {
     update_queue: VecDeque<DbTransaction>,
     stopped: bool,
 }
 
-/// Placeholder for a DB transaction batch (Phase ZU will wire actual SQLx transactions).
+/// Placeholder for a DB transaction batch (FINISH_BACKLOG R5.4 will wire actual SQLx transactions).
 pub struct DbTransaction {
     pub statements: Vec<String>,
 }
@@ -55,8 +55,8 @@ impl DbUpdater {
     }
 
     pub fn run(&mut self) {
-        // Phase ZU: dequeue and execute DB transactions
-        todo!("Phase ZU: DB transaction execution")
+        // FINISH_BACKLOG R5.4: dequeue and execute DB transactions
+        todo!("FINISH_BACKLOG R5.4: DB transaction execution")
     }
 }
 
