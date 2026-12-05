@@ -497,6 +497,18 @@ pub fn java_remove_card(game: &mut Game, player_id: Option<&str>, card_name: &st
     }
 }
 
+/// Java `FieldModel.removeCardEffect(player, effect)` (:471-485): out of the player's effect set,
+/// and only when it was there `player.removeTemporarySkills(effect.getName())`.
+pub fn java_remove_card_effect(game: &mut Game, player_id: &str, effect: crate::enums::CardEffect) -> bool {
+    let removed = game.field_model.remove_card_effect(player_id, effect);
+    if removed {
+        if let Some(player) = player_mut(game, player_id) {
+            player.remove_prayer_skills(effect.name());
+        }
+    }
+    removed
+}
+
 /// Java `FieldModel.addCardEffect(player, effect)`: into the player's effect set, then
 /// `player.addTemporarySkills(effect.getName(), <the effect's skills>)` (the source key is
 /// created even for an effect without skills).

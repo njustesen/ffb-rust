@@ -48,7 +48,10 @@ impl CardHandler for DistractHandler {
                 }
                 if let Some(other_id) = game.field_model.player_at(adj_coord).cloned() {
                     if other_team_player_ids.contains(&other_id) {
-                        game.field_model.add_card_effect(&other_id, CardEffect::Distracted);
+                        // Java `FieldModel.addCardEffect`: DISTRACTED and its Bone-head as a
+                        // temporary skill under the effect's name.
+                        let _ = ffb_model::model::change::model_change_processor::java_add_card_effect(
+                            game, Some(other_id.as_str()), Some(CardEffect::Distracted));
                     }
                 }
             }
@@ -62,7 +65,7 @@ impl CardHandler for DistractHandler {
             .find_players_with_card_effect(CardEffect::Distracted)
             .into_iter().map(|id| id.to_string()).collect();
         for id in distracted {
-            game.field_model.remove_card_effect(&id, CardEffect::Distracted);
+            ffb_model::model::change::model_change_processor::java_remove_card_effect(game, &id, CardEffect::Distracted);
             // Java: if !player.hasSkillProperty(appliesConfusion) && playerState.isConfused()
             //       → fieldModel.setPlayerState(player, playerState.changeConfused(false))
             let applies_confusion = game.team_home.player(&id)

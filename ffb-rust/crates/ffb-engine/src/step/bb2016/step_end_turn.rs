@@ -226,6 +226,22 @@ impl StepEndTurn {
         }
     }
 
+    /// Java bb2016 `executeStep` :359-365, right after the ReportTurnEnd (:351): the cards lasting
+    /// this turn and the opponent's turn are deactivated, and at a drive end (`fNewHalf ||
+    /// fTouchdown`) those lasting the drive -- all BEFORE `reportSecretWeaponsUsed` (:364) and the
+    /// bribes / argue dialogs. Rust ran them after the send-off (Gikta's Strength, dwarf bb2016
+    /// seed 1005536: cardDeactivated after the argue reports).
+    fn deactivate_turn_cards(&self, game: &mut Game, touchdown: bool) {
+        use crate::util::util_server_cards::UtilServerCards;
+        use ffb_model::enums::InducementDuration;
+        let is_home = self.is_home_turn_ending.unwrap_or(game.home_playing);
+        UtilServerCards::deactivate_cards(game, InducementDuration::UntilEndOfTurn, is_home);
+        UtilServerCards::deactivate_cards(game, InducementDuration::UntilEndOfOpponentsTurn, is_home);
+        if self.new_half || touchdown {
+            UtilServerCards::deactivate_cards(game, InducementDuration::UntilEndOfDrive, is_home);
+        }
+    }
+
     fn recover_knockouts_and_fainting(&mut self, game: &mut Game, rng: &mut GameRng, touchdown: bool) {
         let mut ko_recoveries: Vec<KnockoutRecovery> = Vec::new();
         let mut heat_exhaustions: Vec<HeatExhaustion> = Vec::new();
@@ -1008,6 +1024,7 @@ impl StepEndTurn {
         if !self.ko_recovery_done && (self.new_half || touchdown) {
             self.ko_recovery_done = true;
             self.recover_knockouts_and_fainting(game, rng, touchdown);
+            self.deactivate_turn_cards(game, touchdown);
         }
         if std::env::var_os("FFB_TRACE").is_some() {
             eprintln!("RETGATE new_half={} td={} half={} choiceA={:?} eog={} mode={:?}",
@@ -1049,29 +1066,21 @@ impl StepEndTurn {
             if !self.ko_recovery_done {
                 self.ko_recovery_done = true;
                 self.recover_knockouts_and_fainting(game, rng, touchdown);
+                self.deactivate_turn_cards(game, touchdown);
             }
-            // Java: deactivateEffectsAndPrayers / deactivateCards
+            // Java: deactivateEffectsAndPrayers (the cards are deactivated with the turn end, see
+            // `deactivate_turn_cards`)
             {
-                use crate::util::util_server_cards::UtilServerCards;
                 use ffb_model::enums::InducementDuration;
                 let is_home = self.is_home_turn_ending.unwrap_or(game.home_playing);
-                // Java `deactivateEffectsAndPrayers(duration, isHomeTurnEnding)` does BOTH the card
-                // and the prayer deactivation at each of these points (`StepEndTurn.java:489-506`).
                 use crate::factory::mixed::prayer_handler_factory::PrayerHandlerFactory;
-                UtilServerCards::deactivate_cards(game, InducementDuration::UntilEndOfTurn, is_home);
                 PrayerHandlerFactory::deactivate_prayers_for_duration(
                     game, InducementDuration::UntilEndOfTurn, is_home);
-                UtilServerCards::deactivate_cards(game, InducementDuration::UntilEndOfOpponentsTurn, is_home);
                 PrayerHandlerFactory::deactivate_prayers_for_duration(
                     game, InducementDuration::UntilEndOfOpponentsTurn, is_home);
                 if self.new_half || touchdown {
-                    // Java bb2020/StepEndTurn:490 — `updatePlayerStateDependentProperties(this)`
-                    // opens the (fNewHalf || fTouchdown) block (leader / single-use re-rolls follow
-                    // the players into the box).
-                    UtilServerCards::deactivate_cards(game, InducementDuration::UntilEndOfDrive, is_home);
                     PrayerHandlerFactory::deactivate_prayers_for_duration(
                         game, InducementDuration::UntilEndOfDrive, is_home);
-                    UtilServerCards::deactivate_cards(game, InducementDuration::UntilEndOfHalf, is_home);
                     // Java StepEndTurn (fNewHalf || fTouchdown): remove the Dodgy Snack kickoff
                     // enhancement from every player — it lasts UNTIL_END_OF_DRIVE. Rust stores it as a
                     // "Dodgy Snack" temporary stat-mod (-1 MA / -1 AV); without this the -AV persisted
@@ -1116,6 +1125,7 @@ impl StepEndTurn {
             if !self.ko_recovery_done {
                 self.ko_recovery_done = true;
                 self.recover_knockouts_and_fainting(game, rng, touchdown);
+                self.deactivate_turn_cards(game, touchdown);
             }
 
             // Java: game.startTurn() — resets pass_coordinate, acting_player, thrower/defender
@@ -1606,6 +1616,34 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(game.turn_mode, TurnMode::Setup);
+    }
+
+    /// Java bb2016 `executeStep` :351-365: ReportTurnEnd, then the turn / drive cards are
+    /// deactivated, then `reportSecretWeaponsUsed` -- the cardDeactivated report comes before the
+    /// secretWeaponBan (dwarf bb2016 seed 1005536, Gikta's Strength of da Bear).
+    #[test]
+    fn drive_cards_are_deactivated_before_the_secret_weapon_ban() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::report::report_id::ReportId;
+        let mut game = make_game();
+        game.rules = ffb_model::enums::Rules::Bb2016;
+        let mut sw = make_player("sw");
+        sw.starting_skills = vec![SkillWithValue { skill_id: ffb_model::enums::SkillId::SecretWeapon, value: None }];
+        game.team_home.players.push(sw);
+        game.field_model.set_player_coordinate("sw", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("sw", PlayerState::new(PS_STANDING));
+        game.game_result.team_result_mut(true).player_result_mut("sw").has_used_secret_weapon = true;
+        let card = ffb_model::factory::card_factory::card_in(game.rules, "Gikta's Strength of da Bear").unwrap().unwrap();
+        game.turn_data_home.inducement_set.add_available_card(card.name.as_str());
+        game.turn_data_home.inducement_set.activate_card_full(card);
+        game.turn_data_home.turn_nr = 8;
+        game.turn_data_away.turn_nr = 8;
+        let mut step = StepEndTurn::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        let ids: Vec<ReportId> = game.report_list.get_reports().iter().map(|r| r.get_id()).collect();
+        let deactivated = ids.iter().position(|id| *id == ReportId::CARD_DEACTIVATED).expect("card deactivated");
+        let ban = ids.iter().position(|id| *id == ReportId::SECRET_WEAPON_BAN).expect("secret weapon ban");
+        assert!(deactivated < ban, "{ids:?}");
     }
 
     #[test]

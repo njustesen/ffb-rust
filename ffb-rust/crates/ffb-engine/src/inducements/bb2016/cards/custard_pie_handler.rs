@@ -21,13 +21,20 @@ impl CardHandler for CustardPieHandler {
 
     /// Java: findAdjacentStandingOrPronePlayers(game, ownTeam, playerCoordinate).length > 0
     /// BB2016 differs from BB2020: allows standing OR prone neighbors (not just blockable/active).
-    fn allows_player(&self, game: &Game, _card: &Card, player_id: &str) -> bool {
+    fn allows_player(&self, game: &Game, card: &Card, player_id: &str) -> bool {
         let coord = match game.field_model.player_coordinate(player_id) {
             Some(c) => c,
             None => return false,
         };
-        let is_home = game.team_home.players.iter().any(|p| p.id == player_id);
-        let own_team = if is_home { &game.team_home } else { &game.team_away };
+        // Java :43-44: `ownTeam` is the CARD OWNER's team (home when the home set holds the card
+        // available), and the opposing target must stand next to one of its players. Rust took
+        // the target's own team (wood_elf bb2016 seed 1005557: Rust pied a Treeman next to its
+        // own team-mates, Java the player next to the card owner's).
+        let own_team = if game.turn_data_home.inducement_set.is_available(&card.name) {
+            &game.team_home
+        } else {
+            &game.team_away
+        };
         // Java: findAdjacentStandingOrPronePlayers = adjacent own-team players that are not stunned
         let adjacent = UtilPlayer::find_adjacent_players(game, own_team, coord);
         adjacent.iter().any(|id| {
@@ -73,6 +80,29 @@ mod tests {
     // NOTE (test equalization): unknown-player guard pruned - Rust id-based lookup guard;
     // Java's allowsPlayer takes a Player object, a missing id is inexpressible (the Java twin
     // covers the off-pitch/isolated variant instead where applicable).
+
+    /// Java `allowsPlayer` :42-48: the opposing target must be adjacent to a non-stunned player
+    /// of the CARD OWNER's team (the team whose set holds the card available), not of its own.
+    #[test]
+    fn the_target_must_stand_next_to_the_card_owners_player() {
+        use ffb_model::enums::{PS_STANDING, PlayerState};
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        for (home, id, x) in [(true, "own", 10), (false, "target", 11), (false, "mate", 12), (false, "alone", 20)] {
+            let p = Player { id: id.into(), ..Default::default() };
+            if home { game.team_home.players.push(p) } else { game.team_away.players.push(p) }
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, 7));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+        }
+        game.turn_data_home.inducement_set.add_available_card("Custard Pie");
+        let card = Card::new("Custard Pie", Some("CUSTARD_PIE"));
+        let h = CustardPieHandler;
+        assert!(h.allows_player(&game, &card, "target"), "next to the owner's player");
+        assert!(!h.allows_player(&game, &card, "alone"), "next to nobody");
+        // "mate" stands next to its own team-mate "target" only: not allowed.
+        assert!(!h.allows_player(&game, &card, "mate"));
+    }
 
     #[test]
     fn get_name_returns_struct_name() {

@@ -794,8 +794,28 @@ cards, option switches), with the mechanic counted in both engines.
     ran through `deactivate_cards`. Tests `a_played_card_grants_its_skills_and_deactivation_
     removes_them`, `gikta_keeps_its_card_and_its_strength_after_deactivation`,
     `lucky_charm_is_used_up_by_the_first_armour_break`. Smoke 20/20.
-  - [ ] **R3.5d Harness fixed hands**: `FFB_CARDS=<name,...>` hands both teams the cards before
-    kick-off (both harnesses), one card / target rule in both agents; gate per card.
+  - [~] **R3.5d Harness fixed hands** (2026-12-05/06; 23 of 24 cards green, Illegal
+    Substitution open): `FFB_CARDS=<home cards>;<away cards>` hands each team its cards before
+    the start sequence in both harnesses (`HeadlessGameSetup.create`, runner `fixed_card_hands`
+    + `GameState::new_full_pregame_prepared`; disjoint hands, Java's own-team lookup asks the
+    home set first). Agents: the first playable card by name when no inducement is picked; the
+    CARD / BLOCK player choices take the min-(x,y) candidate, zero draws (random_agent.rs,
+    ParityRunner). bb2016 StepBuyCards reports `getAllCards()` and their cost. Engine bugs the
+    card gates reached, all fixed 1:1 with tests: (1) Lucky Charm in
+    `UtilServerInjury.handleInjury` :88-92 (PRONE, card used up; the deactivation waits for the
+    injury report since `handle_injury` reads an immutable game) -- `lucky_charm_turns_a_broken_
+    armour_into_prone_and_is_used_up`; (2) bb2016 StepEndTurn deactivated the turn / drive cards
+    after the Secret Weapon send-off, Java :359-365 before it -- `drive_cards_are_deactivated_
+    before_the_secret_weapon_ban`; (3) the card effects (Witch's Brew, Distract, Illegal
+    Substitution) skipped `FieldModel.addCardEffect`'s temporary skills (new
+    `java_remove_card_effect`) -- `activate_roll_3_gives_sedative` extended; (4) Custard Pie's
+    `allowsPlayer` checked the target's own team, Java the card owner's --
+    `the_target_must_stand_next_to_the_card_owners_player`. Gates (jar r61): red seeds re-run
+    green; fresh 11 pairs x 5 bb2016 match-ups 55/55, 22 cards played in every game of their
+    pair (Force Shield 3/5: needs the ball carrier), Lucky Charm 6/6 earlier; smoke 20/20.
+    **Open:** Illegal Substitution needs StepPlayCard's CLIENT_SETUP_PLAYER (no `Action`) and an
+    agent placement rule; the Poisoned card effect (non-card path) still uses the plain
+    `field_model.add_card_effect` (Java also creates the "Poisoned" source key).
   - [ ] **R3.5e Buy and draw**: CardDeck + drawCard over the declaration order (JD-003), agents
     buy under the bias; gate the buy up to the draw.
   - [ ] **R3.5f Cards in the state hash.**

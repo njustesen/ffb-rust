@@ -25,8 +25,10 @@ impl CardHandler for WitchBrewHandler {
     fn activate_on_game(&self, game: &mut Game, card: &Card, player_id: &str, rng: &mut GameRng) -> bool {
         let roll = rng.d6();
         let effect = DiceInterpreter::interpret_witch_brew_roll(roll);
+        // Java `FieldModel.addCardEffect`: the effect AND its temporary skills (Sedative: Really
+        // Stupid; Mad Cap Mushroom: Jump Up + No Hands) under the effect's name.
         if let Some(e) = effect {
-            game.field_model.add_card_effect(player_id, e);
+            let _ = ffb_model::model::change::model_change_processor::java_add_card_effect(game, Some(player_id), Some(e));
         }
         let mut report = ffb_model::report::report_card_effect_roll::ReportCardEffectRoll::new(
             card.name.clone(), roll,
@@ -38,11 +40,12 @@ impl CardHandler for WitchBrewHandler {
 
     /// Java: remove SEDATIVE and MAD_CAP_MUSHROOM_POTION if present.
     fn deactivate_on_game(&self, game: &mut Game, _card: &Card, player_id: &str) {
+        use ffb_model::model::change::model_change_processor::java_remove_card_effect;
         if game.field_model.has_card_effect(player_id, CardEffect::Sedative) {
-            game.field_model.remove_card_effect(player_id, CardEffect::Sedative);
+            java_remove_card_effect(game, player_id, CardEffect::Sedative);
         }
         if game.field_model.has_card_effect(player_id, CardEffect::MadCapMushroomPotion) {
-            game.field_model.remove_card_effect(player_id, CardEffect::MadCapMushroomPotion);
+            java_remove_card_effect(game, player_id, CardEffect::MadCapMushroomPotion);
         }
     }
 }
@@ -64,8 +67,11 @@ mod tests {
         panic!("no seed for d6={}", target);
     }
 
+    /// "p1" is on the home roster: Java's `addCardEffect` is a no-op for an unknown player.
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016);
+        game.team_home.players.push(ffb_model::model::player::Player { id: "p1".into(), ..Default::default() });
+        game
     }
 
     #[test]
@@ -112,6 +118,11 @@ mod tests {
         let mut rng = GameRng::new(seed_for_d6(3));
         h.activate_on_game(&mut game, &card, "p1", &mut rng);
         assert!(game.field_model.has_card_effect("p1", CardEffect::Sedative));
+        // Java `FieldModel.addCardEffect` (:397-407): the effect's skills join the player as
+        // temporary skills under the effect's name; `removeCardEffect` (:471-485) takes them away.
+        assert!(game.player("p1").unwrap().has_skill(ffb_model::enums::SkillId::ReallyStupid));
+        h.deactivate_on_game(&mut game, &card, "p1");
+        assert!(!game.player("p1").unwrap().has_skill(ffb_model::enums::SkillId::ReallyStupid));
     }
 
     #[test]

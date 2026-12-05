@@ -31,7 +31,7 @@ impl CardHandler for IllegalSubstitutionHandler {
             .find_players_with_card_effect(CardEffect::IllegallySubstituted)
             .into_iter().map(|id| id.to_string()).collect();
         for id in affected {
-            game.field_model.remove_card_effect(&id, CardEffect::IllegallySubstituted);
+            ffb_model::model::change::model_change_processor::java_remove_card_effect(game, &id, CardEffect::IllegallySubstituted);
         }
     }
 }
