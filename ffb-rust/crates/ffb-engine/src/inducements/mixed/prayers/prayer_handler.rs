@@ -1,8 +1,8 @@
 /// 1:1 translation of `com.fumbbl.ffb.server.inducements.mixed.prayers.PrayerHandler`.
 /// Abstract base for all prayer handlers. Each concrete handler is responsible for one prayer type.
 ///
-/// In Java, GameState bundles Game + PrayerState. In Rust we pass them separately since
-/// the GameState wrapper is not yet implemented.
+/// In Java, GameState bundles Game + PrayerState. The Rust engine's state is the driver's
+/// (`DriverGameState`), which hands the two to the handlers separately.
 use ffb_model::model::animation_type::AnimationType;
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;

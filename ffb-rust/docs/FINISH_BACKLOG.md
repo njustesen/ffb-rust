@@ -621,7 +621,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     fields from JSON after the no-arg constructor, so it is persistence), talk injury test R5.8.
     The client's three `unimplemented!()` and bb2016 `AgilityMechanic.minimumRoll(int, Set)`
     are Java's own `UnsupportedOperationException`s.
-  - [~] **R4.6b `ffb-engine` comments** (~350): each read against its Java line, resolved or
+  - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
+    "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
+    Multiple Block injury events, Take Root's move squares and sound, three silently skipping
+    tests; the other ~70 "not yet" lines describe state, e.g. "0 = not yet rolled", and the
+    "Stub placeholder" files are the 17 recorded re-export files. Bribes stay declined by the
+    agents: R3.2. The blitz-target special-skill arms stay with R4.4). (~350): each read against its Java line, resolved or
     deleted; the 17 "Stub placeholder" step files; Take Root's `updateMoveSquares`; the Hail
     Mary modifying-skill offer. **2026-12-05, done so far** (each with a test from the Java and
     a 5-seed gate): bb2016 StepWinnings' re-roll dialog; bb2025 StepPickUp's pick-up choice;
