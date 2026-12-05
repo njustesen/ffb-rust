@@ -226,6 +226,10 @@ impl StepApothecary {
                     player_id: defender_id,
                     apothecary_type: "team".to_string(),
                 });
+                // The pre-regeneration report's event first (FINISH_BACKLOG R2.2b: this return
+                // dropped it, so a KO or casualty with an apothecary to ask had one Injury event
+                // for Java's two ReportInjury).
+                for ev in std::mem::take(&mut pending_events) { out = out.with_event(ev); }
                 if let Some(ev) = injury_event { out = out.with_event(ev); }
                 return out;
             }
@@ -244,6 +248,7 @@ impl StepApothecary {
                         player_id: defender_id,
                         can_heal: true,
                     });
+                    for ev in std::mem::take(&mut pending_events) { out = out.with_event(ev); }
                     for ev in apo_events { out = out.with_event(ev); }
                     return out;
                 } else {
@@ -1181,6 +1186,26 @@ mod tests {
             step.injury_result.as_ref().unwrap().injury_context.apothecary_status,
             ApothecaryStatus::WaitForApothecaryUse
         );
+    }
+
+    /// Java bb2025 StepApothecary: the pre-regeneration block reports the injury, then DO_REQUEST
+    /// reports it again before the apothecary dialog -- two ReportInjury, so two Injury events
+    /// (FINISH_BACKLOG R2.2b: the DO_REQUEST return dropped the first).
+    #[test]
+    fn do_request_after_the_pre_regeneration_report_carries_both_injury_events() {
+        let mut game = make_game();
+        let mut step = StepApothecary::default();
+        step.apothecary_mode = Some(ApothecaryMode::Defender);
+        let mut ir = make_ir(ApothecaryMode::Defender, ApothecaryStatus::DoRequest);
+        ir.pre_regeneration = true;
+        step.injury_result = Some(ir);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let injury_reports = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::INJURY).count();
+        let injury_events = out.events.iter().filter(|e| matches!(e, GameEvent::Injury { .. })).count();
+        assert_eq!(injury_reports, 2);
+        assert_eq!(injury_events, 2, "{:?}", out.events);
+        assert!(out.prompt.is_some());
     }
 
     #[test]

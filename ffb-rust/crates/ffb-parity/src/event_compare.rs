@@ -32,11 +32,19 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("foulAppearanceRoll", "foulAppearanceRoll"),
     ("goForItRoll", "goForItRoll"),
     ("handOver", "handOver"),
+    ("hitAndRun", "hitAndRun"),
     ("hypnoticGazeRoll", "hypnoticGazeRoll"),
+    // R2.2b: bb2025 StepApothecary's DO_REQUEST return dropped the pre-regeneration event.
+    ("injury", "injury"),
     ("interceptionRoll", "interceptionRoll"),
+    ("jumpUpRoll", "jumpUpRoll"),
     ("kickoffDodgySnack", "kickoffDodgySnack"),
+    ("kickoffOfficiousRef", "kickoffOfficiousRef"),
     ("kickoffResultEvent", "kickoffResult"),
+    ("kickoffRiot", "kickoffRiot"),
     ("kickoffScatter", "kickoffScatter"),
+    ("kickoffThrowARock", "kickoffThrowARock"),
+    ("kickoffTimeout", "kickoffTimeout"),
     ("passDeviate", "passDeviate"),
     ("passRoll", "passRoll"),
     ("pettyCash", "pettyCash"),
@@ -67,9 +75,6 @@ pub const NOT_PAIRED: &[(&str, &str)] = &[
     // actions with it); Java writes ReportBlock on every roll, re-rolls included.
     ("block", "one event per block action; Java reports every roll"),
     ("confusionRoll", "R2.2b"),
-    // Open: StateMechanic emits one event per ReportInjury, but some are lost on the KO /
-    // casualty path (seen: goblin bb2025, the second of each doubled report).
-    ("injury", "R2.2b"),
     ("pushback", "R2.2b"), ("regenerationRoll", "R2.2b"), ("rightStuffRoll", "R2.2b"),
     ("scatterBall", "R2.2b"), ("scatterPlayer", "R2.2b"), ("secretWeaponBan", "R2.2b"),
     ("skillUse", "R2.2b"), ("spellEffectRoll", "R2.2b"), ("winningsRoll", "R2.2b"),
