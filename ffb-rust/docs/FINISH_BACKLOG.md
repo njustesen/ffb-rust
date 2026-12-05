@@ -656,7 +656,21 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       `performAvailableAction` / `actionContext`, so bb2025 Chomp and Incorporeal still never
       appear (Java `LogicModule.java:351`, `BlockLogicExtension.java:28-189`,
       `MoveLogicModule.java:34-463`, the bb2025 / mixed plugins).
-    - [ ] **R4.6e2** ZapPlayer / UnzapPlayer / UpdateLocalPlayerMarkers handlers exist without an
+    - [x] **R4.6e2a Done 2026-12-05:** the client dispatch is wired. `ClientCommandHandler`
+      gains `handle_net_command_with_game(Option<&mut Game>, ..)` (default: the plain method);
+      `ClientCommandHandlerFactory::handle_net_command` takes the game and
+      `FantasyFootballClient::handle_net_command` lends it its own (Java's handlers call
+      `getClient().getGame()`). ZapPlayer, UnzapPlayer, UpdateLocalPlayerMarkers implement the
+      trait and are registered, all 22 of Java's handlers in Java's order; AddPlayer and
+      RemovePlayer now run their `apply_to_game` on it. Tests: the factory holds 22 handlers;
+      a zap and an unzap through the factory change the game (ZapPlayer.java:24-36,
+      UnzapPlayer.java:24-35).
+    - [ ] **R4.6e2b** ModelSync and GameState still leave the game alone: ModelSync's
+      `handle_net_command` neither syncs the clock nor applies the `ModelChangeList`
+      (`ClientCommandHandlerModelSync.java`), GameState's `apply_game_state` is not called
+      (it needs the client's mode and `setGame`, not only the game). Needed once something
+      drives the Rust client.
+    - (history) **R4.6e2** ZapPlayer / UnzapPlayer / UpdateLocalPlayerMarkers handlers exist without an
       `impl ClientCommandHandler` and are not registered (Java `ClientCommandHandlerZapPlayer`
       :23-34). **Checked 12-05:** their game logic is ported and tested (`handle_net_command(&mut
       Game, ..)`); what is hollow is the factory: no registered handler reaches a live `Game`

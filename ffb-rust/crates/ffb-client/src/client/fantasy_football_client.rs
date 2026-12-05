@@ -124,6 +124,17 @@ impl FantasyFootballClient {
         &self.command_handler_factory
     }
 
+    /// Java: `getCommandHandlerFactory().handleNetCommand(netCommand, mode)`, as
+    /// `ClientCommunication` calls it; the handlers' `getClient().getGame()` is the game this
+    /// client holds, lent to the factory beside it.
+    pub fn handle_net_command(
+        &mut self,
+        net_command: &ffb_protocol::commands::any_server_command::AnyServerCommand,
+        mode: crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode,
+    ) -> bool {
+        self.command_handler_factory.handle_net_command(self.game.as_mut(), net_command, mode)
+    }
+
     /// Java: `public Game getGame()`.
     pub fn game(&self) -> Option<&Game> {
         self.game.as_ref()

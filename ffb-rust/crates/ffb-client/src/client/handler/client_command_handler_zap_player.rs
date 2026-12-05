@@ -9,9 +9,8 @@
 //! `ffb-engine/src/step/bb2020/step_special_effect.rs` for the existing
 //! zap-application code this mirrors via `Game::add_zapped_player`.
 //!
-//! This handler therefore operates directly on `&mut Game` (a plain model
-//! type, not a GUI object) rather than through `FantasyFootballClient`/
-//! `ClientData`, which are still empty stubs.
+//! The game `getClient().getGame()` returns is passed in by the factory
+//! (`ClientCommandHandler::handle_net_command_with_game`).
 
 use ffb_model::enums::{NetCommandId, Rules};
 use ffb_model::model::game::Game;
@@ -19,6 +18,7 @@ use ffb_model::model::zapped_player::ZappedPlayer;
 use ffb_model::model::zapped_position::ZappedPosition;
 use ffb_protocol::commands::any_server_command::AnyServerCommand;
 
+use crate::client::handler::client_command_handler::ClientCommandHandler;
 use crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode;
 
 #[derive(Debug, Default)]
@@ -28,10 +28,17 @@ impl ClientCommandHandlerZapPlayer {
     pub fn new() -> Self {
         Self
     }
+}
 
+impl ClientCommandHandler for ClientCommandHandlerZapPlayer {
     /// Java: `getId()`.
-    pub fn get_id(&self) -> NetCommandId {
+    fn get_id(&self) -> NetCommandId {
         NetCommandId::ServerZapPlayer
+    }
+
+    /// Without a game there is nothing to zap (Java would fail on `getGame()`).
+    fn handle_net_command(&mut self, _net_command: &AnyServerCommand, _mode: ClientCommandHandlerMode) -> bool {
+        true
     }
 
     /// Java:
@@ -48,12 +55,13 @@ impl ClientCommandHandlerZapPlayer {
     /// }
     /// return true;
     /// ```
-    pub fn handle_net_command(
+    fn handle_net_command_with_game(
         &mut self,
-        game: &mut Game,
+        game: Option<&mut Game>,
         net_command: &AnyServerCommand,
         _mode: ClientCommandHandlerMode,
     ) -> bool {
+        let Some(game) = game else { return true };
         if let AnyServerCommand::ServerZapPlayer(command) = net_command {
             let team_id = command.get_team_id();
             let player_id = command.get_player_id();
@@ -145,7 +153,7 @@ mod tests {
         let mut game = make_game(make_player("p1"));
         let mut handler = ClientCommandHandlerZapPlayer::new();
         let cmd = AnyServerCommand::ServerZapPlayer(ServerCommandZapPlayer::new("home", "p1"));
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         assert!(game.is_zapped_player("p1"));
         assert!(game.player("p1").unwrap().is_zapped());
     }
@@ -155,9 +163,9 @@ mod tests {
         let mut game = make_game(make_player("p1"));
         let mut handler = ClientCommandHandlerZapPlayer::new();
         let cmd = AnyServerCommand::ServerZapPlayer(ServerCommandZapPlayer::new("home", "p1"));
-        handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING);
+        handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING);
         assert_eq!(game.zapped_players.len(), 1);
-        handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING);
+        handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING);
         assert_eq!(game.zapped_players.len(), 1);
     }
 
@@ -166,7 +174,7 @@ mod tests {
         let mut game = make_game(make_player("p1"));
         let mut handler = ClientCommandHandlerZapPlayer::new();
         let cmd = AnyServerCommand::ServerZapPlayer(ServerCommandZapPlayer::new("home", "ghost"));
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         assert!(game.zapped_players.is_empty());
     }
 
@@ -177,7 +185,7 @@ mod tests {
         let cmd = AnyServerCommand::ServerClearSketches(
             ffb_protocol::commands::server_command_clear_sketches::ServerCommandClearSketches::new(),
         );
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         assert!(game.zapped_players.is_empty());
     }
 
@@ -190,7 +198,7 @@ mod tests {
         );
         let mut handler = ClientCommandHandlerZapPlayer::new();
         let cmd = AnyServerCommand::ServerZapPlayer(ServerCommandZapPlayer::new("home", "p1"));
-        handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING);
+        handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING);
         // BB2016 zap agility is 4 (vs BB2020's 2).
         assert_eq!(game.player("p1").unwrap().agility, 4);
     }

@@ -64,9 +64,20 @@ impl ClientCommandHandler for ClientCommandHandlerRemovePlayer {
 
     /// Java: `handleNetCommand(NetCommand, ClientCommandHandlerMode)`.
     fn handle_net_command(&mut self, net_command: &AnyServerCommand, mode: ClientCommandHandlerMode) -> bool {
-        if let AnyServerCommand::ServerRemovePlayer(_command) = net_command {
-            // java: Self::apply_to_game(_command, getClient().getGame()) would run here once a
-            // live Game is reachable from a working FantasyFootballClient; see `apply_to_game`.
+        self.handle_net_command_with_game(None, net_command, mode)
+    }
+
+    /// Java: `handleNetCommand`, with the game `getClient().getGame()` returns.
+    fn handle_net_command_with_game(
+        &mut self,
+        game: Option<&mut Game>,
+        net_command: &AnyServerCommand,
+        mode: ClientCommandHandlerMode,
+    ) -> bool {
+        if let AnyServerCommand::ServerRemovePlayer(command) = net_command {
+            if let Some(game) = game {
+                Self::apply_to_game(command, game);
+            }
             if mode == ClientCommandHandlerMode::PLAYING {
                 // java: refreshGameMenuBar(); refreshFieldComponent(); refreshSideBars();
             }

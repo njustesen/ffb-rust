@@ -1,13 +1,13 @@
 //! 1:1 translation of `com.fumbbl.ffb.client.handler.ClientCommandHandlerUpdateLocalPlayerMarkers`.
 //!
-//! Operates on `&mut Game` directly (a plain model type, not a GUI object) —
-//! see `client_command_handler_zap_player.rs` for why: `FantasyFootballClient`/
-//! `ClientData`/`UserInterface` are still empty stubs.
+//! The game `getClient().getGame()` returns is passed in by the factory
+//! (`ClientCommandHandler::handle_net_command_with_game`).
 
 use ffb_model::enums::NetCommandId;
 use ffb_model::model::game::Game;
 use ffb_protocol::commands::any_server_command::AnyServerCommand;
 
+use crate::client::handler::client_command_handler::ClientCommandHandler;
 use crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode;
 
 #[derive(Debug, Default)]
@@ -17,10 +17,17 @@ impl ClientCommandHandlerUpdateLocalPlayerMarkers {
     pub fn new() -> Self {
         Self
     }
+}
 
+impl ClientCommandHandler for ClientCommandHandlerUpdateLocalPlayerMarkers {
     /// Java: `getId()`.
-    pub fn get_id(&self) -> NetCommandId {
+    fn get_id(&self) -> NetCommandId {
         NetCommandId::ServerUpdateLocalPlayerMarkers
+    }
+
+    /// Without a game there are no markers to update (Java would fail on `getGame()`).
+    fn handle_net_command(&mut self, _net_command: &AnyServerCommand, _mode: ClientCommandHandlerMode) -> bool {
+        true
     }
 
     /// Java:
@@ -41,12 +48,13 @@ impl ClientCommandHandlerUpdateLocalPlayerMarkers {
     /// `notifyObservers` (the model-change/observer pattern) and
     /// `UserInterface.refresh()` are GUI side effects with no Rust equivalent
     /// yet — noted with `// java:` rather than invented.
-    pub fn handle_net_command(
+    fn handle_net_command_with_game(
         &mut self,
-        game: &mut Game,
+        game: Option<&mut Game>,
         net_command: &AnyServerCommand,
         _mode: ClientCommandHandlerMode,
     ) -> bool {
+        let Some(game) = game else { return true };
         if let AnyServerCommand::ServerUpdateLocalPlayerMarkers(command) = net_command {
             let existing_ids: Vec<String> = game
                 .field_model
@@ -116,7 +124,7 @@ mod tests {
         let cmd = AnyServerCommand::ServerUpdateLocalPlayerMarkers(
             ServerCommandUpdateLocalPlayerMarkers::new(vec![PlayerMarker::with_player_id("new")]),
         );
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         let markers = game.field_model.get_player_markers();
         assert_eq!(markers.len(), 1);
         assert_eq!(markers[0].get_player_id(), Some("new"));
@@ -130,7 +138,7 @@ mod tests {
         let cmd = AnyServerCommand::ServerUpdateLocalPlayerMarkers(
             ServerCommandUpdateLocalPlayerMarkers::new(vec![]),
         );
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         assert!(game.field_model.get_player_markers().is_empty());
     }
 
@@ -142,7 +150,7 @@ mod tests {
         let cmd = AnyServerCommand::ServerClearSketches(
             ffb_protocol::commands::server_command_clear_sketches::ServerCommandClearSketches::new(),
         );
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         assert_eq!(game.field_model.get_player_markers().len(), 1);
     }
 
@@ -153,7 +161,7 @@ mod tests {
         let cmd = AnyServerCommand::ServerUpdateLocalPlayerMarkers(ServerCommandUpdateLocalPlayerMarkers::new(
             vec![PlayerMarker::with_player_id("a"), PlayerMarker::with_player_id("b")],
         ));
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         assert_eq!(game.field_model.get_player_markers().len(), 2);
     }
 }

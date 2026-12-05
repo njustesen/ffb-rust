@@ -1,8 +1,7 @@
 //! 1:1 translation of `com.fumbbl.ffb.client.handler.ClientCommandHandlerUnzapPlayer`.
 //!
-//! See `client_command_handler_zap_player.rs` for the module-level note on why
-//! this operates on `&mut Game` directly instead of through
-//! `FantasyFootballClient`/`ClientData` (still empty stubs): Java's
+//! The game `getClient().getGame()` returns is passed in by the factory
+//! (`ClientCommandHandler::handle_net_command_with_game`). Java's
 //! `player instanceof ZappedPlayer` check becomes `Game::is_zapped_player`, and
 //! restoring the original `RosterPlayer` mirrors `Game::unzap_all_players` but
 //! for a single targeted player id (that method unzaps every zapped player at
@@ -12,6 +11,7 @@ use ffb_model::enums::NetCommandId;
 use ffb_model::model::game::Game;
 use ffb_protocol::commands::any_server_command::AnyServerCommand;
 
+use crate::client::handler::client_command_handler::ClientCommandHandler;
 use crate::client::handler::client_command_handler_mode::ClientCommandHandlerMode;
 
 #[derive(Debug, Default)]
@@ -21,10 +21,17 @@ impl ClientCommandHandlerUnzapPlayer {
     pub fn new() -> Self {
         Self
     }
+}
 
+impl ClientCommandHandler for ClientCommandHandlerUnzapPlayer {
     /// Java: `getId()`.
-    pub fn get_id(&self) -> NetCommandId {
+    fn get_id(&self) -> NetCommandId {
         NetCommandId::ServerUnzapPlayer
+    }
+
+    /// Without a game there is nothing to unzap (Java would fail on `getGame()`).
+    fn handle_net_command(&mut self, _net_command: &AnyServerCommand, _mode: ClientCommandHandlerMode) -> bool {
+        true
     }
 
     /// Java:
@@ -40,12 +47,13 @@ impl ClientCommandHandlerUnzapPlayer {
     /// }
     /// return true;
     /// ```
-    pub fn handle_net_command(
+    fn handle_net_command_with_game(
         &mut self,
-        game: &mut Game,
+        game: Option<&mut Game>,
         net_command: &AnyServerCommand,
         _mode: ClientCommandHandlerMode,
     ) -> bool {
+        let Some(game) = game else { return true };
         if let AnyServerCommand::ServerUnzapPlayer(command) = net_command {
             let team_id = command.get_team_id();
             let player_id = command.get_player_id().to_string();
@@ -145,7 +153,7 @@ mod tests {
         assert!(game.player("p1").unwrap().is_zapped());
         let mut handler = ClientCommandHandlerUnzapPlayer::new();
         let cmd = AnyServerCommand::ServerUnzapPlayer(ServerCommandUnzapPlayer::new("home", "p1"));
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         assert!(!game.is_zapped_player("p1"));
         assert!(!game.player("p1").unwrap().is_zapped());
         assert_eq!(game.player("p1").unwrap().agility, 3);
@@ -160,7 +168,7 @@ mod tests {
         );
         let mut handler = ClientCommandHandlerUnzapPlayer::new();
         let cmd = AnyServerCommand::ServerUnzapPlayer(ServerCommandUnzapPlayer::new("home", "p1"));
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         assert!(game.zapped_players.is_empty());
     }
 
@@ -169,7 +177,7 @@ mod tests {
         let mut game = make_game_with_zapped_player();
         let mut handler = ClientCommandHandlerUnzapPlayer::new();
         let cmd = AnyServerCommand::ServerUnzapPlayer(ServerCommandUnzapPlayer::new("home", "ghost"));
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         assert_eq!(game.zapped_players.len(), 1);
     }
 
@@ -180,7 +188,7 @@ mod tests {
         let cmd = AnyServerCommand::ServerClearSketches(
             ffb_protocol::commands::server_command_clear_sketches::ServerCommandClearSketches::new(),
         );
-        assert!(handler.handle_net_command(&mut game, &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(handler.handle_net_command_with_game(Some(&mut game),&cmd, ClientCommandHandlerMode::PLAYING));
         assert_eq!(game.zapped_players.len(), 1);
     }
 }

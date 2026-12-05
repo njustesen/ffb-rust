@@ -4,10 +4,9 @@
 //! `FantasyFootballClient` is still a GUI-side stub (see
 //! `crates/ffb-client/src/client/FantasyFootballClient.rs`), so handlers here are
 //! constructed with no client argument (each concrete `ClientCommandHandler*`
-//! constructor already documents its own missing-client deviations). All are registered in
-//! Java's order except ZapPlayer / UnzapPlayer / UpdateLocalPlayerMarkers, whose game logic is
-//! ported (`client_command_handler_zap_player.rs`, ...) but which have no
-//! `impl ClientCommandHandler` yet (FINISH_BACKLOG R4.6e2).
+//! constructor already documents its own missing-client deviations). All 22 are registered in
+//! Java's order. The game Java's handlers reach through `getClient().getGame()` is passed to
+//! `handle_net_command` by the client that owns the factory.
 
 use std::collections::HashMap;
 
@@ -35,7 +34,11 @@ use crate::client::handler::client_command_handler_model_sync::ClientCommandHand
 use crate::client::handler::client_command_handler_remove_player::ClientCommandHandlerRemovePlayer;
 use crate::client::handler::client_command_handler_set_prevent_sketching::ClientCommandHandlerSetPreventSketching;
 use crate::client::handler::client_command_handler_talk::ClientCommandHandlerTalk;
+use crate::client::handler::client_command_handler_unzap_player::ClientCommandHandlerUnzapPlayer;
+use crate::client::handler::client_command_handler_update_local_player_markers::ClientCommandHandlerUpdateLocalPlayerMarkers;
 use crate::client::handler::client_command_handler_user_settings::ClientCommandHandlerUserSettings;
+use crate::client::handler::client_command_handler_zap_player::ClientCommandHandlerZapPlayer;
+use ffb_model::model::game::Game;
 
 /// Java: `private final Map<NetCommandId, ClientCommandHandler> fCommandHandlerById;`.
 pub struct ClientCommandHandlerFactory {
@@ -59,9 +62,9 @@ impl ClientCommandHandlerFactory {
         factory.register(Box::new(ClientCommandHandlerAddPlayer::new()));
         factory.register(Box::new(ClientCommandHandlerRemovePlayer::new()));
         factory.register(Box::new(ClientCommandHandlerGameTime::new()));
-        // java: register(new ClientCommandHandlerZapPlayer(getClient())); -- R4.6e2
-        // java: register(new ClientCommandHandlerUnzapPlayer(getClient())); -- R4.6e2
-        // java: register(new ClientCommandHandlerUpdateLocalPlayerMarkers(getClient())); -- R4.6e2
+        factory.register(Box::new(ClientCommandHandlerZapPlayer::new()));
+        factory.register(Box::new(ClientCommandHandlerUnzapPlayer::new()));
+        factory.register(Box::new(ClientCommandHandlerUpdateLocalPlayerMarkers::new()));
         factory.register(Box::new(ClientCommandHandlerAddSketches::new()));
         factory.register(Box::new(ClientCommandHandlerRemoveSketches::new()));
         factory.register(Box::new(ClientCommandHandlerClearSketches::new()));
@@ -91,10 +94,16 @@ impl ClientCommandHandlerFactory {
     /// has no meaningful single-threaded Rust translation and is omitted; this
     /// returns the handler's own completion result (or `true`, matching Java's
     /// "no handler found" branch which calls `updateClientState` immediately)
-    /// instead of blocking.
-    pub fn handle_net_command(&mut self, net_command: &AnyServerCommand, mode: ClientCommandHandlerMode) -> bool {
+    /// instead of blocking. `game` is the client's game (`getClient().getGame()` in the
+    /// handlers).
+    pub fn handle_net_command(
+        &mut self,
+        game: Option<&mut Game>,
+        net_command: &AnyServerCommand,
+        mode: ClientCommandHandlerMode,
+    ) -> bool {
         match self.command_handler_by_id.get_mut(&net_command.get_id()) {
-            Some(handler) => handler.handle_net_command(net_command, mode),
+            Some(handler) => handler.handle_net_command_with_game(game, net_command, mode),
             None => {
                 // java: updateClientState(pNetCommand, false);
                 true
@@ -116,12 +125,15 @@ mod tests {
     use ffb_protocol::commands::server_command_admin_message::ServerCommandAdminMessage;
     use ffb_protocol::commands::server_command_sound::ServerCommandSound;
 
-    /// Java `ClientCommandHandlerFactory` constructor: 22 registrations; all but the three
-    /// Zap-family handlers (R4.6e2) are registered here.
+    /// Java `ClientCommandHandlerFactory` constructor (ClientCommandHandlerFactory.java:22-44):
+    /// 22 registrations.
     #[test]
     fn registers_javas_handlers() {
         let factory = ClientCommandHandlerFactory::new();
+        assert_eq!(factory.command_handler_by_id.len(), 22);
         for id in [
+            NetCommandId::ServerZapPlayer, NetCommandId::ServerUnzapPlayer,
+            NetCommandId::ServerUpdateLocalPlayerMarkers,
             NetCommandId::ServerJoin, NetCommandId::ServerLeave, NetCommandId::ServerTalk,
             NetCommandId::ServerGameState, NetCommandId::ServerSound, NetCommandId::ServerUserSettings,
             NetCommandId::ServerAdminMessage, NetCommandId::ServerModelSync, NetCommandId::InternalServerSocketClosed,
@@ -135,27 +147,40 @@ mod tests {
     }
 
     #[test]
-    fn the_zap_family_is_not_registered_yet() {
-        let factory = ClientCommandHandlerFactory::new();
-        assert!(factory.get_command_handler(NetCommandId::ServerZapPlayer).is_none());
-    }
-
-    #[test]
     fn handle_net_command_dispatches_to_the_registered_handler() {
         let mut factory = ClientCommandHandlerFactory::new();
         let cmd = AnyServerCommand::ServerAdminMessage(ServerCommandAdminMessage::new(vec!["hi".into()]));
-        assert!(factory.handle_net_command(&cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(factory.handle_net_command(None, &cmd, ClientCommandHandlerMode::PLAYING));
+        let cmd = AnyServerCommand::ServerSound(ServerCommandSound::new(SoundId::TOUCHDOWN));
+        assert!(factory.handle_net_command(None, &cmd, ClientCommandHandlerMode::PLAYING));
     }
 
+    /// Java `ClientCommandHandlerFactory.handleNetCommand` -> the registered
+    /// `ClientCommandHandlerZapPlayer` (:24-36), on the client's game.
     #[test]
-    fn handle_net_command_returns_true_when_no_handler_is_registered() {
+    fn handle_net_command_reaches_the_game_through_the_zap_handler() {
+        use ffb_model::enums::Rules;
+        use ffb_model::model::player::Player;
+        use ffb_model::model::team::Team;
+        let team = |id: &str, player: &str| Team {
+            id: id.into(), name: id.into(), race: String::new(), roster_id: String::new(),
+            coach: String::new(), rerolls: 0, apothecaries: 0, bribes: 0, master_chefs: 0,
+            prayers_to_nuffle: 0, bloodweiser_kegs: 0, riotous_rookies: 0, cheerleaders: 0,
+            assistant_coaches: 0, fan_factor: 0, dedicated_fans: 0, team_value: 0, treasury: 0,
+            special_rules: vec![],
+            players: vec![Player { id: player.into(), position_id: "lineman".into(), ..Default::default() }],
+            vampire_lord: false, roster: None, base_icon_path: None, logo_url: None, necromancer: false,
+        };
+        let mut game = Game::new(team("home", "home_01"), team("away", "away_01"), Rules::Bb2025);
         let mut factory = ClientCommandHandlerFactory::new();
         let cmd = AnyServerCommand::ServerZapPlayer(
             ffb_protocol::commands::server_command_zap_player::ServerCommandZapPlayer::new("home", "home_01"));
-        assert!(factory.handle_net_command(&cmd, ClientCommandHandlerMode::PLAYING));
-        // A registered handler (Sound) also answers.
-        let cmd = AnyServerCommand::ServerSound(ServerCommandSound::new(SoundId::TOUCHDOWN));
-        assert!(factory.handle_net_command(&cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(factory.handle_net_command(Some(&mut game), &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(game.is_zapped_player("home_01"));
+        let cmd = AnyServerCommand::ServerUnzapPlayer(
+            ffb_protocol::commands::server_command_unzap_player::ServerCommandUnzapPlayer::new("home", "home_01"));
+        assert!(factory.handle_net_command(Some(&mut game), &cmd, ClientCommandHandlerMode::PLAYING));
+        assert!(!game.is_zapped_player("home_01"));
     }
 
     #[test]
