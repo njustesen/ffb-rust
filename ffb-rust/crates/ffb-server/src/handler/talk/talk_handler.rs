@@ -101,6 +101,11 @@ impl TalkHandler {
                 || self.requires_one_privilege_of.iter().any(|p| p.is_met(session_manager, session)))
     }
 
+    /// Java `!requiresOnePrivilegeOf.isEmpty()`: `handle` then syncs the game model.
+    pub fn requires_privilege(&self) -> bool {
+        !self.requires_one_privilege_of.is_empty()
+    }
+
     /// Java: `findPlayersInCommand(Team, String[])` — finds players referenced
     /// in talk command args.
     pub fn find_players_in_command<'t>(&self, team: &'t Team, commands: &[String]) -> Vec<&'t Player> {

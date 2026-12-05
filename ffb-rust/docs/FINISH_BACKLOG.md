@@ -766,8 +766,25 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   `ServerCommunication` (75 / 430).
 - [ ] **R5.7 Replays and spectators.** `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`.
-- [ ] **R5.8 Talk commands.** The 70 `handler/talk/*` sub-handlers dispatched from
-  `server_command_handler_talk.rs`; the `todo!` in `talk_handler_injury_test.rs:56`.
+- [~] **R5.8 Talk commands.** The 70 `handler/talk/*` sub-handlers dispatched from
+  `server_command_handler_talk.rs`; the `todo!` in `talk_handler_injury_test.rs:56`. Java has
+  65 concrete `TalkHandler` classes (the `*Live` / `*Test` twins differ in requirements).
+  - [x] **R5.8a** the dispatch and the commands that only read. **Done 12-05:**
+    `handler/talk/talk_dispatch.rs` = Java's `TalkHandler.handle` template (parse, requirements,
+    run, `syncGameModel` when a privilege is required) over a `TalkCommand` list; the handlers'
+    sends as `TalkSend` (sendPlayerTalk / sendTalk / sendSound / sendAdminMessage), carried out
+    by `ServerCommandHandlerTalk`. Wired: Specs, Games, GameId, Emote (per-coach cooldown map
+    on the server GameState), Sound, Sounds, Message, Options. Found on the way: a spectator's
+    regular chat went to every session; Java's `sendSpectatorTalk` sends it to the spectators
+    only (STAFF / DEV to all, indicator stripped) -- fixed. The talk handler took the session
+    manager before the game cache, the reverse of the time task; now game cache first. No
+    SERVER_TEST / SERVER_SPECTATOR_COOLDOWN property store yet (test *games* still meet
+    TEST_GAME). Tests: spectator chat, `/specs` to the issuer, `/sound` in and out of a test
+    game.
+  - [ ] **R5.8b** the game-editing commands (Prone, Stun, Standup, Box, Injury, SetBall,
+    MoveBall, SetPlayer, MovePlayer, Skill, Stat, ReRoll, Weather, TurnMode, Turn,
+    UsedActions, Activated, Card, Prayer, Option, Roll, Redeploy, Playing, ResetState), each
+    with its Test and Live twin; the `todo!` in `talk_handler_injury_test.rs`.
 - [ ] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
   seed).
 - [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved

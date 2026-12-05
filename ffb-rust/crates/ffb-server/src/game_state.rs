@@ -53,6 +53,9 @@ pub struct GameState {
     /// How many of the engine's reports (`Game::report_list`, append-only) the clients have
     /// received in a `serverModelSync` `reportList`.
     pub reports_sent: usize,
+    /// Java: `fSpectatorCooldownTime` (transient) -- per coach, when their last emote sound
+    /// played (`getSpectatorCooldownTime` reads 0 for a coach not in the map).
+    pub spectator_cooldown_time: std::collections::HashMap<String, i64>,
 }
 
 impl GameState {
@@ -67,6 +70,7 @@ impl GameState {
             pending_game: new_server_game(),
             synced: None,
             reports_sent: 0,
+            spectator_cooldown_time: std::collections::HashMap::new(),
         }
     }
 

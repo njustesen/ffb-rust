@@ -4,6 +4,7 @@ pub mod decorating_command_adapter;
 pub mod identity_command_adapter;
 pub mod talk_requirements;
 pub mod talk_handler;
+pub mod talk_dispatch;
 pub mod talk_handler_activated;
 pub mod talk_handler_activated_live;
 pub mod talk_handler_activated_test;

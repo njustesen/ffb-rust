@@ -4,21 +4,19 @@ use ffb_model::enums::NetCommandId;
 use ffb_protocol::commands::client_command_talk::ClientCommandTalk;
 use ffb_protocol::commands::server_command_talk::ServerCommandTalk;
 use crate::game_cache::GameCache;
+use crate::handler::talk::talk_dispatch::{self, handle_talk, TalkCommand, TalkContext, TalkSend};
 use crate::model::received_command::SessionId;
 use crate::net::replay_session_manager::ReplaySessionManager;
 use crate::net::session_manager::SessionManager;
 
 /// Java: `ServerCommandHandlerTalk extends ServerCommandHandler`.
-///
-/// Java's `handlers: Set<TalkHandler>` (populated via classpath `Scanner`) is
-/// omitted here: `crate::handler::talk` is owned by another agent and its
-/// `TalkHandler` subclasses are not (yet) exposed for external use, so the
-/// `handlers.stream().anyMatch(...)` branch always falls through to the
-/// regular chat broadcast, matching Java's behaviour when no handler matches.
 pub struct ServerCommandHandlerTalk {
     game_cache: Arc<Mutex<GameCache>>,
     session_manager: Arc<Mutex<SessionManager>>,
     replay_session_manager: Arc<Mutex<ReplaySessionManager>>,
+    /// Java: `handlers` (`new Scanner<>(TalkHandler.class).getSubclassInstances()`); the
+    /// commands wired so far, `talk_dispatch::handlers` (FINISH_BACKLOG R5.8).
+    handlers: Vec<Box<dyn TalkCommand>>,
 }
 
 impl ServerCommandHandlerTalk {
@@ -28,7 +26,7 @@ impl ServerCommandHandlerTalk {
         session_manager: Arc<Mutex<SessionManager>>,
         replay_session_manager: Arc<Mutex<ReplaySessionManager>>,
     ) -> Self {
-        Self { game_cache, session_manager, replay_session_manager }
+        Self { game_cache, session_manager, replay_session_manager, handlers: talk_dispatch::handlers() }
     }
 
     /// Java: `getId()` — returns `NetCommandId.CLIENT_TALK`.
@@ -76,18 +74,16 @@ impl ServerCommandHandlerTalk {
 
     /// Java: `private void handleGameTalk(Session, ClientCommandTalk, String)`.
     fn handle_game_talk(&self, session_id: SessionId, talk: &str) {
+        // Lock order as everywhere else: the game cache, then the session manager.
+        let game_id = self.session_manager.lock().unwrap().get_game_id_for_session(session_id);
+        let mut gc = self.game_cache.lock().unwrap();
         let sm = self.session_manager.lock().unwrap();
-        let game_id = sm.get_game_id_for_session(session_id);
         let coach = match sm.get_coach_for_session(session_id) {
             Some(c) => c.to_string(),
             None => return,
         };
-
-        {
-            let gc = self.game_cache.lock().unwrap();
-            if gc.get_game_state_by_id(game_id).is_none() {
-                return;
-            }
+        if gc.get_game_state_by_id(game_id).is_none() {
+            return;
         }
 
         let is_home = sm.get_session_of_home_coach(game_id) == Some(session_id);
@@ -96,18 +92,68 @@ impl ServerCommandHandlerTalk {
         let is_dev = sm.is_session_dev(session_id);
 
         // Java: `if (getServer().getMode() == ServerMode.FUMBBL) { requestProcessor.add(new
-        // FumbblRequestUploadTalk(...)) }` — FUMBBL request-upload requires an HTTP request
-        // queue that isn't wired in the Rust MVP (standalone-only), so it is intentionally
-        // not reached here.
+        // FumbblRequestUploadTalk(...)) }` — FUMBBL mode is R5.6.
 
-        // Java: `handlers.stream().anyMatch(handler -> handler.handle(...))` — see struct doc.
+        // Java: `if (handlers.stream().anyMatch(handler -> handler.handle(...))) return;`
+        let active_games = active_games(&gc);
+        if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
+            let mut cooldowns = std::mem::take(&mut gs.spectator_cooldown_time);
+            let handled = gs.get_game_mut().and_then(|game| {
+                let mut ctx = TalkContext {
+                    session_manager: &sm,
+                    game_id,
+                    session: session_id,
+                    game,
+                    // The Rust server has no SERVER_TEST / SERVER_SPECTATOR_COOLDOWN properties
+                    // (no server property store yet); a test *game* still meets TEST_GAME.
+                    server_test_mode: false,
+                    spectator_cooldown_ms: None,
+                    spectator_cooldown_time: &mut cooldowns,
+                    active_games,
+                    now_millis: ffb_engine::util::util_server_timer::now_millis(),
+                    sent: Vec::new(),
+                };
+                let handled = handle_talk(&self.handlers, &mut ctx, talk);
+                handled.map(|sync| (sync, ctx.sent))
+            });
+            gs.spectator_cooldown_time = cooldowns;
+            if let Some((sync_model, sent)) = handled {
+                for send in sent {
+                    match send {
+                        TalkSend::PlayerTalk(info) => sm.send_all(game_id, &talk_json(None, &[info], "REGULAR")),
+                        TalkSend::Talk(info) => sm.send_to(session_id, &talk_json(None, &info, "REGULAR")),
+                        TalkSend::Sound(sound) => {
+                            let mut command = ffb_protocol::commands::server_command_sound::ServerCommandSound::new(sound);
+                            command.command_nr = gs.generate_command_nr() as i32;
+                            sm.send_all(game_id, &command.to_json_value().to_string());
+                        }
+                        TalkSend::AdminMessage(messages) => {
+                            let json = ffb_protocol::commands::server_command_admin_message::ServerCommandAdminMessage::new(messages)
+                                .to_json_value()
+                                .to_string();
+                            for s in sm.get_all_sessions() {
+                                sm.send_to(s, &json);
+                            }
+                        }
+                    }
+                }
+                // Java TalkHandler.handle: `if (!requiresOnePrivilegeOf.isEmpty())
+                // UtilServerGame.syncGameModel(gameState, null, null, null)`.
+                drop(sm);
+                if sync_model {
+                    crate::util::server_game_sync::sync_game(gs, &self.session_manager);
+                }
+                return;
+            }
+        }
 
-        let msg = if is_home || is_away {
+        if is_home || is_away {
             // Java: `communication.sendPlayerTalk(gameState, coach, talk)`.
-            ServerCommandTalk::new(coach, vec![talk.to_string()], "REGULAR")
+            sm.send_all(game_id, &talk_json(Some(&coach), &[talk.to_string()], "REGULAR"));
         } else {
-            // Java: `ServerCommandTalk.Mode.STAFF`/`DEV` indicator is `"!"`; STAFF takes
-            // precedence over DEV per the Java comment.
+            // Java: STAFF takes precedence over DEV; `sendSpectatorTalk` strips the mode's
+            // indicator and trims, sends a STAFF / DEV talk to everyone and a REGULAR one to the
+            // spectators only (ServerCommunication.sendSpectatorTalk).
             let mode = if is_admin && talk.starts_with('!') {
                 "STAFF"
             } else if is_dev && talk.starts_with('!') {
@@ -115,12 +161,44 @@ impl ServerCommandHandlerTalk {
             } else {
                 "REGULAR"
             };
-            ServerCommandTalk::new(coach, vec![talk.to_string()], mode)
-        };
-
-        let json = talk_to_json(&msg);
-        sm.send_all(game_id, &json);
+            let text = if mode == "REGULAR" { talk.trim() } else { talk[1..].trim() };
+            let json = talk_json(Some(&coach), &[text.to_string()], mode);
+            if mode == "REGULAR" {
+                for s in sm.get_sessions_of_spectators(game_id) {
+                    sm.send_to(s, &json);
+                }
+            } else {
+                sm.send_all(game_id, &json);
+            }
+        }
     }
+}
+
+/// Java `GameCache.findActiveGames().getEntriesSorted()`: the games whose server status is
+/// ACTIVE, latest start first (no start date counts as the epoch), as (home coach, away coach).
+fn active_games(gc: &GameCache) -> Vec<(String, String)> {
+    let mut games: Vec<(String, String, Option<String>)> = gc
+        .all_game_ids()
+        .into_iter()
+        .filter_map(|id| gc.get_game_state_by_id(id))
+        .filter(|gs| gs.get_status() == Some(ffb_model::enums::GameStatus::Active))
+        .filter_map(|gs| gs.get_game())
+        .map(|g| (g.team_home.coach.clone(), g.team_away.coach.clone(), g.started.clone()))
+        .collect();
+    let millis = |s: &Option<String>| s.as_deref().and_then(ffb_model::util::java_json::parse_date_millis).unwrap_or(0);
+    games.sort_by(|a, b| millis(&b.2).cmp(&millis(&a.2)));
+    games.into_iter().map(|(h, a, _)| (h, a)).collect()
+}
+
+/// `ServerCommandTalk.toJsonValue()`; a system message has no coach (Java passes null).
+fn talk_json(coach: Option<&str>, talks: &[String], mode: &str) -> String {
+    serde_json::json!({
+        "netCommandId": "serverTalk",
+        "coach": coach,
+        "talks": talks,
+        "mode": mode,
+    })
+    .to_string()
 }
 
 /// Manual JSON encoding for `ServerCommandTalk` — the `ffb_protocol::commands`
@@ -183,6 +261,68 @@ mod tests {
         assert!(msg1.contains("Home"));
         assert!(msg1.contains("hello"));
         assert_eq!(msg1, msg2);
+    }
+
+    /// ServerCommandHandlerTalk.java:107-118 + ServerCommunication.sendSpectatorTalk: a
+    /// spectator's regular chat goes to the spectators only.
+    #[test]
+    fn regular_spectator_talk_reaches_spectators_only() {
+        let (gc, sm, rsm) = setup();
+        let game_id = gc.lock().unwrap().create_game_state();
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let (tx3, mut rx3) = mpsc::unbounded_channel();
+        {
+            let mut s = sm.lock().unwrap();
+            s.add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
+            s.add_session(2, game_id, "Away".into(), ClientMode::PLAYER, false, vec![], tx2);
+            s.add_session(3, game_id, "Watcher".into(), ClientMode::SPECTATOR, false, vec![], tx3);
+        }
+        let handler = ServerCommandHandlerTalk::new(gc, sm, rsm);
+        handler.handle_command(3, &ClientCommandTalk::with_talk("go home!"));
+        assert!(rx1.try_recv().is_err());
+        assert!(rx2.try_recv().is_err());
+        assert!(rx3.try_recv().unwrap().contains("go home!"));
+    }
+
+    /// TalkHandlerSpecs via TalkHandler.handle: `/specs` is answered to the issuing session
+    /// (`sendTalk`) and not broadcast as chat.
+    #[test]
+    fn specs_command_is_answered_to_the_issuer_only() {
+        let (gc, sm, rsm) = setup();
+        let game_id = gc.lock().unwrap().create_game_state();
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
+        let (tx3, mut rx3) = mpsc::unbounded_channel();
+        {
+            let mut s = sm.lock().unwrap();
+            s.add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
+            s.add_session(3, game_id, "Watcher".into(), ClientMode::SPECTATOR, false, vec![], tx3);
+        }
+        let handler = ServerCommandHandlerTalk::new(gc, sm, rsm);
+        handler.handle_command(1, &ClientCommandTalk::with_talk("/specs"));
+        let reply: serde_json::Value = serde_json::from_str(&rx1.try_recv().unwrap()).unwrap();
+        assert_eq!(reply["coach"], serde_json::Value::Null);
+        assert_eq!(reply["talks"][1], "Watcher");
+        assert!(rx3.try_recv().is_err());
+    }
+
+    /// TalkHandlerSound (PLAYER, TEST_GAME): in a test game `/sound <name>` tells everyone and
+    /// plays the sound; outside one it is plain chat.
+    #[test]
+    fn sound_command_in_a_test_game_plays_the_sound() {
+        let (gc, sm, rsm) = setup();
+        let game_id = gc.lock().unwrap().create_game_state();
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
+        let handler = ServerCommandHandlerTalk::new(gc.clone(), sm, rsm);
+
+        handler.handle_command(1, &ClientCommandTalk::with_talk("/sound block"));
+        assert!(rx1.try_recv().unwrap().contains("Home"), "not a test game: chat");
+
+        gc.lock().unwrap().get_game_state_by_id_mut(game_id).unwrap().get_game_mut().unwrap().testing = true;
+        handler.handle_command(1, &ClientCommandTalk::with_talk("/sound block"));
+        assert!(rx1.try_recv().unwrap().contains("Playing sound block"));
+        assert!(rx1.try_recv().unwrap().contains("serverSound"));
     }
 
     #[test]
