@@ -470,7 +470,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Animal Savagery bb2020 + bb2025 (`927b620d3`; also R4.3c's bb2025 container); Dauntless /
     Indomitable / Blind Rage on StepDauntless (`4d9df7a3d`; bb2016 ran the bb2020 / bb2025 body,
     now its own class; Indomitable and Blind Rage newly registered); bb2016 Dodge on
-    StepBlockDodge (`08615003b`; with Java's literal-BLOCK Grab test).
+    StepBlockDodge (`08615003b`; with Java's literal-BLOCK Grab test); bb2016 Leap on StepJump
+    (`f3b70c29d`).
     Rows still inline: the Dauntless multi-block modifier (StepDauntlessMultiple); the Pass command hooks (the Pass skill answer on StepPass /
     StepHailMaryPass in all editions, bb2016's THROW_TEAM_MATE answer on StepThrowTeamMate);
     bb2016 Tentacles, bb2016 StepEjectPlayer (Sneaky Git), bb2016 Foul Appearance, the
