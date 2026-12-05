@@ -99,10 +99,10 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    change), R3.3 a/c/d (Charge chosen, kick-off Blitz turns played, Quick Snap played). Each
    reached latent Rust engine bugs, all fixed 1:1 with tests (Log 2026-12-05 "R3 afternoon").
    **12-05 evening:** R3.1, R3.2 (a-j), R3.3 (a-g) and R3.7 are closed (Log "2026-12-05 R3
-   evening"). **Next concrete step:** R3.4 (bought inducements in a suite: read what the agents
-   buy under the bias today, `FFB_INDUCEMENT_CASH`, then the unported `StepWeatherMage` /
-   `InducementDuration`), then R3.5 cards and R3.6 game options; R3.8 (the options suite) needs
-   the user.
+   evening"). R3.4 a-e closed 12-05 night (last: R3.4e5 Riotous Rookies, `7d5b1d757`; jar
+   `D:/ffb_star/bin/ffb-ai-r60.jar` matches the head). **Next concrete step:** R3.5 cards
+   (verify the stubs it names, then the bb2016 card effects), then R3.6 game options with R3.4f;
+   R3.8 (the options suite) needs the user.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -591,7 +591,8 @@ cards, option switches), with the mechanic counted in both engines.
     with the bias: bb2025 90/90 (human, orc, elf, dwarf, skaven, lizardman; Quick Snap moved in
     about 20), bb2020 60/60 (human, orc, elf, skaven); without the bias 90/90 (human, vampire,
     renegades × bb2025 / bb2020).
-- [ ] **R3.4 Bought inducements in a suite** (Q2.8, Q2.2, Q2.3, Q2.10): stars, star pairs, more
+- [~] **R3.4 Bought inducements in a suite** (Q2.8, Q2.2, Q2.3, Q2.10; a-e closed 2026-12-05, f
+  moved to the options work of R3.6 / R3.8): stars, star pairs, more
   than one hire per team, mercenaries and their extra skills, infamous staff, wizard, bribes,
   Igor, Mortuary Assistant, Master Chef, Weather Mage, Riotous Rookies, biased ref, mascot,
   `USE_PREDEFINED_INDUCEMENTS`, BIG_GUY mercenary cap, full roster, overspend,
@@ -663,7 +664,7 @@ cards, option switches), with the mechanic counted in both engines.
     --coverage-bias 1`: red ranges re-run 10/10 + 150/150 + 10/10, fresh 60/60 (norse, nurgle,
     high_elf, wood_elf, halfling cells bb2020 / bb2025); staff act in 17 games' reports; without
     the bias 45/45.
-  - [ ] **R3.4e The special-rule inducements** (probed 2026-12-05, not committed): appending
+  - [x] **R3.4e The special-rule inducements** (closed 2026-12-05, e1-e5 below): appending
     `igor`, `briberyAndCorruption`, `riotousRookies` to COVERAGE_INDUCEMENTS (both lists, last)
     and gating with `FFB_INDUCEMENT_CASH=2000000 --coverage-bias 1` gave: bb2016 vampire v
     necromantic 7/10 and undead v goblin 9/10 with `UNHANDLED_DIALOG: USE_IGOR` and
@@ -723,7 +724,7 @@ cards, option switches), with the mechanic counted in both engines.
       15/15). The re-roll is granted in every game (`briberyAndCorruptionReRoll ADDED`); using it
       needs an Argue the Call, which the bias declines (§Q2.3) -- the default runs argue but buy
       nothing, so the use stays for the options suite with the default argue (R3.8).
-    - [~] **R3.4e5 Riotous Rookies** (2026-12-05). The probe's "no SWARMING arm" was a misread:
+    - [x] **R3.4e5 Riotous Rookies** (2026-12-05). The probe's "no SWARMING arm" was a misread:
       ParityRunner's SWARMING arm places the swarmers and its UNHANDLED_STEP default then ends
       the turn by design. The step-0 split was an engine bug, fixed: Java `riotousPlayer`
       (StepRiotousRookies :73-74) rolls `rollGender()` (a d4) per rookie and Rust rolled nothing,
@@ -740,8 +741,25 @@ cards, option switches), with the mechanic counted in both engines.
       range 15/15. A fresh gate with the entry then gave 87/90: bb2025 goblin v snotling seed
       1005201 (the goblin star S1's GFI in Java, a different move in Rust at report 402) and two
       event-count-only differences (`scatterPlayer` 15 vs 16, bb2020 ogre v goblin seed 1005246;
-      bb2025 snotling v goblin). The entry stays out; next: seed 1005201, then the
-      `scatterPlayer` event count.
+      bb2025 snotling v goblin). **Closed `7d5b1d757`:** seed 1005201 was a foul by a goblin
+      Looney whose Dirty Player came from the Intensive Training prayer. Java bb2016 / bb2025
+      DirtyPlayer register a STATIC +1 (`bb2025/DirtyPlayer.java:29,35`), only bb2020 is variable;
+      the bb2025 class has no default value, so the granted skill carries "0" and Rust's variable
+      modifier added 0 (injury 9 Badly Hurt for a Stunty rookie, where Java has 10 and rolls the
+      casualty). Both factories now variable for bb2020 only (tests
+      `find_injury_modifiers_dirty_player_is_static_in_bb2025`,
+      `find_armor_modifiers_dirty_player_is_static_in_bb2025`; the older bb2020 test now builds a
+      bb2020 game). The `scatterPlayer` count: StepMoveBallAndChain (mixed and bb2016) reports the
+      scatter before the in-bounds check, and the crowd-push GOTO dropped its event (tests
+      `off_pitch_scatter_keeps_its_scatter_event`, `off_the_pitch_is_a_crowd_push` extended).
+      `riotousRookies` is back in both purchase lists. Gates (jar r60, 2M gold + bias): both red
+      seeds green; fresh 90/90 (snotling v goblin, goblin v snotling, underworld v ogre bb2025;
+      ogre v goblin, underworld v snotling, goblin v ogre bb2020), rookies hired in 71 of 90;
+      smoke without the bias 75/75 (human, goblin bb2025; goblin bb2020; goblin, human bb2016).
+  - [ ] **R3.4f The inducement options** (split 2026-12-05 from the R3.4 list): the
+    `USE_PREDEFINED_INDUCEMENTS`, BIG_GUY mercenary cap, full roster, overspend and
+    `ALLOW_STAR_ON_BOTH_TEAMS` cells are game-option variations. They belong to the options suite
+    with R3.6, so they are worked there and gated in R3.8.
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:
@@ -2721,3 +2739,19 @@ stay red in `verdicts.log` until then and do not hold up cert16.
   Putrid Regurgitation fire; Insignificant has no Java behaviour; every positional fielded.
 - R3.2b / R3.2 closed (Leader reported 53 times in 15 bb2016 human_sk games).
 - Jars r33 ... r48 deleted as superseded (r49 current); every gate root removed after use.
+
+### 2026-12-05 night: R3.4e5 closed
+
+- `7d5b1d757` Riotous Rookies: the two open reds were not rookie code. Seed 1005201 (bb2025
+  goblin v snotling) parted on the dice after a foul: the Looney's Dirty Player from Intensive
+  Training is valued "0" (the bb2025 class has no default) and Rust's variable modifier added 0,
+  where Java bb2016 / bb2025 register a static +1 (bb2020 alone is variable). Seed 1005246
+  (bb2020 ogre v goblin) was event-count-only: the Ball and Chain crowd-push GOTO dropped the
+  off-pitch scatter's event, in both the mixed and the bb2016 step. Tests red without the fix,
+  then green. Gates: red seeds green, fresh 90/90 with 2M gold + bias, smoke 75/75.
+- Refuted on the way: "Rust's ActingPlayer keeps Really Stupid used across activations" (the
+  missed confusion roll was a different die after the injury roll, not a skipped hook).
+- Tooling lesson: a probe exe built from a HEAD that dropped a purchase-list entry no longer
+  matches a jar built with it; the game parts at step 1. Rebuild with the same list as the jar.
+- Jars r23, r58, r59 deleted (r60 current, cert14 pair kept); gate roots rk4-rk10, rkt*, the
+  rookie traces removed.
