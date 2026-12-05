@@ -370,8 +370,25 @@ cards, option switches), with the mechanic counted in both engines.
     inducements, cards and prayers. Re-roll offers already name the source (`reRollSourceFor`,
     single-die skill re-rolls). Smoke with the bias on: 15/15 green on the head (seeds
     1000446-1000460), apothecaryChoice and apothecaryRoll fired in both engines.
-  - [ ] **R3.2b Branches still missing**: Leader / Mascot / Pro / Consummate as the re-roll
-    taken, Piling On declined, the dump-off answered as a client would, Secure the Ball.
+  - [ ] **R3.2b Branches still missing** (read 2026-12-05; each is a sub-item below):
+  - [ ] **R3.2g Re-roll source chosen.** Java's dialog lists Pro (`isProReRollAvailable`) and
+    a single-use source (bb2020 `LORD_OF_CHAOS`, `RollMechanic:245-265`) beside the team
+    re-roll; Rust's offer records "TRR" for all of them (`util_server_re_roll.rs:497-503`,
+    BACKLOG §H.10) and `Action::UseReRoll` carries no source. Port: the prompt carries the
+    options, the answer names the source (`ClientCommandUseReRoll(action, source)`), every
+    re-rolling step's `use_reroll` consumes that source. Then both agents take Pro / the
+    single-use source under the bias. Leader / Mascot: verify how each edition spends them
+    (team-re-roll bucket or own source) as the first step.
+  - [ ] **R3.2h Secure the Ball as the client offers it.** Both harnesses offer it only to a
+    player standing on the ball; Java's client offers it when the ball is in play and moving,
+    the action is unused, the player is neither a Big Guy nor barred, and no opponent with tackle
+    zones is within two squares of the ball (`LogicModule.isSecureTheBallActionAvailable:332-343`).
+    Mirrored in both eligible lists, it changes every bb2025 game's action list (re-gate all
+    bb2025 cells) and the declaration then needs a movement phase to the ball in both agents.
+  - [ ] **R3.2i Piling On declined**: no squad fields Piling On where Java offers it; waits on
+    R3.7.
+  - [ ] **R3.2j Dump-off answered as a client would** (`JAVA_DEFECTS.md:402`): read the defect
+    first; Java NPEs in StepBlockStatistics on the dump-off path the runner cannot drive.
   - [x] **R3.2f Blood Lust: change to the alternate action** (2026-12-05): under
     `--coverage-bias` both agents answer the action-change dialog with change = true. It
     reached two Rust engine bugs, both fixed: (1) a changed action owed the deferred move-stack
@@ -417,6 +434,18 @@ cards, option switches), with the mechanic counted in both engines.
   `step/bb2025/kickoff/step_apply_kickoff_result.rs:38-64` has no player-choice dialogs. Both
   harnesses must re-place each selected player before END_TURN (an earlier attempt stalled Rust
   on a boxed line-of-scrimmage player).
+  Verified 2026-12-05: the step is ported with its dialogs (Charge / Solid Defence player
+  choice, Quick Snap placements, High Kick); the "not ported" header of
+  `step_apply_kickoff_result.rs` is stale. What is missing is in the agents.
+  - [x] **R3.3a Charge! chosen** (2026-12-05): under `--coverage-bias` both agents select the
+    dialog's `maxSelects` players, first in list order (StepApplyKickoffResult :686-695), zero
+    draws; default stays "nobody". Gate with the bias 75/75 (human, orc, elf, dwarf, skaven
+    bb2025, 15 fresh seeds each); Charge with chosen players reached in about 20 games
+    (blitzRoll after kickoffResult Charge). The kick-off Blitz turn then ends without an
+    activation in the sampled game: that is R3.3c.
+  - [ ] **R3.3b Solid Defence chosen**: the chosen players go to the reserves box and must be
+    set up again before END_TURN in both agents (the earlier stall).
+  - [ ] **R3.3c Movement in kick-off Blitz! / Charge / Quick Snap / Kick-off Return turns.**
 - [ ] **R3.4 Bought inducements in a suite** (Q2.8, Q2.2, Q2.3, Q2.10): stars, star pairs, more
   than one hire per team, mercenaries and their extra skills, infamous staff, wizard, bribes,
   Igor, Mortuary Assistant, Master Chef, Weather Mage, Riotous Rookies, biased ref, mascot,

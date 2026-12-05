@@ -1406,6 +1406,24 @@ impl Agent for RandomAgent {
                     None => Action::SelectPlayer { player_id: String::new() },
                 }
             }
+            // R3.3: the bb2025 Charge! kick-off choice. Default: no player (the kicking team skips
+            // its charge). Under `--coverage-bias` charge with the dialog's `max_selects` players,
+            // the first in list order (acting team, roster order, Java StepApplyKickoffResult
+            // :686-695), zero draws, so the kick-off Blitz turn runs; ParityRunner mirrors it.
+            Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. })
+                if reason == "CHARGE" && crate::agent::heuristic_agent::coverage_bias() > 0.0 =>
+            {
+                let n = match &gs.game.dialog_parameter {
+                    Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(p)) =>
+                        (p.max_selects.max(0) as usize).min(eligible_players.len()),
+                    _ => 0,
+                };
+                Action::PlayerChoice {
+                    player_id: eligible_players.first().cloned(),
+                    player_ids: eligible_players.iter().take(n).cloned().collect(),
+                    mode: "CHARGE".into(),
+                }
+            }
             Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. })
                 if reason == "RAIDING_PARTY" =>
             {

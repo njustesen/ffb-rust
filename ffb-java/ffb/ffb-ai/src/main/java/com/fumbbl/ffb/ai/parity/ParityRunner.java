@@ -2263,6 +2263,19 @@ public class ParityRunner {
                             if (p != null) picks.add(p);
                         }
                         selection = picks.toArray(new Player[0]);
+                    } else if (mode == PlayerChoiceMode.CHARGE
+                            && com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                            && pids != null && pids.length > 0) {
+                        // R3.3: under --coverage-bias charge with the dialog's maxSelects players, the
+                        // first in list order (StepApplyKickoffResult :686-695), zero draws, so the
+                        // kick-off Blitz turn runs; random_agent.rs CHARGE arm mirrors it.
+                        int n = Math.min(Math.max(0, pcp.getMaxSelects()), pids.length);
+                        java.util.List<Player<?>> charge = new java.util.ArrayList<>();
+                        for (int k = 0; k < n; k++) {
+                            Player<?> p = game.getPlayerById(pids[k]);
+                            if (p != null) charge.add(p);
+                        }
+                        selection = charge.toArray(new Player[0]);
                     } else if ((mode == PlayerChoiceMode.DECLARE_DIVING_CATCH
                             || mode == PlayerChoiceMode.DIVING_CATCH)
                             && com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
