@@ -198,7 +198,8 @@ impl StepEndSelecting {
         //   EndPlayerAction generator push (feeding_allowed=true, end_player_action=true, end_turn=fEndTurn, check_forgo=checkForgo)
         // }
         if self.end_turn || self.end_player_action {
-            // Java: game.getFieldModel().clearMultiBlockTargets() — field model method not yet translated, skip
+            // Java: game.getFieldModel().clearMultiBlockTargets()
+            game.field_model.clear_multi_block_targets();
             let params = EndPlayerActionParams {
                 feeding_allowed: true,
                 end_player_action: true,
@@ -296,6 +297,7 @@ impl StepEndSelecting {
             .unwrap_or(false);
         if player_action == PlayerAction::Move && pinned_and_can_gaze && can_gaze {
             // Java: game.getFieldModel().clearMultiBlockTargets()
+            game.field_model.clear_multi_block_targets();
             let seq = Select::build_sequence(&SelectParams { update_persistence: false, is_blitz_move: false, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
@@ -724,6 +726,33 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(out.pushes.len(), 1);
+    }
+
+    /// StepEndSelecting.java:246-247 (bb2025) / :205-206 (bb2020): ending the action calls
+    /// `fieldModel.clearMultiBlockTargets()` before the EndPlayerAction push, so no target keeps
+    /// its multi-block selection (the step skipped it).
+    #[test]
+    fn ending_the_action_clears_the_multi_block_targets() {
+        for rules in [Rules::Bb2025, Rules::Bb2020] {
+            let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+            game.field_model.multi_block_targets.push("away_01".into());
+            game.field_model.set_player_state(
+                "away_01",
+                ffb_model::model::player_state::PlayerState::new(ffb_model::enums::PS_STANDING).change_selected_block_target(true),
+            );
+            let out = if rules == Rules::Bb2025 {
+                let mut step = StepEndSelecting::new();
+                step.end_player_action = true;
+                step.start(&mut game, &mut GameRng::new(0))
+            } else {
+                let mut step = crate::step::bb2020::move_::step_end_selecting::StepEndSelecting::new();
+                step.end_player_action = true;
+                step.start(&mut game, &mut GameRng::new(0))
+            };
+            assert_eq!(out.pushes.len(), 1);
+            assert!(game.field_model.multi_block_targets.is_empty(), "{rules:?}");
+            assert!(!game.field_model.player_state("away_01").unwrap().is_selected_block_target(), "{rules:?}");
+        }
     }
 
     #[test]

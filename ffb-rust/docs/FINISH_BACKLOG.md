@@ -632,7 +632,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     StepEndKickTeamMate, which now ends the action). About 40 stale notes corrected, two
     duplicate files removed. Left: the blitz-target special-skill arms (R4.4 owns), Take
     Root's `updateMoveSquares` (client-only highlight, no engine reader), the "not yet" /
-    "deferred" / "placeholder" classes (~150 lines).
+    "deferred" / "placeholder" classes (~150 lines). **12-05:** both editions'
+    `StepEndSelecting` skipped `fieldModel.clearMultiBlockTargets()` at Java's two sites
+    (ending the action; the Select fallback in `dispatchPlayerAction`) on a stale "not yet
+    translated" note: wired, test from StepEndSelecting.java:246-247 / :205-206. Gate 30 games
+    incl. the Multiple Block squads (bb2020 human_sk, bb2025 khemri_sk / undead_sk): parity,
+    reports and stacks identical in all; one EVENTS red (below) reproduces on the head without
+    the change.
+  - [ ] **R4.6b1 A Multiple Block injury without its event** (found 12-05). bb2020 human_sk
+    seed 1000262: 29 injury reports, 28 injury events (the block by away_04 on home_11 after
+    decision 55, armour 2+2, has no `GameEvent::Injury`); state, reports and stacks identical.
+    Pre-existing (same red on `0d3dc8763` without the R4.6b change). Next: find the step that
+    writes that ReportInjury without `state_mechanic`'s event (the multi-block drop path).
   - [~] **R4.6c `ffb-model` and `ffb-mechanics`** (~130), the 32 re-export model files.
     **2026-12-05:** every dialog parameter's JSON is ported now (UseChainsaw, UseIgor(s),
     UseMortuaryAssistant(s), Journeymen, TeamSetup, ReRollForTargets, ReRollBlockForTargets,

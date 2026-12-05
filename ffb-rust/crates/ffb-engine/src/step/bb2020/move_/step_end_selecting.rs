@@ -190,7 +190,8 @@ impl StepEndSelecting {
         //   EndPlayerAction generator push (feeding_allowed=true, end_player_action=true, end_turn=fEndTurn, check_forgo=checkForgo)
         // }
         if self.end_turn || self.end_player_action {
-            // Java: game.getFieldModel().clearMultiBlockTargets() — field model method not yet translated, skip
+            // Java: game.getFieldModel().clearMultiBlockTargets()
+            game.field_model.clear_multi_block_targets();
             let params = EndPlayerActionParams {
                 feeding_allowed: true,
                 end_player_action: true,
@@ -286,6 +287,7 @@ impl StepEndSelecting {
             .unwrap_or(false);
         if player_action == PlayerAction::Move && pinned_and_can_gaze && can_gaze {
             // Java: game.getFieldModel().clearMultiBlockTargets()
+            game.field_model.clear_multi_block_targets();
             let seq = Select::build_sequence(&SelectParams { update_persistence: false, is_blitz_move: false, rules: game.rules, ..Default::default() });
             return StepOutcome::next().push_seq(seq);
         }
