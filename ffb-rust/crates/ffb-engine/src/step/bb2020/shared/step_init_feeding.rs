@@ -14,7 +14,7 @@ use crate::action::Action;
 use crate::injury::injuryType::injury_type_bitten::InjuryTypeBitten;
 use crate::step::framework::{CatchScatterThrowInMode, Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::util_server_injury::{drop_player, handle_injury};
+use crate::step::util_server_injury::handle_injury;
 
 /// 1:1 translation of `com.fumbbl.ffb.server.step.bb2020.shared.StepInitFeeding` (BB2020).
 ///
@@ -222,7 +222,8 @@ impl StepInitFeeding {
             }
 
             outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)));
-            let drop_params = drop_player(game, &defender_id, false);
+            // Java :216: dropPlayer(this, defender, ApothecaryMode.FEEDING)
+            let drop_params = crate::step::util_server_injury::drop_player_rng(game, rng, &defender_id, false, ffb_model::enums::ApothecaryMode::Feeding);
             for p in drop_params { outcome = outcome.publish(p); }
 
             // client-only: SoundId.SLURP

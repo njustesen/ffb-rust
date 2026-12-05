@@ -22,7 +22,7 @@ use crate::injury::injuryType::injury_type_chainsaw::InjuryTypeChainsaw;
 use crate::step::abstract_step_with_re_roll::ReRollState;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
-use crate::step::util_server_injury::{drop_player, handle_injury};
+use crate::step::util_server_injury::handle_injury;
 
 /// Java: `StepFoulChainsaw` (bb2016/foul).
 pub struct StepFoulChainsaw {
@@ -127,7 +127,8 @@ impl StepFoulChainsaw {
             let mut outcome = StepOutcome::goto(&self.goto_label_on_failure);
             if let Some(ev) = pending_event { outcome = outcome.with_event(ev); }
             if injury_result.injury_context().armor_broken {
-                for p in drop_player(game, &acting_id, false) { outcome = outcome.publish(p); }
+                // Java :126: dropPlayer(this, actingPlayer, ApothecaryMode.ATTACKER)
+                for p in crate::step::util_server_injury::drop_player_rng(game, rng, &acting_id, false, ffb_model::enums::ApothecaryMode::Attacker) { outcome = outcome.publish(p); }
                 outcome = outcome.publish(StepParameter::EndTurn(true));
             }
             outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)));

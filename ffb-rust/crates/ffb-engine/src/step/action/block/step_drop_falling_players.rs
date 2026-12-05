@@ -15,9 +15,7 @@ use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_cards::UtilCards;
 use crate::action::Action;
 use crate::dice_interpreter::DiceInterpreter;
-use crate::drop_player_context::{DropPlayerContext, SteadyFootingContext};
-use crate::skill_behaviour::bb2025::saboteur_behaviour::StepDropFallingPlayersHookState;
-use crate::skill_behaviour::dispatch;
+use crate::drop_player_context::DropPlayerContext;
 use crate::injury::injuryType::injury_type_block::{BlockMode, InjuryTypeBlock};
 use crate::injury::injuryType::injury_type_piling_on_armour::InjuryTypePilingOnArmour;
 use crate::injury::injuryType::injury_type_piling_on_injury::InjuryTypePilingOnInjury;
@@ -25,7 +23,7 @@ use crate::injury::injuryType::injury_type_piling_on_knocked_out::InjuryTypePili
 use crate::injury::InjuryResult;
 use crate::step::framework::{Step, StepOutcome, StepParameter};
 use crate::step::framework::StepId;
-use crate::step::util_server_injury::{drop_player, drop_player_rng, handle_injury, handle_injury_by_name};
+use crate::step::util_server_injury::{drop_player_rng, handle_injury, handle_injury_by_name};
 use crate::step::util_server_re_roll::use_reroll;
 use crate::util::util_server_re_roll::UtilServerReRoll;
 
@@ -247,7 +245,8 @@ impl StepDropFallingPlayers {
                 if using && reroll_spent {
                     // Java actingPlayer.markSkillUsed(skill)
                     crate::step::util_server_steps::mark_skill_used(game, &attacker_id, ffb_model::enums::SkillId::PilingOn);
-                    for p in drop_player(game, &attacker_id, false) {
+                    // Java PilingOnBehaviour: dropPlayer(step, actingPlayer, ApothecaryMode.ATTACKER)
+                    for p in crate::step::util_server_injury::drop_player_rng(game, rng, &attacker_id, false, ffb_model::enums::ApothecaryMode::Attacker) {
                         out = out.publish(p);
                     }
 
@@ -471,7 +470,7 @@ mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepParameter};
-    use ffb_model::enums::{PlayerState, PS_FALLING, PS_HIT_ON_GROUND, PS_STANDING, PS_STUNNED, Rules};
+    use ffb_model::enums::{PlayerState, PS_FALLING, PS_STANDING, PS_STUNNED, Rules};
     use ffb_model::model::player::Player;
     use ffb_model::enums::{PlayerType, PlayerGender};
     use ffb_model::types::FieldCoordinate;

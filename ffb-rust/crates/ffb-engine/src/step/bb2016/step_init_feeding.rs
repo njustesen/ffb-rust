@@ -3,11 +3,8 @@ use ffb_model::enums::{PlayerState, PS_KNOCKED_OUT, PS_RESERVE};
 use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
 use ffb_model::model::property::named_properties::NamedProperties;
-use ffb_model::report::mixed::report_player_event::ReportPlayerEvent;
 use ffb_model::report::report_bite_spectator::ReportBiteSpectator;
-use ffb_model::enums::Rules;
 use ffb_model::util::util_box::UtilBox;
-use ffb_model::report::report_id::ReportId;
 use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_cards::UtilCards;
@@ -16,7 +13,7 @@ use crate::action::Action;
 use crate::injury::injuryType::injury_type_bitten::InjuryTypeBitten;
 use crate::step::framework::{CatchScatterThrowInMode, Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::util_server_injury::{drop_player, handle_injury};
+use crate::step::util_server_injury::handle_injury;
 
 /// 1:1 translation of `com.fumbbl.ffb.server.step.bb2016.StepInitFeeding` (BB2025).
 /// (R4.2: this file was rebuilt from the port of `com.fumbbl.ffb.server.step.bb2025.shared.StepInitFeeding` with its
@@ -187,7 +184,8 @@ impl StepInitFeeding {
             }
 
             outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)));
-            let drop_params = drop_player(game, &defender_id, false);
+            // Java :166: dropPlayer(this, defender, ApothecaryMode.FEEDING)
+            let drop_params = crate::step::util_server_injury::drop_player_rng(game, rng, &defender_id, false, ffb_model::enums::ApothecaryMode::Feeding);
             for p in drop_params { outcome = outcome.publish(p); }
 
             game.acting_player.suffering_blood_lust = false;

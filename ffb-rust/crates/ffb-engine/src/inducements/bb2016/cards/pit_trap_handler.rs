@@ -3,7 +3,6 @@ use ffb_model::model::game::Game;
 use ffb_model::inducement::card::Card;
 use crate::inducements::card_handler::CardHandler;
 use crate::step::framework::StepParameter;
-use crate::step::util_server_injury::drop_player;
 
 pub struct PitTrapHandler;
 
@@ -27,9 +26,10 @@ impl CardHandler for PitTrapHandler {
     /// Java: `activate(Card, IStep, Player)`:
     /// `step.publishParameters(UtilServerInjury.dropPlayer(step, player, ApothecaryMode.DEFENDER))`.
     fn activation_parameters(
-        &self, game: &mut Game, _card: &Card, player_id: &str, _rng: &mut ffb_model::util::rng::GameRng,
+        &self, game: &mut Game, _card: &Card, player_id: &str, rng: &mut ffb_model::util::rng::GameRng,
     ) -> Vec<StepParameter> {
-        drop_player(game, player_id, false)
+        // Java: UtilServerInjury.dropPlayer(step, player, ApothecaryMode.DEFENDER)
+        crate::step::util_server_injury::drop_player_rng(game, rng, player_id, false, ffb_model::enums::ApothecaryMode::Defender)
     }
 }
 

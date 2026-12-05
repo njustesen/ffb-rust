@@ -19,7 +19,7 @@ use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter, Seq
 use crate::step::generator::common::SpikedBallApo;
 use ffb_model::option::game_option_id;
 use crate::step::util_server_catch_scatter_throw_in::UtilServerCatchScatterThrowIn;
-use crate::step::util_server_injury::{drop_player, handle_injury};
+use crate::step::util_server_injury::handle_injury;
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_reroll};
 use ffb_model::report::report_catch_roll::ReportCatchRoll;
 use ffb_model::report::report_scatter_ball::ReportScatterBall;
@@ -383,7 +383,8 @@ impl StepCatchScatterThrowIn {
                 self.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
                 self.pending_spiked_ball = true;
                 if armor_broken {
-                    for param in drop_player(game, &cid, false) {
+                    // Java :257: dropPlayer(this, playerUnderBall, ApothecaryMode.CATCHER)
+                    for param in crate::step::util_server_injury::drop_player_rng(game, rng, &cid, false, ffb_model::enums::ApothecaryMode::Catcher) {
                         self.pending_published.push(param);
                     }
                 }

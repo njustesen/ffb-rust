@@ -185,7 +185,8 @@ impl StepInitFeeding {
             }
 
             outcome = outcome.publish(StepParameter::InjuryResult(Box::new(injury_result)));
-            let drop_params = drop_player(game, &defender_id, false);
+            // Java :173: dropPlayer(this, defender, ApothecaryMode.FEEDING)
+            let drop_params = crate::step::util_server_injury::drop_player_rng(game, rng, &defender_id, false, ffb_model::enums::ApothecaryMode::Feeding);
             for p in drop_params { outcome = outcome.publish(p); }
 
             game.acting_player.suffering_blood_lust = false;

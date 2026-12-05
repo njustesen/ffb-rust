@@ -16,7 +16,7 @@ use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_player::UtilPlayer;
 use crate::action::Action;
 use crate::step::framework::{Step, StepAction, StepOutcome, StepId, StepParameter};
-use crate::step::util_server_injury::{drop_player, stun_player};
+use crate::step::util_server_injury::stun_player;
 use crate::util::util_server_cards::UtilServerCards;
 
 /// Java: `StepPlayCard` (mixed/inducements, BB2016 + BB2020).
@@ -167,7 +167,8 @@ impl StepPlayCard {
             for p in stun_player(game, &opponent_id) {
                 outcome = outcome.publish(p);
             }
-            for p in drop_player(game, player_id, false) {
+            // Java :213: dropPlayer(this, player, ApothecaryMode.ATTACKER)
+            for p in crate::step::util_server_injury::drop_player_rng(game, rng, player_id, false, ffb_model::enums::ApothecaryMode::Attacker) {
                 outcome = outcome.publish(p);
             }
             outcome

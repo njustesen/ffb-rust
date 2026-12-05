@@ -3,7 +3,6 @@ use ffb_model::model::game::Game;
 use ffb_model::inducement::card::Card;
 use crate::inducements::card_handler::CardHandler;
 use crate::step::framework::StepParameter;
-use crate::step::util_server_injury::drop_player;
 
 pub struct PitTrapHandler;
 
@@ -27,9 +26,10 @@ impl CardHandler for PitTrapHandler {
     /// Java: `activate(Card, IStep, Player)`:
     /// `step.publishParameters(UtilServerInjury.dropPlayer(step, player, ApothecaryMode.DEFENDER))`.
     fn activation_parameters(
-        &self, game: &mut Game, _card: &Card, player_id: &str, _rng: &mut ffb_model::util::rng::GameRng,
+        &self, game: &mut Game, _card: &Card, player_id: &str, rng: &mut ffb_model::util::rng::GameRng,
     ) -> Vec<StepParameter> {
-        drop_player(game, player_id, false)
+        // Java: UtilServerInjury.dropPlayer(step, player, ApothecaryMode.DEFENDER)
+        crate::step::util_server_injury::drop_player_rng(game, rng, player_id, false, ffb_model::enums::ApothecaryMode::Defender)
     }
 }
 
@@ -117,5 +117,22 @@ mod tests {
         let card = Card::new("Pit Trap", Some("PIT_TRAP"));
         let params = h.activation_parameters(&mut game, &card, "player1", &mut ffb_model::util::rng::GameRng::new(0));
         assert!(params.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(_))));
+    }
+
+    /// Java PitTrapHandler:23 `dropPlayer(step, player, ApothecaryMode.DEFENDER)`: a Ball & Chain
+    /// player (placedProneCausesInjuryRoll) is not placed prone but takes the Ball & Chain injury
+    /// roll, published for the apothecary. The rng-less drop skipped the roll.
+    #[test]
+    fn a_ball_and_chain_player_takes_the_injury_roll() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::enums::SkillId;
+        let mut game = make_game_with_player("player1");
+        game.team_home.players[0].starting_skills.push(SkillWithValue { skill_id: SkillId::BallAndChain, value: None });
+        let h = PitTrapHandler::new();
+        let card = Card::new("Pit Trap", Some("PIT_TRAP"));
+        let mut rng = ffb_model::util::rng::GameRng::new(0);
+        let params = h.activation_parameters(&mut game, &card, "player1", &mut rng);
+        assert!(params.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))), "{params:?}");
+        assert!(rng.call_count >= 2, "the injury dice are rolled");
     }
 }
