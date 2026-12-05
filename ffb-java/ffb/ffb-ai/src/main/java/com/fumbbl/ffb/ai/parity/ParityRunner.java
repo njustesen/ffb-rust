@@ -756,7 +756,8 @@ public class ParityRunner {
                     // (agent/mod.rs kickoff_window_played).
                     boolean kickoffWindowPlayed = kickoffBlitzOpen
                         || (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
-                            && game.getTurnMode() == TurnMode.KICKOFF_RETURN);
+                            && (game.getTurnMode() == TurnMode.KICKOFF_RETURN
+                                || game.getTurnMode() == TurnMode.PASS_BLOCK));
                     if (turn < 1 && !kickoffWindowPlayed) {
                         probeEndTurn(game, "turn<1");
                         MatchRunner.inject(gameState, new ClientCommandEndTurn(game.getTurnMode(), null));
@@ -1161,7 +1162,8 @@ public class ParityRunner {
                     boolean kickoffBlitzPlayed =
                         com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
                             && (game.getTurnMode() == TurnMode.BLITZ
-                                || game.getTurnMode() == TurnMode.KICKOFF_RETURN);
+                                || game.getTurnMode() == TurnMode.KICKOFF_RETURN
+                                || game.getTurnMode() == TurnMode.PASS_BLOCK);
                     if (tier <= 2 || (game.getTurnMode() != TurnMode.REGULAR && !kickoffBlitzPlayed)) {
                         justDeselected = true;
                         MatchRunner.inject(gameState, new ClientCommandActingPlayer(null, null, false));

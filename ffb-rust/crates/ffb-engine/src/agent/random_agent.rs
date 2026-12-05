@@ -922,6 +922,8 @@ impl Agent for RandomAgent {
                 // INIT_SELECTING phase 2 for the window mover, so ParityRunner's INIT_MOVING
                 // handler deselects immediately — the mover activates but never moves and no
                 // target is drawn (amazon seeds 8/11: the OTB defender stays put in Java).
+                // (Unchanged under --coverage-bias: the random contract's INIT_MOVING deselects
+                // the window mover in Java too, ParityRunner INIT_MOVING with no heuristic.)
                 if gs.game.turn_mode == ffb_model::enums::TurnMode::PassBlock {
                     return Action::EndPlayerAction;
                 }

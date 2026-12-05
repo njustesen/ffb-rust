@@ -118,14 +118,15 @@ pub fn kickoff_blitz_open(game: &ffb_model::model::game::Game) -> bool {
 }
 
 /// R3.3c: under `--coverage-bias` the kick-off windows are played -- a Blitz turn (above) and
-/// the Kick-off Return window: the `turn < 1` guard does not close them and the activated player
-/// is not deselected at phase 2, so he moves. The Kick-off Return window keeps its single
-/// activation (`kickoff_blitz_open` is false there). Mirrored in ParityRunner
-/// (`kickoffWindowPlayed`).
+/// the Kick-off Return window and the Pass Block window: the `turn < 1` guard does not close them
+/// and the activated player is not deselected at phase 2 or on his Move prompt, so he moves (on
+/// the squares the engine publishes, Java `UtilServerPlayerMove` :110-124). The Kick-off Return
+/// and Pass Block windows keep their single activation (`kickoff_blitz_open` is false there).
+/// Mirrored in ParityRunner (`kickoffWindowPlayed`).
 pub fn kickoff_window_played(game: &ffb_model::model::game::Game) -> bool {
     use ffb_model::enums::TurnMode;
     crate::agent::heuristic_agent::coverage_bias() > 0.0
-        && matches!(game.turn_mode, TurnMode::Blitz | TurnMode::KickoffReturn)
+        && matches!(game.turn_mode, TurnMode::Blitz | TurnMode::KickoffReturn | TurnMode::PassBlock)
 }
 
 /// R3.2g: under `--coverage-bias` a bb2025 re-roll dialog that lists Pro is answered with the

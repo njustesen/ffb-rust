@@ -497,7 +497,7 @@ cards, option switches), with the mechanic counted in both engines.
     max_iterations, so it now clears the answered dialog like a client. The Rust step needed no
     change. Gate with the bias 90/90 bb2025 (red ranges re-run green, Solid Defence played in 18
     games) and 45/45 bb2020 (no choice dialog there); smoke 15/15.
-  - [~] **R3.3c Movement in kick-off Blitz! / Charge / Quick Snap / Kick-off Return turns.**
+  - [x] **R3.3c Movement in kick-off Blitz! / Charge / Quick Snap / Kick-off Return turns.**
     Blitz! / Charge (TurnMode BLITZ) done 2026-12-05: the contract's two turn guards (`turn < 1`
     ends the turn; a non-REGULAR mode allows one activation, deselected at phase 2) closed every
     kick-off Blitz turn. Under `--coverage-bias` both are lifted for BLITZ in ParityRunner's
@@ -514,7 +514,15 @@ cards, option switches), with the mechanic counted in both engines.
     TurnMode KICKOFF_RETURN as well (`agent::kickoff_window_played`, Java
     `kickoffWindowPlayed`); the window keeps its single activation. Gate with the bias 135/135
     (amazon, lizardman bb2020 / bb2025, high_elf_sk, khemri_sk, lizardman_sk, human, orc bb2016),
-    windows played in most bb2020 / bb2025 games; smoke 15/15. Left: the Pass Block window.
+    windows played in most bb2020 / bb2025 games; smoke 15/15. Pass Block window played
+    (2026-12-05): under the bias `kickoff_window_played` covers TurnMode PASS_BLOCK too (both
+    phase-1 guards and the phase-2 / Move-prompt deselect of the heuristic, Java INIT_SELECTING
+    both phases); the window keeps its single activation and the mover walks the squares the
+    engine publishes (Java `UtilServerPlayerMove` :110-114). The random contract keeps its
+    INIT_MOVING deselect on both sides. No engine change. Gate with the bias 135/135 (Pass Block
+    / On the Ball squads: necromantic_sk, khemri_fumbbl_sk, human_sk bb2016; ogre_sk, gnome_sk,
+    amazon bb2020; norse_sk, halfling_sk, amazon bb2025): 129 windows, a mover moved in 81 of
+    them (54 games); smoke without the bias 15/15.
     Found on the way: R3.3d's Quick Snap rule hung bb2016 (its Quick Snap takes no one-square
     command; NO_PROGRESS khemri_sk seed 1001997); the rule is bb2020 / bb2025 only now, bb2016
     Quick Snap is R3.3e.
