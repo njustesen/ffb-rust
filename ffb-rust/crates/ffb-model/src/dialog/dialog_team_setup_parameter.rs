@@ -26,13 +26,42 @@ impl IDialogParameter for DialogTeamSetupParameter {
 // JSON serialization (BACKLOG §O).
 impl DialogTeamSetupParameter {
     /// Java `initFrom(IFactorySource, JsonValue)`.
-    pub fn init_from(&mut self, _rules: crate::enums::Rules, _json: &serde_json::Value) -> Result<(), String> {
-        Err("DialogTeamSetupParameter.initFrom: not ported yet".to_string())
+    pub fn init_from(&mut self, _rules: crate::enums::Rules, json: &serde_json::Value) -> Result<(), String> {
+        use crate::util::java_json as jj;
+        let obj = jj::to_json_object(json)?;
+        super::util_dialog_parameter::validate_dialog_id_json(DialogId::TEAM_SETUP, obj)?;
+        self.load_dialog = jj::get_boolean(obj, "loadDialog")?;
+        // Java add(String[]): only provided names are kept.
+        for name in jj::get_string_array(obj, "setupNames")?.unwrap_or_default().into_iter().flatten() {
+            if !name.is_empty() { self.setup_names.push(name); }
+        }
+        Ok(())
     }
 
     /// Java `toJsonValue()`.
     pub fn to_json_value(&self, _rules: crate::enums::Rules) -> Result<serde_json::Value, String> {
-        Err("DialogTeamSetupParameter.toJsonValue: not ported yet".to_string())
+        use crate::util::java_json as jj;
+        use serde_json::Value;
+        let mut o = serde_json::Map::new();
+        o.insert("dialogId".to_string(), Value::String(DialogId::TEAM_SETUP.get_name().to_string()));
+        o.insert("loadDialog".to_string(), Value::Bool(self.load_dialog));
+        o.insert("setupNames".to_string(), jj::string_array(&self.setup_names));
+        Ok(Value::Object(o))
+    }
+}
+
+#[cfg(test)]
+mod json_tests {
+    use crate::dialog::dialog_parameter_factory::DialogParameterFactory;
+    use crate::enums::Rules;
+    use serde_json::json;
+
+    /// Java initFrom + toJsonValue round trip.
+    #[test]
+    fn json_round_trip() {
+        let input = json!({"dialogId": "teamSetup", "loadDialog": true, "setupNames": ["s1"]});
+        let p = DialogParameterFactory::new().for_json_value(Rules::Bb2025, &input).unwrap().expect("parameter");
+        assert_eq!(p.to_json_value(Rules::Bb2025).unwrap(), json!({"dialogId": "teamSetup", "loadDialog": true, "setupNames": ["s1"]}));
     }
 }
 
