@@ -127,6 +127,7 @@ impl FantasyFootballServer {
             servlet: Arc::new(Mutex::new(crate::admin::admin_servlet::AdminServlet::new())),
             game_cache: Arc::clone(&self.game_cache),
             session_manager: Arc::clone(&self.session_manager),
+            db: Arc::clone(&self.db_connection_manager),
             dispatch_tx: server_comms.sender(),
             admin_password: std::env::var("FFB_ADMIN_PASSWORD").unwrap_or_default(),
             admin_salt: std::env::var("FFB_ADMIN_SALT").unwrap_or_default(),
@@ -246,6 +247,7 @@ struct AdminRouteState {
     servlet: Arc<Mutex<crate::admin::admin_servlet::AdminServlet>>,
     game_cache: Arc<Mutex<GameCache>>,
     session_manager: Arc<Mutex<SessionManager>>,
+    db: Arc<Mutex<DbConnectionManager>>,
     dispatch_tx: tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
     admin_password: String,
     admin_salt: String,
@@ -267,11 +269,17 @@ async fn admin_get_handler(
     } else {
         Vec::new()
     };
+    let admin_list = if command == crate::admin::admin_servlet::AdminServlet::LIST {
+        let db = state.db.lock().unwrap().clone();
+        Some(admin_list_from_db(&db, &params).await)
+    } else {
+        None
+    };
     let (mut xml, effects) = {
         let mut servlet = state.servlet.lock().unwrap();
         servlet.blocking_new_games = blocking;
         servlet.cache_view = cache_view;
-        servlet.handle_get_with_effects(&command, &params, &state.admin_password, &state.admin_salt, now, None)
+        servlet.handle_get_with_effects(&command, &params, &state.admin_password, &state.admin_salt, now, admin_list.as_ref())
     };
     if let Some(game_id) = apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx) {
         // Java handleSchedule: `latch.await()`, then `addValueElement(GAME_ID, gameIdHolder.get())`.
@@ -279,6 +287,39 @@ async fn admin_get_handler(
         xml = xml.replacen("<status>", &format!("<gameId>{id}</gameId><status>"), 1);
     }
     ([(axum::http::header::CONTENT_TYPE, "text/xml; charset=UTF-8")], xml).into_response()
+}
+
+/// Java `AdminServlet.handleList` (:578-588): the games of the given status
+/// (`GameStatusFactory.forName`, case ignored; `DbAdminListByStatusQuery` by its type string)
+/// and of the given game id (`DbAdminListByIdQuery`), into one AdminList. Without a database
+/// the list stays empty.
+async fn admin_list_from_db(
+    db: &DbConnectionManager,
+    params: &std::collections::HashMap<String, String>,
+) -> crate::admin::admin_list::AdminList {
+    use crate::admin::admin_servlet::AdminServlet;
+    let mut list = crate::admin::admin_list::AdminList::new();
+    let status = params.get(AdminServlet::PARAMETER_STATUS)
+        .and_then(|s| ffb_model::enums::GameStatus::from_name(&s.to_lowercase()));
+    let game_id = params.get(AdminServlet::PARAMETER_GAME_ID).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    if (status.is_none() && game_id <= 0) || !db.pool_ready() {
+        return list;
+    }
+    let Ok(mut conn) = db.open_db_connection().await else { return list };
+    if let Some(status) = status {
+        let query = crate::db::query::db_admin_list_by_status_query::DbAdminListByStatusQuery::new();
+        if let Ok(entries) = query.execute(&mut conn, status.type_string()).await {
+            entries.into_iter().for_each(|e| list.add(e));
+        }
+    }
+    if game_id > 0 {
+        let query = crate::db::query::db_admin_list_by_id_query::DbAdminListByIdQuery::new();
+        if let Ok(entries) = query.execute(&mut conn, game_id).await {
+            entries.into_iter().for_each(|e| list.add(e));
+        }
+    }
+    let _ = db.close_db_connection(conn).await;
+    list
 }
 
 /// What Java `AdminServlet.handleCache` reads per game: id, mapped name, the GameState's status,
@@ -436,6 +477,16 @@ mod tests {
         assert!(session_rx.try_recv().unwrap().contains("down soon"));
     }
 
+    /// handleList without a database (or without a status / id to ask for) lists nothing.
+    #[tokio::test]
+    async fn the_admin_list_is_empty_without_a_database() {
+        let db = DbConnectionManager::new();
+        let mut params = std::collections::HashMap::new();
+        params.insert("status".to_string(), "ACTIVE".to_string());
+        assert_eq!(admin_list_from_db(&db, &params).await.size(), 0);
+        assert_eq!(admin_list_from_db(&db, &std::collections::HashMap::new()).await.size(), 0);
+    }
+
     /// AdminServlet.handleCache's reads: the mapped name, players = sessions minus spectators.
     #[test]
     fn the_cache_view_reads_the_game_cache_and_sessions() {
@@ -463,6 +514,7 @@ mod tests {
             servlet: Arc::new(Mutex::new(crate::admin::admin_servlet::AdminServlet::new())),
             game_cache: Arc::new(Mutex::new(GameCache::new())),
             session_manager: Arc::new(Mutex::new(SessionManager::new())),
+            db: Arc::new(Mutex::new(DbConnectionManager::new())),
             dispatch_tx: tx,
             admin_password: String::new(),
             admin_salt: String::new(),

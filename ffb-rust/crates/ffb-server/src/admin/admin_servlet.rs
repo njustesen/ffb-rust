@@ -269,15 +269,27 @@ impl AdminServlet {
                     );
                 }
             }
+            // Java handleList (:560-591) + addGames (:777-788): the list element carries the status
+            // and gameId parameters as given, then the size; the entries come from the two DB
+            // queries the route ran (`admin_list`).
             Self::LIST => {
+                let mut attributes = String::new();
+                let status = get(Self::PARAMETER_STATUS);
+                if !status.is_empty() {
+                    attributes.push_str(&format!(" gameStatus=\"{status}\""));
+                }
+                if !game_id_string.is_empty() {
+                    attributes.push_str(&format!(" gameId=\"{game_id_string}\""));
+                }
                 let list = admin_list.map(|l| l.size()).unwrap_or(0);
+                attributes.push_str(&format!(" size=\"{list}\""));
                 if list == 0 {
-                    Self::wrap_admin_xml(true, "<list size=\"0\"/>")
+                    Self::wrap_admin_xml(true, &format!("<list{attributes}/>"))
                 } else {
                     let entries = admin_list
                         .map(|l| l.get_entries().iter().map(|e| e.to_xml()).collect::<String>())
                         .unwrap_or_default();
-                    Self::wrap_admin_xml(true, &format!("<list size=\"{}\">{}</list>", list, entries))
+                    Self::wrap_admin_xml(true, &format!("<list{attributes}>{entries}</list>"))
                 }
             }
             Self::PURGE_TEST => {
@@ -536,6 +548,18 @@ mod tests {
         let xml = servlet.handle_get(AdminServlet::LIST, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, Some(&list));
         assert!(xml.contains("size=\"1\""));
         assert!(xml.contains("<game"));
+    }
+
+    /// Java handleList (:562-577) + addGames: `gameStatus` and `gameId` as given, then `size`.
+    #[test]
+    fn list_carries_its_parameters_before_the_size() {
+        let mut servlet = AdminServlet::new();
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_STATUS.to_string(), "Active".to_string());
+        params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "12".to_string());
+        let list = super::super::admin_list::AdminList::new();
+        let xml = servlet.handle_get(AdminServlet::LIST, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, Some(&list));
+        assert_eq!(xml, "<admin><list gameStatus=\"Active\" gameId=\"12\" size=\"0\"/><status>ok</status></admin>");
     }
 
     #[test]
