@@ -9,6 +9,7 @@ use crate::step::framework::{StepId, StepParameter};
 use crate::step::generator::bb2016::Select;
 use crate::step::generator::bb2016::select::SelectParams;
 use crate::util::util_server_game::UtilServerGame;
+use crate::util::util_server_timer::{now_millis, UtilServerTimer};
 
 /// Executes the Charge/Blitz! kickoff result turn (BB2016).
 ///
@@ -81,7 +82,13 @@ impl StepBlitzTurn {
             };
             // the two-argument overload: pinBallAndChain = false (bb2025's class passes true)
             SetupMechanic::new().pin_players_in_tacklezones(game, &blitzing_team_id);
-            // no-op: headless engine has no turn timer; stopTurnTimer/startTurnTimer are server-only
+            // Java bb2016/StepBlitzTurn:99-104.
+            let current_time_millis = now_millis();
+            if game.is_turn_time_enabled() {
+                UtilServerTimer::stop_turn_timer(game, current_time_millis);
+                game.turn_time = 0;
+                UtilServerTimer::start_turn_timer(game, current_time_millis);
+            }
             game.start_turn();
             UtilServerGame::update_player_state_dependent_properties(game);
 
@@ -114,6 +121,19 @@ mod tests {
         let mut step = StepBlitzTurn::new();
         step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.turn_mode, TurnMode::Blitz);
+    }
+
+    /// Java bb2016/StepBlitzTurn:93-104: in a started game the Blitz! turn gets a fresh turn
+    /// clock (turn time 0, timer running).
+    #[test]
+    fn first_entry_restarts_the_turn_timer() {
+        let mut game = make_game();
+        game.started = Some(ffb_model::util::java_json::format_date_millis(0));
+        game.set_turn_mode(TurnMode::Kickoff);
+        game.turn_time = 5_000;
+        StepBlitzTurn::new().start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.turn_time, 0);
+        assert!(game.turn_time_started > 0);
     }
 
     #[test]

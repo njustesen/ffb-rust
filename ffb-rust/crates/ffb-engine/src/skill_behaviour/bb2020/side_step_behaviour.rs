@@ -147,7 +147,8 @@ impl StepModifierTrait for SideStepStepModifier {
                 //         game.setWaitingForOpponent(true); UtilServerTimer.stopTurnTimer(...)
                 if (side_step_home_player && !game.home_playing) || (!side_step_home_player && game.home_playing) {
                     game.waiting_for_opponent = true;
-                    // Java: UtilServerTimer.stopTurnTimer(...) — no headless turn-timer to stop.
+                    crate::util::util_server_timer::UtilServerTimer::stop_turn_timer(
+                        game, crate::util::util_server_timer::now_millis());
                 }
             }
 

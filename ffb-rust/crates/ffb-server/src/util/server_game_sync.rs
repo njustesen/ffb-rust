@@ -242,6 +242,11 @@ fn send_reports(game_state: &mut GameState, upto: Option<usize>, game: &Game, se
 /// After an engine command: send the model changes since the last sync, or the whole game when
 /// they cannot be expressed (logged -- that log is the P3 worklist).
 pub fn sync_game(game_state: &mut GameState, session_manager: &Mutex<SessionManager>) {
+    // Java UtilServerGame.syncGameModel:59 `UtilServerTimer.syncTime(gameState, now)` first.
+    if let Some(game) = game_state.get_game_mut() {
+        ffb_engine::util::util_server_timer::UtilServerTimer::sync_time(
+            game, ffb_engine::util::util_server_timer::now_millis());
+    }
     if let (Some(prompt), Some(game)) = (
         game_state.driver.as_ref().and_then(|d| d.current_prompt()),
         game_state.get_game(),

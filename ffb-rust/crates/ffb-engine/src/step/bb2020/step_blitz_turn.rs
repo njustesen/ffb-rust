@@ -10,6 +10,7 @@ use crate::mechanic::mixed::setup_mechanic::SetupMechanic;
 use crate::mechanic::setup_mechanic::SetupMechanic as SetupMechanicTrait;
 use crate::step::framework::{Step, StepOutcome, SequenceStep, StepId, StepParameter};
 use crate::util::util_server_game::UtilServerGame;
+use crate::util::util_server_timer::{now_millis, UtilServerTimer};
 use crate::step::generator::bb2020::Select;
 use crate::step::generator::bb2020::select::SelectParams;
 
@@ -86,8 +87,13 @@ impl StepBlitzTurn {
                 // Java: getGameState().setBlitzTurnState(new BlitzTurnState(limit, availablePlayers))
                 game.blitz_turn_state = Some(BlitzTurnState::new(limit, available_players));
 
-                // Java: if (game.isTurnTimeEnabled()) { UtilServerTimer.stopTurnTimer(...); ... startTurnTimer(...) }
-                // no-op: headless engine has no turn timer; stopTurnTimer/startTurnTimer are server-only
+                // Java bb2020/StepBlitzTurn:91-96.
+                let current_time_millis = now_millis();
+                if game.is_turn_time_enabled() {
+                    UtilServerTimer::stop_turn_timer(game, current_time_millis);
+                    game.turn_time = 0;
+                    UtilServerTimer::start_turn_timer(game, current_time_millis);
+                }
 
                 // Java: game.startTurn()
                 game.start_turn();

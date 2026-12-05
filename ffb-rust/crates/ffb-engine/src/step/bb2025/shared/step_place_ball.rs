@@ -164,6 +164,9 @@ impl StepPlaceBall {
             "PLACE" => {
                 if !self.ball_carrier_team_turn {
                     game.waiting_for_opponent = true;
+                    // Java bb2025/shared/StepPlaceBall (Phase.PLACE).
+                    crate::util::util_server_timer::UtilServerTimer::stop_turn_timer(
+                        game, crate::util::util_server_timer::now_millis());
                 }
                 let selected = self.selected_coordinate.expect("PLACE requires a selected square");
                 let direction = game.field_model.ball_coordinate.and_then(|b| b.direction_to(selected));

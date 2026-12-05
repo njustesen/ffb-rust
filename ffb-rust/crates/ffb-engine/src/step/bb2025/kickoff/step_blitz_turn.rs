@@ -11,6 +11,7 @@ use crate::step::framework::{StepId, StepParameter};
 use crate::step::generator::bb2025::Select;
 use crate::step::generator::bb2025::select::SelectParams;
 use crate::util::util_server_game::UtilServerGame;
+use crate::util::util_server_timer::{now_millis, UtilServerTimer};
 
 /// Executes the Charge/Blitz! kickoff result turn.
 ///
@@ -78,14 +79,16 @@ impl StepBlitzTurn {
                 game.team_away.id.clone()
             };
             SetupMechanic::new().pin_players_in_tacklezones_chain(game, &blitzing_team_id, true);
-            // no-op: headless engine has no turn timer; stopTurnTimer/startTurnTimer are server-only
-            game.start_turn();
-            // Java bb2016.StepBlitzTurn:106 `UtilServerGame.updatePlayerStateDependentProperties(this)`
-            // right after startTurn(); bb2025's class has no such call. BB2016 Blitz! kick-offs run
-            // this body until `step/bb2016/step_blitz_turn.rs` can be routed (it is coupled to the
-            // bb2016 END_FEEDING unit, see `driver.rs`), so without the call a Leader on the pitch
-            // was announced one turn late (BACKLOG §M phase 2: human_sk bb2016 seeds 4/7/13/18/19).
+            // Java bb2025/kickoff/StepBlitzTurn:70-77: BLITZ mode, the turn timer restarted from
+            // zero, then startTurn.
             game.set_turn_mode(TurnMode::Blitz);
+            let current_time_millis = now_millis();
+            if game.is_turn_time_enabled() {
+                UtilServerTimer::stop_turn_timer(game, current_time_millis);
+                game.turn_time = 0;
+                UtilServerTimer::start_turn_timer(game, current_time_millis);
+            }
+            game.start_turn();
             // Java: pushCurrentStepOnStack(); Select.pushSequence(gameState, true)
             let self_seq = vec![SequenceStep::new(StepId::BlitzTurn)];
             let select_seq = Select::build_sequence(&SelectParams {

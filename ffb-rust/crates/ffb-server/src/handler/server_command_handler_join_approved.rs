@@ -181,21 +181,22 @@ impl ServerCommandHandlerJoinApproved {
         )
         .await;
 
-        // Java: `gameState.getGame().getStarted() != null` — this crate's `Game` has no
-        // `started` date field (see `util/server_start_game.rs`'s module doc comment for
-        // the same missing-field gap elsewhere in this phase); `GameState::is_started()`
-        // (the engine driver being initialized) is the closest available proxy.
+        // Java: `gameState.getGame().getStarted() != null`.
         let started = {
             let gc = self.game_cache.lock().unwrap();
-            gc.get_game_state_by_id(game_id).map(|gs| gs.is_started()).unwrap_or(false)
+            gc.get_game_state_by_id(game_id)
+                .and_then(|gs| gs.get_game())
+                .is_some_and(|g| g.started.is_some())
         };
         if started {
-            // Java: `UtilServerTimer.syncTime(gameState, System.currentTimeMillis())` — no
-            // turn-timer subsystem exists in this crate to sync (same documented gap as
-            // `util::server_start_game::start_game`).
+            // Java: `UtilServerTimer.syncTime(gameState, System.currentTimeMillis())`.
             let game = {
-                let gc = self.game_cache.lock().unwrap();
-                gc.get_game_state_by_id(game_id).and_then(|gs| gs.get_game().cloned())
+                let mut gc = self.game_cache.lock().unwrap();
+                gc.get_game_state_by_id_mut(game_id).and_then(|gs| gs.get_game_mut()).map(|g| {
+                    ffb_engine::util::util_server_timer::UtilServerTimer::sync_time(
+                        g, ffb_engine::util::util_server_timer::now_millis());
+                    g.clone()
+                })
             };
             let command = ServerCommandGameState::new(game);
             let json = command.to_json_value().to_string();

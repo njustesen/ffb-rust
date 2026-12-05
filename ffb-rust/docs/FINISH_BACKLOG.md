@@ -734,11 +734,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     socket-closed handler now run it on the game, so `serverGameTime` carries real times.
     Tests from the Java for each, plus the task's broadcast. Nothing hashes or reports the
     times, so parity is untouched.
-  - [ ] **R5.3b** the engine call sites, Java order: `UtilServerDialog.showDialog` /
-    `hideDialog` (stop / start), StepEndTurn ×3 (stop + `setTurnTime(0)` in the
-    `!fNextSequencePushed` block, start after `startTurn` unless the game ends), StepBlitzTurn
-    ×3, StepPlaceBall ×2 (bb2020 / bb2025), SideStep ×3, `UtilServerGame`,
-    `UtilServerStartGame`, JoinApproved.
+  - [x] **R5.3b** the call sites, all 25 now run the timer. **Done 12-05:**
+    `UtilServerDialog.showDialog` / `hideDialog` (stop / start); StepEndTurn ×3 (stop +
+    `setTurnTime(0)` closing the `!fNextSequencePushed` block, start after `startTurn` unless
+    the end-game sequence is pushed: a local `end_game` flag where the tail pushes it);
+    StepBlitzTurn ×3 (bb2025's set BLITZ after `startTurn`; Java's order restored, nothing in
+    `startTurn` reads the mode); StepPlaceBall ×2; SideStep (bb2016, and the bb2020 body bb2025
+    runs); server side `syncGameModel` (`server_game_sync::sync_game`), `startGame`,
+    JoinApproved (its "Game has no started field" note was stale; it now reads
+    `game.started`). Tests: dialog stop / restart, the Blitz! restart. Smoke 25 games (human v
+    orc bb2025, amazon bb2020, dwarf bb2016, vampire bb2025 / bb2020): parity, reports,
+    events, stacks 25/25.
   - [ ] **R5.3c** timeout and illegal procedure: the client's timeout command, the
     `timeoutEnforced` path, the task's `syncGameModel(WHISTLE)` when `timeoutPossible` flips.
 - [ ] **R5.4 Persistence and resume.** `GameCache::queue_db_update` is called only from tests and

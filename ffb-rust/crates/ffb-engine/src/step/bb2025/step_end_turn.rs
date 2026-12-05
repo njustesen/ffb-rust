@@ -12,6 +12,7 @@
 /// Kickoff / Inducement / EndGame sequence pushes (see `execute_step`'s tail).
 /// Server-only, not part of the engine: sounds, turn timers, the FUMBBL game update.
 use std::collections::HashSet;
+use crate::util::util_server_timer::{now_millis, UtilServerTimer};
 use ffb_model::enums::{ApothecaryMode, Rules, TurnMode, Weather, PS_KNOCKED_OUT, PS_EXHAUSTED, PS_RESERVE, PS_SETUP_PREVENTED, PS_STANDING};
 use ffb_model::events::GameEvent;
 use ffb_model::inducement::usage::Usage;
@@ -1034,6 +1035,11 @@ impl StepEndTurn {
                 let sm = crate::mechanic::state_mechanic_for(game.rules);
                 sm.reset_special_skill_at_end_of_drive(game);
             }
+            // Java bb2025/StepEndTurn:415-418, the close of the `!fNextSequencePushed` block.
+            if game.is_turn_time_enabled() {
+                UtilServerTimer::stop_turn_timer(game, now_millis());
+                game.turn_time = 0;
+            }
             // Java: reportSecretWeaponsUsed → below, once (`secret_weapons_reported`)
         }
         }
@@ -1246,6 +1252,8 @@ impl StepEndTurn {
             };
             let mut outcome = StepOutcome::next();
             for ev in pending_events { outcome = outcome.with_event(ev); }
+            // Java fEndGame: the end-game sequence is pushed below.
+            let mut end_game = false;
             if self.new_half {
                 // Java: half > 2 → end_game; half > 1 → overtime check or end_game; else → H2 kickoff
                 let ended_half = if self.half_started_early { game.half - 1 } else { game.half };
@@ -1253,6 +1261,7 @@ impl StepEndTurn {
                 // Kickoff(withCoinChoice = true) : endGame; half 1 -> startHalf(2) + Kickoff(false).
                 let overtime = ended_half == 2 && draw_with_overtime(game);
                 if ended_half > 2 || (ended_half == 2 && !overtime) {
+                    end_game = true;
                     outcome = outcome.push_seq(end_game_sequence_for(game.rules, game.admin_mode));
                 } else {
                     // Java: if (game.getHalf() == 1 || (half == 2 && drawWithOvertime))
@@ -1297,6 +1306,7 @@ impl StepEndTurn {
                 // && OVERTIME_GOLDEN_GOAL). The old "both teams at turn 8" stand-in was not Java's rule.
                 let td_ends_game = crate::mechanic::game_mechanic_for(game.rules).touchdown_ends_game(game);
                 if td_ends_game {
+                    end_game = true;
                     outcome = outcome.push_seq(end_game_sequence_for(game.rules, game.admin_mode));
                 } else {
                     outcome = outcome.push_seq(kickoff_seq(game));
@@ -1307,7 +1317,10 @@ impl StepEndTurn {
             } else {
                 outcome = outcome.push_seq(inducement_sequence(InducementPhase::StartOfOwnTurn, game.home_playing));
             }
-            // Java: UtilServerTimer.startTurnTimer → stub
+            // Java bb2025/StepEndTurn:537-539.
+            if !end_game && game.is_turn_time_enabled() {
+                UtilServerTimer::start_turn_timer(game, now_millis());
+            }
             // Java: updateFumbblGame → stub
             return outcome;
         }

@@ -328,8 +328,10 @@ pub async fn start_game(
 
     if !waiting_for_opponent {
         // Java: `UtilServerTimer.startTurnTimer(gameState, System.currentTimeMillis())`.
-        // No turn-timer subsystem exists in this crate — documented gap.
-        log::debug!("game {}: turn timer not started — UtilServerTimer not ported", game_id);
+        if let Some(game) = game_state.get_game_mut() {
+            ffb_engine::util::util_server_timer::UtilServerTimer::start_turn_timer(
+                game, ffb_engine::util::util_server_timer::now_millis());
+        }
     }
 
     // Java: `communication.sendGameState(gameState)` -- home and spectators get the game, the

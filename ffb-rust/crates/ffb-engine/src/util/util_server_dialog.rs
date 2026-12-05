@@ -1,14 +1,9 @@
 // 1:1 translation of com.fumbbl.ffb.server.util.UtilServerDialog.
-//
-// Translated:
-//   show_dialog(game, dialog_id, stop_turn_timer: bool)
-//   hide_dialog(game)
-//
-// Skipped (touch WebSocket timer):
-//   UtilServerTimer.stopTurnTimer, UtilServerTimer.startTurnTimer
 
 use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
 use ffb_model::model::game::Game;
+
+use crate::util::util_server_timer::{now_millis, UtilServerTimer};
 
 pub struct UtilServerDialog;
 
@@ -22,7 +17,7 @@ impl UtilServerDialog {
         game.dialog_set_count += 1;
         if stop_turn_timer {
             game.waiting_for_opponent = true;
-            // UtilServerTimer::stop_turn_timer — skipped (WebSocket layer)
+            UtilServerTimer::stop_turn_timer(game, now_millis());
         }
     }
 
@@ -33,7 +28,7 @@ impl UtilServerDialog {
             game.dialog_set_count += 1;
         }
         game.waiting_for_opponent = false;
-        // UtilServerTimer::start_turn_timer — skipped (WebSocket layer)
+        UtilServerTimer::start_turn_timer(game, now_millis());
     }
 }
 
@@ -122,6 +117,23 @@ mod tests {
         UtilServerDialog::hide_dialog(&mut game);
         assert!(game.dialog_id.is_none());
         assert!(!game.waiting_for_opponent);
+    }
+
+    /// UtilServerDialog.java:16-19, :26: a dialog that waits for the opponent stops the turn
+    /// timer (the time spent is kept), hiding it starts the timer again.
+    #[test]
+    fn dialogs_stop_and_restart_the_turn_timer() {
+        let mut game = empty_game();
+        game.started = Some(ffb_model::util::java_json::format_date_millis(0));
+        game.turn_mode = ffb_model::enums::TurnMode::Regular;
+        game.turn_time_started = 1;
+        UtilServerDialog::show_dialog(&mut game, p(DialogId::RE_ROLL), false);
+        assert_eq!(game.turn_time_started, 1, "no stop without stopTurnTimer");
+        UtilServerDialog::show_dialog(&mut game, p(DialogId::RE_ROLL), true);
+        assert_eq!(game.turn_time_started, 0);
+        assert!(game.turn_time > 0);
+        UtilServerDialog::hide_dialog(&mut game);
+        assert!(game.turn_time_started > 0);
     }
 
     #[test]
