@@ -72,6 +72,10 @@ impl PrayerFactoryTrait for PrayerFactory {
         prayer.get_name()
     }
 
+    fn prayer_enum_name(prayer: Prayer) -> &'static str {
+        prayer.name()
+    }
+
     fn prayer_affects_both_teams(prayer: Prayer) -> bool {
         prayer.affects_both_teams()
     }
@@ -126,7 +130,7 @@ mod tests {
     fn available_prayer_rolls_excludes_already_held_prayer() {
         let f = initialized(false);
         let mut team = InducementSet::new();
-        team.add_prayer("Iron Man");
+        team.add_prayer("IRON_MAN");
         let opponent = InducementSet::new();
         let available = f.available_prayer_rolls(&team, &opponent);
         assert!(!available.contains(&4)); // roll 4 == IRON_MAN
@@ -138,7 +142,7 @@ mod tests {
         let f = initialized(false);
         let team = InducementSet::new();
         let mut opponent = InducementSet::new();
-        opponent.add_prayer("Treacherous Trapdoor");
+        opponent.add_prayer("TREACHEROUS_TRAPDOOR");
         let available = f.available_prayer_rolls(&team, &opponent);
         // roll 1 == TREACHEROUS_TRAPDOOR, affects both teams, held by opponent → excluded.
         assert!(!available.contains(&1));

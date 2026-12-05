@@ -15,7 +15,11 @@ pub trait PrayerFactory {
     type PrayerT: Copy + PartialEq;
 
     fn prayers(&self) -> &HashMap<i32, Self::PrayerT>;
+    /// Java `Prayer.getName()`, the display name `forName` matches.
     fn prayer_name(prayer: Self::PrayerT) -> &'static str;
+    /// The enum-constant name: the form `InducementSet.prayers` holds (the prayer handlers record
+    /// `handledPrayer()` by it), which stands for Java's set of `Prayer` objects.
+    fn prayer_enum_name(prayer: Self::PrayerT) -> &'static str;
     fn prayer_affects_both_teams(prayer: Self::PrayerT) -> bool;
 
     /// Java: forName(String) — case-insensitive display-name lookup.
@@ -36,7 +40,9 @@ pub trait PrayerFactory {
         self.prayers().keys().copied().collect()
     }
 
-    /// Java: availablePrayerRolls(InducementSet, InducementSet).
+    /// Java: availablePrayerRolls(InducementSet, InducementSet) -- `getPrayers().contains(prayer)`,
+    /// so the set is asked by the name it holds the prayer under (the enum constant), not by
+    /// the display name.
     fn available_prayer_rolls(
         &self,
         team_inducements: &InducementSet,
@@ -45,7 +51,7 @@ pub trait PrayerFactory {
         self.prayers()
             .iter()
             .filter(|(_, prayer)| {
-                let name = Self::prayer_name(**prayer);
+                let name = Self::prayer_enum_name(**prayer);
                 !team_inducements.has_prayer(name)
                     && !(Self::prayer_affects_both_teams(**prayer) && opponent_inducements.has_prayer(name))
             })

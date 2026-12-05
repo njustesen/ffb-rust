@@ -322,7 +322,8 @@ mod tests {
         // state entirely, so roll 4 could be (re-)selected.
         let mut game = make_game();
         game.options.set("inducementPrayersCost", "50000");
-        game.turn_data_home.inducement_set.add_prayer("Iron Man");
+        // The set holds the enum-constant name, as the prayer handlers record it.
+        game.turn_data_home.inducement_set.add_prayer("IRON_MAN");
         let mut step = StepPrayers::new();
         step.tv_home = 1_000_000;
         step.tv_away = 1_050_000; // 1 prayer, home is underdog and receives it
