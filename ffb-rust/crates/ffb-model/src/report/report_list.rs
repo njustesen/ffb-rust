@@ -68,6 +68,36 @@ impl ReportList {
     pub fn get_reports(&self) -> &[Box<dyn IReport>] {
         &self.reports
     }
+
+    /// Java `ReportList.toJsonValue()`: `{"reports": [IReport.toJsonValue() ...]}`. A Java
+    /// `toJsonValue` leaves an unset field out (`IJsonOption.addTo` skips null); the Rust forms
+    /// write null, removed here. A report with no JSON form yet is left out, as the server does.
+    pub fn to_json_value(&self) -> serde_json::Value {
+        let reports: Vec<serde_json::Value> = self
+            .reports
+            .iter()
+            .filter_map(|r| r.to_json())
+            .map(|v| match v {
+                serde_json::Value::Object(o) => serde_json::Value::Object(o.into_iter().filter(|(_, v)| !v.is_null()).collect()),
+                other => other,
+            })
+            .collect();
+        serde_json::json!({ "reports": reports })
+    }
+
+    /// Java `ReportList.initFrom(source, jsonValue)`: each element of `reports` built by the
+    /// game's `ReportFactory` from its `reportId`. Java throws on an id the edition has no class
+    /// for; that is the `Err`.
+    pub fn init_from(&mut self, rules: crate::enums::Rules, json: &serde_json::Value) -> Result<(), String> {
+        let Some(array) = json.get("reports").and_then(|v| v.as_array()) else { return Ok(()) };
+        for element in array {
+            let name = element.get("reportId").and_then(|v| v.as_str()).unwrap_or("");
+            let id = super::report_factory::report_id_for_name(name).ok_or_else(|| format!("unknown reportId {name}"))?;
+            // Java `add(IReport)`: the decoded report, not the engine's chomp queue.
+            self.reports.push(super::report_factory::init_from(rules, id, element)?);
+        }
+        Ok(())
+    }
 }
 
 impl Default for ReportList {

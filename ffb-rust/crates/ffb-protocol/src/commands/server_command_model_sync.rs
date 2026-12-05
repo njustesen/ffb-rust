@@ -44,12 +44,8 @@ impl ServerCommandModelSync {
     pub fn get_game_time(&self) -> i64 { self.game_time }
     pub fn get_turn_time(&self) -> i64 { self.turn_time }
 
-    /// Java: `ServerCommandModelSync.toJsonValue()`. `ReportList` holds
-    /// `Box<dyn IReport>` entries with no Java-matching JSON serializer of
-    /// their own (each concrete report type would need its own `toJsonValue`
-    /// translation, which is out of scope here); only its `size` is emitted
-    /// so no compile-time information is silently invented, but individual
-    /// reports cannot round-trip through this method.
+    /// Java: `ServerCommandModelSync.toJsonValue()`; the report list as Java's
+    /// `ReportList.toJsonValue()` (`{"reports": [...]}`).
     pub fn to_json_value(&self) -> serde_json::Value {
         let base = ServerCommand { command_nr: self.command_nr };
         let mut map = base.base_json_fields(self.get_id());
@@ -58,7 +54,7 @@ impl ServerCommandModelSync {
             "modelChangeList".to_string(),
             ffb_model::model::change::model_change_diff::list_to_json_value(&self.model_changes),
         );
-        map.insert("reportList".to_string(), serde_json::json!({ "size": self.report_list.size() }));
+        map.insert("reportList".to_string(), self.report_list.to_json_value());
         map.insert(
             "animation".to_string(),
             serde_json::to_value(&self.animation).unwrap_or(serde_json::Value::Null),
@@ -69,11 +65,21 @@ impl ServerCommandModelSync {
         serde_json::Value::Object(map)
     }
 
-    /// Java: `ServerCommandModelSync.initFrom(source, jsonValue)`. See
-    /// `to_json_value()` — the report list cannot be reconstructed from the
-    /// wire payload and is always restored empty.
+    /// `init_from` with no factory source: the report list stays empty (a report is built by
+    /// the game's `ReportFactory`, which needs the game's rules).
     pub fn from_json(json: &serde_json::Value) -> Self {
+        Self::init_from(None, json)
+    }
+
+    /// Java: `ServerCommandModelSync.initFrom(source, jsonValue)`; `rules` stands for the
+    /// source's (the game's) `ReportFactory` that `ReportList.initFrom` uses. A report list Java
+    /// could not read throws there; here it stays as far as it was read (no error channel).
+    pub fn init_from(rules: Option<ffb_model::enums::Rules>, json: &serde_json::Value) -> Self {
         let base = ServerCommand::base_from_json(json);
+        let mut report_list = ReportList::new();
+        if let (Some(rules), Some(list)) = (rules, json.get("reportList").filter(|v| !v.is_null())) {
+            let _ = report_list.init_from(rules, list);
+        }
         // Java: `fModelChanges = new ModelChangeList(); if (object != null) initFrom(..)`.
         let mut model_changes = ModelChangeList::default();
         if let Some(list) = json.get("modelChangeList").filter(|v| !v.is_null()) {
@@ -93,7 +99,7 @@ impl ServerCommandModelSync {
         Self {
             command_nr: base.command_nr,
             model_changes,
-            report_list: ReportList::new(),
+            report_list,
             animation,
             sound,
             game_time: json.get("gameTime").and_then(|v| v.as_i64()).unwrap_or(0),

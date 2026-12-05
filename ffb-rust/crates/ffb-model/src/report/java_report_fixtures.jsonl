@@ -1,0 +1,303 @@
+{"rules":"bb2016","report":{"reportId":"alwaysHungryRoll","playerId":"teamGoblinParity16Home8","successful":true,"roll":4,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2016","report":{"reportId":"apothecaryChoice","playerId":"teamAmazonParity16Home9","playerState":4,"seriousInjury":null}}
+{"rules":"bb2016","report":{"reportId":"apothecaryRoll","playerId":"teamAmazonParity16Home6","casualtyRoll":null,"playerState":null,"seriousInjury":null}}
+{"rules":"bb2016","report":{"reportId":"apothecaryRoll","playerId":"teamLizardmanParity16Away4","casualtyRoll":[1,4],"playerState":6,"seriousInjury":null}}
+{"rules":"bb2016","report":{"reportId":"apothecaryRoll","playerId":"teamAmazonParity16Home2","casualtyRoll":[5,2],"playerState":7,"seriousInjury":"Smashed Knee (NI)"}}
+{"rules":"bb2016","report":{"reportId":"argueTheCall","playerId":"teamAmazonParity16Away3","successful":false,"coachBanned":true,"roll":1}}
+{"rules":"bb2016","report":{"reportId":"biteSpectator","playerId":"teamVampireParity16Away9"}}
+{"rules":"bb2016","report":{"reportId":"block","defenderId":"teamAmazonParity16Home11"}}
+{"rules":"bb2016","report":{"reportId":"blockChoice","nrOfDice":1,"blockRoll":[1],"diceIndex":0,"blockResult":"SKULL","defenderId":"teamAmazonParity16Home11","suppressExtraEffectHandling":false,"showNameInReport":false,"blockRollId":0}}
+{"rules":"bb2016","report":{"reportId":"blockRoll","choosingTeamId":"teamAmazonParity16Away","blockRoll":[1],"defenderId":null}}
+{"rules":"bb2016","report":{"reportId":"bloodLustRoll","playerId":"teamVampireParity16Away1","successful":true,"roll":2,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2016","report":{"reportId":"bombOutOfBounds"}}
+{"rules":"bb2016","report":{"reportId":"cardsBought","teamId":"teamAmazonParity16Home","nrOfCards":0,"gold":0}}
+{"rules":"bb2016","report":{"reportId":"catchRoll","playerId":"teamLizardmanParity16Away9","successful":false,"roll":1,"minimumRoll":3,"reRolled":false,"rollModifiers":["Hand Off"],"bomb":false}}
+{"rules":"bb2016","report":{"reportId":"catchRoll","playerId":"teamLizardmanParity16Away11","successful":true,"roll":6,"minimumRoll":4,"reRolled":false,"bomb":false}}
+{"rules":"bb2016","report":{"reportId":"chainsawRoll","playerId":"teamGoblinParity16Home5","successful":true,"roll":5,"minimumRoll":2,"reRolled":false,"defenderId":null}}
+{"rules":"bb2016","report":{"reportId":"coinThrow","coach":"Home","coinThrowHeads":false,"coinChoiceHeads":false}}
+{"rules":"bb2016","report":{"reportId":"confusionRoll","playerId":"teamLizardmanParity16Away1","successful":true,"roll":4,"minimumRoll":2,"reRolled":false,"confusionSkill":"Bone-Head"}}
+{"rules":"bb2016","report":{"reportId":"dauntlessRoll","playerId":"teamDwarfParity16Away4","successful":true,"roll":6,"minimumRoll":3,"reRolled":false,"strength":5,"defenderId":null}}
+{"rules":"bb2016","report":{"reportId":"dodgeRoll","playerId":"teamAmazonParity16Home2","successful":true,"roll":3,"minimumRoll":3,"reRolled":false}}
+{"rules":"bb2016","report":{"reportId":"dodgeRoll","playerId":"teamAmazonParity16Home12","successful":false,"roll":1,"minimumRoll":4,"reRolled":false,"rollModifiers":["1 Tacklezone"]}}
+{"rules":"bb2016","report":{"reportId":"escapeRoll","playerId":"teamGoblinParity16Home11","successful":true,"roll":3,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2016","report":{"reportId":"extraReRoll","kickoffResult":"Brilliant Coaching","rollHome":3,"homeGainsReRoll":true,"rollAway":2,"awayGainsReRoll":true}}
+{"rules":"bb2016","report":{"reportId":"fanFactorRoll","fanFactorRollHome":[1,6],"fanFactorModifierHome":0,"fanFactorRollAway":[5,3,4],"fanFactorModifierAway":1}}
+{"rules":"bb2016","report":{"reportId":"foul","defenderId":"teamAmazonParity16Away9"}}
+{"rules":"bb2016","report":{"reportId":"foulAppearanceRoll","playerId":"teamNurgleParity16Away8","successful":true,"roll":4,"minimumRoll":2,"reRolled":false,"defenderId":null}}
+{"rules":"bb2016","report":{"reportId":"goForItRoll","playerId":"teamAmazonParity16Home8","successful":true,"roll":2,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2016","report":{"reportId":"goForItRoll","playerId":"teamGoblinParity16Home4","successful":true,"roll":5,"minimumRoll":3,"reRolled":false,"rollModifiers":["Blizzard"]}}
+{"rules":"bb2016","report":{"reportId":"handOver","catcherId":"teamLizardmanParity16Away9"}}
+{"rules":"bb2016","report":{"reportId":"hypnoticGazeRoll","playerId":"teamVampireParity16Away9","successful":true,"roll":3,"minimumRoll":3,"reRolled":false,"rollModifiers":["1 Tacklezone"]}}
+{"rules":"bb2016","report":{"reportId":"inducement","teamId":"teamHalflingParity16Away","inducementType":"wanderingApothecaries","value":1}}
+{"rules":"bb2016","report":{"reportId":"inducementsBought","teamId":"teamAmazonParity16Home","nrOfInducements":0,"nrOfStars":0,"nrOfMercenaries":0,"gold":0}}
+{"rules":"bb2016","report":{"reportId":"injury","defenderId":"teamAmazonParity16Away9","injuryType":"block","armorBroken":true,"armorRoll":[3,5],"injuryRoll":[2,3],"casualtyRoll":null,"seriousInjury":null,"casualtyRollDecay":null,"seriousInjuryDecay":null,"injury":4,"injuryDecay":null,"attackerId":"teamAmazonParity16Home11","armorModifiers":[],"injuryModifiers":[]}}
+{"rules":"bb2016","report":{"reportId":"injury","defenderId":"teamAmazonParity16Home10","injuryType":"block","armorBroken":false,"armorRoll":[4,1],"injuryRoll":null,"casualtyRoll":null,"seriousInjury":null,"casualtyRollDecay":null,"seriousInjuryDecay":null,"injury":3,"injuryDecay":null,"attackerId":"teamAmazonParity16Away12","armorModifiers":[],"injuryModifiers":[]}}
+{"rules":"bb2016","report":{"reportId":"injury","defenderId":"teamAmazonParity16Home3","injuryType":"dropDodge","armorBroken":false,"armorRoll":[5,1],"injuryRoll":null,"casualtyRoll":null,"seriousInjury":null,"casualtyRollDecay":null,"seriousInjuryDecay":null,"injury":3,"injuryDecay":null,"attackerId":null,"armorModifiers":[],"injuryModifiers":[]}}
+{"rules":"bb2016","report":{"reportId":"interceptionRoll","playerId":"teamAmazonParity16Home1","successful":false,"roll":3,"minimumRoll":7,"reRolled":false,"rollModifiers":["1 Tacklezone"],"bomb":false,"ignoreAgility":false}}
+{"rules":"bb2016","report":{"reportId":"interceptionRoll","playerId":"teamDarkElfParity16Away2","successful":true,"roll":6,"minimumRoll":5,"reRolled":false,"bomb":false,"ignoreAgility":false}}
+{"rules":"bb2016","report":{"reportId":"jumpUpRoll","playerId":"teamDarkElfParity16Home5","successful":true,"roll":5,"minimumRoll":2,"reRolled":false,"rollModifiers":["Jump Up"]}}
+{"rules":"bb2016","report":{"reportId":"kickoffPitchInvasion","rollsHome":[2,1,2,1,2,4,2,2,6,2,6,0,0],"playersAffectedHome":[false,false,false,false,false,true,false,false,true,false,true,false,false],"rollsAway":[4,5,2,6,6,6,2,3,1,1,2,0],"playersAffectedAway":[false,false,false,true,true,true,false,false,false,false,false,false]}}
+{"rules":"bb2016","report":{"reportId":"kickoffResult","kickoffResult":"Riot","kickoffRoll":[2,1]}}
+{"rules":"bb2016","report":{"reportId":"kickoffRiot","roll":0,"turnModifier":1}}
+{"rules":"bb2016","report":{"reportId":"kickoffScatter","ballCoordinateEnd":[2,11],"scatterDirection":"Southwest","rollScatterDirection":6,"rollScatterDistance":4}}
+{"rules":"bb2016","report":{"reportId":"kickoffThrowARock","rollHome":2,"rollAway":5,"playerIdsHit":["teamAmazonParity16Home1"]}}
+{"rules":"bb2016","report":{"reportId":"leapRoll","playerId":"teamSlannParity16Home10","successful":true,"roll":5,"minimumRoll":3,"reRolled":false,"rollModifiers":["Very Long Legs"]}}
+{"rules":"bb2016","report":{"reportId":"masterChefRoll","teamId":"teamAmazonParity16Home","masterChefRoll":[1,6,3],"reRollsStolen":1}}
+{"rules":"bb2016","report":{"reportId":"mostValuablePlayers","playerIdsHome":["teamAmazonParity16Home1"],"playerIdsAway":["teamAmazonParity16Away1"]}}
+{"rules":"bb2016","report":{"reportId":"passRoll","playerId":"teamAmazonParity16Away10","successful":false,"roll":1,"minimumRoll":5,"reRolled":false,"passingDistance":"Long Pass","passResult":"FUMBLE","hailMaryPass":false,"bomb":false}}
+{"rules":"bb2016","report":{"reportId":"passRoll","playerId":"teamDarkElfParity16Away2","successful":true,"roll":4,"minimumRoll":4,"reRolled":false,"rollModifiers":["1 Tacklezone"],"passingDistance":"Short Pass","passResult":"ACCURATE","hailMaryPass":false,"bomb":false}}
+{"rules":"bb2016","report":{"reportId":"penaltyShootout","rollHome":4,"reRollsLeftHome":2,"rollAway":2,"reRollsLeftAway":2}}
+{"rules":"bb2016","report":{"reportId":"pettyCash","teamId":"teamAmazonParity16Home","gold":0}}
+{"rules":"bb2016","report":{"reportId":"pickUpRoll","playerId":"teamAmazonParity16Home3","successful":false,"roll":2,"minimumRoll":3,"reRolled":false}}
+{"rules":"bb2016","report":{"reportId":"pickUpRoll","playerId":"teamLizardmanParity16Away3","successful":true,"roll":4,"minimumRoll":4,"reRolled":false,"rollModifiers":["Pouring Rain"]}}
+{"rules":"bb2016","report":{"reportId":"playerAction","actingPlayerId":"teamAmazonParity16Home8","playerAction":"move"}}
+{"rules":"bb2016","report":{"reportId":"pushback","defenderId":"teamAmazonParity16Home12","pushbackMode":"regular"}}
+{"rules":"bb2016","report":{"reportId":"raiseDead","playerId":"teamVampireParity16Away6R1","nurglesRot":false,"positionName":"Zombie"}}
+{"rules":"bb2016","report":{"reportId":"reRoll","playerId":"teamAmazonParity16Away1","reRollSource":"Team ReRoll","successful":false,"roll":0}}
+{"rules":"bb2016","report":{"reportId":"receiveChoice","teamId":"teamAmazonParity16Home","receiveChoice":true}}
+{"rules":"bb2016","report":{"reportId":"referee","foulingPlayerBanned":false}}
+{"rules":"bb2016","report":{"reportId":"regenerationRoll","playerId":"teamGoblinParity16Home8","successful":true,"roll":4,"minimumRoll":4,"reRolled":false}}
+{"rules":"bb2016","report":{"reportId":"rightStuffRoll","playerId":"teamGoblinParity16Home7","successful":false,"roll":3,"minimumRoll":5,"reRolled":false,"rollModifiers":["1 Tacklezone"]}}
+{"rules":"bb2016","report":{"reportId":"rightStuffRoll","playerId":"teamGoblinParity16Home7","successful":true,"roll":5,"minimumRoll":4,"reRolled":false}}
+{"rules":"bb2016","report":{"reportId":"scatterBall","directionArray":["Northeast"],"rolls":[2],"gustOfWind":false}}
+{"rules":"bb2016","report":{"reportId":"scatterPlayer","startCoordinate":[13,7],"endCoordinate":[12,7],"directionArray":["West"],"rolls":[3]}}
+{"rules":"bb2016","report":{"reportId":"scatterPlayer","startCoordinate":[15,6],"endCoordinate":[15,5],"directionArray":["South","Northeast","Northwest"],"rolls":[5,2,8],"isScatter":true}}
+{"rules":"bb2016","report":{"reportId":"secretWeaponBan","playerIds":["teamDwarfParity16Home5"],"rolls":[0],"banArray":[true]}}
+{"rules":"bb2016","report":{"reportId":"skillUse","playerId":"teamAmazonParity16Home3","skill":"Dodge","used":true,"skillUse":"avoidFalling"}}
+{"rules":"bb2016","report":{"reportId":"skillUse","playerId":null,"skill":"Break Tackle","used":false,"skillUse":"wouldNotHelp"}}
+{"rules":"bb2016","report":{"reportId":"spectators","spectatorRollHome":[2,3],"spectatorsHome":6000,"fameHome":0,"spectatorRollAway":[3,5],"spectatorsAway":9000,"fameAway":1}}
+{"rules":"bb2016","report":{"reportId":"spellEffectRoll","specialEffect":"fireball","playerId":"teamAmazonParity16Home6","roll":3,"successful":false}}
+{"rules":"bb2016","report":{"reportId":"standUpRoll","playerId":"teamWoodElfParity16Away1","successful":true,"roll":6,"modifier":0,"reRolled":false}}
+{"rules":"bb2016","report":{"reportId":"startHalf","half":1}}
+{"rules":"bb2016","report":{"reportId":"tentaclesShadowingRoll","skill":"Shadowing","defenderId":"teamDarkElfParity16Home4","tentacleRoll":[2,6],"successful":true,"minimumRoll":8,"reRolled":false}}
+{"rules":"bb2016","report":{"reportId":"throwIn","direction":"Southeast","directionRoll":2,"distanceRoll":[3,1]}}
+{"rules":"bb2016","report":{"reportId":"throwTeamMateRoll","playerId":"teamGoblinParity16Home8","successful":true,"roll":6,"minimumRoll":4,"reRolled":false,"rollModifiers":["2 Tacklezones","Throw Team-Mate"],"thrownPlayerId":"teamGoblinParity16Home7","passingDistance":"Quick Pass"}}
+{"rules":"bb2016","report":{"reportId":"turnEnd","playerIdTouchdown":null,"knockoutRecoveryArray":[],"heatExhaustionArray":[],"unzapArray":[]}}
+{"rules":"bb2016","report":{"reportId":"turnEnd","playerIdTouchdown":"teamAmazonParity16Away10","knockoutRecoveryArray":[{"playerId":"teamAmazonParity16Home2","recovering":true,"roll":6,"bloodweiserBabes":0,"reason":null},{"playerId":"teamAmazonParity16Home12","recovering":true,"roll":6,"bloodweiserBabes":0,"reason":null}],"heatExhaustionArray":[{"playerId":"teamAmazonParity16Home1","exhausted":false,"roll":4},{"playerId":"teamAmazonParity16Home3","exhausted":false,"roll":4},{"playerId":"teamAmazonParity16Home4","exhausted":false,"roll":4},{"playerId":"teamAmazonParity16Home6","exhausted":false,"roll":3},{"playerId":"teamAmazonParity16Home8","exhausted":true,"roll":1},{"playerId":"teamAmazonParity16Home9","exhausted":false,"roll":3},{"playerId":"teamAmazonParity16Home10","exhausted":false,"roll":5},{"playerId":"teamAmazonParity16Home11","exhausted":false,"roll":6},{"playerId":"teamAmazonParity16Home13","exhausted":false,"roll":4},{"playerId":"teamAmazonParity16Away1","exhausted":true,"roll":1},{"playerId":"teamAmazonParity16Away2","exhausted":false,"roll":4},{"playerId":"teamAmazonParity16Away4","exhausted":false,"roll":3},{"playerId":"teamAmazonParity16Away6","exhausted":true,"roll":1},{"playerId":"teamAmazonParity16Away7","exhausted":false,"roll":2},{"playerId":"teamAmazonParity16Away8","exhausted":false,"roll":3},{"playerId":"teamAmazonParity16Away9","exhausted":false,"roll":3},{"playerId":"teamAmazonParity16Away10","exhausted":true,"roll":1},{"playerId":"teamAmazonParity16Away11","exhausted":false,"roll":6}],"unzapArray":[]}}
+{"rules":"bb2016","report":{"reportId":"weather","weather":"Sweltering Heat","weatherRoll":[1,1]}}
+{"rules":"bb2016","report":{"reportId":"winningsRoll","winningsRollHome":3,"winningsHome":30000,"winningsRollAway":6,"winningsAway":80000}}
+{"rules":"bb2016","report":{"reportId":"wizardUse","teamId":"teamLizardmanParity16Away","wizardSpell":"fireball"}}
+{"rules":"bb2020","report":{"reportId":"alwaysHungryRoll","playerId":"teamGoblinParity20Away10","successful":true,"roll":2,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"animalSavagery","attackerId":"teamSkavenParity20Away5","defenderId":null}}
+{"rules":"bb2020","report":{"reportId":"animalSavagery","attackerId":"teamSkavenParity20Away5","defenderId":"teamSkavenParity20Away11"}}
+{"rules":"bb2020","report":{"reportId":"animosityRoll","playerId":"teamOrcParity20Away2","successful":true,"roll":2,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"apothecaryChoice","playerId":"teamLizardmanParity20Away5","playerState":4,"seriousInjury":null}}
+{"rules":"bb2020","report":{"reportId":"apothecaryRoll","playerId":"teamAmazonParity20Home1","casualtyRoll":[10,2],"playerState":7,"seriousInjury":"Serious Injury (NI)","seriousInjuryOld":null,"casualtyModifiers":[]}}
+{"rules":"bb2020","report":{"reportId":"apothecaryRoll","playerId":"teamAmazonParity20Home2","casualtyRoll":[16,6],"playerState":8,"seriousInjury":null,"seriousInjuryOld":null,"casualtyModifiers":[]}}
+{"rules":"bb2020","report":{"reportId":"apothecaryRoll","playerId":"teamGoblinParity20Home3","casualtyRoll":null,"playerState":null,"seriousInjury":null,"seriousInjuryOld":null,"casualtyModifiers":[]}}
+{"rules":"bb2020","report":{"reportId":"argueTheCall","playerId":"teamGoblinParity20Home4","successful":true,"coachBanned":false,"roll":6,"staysOnPitch":true,"friendsWithRef":false,"biasedRefs":0}}
+{"rules":"bb2020","report":{"reportId":"blitzRoll","nrOfPlayers":6,"teamId":"teamAmazonParity20Home","roll":3}}
+{"rules":"bb2020","report":{"reportId":"block","defenderId":"teamAmazonParity20Home5"}}
+{"rules":"bb2020","report":{"reportId":"blockChoice","nrOfDice":2,"blockRoll":[5,2],"diceIndex":0,"blockResult":"POW/PUSH","defenderId":"teamAmazonParity20Home5","suppressExtraEffectHandling":false,"showNameInReport":false,"blockRollId":0}}
+{"rules":"bb2020","report":{"reportId":"blockRoll","choosingTeamId":"teamLizardmanParity20Away","blockRoll":[5,2],"defenderId":null}}
+{"rules":"bb2020","report":{"reportId":"bloodLustRoll","playerId":"teamVampireParity20Away5","successful":true,"roll":5,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"bombExplodesAfterCatch","roll":1,"catcherId":"teamGoblinParity20Away8","explodes":false}}
+{"rules":"bb2020","report":{"reportId":"bombOutOfBounds"}}
+{"rules":"bb2020","report":{"reportId":"briberyAndCorruptionReRoll","teamId":"teamGoblinParity20Home","briberyAncCorruptionAction":"ADDED"}}
+{"rules":"bb2020","report":{"reportId":"brilliantCoachingReRoll","teamId":"teamLizardmanParity20Away","rerollBrilliantCoachingOneDrive":1}}
+{"rules":"bb2020","report":{"reportId":"cardsAndInducementsBought","teamId":"teamLizardmanParity20Away","nrOfInducements":5,"nrOfStars":0,"nrOfMercenaries":0,"gold":600000,"teamValue":1700000,"nrOfCards":0}}
+{"rules":"bb2020","report":{"reportId":"catchRoll","playerId":"teamLizardmanParity20Away2","successful":false,"roll":3,"minimumRoll":8,"reRolled":false,"rollModifiers":["4 Tacklezones","Inaccurate Pass, Deviated Ball or Scatter"],"bomb":false}}
+{"rules":"bb2020","report":{"reportId":"catchRoll","playerId":"teamAmazonParity20Home1","successful":true,"roll":6,"minimumRoll":3,"reRolled":false,"bomb":false}}
+{"rules":"bb2020","report":{"reportId":"chainsawRoll","playerId":"teamGoblinParity20Away3","successful":true,"roll":2,"minimumRoll":2,"reRolled":false,"defenderId":null}}
+{"rules":"bb2020","report":{"reportId":"cheeringFans","teamId":"teamAmazonParity20Home","prayerAvailable":true,"rollHome":3,"rollAway":1}}
+{"rules":"bb2020","report":{"reportId":"cheeringFans","teamId":null,"prayerAvailable":false,"rollHome":3,"rollAway":3}}
+{"rules":"bb2020","report":{"reportId":"coinThrow","coach":"Home","coinThrowHeads":false,"coinChoiceHeads":true}}
+{"rules":"bb2020","report":{"reportId":"confusionRoll","playerId":"teamLizardmanParity20Away4","successful":true,"roll":4,"minimumRoll":2,"reRolled":false,"confusionSkill":"Bone Head"}}
+{"rules":"bb2020","report":{"reportId":"dauntlessRoll","playerId":"teamImperialNobilityParity20Away13","successful":true,"roll":5,"minimumRoll":2,"reRolled":false,"strength":4,"defenderId":null}}
+{"rules":"bb2020","report":{"reportId":"dedicatedFans","rollHome":0,"dedicatedFansModifierHome":0,"rollAway":0,"dedicatedFansModifierAway":0,"teamId":null,"conceded":false}}
+{"rules":"bb2020","report":{"reportId":"dodgeRoll","playerId":"teamLizardmanParity20Away1","successful":false,"roll":2,"minimumRoll":3,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"dodgeRoll","playerId":"teamAmazonParity20Home8","successful":false,"roll":3,"minimumRoll":4,"reRolled":false,"rollModifiers":["1 Tacklezone"]}}
+{"rules":"bb2020","report":{"reportId":"escapeRoll","playerId":"teamGoblinParity20Home11","successful":true,"roll":2,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"event","message":"The ball lands out of bounds -> TOUCHBACK!!"}}
+{"rules":"bb2020","report":{"reportId":"extraReRoll","teamId":"teamLizardmanParity20Away","rollHome":1,"rollAway":3}}
+{"rules":"bb2020","report":{"reportId":"extraReRoll","teamId":null,"rollHome":1,"rollAway":1}}
+{"rules":"bb2020","report":{"reportId":"fanFactor","teamId":"teamAmazonParity20Home","dedicatedFans":1,"dedicatedFansRoll":2,"dedicatedFansResult":3}}
+{"rules":"bb2020","report":{"reportId":"foul","defenderId":"teamLizardmanParity20Away7"}}
+{"rules":"bb2020","report":{"reportId":"foulAppearanceRoll","playerId":"teamVampireParity20Away10","successful":true,"roll":4,"minimumRoll":2,"reRolled":false,"defenderId":null}}
+{"rules":"bb2020","report":{"reportId":"freePettyCash","teamId":"teamAmazonParity20Home","gold":10000}}
+{"rules":"bb2020","report":{"reportId":"goForItRoll","playerId":"teamLizardmanParity20Away6","successful":true,"roll":3,"minimumRoll":3,"reRolled":false,"rollModifiers":["Moles under the Pitch (Home)"]}}
+{"rules":"bb2020","report":{"reportId":"goForItRoll","playerId":"teamAmazonParity20Home3","successful":true,"roll":3,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"handOver","catcherId":"teamAmazonParity20Home1"}}
+{"rules":"bb2020","report":{"reportId":"hitAndRun","playerId":"teamAmazonParity20Home3","direction":"Southeast"}}
+{"rules":"bb2020","report":{"reportId":"hypnoticGazeRoll","playerId":"teamVampireParity20Away2","successful":true,"roll":2,"minimumRoll":2,"reRolled":false,"rollModifiers":["1 Tacklezone"],"defenderId":"teamNecromanticParity20Home12"}}
+{"rules":"bb2020","report":{"reportId":"inducement","teamId":"teamHalflingParity20Away","inducementType":"wanderingApothecaries","value":1}}
+{"rules":"bb2020","report":{"reportId":"injury","defenderId":"teamAmazonParity20Home4","injuryType":"block","armorBroken":false,"armorRoll":[2,6],"injuryRoll":null,"casualtyRoll":null,"seriousInjury":null,"casualtyRollDecay":null,"seriousInjuryDecay":null,"seriousInjuryOld":null,"injury":3,"injuryDecay":null,"attackerId":"teamLizardmanParity20Away8","armorModifiers":[],"injuryModifiers":[],"casualtyModifiers":[],"skipInjuryParts":"NONE"}}
+{"rules":"bb2020","report":{"reportId":"injury","defenderId":"teamLizardmanParity20Away4","injuryType":"fireball","armorBroken":false,"armorRoll":[6,2],"injuryRoll":null,"casualtyRoll":null,"seriousInjury":null,"casualtyRollDecay":null,"seriousInjuryDecay":null,"seriousInjuryOld":null,"injury":3,"injuryDecay":null,"attackerId":null,"armorModifiers":["Fireball"],"injuryModifiers":[],"casualtyModifiers":[],"skipInjuryParts":"NONE"}}
+{"rules":"bb2020","report":{"reportId":"injury","defenderId":"teamLizardmanParity20Away1","injuryType":"dropDodge","armorBroken":true,"armorRoll":[5,5],"injuryRoll":[2,1],"casualtyRoll":null,"seriousInjury":null,"casualtyRollDecay":null,"seriousInjuryDecay":null,"seriousInjuryOld":null,"injury":4,"injuryDecay":null,"attackerId":null,"armorModifiers":[],"injuryModifiers":["Stunty"],"casualtyModifiers":[],"skipInjuryParts":"NONE"}}
+{"rules":"bb2020","report":{"reportId":"interceptionRoll","playerId":"teamLizardmanParity20Away8","successful":false,"roll":5,"minimumRoll":7,"reRolled":false,"rollModifiers":["Inaccurate Pass"],"bomb":false,"ignoreAgility":false}}
+{"rules":"bb2020","report":{"reportId":"jumpUpRoll","playerId":"teamAmazonParity20Home3","successful":true,"roll":6,"minimumRoll":2,"reRolled":false,"rollModifiers":["Jump Up"]}}
+{"rules":"bb2020","report":{"reportId":"kickTeamMateFumble"}}
+{"rules":"bb2020","report":{"reportId":"kickoffOfficiousRef","rollHome":3,"rollAway":1,"playerIdsHit":["teamLizardmanParity20Away4"]}}
+{"rules":"bb2020","report":{"reportId":"kickoffPitchInvasion","rollHome":1,"rollAway":1,"amount":1,"playerIds":["teamAmazonParity20Home11"]}}
+{"rules":"bb2020","report":{"reportId":"kickoffResult","kickoffResult":"Blitz","kickoffRoll":[6,4]}}
+{"rules":"bb2020","report":{"reportId":"kickoffScatter","ballCoordinateEnd":[17,7],"scatterDirection":"West","rollScatterDirection":7,"rollScatterDistance":2}}
+{"rules":"bb2020","report":{"reportId":"kickoffTimeout","turnModifier":1,"turnNr":2}}
+{"rules":"bb2020","report":{"reportId":"leapRoll","playerId":"teamSlannFumbblParity20Away8","successful":true,"roll":5,"minimumRoll":5,"reRolled":false,"rollModifiers":["1 Tacklezone"]}}
+{"rules":"bb2020","report":{"reportId":"masterChefRoll","teamId":"teamAmazonParity20Home","masterChefRoll":[1,6,3],"reRollsStolen":1}}
+{"rules":"bb2020","report":{"reportId":"mostValuablePlayers","playerIdsHome":["teamAmazonParity20Home5"],"playerIdsAway":["teamLizardmanParity20Away1"]}}
+{"rules":"bb2020","report":{"reportId":"officiousRefRoll","roll":2,"playerId":"teamLizardmanParity20Away4"}}
+{"rules":"bb2020","report":{"reportId":"passDeviate","ballCoordinateEnd":[14,9],"scatterDirection":"North","rollScatterDirection":1,"rollScatterDistance":2,"throwTeamMate":false}}
+{"rules":"bb2020","report":{"reportId":"passRoll","playerId":"teamAmazonParity20Home1","successful":false,"roll":3,"minimumRoll":4,"reRolled":false,"passingDistance":"Quick Pass","passResult":"INACCURATE","hailMaryPass":false,"bomb":false}}
+{"rules":"bb2020","report":{"reportId":"passRoll","playerId":"teamGoblinParity20Home2","successful":true,"roll":6,"minimumRoll":6,"reRolled":false,"rollModifiers":["Very Sunny"],"passingDistance":"Short Pass","passResult":"ACCURATE","hailMaryPass":false,"bomb":true}}
+{"rules":"bb2020","report":{"reportId":"penaltyShootout","rollHome":3,"rollAway":6,"homeTeam":false,"rollCount":"1st","penaltyScoreHome":0,"penaltyScoreAway":1,"teamId":null}}
+{"rules":"bb2020","report":{"reportId":"penaltyShootout","rollHome":1,"rollAway":1,"rollCount":"5th","penaltyScoreHome":3,"penaltyScoreAway":1,"teamId":null}}
+{"rules":"bb2020","report":{"reportId":"penaltyShootout","rollHome":5,"rollAway":6,"homeTeam":false,"rollCount":"5th","penaltyScoreHome":3,"penaltyScoreAway":2,"teamId":"teamHumanParity20Home"}}
+{"rules":"bb2020","report":{"reportId":"pickUpRoll","playerId":"teamLizardmanParity20Away7","successful":true,"roll":5,"minimumRoll":3,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"pickUpRoll","playerId":"teamAmazonParity20Home10","successful":false,"roll":3,"minimumRoll":4,"reRolled":false,"rollModifiers":["1 Tacklezone"]}}
+{"rules":"bb2020","report":{"reportId":"playerAction","actingPlayerId":"teamLizardmanParity20Away3","playerAction":"block"}}
+{"rules":"bb2020","report":{"reportId":"playerEvent","playerId":"teamAmazonParity20Home1","message":" gains Mighty Blow (+1)"}}
+{"rules":"bb2020","report":{"reportId":"prayerEnd","prayer":"Knuckle Dusters"}}
+{"rules":"bb2020","report":{"reportId":"prayerRoll","roll":5}}
+{"rules":"bb2020","report":{"reportId":"projectileVomit","playerId":"teamGoblinParity20Home8","successful":true,"roll":3,"minimumRoll":2,"reRolled":false,"defenderId":"teamGoblinParity20Away15"}}
+{"rules":"bb2020","report":{"reportId":"pushback","defenderId":"teamWoodElfParity20Away5","pushbackMode":"regular"}}
+{"rules":"bb2020","report":{"reportId":"quickSnapRoll","nrOfPlayers":4,"teamId":"teamLizardmanParity20Away","roll":1}}
+{"rules":"bb2020","report":{"reportId":"raiseDead","playerId":"teamVampireParity20Away8R1","nurglesRot":false,"positionName":"Zombie Lineman"}}
+{"rules":"bb2020","report":{"reportId":"reRoll","playerId":"teamLizardmanParity20Away1","reRollSource":"Dodge","successful":true,"roll":0}}
+{"rules":"bb2020","report":{"reportId":"receiveChoice","teamId":"teamLizardmanParity20Away","receiveChoice":true}}
+{"rules":"bb2020","report":{"reportId":"referee","foulingPlayerBanned":false,"underScrutiny":false}}
+{"rules":"bb2020","report":{"reportId":"regenerationRoll","playerId":"teamGoblinParity20Away8","successful":false,"roll":3,"minimumRoll":4,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"rightStuffRoll","playerId":"teamGoblinParity20Away12","successful":true,"roll":3,"minimumRoll":3,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"rightStuffRoll","playerId":"teamGoblinParity20Away14","successful":false,"roll":2,"minimumRoll":4,"reRolled":false,"rollModifiers":["Successful Throw"]}}
+{"rules":"bb2020","report":{"reportId":"scatterBall","directionArray":["West"],"rolls":[7],"gustOfWind":false}}
+{"rules":"bb2020","report":{"reportId":"scatterPlayer","startCoordinate":[11,4],"endCoordinate":[12,3],"directionArray":["Northeast"],"rolls":[2]}}
+{"rules":"bb2020","report":{"reportId":"scatterPlayer","startCoordinate":[13,7],"endCoordinate":[13,8],"directionArray":["South"],"rolls":[5],"isScatter":false}}
+{"rules":"bb2020","report":{"reportId":"secretWeaponBan","playerIds":["teamGoblinParity20Home3","teamGoblinParity20Home4","teamGoblinParity20Away2","teamGoblinParity20Away4"],"rolls":[0,0,0,0],"banArray":[true,true,true,true]}}
+{"rules":"bb2020","report":{"reportId":"selectBlitzTarget","attackerId":"teamLizardmanParity20Away4","defenderId":"teamAmazonParity20Home1"}}
+{"rules":"bb2020","report":{"reportId":"selectGazeTarget","attackerId":"teamVampireParity20Away2","defenderId":"teamNecromanticParity20Home12"}}
+{"rules":"bb2020","report":{"reportId":"skillUse","playerId":"teamAmazonParity20Home5","skill":"Dodge","used":true,"skillUse":"avoidFalling"}}
+{"rules":"bb2020","report":{"reportId":"skillUse","playerId":null,"skill":"Wrestle","used":false,"skillUse":null}}
+{"rules":"bb2020","report":{"reportId":"skillUse","playerId":null,"skill":"Diving Tackle","used":false,"skillUse":"wouldNotHelp"}}
+{"rules":"bb2020","report":{"reportId":"skillUseOtherPlayer","playerId":"teamImperialNobilityParity20Away1","playerIdOtherPlayer":"teamImperialNobilityParity20Away13","skill":"Wisdom of the White Dwarf","skillUse":"gainGrantedSkill"}}
+{"rules":"bb2020","report":{"reportId":"solidDefenceRoll","nrOfPlayers":4,"teamId":"teamLizardmanParity20Away","roll":1}}
+{"rules":"bb2020","report":{"reportId":"spellEffectRoll","specialEffect":"fireball","playerId":"teamAmazonParity20Home2","roll":1,"successful":false}}
+{"rules":"bb2020","report":{"reportId":"stallerDetected","playerId":"teamOgreParity20Away8"}}
+{"rules":"bb2020","report":{"reportId":"standUpRoll","playerId":"teamWoodElfParity20Away5","successful":true,"roll":4,"modifier":0,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"startHalf","half":1}}
+{"rules":"bb2020","report":{"reportId":"swarmingPlayersRoll","swarmingPlayerAmount":3,"teamId":"teamSnotlingParity20Away","swarmingPlayerRoll":3,"swarmingPlayerLimit":3}}
+{"rules":"bb2020","report":{"reportId":"swoopPlayer","startCoordinate":[15,8],"endCoordinate":[17,10],"distance":2,"scatterDirection":"Southeast"}}
+{"rules":"bb2020","report":{"reportId":"tentaclesShadowingRoll","skill":"Shadowing","defenderId":"teamLizardmanParity20Away2","roll":5,"successful":true,"minimumRoll":5,"reRolled":false}}
+{"rules":"bb2020","report":{"reportId":"thenIStartedBlastin","playerId":"teamOrcParity20Home13","roll":0,"targetPlayerId":null,"successful":false,"fumble":false}}
+{"rules":"bb2020","report":{"reportId":"thenIStartedBlastin","playerId":"teamOrcParity20Home13","roll":3,"targetPlayerId":"teamImperialNobilityParity20Away12","successful":true,"fumble":false}}
+{"rules":"bb2020","report":{"reportId":"throwIn","direction":"Southeast","directionRoll":5,"distanceRoll":[2,6]}}
+{"rules":"bb2020","report":{"reportId":"throwTeamMateRoll","playerId":"teamGoblinParity20Away10","successful":false,"roll":1,"minimumRoll":4,"reRolled":false,"rollModifiers":["1 Disturbing Presence","1 Tacklezone"],"thrownPlayerId":"teamGoblinParity20Away7","passingDistance":"Quick Pass","passResult":"FUMBLE","kicked":false}}
+{"rules":"bb2020","report":{"reportId":"throwTeamMateRoll","playerId":"teamGoblinParity20Away10","successful":true,"roll":5,"minimumRoll":2,"reRolled":false,"thrownPlayerId":"teamGoblinParity20Away12","passingDistance":"Quick Pass","passResult":"ACCURATE","kicked":false}}
+{"rules":"bb2020","report":{"reportId":"trapDoor","escaped":true,"playerId":"teamHumanParity20Home12","roll":4}}
+{"rules":"bb2020","report":{"reportId":"turnEnd","playerIdTouchdown":null,"knockoutRecoveryArray":[],"heatExhaustionArray":[],"unzapArray":[],"heatRoll":0}}
+{"rules":"bb2020","report":{"reportId":"turnEnd","playerIdTouchdown":"teamLizardmanParity20Away11","knockoutRecoveryArray":[],"heatExhaustionArray":[],"unzapArray":[],"heatRoll":0}}
+{"rules":"bb2020","report":{"reportId":"weather","weather":"Nice Weather","weatherRoll":[5,3]}}
+{"rules":"bb2020","report":{"reportId":"weatherMageResult","modifier":0,"weather":"Nice Weather","oldWeather":"Nice Weather","effect":"CHANGED"}}
+{"rules":"bb2020","report":{"reportId":"weatherMageRoll","weatherRoll":[6,3]}}
+{"rules":"bb2020","report":{"reportId":"winnings","winningsHome":30000,"winningsAway":30000}}
+{"rules":"bb2020","report":{"reportId":"wizardUse","teamId":"teamLizardmanParity20Away","wizardSpell":"fireball"}}
+{"rules":"bb2025","report":{"reportId":"alwaysHungryRoll","playerId":"teamGoblinParity25Away8","successful":false,"roll":1,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"animalSavagery","attackerId":"teamUnderworld37844Parity25Home7","defenderId":null}}
+{"rules":"bb2025","report":{"reportId":"animalSavagery","attackerId":"teamUnderworld37844Parity25Home7","defenderId":"teamUnderworld37844Parity25Home3"}}
+{"rules":"bb2025","report":{"reportId":"animosityRoll","playerId":"teamUnderworld37844Parity25Home4","successful":true,"roll":3,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"apothecaryChoice","playerId":"teamAmazonParity25Home9","playerState":4,"seriousInjury":null}}
+{"rules":"bb2025","report":{"reportId":"apothecaryRoll","playerId":"teamLizardmanParity25Away6","casualtyRoll":[8,3],"playerState":6,"seriousInjury":null,"seriousInjuryOld":null,"casualtyModifiers":[]}}
+{"rules":"bb2025","report":{"reportId":"apothecaryRoll","playerId":"teamAmazonParity25Home5","casualtyRoll":[14,6],"playerState":7,"seriousInjury":"Dislocated Shoulder (-ST)","seriousInjuryOld":null,"casualtyModifiers":[]}}
+{"rules":"bb2025","report":{"reportId":"apothecaryRoll","playerId":"teamDarkElfParity25Away3","casualtyRoll":null,"playerState":null,"seriousInjury":null,"seriousInjuryOld":null,"casualtyModifiers":[]}}
+{"rules":"bb2025","report":{"reportId":"argueTheCall","playerId":"teamDarkElfParity25Away1","successful":false,"coachBanned":false,"roll":2,"staysOnPitch":true,"friendsWithRef":false,"biasedRefs":0}}
+{"rules":"bb2025","report":{"reportId":"blitzRoll","nrOfPlayers":6,"teamId":"teamAmazonParity25Home","roll":3}}
+{"rules":"bb2025","report":{"reportId":"block","defenderId":"teamAmazonParity25Home9"}}
+{"rules":"bb2025","report":{"reportId":"blockChoice","nrOfDice":2,"blockRoll":[5,2],"diceIndex":0,"blockResult":"POW/PUSH","defenderId":"teamAmazonParity25Home9","suppressExtraEffectHandling":false,"showNameInReport":false,"blockRollId":0}}
+{"rules":"bb2025","report":{"reportId":"blockReRoll","blockRoll":[6],"playerId":"teamKhemriParity25Away10","reRollSource":"Brawler"}}
+{"rules":"bb2025","report":{"reportId":"blockRoll","choosingTeamId":"teamLizardmanParity25Away","blockRoll":[5,2],"defenderId":null}}
+{"rules":"bb2025","report":{"reportId":"bloodLustRoll","playerId":"teamVampireParity25Away5","successful":true,"roll":5,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"bombOutOfBounds"}}
+{"rules":"bb2025","report":{"reportId":"briberyAndCorruptionReRoll","teamId":"teamGoblinParity25Home","briberyAncCorruptionAction":"ADDED"}}
+{"rules":"bb2025","report":{"reportId":"brilliantCoachingReRoll","teamId":"teamAmazonParity25Home","rerollBrilliantCoachingOneDrive":1}}
+{"rules":"bb2025","report":{"reportId":"catchRoll","playerId":"teamLizardmanParity25Away11","successful":false,"roll":1,"minimumRoll":4,"reRolled":false,"rollModifiers":["Inaccurate Pass or Scatter"],"bomb":false}}
+{"rules":"bb2025","report":{"reportId":"catchRoll","playerId":"teamLizardmanParity25Away1","successful":true,"roll":4,"minimumRoll":3,"reRolled":false,"bomb":false}}
+{"rules":"bb2025","report":{"reportId":"chainsawRoll","playerId":"teamGoblinParity25Home2","successful":true,"roll":4,"minimumRoll":2,"reRolled":false,"defenderId":null}}
+{"rules":"bb2025","report":{"reportId":"cheeringFans","teamIdsAdditionalAssist":["teamAmazonParity25Home"],"rollHome":2,"rollAway":1,"teamIdsReRolledCheeringFangs":[]}}
+{"rules":"bb2025","report":{"reportId":"coinThrow","coach":"Home","coinThrowHeads":false,"coinChoiceHeads":true}}
+{"rules":"bb2025","report":{"reportId":"confusionRoll","playerId":"teamLizardmanParity25Away4","successful":true,"roll":2,"minimumRoll":2,"reRolled":false,"confusionSkill":"Bone Head"}}
+{"rules":"bb2025","report":{"reportId":"dauntlessRoll","playerId":"teamNipponParity25Home13","successful":false,"roll":4,"minimumRoll":5,"reRolled":false,"strength":5,"defenderId":null}}
+{"rules":"bb2025","report":{"reportId":"dedicatedFans","rollHome":0,"dedicatedFansModifierHome":0,"rollAway":0,"dedicatedFansModifierAway":0,"teamId":null,"conceded":false}}
+{"rules":"bb2025","report":{"reportId":"dodgeRoll","playerId":"teamLizardmanParity25Away1","successful":true,"roll":3,"minimumRoll":3,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"dodgeRoll","playerId":"teamAmazonParity25Home3","successful":false,"roll":1,"minimumRoll":4,"reRolled":false,"rollModifiers":["1 Prehensile Tail"]}}
+{"rules":"bb2025","report":{"reportId":"dodgySnackRoll","roll":5,"playerId":"teamAmazonParity25Home1"}}
+{"rules":"bb2025","report":{"reportId":"escapeRoll","playerId":"teamGoblinParity25Away11","successful":true,"roll":5,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"event","message":"The ball lands out of bounds -> TOUCHBACK!!"}}
+{"rules":"bb2025","report":{"reportId":"extraReRoll","teamId":"teamAmazonParity25Home","rollHome":5,"rollAway":1}}
+{"rules":"bb2025","report":{"reportId":"extraReRoll","teamId":null,"rollHome":1,"rollAway":1}}
+{"rules":"bb2025","report":{"reportId":"fanFactor","teamId":"teamAmazonParity25Home","dedicatedFans":3,"dedicatedFansRoll":2,"dedicatedFansResult":5}}
+{"rules":"bb2025","report":{"reportId":"foul","defenderId":"teamAmazonParity25Home4"}}
+{"rules":"bb2025","report":{"reportId":"foulAppearanceRoll","playerId":"teamKhemriParity25Away7","successful":true,"roll":2,"minimumRoll":2,"reRolled":false,"defenderId":null}}
+{"rules":"bb2025","report":{"reportId":"freePettyCash","teamId":"teamAmazonParity25Home","gold":10000}}
+{"rules":"bb2025","report":{"reportId":"gettingEvenRoll","playerId":"teamAmazonParity25Home5","successful":true,"roll":6,"minimumRoll":4,"reRolled":false,"keyword":"Lizardman"}}
+{"rules":"bb2025","report":{"reportId":"goForItRoll","playerId":"teamAmazonParity25Home2","successful":true,"roll":4,"minimumRoll":2,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"goForItRoll","playerId":"teamWoodElfParity25Away8","successful":true,"roll":4,"minimumRoll":3,"reRolled":false,"rollModifiers":["Moles under the Pitch"]}}
+{"rules":"bb2025","report":{"reportId":"handOver","catcherId":"teamLizardmanParity25Away1"}}
+{"rules":"bb2025","report":{"reportId":"hitAndRun","playerId":"teamAmazonParity25Home3","direction":"Northeast"}}
+{"rules":"bb2025","report":{"reportId":"hypnoticGazeRoll","playerId":"teamVampireParity25Away3","successful":false,"roll":1,"minimumRoll":3,"reRolled":false,"defenderId":"teamNecromanticParity25Home8"}}
+{"rules":"bb2025","report":{"reportId":"inducement","teamId":"teamSnotlingParity25Away","inducementType":"extraTeamTraining","value":1}}
+{"rules":"bb2025","report":{"reportId":"injury","defenderId":"teamAmazonParity25Home2","injuryType":"fireball","armorBroken":true,"armorRoll":[2,6],"injuryRoll":[5,1],"casualtyRoll":null,"seriousInjury":null,"casualtyRollDecay":null,"seriousInjuryDecay":null,"seriousInjuryOld":null,"injury":4,"injuryDecay":null,"attackerId":null,"armorModifiers":[],"injuryModifiers":["Fireball"],"casualtyModifiers":[],"skipInjuryParts":"CAS"}}
+{"rules":"bb2025","report":{"reportId":"injury","defenderId":"teamLizardmanParity25Away1","injuryType":"block","armorBroken":false,"armorRoll":[2,2],"injuryRoll":null,"casualtyRoll":null,"seriousInjury":null,"casualtyRollDecay":null,"seriousInjuryDecay":null,"seriousInjuryOld":null,"injury":3,"injuryDecay":null,"attackerId":"teamAmazonParity25Home4","armorModifiers":[],"injuryModifiers":[],"casualtyModifiers":[],"skipInjuryParts":"CAS"}}
+{"rules":"bb2025","report":{"reportId":"injury","defenderId":"teamAmazonParity25Home4","injuryType":"block","armorBroken":true,"armorRoll":[5,5],"injuryRoll":[2,1],"casualtyRoll":null,"seriousInjury":null,"casualtyRollDecay":null,"seriousInjuryDecay":null,"seriousInjuryOld":null,"injury":4,"injuryDecay":null,"attackerId":"teamLizardmanParity25Away1","armorModifiers":[],"injuryModifiers":[],"casualtyModifiers":[],"skipInjuryParts":"CAS"}}
+{"rules":"bb2025","report":{"reportId":"interceptionRoll","playerId":"teamDarkElfParity25Away3","successful":false,"roll":4,"minimumRoll":5,"reRolled":false,"rollModifiers":["1 Tacklezone","Inaccurate Pass"],"bomb":false,"ignoreAgility":false}}
+{"rules":"bb2025","report":{"reportId":"jumpUpRoll","playerId":"teamAmazonParity25Home3","successful":false,"roll":1,"minimumRoll":2,"reRolled":false,"rollModifiers":["Jump Up"]}}
+{"rules":"bb2025","report":{"reportId":"kickTeamMateFumble"}}
+{"rules":"bb2025","report":{"reportId":"kickoffDodgySnack","rollHome":2,"rollAway":5,"playerIds":["teamAmazonParity25Home1"]}}
+{"rules":"bb2025","report":{"reportId":"kickoffPitchInvasion","rollHome":3,"rollAway":6,"amount":1,"playerIds":["teamDarkElfParity25Home9"]}}
+{"rules":"bb2025","report":{"reportId":"kickoffResult","kickoffResult":"Charge","kickoffRoll":[6,4]}}
+{"rules":"bb2025","report":{"reportId":"kickoffScatter","ballCoordinateEnd":[15,7],"scatterDirection":"West","rollScatterDirection":7,"rollScatterDistance":4}}
+{"rules":"bb2025","report":{"reportId":"kickoffTimeout","turnModifier":1,"turnNr":4}}
+{"rules":"bb2025","report":{"reportId":"masterChefRoll","teamId":"teamAmazonParity25Home","masterChefRoll":[1,2,1],"reRollsStolen":0}}
+{"rules":"bb2025","report":{"reportId":"mostValuablePlayers","playerIdsHome":["teamAmazonParity25Home1"],"playerIdsAway":["teamLizardmanParity25Away3"]}}
+{"rules":"bb2025","report":{"reportId":"passRoll","playerId":"teamDarkElfParity25Home11","successful":false,"roll":1,"minimumRoll":3,"reRolled":false,"passingDistance":"Quick Pass","passResult":"FUMBLE","hailMaryPass":false,"bomb":false}}
+{"rules":"bb2025","report":{"reportId":"passRoll","playerId":"teamDarkElfParity25Home10","successful":true,"roll":6,"minimumRoll":4,"reRolled":false,"rollModifiers":["Very Sunny"],"passingDistance":"Quick Pass","passResult":"ACCURATE","hailMaryPass":false,"bomb":false}}
+{"rules":"bb2025","report":{"reportId":"penaltyShootout","rollHome":6,"rollAway":6,"rollCount":"1st","penaltyScoreHome":0,"penaltyScoreAway":0,"teamId":null}}
+{"rules":"bb2025","report":{"reportId":"penaltyShootout","rollHome":1,"rollAway":3,"homeTeam":false,"rollCount":"1st","penaltyScoreHome":0,"penaltyScoreAway":1,"teamId":null}}
+{"rules":"bb2025","report":{"reportId":"penaltyShootout","rollHome":5,"rollAway":2,"homeTeam":true,"rollCount":"5th","penaltyScoreHome":2,"penaltyScoreAway":3,"teamId":"teamHumanParity25Away"}}
+{"rules":"bb2025","report":{"reportId":"pickMeUp","successful":false,"playerId":"teamNurgleParity25Away3","roll":4}}
+{"rules":"bb2025","report":{"reportId":"pickUpRoll","playerId":"teamLizardmanParity25Away2","successful":true,"roll":5,"minimumRoll":3,"reRolled":false,"secureTheBallUsed":false}}
+{"rules":"bb2025","report":{"reportId":"pickUpRoll","playerId":"teamAmazonParity25Home9","successful":false,"roll":1,"minimumRoll":7,"reRolled":false,"rollModifiers":["4 Tacklezones"],"secureTheBallUsed":false}}
+{"rules":"bb2025","report":{"reportId":"placedBallDirection","playerId":"teamWoodElfParity25Away2","direction":"Southeast"}}
+{"rules":"bb2025","report":{"reportId":"playerAction","actingPlayerId":"teamLizardmanParity25Away3","playerAction":"block"}}
+{"rules":"bb2025","report":{"reportId":"playerEvent","playerId":"teamLizardmanParity25Away11","message":"did not stall after all"}}
+{"rules":"bb2025","report":{"reportId":"prayerRoll","roll":5,"teamName":"Dark Elf Parity25 Home","homeTeam":true}}
+{"rules":"bb2025","report":{"reportId":"prayersAndInducementsBought","teamId":"teamLizardmanParity25Away","nrOfInducements":5,"nrOfStars":0,"nrOfMercenaries":0,"gold":600000,"teamValue":1700000}}
+{"rules":"bb2025","report":{"reportId":"projectileVomit","playerId":"teamGoblinParity25Away8","successful":true,"roll":5,"minimumRoll":2,"reRolled":false,"defenderId":"teamGoblinParity25Home12"}}
+{"rules":"bb2025","report":{"reportId":"puntDirectionRoll","direction":"South","directionRoll":4,"playerId":"teamDarkElfParity25Away7","outOfBounds":false}}
+{"rules":"bb2025","report":{"reportId":"puntDistanceRoll","roll":5,"outOfBounds":false}}
+{"rules":"bb2025","report":{"reportId":"pushback","defenderId":"teamAmazonParity25Home11","pushbackMode":"regular"}}
+{"rules":"bb2025","report":{"reportId":"quickSnapRoll","nrOfPlayers":5,"teamId":"teamLizardmanParity25Away","roll":2}}
+{"rules":"bb2025","report":{"reportId":"raiseDead","playerId":"teamNecromanticParity25Home5R1","nurglesRot":false,"positionName":"Skeleton"}}
+{"rules":"bb2025","report":{"reportId":"reRoll","playerId":"teamLizardmanParity25Away10","reRollSource":"Dodge","successful":true,"roll":0}}
+{"rules":"bb2025","report":{"reportId":"receiveChoice","teamId":"teamLizardmanParity25Away","receiveChoice":true}}
+{"rules":"bb2025","report":{"reportId":"referee","foulingPlayerBanned":true,"underScrutiny":false}}
+{"rules":"bb2025","report":{"reportId":"regenerationRoll","playerId":"teamGoblinParity25Home8","successful":false,"roll":3,"minimumRoll":4,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"rightStuffRoll","playerId":"teamGoblinParity25Away11","successful":true,"roll":5,"minimumRoll":4,"reRolled":false,"rollModifiers":["Fumbled Throw"]}}
+{"rules":"bb2025","report":{"reportId":"rightStuffRoll","playerId":"teamGoblinParity25Away4","successful":true,"roll":3,"minimumRoll":3,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"scatterBall","directionArray":["West"],"rolls":[7],"gustOfWind":false}}
+{"rules":"bb2025","report":{"reportId":"scatterPlayer","startCoordinate":[12,7],"endCoordinate":[13,8],"directionArray":["Southeast"],"rolls":[5]}}
+{"rules":"bb2025","report":{"reportId":"scatterPlayer","startCoordinate":[13,5],"endCoordinate":[12,4],"directionArray":["Northwest"],"rolls":[8],"isScatter":false}}
+{"rules":"bb2025","report":{"reportId":"secretWeaponBan","playerIds":["teamGoblinParity25Home2","teamGoblinParity25Home3","teamGoblinParity25Home6","teamGoblinParity25Away2","teamGoblinParity25Away3","teamGoblinParity25Away6"],"rolls":[0,0,0,0,0,0],"banArray":[true,true,true,true,true,true]}}
+{"rules":"bb2025","report":{"reportId":"selectBlitzTarget","attackerId":"teamLizardmanParity25Away4","defenderId":"teamAmazonParity25Home10"}}
+{"rules":"bb2025","report":{"reportId":"skillUse","playerId":"teamAmazonParity25Home9","skill":"Dodge","used":true,"skillUse":"avoidFalling"}}
+{"rules":"bb2025","report":{"reportId":"skillUse","playerId":"teamDarkElfParity25Away2","skill":"Dump-Off","used":false,"skillUse":null}}
+{"rules":"bb2025","report":{"reportId":"skillUse","playerId":null,"skill":"Break Tackle","used":false,"skillUse":"wouldNotHelp"}}
+{"rules":"bb2025","report":{"reportId":"solidDefenceRoll","nrOfPlayers":4,"teamId":"teamLizardmanParity25Away","roll":1}}
+{"rules":"bb2025","report":{"reportId":"spellEffectRoll","specialEffect":"fireball","playerId":"teamAmazonParity25Home2","roll":6,"successful":true}}
+{"rules":"bb2025","report":{"reportId":"stallerDetected","playerId":"teamAmazonParity25Home1"}}
+{"rules":"bb2025","report":{"reportId":"standUpRoll","playerId":"teamWoodElfParity25Away5","successful":false,"roll":2,"modifier":0,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"startHalf","half":1}}
+{"rules":"bb2025","report":{"reportId":"steadyFootingRoll","playerId":"teamNurgleParity25Away6","successful":false,"roll":1,"minimumRoll":6,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"swarmingPlayersRoll","teamId":"teamSnotlingParity25Away","swarmingPlayerRoll":1}}
+{"rules":"bb2025","report":{"reportId":"swoopDirectionRoll","direction":"Northeast","directionRoll":1,"playerId":"teamGoblinParity25Home5","outOfBounds":false}}
+{"rules":"bb2025","report":{"reportId":"swoopPlayer","startCoordinate":[15,7],"endCoordinate":[18,4],"distance":3,"scatterDirection":"Northeast","outOfBounds":false}}
+{"rules":"bb2025","report":{"reportId":"tentaclesShadowingRoll","skill":"Shadowing","defenderId":"teamLizardmanParity25Away6","roll":4,"successful":true,"minimumRoll":4,"reRolled":false}}
+{"rules":"bb2025","report":{"reportId":"throwAtPlayer","playerId":"teamWoodElfParity25Away1","roll":5,"successful":true}}
+{"rules":"bb2025","report":{"reportId":"throwAtStallingPlayer","playerId":"teamHalflingParity25Home1","roll":0,"successful":false}}
+{"rules":"bb2025","report":{"reportId":"throwIn","direction":"Northeast","directionRoll":6,"distanceRoll":[1,2]}}
+{"rules":"bb2025","report":{"reportId":"throwTeamMateRoll","playerId":"teamGoblinParity25Home10","successful":true,"roll":5,"minimumRoll":3,"reRolled":false,"rollModifiers":["1 Tacklezone"],"thrownPlayerId":"teamGoblinParity25Home9","passingDistance":"Quick Pass","passResult":"INACCURATE","kicked":false}}
+{"rules":"bb2025","report":{"reportId":"throwTeamMateRoll","playerId":"teamGoblinParity25Home8","successful":true,"roll":4,"minimumRoll":2,"reRolled":false,"thrownPlayerId":"teamGoblinParity25Home4","passingDistance":"Quick Pass","passResult":"INACCURATE","kicked":false}}
+{"rules":"bb2025","report":{"reportId":"turnEnd","playerIdTouchdown":null,"knockoutRecoveryArray":[],"heatExhaustionArray":[],"unzapArray":[],"heatRoll":0}}
+{"rules":"bb2025","report":{"reportId":"turnEnd","playerIdTouchdown":"teamLizardmanParity25Away11","knockoutRecoveryArray":[],"heatExhaustionArray":[],"unzapArray":[],"heatRoll":0}}
+{"rules":"bb2025","report":{"reportId":"weather","weather":"Nice Weather","weatherRoll":[5,3]}}
+{"rules":"bb2025","report":{"reportId":"weatherMageResult","modifier":0,"weather":"Nice Weather","oldWeather":"Nice Weather","effect":"CHANGED"}}
+{"rules":"bb2025","report":{"reportId":"weatherMageRoll","weatherRoll":[6,3]}}
+{"rules":"bb2025","report":{"reportId":"winnings","winningsHome":65000,"winningsAway":65000}}
+{"rules":"bb2025","report":{"reportId":"wizardUse","teamId":"teamLizardmanParity25Away","wizardSpell":"fireball"}}

@@ -245,8 +245,15 @@ impl AnyServerCommand {
         }
     }
 
-    /// Java: `NetCommandId.createNetCommand()` + `NetCommand.initFrom(...)`.
+    /// Java: `NetCommandId.createNetCommand()` + `NetCommand.initFrom(...)` with no factory
+    /// source: a model sync's reports are not built (see `from_json_in`).
     pub fn from_json(id: NetCommandId, json: &serde_json::Value) -> Option<Self> {
+        Self::from_json_in(None, id, json)
+    }
+
+    /// Java: `NetCommandId.createNetCommand()` + `NetCommand.initFrom(source, ...)`; `rules` is
+    /// the source game's edition, which picks the report classes (`ReportFactory`).
+    pub fn from_json_in(rules: Option<ffb_model::enums::Rules>, id: NetCommandId, json: &serde_json::Value) -> Option<Self> {
         Some(match id {
             NetCommandId::ServerAddPlayer => AnyServerCommand::ServerAddPlayer(ServerCommandAddPlayer::from_json(json)),
             NetCommandId::ServerAddSketches => AnyServerCommand::ServerAddSketches(ServerCommandAddSketches::from_json(json)),
@@ -258,7 +265,7 @@ impl AnyServerCommand {
             NetCommandId::ServerGameTime => AnyServerCommand::ServerGameTime(ServerCommandGameTime::from_json(json)),
             NetCommandId::ServerJoin => AnyServerCommand::ServerJoin(ServerCommandJoin::from_json(json)),
             NetCommandId::ServerLeave => AnyServerCommand::ServerLeave(ServerCommandLeave::from_json(json)),
-            NetCommandId::ServerModelSync => AnyServerCommand::ServerModelSync(ServerCommandModelSync::from_json(json)),
+            NetCommandId::ServerModelSync => AnyServerCommand::ServerModelSync(ServerCommandModelSync::init_from(rules, json)),
             NetCommandId::ServerPasswordChallenge => AnyServerCommand::ServerPasswordChallenge(ServerCommandPasswordChallenge::from_json(json)),
             NetCommandId::ServerPong => AnyServerCommand::ServerPong(ServerCommandPong::from_json(json)),
             NetCommandId::ServerRemovePlayer => AnyServerCommand::ServerRemovePlayer(ServerCommandRemovePlayer::from_json(json)),

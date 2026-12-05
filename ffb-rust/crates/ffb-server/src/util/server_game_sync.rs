@@ -26,7 +26,10 @@ pub fn log_sent(game_state: &GameState, text: &str) {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else { return };
     let Some(id) = value.get("netCommandId").and_then(|s| s.as_str())
         .and_then(ffb_model::enums::NetCommandId::from_name) else { return };
-    match ffb_protocol::commands::any_server_command::AnyServerCommand::from_json(id, &value) {
+    // Java decodes nothing here (it logs the object it sent); the decode's factory source is the
+    // game, whose edition builds the reports of a model sync.
+    let rules = game_state.get_game().map(|g| g.rules);
+    match ffb_protocol::commands::any_server_command::AnyServerCommand::from_json_in(rules, id, &value) {
         Some(command) => game_state.game_log.add(command),
         None => log::warn!("game {}: {} sent but not decodable for the game log", game_state.get_id(), id.name()),
     }
@@ -597,6 +600,24 @@ mod tests {
         log_sent(&gs, &json!({"netCommandId": "serverGameTime", "gameTime": 1, "turnTime": 2}).to_string());
         assert_eq!(gs.game_log.size(), 1);
         assert_eq!(gs.game_log.get_server_commands()[0].get_command_nr(), 7);
+    }
+
+    /// ServerCommunication.sendAllSessions logs the sync with its ReportList, and a replay sends
+    /// it again with `toJsonValue`: the reports survive the log, built by the game's edition.
+    #[test]
+    fn logged_model_syncs_keep_their_reports() {
+        let mut gs = GameState::new(4);
+        gs.get_game_mut().unwrap().rules = ffb_model::enums::Rules::Bb2025;
+        let game = Game::new(Default::default(), Default::default(), ffb_model::enums::Rules::Bb2025);
+        let reports = [
+            json!({"reportId": "weather", "weather": "Nice Weather", "weatherRoll": [3, 4]}),
+            json!({"reportId": "injury", "defenderId": "p1", "injuryType": "block", "armorBroken": false,
+                   "armorRoll": [2, 2], "armorModifiers": [], "injuryModifiers": [], "casualtyModifiers": [],
+                   "skipInjuryParts": "NONE"}),
+        ];
+        log_sent(&gs, &model_sync_json(3, &ModelChangeList::default(), &reports, &game));
+        let logged = gs.game_log.get_server_commands()[0].to_json_value();
+        assert_eq!(logged["reportList"]["reports"], json!(reports));
     }
 
     #[test]

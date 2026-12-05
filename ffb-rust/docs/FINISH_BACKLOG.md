@@ -885,8 +885,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     the replayable ones); `start_server_replay` drains the replayer at once (Java's thread wakes
     on `add`); the marking-affecting check reads Java's `modelChangeArray[].modelChangeId`.
     Tests: the log, the replay sent with the logged commands, a marking-affecting sync.
-  - [ ] **R5.7b** the rest: the decoded model sync drops its reports (`ServerCommandModelSync`
-    from_json, R5.1), so a replay shows no reports yet; ReplayCache on socket close,
+  - [x] **R5.7b1 Reports survive the game log** (12-05). Java's `ReportFactory` ported
+    (`report/report_factory.rs` + the generated per-edition table from the 182 concrete classes'
+    `@RulesCollection`, `ReportIdFactory.forName` ignoring case), `ReportList.initFrom` /
+    `toJsonValue`, `ServerCommandModelSync.initFrom(source, ..)` with the game's edition
+    (`AnyServerCommand::from_json_in`); the sync's `toJsonValue` wrote only a report count.
+    Test: 303 report JSONs written by Java (`report/java_report_fixtures.jsonl`, 249 edition x
+    id kinds from the parity runs, `scripts/gen_report_fixtures.py`) decode to their edition's
+    class and encode back identical. Found: `ReportInjury` (bb2016 and mixed) sent
+    `injuryRoll` / `casualtyRoll` / `casualtyRollDecay` / `armorRoll` as `[]` where Java's
+    array is null and the key absent (the GUI got empty rolls; the parity compare normalises
+    `[]` away, so no suite saw it) -- fixed. Smoke 15/15 on the four verdicts, seeds
+    1000226-1000240.
+  - [ ] **R5.7b** the rest: ReplayCache on socket close,
     UtilServerReplay, spectator join and sync checks, ClientReplayer; replays of finished
     games need persistence (R5.4).
 - [~] **R5.8 Talk commands.** The 70 `handler/talk/*` sub-handlers dispatched from

@@ -78,16 +78,19 @@ impl IReport for ReportInjury {
 
 impl ReportInjury {
     pub fn to_json_value(&self) -> serde_json::Value {
+        // Java's roll arrays are null until rolled (`InjuryContext`), and `addTo` skips a null:
+        // an empty Rust roll is that null, not `[]`.
+        let roll = |r: &Vec<i32>| (!r.is_empty()).then(|| r.clone());
         serde_json::json!({
             "reportId": self.get_id().get_name(),
             "defenderId": self.defender_id,
             "injuryType": self.injury_type,
             "armorBroken": self.armor_broken,
-            "armorRoll": self.armor_roll,
-            "injuryRoll": self.injury_roll,
-            "casualtyRoll": self.casualty_roll,
+            "armorRoll": roll(&self.armor_roll),
+            "injuryRoll": roll(&self.injury_roll),
+            "casualtyRoll": roll(&self.casualty_roll),
             "seriousInjury": self.serious_injury,
-            "casualtyRollDecay": self.casualty_roll_decay,
+            "casualtyRollDecay": roll(&self.casualty_roll_decay),
             "seriousInjuryDecay": self.serious_injury_decay,
             "seriousInjuryOld": self.original_injury,
             "injury": self.injury.map(|s| s.id()),

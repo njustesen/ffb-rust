@@ -2,6 +2,8 @@ pub mod report_id;
 pub mod i_report;
 pub mod no_dice_report;
 pub mod report_list;
+pub mod report_factory;
+mod report_factory_table;
 pub mod report_skill_roll;
 pub mod skip_injury_parts;
 
