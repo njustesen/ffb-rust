@@ -912,6 +912,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     sketches for the others, sends the replay leave, hands control to the first coach not
     prevented from sketching (control change + allow sketching), and closes the replay when
     it was the last. Tests for each branch from the Java.
+  - [x] **R5.7b3 handleByReplayState** (12-05). Java runs every command's handler and then
+    `ServerCommunication.handleByState`; for a replay session (not PING / DEBUG_CLIENT_STATE)
+    that sets its last ping and calls `ReplayState.handleCommand`, which stores a
+    CLIENT_REPLAY_STATUS (commandNr, speed, running, forward). Neither existed, so the
+    replay-status handler compared every status against the defaults and pushed repeats.
+    Ported (`ReplayState::handle_command`, the factory's `handle_by_replay_state` after the
+    handler). Tests: the state update; the same status twice is pushed to the other viewer once.
   - [ ] **R5.7b** the rest:
     UtilServerReplay, spectator join and sync checks, ClientReplayer; replays of finished
     games need persistence (R5.4).

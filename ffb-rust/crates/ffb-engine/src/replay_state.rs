@@ -22,6 +22,17 @@ impl ReplayState {
         }
     }
 
+    /// Java: `handleCommand(ReceivedCommand)` — only CLIENT_REPLAY_STATUS changes the state
+    /// (commandNr, speed, running, forward; skip is not kept).
+    pub fn handle_command(&mut self, command: &ffb_protocol::commands::any_client_command::AnyClientCommand) {
+        if let ffb_protocol::commands::any_client_command::AnyClientCommand::ClientReplayStatus(status) = command {
+            self.command_nr = status.get_command_nr();
+            self.speed = status.get_speed();
+            self.running = status.is_running();
+            self.forward = status.is_forward();
+        }
+    }
+
     pub fn get_name(&self) -> &str {
         &self.name
     }
@@ -112,6 +123,19 @@ mod tests {
     fn unknown_coach_is_not_prevented() {
         let rs = ReplayState::new("r");
         assert!(!rs.is_coach_prevented_from_sketching("nobody"));
+    }
+
+    /// ReplayState.java handleCommand: CLIENT_REPLAY_STATUS copies commandNr, speed, running,
+    /// forward; any other command changes nothing.
+    #[test]
+    fn replay_status_updates_the_state() {
+        use ffb_protocol::commands::any_client_command::AnyClientCommand;
+        use ffb_protocol::commands::client_command_replay_status::ClientCommandReplayStatus;
+        let mut rs = ReplayState::new("r");
+        rs.handle_command(&AnyClientCommand::ClientReplayStatus(ClientCommandReplayStatus::with_params(12, 3, true, true, true)));
+        assert_eq!((rs.get_command_nr(), rs.get_speed(), rs.is_running(), rs.is_forward()), (12, 3, true, true));
+        rs.handle_command(&AnyClientCommand::ClientPing(Default::default()));
+        assert_eq!(rs.get_command_nr(), 12);
     }
 
     #[test]

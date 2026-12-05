@@ -616,6 +616,32 @@ impl ServerCommandHandlerFactory {
             ReceivedNetCommand::Client(cmd) => cmd,
         };
 
+        // Java ServerCommunication.handleCommand: the command's handler first, then
+        // handleByState; a replay session's command goes to handleByReplayState.
+        let by_replay_state = (self.replay_session_manager.lock().unwrap().has(session_id)
+            && !matches!(client_command, AnyClientCommand::ClientPing(_) | AnyClientCommand::ClientDebugClientState(_)))
+        .then(|| client_command.clone());
+        self.handle_client_command(client_command, session_id).await;
+        if let Some(command) = by_replay_state {
+            self.handle_by_replay_state(session_id, &command);
+        }
+    }
+
+    /// Java `ServerCommunication.handleByReplayState`: the session's last ping, then
+    /// `replayState.handleCommand(command)` on the replay's state in the server's cache.
+    fn handle_by_replay_state(&self, session_id: crate::model::received_command::SessionId, command: &AnyClientCommand) {
+        let mut rsm = self.replay_session_manager.lock().unwrap();
+        let replay_name = rsm.replay_name_for_session(session_id);
+        let mut cache = self.replay_cache.lock().unwrap();
+        if let Some(replay_state) = cache.replay_state_mut(&replay_name) {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+            rsm.set_last_ping(session_id, now);
+            replay_state.handle_command(command);
+        }
+    }
+
+    /// `handle_command` for a client command: its handler, or the game's engine.
+    async fn handle_client_command(&self, client_command: AnyClientCommand, session_id: crate::model::received_command::SessionId) {
         let game_id = {
             let sm = self.session_manager.lock().unwrap();
             sm.get_game_id_for_session(session_id)
@@ -2756,6 +2782,21 @@ mod tests {
 
         let sent = rx2.try_recv().expect("expected a real serverReplayStatus broadcast to session 2");
         assert!(sent.contains("serverReplayStatus"));
+
+        // ServerCommunication.handleByReplayState then stored the status in the ReplayState, so
+        // the same status again needs no push (requiresPushToOtherClients is false).
+        {
+            let cache = factory.replay_cache.lock().unwrap();
+            let state = cache.replay_state("replay1").unwrap();
+            assert_eq!((state.get_command_nr(), state.get_speed(), state.is_running(), state.is_forward()), (10, 1, true, true));
+        }
+        factory.handle_command(ReceivedCommand::new(
+            AnyClientCommand::ClientReplayStatus(ffb_protocol::commands::client_command_replay_status::ClientCommandReplayStatus {
+                command_nr: 11, speed: 1, running: true, forward: true, skip: false, ..Default::default() }),
+            1,
+        )).await;
+        assert!(rx2.try_recv().is_err());
+        assert!(factory.replay_session_manager.lock().unwrap().get_last_ping(1) > 0);
     }
 
     #[tokio::test]
