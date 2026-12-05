@@ -100,9 +100,12 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    reached latent Rust engine bugs, all fixed 1:1 with tests (Log 2026-12-05 "R3 afternoon").
    **12-05 evening:** R3.1, R3.2 (a-j), R3.3 (a-g) and R3.7 are closed (Log "2026-12-05 R3
    evening"). R3.4 a-e closed 12-05 night (last: R3.4e5 Riotous Rookies, `7d5b1d757`; jar
-   `D:/ffb_star/bin/ffb-ai-r60.jar` matches the head). **Next concrete step:** R3.5 cards
-   (verify the stubs it names, then the bb2016 card effects), then R3.6 game options with R3.4f;
-   R3.8 (the options suite) needs the user.
+   `D:/ffb_star/bin/ffb-ai-r60.jar` matches the head). R3.5 cards closed 12-05 night (a-f,
+   last `64ecd41ac`; jar `D:/ffb_star/bin/ffb-ai-r63.jar` matches the head; card gates use
+   `FFB_CARDS=<home>;<away>`, the buy check `FFB_BUY_CARDS=1` + `scripts/card_buy_prefix.py`).
+   **Next concrete step:** R3.6 game options and endings with R3.4f (overtime / golden goal are
+   Q3.1-done; start with concession, timeout / illegal procedure, ASK_FOR_KICK_AFTER_ROLL,
+   ALLOW_KTM_REROLL); R3.8 (the options suite) needs the user.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -760,7 +763,7 @@ cards, option switches), with the mechanic counted in both engines.
     `USE_PREDEFINED_INDUCEMENTS`, BIG_GUY mercenary cap, full roster, overspend and
     `ALLOW_STAR_ON_BOTH_TEAMS` cells are game-option variations. They belong to the options suite
     with R3.6, so they are worked there and gated in R3.8.
-- [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
+- [x] **R3.5 Cards** (closed 2026-12-05, a-f below; Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:
   `step/bb2020/start/step_buy_cards_and_inducements.rs:189,394`,
@@ -834,7 +837,11 @@ cards, option switches), with the mechanic counted in both engines.
     up to the draw (`scripts/card_buy_prefix.py`): `FFB_BUY_CARDS=1 FFB_INDUCEMENT_CASH=200000`
     bb2016 human + dwarf, 10/10 games bought on both sides with identical reports up to the last
     cardsBought (the games then part on the drawn card, as expected); default smoke 20/20.
-  - [ ] **R3.5f Cards in the state hash.**
+  - [x] **R3.5f Cards in the state hash** (closed 2026-12-05, no change): already done by R2.1d
+    -- `state_hash.rs` `card_part` (available / active / deactivated cards per team) and the
+    per-player cards + card effects, byte-identical with `ParityRunner.cardPart`, test
+    `cards_stars_and_prayers_are_part_of_the_state`; the R3.5d card gates compared them in every
+    step (the Witch's Brew Sedative and Custard Pie reds were found through them).
 - [ ] **R3.6 Game options and endings** (Q3.1, Q3.8): overtime, golden goal, penalty shoot-out,
   concession, timeout and illegal procedure, `ASK_FOR_KICK_AFTER_ROLL`, `ALLOW_KTM_REROLL`,
   `EXTRA_MVP`, petty cash that transfers gold, end-game steps (winnings, fan factor, player loss)
@@ -2825,3 +2832,20 @@ stay red in `verdicts.log` until then and do not hold up cert16.
   matches a jar built with it; the game parts at step 1. Rebuild with the same list as the jar.
 - Jars r23, r58, r59 deleted (r60 current, cert14 pair kept); gate roots rk4-rk10, rkt*, the
   rookie traces removed.
+
+### 2026-12-05 night: R3.5 cards closed (a-f)
+
+- R3.5a `bda2f6f25` card model (short name, type, phases, description; Gikta remains in play).
+- R3.5b `ba3b0d38a` bb2016 StepInitInducement offers playable cards, pushes the Card sequence.
+- R3.5c `212ebc470` activation / deactivation enhancements, ReportCardDeactivated, Lucky Charm
+  by property source.
+- R3.5d `2379419bb`, `fd5110142`, `adf35752c`: FFB_CARDS fixed hands both harnesses, agent card /
+  target / substitution rules; engine bugs found by the card gates: Lucky Charm in
+  handleInjury, bb2016 turn-end card order, card-effect temporary skills, Custard Pie owner
+  team, Illegal Substitution set-up. All 24 cards gated green (55 + 10 + 6 games).
+- R3.5e `64ecd41ac` CardDeck.build + StepBuyCards purchase; the buy gated up to the draw
+  (JD-003): 10/10 identical prefixes.
+- R3.5f closed by R2.1d (cards already in the hash).
+- Refuted on the way: "lizardmen" is not a bb2016 team name (it is `lizardman`); a failed Maven
+  build left a stale jar that `cp` froze as r61 -- check Maven's exit before freezing a jar.
+- Jars r60-r62 deleted (r63 current); every gate root removed after use.
