@@ -195,18 +195,19 @@ impl TalkHandler {
         player_name: &str,
         coordinate: FieldCoordinate,
     ) -> Vec<String> {
+        // Java `FieldCoordinate.toString()` = "(x,y)" (the Rust `Display`).
         if !FieldCoordinateBounds::FIELD.is_in_bounds(coordinate) {
-            return vec![format!("Coordinate {coordinate:?} is not on the pitch.")];
+            return vec![format!("Coordinate {coordinate} is not on the pitch.")];
         }
 
         if let Some(occupying) = field_model.player_at(coordinate) {
             if occupying != player_id {
-                return vec![format!("Coordinate {coordinate:?} already occupied by {occupying}.")];
+                return vec![format!("Coordinate {coordinate} already occupied by {occupying}.")];
             }
         }
 
         field_model.set_player_coordinate(player_id, coordinate);
-        let mut info = vec![format!("Set player {player_name} to coordinate {coordinate:?}.")];
+        let mut info = vec![format!("Set player {player_name} to coordinate {coordinate}.")];
 
         let player_state = field_model.player_state(player_id).unwrap_or(PlayerState::new(PS_STANDING));
         let mut player_state_base = player_state.base();
@@ -225,12 +226,12 @@ impl TalkHandler {
     /// — repositions the ball on the field.
     pub fn move_ball_to_coordinate(&self, field_model: &mut FieldModel, coordinate: FieldCoordinate) -> Vec<String> {
         if !FieldCoordinateBounds::FIELD.is_in_bounds(coordinate) {
-            return vec![format!("Coordinate {coordinate:?} is not on the pitch.")];
+            return vec![format!("Coordinate {coordinate} is not on the pitch.")];
         }
 
         field_model.ball_coordinate = Some(coordinate);
         field_model.ball_moving = field_model.player_at(coordinate).is_none();
-        vec![format!("Set ball to coordinate {coordinate:?}.")]
+        vec![format!("Set ball to coordinate {coordinate}.")]
     }
 }
 

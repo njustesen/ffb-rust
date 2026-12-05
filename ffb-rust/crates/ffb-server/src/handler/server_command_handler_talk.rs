@@ -119,28 +119,37 @@ impl ServerCommandHandlerTalk {
             });
             gs.spectator_cooldown_time = cooldowns;
             if let Some((sync_model, sent)) = handled {
+                // The sends lock the session manager themselves (sendAddPlayer).
+                drop(sm);
                 for send in sent {
                     match send {
-                        TalkSend::PlayerTalk(info) => sm.send_all(game_id, &talk_json(None, &[info], "REGULAR")),
-                        TalkSend::Talk(info) => sm.send_to(session_id, &talk_json(None, &info, "REGULAR")),
+                        TalkSend::PlayerTalk(info) => {
+                            self.session_manager.lock().unwrap().send_all(game_id, &talk_json(None, &[info], "REGULAR"))
+                        }
+                        TalkSend::Talk(info) => {
+                            self.session_manager.lock().unwrap().send_to(session_id, &talk_json(None, &info, "REGULAR"))
+                        }
                         TalkSend::Sound(sound) => {
                             let mut command = ffb_protocol::commands::server_command_sound::ServerCommandSound::new(sound);
                             command.command_nr = gs.generate_command_nr() as i32;
-                            sm.send_all(game_id, &command.to_json_value().to_string());
+                            self.session_manager.lock().unwrap().send_all(game_id, &command.to_json_value().to_string());
                         }
                         TalkSend::AdminMessage(messages) => {
                             let json = ffb_protocol::commands::server_command_admin_message::ServerCommandAdminMessage::new(messages)
                                 .to_json_value()
                                 .to_string();
+                            let sm = self.session_manager.lock().unwrap();
                             for s in sm.get_all_sessions() {
                                 sm.send_to(s, &json);
                             }
+                        }
+                        TalkSend::AddPlayer { home, player_id } => {
+                            crate::util::server_game_sync::send_add_player(gs, home, &player_id, &self.session_manager)
                         }
                     }
                 }
                 // Java TalkHandler.handle: `if (!requiresOnePrivilegeOf.isEmpty())
                 // UtilServerGame.syncGameModel(gameState, null, null, null)`.
-                drop(sm);
                 if sync_model {
                     crate::util::server_game_sync::sync_game(gs, &self.session_manager);
                 }

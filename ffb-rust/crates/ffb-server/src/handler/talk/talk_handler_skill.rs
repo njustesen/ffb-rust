@@ -2,7 +2,7 @@
 /// Abstract handler for `/skill` command — adds or removes skills from players.
 use ffb_model::model::team::Team;
 use ffb_model::factory::skill_factory::SkillFactory;
-use ffb_model::enums::SkillId;
+use ffb_model::enums::{Rules, SkillId};
 use super::talk_requirements::{Client, Environment, Privilege};
 
 const ADD: &str = "add";
@@ -37,13 +37,15 @@ impl TalkHandlerSkill {
     /// (underscores replaced with spaces before lookup), and every player number from
     /// `commandPartsThreshold` onward (or `all`) is affected. Returns the info message for
     /// each affected player (Java sends one `sendPlayerTalk` per player).
-    pub fn handle(&self, team: &mut Team, commands: &[String]) -> Vec<String> {
+    pub fn handle(&self, rules: Rules, team: &mut Team, commands: &[String]) -> Vec<String> {
         if commands.len() <= Self::COMMAND_PARTS_THRESHOLD {
             return Vec::new();
         }
-        let Some(skill) = self.skill_factory.for_name(&commands[2].replace('_', " ")) else {
+        // Java `game.getRules().getSkillFactory().forName(...)`: the game's edition, by name.
+        let Some(skill) = SkillFactory::for_name_in(rules, &commands[2].replace('_', " ")) else {
             return Vec::new();
         };
+        let _ = &self.skill_factory;
         let action = commands[1].clone();
         let player_ids = find_player_ids_in_command(team, commands, Self::COMMAND_PARTS_THRESHOLD);
 
@@ -52,20 +54,25 @@ impl TalkHandlerSkill {
             let Some(player) = team.player_mut(&id) else { continue };
             if action == ADD {
                 player.add_skill(skill);
-                messages.push(format!("Added skill {} to player {}.", skill_name(skill), player.name));
+                messages.push(format!("Added skill {} to player {}.", skill_name(rules, skill), player.name));
             } else if action == REMOVE {
                 player.remove_skill(skill);
-                messages.push(format!("Removed skill {} from player {}.", skill_name(skill), player.name));
+                messages.push(format!("Removed skill {} from player {}.", skill_name(rules, skill), player.name));
             }
         }
         messages
     }
+
+    /// The ids of the players the command names (`findPlayersInCommand`), for the
+    /// `sendAddPlayer` that follows each change.
+    pub fn player_ids(team: &Team, commands: &[String]) -> Vec<String> {
+        find_player_ids_in_command(team, commands, Self::COMMAND_PARTS_THRESHOLD)
+    }
 }
 
-/// Java: `Skill.getName()` — display name; the Rust `SkillId` only exposes a Java
-/// class-name via `SkillFactory`, so this falls back to the class name for reporting.
-fn skill_name(skill: SkillId) -> String {
-    skill.class_name().to_string()
+/// Java: `Skill.getName()` of the game's edition.
+fn skill_name(rules: Rules, skill: SkillId) -> String {
+    SkillFactory::name_in(rules, skill).map(str::to_string).unwrap_or_else(|| skill.class_name().to_string())
 }
 
 /// Java: `TalkHandler.findPlayersInCommand`. Duplicated locally (and in the other
@@ -119,10 +126,22 @@ mod tests {
         let h = TalkHandlerSkill::default();
         let mut team = team_with_players();
         let commands = vec!["/skill".into(), ADD.into(), "Block".into(), "1".into()];
-        let messages = h.handle(&mut team, &commands);
+        let messages = h.handle(Rules::Bb2025, &mut team, &commands);
         assert_eq!(messages.len(), 1);
         assert!(messages[0].contains("Added skill"));
         assert!(team.player("p1").unwrap().has_skill(SkillId::Block));
+    }
+
+    /// Java TalkHandlerSkill: the game's SkillFactory finds the skill by its display name
+    /// (underscores as spaces), and the message names it by `Skill.getName()`.
+    #[test]
+    fn handle_finds_and_names_the_skill_in_the_games_edition() {
+        let h = TalkHandlerSkill::default();
+        let mut team = team_with_players();
+        let commands = vec!["/skill".into(), ADD.into(), "Side_Step".into(), "2".into()];
+        assert_eq!(h.handle(Rules::Bb2016, &mut team, &commands), vec!["Added skill Side Step to player Bob.".to_string()]);
+        // BB2025 calls it Sidestep; "Side Step" is no skill there.
+        assert!(h.handle(Rules::Bb2025, &mut team, &commands).is_empty());
     }
 
     #[test]
@@ -132,7 +151,7 @@ mod tests {
         team.player_mut("p1").unwrap().add_skill(SkillId::Dodge);
         team.player_mut("p2").unwrap().add_skill(SkillId::Dodge);
         let commands = vec!["/skill".into(), REMOVE.into(), "Dodge".into(), "all".into()];
-        let messages = h.handle(&mut team, &commands);
+        let messages = h.handle(Rules::Bb2025, &mut team, &commands);
         assert_eq!(messages.len(), 2);
         assert!(!team.player("p1").unwrap().has_skill(SkillId::Dodge));
         assert!(!team.player("p2").unwrap().has_skill(SkillId::Dodge));
@@ -143,6 +162,6 @@ mod tests {
         let h = TalkHandlerSkill::default();
         let mut team = team_with_players();
         let commands = vec!["/skill".into(), ADD.into(), "not_a_skill".into(), "1".into()];
-        assert!(h.handle(&mut team, &commands).is_empty());
+        assert!(h.handle(Rules::Bb2025, &mut team, &commands).is_empty());
     }
 }

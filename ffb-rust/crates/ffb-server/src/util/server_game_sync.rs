@@ -288,41 +288,70 @@ fn send_added_players(game_state: &mut GameState, before: &mut Game, after: &Gam
     }
     let Ok(after_json) = after.to_json_value() else { return };
     for (home, players) in [(true, home_added), (false, away_added)] {
-        let team_key = if home { "teamHome" } else { "teamAway" };
-        let team_id = if home { after.team_home.id.clone() } else { after.team_away.id.clone() };
         for player in players {
-            let player_json = after_json[team_key]["playerArray"].as_array()
-                .and_then(|ps| ps.iter().find(|p| p["playerId"].as_str() == Some(player.id.as_str())))
-                .cloned()
-                .unwrap_or(serde_json::Value::Null);
-            let state = after.field_model.player_state(&player.id).unwrap_or_default();
-            let result = after.game_result.team_result(home).player_result(&player.id).cloned().unwrap_or_default();
-            let result_json = after_json["gameResult"][if home { "teamResultHome" } else { "teamResultAway" }]["playerResults"]
-                .as_array()
-                .and_then(|rs| rs.iter().find(|r| r["playerId"].as_str() == Some(player.id.as_str())))
-                .cloned()
-                .unwrap_or(serde_json::Value::Null);
-            let mut o = serde_json::Map::new();
-            o.insert("netCommandId".into(), "serverAddPlayer".into());
-            o.insert("commandNr".into(), game_state.generate_command_nr().into());
-            o.insert("teamId".into(), team_id.clone().into());
-            o.insert("player".into(), player_json);
-            o.insert("playerState".into(), (state.0 as i64).into());
-            for k in ["sendToBoxReason", "sendToBoxTurn", "sendToBoxHalf"] {
-                o.insert(k.into(), result_json.get(k).cloned().unwrap_or(serde_json::Value::Null));
-            }
-            let text = client_form(serde_json::Value::Object(o)).to_string();
-            {
-                let sm = session_manager.lock().unwrap();
-                sm.send_home_and_spectators(game_state.get_id(), &text);
-                sm.send_away(game_state.get_id(), &text);
-            }
-            client_add_player(before, home, player, state, &result);
+            send_one_added_player(game_state, before, after, &after_json, home, player, session_manager);
         }
     }
 }
 
-/// Java `ClientCommandHandlerAddPlayer.handleNetCommand` on the clients' game.
+/// Java `ServerCommunication.sendAddPlayer(gameState, teamId, player, playerState, playerResult)`
+/// for a player of the current game (the talk commands `/stat` and `/skill` send the changed
+/// player this way); the clients' copy (`synced`) gets what their handler does with it.
+pub fn send_add_player(game_state: &mut GameState, home: bool, player_id: &str, session_manager: &Mutex<SessionManager>) {
+    let Some(after) = game_state.get_game().cloned() else { return };
+    let team = if home { &after.team_home } else { &after.team_away };
+    let Some(player) = team.player(player_id).cloned() else { return };
+    let Ok(after_json) = after.to_json_value() else { return };
+    let mut before = game_state.synced.take();
+    match before.as_mut() {
+        Some(before) => send_one_added_player(game_state, before, &after, &after_json, home, player, session_manager),
+        None => send_one_added_player(game_state, &mut after.clone(), &after, &after_json, home, player, session_manager),
+    }
+    game_state.synced = before;
+}
+
+fn send_one_added_player(
+    game_state: &mut GameState,
+    before: &mut Game,
+    after: &Game,
+    after_json: &serde_json::Value,
+    home: bool,
+    player: ffb_model::model::player::Player,
+    session_manager: &Mutex<SessionManager>,
+) {
+    let team_key = if home { "teamHome" } else { "teamAway" };
+    let team_id = if home { after.team_home.id.clone() } else { after.team_away.id.clone() };
+    let player_json = after_json[team_key]["playerArray"].as_array()
+        .and_then(|ps| ps.iter().find(|p| p["playerId"].as_str() == Some(player.id.as_str())))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let state = after.field_model.player_state(&player.id).unwrap_or_default();
+    let result = after.game_result.team_result(home).player_result(&player.id).cloned().unwrap_or_default();
+    let result_json = after_json["gameResult"][if home { "teamResultHome" } else { "teamResultAway" }]["playerResults"]
+        .as_array()
+        .and_then(|rs| rs.iter().find(|r| r["playerId"].as_str() == Some(player.id.as_str())))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let mut o = serde_json::Map::new();
+    o.insert("netCommandId".into(), "serverAddPlayer".into());
+    o.insert("commandNr".into(), game_state.generate_command_nr().into());
+    o.insert("teamId".into(), team_id.into());
+    o.insert("player".into(), player_json);
+    o.insert("playerState".into(), (state.0 as i64).into());
+    for k in ["sendToBoxReason", "sendToBoxTurn", "sendToBoxHalf"] {
+        o.insert(k.into(), result_json.get(k).cloned().unwrap_or(serde_json::Value::Null));
+    }
+    let text = client_form(serde_json::Value::Object(o)).to_string();
+    {
+        let sm = session_manager.lock().unwrap();
+        sm.send_home_and_spectators(game_state.get_id(), &text);
+        sm.send_away(game_state.get_id(), &text);
+    }
+    client_add_player(before, home, player, state, &result);
+}
+
+/// Java `ClientCommandHandlerAddPlayer.handleNetCommand` on the clients' game: a new player is
+/// added, an existing one takes the sent player's values (`oldPlayer.init(...)`).
 fn client_add_player(
     game: &mut Game,
     home: bool,
@@ -331,7 +360,11 @@ fn client_add_player(
     result: &ffb_model::model::game_result::PlayerResult,
 ) {
     let id = player.id.clone();
-    if home { game.team_home.players.push(player); } else { game.team_away.players.push(player); }
+    let team = if home { &mut game.team_home } else { &mut game.team_away };
+    match team.player_mut(&id) {
+        Some(old) => *old = player,
+        None => team.players.push(player),
+    }
     game.field_model.set_player_state(&id, state);
     ffb_model::util::util_box::UtilBox::put_player_into_box(game, &id);
     let pr = game.game_result.team_result_mut(home).player_result_mut(&id);

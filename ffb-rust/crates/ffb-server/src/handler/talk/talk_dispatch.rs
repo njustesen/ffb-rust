@@ -35,6 +35,9 @@ pub enum TalkSend {
     Sound(SoundId),
     /// `sendAdminMessage(messages)`: every session on the server.
     AdminMessage(Vec<String>),
+    /// `sendAddPlayer(gameState, teamId, player, playerState, playerResult)` for a player of the
+    /// game (sent as the game now holds it).
+    AddPlayer { home: bool, player_id: String },
 }
 
 /// What Java's handlers reach through `server`, `gameState` and `session`.
@@ -126,6 +129,20 @@ pub fn handlers() -> Vec<Box<dyn TalkCommand>> {
         Box::new(TeamCommand::live_identity("/weather", 1, weather)),
         Box::new(TeamCommand::test("/action_used", 2, used_actions).without_own_sync()),
         Box::new(TeamCommand::live_per_team("/action_used", 2, used_actions).without_own_sync()),
+        // Stat and Skill send the changed player (sendAddPlayer) and do not sync themselves.
+        Box::new(TeamCommand::test_ctx("/stat", 3, stat).without_own_sync()),
+        Box::new(TeamCommand::live_per_team_ctx("/stat", 3, stat).without_own_sync()),
+        Box::new(TeamCommand::test_ctx("/skill", 3, skill).without_own_sync()),
+        Box::new(TeamCommand::live_per_team_ctx("/skill", 3, skill).without_own_sync()),
+        // Set / move ball and player: no sync of their own.
+        Box::new(TeamCommand::test_ctx("/set_ball", 2, set_ball).without_own_sync()),
+        Box::new(TeamCommand::live_identity_ctx("/set_ball", 2, set_ball).without_own_sync()),
+        Box::new(TeamCommand::test_ctx("/move_ball", 2, move_ball).without_own_sync()),
+        Box::new(TeamCommand::live_identity_ctx("/move_ball", 2, move_ball).without_own_sync()),
+        Box::new(TeamCommand::test_ctx("/set_player", 3, set_player).without_own_sync()),
+        Box::new(TeamCommand::live_per_team_ctx("/set_player", 3, set_player).without_own_sync()),
+        Box::new(TeamCommand::test_ctx("/move_player", 3, move_player).without_own_sync()),
+        Box::new(TeamCommand::live_per_team_ctx("/move_player", 3, move_player).without_own_sync()),
     ]
 }
 
@@ -201,6 +218,37 @@ mod tests {
         assert!(!game.field_model.player_state("h1").unwrap().is_active());
     }
 
+    /// TalkHandlerStat.reportStatChange: the player is sent (sendAddPlayer) before the talk; the
+    /// stat changes in the game's team; no sync of its own.
+    #[test]
+    fn stat_sends_the_player_then_the_talk() {
+        let (sm, mut game) = fixture();
+        let (handled, sent) = talk(&sm, &mut game, 1, "/stat ma 9 1");
+        assert_eq!(handled, Some(false));
+        assert_eq!(sent, vec![
+            TalkSend::AddPlayer { home: true, player_id: "h1".into() },
+            TalkSend::PlayerTalk("Set MA stat of player Hank to 9.".into()),
+        ]);
+        assert_eq!(game.team_home.player("h1").unwrap().movement, 9);
+    }
+
+    /// TalkHandlerSetBall: the away coach's coordinate is mirrored (`transform`); the message
+    /// prints it as Java's `FieldCoordinate.toString()`; a home player moved into the box
+    /// becomes RESERVE in a second talk (movePlayerToCoordinate).
+    #[test]
+    fn set_ball_mirrors_the_away_coach_and_set_player_reports_like_java() {
+        let (sm, mut game) = fixture();
+        let (_, sent) = talk(&sm, &mut game, 2, "/set_ball 3 4");
+        let mirrored = ffb_model::types::FieldCoordinate::new(3, 4).transform();
+        assert_eq!(game.field_model.ball_coordinate, Some(mirrored));
+        assert_eq!(sent, vec![TalkSend::PlayerTalk(format!("Set ball to coordinate {mirrored}."))]);
+
+        let (_, sent) = talk(&sm, &mut game, 1, "/set_player 1 7 7");
+        assert_eq!(sent, vec![TalkSend::PlayerTalk("Set player Hank to coordinate (7,7).".into())]);
+        let (_, sent) = talk(&sm, &mut game, 1, "/set_player 1 99 99");
+        assert_eq!(sent, vec![TalkSend::PlayerTalk("Coordinate (99,99) is not on the pitch.".into())]);
+    }
+
     /// TalkHandlerReRoll: clamped to 0..9, no talk; the Test form syncs nothing itself.
     #[test]
     fn set_rerolls_clamps_and_does_not_sync() {
@@ -210,6 +258,115 @@ mod tests {
         assert!(sent.is_empty());
         assert_eq!(game.turn_data_home.rerolls, 9);
     }
+}
+
+/// The team the adapter determined, as the game holds it (the adapter hands out a copy).
+fn team_in_game<'g>(game: &'g mut Game, team: &Team) -> (&'g mut Team, bool) {
+    if game.team_home.id == team.id { (&mut game.team_home, true) } else { (&mut game.team_away, false) }
+}
+
+/// Java `TalkHandlerStat.handle`: per named player, the stat set, then `reportStatChange` =
+/// `sendAddPlayer` + `sendPlayerTalk`. The Rust handler runs once per player (the command with
+/// that player's number) so the sends interleave as in Java.
+fn stat(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
+    use super::talk_handler_stat::TalkHandlerStat as Stat;
+    if commands.len() <= Stat::COMMAND_PARTS_THRESHOLD {
+        return;
+    }
+    let ids = super::talk_handler_skill::find_player_ids_in_command(team, commands, Stat::COMMAND_PARTS_THRESHOLD);
+    for id in ids {
+        let Some(nr) = team.player(&id).map(|p| p.nr) else { continue };
+        let one = [commands[0].clone(), commands[1].clone(), commands[2].clone(), nr.to_string()];
+        let (game_team, home) = team_in_game(ctx.game, team);
+        for info in Stat::default().handle(game_team, &one) {
+            ctx.sent.push(TalkSend::AddPlayer { home, player_id: id.clone() });
+            ctx.sent.push(TalkSend::PlayerTalk(info));
+        }
+    }
+}
+
+/// Java `TalkHandlerSkill.handle`: per named player, the skill added or removed, then
+/// `sendAddPlayer` + `sendPlayerTalk` (run per player as in [`stat`]).
+fn skill(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
+    use super::talk_handler_skill::TalkHandlerSkill as Skill;
+    if commands.len() <= Skill::COMMAND_PARTS_THRESHOLD {
+        return;
+    }
+    let rules = ctx.game.rules;
+    for id in Skill::player_ids(team, commands) {
+        let Some(nr) = team.player(&id).map(|p| p.nr) else { continue };
+        let one = [commands[0].clone(), commands[1].clone(), commands[2].clone(), nr.to_string()];
+        let (game_team, home) = team_in_game(ctx.game, team);
+        for info in Skill::default().handle(rules, game_team, &one) {
+            ctx.sent.push(TalkSend::AddPlayer { home, player_id: id.clone() });
+            ctx.sent.push(TalkSend::PlayerTalk(info));
+        }
+    }
+}
+
+/// The issuer is the away coach: Java mirrors the coordinate / direction the client sent.
+fn from_away_coach(ctx: &TalkContext<'_>) -> bool {
+    ctx.session_manager.get_session_of_away_coach(ctx.game_id) == Some(ctx.session)
+}
+
+/// Java `TalkHandlerSetBall.handle`: `/set_ball x y` (mirrored for the away coach), then
+/// `moveBallToCoordinate` (one `sendPlayerTalk`); parse errors are ignored.
+fn set_ball(ctx: &mut TalkContext<'_>, _team: &Team, commands: &[String]) {
+    let (Some(Ok(x)), Some(Ok(y))) = (commands.get(1).map(|s| s.parse::<i32>()), commands.get(2).map(|s| s.parse::<i32>())) else { return };
+    let mut coordinate = ffb_model::types::FieldCoordinate::new(x, y);
+    if from_away_coach(ctx) {
+        coordinate = coordinate.transform();
+    }
+    let info = super::talk_handler_set_ball::TalkHandlerSetBall::move_ball_to_coordinate(ctx.game, coordinate);
+    ctx.sent.push(TalkSend::PlayerTalk(info));
+}
+
+/// Java `TalkHandlerMoveBall.handle`: `/move_ball <direction> <distance>` from the ball's
+/// square (direction mirrored for the away coach); a missing ball, an unknown direction or a
+/// bad number end it silently (Java catches the exception).
+fn move_ball(ctx: &mut TalkContext<'_>, _team: &Team, commands: &[String]) {
+    let Some(start) = ctx.game.field_model.ball_coordinate else { return };
+    let Some(mut direction) = commands.get(1).and_then(|s| ffb_model::enums::Direction::from_name(s)) else { return };
+    if from_away_coach(ctx) {
+        direction = direction.transform();
+    }
+    let Some(Ok(distance)) = commands.get(2).map(|s| s.parse::<i32>()) else { return };
+    let info = super::talk_handler_set_ball::TalkHandlerSetBall::move_ball_to_coordinate(ctx.game, start.step(direction, distance));
+    ctx.sent.push(TalkSend::PlayerTalk(info));
+}
+
+/// Java `TalkHandlerSetPlayer.handle`: `/set_player <nr> x y`, then `movePlayerToCoordinate`.
+fn set_player(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
+    let Some(player_id) = commands.get(1).and_then(|s| s.parse::<i32>().ok()).and_then(|nr| team.player_by_nr(nr)).map(|p| p.id.clone()) else { return };
+    let (Some(Ok(x)), Some(Ok(y))) = (commands.get(2).map(|s| s.parse::<i32>()), commands.get(3).map(|s| s.parse::<i32>())) else { return };
+    let mut coordinate = ffb_model::types::FieldCoordinate::new(x, y);
+    if from_away_coach(ctx) {
+        coordinate = coordinate.transform();
+    }
+    let info = super::talk_handler_set_player::TalkHandlerSetPlayer::move_player_to_coordinate(ctx.game, &player_id, coordinate);
+    push_player_talks(ctx, &info);
+}
+
+/// `movePlayerToCoordinate` sends each line as its own `sendPlayerTalk`; the Rust helper joins
+/// them with a newline.
+fn push_player_talks(ctx: &mut TalkContext<'_>, info: &str) {
+    for line in info.split('\n') {
+        ctx.sent.push(TalkSend::PlayerTalk(line.to_string()));
+    }
+}
+
+/// Java `TalkHandlerMovePlayer.handle`: `/move_player <nr> <direction> <distance>` from the
+/// player's square, then `movePlayerToCoordinate`.
+fn move_player(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
+    let Some(player_id) = commands.get(1).and_then(|s| s.parse::<i32>().ok()).and_then(|nr| team.player_by_nr(nr)).map(|p| p.id.clone()) else { return };
+    let Some(start) = ctx.game.field_model.player_coordinate(&player_id) else { return };
+    let Some(mut direction) = commands.get(2).and_then(|s| ffb_model::enums::Direction::from_name(s)) else { return };
+    if from_away_coach(ctx) {
+        direction = direction.transform();
+    }
+    let Some(Ok(distance)) = commands.get(3).map(|s| s.parse::<i32>()) else { return };
+    let info = super::talk_handler_set_player::TalkHandlerSetPlayer::move_player_to_coordinate(ctx.game, &player_id, start.step(direction, distance));
+    push_player_talks(ctx, &info);
 }
 
 /// Java `TalkHandlerActivated.handle`.
@@ -251,12 +408,40 @@ fn used_actions(game: &mut Game, team: &Team, commands: &[String]) -> Vec<String
 struct TeamCommand {
     base: TalkHandler,
     adapter: Box<dyn CommandAdapter + Send + Sync>,
-    run: fn(&mut Game, &Team, &[String]) -> Vec<String>,
+    run: TeamRun,
     /// The handler ends with its own `syncGameModel` (all but ReRoll and UsedActions).
     syncs: bool,
 }
 
+type GameRun = fn(&mut Game, &Team, &[String]) -> Vec<String>;
+type CtxRun = fn(&mut TalkContext<'_>, &Team, &[String]);
+
+/// A handler body that only edits the game and returns `sendPlayerTalk` lines, or one that
+/// needs the session as well and pushes its sends itself.
+enum TeamRun {
+    Game(GameRun),
+    Ctx(CtxRun),
+}
+
 impl TeamCommand {
+    fn test_ctx(command: &str, threshold: usize, run: CtxRun) -> Self {
+        let mut c = Self::test(command, threshold, |_, _, _| Vec::new());
+        c.run = TeamRun::Ctx(run);
+        c
+    }
+
+    fn live_per_team_ctx(command: &str, threshold: usize, run: CtxRun) -> Self {
+        let mut c = Self::live_per_team(command, threshold, |_, _, _| Vec::new());
+        c.run = TeamRun::Ctx(run);
+        c
+    }
+
+    fn live_identity_ctx(command: &str, threshold: usize, run: CtxRun) -> Self {
+        let mut c = Self::live_identity(command, threshold, |_, _, _| Vec::new());
+        c.run = TeamRun::Ctx(run);
+        c
+    }
+
     fn new(
         command: &str,
         threshold: usize,
@@ -264,11 +449,11 @@ impl TeamCommand {
         client: Client,
         environment: Environment,
         privileges: &[Privilege],
-        run: fn(&mut Game, &Team, &[String]) -> Vec<String>,
+        run: GameRun,
     ) -> Self {
         let commands = adapter.decorate_commands(std::iter::once(command.to_string()).collect());
         let base = TalkHandler::new(commands, threshold, client, environment, privileges.iter().copied().collect());
-        Self { base, adapter, run, syncs: true }
+        Self { base, adapter, run: TeamRun::Game(run), syncs: true }
     }
 
     fn without_own_sync(mut self) -> Self {
@@ -296,8 +481,13 @@ impl TalkCommand for TeamCommand {
     fn run(&self, ctx: &mut TalkContext<'_>, commands: &[String]) -> Result<(), String> {
         // Java `commandAdapter.determineTeam(game, sessionManager, session, commands)`.
         let team = self.adapter.determine_team(ctx.game, ctx.session_manager, ctx.session, commands)?.clone();
-        for info in (self.run)(ctx.game, &team, commands) {
-            ctx.sent.push(TalkSend::PlayerTalk(info));
+        match self.run {
+            TeamRun::Game(run) => {
+                for info in run(ctx.game, &team, commands) {
+                    ctx.sent.push(TalkSend::PlayerTalk(info));
+                }
+            }
+            TeamRun::Ctx(run) => run(ctx, &team, commands),
         }
         ctx.sync |= self.syncs;
         Ok(())

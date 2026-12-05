@@ -791,8 +791,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     classes), Weather, UsedActions: 16 handlers. Activated parsed the flag with Rust's
     case-sensitive `parse::<bool>`; Java's `Boolean.parseBoolean` ignores case (fixed). Tests:
     `/prone`, Turn Test v Live and their requirements, `/set_activated TRUE`, `/set_rerolls`
-    clamp. **Left:** Box, Injury, SetBall, MoveBall, SetPlayer, MovePlayer, Skill, Stat,
-    TurnMode, Card, Prayer, Option, Roll, Redeploy, Playing, ResetState.
+    clamp. **12-05, second chunk:** Stat, Skill, SetBall, MoveBall, SetPlayer, MovePlayer
+    (12 more). Stat / Skill send the changed player with `sendAddPlayer`
+    (`server_game_sync::send_add_player`, factored out of the Raise Dead path; the clients'
+    copy now replaces an existing player as Java's `ClientCommandHandlerAddPlayer` does).
+    Skill looked the skill up edition-blind and printed its class name; Java uses the game's
+    `SkillFactory.forName` and `Skill.getName()` (fixed: `/skill add Side_Step` is a skill in
+    bb2016, not in bb2025). The base talk helpers printed coordinates with `{:?}`; Java's
+    `FieldCoordinate.toString()` is "(x,y)" (fixed); SetPlayer's two state lines are two talks
+    in Java. Tests: `/stat`, `/skill` per edition, away-coach mirroring, `/set_player`
+    messages. **Left:** Box, Injury, TurnMode, Card, Prayer, Option, Roll, Redeploy, Playing,
+    ResetState.
 - [ ] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
   seed).
 - [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved
