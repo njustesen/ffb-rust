@@ -58,9 +58,8 @@ pub fn state_string(game: &Game) -> String {
     // `blitz_used` let a team blitz twice, and that was caught only INDIRECTLY, because the flag
     // happened to change which actions the agent was offered next.
     //
-    // `ttm_used`/`ktm_used` are deliberately absent: Java's `TurnData` exposes no accessor for them
-    // and `TurnData.java` is engine code, not the co-editable harness. Must stay byte-identical with
-    // `ParityRunner.stateString`/`stateHash`.
+    // The other TurnData flags and counters are in the ` td` part (`turn_data_part`). Must stay
+    // byte-identical with `ParityRunner.stateString`/`stateHash`.
     let flags = |td: &crate::model::turn_data::TurnData| {
         format!("{}{}{}{}",
             td.blitz_used as u8, td.foul_used as u8, td.hand_over_used as u8, td.pass_used as u8)
@@ -82,6 +81,11 @@ pub fn state_string(game: &Game) -> String {
     s.push_str(&game.turn_data_home.apothecaries.to_string());
     s.push(',');
     s.push_str(&game.turn_data_away.apothecaries.to_string());
+    // FINISH_BACKLOG R2.1a: the rest of each team's TurnData. Must match ParityRunner.turnDataPart.
+    s.push_str(" td");
+    s.push_str(&turn_data_part(&game.turn_data_home));
+    s.push(',');
+    s.push_str(&turn_data_part(&game.turn_data_away));
     s.push_str(" k");
     match game.field_model.bomb_coordinate {
         None => s.push('-'),
@@ -215,6 +219,18 @@ fn acting_player_part(game: &Game) -> String {
     format!("?,{}{}", game.acting_player.current_move, acting_detail(game))
 }
 
+/// FINISH_BACKLOG R2.1a: `ttm ktm bomb secureTheBall punt reRollUsed coachBanned turnStarted
+/// firstTurnAfterKickoff` as bits, then `:singleUse:brilliantCoaching:pumpUpTheCrowd:showStar:
+/// wandering:plagueDoctors:leader`. Byte-identical with `ParityRunner.turnDataPart`.
+fn turn_data_part(td: &crate::model::turn_data::TurnData) -> String {
+    let bits: String = [td.ttm_used, td.ktm_used, td.bomb_used, td.secure_the_ball_used, td.punt_used,
+        td.reroll_used, td.coach_banned, td.turn_started, td.first_turn_after_kickoff]
+        .iter().map(|b| if *b { '1' } else { '0' }).collect();
+    format!("{}:{}:{}:{}:{}:{}:{}:{}", bits, td.single_use_rerolls, td.rerolls_brilliant_coaching_one_drive,
+        td.rerolls_pump_up_the_crowd_one_drive, td.reroll_show_star_one_drive, td.wandering_apothecaries,
+        td.plague_doctors, td.leader_state.name())
+}
+
 /// §Q2.8: `name:value:uses;...` of an InducementSet, sorted by name; `-` when empty.
 fn inducement_part(set: &crate::model::inducement_set::InducementSet) -> String {
     let mut parts: Vec<String> = set.get_inducements().iter()
@@ -293,6 +309,24 @@ mod tests {
         assert!(state_string(&g).contains(" ibribes:2:0;wizard:1:0,-"));
         let before = state_hash(&g);
         g.turn_data_home.inducement_set.use_one_of("wizard");
+        assert_ne!(state_hash(&g), before);
+    }
+
+    /// R2.1a: the rest of each team's TurnData is in the state (`ParityRunner.turnDataPart`, same
+    /// format): a Throw Team-Mate spent or a coach banned changes the hash.
+    #[test]
+    fn the_rest_of_the_turn_data_is_part_of_the_state() {
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        let td = |g: &Game| state_string(g).split(" td").nth(1).unwrap().split(' ').next().unwrap().to_string();
+        let home = td(&g).split(',').next().unwrap().to_string();
+        assert_eq!(home.split(':').count(), 8, "{home}");
+        assert_eq!(home.split(':').next().unwrap().len(), 9);
+        let before = state_hash(&g);
+        g.turn_data_home.ttm_used = true;
+        assert!(td(&g).starts_with('1'));
+        assert_ne!(state_hash(&g), before);
+        let before = state_hash(&g);
+        g.turn_data_away.coach_banned = true;
         assert_ne!(state_hash(&g), before);
     }
 

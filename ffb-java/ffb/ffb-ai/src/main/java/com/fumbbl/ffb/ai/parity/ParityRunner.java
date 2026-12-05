@@ -2651,9 +2651,29 @@ public class ParityRunner {
         pending.add(new PendingStep(stepIndex++, turn, half, active, hash, chosen));
     }
 
-    /** Per-team once-per-turn flags, fixed order: blitz, foul, hand-over, pass.
-     *  ttm/ktm are absent because TurnData exposes no accessor and it is engine code, not harness.
-     *  Must stay byte-identical with ffb-rust `state_hash.rs`. */
+    /** FINISH_BACKLOG R2.1a: the rest of a team's TurnData, as
+     *  `ttm ktm bomb secureTheBall punt reRollUsed coachBanned turnStarted firstTurnAfterKickoff`
+     *  bits, then `:singleUse:brilliantCoaching:pumpUpTheCrowd:showStar:wandering:plagueDoctors:leader`.
+     *  Must stay byte-identical with ffb-rust `state_hash.rs` `turn_data_part`. */
+    private static String turnDataPart(com.fumbbl.ffb.model.TurnData td) {
+        if (td == null) return "-";
+        StringBuilder sb = new StringBuilder();
+        for (boolean b : new boolean[] {td.isTtmUsed(), td.isKtmUsed(), td.isBombUsed(), td.isSecureTheBallUsed(),
+            td.isPuntUsed(), td.isReRollUsed(), td.isCoachBanned(), td.isTurnStarted(), td.isFirstTurnAfterKickoff()}) {
+            sb.append(b ? '1' : '0');
+        }
+        sb.append(':').append(td.getSingleUseReRolls())
+          .append(':').append(td.getReRollsBrilliantCoachingOneDrive())
+          .append(':').append(td.getReRollsPumpUpTheCrowdOneDrive())
+          .append(':').append(td.getReRollShowStarOneDrive())
+          .append(':').append(td.getWanderingApothecaries())
+          .append(':').append(td.getPlagueDoctors())
+          .append(':').append(td.getLeaderState() != null ? td.getLeaderState().getName() : "-");
+        return sb.toString();
+    }
+
+    /** Per-team once-per-turn flags, fixed order: blitz, foul, hand-over, pass (the other TurnData
+     *  flags are in `turnDataPart`). Must stay byte-identical with ffb-rust `state_hash.rs`. */
     private static String turnFlags(com.fumbbl.ffb.model.TurnData td) {
         if (td == null) return "0000";
         return (td.isBlitzUsed() ? "1" : "0")
@@ -2689,6 +2709,8 @@ public class ParityRunner {
         sb.append(" r").append(game.getTurnDataHome().getReRolls()).append(',').append(game.getTurnDataAway().getReRolls());
         // §Q1.3: apothecaries left (home,away) and the bomb square + moving flag. Must match state_hash.rs.
         sb.append(" o").append(game.getTurnDataHome().getApothecaries()).append(',').append(game.getTurnDataAway().getApothecaries());
+        // R2.1a: the rest of each team's TurnData. Must match state_hash.rs turn_data_part.
+        sb.append(" td").append(turnDataPart(game.getTurnDataHome())).append(',').append(turnDataPart(game.getTurnDataAway()));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));
@@ -2735,6 +2757,8 @@ public class ParityRunner {
         sb.append(" r").append(game.getTurnDataHome().getReRolls()).append(',').append(game.getTurnDataAway().getReRolls());
         // §Q1.3: apothecaries left (home,away) and the bomb square + moving flag. Must match state_hash.rs.
         sb.append(" o").append(game.getTurnDataHome().getApothecaries()).append(',').append(game.getTurnDataAway().getApothecaries());
+        // R2.1a: the rest of each team's TurnData. Must match state_hash.rs turn_data_part.
+        sb.append(" td").append(turnDataPart(game.getTurnDataHome())).append(',').append(turnDataPart(game.getTurnDataAway()));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));
