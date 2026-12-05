@@ -327,8 +327,14 @@ impl InjuryResult {
                     self.injury_context.apothecary_status = ApothecaryStatus::NoApothecary;
                     self.injury_context.serious_injury = None;
                     self.injury_context.serious_injury_decay = None;
-                    if let Some(defender_id) = self.injury_context.defender_id.clone() {
-                        crate::util::util_server_cards::UtilServerCards::deactivate_card_for_player(game, &defender_id);
+                    // Java InjuryResult :187-189: the card named by the property's enhancement
+                    // source (`getSource(ignoreFirstArmourBreak)`, Lucky Charm) is deactivated.
+                    let source = self.injury_context.defender_id.as_deref()
+                        .and_then(|id| game.player(id))
+                        .and_then(|p| p.get_source(ffb_model::model::property::named_properties::NamedProperties::IGNORE_FIRST_ARMOUR_BREAK))
+                        .map(str::to_string);
+                    if let Some(card) = source.and_then(|s| ffb_model::factory::card_factory::for_name_in(game.rules, &s).ok().flatten()) {
+                        crate::util::util_server_cards::UtilServerCards::deactivate_card(game, &card);
                     }
                 }
             }

@@ -459,6 +459,14 @@ impl Player {
         self.temporary_properties_map.retain(|(s, _)| s != source);
     }
 
+    /// Java `Player.getSource(ISkillProperty)` (:417-420): the first temporary-properties source
+    /// that holds `property` (a `NamedProperties` key), or None.
+    pub fn get_source(&self, property: &str) -> Option<&str> {
+        self.temporary_properties.iter()
+            .find(|(_, key)| key == property)
+            .map(|(source, _)| source.as_str())
+    }
+
     /// Java: Player.removeEnhancements(source) — remove all stat mods, properties AND skill
     /// grants for source.
     pub fn remove_enhancements(&mut self, source: &str) {

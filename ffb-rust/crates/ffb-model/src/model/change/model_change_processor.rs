@@ -472,6 +472,31 @@ pub fn java_add_card(game: &mut Game, player_id: Option<&str>, card: Option<&cra
     java_add_enhancement(player, rules, &card.name, &java_card_enhancements(&card.name, true))
 }
 
+/// Java `FieldModel.keepDeactivatedCard(player, card)` (:350-358): when the player holds cards,
+/// `player.addDeactivationEnhancements(card, ..)` = `addEnhancement(card.getName(),
+/// card.deactivationEnhancement(..))`, a no-op while the card's own name is still an active
+/// enhancement source (Gikta's activation +1 ST stays; its -1 ST never lands in Java).
+pub fn java_keep_deactivated_card(game: &mut Game, player_id: Option<&str>, card: Option<&crate::inducement::card::Card>) -> Result<(), String> {
+    let (Some(id), Some(card)) = (player_id, card) else { return Ok(()) };
+    if !game.field_model.player_cards.contains_key(id) {
+        return Ok(());
+    }
+    let rules = game.rules;
+    let Some(player) = player_mut(game, id) else { return Ok(()) };
+    java_add_enhancement(player, rules, &card.name, &java_card_enhancements(&card.name, false))
+}
+
+/// Java `FieldModel.removeCard(player, card)` (:360-373): out of the player's card set, and only
+/// when it was there `player.removeEnhancements(card)` (the card name as the source).
+pub fn java_remove_card(game: &mut Game, player_id: Option<&str>, card_name: &str) {
+    let Some(id) = player_id else { return };
+    if game.field_model.remove_card(id, card_name).is_some() {
+        if let Some(player) = player_mut(game, id) {
+            java_remove_enhancements(player, card_name);
+        }
+    }
+}
+
 /// Java `FieldModel.addCardEffect(player, effect)`: into the player's effect set, then
 /// `player.addTemporarySkills(effect.getName(), <the effect's skills>)` (the source key is
 /// created even for an effect without skills).

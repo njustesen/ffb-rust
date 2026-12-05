@@ -90,10 +90,11 @@ impl UtilServerCards {
             game.turn_data_away.inducement_set.activate_card_full(card.clone());
         }
 
+        // Java: `game.getFieldModel().addCard(player, pCard)` -- the player's card set AND
+        // `player.addActivationEnhancements(card, ..)` (the card's skills, properties, stat
+        // modifiers). A missing player is a no-op.
         if has_player_id {
-            if let Some(pid) = player_id {
-                game.field_model.add_card(pid, card.clone());
-            }
+            let _ = ffb_model::model::change::model_change_processor::java_add_card(game, player_id, Some(card));
         }
 
         let mut factory = CardHandlerFactory::new();
@@ -145,13 +146,16 @@ impl UtilServerCards {
             game.turn_data_away.inducement_set.deactivate_card(card_name);
         }
 
-        // Update field model: remove or keep card based on remains_in_play
+        // Java :107: `pStep.getResult().addReport(new ReportCardDeactivated(pCard))`.
+        game.report_list.add(ffb_model::report::report_card_deactivated::ReportCardDeactivated::new(card_name.to_string()));
+
+        // Java :113-117: keepDeactivatedCard (deactivation enhancements) or removeCard (the
+        // card's enhancements removed).
         if card.is_remains_in_play() {
-            if let Some(pid) = &player_id {
-                game.field_model.keep_deactivated_card(pid, card_name);
-            }
-        } else if let Some(pid) = &player_id {
-            game.field_model.remove_card(pid, card_name);
+            let _ = ffb_model::model::change::model_change_processor::java_keep_deactivated_card(
+                game, player_id.as_deref(), Some(&card));
+        } else {
+            ffb_model::model::change::model_change_processor::java_remove_card(game, player_id.as_deref(), card_name);
         }
 
         // Call handler cleanup
@@ -529,5 +533,75 @@ mod tests {
         let events = UtilServerCards::deactivate_while_holding_ball(&mut game);
         // p1 has ball, so card should NOT be deactivated
         assert_eq!(events.len(), 0);
+    }
+
+    fn catalog(name: &str) -> Card {
+        ffb_model::factory::card_factory::card_in(Rules::Bb2016, name).unwrap().unwrap()
+    }
+
+    /// Java `activateCard` -> `FieldModel.addCard` -> `player.addActivationEnhancements` (the
+    /// card's skills, bb2016 `Cards.java` :75-83); `deactivateCard` reports ReportCardDeactivated
+    /// (:107) and `removeCard` takes the card's enhancements away again (:116,
+    /// `FieldModel.removeCard` :369-370).
+    #[test]
+    fn a_played_card_grants_its_skills_and_deactivation_removes_them() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::report::report_id::ReportId;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        add_player(&mut game, true, "p1", FieldCoordinate::new(5, 5));
+        game.turn_data_home.inducement_set.add_available_card("Beguiling Bracers");
+        let card = catalog("Beguiling Bracers");
+        UtilServerCards::activate_card(&mut game, &mut GameRng::new(0), &card, true, Some("p1"));
+        let p = game.player("p1").unwrap();
+        assert!(p.has_skill(SkillId::BoneHead) && p.has_skill(SkillId::HypnoticGaze) && p.has_skill(SkillId::SideStep));
+        UtilServerCards::deactivate_card(&mut game, "Beguiling Bracers");
+        assert!(game.report_list.has_report(ReportId::CARD_DEACTIVATED));
+        let p = game.player("p1").unwrap();
+        assert!(!p.has_skill(SkillId::BoneHead) && !p.has_skill(SkillId::SideStep));
+        assert!(game.field_model.find_player_with_card("Beguiling Bracers").is_none());
+    }
+
+    /// Gikta's Strength of da Bear remains in play: `keepDeactivatedCard` (:114) adds the
+    /// deactivation enhancement through `Player.addEnhancement`, which is a no-op while the card's
+    /// own name is still an active source -- so in Java the +1 ST stays and the -1 never lands.
+    #[test]
+    fn gikta_keeps_its_card_and_its_strength_after_deactivation() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        add_player(&mut game, true, "p1", FieldCoordinate::new(5, 5));
+        game.turn_data_home.inducement_set.add_available_card("Gikta's Strength of da Bear");
+        let card = catalog("Gikta's Strength of da Bear");
+        let st = game.player("p1").unwrap().strength_with_modifiers();
+        UtilServerCards::activate_card(&mut game, &mut GameRng::new(0), &card, true, Some("p1"));
+        assert_eq!(game.player("p1").unwrap().strength_with_modifiers(), st + 1);
+        UtilServerCards::deactivate_card(&mut game, "Gikta's Strength of da Bear");
+        assert_eq!(game.player("p1").unwrap().strength_with_modifiers(), st + 1);
+        assert!(game.field_model.find_player_with_card("Gikta's Strength of da Bear").is_some());
+    }
+
+    /// `InjuryResult.handleIgnoringArmourBreaks` (:183-190): Lucky Charm's ignoreFirstArmourBreak
+    /// turns a broken armour into PRONE and deactivates the card named by the property's source
+    /// (`getSource`, `CardFactory.forName`). Rust found the card through a handler, and Lucky
+    /// Charm has none, so the charm was never used up.
+    #[test]
+    fn lucky_charm_is_used_up_by_the_first_armour_break() {
+        use ffb_model::enums::PS_PRONE;
+        use ffb_model::model::property::named_properties::NamedProperties;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        add_player(&mut game, true, "p1", FieldCoordinate::new(5, 5));
+        game.turn_data_home.inducement_set.add_available_card("Lucky Charm");
+        let card = catalog("Lucky Charm");
+        UtilServerCards::activate_card(&mut game, &mut GameRng::new(0), &card, true, Some("p1"));
+        assert!(game.player("p1").unwrap().has_skill_property(NamedProperties::IGNORE_FIRST_ARMOUR_BREAK));
+        let mut ir = crate::injury_result::InjuryResult::new();
+        ir.injury_context.defender_id = Some("p1".into());
+        ir.injury_context.armor_broken = true;
+        ir.injury_context.armor_roll = Some([6, 6]);
+        assert!(ir.handle_ignoring_armour_breaks(&mut game));
+        assert_eq!(ir.injury_context.injury.map(|s| s.base()), Some(PS_PRONE));
+        assert!(!game.turn_data_home.inducement_set.is_active("Lucky Charm"));
+        assert!(!game.player("p1").unwrap().has_skill_property(NamedProperties::IGNORE_FIRST_ARMOUR_BREAK));
     }
 }

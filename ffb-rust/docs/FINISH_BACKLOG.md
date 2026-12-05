@@ -784,9 +784,16 @@ cards, option switches), with the mechanic counted in both engines.
     and leaves with END_INDUCEMENT_PHASE false. Agents still decline cards (R3.5d). Tests
     `an_available_card_is_offered_in_its_phase_only`, `a_chosen_card_pushes_the_card_sequence`.
     Smoke 20/20.
-  - [ ] **R3.5c Activation and deactivation**: `activate_card` / `deactivate_card` apply the
-    enhancements, ReportCardDeactivated, until-used deactivation (Lucky Charm,
-    `InjuryResult.java:189`), duration expiry, `keep_deactivated_card`.
+  - [x] **R3.5c Activation and deactivation** (2026-12-05): `activate_card` goes through
+    `java_add_card` (FieldModel.addCard + the activation enhancements); `deactivate_card` adds
+    ReportCardDeactivated (Java :107) and calls the new `java_keep_deactivated_card` (Java's
+    `addEnhancement` no-op while the card's source is active: Gikta keeps +1 ST) or
+    `java_remove_card` (the enhancements removed). Lucky Charm is used up by the card named by
+    the property's source (`Player::get_source`, Java InjuryResult :187-189), in both InjuryResult
+    copies; Rust found it through a handler and Lucky Charm has none. Duration expiry already
+    ran through `deactivate_cards`. Tests `a_played_card_grants_its_skills_and_deactivation_
+    removes_them`, `gikta_keeps_its_card_and_its_strength_after_deactivation`,
+    `lucky_charm_is_used_up_by_the_first_armour_break`. Smoke 20/20.
   - [ ] **R3.5d Harness fixed hands**: `FFB_CARDS=<name,...>` hands both teams the cards before
     kick-off (both harnesses), one card / target rule in both agents; gate per card.
   - [ ] **R3.5e Buy and draw**: CardDeck + drawCard over the declaration order (JD-003), agents

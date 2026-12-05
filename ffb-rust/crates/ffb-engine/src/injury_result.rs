@@ -272,10 +272,17 @@ impl InjuryResult {
         if has_property {
             self.injury_context.armor_broken = false;
             self.injury_context.injury = Some(PlayerState::new(PS_PRONE));
-            // Java: UtilServerCards.deactivateCard(gameState, player) — deactivate Force Shield
-            if let Some(defender_id) = self.injury_context.defender_id.clone() {
-                use crate::util::util_server_cards::UtilServerCards;
-                UtilServerCards::deactivate_card_for_player(game, &defender_id);
+            // Java :187-189: `String source = pDefender.getSource(ignoreFirstArmourBreak); Card
+            // card = CardFactory.forName(source); UtilServerCards.deactivateCard(pStep, card)` --
+            // the card that granted the property (Lucky Charm), found by its enhancement source.
+            // Rust looked the card up through a handler's allowsPlayer, and Lucky Charm has no
+            // handler, so it was never deactivated.
+            let source = self.injury_context.defender_id.as_deref()
+                .and_then(|id| game.player(id))
+                .and_then(|p| p.get_source(NamedProperties::IGNORE_FIRST_ARMOUR_BREAK))
+                .map(str::to_string);
+            if let Some(card) = source.and_then(|s| ffb_model::factory::card_factory::for_name_in(game.rules, &s).ok().flatten()) {
+                crate::util::util_server_cards::UtilServerCards::deactivate_card(game, &card);
             }
             return true;
         }
