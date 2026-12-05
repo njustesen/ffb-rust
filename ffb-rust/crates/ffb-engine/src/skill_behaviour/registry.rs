@@ -169,7 +169,6 @@ impl SkillRegistry {
         use crate::skill_behaviour::bb2025::{
             animosity_behaviour::AnimosityBehaviour,
             bombardier_behaviour::BombardierBehaviour,
-            shadowing_behaviour::ShadowingBehaviour,
         };
         // BB2020-specific implementations
         use crate::skill_behaviour::bb2020::{
@@ -209,7 +208,7 @@ impl SkillRegistry {
         DumpOffBehaviour::register_into(&mut reg);
         FoulAppearanceBehaviour::register_into(&mut reg);
         crate::skill_behaviour::mixed::jump_up_behaviour::JumpUpBehaviour::register_into(&mut reg);
-        ShadowingBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2020::shadowing_behaviour::ShadowingBehaviour::register_into(&mut reg);
         UnchannelledFuryBehaviour::register_into(&mut reg);
         // Java has its own `skillbehaviour/bb2020/SneakyGitBehaviour` (@RulesCollection BB2020)
         // whose StepEjectPlayer modifier is byte-identical to the BB2025 one — it is the ONLY
@@ -252,7 +251,6 @@ impl SkillRegistry {
         use crate::skill_behaviour::bb2025::{
             bombardier_behaviour::BombardierBehaviour,
             foul_appearance_behaviour::FoulAppearanceBehaviour,
-            shadowing_behaviour::ShadowingBehaviour,
             tentacles_behaviour::TentaclesBehaviour,
         };
         // BB2016-specific implementations
@@ -287,7 +285,7 @@ impl SkillRegistry {
         DumpOffBehaviour::register_into(&mut reg);
         FoulAppearanceBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::jump_up_behaviour::JumpUpBehaviour::register_into(&mut reg);
-        ShadowingBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2016::shadowing_behaviour::ShadowingBehaviour::register_into(&mut reg);
         StabBehaviour::register_into(&mut reg);
         TakeRootBehaviour::register_into(&mut reg);
         TentaclesBehaviour::register_into(&mut reg);

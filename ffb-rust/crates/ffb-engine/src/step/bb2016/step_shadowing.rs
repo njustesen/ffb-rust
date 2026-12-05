@@ -1,14 +1,9 @@
-use ffb_model::enums::{ReRollSource, SkillId, TurnMode};
+use ffb_model::enums::TurnMode;
 use ffb_model::model::game::Game;
 use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
-use ffb_model::util::util_player::UtilPlayer;
 use crate::action::Action;
-use crate::dice_interpreter::DiceInterpreter;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_reroll};
-use ffb_model::report::bb2016::report_tentacles_shadowing_roll::ReportTentaclesShadowingRoll;
-use crate::util::util_server_player_move::UtilServerPlayerMove;
 
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.StepShadowing +
 /// inline of com.fumbbl.ffb.server.skillbehaviour.bb2016.ShadowingBehaviour.
@@ -30,7 +25,8 @@ pub enum ShadowingStatus {
     Failure,
 }
 
-pub struct StepShadowing {
+/// Java `StepShadowing.StepState` plus the re-roll fields.
+pub struct StepShadowingState {
     /// Java: state.status
     pub status: ShadowingStatus,
     /// Java: state.defenderPosition
@@ -47,7 +43,7 @@ pub struct StepShadowing {
     pub re_roll_source: Option<String>,
 }
 
-impl StepShadowing {
+impl StepShadowingState {
     pub fn new() -> Self {
         Self {
             status: ShadowingStatus::None,
@@ -59,123 +55,43 @@ impl StepShadowing {
             re_roll_source: None,
         }
     }
+}
 
-    fn restore_defender(&self, game: &mut Game) {
-        // Java: if (state.defenderPosition != null) { defender = getPlayer(defenderPosition); setDefenderId(..) }
-        if let Some(def_pos) = self.defender_position {
-            let defender_at_pos = game.field_model.player_at(def_pos).cloned();
-            game.defender_id = defender_at_pos;
-        }
+impl Default for StepShadowingState {
+    fn default() -> Self { Self::new() }
+}
+
+/// Java `StepShadowing`: holds the state, read and written by the edition's ShadowingBehaviour.
+pub struct StepShadowing {
+    pub state: StepShadowingState,
+}
+
+impl std::ops::Deref for StepShadowing {
+    type Target = StepShadowingState;
+    fn deref(&self) -> &StepShadowingState { &self.state }
+}
+
+impl std::ops::DerefMut for StepShadowing {
+    fn deref_mut(&mut self) -> &mut StepShadowingState { &mut self.state }
+}
+
+/// What the hooks see: the step's state, and the outcome they decide.
+pub struct StepShadowingHookState {
+    pub state: StepShadowingState,
+    pub outcome: Option<StepOutcome>,
+}
+
+impl StepShadowing {
+    pub fn new() -> Self {
+        Self { state: StepShadowingState::new() }
     }
 
-    /// Java `bb2016.ShadowingBehaviour.handleExecuteStepHook`, line for line. BB2016 Shadowing is
-    /// an ESCAPE roll by the DODGER: 2d6 against `8 + shadowerMA - dodgerMA`, re-rolled (if at
-    /// all) by the ACTING player under `SHADOWING_ESCAPE`. `usingShadowing` stays `true` unless
-    /// the escape succeeds, so a failed escape that is not (or cannot be) re-rolled means the
-    /// shadower follows.
+    /// Java: `getGameState().executeStepHooks(this, state)`.
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        let mut do_next_step = true;
-        let do_shadowing = !self.using_diving_tackle
-            && game.turn_mode != TurnMode::KickoffReturn
-            && game.turn_mode != TurnMode::PassBlock;
-        let actor_id = game.acting_player.player_id.clone().unwrap_or_default();
-
-        if do_shadowing && self.coordinate_from.is_some() && self.using_shadowing.is_none() {
-            let coord_from = self.coordinate_from.unwrap();
-            let mut shadowers: Vec<String> = UtilPlayer::find_adjacent_opposing_players_with_skill(
-                game, &actor_id, coord_from, SkillId::Shadowing, true,
-            ).into_iter().cloned().collect();
-            // UtilPlayer.filterThrower
-            if let Some(ref tid) = game.thrower_id.clone() {
-                shadowers.retain(|id| id != tid);
-            }
-            // UtilPlayer.filterAttackerAndDefender during DUMP_OFF
-            if game.turn_mode == TurnMode::DumpOff {
-                if let Some(ref aid) = game.acting_player.player_id.clone() {
-                    shadowers.retain(|id| id != aid);
-                }
-                if let Some(ref did) = game.defender_id.clone() {
-                    shadowers.retain(|id| id != did);
-                }
-            }
-            if !shadowers.is_empty() {
-                return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::PlayerChoice {
-                    eligible_players: shadowers,
-                    reason: "SHADOWING".into(),
-                    descriptions: vec![],
-                });
-            }
-            self.using_shadowing = Some(false);
-        }
-
-        if do_shadowing && self.coordinate_from.is_some() && self.using_shadowing.is_some() {
-            do_next_step = true;
-            let defender = game.defender_id.clone().filter(|d| game.player(d).is_some());
-            if self.using_shadowing == Some(true) {
-                if let Some(defender_id) = defender {
-                    let mut roll_shadowing = true;
-                    let is_escape_reroll = self.re_rolled_action.as_deref() == Some("SHADOWING_ESCAPE");
-                    if is_escape_reroll {
-                        match self.re_roll_source.clone() {
-                            Some(source_str) => {
-                                let source = ReRollSource::new(source_str.as_str());
-                                if !use_reroll(game, &source, &actor_id, rng) {
-                                    roll_shadowing = false;
-                                }
-                            }
-                            None => roll_shadowing = false,
-                        }
-                    }
-                    if roll_shadowing {
-                        // DiceRoller.rollShadowingEscape() = rollDice(2, 6)
-                        let roll_escape = [rng.d6(), rng.d6()];
-                        let defender_ma = game.player(&defender_id).map(|p| p.movement_with_modifiers()).unwrap_or(0);
-                        let actor_ma = game.player(&actor_id).map(|p| p.movement_with_modifiers()).unwrap_or(0);
-                        let successful = DiceInterpreter::is_shadowing_escape_successful(&roll_escape, defender_ma, actor_ma);
-                        let minimum_roll = DiceInterpreter::minimum_roll_shadowing_escape(defender_ma, actor_ma);
-                        let re_rolled = is_escape_reroll && self.re_roll_source.is_some();
-                        game.report_list.add(ReportTentaclesShadowingRoll::new(
-                            "Shadowing".into(),
-                            defender_id.clone(),
-                            roll_escape.to_vec(),
-                            successful,
-                            minimum_roll,
-                            re_rolled,
-                        ));
-                        if successful {
-                            self.using_shadowing = Some(false);
-                        } else if !is_escape_reroll {
-                            // askForReRollIfAvailable(gameState, actingPlayer.getPlayer(), SHADOWING_ESCAPE, ..)
-                            if let Some(prompt) = ask_for_reroll_if_available_for(
-                                game, Some(actor_id.as_str()), "SHADOWING_ESCAPE", minimum_roll, false)
-                            {
-                                self.re_rolled_action = Some("SHADOWING_ESCAPE".into());
-                                if let ffb_model::prompts::AgentPrompt::ReRollOffer { ref source, .. } = prompt {
-                                    self.re_roll_source = Some(source.name.clone());
-                                }
-                                return StepOutcome::cont().with_prompt(prompt);
-                            }
-                        }
-                    }
-                }
-            }
-            if do_next_step && self.using_shadowing == Some(true) {
-                // updatePlayerAndBallPosition(defender, coordinateFrom) + updateMoveSquares
-                if let (Some(defender_id), Some(coord)) = (game.defender_id.clone(), self.coordinate_from) {
-                    let has_ball = UtilPlayer::has_ball(game, &defender_id);
-                    game.field_model.set_player_coordinate(&defender_id, coord);
-                    if has_ball {
-                        game.field_model.ball_coordinate = Some(coord);
-                    }
-                    UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
-                }
-            }
-        }
-
-        if do_next_step {
-            self.restore_defender(game);
-        }
-        StepOutcome::next()
+        let mut hs = StepShadowingHookState { state: std::mem::take(&mut self.state), outcome: None };
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::Shadowing, &mut hs);
+        self.state = hs.state;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 

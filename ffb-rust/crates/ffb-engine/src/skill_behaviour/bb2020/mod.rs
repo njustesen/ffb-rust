@@ -9,6 +9,7 @@ pub mod grab_behaviour;
 pub mod monstrous_mouth_behaviour;
 pub mod piling_on_behaviour;
 pub mod really_stupid_behaviour;
+pub mod shadowing_behaviour;
 pub mod side_step_behaviour;
 pub mod sneaky_git_behaviour;
 pub mod stand_firm_behaviour;
