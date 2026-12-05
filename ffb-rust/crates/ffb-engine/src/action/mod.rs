@@ -170,6 +170,11 @@ pub enum Action {
     /// skill (Halfling Luck, Thinking Man's Troll). The driver applies it as an accepted re-roll
     /// whose source is that skill (`Game::command_re_roll_source`).
     UseSkillReRoll { skill_id: SkillId },
+    /// Java `ClientCommandUseReRoll(reRolledAction, source)` with a source that is neither the
+    /// team re-roll nor a skill: bb2025's Team Mascot, Mascot TRR, Pro TRR, Pro Mascot, Pro
+    /// Mascot TRR (`ReRollSources`, by name). The driver applies it as an accepted re-roll whose
+    /// source is that one (`Game::command_re_roll_source`).
+    UseNamedReRoll { source: String },
     /// Use (or decline) the apothecary on an injured player.
     UseApothecary { player_id: PlayerId, use_apothecary: bool },
     /// Use a bribe to avoid ejection.

@@ -44,6 +44,25 @@ impl UtilServerInducementUse {
     pub fn use_one(value: i32, already_used: &mut i32) -> bool {
         Self::use_inducement(value, already_used, 1)
     }
+
+    /// Java `useInducement(InducementType, int, InducementSet)` on the set itself: the
+    /// inducement of that type, when it has `nr_of_uses` left, gets them added to its uses and
+    /// is put back (`addInducement`, which notifies the model); false when there is none or
+    /// too few uses are left.
+    pub fn use_inducement_in_set(
+        type_id: &str,
+        nr_of_uses: i32,
+        inducement_set: &mut ffb_model::model::inducement_set::InducementSet,
+    ) -> bool {
+        match inducement_set.get(type_id) {
+            Some(mut inducement) if inducement.get_value() - inducement.get_uses() >= nr_of_uses => {
+                inducement.set_uses(inducement.get_uses() + nr_of_uses);
+                inducement_set.add_inducement(inducement);
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Default for UtilServerInducementUse {

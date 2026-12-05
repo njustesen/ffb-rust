@@ -1835,6 +1835,10 @@ impl DriverGameState {
                     Some(ffb_model::enums::ReRollSource::new(format!("{:?}", skill_id)));
                 Action::UseReRoll { use_reroll: true }
             }
+            Action::UseNamedReRoll { source } => {
+                self.game.command_re_roll_source = Some(ffb_model::enums::ReRollSource::new(source));
+                Action::UseReRoll { use_reroll: true }
+            }
             other => other,
         };
         let mut outcome = entry.step.handle_command(&action, &mut self.game, &mut self.rng);

@@ -1331,12 +1331,15 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
         // Java AbstractStepWithReRoll CLIENT_USE_RE_ROLL: `reRollSource` (null = decline). The
         // steps record "TRR" when they offer, so a team re-roll is `UseReRoll`; a skill source
         // goes through `UseSkillReRoll` (the driver hands the skill to `use_reroll`, as for
-        // CLIENT_USE_SKILL). §Q4.1: every source decoded to a plain team re-roll. Sources the
-        // engine has no path for yet (Team Mascot / Mascot TRR / Pro TRR ...) are refused rather
-        // than spent as a team re-roll.
+        // CLIENT_USE_SKILL). §Q4.1: every source decoded to a plain team re-roll. bb2025's Mascot
+        // and Pro combinations (RollMechanic.useReRoll :309-381) go by name; anything else is
+        // refused rather than spent as a team re-roll.
         AnyClientCommand::ClientUseReRoll(r) => match r.re_roll_source {
             None => Ok(Action::UseReRoll { use_reroll: false }),
             Some(name) if name == "Team ReRoll" || name == "TRR" => Ok(Action::UseReRoll { use_reroll: true }),
+            Some(name) if matches!(name.as_str(), "Team Mascot" | "Mascot TRR" | "Pro TRR" | "Pro Mascot" | "Pro Mascot TRR") => {
+                Ok(Action::UseNamedReRoll { source: name })
+            }
             Some(name) => match parse_skill_id(&name) {
                 Some(skill_id) => Ok(Action::UseSkillReRoll { skill_id }),
                 None => Err(DecodeError::NotImplemented(format!("re-roll source {name}"))),
@@ -1731,6 +1734,9 @@ mod tests {
         assert!(matches!(r, Ok(Action::UseSkillReRoll { skill_id: SkillId::Dodge })), "{r:?}");
         let r = decode(serde_json::json!({"netCommandId": "clientUseReRoll", "reRolledAction": "dodge",
             "reRollSource": "Mascot TRR"}), TeamSide::Home);
+        assert!(matches!(&r, Ok(Action::UseNamedReRoll { source }) if source == "Mascot TRR"), "{r:?}");
+        let r = decode(serde_json::json!({"netCommandId": "clientUseReRoll", "reRolledAction": "dodge",
+            "reRollSource": "Bribery and Corruption"}), TeamSide::Home);
         assert!(r.is_err(), "{r:?}");
     }
 

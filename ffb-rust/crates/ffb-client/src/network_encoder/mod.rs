@@ -298,6 +298,8 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
 
         // Mixed-edition multi-block / player-choice actions
         Action::UseReRollForTarget { .. } => None,
+        // This encoder's `ClientUseReRoll` has no source field to name the Mascot / Pro source.
+        Action::UseNamedReRoll { .. } => None,
         Action::LordOfChaosChoice { player_id } => {
             player_id.map(|id| ClientCommand::ClientPlayerChoice(ClientPlayerChoice { player_id: id }))
         }

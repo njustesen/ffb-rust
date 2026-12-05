@@ -675,11 +675,99 @@ pub fn use_reroll_with_events(
     // `Game::command_re_roll_source`); Java's step holds that source, Rust's holds "TRR".
     let chosen = game.command_re_roll_source.take();
     let re_roll_source = chosen.as_ref().unwrap_or(re_roll_source);
-    // Check if source is a team re-roll (TRR).
-    // Java: ReRollSource.hasProperty(ReRollProperty.TRR) etc.
-    if re_roll_source.name == "TRR"
-        || re_roll_source.name == "BRILLIANT_COACHING"
-        || re_roll_source.name == "MASCOT"
+    let name = re_roll_source.name.clone();
+    let mut events = Vec::new();
+    // Java RollMechanic.useReRoll: `teamReRoll = TEAM_RE_ROLL == reRollSource` ("TRR" is Rust's
+    // tag for TEAM_RE_ROLL).
+    let mut team_re_roll = name == "TRR" || name == "BRILLIANT_COACHING";
+    // Java bb2025 RollMechanic.useReRoll :306-326: the Team Mascot (sources MASCOT and
+    // MASCOT_TRR exist only in bb2025's mechanic). A failed Mascot TRR falls back to the team
+    // re-roll when the bank holds one.
+    let mascot_type = mascot_inducement_type(game);
+    if mascot_type.is_some() && (name == "Team Mascot" || name == "Mascot TRR") {
+        let mascot_roll = rng.d6();
+        let successful = mascot_roll >= MASCOT_MINIMUM_ROLL;
+        let fallback = !successful && name == "Mascot TRR" && game.turn_data().rerolls > 0;
+        use_mascot(game, rng, &mut events, mascot_roll, successful, fallback, mascot_type.as_deref().unwrap_or_default());
+        if successful {
+            let (ok, event) = loner_roll(game, player_id, rng);
+            events.extend(event);
+            return (ok, events);
+        } else if !fallback {
+            return (false, events);
+        }
+        team_re_roll = true;
+    }
+    if team_re_roll {
+        let (ok, team_events) = use_team_re_roll(game, re_roll_source, player_id, rng);
+        events.extend(team_events);
+        return (ok, events);
+    }
+    let (ok, other_events) = use_pro_or_skill_re_roll(game, re_roll_source, player_id, rng, mascot_type);
+    events.extend(other_events);
+    (ok, events)
+}
+
+/// Java `RollMechanic.useReRoll`'s Pro roll: `proRoll = rollSkill(); successful =
+/// isSkillRollSuccessful(proRoll, minimumProRoll()); addReport(ReportReRoll(PRO, successful,
+/// proRoll))`.
+fn pro_roll(game: &mut Game, player_id: &str, rng: &mut GameRng) -> bool {
+    let roll = rng.d6();
+    let minimum = crate::mechanic::roll_mechanic_for(game.rules).minimum_pro_roll();
+    let successful = crate::dice_interpreter::DiceInterpreter::is_skill_roll_successful(roll, minimum);
+    game.report_list.add(ffb_model::report::report_re_roll::ReportReRoll::new(
+        Some(player_id.to_string()),
+        ReRollSource::new("Pro"),
+        successful,
+        roll,
+    ));
+    successful
+}
+
+/// Java bb2025 `RollMechanic.MASCOT_MINIMUM_ROLL` (:72).
+const MASCOT_MINIMUM_ROLL: i32 = 4;
+
+/// Java bb2025 `useReRoll` :306-307: the acting team's CONDITIONAL_REROLL inducement (Team
+/// Mascot) when it has uses left. Only bb2025's mechanic has it.
+fn mascot_inducement_type(game: &Game) -> Option<String> {
+    if game.rules != ffb_model::enums::Rules::Bb2025 {
+        return None;
+    }
+    let set = &game.turn_data().inducement_set;
+    let mascot_type = set.for_usage(ffb_model::inducement::usage::Usage::CONDITIONAL_REROLL)?.to_string();
+    set.has_uses_left(&mascot_type).then_some(mascot_type)
+}
+
+/// Java bb2025 `RollMechanic.useMascot` (:404-414): report the roll; the use is spent unless
+/// the roll succeeded and the Team Captain saved it.
+fn use_mascot(
+    game: &mut Game,
+    rng: &mut GameRng,
+    events: &mut Vec<ffb_model::events::GameEvent>,
+    mascot_roll: i32,
+    successful: bool,
+    fallback: bool,
+    mascot_type: &str,
+) {
+    let team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+    game.report_list.add(ffb_model::report::bb2025::report_mascot_used::ReportMascotUsed::new(
+        team_id, MASCOT_MINIMUM_ROLL, mascot_roll, successful, fallback,
+    ));
+    if !successful || !check_team_captain(game, rng, events) {
+        crate::util::util_server_inducement_use::UtilServerInducementUse::use_inducement_in_set(
+            mascot_type, 1, &mut game.turn_data_mut().inducement_set,
+        );
+    }
+}
+
+/// Java `RollMechanic.useTeamReRoll` (bb2025 :432-450) and the other editions' team re-roll:
+/// spend from the bank, report the source, then the Loner roll.
+fn use_team_re_roll(
+    game: &mut Game,
+    re_roll_source: &ReRollSource,
+    player_id: &str,
+    rng: &mut GameRng,
+) -> (bool, Vec<ffb_model::events::GameEvent>) {
     {
         // `reroll_used` is set by Java in exactly ONE place -- `bb2016/RollMechanic`'s
         // `updateTurnDataAfterReRollUsage`, which is a two-line method whose whole body is
@@ -772,34 +860,66 @@ pub fn use_reroll_with_events(
         }
     }
 
+}
+
+/// Java `RollMechanic.useReRoll` past the team re-roll: the Pro branch (a source whose skill is
+/// Pro: PRO, and in bb2025 PRO_TRR / PRO_MASCOT / PRO_MASCOT_TRR, whose superior is PRO), then
+/// any other skill source.
+fn use_pro_or_skill_re_roll(
+    game: &mut Game,
+    re_roll_source: &ReRollSource,
+    player_id: &str,
+    rng: &mut GameRng,
+    mascot_type: Option<String>,
+) -> (bool, Vec<ffb_model::events::GameEvent>) {
     // Java `RollMechanic.useReRoll`, PRO branch (all three editions): spending Pro is itself a
     // roll. `successful = canRerollOncePerTurn && !playerState.hasUsedPro()`; only then mark
     // usedPro, roll the skill die against `minimumProRoll()` and report `ReportReRoll(PRO,
     // successful, roll)`. Afterwards the skill is marked used on the acting player. Rust sent Pro
     // down the generic skill branch below -- no die, no usedPro bit, a roll-less report -- which
     // stayed invisible until an agent first accepted a block Pro re-roll (BACKLOG §K item 6).
-    if re_roll_source.name == "Pro" {
+    let name = re_roll_source.name.as_str();
+    let pro_combination = game.rules == ffb_model::enums::Rules::Bb2025
+        && matches!(name, "Pro TRR" | "Pro Mascot" | "Pro Mascot TRR");
+    if name == "Pro" || pro_combination {
         use ffb_model::model::property::named_properties::NamedProperties;
+        let mut events = Vec::new();
         let state = game.field_model.player_state(player_id).unwrap_or_default();
         let pro_skill = game.player(player_id)
             .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_REROLL_ONCE_PER_TURN));
         let mut successful = pro_skill.is_some() && !state.has_used_pro();
         if successful {
             game.field_model.set_player_state(player_id, state.change_used_pro(true));
-            let roll = rng.d6();
-            let minimum = crate::mechanic::roll_mechanic_for(game.rules).minimum_pro_roll();
-            successful = roll >= minimum;
-            game.report_list.add(ffb_model::report::report_re_roll::ReportReRoll::new(
-                Some(player_id.to_string()),
-                ReRollSource::new("Pro"),
-                successful,
-                roll,
-            ));
+            successful = pro_roll(game, player_id, rng);
+            // Java bb2025 :343-381: a failed Pro roll on a combined source tries the Mascot,
+            // then the team re-roll; each success re-rolls Pro. These paths return before the
+            // skill is marked used.
+            if !successful && pro_combination {
+                let pro_mascot = matches!(name, "Pro Mascot" | "Pro Mascot TRR") && mascot_type.is_some();
+                if pro_mascot {
+                    let mascot_roll = rng.d6();
+                    let mascot_ok = mascot_roll >= MASCOT_MINIMUM_ROLL;
+                    let fallback = !mascot_ok && name == "Pro Mascot TRR" && game.turn_data().rerolls > 0;
+                    use_mascot(game, rng, &mut events, mascot_roll, mascot_ok, fallback, mascot_type.as_deref().unwrap_or_default());
+                    if mascot_ok {
+                        let (loner_ok, event) = loner_roll(game, player_id, rng);
+                        events.extend(event);
+                        return (loner_ok && pro_roll(game, player_id, rng), events);
+                    } else if !fallback {
+                        return (false, events);
+                    }
+                }
+                if matches!(name, "Pro TRR" | "Pro Mascot TRR") {
+                    let (team_ok, team_events) = use_team_re_roll(game, &ReRollSource::new("TRR"), player_id, rng);
+                    events.extend(team_events);
+                    return (team_ok && pro_roll(game, player_id, rng), events);
+                }
+            }
         }
         if let Some(skill) = pro_skill {
             crate::step::util_server_steps::mark_skill_used(game, player_id, skill);
         }
-        return (successful, Vec::new());
+        return (successful, events);
     }
 
     // Skill-based re-roll: mark the skill as used.
@@ -855,6 +975,96 @@ pub fn use_reroll_with_events(
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod mascot_tests {
+    use super::*;
+    use ffb_model::enums::{ReRollSource, Rules};
+    use ffb_model::inducement::inducement::Inducement;
+    use ffb_model::inducement::usage::Usage;
+    use ffb_model::report::report_id::ReportId;
+    use ffb_model::util::rng::GENERAL_DICE_CATEGORY;
+
+    /// A bb2025 game, home acting, one Team Mascot use and `rerolls` team re-rolls.
+    fn game(rerolls: i32) -> Game {
+        let mut g = Game::new(
+            crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0),
+            Rules::Bb2025,
+        );
+        g.home_playing = true;
+        g.turn_data_home.rerolls = rerolls;
+        g.turn_data_home.inducement_set.add_inducement(Inducement::new("teamMascot", 1, vec![Usage::CONDITIONAL_REROLL]));
+        g
+    }
+
+    fn rng(dice: &[i32]) -> GameRng {
+        let mut r = GameRng::new(0);
+        dice.iter().for_each(|d| r.add_test_roll(GENERAL_DICE_CATEGORY, *d));
+        r
+    }
+
+    fn mascot_uses(g: &Game) -> i32 {
+        g.turn_data_home.inducement_set.get("teamMascot").map(|i| i.get_uses()).unwrap_or(-1)
+    }
+
+    /// RollMechanic.useReRoll :309-321: a Mascot roll of 4+ re-rolls (then Loner), the use is
+    /// spent (no Team Captain), the bank untouched, ReportMascotUsed written.
+    #[test]
+    fn a_successful_mascot_re_rolls_and_spends_the_mascot() {
+        let mut g = game(2);
+        let ok = use_reroll(&mut g, &ReRollSource::new("Team Mascot"), "p1", &mut rng(&[4]));
+        assert!(ok);
+        assert_eq!(mascot_uses(&g), 1);
+        assert_eq!(g.turn_data_home.rerolls, 2);
+        assert!(g.report_list.has_report(ReportId::MASCOT_USED));
+    }
+
+    /// :315-322: a failed Team Mascot is no re-roll; a failed Mascot TRR with a re-roll in the
+    /// bank falls back to the team re-roll.
+    #[test]
+    fn a_failed_mascot_trr_falls_back_to_the_team_re_roll() {
+        let mut g = game(1);
+        assert!(!use_reroll(&mut g, &ReRollSource::new("Team Mascot"), "p1", &mut rng(&[3])));
+        assert_eq!((mascot_uses(&g), g.turn_data_home.rerolls), (1, 1));
+
+        let mut g = game(1);
+        assert!(use_reroll(&mut g, &ReRollSource::new("Mascot TRR"), "p1", &mut rng(&[3])));
+        assert_eq!((mascot_uses(&g), g.turn_data_home.rerolls), (1, 0));
+        assert!(g.report_list.has_report(ReportId::RE_ROLL));
+
+        let mut g = game(0);
+        assert!(!use_reroll(&mut g, &ReRollSource::new("Mascot TRR"), "p1", &mut rng(&[3])));
+    }
+
+    /// :334-381: Pro first; a failed Pro roll on PRO_TRR spends the team re-roll and rolls Pro
+    /// again.
+    #[test]
+    fn pro_trr_spends_the_team_re_roll_after_a_failed_pro_roll() {
+        use ffb_model::enums::{PlayerState, SkillId, PS_STANDING};
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut g = game(1);
+        g.team_home.players.push(ffb_model::model::player::Player {
+            id: "pro".into(), name: "pro".into(), nr: 1,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::Pro, value: None }],
+            ..Default::default()
+        });
+        g.field_model.set_player_state("pro", PlayerState::new(PS_STANDING));
+        let ok = use_reroll(&mut g, &ReRollSource::new("Pro TRR"), "pro", &mut rng(&[1, 5]));
+        assert!(ok);
+        assert_eq!(g.turn_data_home.rerolls, 0);
+        assert!(g.field_model.player_state("pro").unwrap().has_used_pro());
+    }
+
+    /// Only bb2025's mechanic knows the Mascot: elsewhere the source is no skill, no re-roll.
+    #[test]
+    fn no_mascot_outside_bb2025() {
+        let mut g = game(1);
+        g.rules = Rules::Bb2020;
+        assert!(!use_reroll(&mut g, &ReRollSource::new("Team Mascot"), "p1", &mut rng(&[6])));
+        assert_eq!(mascot_uses(&g), 0);
+    }
+}
 
 #[cfg(test)]
 mod tests {

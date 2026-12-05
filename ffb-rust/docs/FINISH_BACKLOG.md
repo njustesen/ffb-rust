@@ -740,7 +740,24 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   only logs it); dialogs never produced (BlockRollPartialReRoll, BuyInducements, Journeymen,
   PilingOn, TeamSetup, UseIgors, UseMortuaryAssistant); the 31 ModelChange kinds; Mascot and Pro
   re-roll sources refused; hired stars and mercenaries not forwarded (`serverAddPlayer` /
-  `serverRemovePlayer`, factory `:1299`); `ServerCommandModelSync.transform(rules)`.
+  `serverRemovePlayer`, factory `:1299`); `ServerCommandModelSync.transform(rules)`. Split
+  12-05 after checking each claim:
+  - [x] **R5.2b Mascot and Pro sources** (12-05). Not only refused at the server: the engine
+    had no Mascot at all ("MASCOT" counted as a team re-roll; no source of that name exists).
+    Ported bb2025 `RollMechanic.useReRoll` :306-381 (Team Mascot and Mascot TRR with the
+    fallback to the team re-roll, `useMascot` with the Team Captain save, Pro TRR / Pro Mascot
+    / Pro Mascot TRR after a failed Pro roll) and `UtilServerInducementUse.useInducement` on
+    the set; `useTeamReRoll` is its own function as in Java. The server decodes the five names
+    to `Action::UseNamedReRoll`. Tests from the Java (four in `mascot_tests`, the decode);
+    smoke 15/15, seeds 1000051-1000065.
+  - [ ] **R5.2c** StepInitSelecting's deselect (`StepInitSelecting.java:144-190`): the
+    committed-selection branch shows `DialogConfirmEndActionParameter` and skips; Rust ends the
+    action in every case and has none of the un-committed restores (blitz-used reset, old
+    state, Incorporeal). A command-flow change: vampire and negatrait mirrors in all three
+    editions as gate. (Punt direction / distance were already in, through
+    `show_skill_re_roll_dialog`; the claim was stale.)
+  - [ ] **R5.2d** the dialogs never produced, the ModelChange kinds, hired stars and
+    mercenaries forwarded, `ServerCommandModelSync.transform(rules)`.
 - [x] **R5.3 Turn timer.** `util/util_server_timer.rs` is three no-ops: turn timer, timeout
   possible, illegal procedure, time in the game state. Split 12-05 (25 Java call sites in 17
   files), closed 12-05 (a, b, c):
