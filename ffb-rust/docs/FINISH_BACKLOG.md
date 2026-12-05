@@ -2404,23 +2404,23 @@ stay red in `verdicts.log` until then and do not hold up cert16.
 
 ### 2026-12-05 R3 afternoon
 
-- R3.1 () bb2016 Multiple Block in both agents (Log above).
-- R3.2a () the coverage-bias branches that already existed, recorded. R3.2c E13: no
+- R3.1 (`9ef82e1b3`) bb2016 Multiple Block in both agents (Log above).
+- R3.2a (`4cce4cb53`) the coverage-bias branches that already existed, recorded. R3.2c E13: no
   Throw / Kick Team-Mate declaration without an adjacent throwable team-mate, both heuristics.
-- R3.2d () Diving Catch declared under the bias. Engine: bb2020 / bb2025
+- R3.2d (`1f26f3752`) Diving Catch declared under the bias. Engine: bb2020 / bb2025
   StepCatchScatterThrowIn took one diver and kept home as control team when both teams declared
   (Java :143-164); the bb2020 / bb2025 Hail Mary hook emitted no PassRoll event (EVENTS red).
-- R3.2e () Pile Driver declined under the bias.
-- R3.2f () Blood Lust change under the bias. Engine: a changed action owed the
+- R3.2e (`6693d976e`) Pile Driver declined under the bias.
+- R3.2f (`340de152b`) Blood Lust change under the bias. Engine: a changed action owed the
   deferred move-stack discard and ate the vampire's path (Block -> Move, Blitz -> Move); bb2025
   StepEndBlocking handed the action to the Move sequence (Java :241 passes none). Harness clears
   the answered Blood Lust dialog (Java never hides it; DIALOG_LOOP_CLEARED on bb2020 blitzes).
-- R3.3a () Charge players chosen. R3.3c () kick-off Blitz turns played:
+- R3.3a (`990cea979`) Charge players chosen. R3.3c (`a17464896`) kick-off Blitz turns played:
   both harnesses' turn guards lifted for TurnMode BLITZ under the bias, the runner logs turn-0
   activations. Engine: bb2016 StepBlitzTurn lost its label; StepEndMoving in all three editions
   passed its field where Java passes endPlayerAction = true (Blitz! activation count missing
   after a turnover).
-- R3.3d () Quick Snap played. Engine: handleQuickSnap ported 1:1 in bb2025 and
+- R3.3d (`e5efc43eb`) Quick Snap played. Engine: handleQuickSnap ported 1:1 in bb2025 and
   bb2020 (waits, TRAP_DOOR re-push, exhausted reports); ActivationsCount arguments swapped.
 - Every item: workspace tests, gates with and without the bias on fresh seeds, all green before
   the commit; jars r25 ... r32 deleted as superseded (r33 current).
