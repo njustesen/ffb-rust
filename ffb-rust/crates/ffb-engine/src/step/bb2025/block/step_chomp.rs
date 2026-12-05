@@ -45,6 +45,15 @@ impl StepChomp {
 impl Step for StepChomp {
     fn id(&self) -> StepId { StepId::Chomp }
 
+    /// Java `toJsonValue` (:118-123) after AbstractStepWithReRoll's keys: USING_CHOMP,
+    /// GOTO_LABEL_ON_END.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("usingChomp".into(), self.using_chomp.into());
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

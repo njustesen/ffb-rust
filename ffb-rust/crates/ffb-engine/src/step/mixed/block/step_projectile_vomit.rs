@@ -196,6 +196,15 @@ impl StepProjectileVomit {
 impl Step for StepProjectileVomit {
     fn id(&self) -> StepId { StepId::ProjectileVomit }
 
+    /// Java `toJsonValue` (:152-158) after AbstractStepWithReRoll's keys: GOTO_LABEL_ON_SUCCESS,
+    /// GOTO_LABEL_ON_FAILURE, USING_VOMIT (a Java Boolean the block sequence always sets).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll.json_fields(obj);
+        obj.insert("gotoLabelOnSuccess".into(), crate::step::step_json::label(&self.goto_label_on_success));
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+        obj.insert("usingVomit".into(), self.using_vomit.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

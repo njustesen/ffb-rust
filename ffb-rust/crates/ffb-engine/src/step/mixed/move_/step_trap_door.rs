@@ -277,6 +277,17 @@ impl WithPublished for StepOutcome {
 impl Step for StepTrapDoor {
     fn id(&self) -> StepId { StepId::TrapDoor }
 
+    /// Java `toJsonValue` (:161-167) after AbstractStepWithReRoll's keys: PLAYER_ID,
+    /// THROWN_PLAYER_HAS_BALL (Boolean, absent while null), PLAYER_WAS_PUSHED.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll_state.json_fields(obj);
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        if let Some(v) = self.thrown_player_has_ball {
+            obj.insert("thrownPlayerHasBall".into(), v.into());
+        }
+        obj.insert("playerWasPushed".into(), self.player_was_pushed.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -89,6 +89,31 @@ impl Default for StepDauntless {
 impl Step for StepDauntless {
     fn id(&self) -> StepId { StepId::Dauntless }
 
+    /// Java `toJsonValue` (:89-100) after AbstractStepWithReRoll's keys: USING_STAB, STATUS
+    /// when set, USING_CHAINSAW, USING_VOMIT, USING_BREATHE_FIRE, USING_CHOMP. The five are
+    /// Java Booleans, absent while null; Rust keeps them as `bool`. The first four arrive with the
+    /// block's parameters and are written; usingChomp, never published to this step in the
+    /// sequences seen, is written only when true.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        let s = &self.state;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, s.re_rolled_action.as_deref(),
+            s.re_roll_source.as_deref(), None);
+        obj.insert("usingStab".into(), s.using_stab.into());
+        if let Some(status) = s.status {
+            obj.insert("status".into(), match status {
+                DauntlessStatus::WaitingForSkillUse => "WAITING_FOR_SKILL_USE",
+                DauntlessStatus::SkillChoiceYes => "SKILL_CHOICE_YES",
+                DauntlessStatus::SkillChoiceNo => "SKILL_CHOICE_NO",
+            }.into());
+        }
+        obj.insert("usingChainsaw".into(), s.using_chainsaw.into());
+        obj.insert("usingVomit".into(), s.using_vomit.into());
+        obj.insert("usingBreatheFire".into(), s.using_breathe_fire.into());
+        if s.using_chomp {
+            obj.insert("usingChomp".into(), true.into());
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

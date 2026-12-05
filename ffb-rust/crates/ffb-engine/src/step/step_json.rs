@@ -38,6 +38,12 @@ pub fn strings(v: Option<&[String]>) -> Value {
     v.map(|v| Value::Array(v.iter().map(|s| Value::from(s.as_str())).collect())).unwrap_or(Value::Null)
 }
 
+/// An int array that Java holds as null until it is filled (`JsonIntArrayOption`): Rust's empty
+/// vector is written as null.
+pub fn ints_or_null(v: &[i32]) -> Value {
+    if v.is_empty() { Value::Null } else { Value::Array(v.iter().map(|i| Value::from(*i)).collect()) }
+}
+
 /// A Skill as Java writes it (`JsonEnumWithNameOption`: the edition's `getName()`), `null` when
 /// unset.
 pub fn skill(rules: ffb_model::enums::Rules, s: Option<ffb_model::enums::SkillId>) -> Value {

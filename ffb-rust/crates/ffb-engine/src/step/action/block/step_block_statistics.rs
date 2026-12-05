@@ -28,6 +28,11 @@ impl Default for StepBlockStatistics {
 impl Step for StepBlockStatistics {
     fn id(&self) -> StepId { StepId::BlockStatistics }
 
+    /// Java `toJsonValue` (:99-103): NUMBER (increment).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("number".into(), self.increment.into());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

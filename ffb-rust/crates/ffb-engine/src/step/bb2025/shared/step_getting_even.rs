@@ -37,6 +37,15 @@ impl Default for StepGettingEven {
 impl Step for StepGettingEven {
     fn id(&self) -> StepId { StepId::GettingEven }
 
+    /// Java `toJsonValue` (:103-108) after AbstractStepWithReRoll's keys: PLAYER_ID, KEYWORD
+    /// (`keyword.getName()`; the keyword is a mandatory init parameter).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("keyword".into(), self.keyword_name.as_deref().into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

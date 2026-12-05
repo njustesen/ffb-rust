@@ -45,6 +45,22 @@ impl StepBlockChoice {
 impl Step for StepBlockChoice {
     fn id(&self) -> StepId { StepId::BlockChoice }
 
+    /// Java `toJsonValue` (:231-245).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnDodge".into(), step_json::label(&self.goto_label_on_dodge));
+        obj.insert("gotoLabelOnJuggernaut".into(), step_json::label(&self.goto_label_on_juggernaut));
+        obj.insert("gotoLabelOnPushback".into(), step_json::label(&self.goto_label_on_pushback));
+        obj.insert("nrOfDice".into(), self.nr_of_dice.into());
+        obj.insert("blockRoll".into(), step_json::ints_or_null(&self.block_roll));
+        obj.insert("diceIndex".into(), (self.dice_index as i64).into());
+        obj.insert("blockResult".into(), self.block_result.map(|r| r.name()).into());
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_defender_state));
+        obj.insert("suppressExtraEffectHandling".into(), self.suppress_extra_effect_handling.into());
+        obj.insert("showNameInReport".into(), self.show_name_in_report.into());
+        obj.insert("blockRollId".into(), self.block_roll_id.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

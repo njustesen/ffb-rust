@@ -70,6 +70,11 @@ impl Default for StepBothDown {
 impl Step for StepBothDown {
     fn id(&self) -> StepId { StepId::BothDown }
 
+    /// Java `toJsonValue` (:88-92): OLD_DEFENDER_STATE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.old_defender_state));
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

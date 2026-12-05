@@ -2364,17 +2364,18 @@ mod tests {
     #[test]
     fn step_json_writes_the_java_keys() {
         const NOT_PORTED: &[&str] = &[
-            "applyKickoffResult", "blockBallAndChain", "blockChainsaw", "blockChoice", "blockDodge",
-            "blockRoll", "blockStatistics", "bothDown", "breatheFire", "bribes", "chomp", "dauntless",
-            "divingTackle", "dropDivingTackler", "dropFallingPlayers", "dumpOff", "ejectPlayer",
-            "endBlocking", "endFouling", "endMoving", "endPassing", "fallDown", "followup",
-            "foulAppearance", "gettingEven", "goForIt", "hailMaryPass", "handOver", "hypnoticGaze",
-            "intercept", "juggernaut", "kickoff", "kickoffAnimation", "kickoffResultRoll",
-            "kickoffReturn", "kickoffScatterRoll", "leap", "missedPass", "move", "moveBallAndChain",
-            "moveDodge", "mvp", "pass", "pickUp", "projectileVomit", "pushback", "receiveChoice",
+            "applyKickoffResult", "bribes", "divingTackle", "dropDivingTackler", "ejectPlayer",
+            "endFouling", "endMoving", "endPassing", "fallDown", "foulAppearance", "goForIt",
+            "hailMaryPass", "handOver", "hypnoticGaze", "intercept", "kickoff", "kickoffAnimation",
+            "kickoffResultRoll", "kickoffReturn", "kickoffScatterRoll", "leap", "missedPass", "move",
+            "moveBallAndChain", "moveDodge", "mvp", "pass", "pickUp", "receiveChoice",
             "removeTargetSelectionState", "selectBlitzTarget", "selectBlitzTargetEnd", "setup",
-            "shadowing", "stab", "swarming", "tentacles", "touchback", "trapDoor", "trickster",
-            "wrestle",
+            "shadowing", "swarming", "tentacles", "touchback",
+        ];
+        // Keys of Java `Boolean` fields (JsonBooleanOption skips a null): present in every dumped
+        // instance because the sequence had set them, absent in a step fresh from the factory.
+        const BOOLEAN_OBJECTS: &[(&str, &str)] = &[
+            ("stab", "usingStab"), // StepStab.StepState.usingStab
         ];
         let table: serde_json::Value = serde_json::from_str(include_str!("java_step_json_keys.json")).unwrap();
         let mut problems = Vec::new();
@@ -2393,7 +2394,8 @@ mod tests {
                 let mut obj = serde_json::Map::new();
                 make_step_for(id, rules).json_fields(rules, &mut obj);
                 let written: std::collections::BTreeSet<&str> = obj.keys().map(|k| k.as_str()).collect();
-                let missing: Vec<&&str> = always.difference(&written).collect();
+                let missing: Vec<&&str> = always.difference(&written)
+                    .filter(|k| !BOOLEAN_OBJECTS.contains(&(name.as_str(), **k))).collect();
                 let extra: Vec<&&str> = written.iter().filter(|k| !always.contains(*k) && !sometimes.contains(*k)).collect();
                 if NOT_PORTED.contains(&name.as_str()) {
                     if missing.is_empty() && extra.is_empty() {

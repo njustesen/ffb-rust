@@ -88,6 +88,17 @@ impl Default for StepJuggernaut {
 impl Step for StepJuggernaut {
     fn id(&self) -> StepId { StepId::Juggernaut }
 
+    /// Java `toJsonValue` (:106-112): USING_JUGGERNAUT (Boolean, absent while null),
+    /// OLD_DEFENDER_STATE, GOTO_LABEL_ON_SUCCESS.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        let s = &self.state;
+        if let Some(using) = s.using_juggernaut {
+            obj.insert("usingJuggernaut".into(), using.into());
+        }
+        obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(s.old_defender_state));
+        obj.insert("gotoLabelOnSuccess".into(), crate::step::step_json::label(&s.goto_label_on_success));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

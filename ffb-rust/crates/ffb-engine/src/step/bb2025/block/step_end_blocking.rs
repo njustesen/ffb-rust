@@ -93,6 +93,36 @@ impl Default for StepEndBlocking {
 impl Step for StepEndBlocking {
     fn id(&self) -> StepId { StepId::EndBlocking }
 
+    /// Java `toJsonValue` (:456-478). USING_PILE_DRIVER, USING_HIT_AND_RUN and
+    /// USING_PUTRID_REGURGITATION are Booleans, absent while null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("defenderPushed".into(), self.defender_pushed.into());
+        obj.insert("usingStab".into(), self.using_stab.into());
+        obj.insert("playerIds".into(), step_json::strings(Some(&self.knocked_down_players)));
+        obj.insert("playerId".into(), self.target_player_id.as_deref().into());
+        obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
+        obj.insert("allowSecondBlockAction".into(), self.allow_second_block_action.into());
+        for (key, value) in [("usingPileDriver", self.use_pile_driver), ("usingHitAndRun", self.use_hit_and_run)] {
+            if let Some(v) = value {
+                obj.insert(key.into(), v.into());
+            }
+        }
+        obj.insert("usingVomit".into(), self.using_vomit.into());
+        if let Some(v) = self.use_putrid_regurgitation {
+            obj.insert("usingPutridRegurgitation".into(), v.into());
+        }
+        obj.insert("addBlockDieHandled".into(), self.add_block_die_handled.into());
+        obj.insert("playerAction".into(), self.bloodlust_action.map(|a| a.name()).into());
+        obj.insert("usingBreatheFire".into(), self.using_breathe_fire.into());
+        obj.insert("usingChomp".into(), self.using_chomp.into());
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_defender_state));
+        obj.insert("playerIdsHit".into(), step_json::strings(Some(&self.targets_regular_multi_block)));
+        obj.insert("checkForgo".into(), self.check_forgo.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

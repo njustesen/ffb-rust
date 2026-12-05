@@ -49,6 +49,24 @@ impl Default for StepFollowup {
 impl Step for StepFollowup {
     fn id(&self) -> StepId { StepId::Followup }
 
+    /// Java `toJsonValue` (:217-226): COORDINATE_FROM, DEFENDER_POSITION, USING_FEND,
+    /// FOLLOWUP_CHOICE, OLD_DEFENDER_STATE, USING_TAUNT (the three Booleans absent while null).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_from));
+        obj.insert("defenderPosition".into(), step_json::coordinate(self.defender_position));
+        if let Some(v) = self.using_skill_preventing_follow_up {
+            obj.insert("usingFend".into(), v.into());
+        }
+        if let Some(v) = self.followup_choice {
+            obj.insert("followupChoice".into(), v.into());
+        }
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_defender_state));
+        if let Some(v) = self.using_skill_forcing_follow_up {
+            obj.insert("usingTaunt".into(), v.into());
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -48,6 +48,18 @@ impl Default for StepWrestle {
 impl Step for StepWrestle {
     fn id(&self) -> StepId { StepId::Wrestle }
 
+    /// Java `toJsonValue` (:69-75): USING_WRESTLE_ATTACKER / _DEFENDER (Booleans, absent while
+    /// null), PLAYER_STATE_OLD.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        if let Some(using) = self.using_wrestle_attacker {
+            obj.insert("usingWrestleAttacker".into(), using.into());
+        }
+        if let Some(using) = self.using_wrestle_defender {
+            obj.insert("usingWrestleDefender".into(), using.into());
+        }
+        obj.insert("playerStateOld".into(), crate::step::step_json::player_state(self.old_defender_state));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
