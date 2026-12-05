@@ -6367,14 +6367,48 @@ public class ParityRunner {
             if (team != game.getTeamHome() && System.getenv("FFB_HIRE_SAME_STAR") == null) {
                 java.util.Collections.reverse(stars);
             }
+            List<String> hiredStars = new ArrayList<>();
             for (com.fumbbl.ffb.model.RosterPosition pos : stars) {
                 boolean pair = com.fumbbl.ffb.util.StringTool.isProvided(pos.getTeamWithPositionId());
                 if (!pair && pos.getCost() <= hires.left && freeSlots > 0) {
-                    hires.starPlayerPositionIds = new String[] { pos.getId() };
+                    hiredStars.add(pos.getId());
                     hires.left -= pos.getCost();
                     freeSlots--;
                     break;
                 }
+            }
+            // R3.4b: then one star PAIR, the client's pair rule (StarPlayerTableModel :75-98): both
+            // rows together, summed gold within the gold left, more than one free slot, room under
+            // the star maximum (a pair counts once). Same order. random_agent.rs mirrors it.
+            int starsMax = com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
+                com.fumbbl.ffb.option.GameOptionId.INDUCEMENT_STARS_MAX);
+            int checked = hiredStars.size();
+            for (com.fumbbl.ffb.model.RosterPosition pos : stars) {
+                String partnerId = pos.getTeamWithPositionId();
+                if (!com.fumbbl.ffb.util.StringTool.isProvided(partnerId)) {
+                    continue;
+                }
+                com.fumbbl.ffb.model.RosterPosition partner = null;
+                for (com.fumbbl.ffb.model.RosterPosition p : stars) {
+                    if (partnerId.equals(p.getId())) {
+                        partner = p;
+                        break;
+                    }
+                }
+                if (partner == null) {
+                    continue;
+                }
+                int pairCost = pos.getCost() + partner.getCost();
+                if (pairCost <= hires.left && freeSlots > 1 && checked < starsMax) {
+                    hiredStars.add(pos.getId());
+                    hiredStars.add(partner.getId());
+                    hires.left -= pairCost;
+                    freeSlots -= 2;
+                    break;
+                }
+            }
+            if (!hiredStars.isEmpty()) {
+                hires.starPlayerPositionIds = hiredStars.toArray(new String[0]);
             }
         }
 

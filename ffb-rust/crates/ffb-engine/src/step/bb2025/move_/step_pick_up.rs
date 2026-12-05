@@ -8,7 +8,7 @@ use crate::dice_interpreter::DiceInterpreter;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
 use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_reroll};
 use ffb_mechanics::modifiers::pickup_modifier_factory::PickupModifierFactory;
 use ffb_mechanics::modifiers::pickup_context::PickupContext;
 
@@ -292,8 +292,14 @@ impl StepPickUp {
                 }
             }
 
-            // TRR offer
-            if let Some(prompt) = ask_for_reroll_if_available(game, "PICKUP", minimum_roll, false) {
+            // TRR offer. Java :256 calls the PLAYER overload
+            // `askForReRollIfAvailable(gameState, player, PICK_UP, minimumRoll, false)`, which looks
+            // no skill up by action: under Secure the Ball (which skips the skill re-roll, :251) the
+            // acting-player overload found the thrower's Sure Hands and raised a bb2025 offer with no
+            // team re-roll left (R3.4, human v orc bb2025 seed 1004056: two sampler draws Java never
+            // spends).
+            let pid = player_id.clone();
+            if let Some(prompt) = ask_for_reroll_if_available_for(game, pid.as_deref(), "PICKUP", minimum_roll, false) {
                 self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
                 self.roll = 0; // reset so the re-roll gets a fresh d6
                 return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);
@@ -563,6 +569,28 @@ mod tests {
         if let StepParameter::EndPlayerAction(v) = published[0] {
             assert!(v, "EndPlayerAction should be true");
         }
+    }
+
+    /// Java StepPickUp :251-260: under Secure the Ball the player's PICK_UP skill (Sure Hands) is
+    /// not used, and the re-roll question goes through the PLAYER overload, which adds no
+    /// action-keyed skill -- so with no team re-roll there is no dialog and the pick-up fails.
+    #[test]
+    fn secure_the_ball_with_sure_hands_and_no_team_re_roll_asks_nothing() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 0;
+        add_player_at_ball(&mut game, "p1");
+        if let Some(p) = game.team_home.player_mut("p1") {
+            p.extra_skills.push(ffb_model::model::skill_def::SkillWithValue::new(ffb_model::enums::SkillId::SureHands));
+        }
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::SecureTheBall);
+        let mut step = StepPickUp::new("fail".into());
+        step.roll = 1;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.prompt.is_none(), "no re-roll offer, got {:?}", out.prompt);
+        assert_eq!(out.action, StepAction::GotoLabel);
     }
 
     #[test]

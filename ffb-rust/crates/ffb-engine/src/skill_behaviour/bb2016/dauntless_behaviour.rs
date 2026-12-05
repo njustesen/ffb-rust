@@ -67,10 +67,11 @@ fn execute(game: &mut Game, rng: &mut GameRng, hs: &mut StepDauntlessHookState) 
     let less_strength_than_defender = attacker_strength < defender_strength;
     let uses_special_blocking_rules = game.player(&player_id)
         .is_some_and(|p| p.has_skill_property(NamedProperties::MAKES_STRENGTH_TEST_OBSOLETE));
-    // Java: UtilCards.hasSkill(actingPlayer, skill) -- an unused Dauntless.
-    let has_dauntless = game.player(&player_id)
-        .is_some_and(|p| p.has_skill(SkillId::Dauntless) && !p.used_skills.contains(&SkillId::Dauntless))
-        && !game.acting_player.used_skills.contains(&SkillId::Dauntless);
+    // Java: UtilCards.hasSkill(actingPlayer, skill) (UtilCards :61-66 -> :21-27) -- the player HAS
+    // the skill, used or not (`hasUnusedSkill` is the other method). The successful roll's
+    // `markSkillUsed` does not stop the Frenzy second block from rolling again; Rust skipped it
+    // (R3.4, skaven v dwarf bb2016 seed 1004202: Java's second dauntlessRoll, Rust's none).
+    let has_dauntless = game.player(&player_id).is_some_and(|p| p.has_skill(SkillId::Dauntless));
 
     if has_dauntless && less_strength_than_defender && !st.using_stab && !uses_special_blocking_rules {
         let mut do_dauntless = true;
@@ -182,5 +183,18 @@ mod tests {
         let mut g = game(2, 4, PlayerAction::Block);
         StepDauntless::new().start(&mut g, &mut GameRng::new(seed_for_d6(6)));
         assert!(crate::step::util_server_steps::acting_skill_used(&g, "att", SkillId::Dauntless));
+    }
+
+    /// Java bb2016 DauntlessBehaviour:54 `UtilCards.hasSkill(actingPlayer, skill)` ignores usage,
+    /// so the Frenzy second block (a fresh StepDauntless, Dauntless already marked used) rolls
+    /// again.
+    #[test]
+    fn a_used_dauntless_still_rolls_on_the_second_block() {
+        let mut g = game(2, 4, PlayerAction::Block);
+        StepDauntless::new().start(&mut g, &mut GameRng::new(seed_for_d6(6)));
+        assert!(crate::step::util_server_steps::acting_skill_used(&g, "att", SkillId::Dauntless));
+        let mut rng = GameRng::new(seed_for_d6(6));
+        StepDauntless::new().start(&mut g, &mut rng);
+        assert_eq!(rng.call_count, 1, "the second block rolls Dauntless again");
     }
 }

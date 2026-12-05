@@ -613,6 +613,26 @@ cards, option switches), with the mechanic counted in both engines.
     --coverage-bias 1` 60/60 (human v orc, dwarf v elf bb2025; human v orc, skaven v dwarf bb2020
     / bb2016); traced: Block / Guard mercenaries in bb2020 and bb2016 (the bb2025 picks were a
     goblin and a halfling, whose Agility pick Dodge they already have).
+  - [x] **R3.4b Star pairs** (2026-12-05): after the single star both agents hire one pair
+    together, the client's rule (`StarPlayerTableModel` :75-98: both rows, summed gold within the
+    gold left, more than one free slot, room under INDUCEMENT_STARS_MAX, a pair counting once;
+    Rust `coverage_hires`, Java `coverageHires`). The hire gate now offers both halves of a pair
+    whose positions name each other (`stars.rs offered_stars`; only bb2020's Grak & Crumbleberry
+    and Swift Twins do; bb2025's catalogue pairs name no partner and stay out). Tests
+    `a_star_pair_is_hired_together_after_the_single_star`, `offer_stars_adds_...` extended.
+    Traced: Grak & Crumbleberry hired by both dark_elf and black_orc bb2020. The 1M-gold gate
+    reached two engine bugs, both fixed: (1) bb2025 StepPickUp asked through the acting-player
+    overload, so under Secure the Ball (skill re-roll skipped, Java :251) the thrower's Sure Hands
+    raised an offer with no team re-roll left; Java :256 uses the PLAYER overload (test
+    `secure_the_ball_with_sure_hands_and_no_team_re_roll_asks_nothing`; human v orc bb2025 seed
+    1004056, two extra sampler draws); (2) bb2016 DauntlessBehaviour treated a used Dauntless as
+    gone, so the Frenzy second block skipped its roll; Java :54 `UtilCards.hasSkill(actingPlayer,
+    skill)` ignores usage (test `a_used_dauntless_still_rolls_on_the_second_block`; skaven v
+    dwarf bb2016 seed 1004202). Gates `FFB_INDUCEMENT_CASH=1000000 --coverage-bias 1`: bb2020 pair
+    cells 50/50, bb2025 human v orc 10/10 (red range re-run 10/10), others 50/50; bb2016 red range
+    10/10; without the bias 105/105 (bb2025 orc, human; bb2016 dwarf, skaven v dwarf, vampire,
+    renegades, norse). A first "flaky" reading of seed 1004056 was refuted: the direct runs lacked
+    gate.py's `--heur-scale 1.0`; with it the red was deterministic.
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:

@@ -106,12 +106,16 @@ pub fn hire_gate() -> bool {
 }
 
 /// The star positions squad `squad` is offered under the hire gate: every catalogue star the squad
-/// may hire that is ONE player (a pair must be hired together, which the agents' rule does not do),
-/// in catalogue order.
+/// may hire, in catalogue order -- both positions of a pair (`teamWithPositionId`), which the
+/// agents hire together since R3.4b (`coverage_hires`, ParityRunner.coverageHires). A
+/// multi-player entry whose positions do not name their partner (the bb2025 catalogue) is still
+/// left out: the client would offer its halves as single stars.
 pub fn offered_stars<'a>(cat: &'a StarCatalog, squad: &str) -> Vec<&'a StarPlayer> {
     cat.stars.iter()
-        .filter(|s| s.players.len() == 1 && s.eligible.iter().any(|e| e == hiring_squad(squad)))
-        .map(|s| &s.players[0])
+        .filter(|s| s.eligible.iter().any(|e| e == hiring_squad(squad)))
+        .filter(|s| s.players.len() == 1
+            || s.players.iter().all(|p| p.position.team_with_position_id.as_deref().is_some_and(|t| !t.is_empty())))
+        .flat_map(|s| s.players.iter())
         .collect()
 }
 
@@ -342,7 +346,13 @@ mod tests {
             let stars: Vec<_> = roster.positions.iter().filter(|p| p.player_type == PlayerType::Star).collect();
             assert_eq!(stars.len(), offered, "{ed}");
             assert_eq!(roster.positions.len(), stock + offered, "{ed}");
-            assert!(stars.iter().all(|p| p.cost > 0 && p.team_with_position_id.is_none()), "{ed}");
+            // A pair's price may sit on one half (the client sums both, StarPlayerTableModel :87).
+            assert!(stars.iter().all(|p| p.cost > 0 || p.team_with_position_id.is_some()), "{ed}");
+            // R3.4b: a pair is offered whole (both halves name each other) or not at all.
+            for p in stars.iter().filter(|p| p.team_with_position_id.is_some()) {
+                let partner = p.team_with_position_id.as_deref().unwrap();
+                assert!(stars.iter().any(|q| q.id == partner), "{ed}: {} without {partner}", p.id);
+            }
             assert_eq!((team.players.len(), team.team_value), (players, tv), "{ed}");
         }
         let cat = load_catalog("bb2025").unwrap();
@@ -350,6 +360,10 @@ mod tests {
         assert!(offered_stars(&cat, "undead").iter().all(|p| p.position.id != "star.griff_oberwald"));
         let pairs = cat.stars.iter().filter(|s| s.players.len() > 1).count();
         assert!(pairs > 0, "the bb2025 catalogue has pairs, none of which is offered");
+        // R3.4b: the bb2020 Swift Twins name each other, so an elf squad is offered both.
+        let cat = load_catalog("bb2020").unwrap();
+        let elf: Vec<_> = offered_stars(&cat, "elf").iter().map(|p| p.position.id.clone()).collect();
+        assert!(elf.contains(&"star.lucien_swift".to_string()) && elf.contains(&"star.valen_swift".to_string()), "{elf:?}");
     }
 
     /// §M 2b(p): a skill-suite variant hires its base squad's stars, and every entry of the

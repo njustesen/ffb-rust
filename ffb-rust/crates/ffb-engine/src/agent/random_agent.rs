@@ -2444,13 +2444,30 @@ fn coverage_hires_ungated(game: &Game, team_id: &str, star_players: &[(String, i
     if game.team_home.id != team_id && std::env::var_os("FFB_HIRE_SAME_STAR").is_none() {
         stars.reverse();
     }
-    for (id, cost) in stars {
-        let pair = roster.as_ref().and_then(|r| r.position(id))
-            .is_some_and(|p| p.team_with_position_id.as_deref().is_some_and(|s| !s.is_empty()));
-        if !pair && *cost <= hires.left && free_slots > 0 {
+    let partner_of = |id: &str| roster.as_ref().and_then(|r| r.position(id))
+        .and_then(|p| p.team_with_position_id.clone()).filter(|s| !s.is_empty());
+    for (id, cost) in &stars {
+        if partner_of(id).is_none() && *cost <= hires.left && free_slots > 0 {
             hires.star_player_position_ids.push(id.clone());
             hires.left -= cost;
             free_slots -= 1;
+            break;
+        }
+    }
+    // R3.4b: then one star PAIR, the client's pair rule (StarPlayerTableModel :75-98): both rows
+    // ticked together, the pair's summed gold within the gold left, more than one free roster
+    // slot, and room under the star maximum (a pair counts once). Same order as above.
+    let stars_max = ffb_model::option::util_game_option::get_int_option(
+        game, ffb_model::option::game_option_id::INDUCEMENT_STARS_MAX);
+    let checked = hires.star_player_position_ids.len() as i32;
+    for (id, cost) in &stars {
+        let Some(partner) = partner_of(id) else { continue };
+        let Some((_, partner_cost)) = star_players.iter().find(|(p, _)| *p == partner) else { continue };
+        if cost + partner_cost <= hires.left && free_slots > 1 && checked < stars_max {
+            hires.star_player_position_ids.push(id.clone());
+            hires.star_player_position_ids.push(partner.clone());
+            hires.left -= cost + partner_cost;
+            free_slots -= 2;
             break;
         }
     }
@@ -2523,6 +2540,29 @@ mod coverage_hires_tests {
     use crate::step::game::start::util_inducement_catalog::test_hire_roster;
     use ffb_model::enums::Rules;
     use ffb_model::model::player::Player;
+
+    /// R3.4b: after the single star, one pair is hired with both ids when the summed gold fits,
+    /// two slots are free and the star maximum has room (StarPlayerTableModel :75-98).
+    #[test]
+    fn a_star_pair_is_hired_together_after_the_single_star() {
+        use ffb_model::enums::PlayerType;
+        use ffb_model::model::roster_position::RosterPosition;
+        let mut game = game();
+        let mut roster = test_hire_roster();
+        for (id, partner, cost) in [("lucien", "valen", 170_000), ("valen", "lucien", 170_000)] {
+            roster.positions.push(RosterPosition {
+                id: id.into(), player_type: PlayerType::Star, quantity: 1, cost,
+                team_with_position_id: Some(partner.into()), ..Default::default()
+            });
+        }
+        game.team_home.roster = Some(Box::new(roster));
+        let stars = [("griff", 280_000), ("lucien", 170_000), ("valen", 170_000)];
+        let h = hire(&game, "home", &stars, &[], 700_000);
+        assert_eq!(h.star_player_position_ids, vec!["griff".to_string(), "lucien".into(), "valen".into()]);
+        assert_eq!(h.left, 700_000 - 280_000 - 340_000);
+        let h = hire(&game, "home", &stars, &[], 600_000);
+        assert_eq!(h.star_player_position_ids, vec!["griff".to_string()], "the pair's 340k no longer fits");
+    }
 
     /// R3.4a: the mercenary skill is one the client's table offers -- in a normal-roll category,
     /// not already on the position -- first by the fixed preference.
