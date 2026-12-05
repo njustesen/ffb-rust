@@ -832,7 +832,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
 - [ ] **R5.5 Admin.** `/admin`, `/gamestate`, `/backup` servlets mounted (only `/command` and a
   file route are, `fantasy_football_server.rs:117,131`) and complete (`AdminServlet` 186 / 673,
   `GameStateServlet` 73 / 224, `AdminConnector` 78 / 222); internal commands `ClearCache`,
-  `FumbblGameCreated`.
+  `FumbblGameCreated`. Split 12-05:
+  - [x] **R5.5a PasswordChallenge** (12-05). `com.fumbbl.ffb.PasswordChallenge` was an empty
+    data holder; six sites (the Admin / Backup / GameState servlets' challenge and check, both
+    connectors, `UtilFumbblRequest.createFumbblAuthChallengeResponse`) and the client's
+    `LoginLogicModule.createResponse` used "challenge:password" or nothing. Ported 1:1
+    (`fromHexString` with `Character.digit`, `toHexString`, `concat`, `xor`, `md5Encode`,
+    `createResponse` = MD5(OPAD + MD5(IPAD + CHL))); MD5 written out (no crate offline),
+    checked on the RFC 1321 suite; the challenge / response values in the tests were printed by
+    Java's own class. The admin password property is the MD5 hex, as Java reads it.
+  - [ ] **R5.5b** the servlets mounted on the router, and their commands doing what Java's do
+    (close / delete / upload / concede / schedule through the internal commands, list and
+    cache from the GameCache and DB, stats, portrait, redeploy), `ClearCache`,
+    `FumbblGameCreated`.
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430).

@@ -1,9 +1,7 @@
 /// 1:1 translation of com.fumbbl.ffb.server.admin.BackupServlet.
 ///
-/// Java builds a challenge with `PasswordChallenge.md5Encode` and verifies responses with
-/// `PasswordChallenge.createResponse` (real MD5). No MD5 crate is wired into this workspace yet,
-/// so [`Self::hash_challenge`]/[`Self::check_response`] use a structurally-equivalent
-/// placeholder (same one-shot-challenge lifecycle) rather than a byte-for-byte port of the hash.
+/// The challenge (`PasswordChallenge.md5Encode`) and its check (`PasswordChallenge.createResponse`)
+/// are Java's ([`super::admin_challenge`], [`super::admin_response`]).
 pub struct BackupServlet {
     last_challenge: Option<String>,
 }
@@ -20,8 +18,9 @@ impl BackupServlet {
         Self { last_challenge: None }
     }
 
+    /// Java BackupServlet :101-102: MD5 of `salt + currentTimeMillis`, hex.
     fn hash_challenge(salt: &str, now_millis: i64) -> String {
-        format!("{:x}", salt.len() as i64 ^ now_millis)
+        super::admin_challenge(salt, now_millis)
     }
 
     /// Builds a fresh challenge from `backup_salt` + `now_millis` and returns the
@@ -40,10 +39,8 @@ impl BackupServlet {
     /// Consumes the challenge (one-shot), mirroring Java's `fLastChallenge = null` at the end.
     pub fn check_response(&mut self, response: &str, admin_password: &str) -> bool {
         let is_ok = match &self.last_challenge {
-            Some(challenge) => {
-                let expected = format!("{}:{}", challenge, admin_password);
-                expected == response
-            }
+            // Java :127-130: `createResponse(lastChallenge, fromHexString(ADMIN_PASSWORD))`.
+            Some(challenge) => super::admin_response(challenge, admin_password).as_deref() == Some(response),
             None => false,
         };
         self.last_challenge = None;
@@ -110,8 +107,8 @@ mod tests {
             .split("</challenge>")
             .next()
             .unwrap();
-        let response = format!("{}:{}", challenge, "adminpw");
-        assert!(servlet.check_response(&response, "adminpw"));
+        let response = crate::admin::admin_response(&challenge, "5ebe2294ecd0e0f08eab7690d2a6ee69").unwrap();
+        assert!(servlet.check_response(&response, "5ebe2294ecd0e0f08eab7690d2a6ee69"));
     }
 
     #[test]
@@ -125,16 +122,16 @@ mod tests {
             .split("</challenge>")
             .next()
             .unwrap();
-        let response = format!("{}:{}", challenge, "adminpw");
-        assert!(servlet.check_response(&response, "adminpw"));
+        let response = crate::admin::admin_response(&challenge, "5ebe2294ecd0e0f08eab7690d2a6ee69").unwrap();
+        assert!(servlet.check_response(&response, "5ebe2294ecd0e0f08eab7690d2a6ee69"));
         // Second call with the same response fails: the challenge was consumed.
-        assert!(!servlet.check_response(&response, "adminpw"));
+        assert!(!servlet.check_response(&response, "5ebe2294ecd0e0f08eab7690d2a6ee69"));
     }
 
     #[test]
     fn execute_save_without_challenge_fails() {
         let mut servlet = BackupServlet::new();
-        let (xml, game_id) = servlet.execute_save("42", "whatever", "adminpw");
+        let (xml, game_id) = servlet.execute_save("42", "whatever", "5ebe2294ecd0e0f08eab7690d2a6ee69");
         assert!(xml.contains(BackupServlet::STATUS_FAIL));
         assert!(game_id.is_none());
     }
@@ -151,8 +148,8 @@ mod tests {
             .next()
             .unwrap()
             .to_string();
-        let response = format!("{}:{}", challenge, "adminpw");
-        let (save_xml, game_id) = servlet.execute_save("42", &response, "adminpw");
+        let response = crate::admin::admin_response(&challenge, "5ebe2294ecd0e0f08eab7690d2a6ee69").unwrap();
+        let (save_xml, game_id) = servlet.execute_save("42", &response, "5ebe2294ecd0e0f08eab7690d2a6ee69");
         assert_eq!(game_id, Some(42));
         assert!(save_xml.contains("gameId=\"42\""));
     }

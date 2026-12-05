@@ -8,11 +8,10 @@ use std::collections::HashMap;
 /// list, logfile, loglevel, message, portrait, purgetest, redeploy, refresh,
 /// shutdown, schedule, unblock, upload.
 ///
-/// Java reads the challenge/command URL templates (`ServerUrlProperty`) from an ini file and
-/// hashes the challenge response with real MD5 (`PasswordChallenge`). No property-file loader or
-/// MD5 crate is wired into this workspace yet, so [`Self::run`] takes the resolved challenge URL
-/// and a map of per-command URL templates as parameters, and uses the same
-/// structurally-equivalent placeholder hash as [`super::backup_servlet`].
+/// Java reads the challenge/command URL templates (`ServerUrlProperty`) from an ini file; no
+/// property-file loader exists here, so [`Self::run`] takes the resolved challenge URL and a map
+/// of per-command URL templates as parameters. The response is Java's
+/// (`PasswordChallenge.createResponse`, [`super::admin_response`]).
 pub struct AdminConnector;
 
 pub const USAGE: &str = "java com.fumbbl.ffb.server.admin.AdminConnector backup <gameId>\n\
@@ -62,7 +61,8 @@ impl AdminConnector {
 
         let challenge_xml = client.fetch_page(challenge_url)?;
         let challenge = UtilFumbblRequest::extract_xml_tag_first(&challenge_xml, "challenge").unwrap_or_default();
-        let response = format!("{}:{}", challenge, admin_password);
+        // Java :99-101: `createResponse(challenge, fromHexString(ADMIN_PASSWORD))`.
+        let response = super::admin_response(&challenge, admin_password).unwrap_or_default();
 
         let (template_key, extra_args): (&str, Vec<String>) = match command {
             "list" => {
@@ -163,7 +163,7 @@ mod tests {
             result_response: String::new(),
         };
         let result = AdminConnector::new()
-            .run(&[], &client, "http://x/challenge", "adminpw", &templates())
+            .run(&[], &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
             .unwrap();
         assert!(result.contains("AdminConnector"));
     }
@@ -172,83 +172,83 @@ mod tests {
     fn run_close_binds_response_and_game_id() {
         let client = RecordingClient {
             urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>abc</challenge>".to_string(),
+            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
             result_response: "<status>ok</status>".to_string(),
         };
         let args = vec!["close".to_string(), "42".to_string()];
         let result = AdminConnector::new()
-            .run(&args, &client, "http://x/challenge", "adminpw", &templates())
+            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
             .unwrap();
         assert_eq!(result, "<status>ok</status>");
-        assert_eq!(client.urls.borrow()[1], "http://x/close/abc:adminpw/42");
+        assert_eq!(client.urls.borrow()[1], "http://x/close/cc7a424f69dd990404bd529958f3d465/42");
     }
 
     #[test]
     fn run_list_with_positive_game_id_uses_list_by_id_template() {
         let client = RecordingClient {
             urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>abc</challenge>".to_string(),
+            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
             result_response: String::new(),
         };
         let args = vec!["list".to_string(), "7".to_string()];
         AdminConnector::new()
-            .run(&args, &client, "http://x/challenge", "adminpw", &templates())
+            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
             .unwrap();
-        assert_eq!(client.urls.borrow()[1], "http://x/list/id/abc:adminpw/7");
+        assert_eq!(client.urls.borrow()[1], "http://x/list/id/cc7a424f69dd990404bd529958f3d465/7");
     }
 
     #[test]
     fn run_list_with_status_uses_list_by_status_template() {
         let client = RecordingClient {
             urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>abc</challenge>".to_string(),
+            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
             result_response: String::new(),
         };
         let args = vec!["list".to_string(), "active".to_string()];
         AdminConnector::new()
-            .run(&args, &client, "http://x/challenge", "adminpw", &templates())
+            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
             .unwrap();
-        assert_eq!(client.urls.borrow()[1], "http://x/list/status/abc:adminpw/active");
+        assert_eq!(client.urls.borrow()[1], "http://x/list/status/cc7a424f69dd990404bd529958f3d465/active");
     }
 
     #[test]
     fn run_purgetest_defaults_perform_to_false() {
         let client = RecordingClient {
             urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>abc</challenge>".to_string(),
+            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
             result_response: String::new(),
         };
         let args = vec!["purgetest".to_string(), "10".to_string()];
         AdminConnector::new()
-            .run(&args, &client, "http://x/challenge", "adminpw", &templates())
+            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
             .unwrap();
-        assert_eq!(client.urls.borrow()[1], "http://x/purgetest/abc:adminpw/10/false");
+        assert_eq!(client.urls.borrow()[1], "http://x/purgetest/cc7a424f69dd990404bd529958f3d465/10/false");
     }
 
     #[test]
     fn run_logfile_uses_load_file_not_fetch_page() {
         let client = RecordingClient {
             urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>abc</challenge>".to_string(),
+            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
             result_response: "app.log".to_string(),
         };
         let args = vec!["logfile".to_string(), "42".to_string()];
         let result = AdminConnector::new()
-            .run(&args, &client, "http://x/challenge", "adminpw", &templates())
+            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
             .unwrap();
         assert_eq!(result, "Stored in: app.log");
-        assert_eq!(client.urls.borrow()[1], "http://x/logfile/abc:adminpw/42");
+        assert_eq!(client.urls.borrow()[1], "http://x/logfile/cc7a424f69dd990404bd529958f3d465/42");
     }
 
     #[test]
     fn run_unknown_template_errors() {
         let client = RecordingClient {
             urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>abc</challenge>".to_string(),
+            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
             result_response: String::new(),
         };
         let args = vec!["backup".to_string(), "1".to_string()];
-        let result = AdminConnector::new().run(&args, &client, "http://x/challenge", "adminpw", &templates());
+        let result = AdminConnector::new().run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates());
         assert!(result.is_err());
     }
 }

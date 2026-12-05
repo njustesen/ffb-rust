@@ -291,17 +291,15 @@ impl UtilFumbblRequest {
         })
     }
 
-    /// Creates a challenge response from a challenge string and password.
-    ///
-    /// Java hashes the challenge with the coach's MD5-encoded password
-    /// (`PasswordChallenge.createResponse`). No MD5 crate is wired into this workspace yet, so
-    /// this is a structurally-equivalent placeholder (same guard clauses, same "combine
-    /// challenge+password" shape) rather than a byte-for-byte port of the hash itself.
+    /// Java `createFumbblAuthChallengeResponse(challenge, password)` (:80-90): the password is
+    /// the hex of its MD5 (`fromHexString`), the response `PasswordChallenge.createResponse`.
     pub fn create_fumbbl_auth_challenge_response(challenge: &str, password: &str) -> Option<String> {
+        use ffb_model::model::password_challenge::PasswordChallenge;
         if challenge.is_empty() || password.is_empty() {
             return None;
         }
-        Some(format!("{}:{}", challenge, password))
+        let encoded_password = PasswordChallenge::from_hex_string(password)?;
+        PasswordChallenge::create_response(challenge, &encoded_password)
     }
 
     /// Fetches the auth challenge XML for a specific coach.

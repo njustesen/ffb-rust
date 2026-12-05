@@ -6,8 +6,8 @@
 /// (`game_found`) rather than performed here — this focuses on the command routing, JSON
 /// envelope shape, and challenge/response gate, matching Java method-for-method.
 ///
-/// Java's challenge uses real MD5 (`PasswordChallenge`); see [`super::backup_servlet`] for why
-/// this uses a structurally-equivalent placeholder hash instead.
+/// The challenge and its check are Java's `PasswordChallenge` MD5 forms
+/// ([`super::admin_challenge`], [`super::admin_response`]).
 pub struct GameStateServlet {
     last_challenge: Option<String>,
 }
@@ -24,8 +24,9 @@ impl GameStateServlet {
         Self { last_challenge: None }
     }
 
+    /// Java GameStateServlet :277-278: MD5 of `ADMIN_SALT + currentTimeMillis`, hex.
     fn hash_challenge(salt: &str, now_millis: i64) -> String {
-        format!("{:x}", salt.len() as i64 ^ now_millis)
+        super::admin_challenge(salt, now_millis)
     }
 
     /// Builds a fresh challenge and returns the
@@ -40,7 +41,8 @@ impl GameStateServlet {
     /// Consumes the challenge (one-shot).
     pub fn check_response(&mut self, response: &str, admin_password: &str) -> bool {
         let is_ok = match &self.last_challenge {
-            Some(challenge) => format!("{}:{}", challenge, admin_password) == response,
+            // Java :304-307: `createResponse(lastChallenge, fromHexString(ADMIN_PASSWORD))`.
+            Some(challenge) => super::admin_response(challenge, admin_password).as_deref() == Some(response),
             None => false,
         };
         self.last_challenge = None;
@@ -117,8 +119,8 @@ mod tests {
             .split("</challenge>")
             .next()
             .unwrap();
-        let response = format!("{}:{}", challenge, "adminpw");
-        assert!(servlet.check_response(&response, "adminpw"));
+        let response = crate::admin::admin_response(&challenge, "5ebe2294ecd0e0f08eab7690d2a6ee69").unwrap();
+        assert!(servlet.check_response(&response, "5ebe2294ecd0e0f08eab7690d2a6ee69"));
     }
 
     #[test]

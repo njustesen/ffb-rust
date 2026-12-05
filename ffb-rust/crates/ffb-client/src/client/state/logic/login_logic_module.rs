@@ -8,13 +8,6 @@
 //! signature (see `logic_module.rs`'s module doc).
 //!
 //! Documented gaps:
-//! - `createResponse(String pChallenge)` calls `com.fumbbl.ffb.PasswordChallenge.createResponse`
-//!   — an MD5-based HMAC-style challenge-response helper (`ffb-common/.../PasswordChallenge.java`,
-//!   distinct from the already-translated `ffb_model::model::password_challenge::PasswordChallenge`
-//!   data holder). No MD5 primitive is available in this crate's dependencies
-//!   (`ffb-client/Cargo.toml` has no crypto crate), so this cannot be computed faithfully;
-//!   conservatively returns `None`, mirroring Java's own `catch (IOException |
-//!   NoSuchAlgorithmException ioe) { response = null; }` fallback.
 //! - `handleVersionCommand`'s per-property loop (`client.setProperty(property,
 //!   pNetCommand.getClientPropertyValue(property))`) — `FantasyFootballClient::set_property` is
 //!   `abstract` in Java with no in-scope concrete body (see `fantasy_football_client.rs`'s module
@@ -233,9 +226,8 @@ impl LoginLogicModule {
         if let Some(response) = response {
             self.send_join(client, response);
         } else {
-            // java: gap — see module doc comment (`createResponse` has no MD5 primitive
-            // available); Java would still call `sendJoin(null)` here, but the Rust
-            // `send_join` requires a non-optional response string, so this is skipped.
+            // No response only for an odd-length challenge, where Java's `fromHexString` throws
+            // (uncaught): no join either way.
         }
     }
 
@@ -248,10 +240,14 @@ impl LoginLogicModule {
             || (actual_version.release < expected_version.release)
     }
 
-    /// java: `private String createResponse(String pChallenge)` — see module doc gap.
-    fn create_response(&self, _challenge: &str) -> Option<String> {
-        // java: gap — see module doc comment (no MD5 primitive available in this crate).
-        None
+    /// java: `private String createResponse(String pChallenge)`:
+    /// `PasswordChallenge.createResponse(pChallenge, encodedPassword)` (no password: an empty
+    /// key, as Java's `xor` returns an empty array for null).
+    fn create_response(&self, challenge: &str) -> Option<String> {
+        ffb_model::model::password_challenge::PasswordChallenge::create_response(
+            challenge,
+            self.encoded_password.as_deref().unwrap_or(&[]),
+        )
     }
 
     /// java: `public boolean idAndNameProvided()`.
@@ -375,10 +371,13 @@ mod tests {
         assert!(!module.check_version_conflict("not-a-version", "also-not"));
     }
 
+    /// LoginLogicModule.createResponse :143-151 = PasswordChallenge.createResponse(challenge,
+    /// encodedPassword); the expected value is Java's for MD5("secret") and this challenge.
     #[test]
-    fn create_response_is_always_none() {
-        let module = LoginLogicModule::new();
-        assert!(module.create_response("abc123").is_none());
+    fn create_response_is_javas_challenge_response() {
+        let mut module = LoginLogicModule::new();
+        module.encoded_password = Some(ffb_model::model::password_challenge::PasswordChallenge::md5_encode(b"secret").to_vec());
+        assert_eq!(module.create_response("0a1b2c3d4e5f").as_deref(), Some("cc7a424f69dd990404bd529958f3d465"));
     }
 
     #[test]

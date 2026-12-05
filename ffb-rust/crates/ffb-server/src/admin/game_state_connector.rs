@@ -3,12 +3,10 @@ use crate::request::fumbbl::util_fumbbl_request::{HttpClient, UtilFumbblRequest}
 /// 1:1 translation of com.fumbbl.ffb.server.admin.GameStateConnector.
 /// Command-line tool for gamestate operations (behaviours, get, result, reset, set).
 ///
-/// Java reads server properties from an ini file to resolve `ServerUrlProperty` URL templates
-/// and hashes the challenge response with real MD5 (`PasswordChallenge`). No property-file
-/// loader or MD5 crate is wired into this workspace yet, so [`Self::run`] takes the resolved
-/// challenge URL / per-subcommand URL template / admin password as parameters instead of
-/// reading them from an ini file, and uses the same structurally-equivalent placeholder hash as
-/// [`super::backup_servlet`].
+/// Java reads server properties from an ini file to resolve `ServerUrlProperty` URL templates;
+/// no property-file loader exists here, so [`Self::run`] takes the resolved challenge URL /
+/// per-subcommand URL template / admin password as parameters. The response is Java's
+/// (`PasswordChallenge.createResponse`, [`super::admin_response`]).
 pub struct GameStateConnector;
 
 pub const USAGE: &str = "java com.fumbbl.ffb.server.admin.GameStateConnector behaviours <gameId>\n\
@@ -22,8 +20,9 @@ impl GameStateConnector {
         Self
     }
 
+    /// Java :79-81: `createResponse(challenge, fromHexString(ADMIN_PASSWORD))`.
     fn create_response(challenge: &str, admin_password: &str) -> String {
-        format!("{}:{}", challenge, admin_password)
+        super::admin_response(challenge, admin_password).unwrap_or_default()
     }
 
     /// `args[0]` is the subcommand (`behaviours`/`get`/`set`/`result`/`reset`); the rest are its
@@ -115,7 +114,7 @@ mod tests {
             result_response: String::new(),
         };
         let result = GameStateConnector::new()
-            .run(&[], &client, "http://x/challenge", "adminpw", "http://x/get/$1/$2")
+            .run(&[], &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", "http://x/get/$1/$2")
             .unwrap();
         assert!(result.contains("GameStateConnector"));
         assert!(client.urls.borrow().is_empty());
@@ -125,34 +124,34 @@ mod tests {
     fn run_fetches_challenge_then_binds_response_into_command_url() {
         let client = RecordingClient {
             urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>abc</challenge>".to_string(),
+            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
             result_response: "{\"half\":1}".to_string(),
         };
         let args = vec!["get".to_string(), "42".to_string()];
         let result = GameStateConnector::new()
-            .run(&args, &client, "http://x/challenge", "adminpw", "http://x/get/$1/$2")
+            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", "http://x/get/$1/$2")
             .unwrap();
         assert_eq!(result, "{\"half\":1}");
         let urls = client.urls.borrow();
         assert_eq!(urls[0], "http://x/challenge");
-        assert_eq!(urls[1], "http://x/get/abc:adminpw/42");
+        assert_eq!(urls[1], "http://x/get/cc7a424f69dd990404bd529958f3d465/42");
     }
 
     #[test]
     fn run_set_binds_only_response_and_posts_the_file() {
         let client = RecordingClient {
             urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>abc</challenge>".to_string(),
+            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
             result_response: "{\"stored\":true}".to_string(),
         };
         let args = vec!["set".to_string(), "/tmp/state.json".to_string()];
         let result = GameStateConnector::new()
-            .run(&args, &client, "http://x/challenge", "adminpw", "http://x/set/$1")
+            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", "http://x/set/$1")
             .unwrap();
         assert_eq!(result, "{\"stored\":true}");
         let urls = client.urls.borrow();
         assert_eq!(urls[0], "http://x/challenge");
-        assert_eq!(urls[1], "http://x/set/abc:adminpw");
+        assert_eq!(urls[1], "http://x/set/cc7a424f69dd990404bd529958f3d465");
         assert_eq!(urls[2], "/tmp/state.json");
     }
 }

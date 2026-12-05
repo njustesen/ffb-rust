@@ -10,8 +10,8 @@
 /// `concede`, `message`, `forcelog`, `list`) are fully ported, including the `blockingNewGames`
 /// flag which is now tracked on this struct directly instead of on `FantasyFootballServer`.
 ///
-/// Java hashes the challenge with real MD5 (`PasswordChallenge`); see
-/// [`super::backup_servlet`] for why this uses a structurally-equivalent placeholder instead.
+/// The challenge and its response are Java's `PasswordChallenge` MD5 forms
+/// ([`super::admin_challenge`], [`super::admin_response`]).
 pub struct AdminServlet {
     last_challenge: Option<String>,
     blocking_new_games: bool,
@@ -66,8 +66,9 @@ impl AdminServlet {
         }
     }
 
+    /// Java `handleChallenge` (:237-240): MD5 of `ADMIN_SALT + currentTimeMillis`, hex.
     fn hash_challenge(salt: &str, now_millis: i64) -> String {
-        format!("{:x}", salt.len() as i64 ^ now_millis)
+        super::admin_challenge(salt, now_millis)
     }
 
     pub fn is_blocking_new_games(&self) -> bool {
@@ -81,11 +82,12 @@ impl AdminServlet {
         s.parse::<i64>().unwrap_or(0)
     }
 
-    /// Validates `response` against the last issued challenge combined with `admin_password`.
-    /// Consumes the challenge (one-shot), mirroring Java's `fLastChallenge = null` at the end.
+    /// Java `checkResponse` (:790-803): the response must equal
+    /// `createResponse(lastChallenge, fromHexString(ADMIN_PASSWORD))`. Consumes the challenge
+    /// (one-shot), as Java's `fLastChallenge = null` at the end.
     pub fn check_response(&mut self, response: &str, admin_password: &str) -> bool {
         let is_ok = match &self.last_challenge {
-            Some(challenge) => format!("{}:{}", challenge, admin_password) == response,
+            Some(challenge) => super::admin_response(challenge, admin_password).as_deref() == Some(response),
             None => false,
         };
         self.last_challenge = None;
@@ -235,7 +237,7 @@ mod tests {
     fn challenge_command_bypasses_check_response() {
         let mut servlet = AdminServlet::new();
         let params = std::collections::HashMap::new();
-        let xml = servlet.handle_get(AdminServlet::CHALLENGE, &params, "adminpw", "salt", 1000, None);
+        let xml = servlet.handle_get(AdminServlet::CHALLENGE, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         assert!(xml.contains("<challenge>"));
         assert!(xml.contains(AdminServlet::STATUS_OK));
     }
@@ -244,32 +246,32 @@ mod tests {
     fn other_commands_require_valid_response() {
         let mut servlet = AdminServlet::new();
         let params = std::collections::HashMap::new();
-        servlet.handle_get(AdminServlet::CHALLENGE, &params, "adminpw", "salt", 1000, None);
+        servlet.handle_get(AdminServlet::CHALLENGE, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
 
         let mut bad_params = std::collections::HashMap::new();
         bad_params.insert(AdminServlet::PARAMETER_RESPONSE.to_string(), "wrong".to_string());
-        let xml = servlet.handle_get(AdminServlet::REFRESH, &bad_params, "adminpw", "salt", 1000, None);
+        let xml = servlet.handle_get(AdminServlet::REFRESH, &bad_params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         assert!(xml.contains(AdminServlet::STATUS_FAIL));
 
         // Re-issue a challenge since the previous check_response call consumed it.
-        let challenge_xml = servlet.handle_get(AdminServlet::CHALLENGE, &params, "adminpw", "salt", 1000, None);
+        let challenge_xml = servlet.handle_get(AdminServlet::CHALLENGE, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         let challenge = extract_challenge(&challenge_xml);
         let mut good_params = std::collections::HashMap::new();
         good_params.insert(
             AdminServlet::PARAMETER_RESPONSE.to_string(),
-            format!("{}:{}", challenge, "adminpw"),
+            crate::admin::admin_response(&challenge, "5ebe2294ecd0e0f08eab7690d2a6ee69").unwrap(),
         );
-        let xml = servlet.handle_get(AdminServlet::REFRESH, &good_params, "adminpw", "salt", 1000, None);
+        let xml = servlet.handle_get(AdminServlet::REFRESH, &good_params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         assert!(xml.contains(AdminServlet::STATUS_OK));
         assert!(xml.contains("<refresh"));
     }
 
     fn authorized_params(servlet: &mut AdminServlet) -> std::collections::HashMap<String, String> {
         let empty = std::collections::HashMap::new();
-        let challenge_xml = servlet.handle_get(AdminServlet::CHALLENGE, &empty, "adminpw", "salt", 1000, None);
+        let challenge_xml = servlet.handle_get(AdminServlet::CHALLENGE, &empty, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         let challenge = extract_challenge(&challenge_xml);
         let mut params = std::collections::HashMap::new();
-        params.insert(AdminServlet::PARAMETER_RESPONSE.to_string(), format!("{}:{}", challenge, "adminpw"));
+        params.insert(AdminServlet::PARAMETER_RESPONSE.to_string(), crate::admin::admin_response(&challenge, "5ebe2294ecd0e0f08eab7690d2a6ee69").unwrap());
         params
     }
 
@@ -277,11 +279,11 @@ mod tests {
     fn block_and_unblock_toggle_flag() {
         let mut servlet = AdminServlet::new();
         let params = authorized_params(&mut servlet);
-        servlet.handle_get(AdminServlet::BLOCK, &params, "adminpw", "salt", 1000, None);
+        servlet.handle_get(AdminServlet::BLOCK, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         assert!(servlet.is_blocking_new_games());
 
         let params = authorized_params(&mut servlet);
-        servlet.handle_get(AdminServlet::UNBLOCK, &params, "adminpw", "salt", 1000, None);
+        servlet.handle_get(AdminServlet::UNBLOCK, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         assert!(!servlet.is_blocking_new_games());
     }
 
@@ -290,7 +292,7 @@ mod tests {
         let mut servlet = AdminServlet::new();
         let mut params = authorized_params(&mut servlet);
         params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "42".to_string());
-        let xml = servlet.handle_get(AdminServlet::CLOSE, &params, "adminpw", "salt", 1000, None);
+        let xml = servlet.handle_get(AdminServlet::CLOSE, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         assert!(xml.contains(AdminServlet::STATUS_OK));
         assert!(xml.contains("gameId=\"42\""));
     }
@@ -299,7 +301,7 @@ mod tests {
     fn close_with_missing_game_id_fails() {
         let mut servlet = AdminServlet::new();
         let params = authorized_params(&mut servlet);
-        let xml = servlet.handle_get(AdminServlet::CLOSE, &params, "adminpw", "salt", 1000, None);
+        let xml = servlet.handle_get(AdminServlet::CLOSE, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         assert!(xml.contains(AdminServlet::STATUS_FAIL));
     }
 
@@ -307,14 +309,14 @@ mod tests {
     fn concede_requires_team_id_and_game_id() {
         let mut servlet = AdminServlet::new();
         let params = authorized_params(&mut servlet);
-        let xml = servlet.handle_get(AdminServlet::CONCEDE, &params, "adminpw", "salt", 1000, None);
+        let xml = servlet.handle_get(AdminServlet::CONCEDE, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         assert!(xml.contains("teamId"));
         assert!(xml.contains(AdminServlet::STATUS_FAIL));
 
         let mut params = authorized_params(&mut servlet);
         params.insert(AdminServlet::PARAMETER_TEAM_ID.to_string(), "3".to_string());
         params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "42".to_string());
-        let xml = servlet.handle_get(AdminServlet::CONCEDE, &params, "adminpw", "salt", 1000, None);
+        let xml = servlet.handle_get(AdminServlet::CONCEDE, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         assert!(xml.contains(AdminServlet::STATUS_OK));
     }
 
@@ -324,7 +326,7 @@ mod tests {
         let params = authorized_params(&mut servlet);
         let mut list = super::super::admin_list::AdminList::new();
         list.add(super::super::admin_list_entry::AdminListEntry::new(1));
-        let xml = servlet.handle_get(AdminServlet::LIST, &params, "adminpw", "salt", 1000, Some(&list));
+        let xml = servlet.handle_get(AdminServlet::LIST, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, Some(&list));
         assert!(xml.contains("size=\"1\""));
         assert!(xml.contains("<game"));
     }
@@ -333,7 +335,7 @@ mod tests {
     fn purge_test_without_limit_fails() {
         let mut servlet = AdminServlet::new();
         let params = authorized_params(&mut servlet);
-        let xml = servlet.handle_get(AdminServlet::PURGE_TEST, &params, "adminpw", "salt", 1000, None);
+        let xml = servlet.handle_get(AdminServlet::PURGE_TEST, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
         assert!(xml.contains(AdminServlet::STATUS_FAIL));
     }
 
