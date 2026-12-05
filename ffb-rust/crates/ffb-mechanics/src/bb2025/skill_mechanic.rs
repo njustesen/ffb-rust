@@ -71,8 +71,10 @@ impl SkillMechanicTrait for SkillMechanic {
     }
 
     fn calculate_player_level(&self, _game: &Game, _player: &Player) -> String {
-        // TODO: player.skill_infos() — counts PLAYER-category non-stat-decrease skills gained
-        // This requires SkillDisplayInfo translation. Return stub.
+        // Java counts `player.skillInfos()` of category PLAYER that are not STAT_DECREASE, each
+        // info from the skill's evaluator (`skill.evaluator().info`). Only the GUI's player panel
+        // calls it (no engine or server reader); it waits for the client's skill evaluators
+        // (R5.10's GUI scope). Until then every player reads as a rookie.
         "Rookie".to_string()
     }
 

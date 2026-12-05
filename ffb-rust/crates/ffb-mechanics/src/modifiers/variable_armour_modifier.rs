@@ -3,7 +3,7 @@ use crate::modifiers::armor_modifier::ArmorModifier;
 use crate::modifiers::armor_modifier_context::ArmorModifierContext;
 
 /// 1:1 translation of com.fumbbl.ffb.modifiers.VariableArmourModifier.
-/// getModifier uses attacker.getSkillIntValue(registeredTo) — currently stubbed to 0.
+/// getModifier: attacker.getSkillIntValue(registeredTo), unless a modifier function is given.
 pub struct VariableArmourModifier {
     pub name: String,
     pub foul_assist_modifier: bool,

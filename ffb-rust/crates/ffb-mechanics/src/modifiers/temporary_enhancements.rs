@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use crate::modifiers::temporary_stat_modifier::TemporaryStatModifier;
 
 /// 1:1 translation of com.fumbbl.ffb.modifiers.TemporaryEnhancements.
-/// SkillClassWithValue and ISkillProperty are not yet fully translated; using String placeholders.
+/// Skills, modifiers and properties by name: Rust carries an `ISkillProperty` as its
+/// `NamedProperties` string everywhere, and a skill by its name.
 pub struct TemporaryEnhancements {
     pub modifiers: HashSet<String>,
     pub skills: HashSet<String>,

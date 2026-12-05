@@ -44,8 +44,9 @@ impl JumpModifierFactory {
     pub fn find_applicable<'a>(&'a self, ctx: &JumpContext<'_>) -> Vec<&'a JumpModifier> {
         let mut result: Vec<&'a JumpModifier> = Vec::new();
 
-        // REGULAR skill modifiers (none in current collection — skill infra not ported).
-        // The mixed collection only has TZ and PT modifiers.
+        // The collections hold only the tackle-zone and Prehensile Tail modifiers; the skills'
+        // registered jump modifiers (Very Long Legs, Leap, Diving Tackle) are added by
+        // `find_skill_modifiers` / `find_registered_modifiers` below, as Java's aggregator does.
 
         // Determine opposing team.
         let other_team = if ctx.game.team_home.has_player(&ctx.player.id) {

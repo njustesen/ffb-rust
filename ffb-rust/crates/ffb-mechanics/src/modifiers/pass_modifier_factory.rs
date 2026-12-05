@@ -62,8 +62,8 @@ impl PassModifierFactory {
     /// 1:1 translation of GenerifiedModifierFactory.findModifiers for PassModifierFactory.
     ///
     /// Collects: REGULAR (predicate-filtered), TACKLEZONE (count-based),
-    /// DISTURBING_PRESENCE (count-based). Skill-based modifiers are deferred
-    /// until the Skill trait exposes pass_modifiers().
+    /// DISTURBING_PRESENCE (count-based). The skills' registered pass modifiers are
+    /// `find_skill_modifiers`, the cards' `find_card_modifiers`.
     pub fn find_modifiers<'a>(&'a self, context: &PassContext<'_>) -> Vec<&'a PassModifier> {
         let mut result: Vec<&'a PassModifier> = self.collection.get_modifiers().iter()
             .filter(|m| m.get_type() == ModifierType::REGULAR && m.applies_to_context(context))

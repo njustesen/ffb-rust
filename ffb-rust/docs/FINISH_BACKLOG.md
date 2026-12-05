@@ -639,7 +639,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     OpponentBlockSelection, with BlockRoll's codec), each with a round-trip test. Left: the
     client-side model-change decoders (`model_change_processor` enhancements, ZappedPlayer,
     non-empty modifier / property sets: R5.2 / R6 own them), the "String stub" notes on
-    skill modifier fields, `ffb-mechanics`.
+    skill modifier fields. **`ffb-mechanics` read through 12-05** (17 lines): `RightStuffContext`
+    carried the KTM range as a string; now `KickTeamMateRange` as Java, the bb2016 collection's
+    predicates compare the enum and bb2016 `StepRightStuff` asks the modifiers through the
+    context instead of re-matching them by name (test from RightStuffModifierCollection.java;
+    smoke 20/20 incl. bb2016 halfling, Right Stuff rolled in all 5). Six notes stale and
+    corrected (variable armour lookup, the bb2020 gaze collection IS used, the injury either/or
+    lives in the injury types, jump / pass skill modifiers are `find_skill_modifiers`, property
+    names are the Rust representation). `calculatePlayerLevel` (bb2020 / bb2025) is GUI-only
+    (player panel) and needs the client's skill evaluators: R5.10.
   - [x] **R4.6d `ffb-protocol`, `ffb-parity`, `ffb-server`** (2026-12-05, read through): every
     marker is server or wire scope with an owner: protocol command shapes holding skills /
     injury descriptions / cards as strings or raw JSON → R5.1 (byte-equal fixtures); the
@@ -647,7 +655,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     R5.5; DB queries, games-serialized, setups → R5.4; FUMBBL requests / ServerMode → R5.6;
     timer and `sync_game_model` → R5.3; talk card / option / injury test → R5.8; the parity
     replay-states "handler not ported yet" → R6. No engine-behaviour marker in these crates.
-  - [ ] **R4.6e `ffb-client`** (~237, mostly "placeholder" in the logic modules). **Found
+  - [x] **R4.6e `ffb-client`** (closed 12-05: e1, e2a, e2b, e3 all done). (~237, mostly "placeholder" in the logic modules). **Found
     2026-12-05:** `skill_placeholder(SkillId)` (17 logic-module files, ~150 uses) builds a
     `Skill` named by the CLASS name (`SideStep`), and `ClientCommunication::send_use_skill_full`
     sends `skill.get_name()`; Java's `IJsonOption.SKILL` writes the display name of the game's

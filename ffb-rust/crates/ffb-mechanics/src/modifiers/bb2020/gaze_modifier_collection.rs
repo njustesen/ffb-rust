@@ -2,17 +2,9 @@ use crate::modifiers::gaze_modifier::GazeModifier;
 use crate::modifiers::gaze_modifier_context::GazeModifierContext;
 use crate::modifiers::modifier_type::ModifierType;
 
-/// KNOWN GAP (out of scope for this file, documented here so it isn't mistaken for dead code
-/// by mistake): this collection is never constructed by any caller in `ffb-engine`. The live
-/// BB2020 Hypnotic Gaze step, `ffb-engine/src/step/bb2020/move_/step_hypnotic_gaze.rs`, hardcodes
-/// `MINIMUM_ROLL_HYPNOTIC_GAZE = 3` and never builds a `GazeModifierContext`/queries this
-/// collection, unlike Java's `StepHypnoticGaze.java` (bb2020) which calls
-/// `GazeModifierFactory.findModifiers(...)` and feeds the tacklezone modifiers into
-/// `AgilityMechanic.minimumRoll(player.getAgilityWithModifiers(), gazeModifiers)` — only BB2025's
-/// `AgilityMechanic.minimumRollHypnoticGaze` truly hardcodes a flat 3. Fixing this requires
-/// changing `step_hypnotic_gaze.rs` (outside the `modifiers/` audit scope of this pass), so it is
-/// left as a documented, confirmed-but-unfixed gap rather than force-fitting a test against
-/// currently-unreachable code.
+/// 1:1 translation of `modifiers.bb2020.GazeModifierCollection`: one tackle-zone modifier per
+/// count. The bb2020 `StepHypnoticGaze` (`minimum_roll_and_modifiers`) builds it and feeds the
+/// applicable modifier into the minimum roll, as Java's `GazeModifierFactory.findModifiers`.
 pub struct GazeModifierCollection {
     modifiers: Vec<GazeModifier>,
 }

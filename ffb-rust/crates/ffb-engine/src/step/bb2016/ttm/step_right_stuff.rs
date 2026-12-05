@@ -110,23 +110,22 @@ impl StepRightStuff {
         }
 
         // Compute minimum roll using AgilityMechanic + all modifiers including tacklezones.
-        let ktm_str = self.ktm_range.map(|r| r.get_name().to_string());
         // Java passes the same `rightStuffModifiers` set to ReportRightStuffRoll as to
         // minimumRollRightStuff; collect its names from the same three parts the sum below uses.
         let mut modifier_names: Vec<String> = Vec::new();
         let minimum_roll = {
             let player_agility = game.player(&player_id).map(|p| p.agility_with_modifiers());
-            if let Some(agility) = player_agility {
+            if let (Some(agility), Some(player)) = (player_agility, game.player(&player_id)) {
                 let collection = Bb2016RightStuffModifiers::new();
+                // Java: `modifierFactory.findModifiers(new RightStuffContext(game, player, ktmRange))`
+                // -- the REGULAR modifiers whose predicate holds (Medium / Long Kick by range).
+                let ctx = ffb_mechanics::modifiers::right_stuff_context::RightStuffContext::new_full(
+                    game, player, None, self.ktm_range);
                 let regular: Vec<_> = collection
                     .get_modifiers()
                     .iter()
                     .filter(|m| m.get_type() != ModifierType::TACKLEZONE)
-                    .filter(|m| match m.get_name() {
-                        "Medium Kick" => ktm_str.as_deref() == Some("medium"),
-                        "Long Kick"   => ktm_str.as_deref() == Some("long"),
-                        _             => true,
-                    })
+                    .filter(|m| m.applies_to_context(&ctx))
                     .collect();
                 let regular_total: i32 = regular.iter().map(|m| m.get_modifier()).sum();
                 modifier_names.extend(regular.iter().map(|m| m.get_name().to_string()));

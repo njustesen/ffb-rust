@@ -138,8 +138,9 @@ fn get_injury_modifiers_from_skills(
 
 /// Maps a SkillId to its injury modifier for the given context.
 /// Translates Java `Skill.getInjuryModifiers()` + `appliesToContext` per-skill logic.
-/// Note: the Java "either/or" check (InjuryContext.getArmorModifiers) is not yet ported;
-/// both armor and injury modifiers are offered independently.
+/// As in Java, both armour and injury modifiers are offered here; the either/or rule
+/// (`affectsEitherArmourOrInjuryOn...`, e.g. Mighty Blow) is applied by the injury types
+/// (`ffb-engine/src/injury/injuryType/*`), which drop the injury modifier once armour used it.
 fn skill_to_injury_modifier(
     skill_id: SkillId,
     context: &InjuryModifierContext,

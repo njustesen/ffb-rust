@@ -1,14 +1,14 @@
+use ffb_model::model::kick_team_mate_range::KickTeamMateRange;
 use ffb_model::model::{Game, Player};
 use crate::pass_result::PassResult;
 
 /// 1:1 translation of com.fumbbl.ffb.modifiers.RightStuffContext.
-/// KickTeamMateRange is not yet fully translated — represented as Option<String> placeholder.
 pub struct RightStuffContext<'a> {
     pub game: &'a Game,
     pub player: &'a Player,
     pub pass_result: Option<PassResult>,
-    /// Placeholder for KickTeamMateRange until that type is fully translated.
-    pub ktm_range: Option<String>,
+    /// Java: `KickTeamMateRange ktmRange` (bb2016 Kick Team-Mate; null otherwise).
+    pub ktm_range: Option<KickTeamMateRange>,
 }
 
 impl<'a> RightStuffContext<'a> {
@@ -20,7 +20,7 @@ impl<'a> RightStuffContext<'a> {
         game: &'a Game,
         player: &'a Player,
         pass_result: Option<PassResult>,
-        ktm_range: Option<String>,
+        ktm_range: Option<KickTeamMateRange>,
     ) -> Self {
         Self { game, player, pass_result, ktm_range }
     }
@@ -28,7 +28,7 @@ impl<'a> RightStuffContext<'a> {
     pub fn get_game(&self) -> &Game { self.game }
     pub fn get_player(&self) -> &Player { self.player }
     pub fn get_pass_result(&self) -> Option<PassResult> { self.pass_result }
-    pub fn get_ktm_range(&self) -> Option<&str> { self.ktm_range.as_deref() }
+    pub fn get_ktm_range(&self) -> Option<KickTeamMateRange> { self.ktm_range }
 }
 
 #[cfg(test)]
@@ -74,9 +74,9 @@ mod tests {
     fn getters_return_set_values() {
         let game = make_game();
         let player = Player::default();
-        let ctx = RightStuffContext::new_full(&game, &player, Some(PassResult::ACCURATE), Some("Short".into()));
+        let ctx = RightStuffContext::new_full(&game, &player, Some(PassResult::ACCURATE), Some(KickTeamMateRange::SHORT));
         assert_eq!(ctx.get_pass_result(), Some(PassResult::ACCURATE));
-        assert_eq!(ctx.get_ktm_range(), Some("Short"));
+        assert_eq!(ctx.get_ktm_range(), Some(KickTeamMateRange::SHORT));
     }
 
     #[test]

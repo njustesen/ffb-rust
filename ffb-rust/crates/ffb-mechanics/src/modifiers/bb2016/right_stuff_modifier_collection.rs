@@ -1,3 +1,4 @@
+use ffb_model::model::kick_team_mate_range::KickTeamMateRange;
 use crate::modifiers::right_stuff_modifier::RightStuffModifier;
 use crate::modifiers::right_stuff_context::RightStuffContext;
 use crate::modifiers::right_stuff_modifier_collection::RightStuffModifierCollection as BaseRightStuffModifierCollection;
@@ -10,10 +11,11 @@ pub struct RightStuffModifierCollection {
 impl RightStuffModifierCollection {
     pub fn new() -> Self {
         let mut inner = BaseRightStuffModifierCollection::new();
+        // Java: `context.getKtmRange() == KickTeamMateRange.MEDIUM` / `.LONG`.
         inner.add(RightStuffModifier::new("Medium Kick", 1, ModifierType::REGULAR)
-            .with_predicate(|ctx| ctx.ktm_range.as_deref() == Some("medium")));
+            .with_predicate(|ctx| ctx.ktm_range == Some(KickTeamMateRange::MEDIUM)));
         inner.add(RightStuffModifier::new("Long Kick", 2, ModifierType::REGULAR)
-            .with_predicate(|ctx| ctx.ktm_range.as_deref() == Some("long")));
+            .with_predicate(|ctx| ctx.ktm_range == Some(KickTeamMateRange::LONG)));
         for i in 1i32..=8 {
             let name = if i == 1 { "1 Tacklezone".to_string() } else { format!("{} Tacklezones", i) };
             inner.add(RightStuffModifier::new_full(name, "1 for being marked".to_string(), i, ModifierType::TACKLEZONE));
@@ -56,6 +58,26 @@ mod tests {
     fn includes_long_kick_modifier() {
         let col = RightStuffModifierCollection::new();
         assert!(col.get_modifiers().iter().any(|m| m.get_name() == "Long Kick"));
+    }
+
+    /// RightStuffModifierCollection.java (bb2016): Medium Kick applies to a MEDIUM kick, Long
+    /// Kick to a LONG one, neither to a short kick or a throw (null range).
+    #[test]
+    fn kick_modifiers_follow_the_kick_range() {
+        use ffb_model::enums::Rules;
+        use ffb_model::model::{Game, Player, Team};
+        let game = Game::new(Team::default(), Team::default(), Rules::Bb2016);
+        let player = Player::default();
+        let col = RightStuffModifierCollection::new();
+        let applies = |range, name: &str| {
+            let ctx = RightStuffContext::new_full(&game, &player, None, range);
+            col.get_modifiers().iter().find(|m| m.get_name() == name).unwrap().applies_to_context(&ctx)
+        };
+        assert!(applies(Some(KickTeamMateRange::MEDIUM), "Medium Kick"));
+        assert!(!applies(Some(KickTeamMateRange::LONG), "Medium Kick"));
+        assert!(applies(Some(KickTeamMateRange::LONG), "Long Kick"));
+        assert!(!applies(Some(KickTeamMateRange::SHORT), "Long Kick"));
+        assert!(!applies(None, "Long Kick"));
     }
 
     #[test]
