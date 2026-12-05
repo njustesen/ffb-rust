@@ -132,7 +132,9 @@ impl ServerCommandHandlerTalk {
                 for send in sent {
                     match send {
                         TalkSend::PlayerTalk(info) => {
-                            self.session_manager.lock().unwrap().send_all(game_id, &talk_json(None, &[info], "REGULAR"))
+                            let text = talk_json(None, &[info], "REGULAR");
+                            self.session_manager.lock().unwrap().send_all(game_id, &text);
+                            crate::util::server_game_sync::log_sent(gs, &text);
                         }
                         TalkSend::Talk(info) => {
                             self.session_manager.lock().unwrap().send_to(session_id, &talk_json(None, &info, "REGULAR"))
@@ -140,7 +142,9 @@ impl ServerCommandHandlerTalk {
                         TalkSend::Sound(sound) => {
                             let mut command = ffb_protocol::commands::server_command_sound::ServerCommandSound::new(sound);
                             command.command_nr = gs.generate_command_nr() as i32;
-                            self.session_manager.lock().unwrap().send_all(game_id, &command.to_json_value().to_string());
+                            let text = command.to_json_value().to_string();
+                            self.session_manager.lock().unwrap().send_all(game_id, &text);
+                            crate::util::server_game_sync::log_sent(gs, &text);
                         }
                         TalkSend::AdminMessage(messages) => {
                             let json = ffb_protocol::commands::server_command_admin_message::ServerCommandAdminMessage::new(messages)
@@ -165,9 +169,15 @@ impl ServerCommandHandlerTalk {
             }
         }
 
+        // Java: every talk below goes out through sendAllSessions / sendSpectatorSessions, which
+        // add it to the game log.
         if is_home || is_away {
             // Java: `communication.sendPlayerTalk(gameState, coach, talk)`.
-            sm.send_all(game_id, &talk_json(Some(&coach), &[talk.to_string()], "REGULAR"));
+            let text = talk_json(Some(&coach), &[talk.to_string()], "REGULAR");
+            sm.send_all(game_id, &text);
+            if let Some(gs) = gc.get_game_state_by_id(game_id) {
+                crate::util::server_game_sync::log_sent(gs, &text);
+            }
         } else {
             // Java: STAFF takes precedence over DEV; `sendSpectatorTalk` strips the mode's
             // indicator and trims, sends a STAFF / DEV talk to everyone and a REGULAR one to the
@@ -187,6 +197,9 @@ impl ServerCommandHandlerTalk {
                 }
             } else {
                 sm.send_all(game_id, &json);
+            }
+            if let Some(gs) = gc.get_game_state_by_id(game_id) {
+                crate::util::server_game_sync::log_sent(gs, &json);
             }
         }
     }

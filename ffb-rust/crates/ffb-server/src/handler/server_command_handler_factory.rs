@@ -2728,7 +2728,8 @@ mod tests {
             1,
         )).await;
 
-        assert_eq!(factory.replayer.lock().unwrap().queue_size(), 1);
+        // Added, and sent at once (Java's ServerReplayer thread): the queue is drained.
+        assert_eq!(factory.replayer.lock().unwrap().queue_size(), 0);
     }
 
     #[tokio::test]
@@ -2783,7 +2784,8 @@ mod tests {
             factory.game_cache.lock().unwrap().get_game_state_by_id(game_id).unwrap().get_status(),
             Some(ffb_model::enums::GameStatus::Replaying)
         );
-        assert_eq!(factory.replayer.lock().unwrap().queue_size(), 1);
+        // Added, and sent at once (Java's ServerReplayer thread): the queue is drained.
+        assert_eq!(factory.replayer.lock().unwrap().queue_size(), 0);
     }
 
     // ── Game-management handler family (this phase) ─────────────────────────

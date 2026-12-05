@@ -7,9 +7,8 @@ use crate::server_replay::ServerReplay;
 /// Java: `ServerReplayer`'s `markingAffectingChanges` set — the `ModelChangeId`s whose
 /// presence in a `SERVER_MODEL_SYNC` command's model changes marks that command as
 /// "marking affecting" (used by the client to redraw player markings during replay
-/// scrubbing). Matched against each `AnyServerCommand::ServerModelSync`'s serialized
-/// `modelChangeList.changes[].change_id` (a `ModelChangeId`, serialized via
-/// `#[serde(rename_all = "camelCase")]`) by its JSON name.
+/// scrubbing). Matched against each model sync's Java wire form,
+/// `modelChangeList.modelChangeArray[].modelChangeId`, by name.
 const MARKING_AFFECTING_CHANGES: &[&str] = &[
     "fieldModelAddIntensiveTraining",
     "fieldModelAddCardEffect",
@@ -100,14 +99,15 @@ impl ServerReplayer {
                             marking_affecting_commands.push(command_nr);
                         }
                         id if id == SERVER_MODEL_SYNC => {
+                            // Java's wire form: modelChangeList.modelChangeArray[].modelChangeId.
                             let changes_marking_affecting = value
                                 .get("modelChangeList")
-                                .and_then(|v| v.get("changes"))
+                                .and_then(|v| v.get("modelChangeArray"))
                                 .and_then(|v| v.as_array())
                                 .map(|changes| {
                                     changes.iter().any(|change| {
                                         change
-                                            .get("change_id")
+                                            .get("modelChangeId")
                                             .and_then(|v| v.as_str())
                                             .map(|id| MARKING_AFFECTING_CHANGES.contains(&id))
                                             .unwrap_or(false)
@@ -243,6 +243,28 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&sent[0].1).unwrap();
         assert_eq!(parsed["markingIntervalIndexes"].as_array().unwrap().len(), 1);
         assert_eq!(parsed["markingIntervalIndexes"][0], 1);
+    }
+
+    /// Java ServerReplayer.run :82-89: a model sync with a markingAffectingChanges change (here
+    /// PLAYER_RESULT_SET_SERIOUS_INJURY) is a marking-affecting command, read off the Java wire
+    /// form modelChangeArray[].modelChangeId.
+    #[test]
+    fn run_marks_model_syncs_with_marking_affecting_changes() {
+        let json = serde_json::json!({"netCommandId": "serverModelSync", "commandNr": 1,
+            "modelChangeList": {"modelChangeArray": [
+                {"modelChangeId": "playerResultSetSeriousInjury", "modelChangeKey": "p1", "modelChangeValue": null}]},
+            "gameTime": 0, "turnTime": 0});
+        let sync = AnyServerCommand::from_json(ffb_model::enums::NetCommandId::ServerModelSync, &json)
+            .expect("decodable model sync");
+        let log = GameLog::new();
+        log.add(sync);
+        let mut replayer = ServerReplayer::new();
+        replayer.add(ServerReplay::new(1, 0, 1, &log));
+        let sender = MockSender::default();
+        replayer.run(&sender);
+        let sent = sender.sent.lock().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&sent[0].1).unwrap();
+        assert_eq!(parsed["markingIntervalIndexes"], serde_json::json!([1]));
     }
 
     #[test]

@@ -56,7 +56,11 @@ pub fn start_server_replay(
     }
 
     let replay = ServerReplay::new(game_id, replay_to_command_nr, session_id, game_log);
-    replayer.lock().unwrap().add(replay);
+    let mut replayer = replayer.lock().unwrap();
+    replayer.add(replay);
+    // Java's ServerReplayer thread wakes on `add` (`fReplayQueue.notify()`) and sends the
+    // replay in MAX_NR_OF_COMMANDS batches; here the queue is drained at once, to the session.
+    replayer.run(session_manager);
 }
 
 #[cfg(test)]
@@ -108,15 +112,26 @@ mod tests {
         let log = GameLog::new();
         let replayer = Mutex::new(ServerReplayer::new());
         start_server_replay(Some((100, "game-state-json", &log)), 5, Some(1), &sm, &replayer);
+        // No game state; only the replay itself goes out.
+        let msg = rx.try_recv().expect("the replay");
+        assert!(msg.contains("serverReplay"), "{msg}");
         assert!(rx.try_recv().is_err());
     }
 
+    /// Java: the replay joins ServerReplayer's queue and its thread sends it at once
+    /// (`fReplayQueue.notify()`): the logged commands reach the session as serverReplay.
     #[test]
-    fn adds_a_replay_to_the_replayer_queue() {
-        let (sm, _rx) = setup_session_manager();
+    fn the_replay_is_sent_with_the_logged_commands() {
+        use ffb_protocol::commands::any_server_command::AnyServerCommand;
+        use ffb_protocol::commands::server_command_remove_player::ServerCommandRemovePlayer;
+        let (sm, mut rx) = setup_session_manager();
         let log = GameLog::new();
+        log.add(AnyServerCommand::ServerRemovePlayer(ServerCommandRemovePlayer::new("p1")));
         let replayer = Mutex::new(ServerReplayer::new());
-        start_server_replay(Some((100, "game-state-json", &log)), 5, Some(1), &sm, &replayer);
-        assert_eq!(replayer.lock().unwrap().queue_size(), 1);
+        start_server_replay(Some((100, "game-state-json", &log)), 0, Some(1), &sm, &replayer);
+        assert_eq!(replayer.lock().unwrap().queue_size(), 0);
+        let msg: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("sent")).unwrap();
+        assert_eq!(msg["netCommandId"], "serverReplay");
+        assert_eq!(msg["commandArray"].as_array().unwrap().len(), 1);
     }
 }

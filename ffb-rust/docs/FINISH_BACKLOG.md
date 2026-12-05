@@ -863,7 +863,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     `size` on the element) / ~~cache~~ / ~~stats~~ / ~~portrait~~ (done 12-05: the coach's
     SETTING_UI_LAYOUT from DbUserSettingsQuery; stats from Fortuna, the cache and the sessions,
     queueLength 0 as tokio's sender cannot read it; purgetest from DbTestGameListQuery with the
-    deletes; shutdown stops the process after answering; `initiated` in Java's timestamp form) need the
+    deletes; shutdown stops the process after answering; `initiated` in Java's timestamp form;
+    `/backup` save and load and `/gamestate` wait on the request processor, R5.6, and the
+    game-state JSON, R5.4, so they are mounted with those) need the
     DB queries and the GameCache view (cache done 12-05: Java's handleCache over the GameCache
     and the session manager), ~~schedule its game-id listener~~ (done 12-05: the
     schedule command carries Java's game-id listener, the handler notifies it, `/schedule`
@@ -874,7 +876,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430).
 - [ ] **R5.7 Replays and spectators.** `ServerReplayer::run` started, `ReplayCache` on socket
-  close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`.
+  close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:
+  - [x] **R5.7a The game log and the in-game replay** (12-05). Nothing was ever added to a
+    game's GameLog, so a CLIENT_REPLAY replayed nothing, and the queued replay was never sent.
+    Now every command Java logs (`sendAllSessions` / `sendHomeSessions` /
+    `sendSpectatorSessions`: game state, model syncs, add / remove player, talk, sound) goes to
+    the log as the home coach and spectators got it (decoded from the sent text; GameLog keeps
+    the replayable ones); `start_server_replay` drains the replayer at once (Java's thread wakes
+    on `add`); the marking-affecting check reads Java's `modelChangeArray[].modelChangeId`.
+    Tests: the log, the replay sent with the logged commands, a marking-affecting sync.
+  - [ ] **R5.7b** the rest: the decoded model sync drops its reports (`ServerCommandModelSync`
+    from_json, R5.1), so a replay shows no reports yet; ReplayCache on socket close,
+    UtilServerReplay, spectator join and sync checks, ClientReplayer; replays of finished
+    games need persistence (R5.4).
 - [~] **R5.8 Talk commands.** The 70 `handler/talk/*` sub-handlers dispatched from
   `server_command_handler_talk.rs`; the `todo!` in `talk_handler_injury_test.rs:56`. Java has
   65 concrete `TalkHandler` classes (the `*Live` / `*Test` twins differ in requirements).

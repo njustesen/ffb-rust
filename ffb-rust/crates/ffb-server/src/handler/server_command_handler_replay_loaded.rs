@@ -144,7 +144,8 @@ mod tests {
             gc.lock().unwrap().get_game_state_by_id(game_id).unwrap().get_status(),
             Some(GameStatus::Replaying)
         );
-        assert_eq!(replayer.lock().unwrap().queue_size(), 1);
+        // Added, and sent at once (Java's ServerReplayer thread): the queue is drained.
+        assert_eq!(replayer.lock().unwrap().queue_size(), 0);
     }
 
     #[test]

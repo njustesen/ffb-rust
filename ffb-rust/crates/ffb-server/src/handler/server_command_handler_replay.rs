@@ -236,7 +236,8 @@ mod tests {
         let h = handler_with(Arc::clone(&gc), Arc::clone(&sm), Arc::clone(&replayer));
         let cmd = ClientCommandReplay::with_params(game_id, 0, "coach");
         assert!(h.handle_command(&cmd, 1).await);
-        assert_eq!(replayer.lock().unwrap().queue_size(), 1);
+        // Added, and sent at once (Java's ServerReplayer thread): the queue is drained.
+        assert_eq!(replayer.lock().unwrap().queue_size(), 0);
     }
 
     #[tokio::test]

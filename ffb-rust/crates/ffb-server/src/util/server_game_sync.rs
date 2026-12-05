@@ -17,6 +17,21 @@ use ffb_protocol::commands::server_command_game_state::ServerCommandGameState;
 use crate::game_state::GameState;
 use crate::net::session_manager::SessionManager;
 
+/// Java `ServerCommunication.sendAllSessions` / `sendHomeSessions` / `sendSpectatorSessions`:
+/// `gameState.getGameLog().add(command)` -- the command as the home coach and the spectators got
+/// it (never the away coach's transformed copy). The Rust server sends JSON text, so the log
+/// gets the command decoded from that text; GameLog keeps the replayable ones, and the replay
+/// (`ServerReplayer`) plays them back to a client.
+pub fn log_sent(game_state: &GameState, text: &str) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else { return };
+    let Some(id) = value.get("netCommandId").and_then(|s| s.as_str())
+        .and_then(ffb_model::enums::NetCommandId::from_name) else { return };
+    match ffb_protocol::commands::any_server_command::AnyServerCommand::from_json(id, &value) {
+        Some(command) => game_state.game_log.add(command),
+        None => log::warn!("game {}: {} sent but not decodable for the game log", game_state.get_id(), id.name()),
+    }
+}
+
 /// Java: `ServerCommunication.sendGameState(GameState)`.
 pub fn send_game_state(game_state: &mut GameState, session_manager: &Mutex<SessionManager>) {
     let game = game_state.get_game().cloned();
@@ -27,11 +42,13 @@ pub fn send_game_state(game_state: &mut GameState, session_manager: &Mutex<Sessi
 fn send_game(game_state: &mut GameState, game: Option<Game>, session_manager: &Mutex<SessionManager>) {
     let game_id = game_state.get_id();
     let command = ServerCommandGameState::new(game.clone());
+    let home_text = command.to_json_value().to_string();
     {
         let sm = session_manager.lock().unwrap();
-        sm.send_home_and_spectators(game_id, &command.to_json_value().to_string());
+        sm.send_home_and_spectators(game_id, &home_text);
         sm.send_away(game_id, &command.transform().to_json_value().to_string());
     }
+    log_sent(game_state, &home_text);
     game_state.synced = game;
 }
 
@@ -236,9 +253,13 @@ fn send_reports(game_state: &mut GameState, upto: Option<usize>, game: &Game, se
     let away_reports: Vec<serde_json::Value> = reports.iter().cloned().map(transform_report).collect();
     let command_nr = game_state.generate_command_nr();
     let empty = ModelChangeList::default();
-    let sm = session_manager.lock().unwrap();
-    sm.send_home_and_spectators(game_state.get_id(), &model_sync_json(command_nr, &empty, &reports, game));
-    sm.send_away(game_state.get_id(), &model_sync_json(command_nr, &empty, &away_reports, game));
+    let home_text = model_sync_json(command_nr, &empty, &reports, game);
+    {
+        let sm = session_manager.lock().unwrap();
+        sm.send_home_and_spectators(game_state.get_id(), &home_text);
+        sm.send_away(game_state.get_id(), &model_sync_json(command_nr, &empty, &away_reports, game));
+    }
+    log_sent(game_state, &home_text);
 }
 
 /// After an engine command: send the model changes since the last sync, or the whole game when
@@ -320,6 +341,7 @@ fn send_removed_players(game_state: &mut GameState, before: &mut Game, after: &G
                 sm.send_home_and_spectators(game_state.get_id(), &text);
                 sm.send_away(game_state.get_id(), &text);
             }
+            log_sent(game_state, &text);
             before.field_model.remove_player(&player_id);
             let team = if home { &mut before.team_home } else { &mut before.team_away };
             team.players.retain(|p| p.id != player_id);
@@ -381,6 +403,7 @@ fn send_one_added_player(
         sm.send_home_and_spectators(game_state.get_id(), &text);
         sm.send_away(game_state.get_id(), &text);
     }
+    log_sent(game_state, &text);
     client_add_player(before, home, player, state, &result);
 }
 
@@ -447,11 +470,13 @@ fn sync_to(game_state: &mut GameState, after: Game, upto: Option<usize>, session
     let away_reports: Vec<serde_json::Value> = reports.iter().cloned().map(transform_report).collect();
     let command_nr = game_state.generate_command_nr();
     let game_id = game_state.get_id();
+    let home_text = model_sync_json(command_nr, &home, &reports, &after);
     {
         let sm = session_manager.lock().unwrap();
-        sm.send_home_and_spectators(game_id, &model_sync_json(command_nr, &home, &reports, &after));
+        sm.send_home_and_spectators(game_id, &home_text);
         sm.send_away(game_id, &model_sync_json(command_nr, &away, &away_reports, &after));
     }
+    log_sent(game_state, &home_text);
     game_state.synced = Some(after);
 }
 
@@ -558,6 +583,20 @@ mod tests {
         assert!(!before.team_away.has_player("aS1"));
         assert!(before.game_result.team_result(false).player_result("aS1").is_none());
         diff(&before, &after).expect("the rest diffs");
+        // Java sendRemovePlayer -> sendAllSessions -> gameState.getGameLog().add(command).
+        assert_eq!(gs.game_log.size(), 1);
+    }
+
+    /// Java ServerCommunication.sendAllSessions / sendHomeSessions add the sent command to the
+    /// game log; GameLog.add keeps only replayable ones (ServerCommandGameTime is not).
+    #[test]
+    fn sent_commands_go_to_the_game_log() {
+        let gs = GameState::new(4);
+        let game = Game::new(Default::default(), Default::default(), ffb_model::enums::Rules::Bb2025);
+        log_sent(&gs, &model_sync_json(7, &ModelChangeList::default(), &[], &game));
+        log_sent(&gs, &json!({"netCommandId": "serverGameTime", "gameTime": 1, "turnTime": 2}).to_string());
+        assert_eq!(gs.game_log.size(), 1);
+        assert_eq!(gs.game_log.get_server_commands()[0].get_command_nr(), 7);
     }
 
     #[test]
