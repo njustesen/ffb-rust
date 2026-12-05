@@ -229,7 +229,7 @@ impl StepSelectGazeTarget {
         // Case 3: acting player selected themselves (cancel gaze or confirm end action)
         // Java: if selectedPlayerId.equals(game.getActingPlayer().getPlayerId())
         if selected_id == acting_player_id {
-            let has_acted = game.acting_player.has_acted;
+            let has_acted = game.acting_player.acted();
             if has_acted && !self.confirmed {
                 // Java: showDialog(new DialogConfirmEndActionParameter(actingTeamId, playerAction)); CONTINUE
                 let parameter = ffb_model::dialog::dialog_confirm_end_action_parameter::DialogConfirmEndActionParameter {
@@ -271,7 +271,7 @@ impl StepSelectGazeTarget {
             //   if (game.getActingPlayer().hasActed()) { targetSelectionState.commit(game); }
             //   setTargetSelectionState(targetSelectionState.select())
             let mut ts = TargetSelectionState::new(selected_id.clone());
-            if game.acting_player.has_acted {
+            if game.acting_player.acted() {
                 ts.commit();
             }
             ts.select();

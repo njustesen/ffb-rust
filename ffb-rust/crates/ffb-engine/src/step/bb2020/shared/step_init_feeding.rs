@@ -110,7 +110,7 @@ impl StepInitFeeding {
         {
             let activation_report: Option<(i32, i32, i32, bool, bool)> =
                 if let Some(ref mut bts) = game.blitz_turn_state {
-                    if game.acting_player.has_acted || bts.acting_player_was_changed() {
+                    if game.acting_player.acted() || bts.acting_player_was_changed() {
                         bts.add_activation();
                         let lr = bts.limit_reached();
                         let npl = !bts.available_players_left();

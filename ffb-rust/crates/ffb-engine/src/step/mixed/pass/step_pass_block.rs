@@ -121,7 +121,7 @@ impl StepPassBlock {
             }
 
             if self.end_player_action {
-                if game.acting_player.has_acted {
+                if game.acting_player.acted() {
                     crate::step::util_server_steps::change_player_action_to_none(game);
                     if Self::check_no_player_active(game, &pass_blockers) {
                         self.end_turn = true;

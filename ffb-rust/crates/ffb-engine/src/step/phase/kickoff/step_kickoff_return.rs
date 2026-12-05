@@ -133,7 +133,7 @@ impl StepKickoffReturn {
             eprintln!(
                 "KR enter mode={:?} end_turn={} end_pa={} window={} acted={}",
                 game.turn_mode, self.end_turn, self.end_player_action, self.window_open,
-                game.acting_player.has_acted
+                game.acting_player.acted()
             );
         }
         if game.turn_mode == TurnMode::KickoffReturn {

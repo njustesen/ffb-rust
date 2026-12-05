@@ -78,7 +78,7 @@ impl Step for StepAutoGazeZoat {
                     if let Some(skill) = skill {
                         game.report_list.add(ReportSkillUse::new(acting_id.clone(), skill, false, SkillUse::DISTRACT_OPPONENT));
                     }
-                    if !game.acting_player.has_acted {
+                    if !game.acting_player.acted() {
                         if let (Some(id), Some(state)) = (acting_id.as_deref(), self.old_player_state) {
                             game.field_model.set_player_state(id, state);
                         }
@@ -369,5 +369,24 @@ mod tests {
         assert!(game.report_list.has_report(ReportId::SKILL_USE));
         let state = game.field_model.player_state("zoat").unwrap();
         assert_eq!(state, ffb_model::enums::PlayerState::new(ffb_model::enums::PS_PRONE));
+    }
+
+    /// Java StepAutoGazeZoat:96 `if (!actingPlayer.hasActed())`: hasActed is derived, so a Zoat
+    /// that has already moved keeps its current state on a decline even though no stored flag
+    /// says it acted.
+    #[test]
+    fn decline_after_moving_keeps_the_current_state() {
+        let mut game = make_game();
+        add_zoat(&mut game, "zoat", FieldCoordinate::new(5, 5));
+        game.acting_player.player_id = Some("zoat".into());
+        game.field_model.set_player_state("zoat", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING));
+        game.acting_player.has_acted = false;
+        game.acting_player.has_moved = true;
+
+        let mut step = StepAutoGazeZoat::new();
+        step.old_player_state = Some(ffb_model::enums::PlayerState::new(ffb_model::enums::PS_PRONE));
+        step.handle_command(&Action::SelectPlayer { player_id: String::new() }, &mut game, &mut GameRng::new(0));
+
+        assert_eq!(game.field_model.player_state("zoat").unwrap().base(), ffb_model::enums::PS_STANDING);
     }
 }
