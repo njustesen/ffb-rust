@@ -471,7 +471,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Indomitable / Blind Rage on StepDauntless (`4d9df7a3d`; bb2016 ran the bb2020 / bb2025 body,
     now its own class; Indomitable and Blind Rage newly registered); bb2016 Dodge on
     StepBlockDodge (`08615003b`; with Java's literal-BLOCK Grab test); bb2016 Leap on StepJump
-    (`f3b70c29d`).
+    (`f3b70c29d`); Swarming bb2016 + bb2020 (`97d87a579`; no bb2016 team fields it).
     Rows still inline: the Dauntless multi-block modifier (StepDauntlessMultiple); the Pass command hooks (the Pass skill answer on StepPass /
     StepHailMaryPass in all editions, bb2016's THROW_TEAM_MATE answer on StepThrowTeamMate);
     bb2016 Tentacles, bb2016 StepEjectPlayer (Sneaky Git), bb2016 Foul Appearance, the
