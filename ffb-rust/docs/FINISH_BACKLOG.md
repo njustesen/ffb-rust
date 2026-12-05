@@ -83,9 +83,11 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    Java skill behaviour with step hooks now has its class per edition and every hooked step
    dispatches. R4.4 [~] (owners named), R4.5 closed 2026-12-05 (E1-E4, E11, Treacherous,
    the jump flag; E13 / E15 / Secure the Ball moved to R3). R4.6 under way (a done; b, c
-   mostly; see their entries). **Next concrete step:** R4.6d (`ffb-protocol`, `ffb-parity`,
-   `ffb-server` markers; run scratch `markers.py`-style scan, verify each against Java, owners
-   for R5 items), then R4.6e (client), then close R4.6 and go to R7.
+   mostly; d closed; e has e1 / e2 / e3 open). **Next concrete step:** R4.6e2 (register the
+   Zap / Unzap / UpdateLocalPlayerMarkers client handlers with an `impl ClientCommandHandler`,
+   test from `ClientCommandHandlerZapPlayer:23-34`), R4.6e1's plugin actions, R4.6e3's stale
+   comments; then R7.2 (the injury modification file now has tests; next
+   `ruleset_skill_names.rs`, the server handlers).
    `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
    accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
    is the union over the editions and wrong where the classes differ; 86 such triples are
