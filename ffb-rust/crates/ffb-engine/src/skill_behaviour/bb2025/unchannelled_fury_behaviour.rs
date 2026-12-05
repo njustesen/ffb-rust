@@ -331,7 +331,8 @@ pub fn cancel_unchannelled_fury_action(game: &mut Game, player_id: &str, is_bb20
     if let Some(ref mut ts) = game.field_model.target_selection_state {
         ts.failed();
     }
-    // Java: setSound(SoundId.ROAR) — client-only
+    // Java: setSound(SoundId.ROAR).
+    game.step_sound = Some(ffb_model::model::SoundId::ROAR);
 }
 
 /// Java: goodConditions = BlitzMove | isKickingDowned | Blitz | isBlockAction | MultipleBlock | StandUpBlitz

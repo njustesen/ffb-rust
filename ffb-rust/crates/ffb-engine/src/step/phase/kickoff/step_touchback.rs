@@ -132,7 +132,7 @@ impl StepTouchback {
                     if !prevents_hold && has_tz {
                         // Java: game.getFieldModel().setBallMoving(false)
                         game.field_model.ball_moving = false;
-                        // client-only: getResult().setSound(SoundId.CATCH)
+                        game.step_sound = Some(ffb_model::model::SoundId::CATCH);
                     } else {
                         // Java: publishParameter(CATCH_SCATTER_THROW_IN_MODE, CATCH_KICKOFF)
                         publish_catch_scatter = true;

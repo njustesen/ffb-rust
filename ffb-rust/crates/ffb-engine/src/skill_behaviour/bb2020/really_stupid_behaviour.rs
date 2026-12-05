@@ -146,6 +146,8 @@ fn cancel_bb2020_really_stupid(game: &mut Game, player_id: &str) {
     }
 
     game.pass_coordinate = None;
+    // Java: step.getResult().setSound(SoundId.DUH).
+    game.step_sound = Some(ffb_model::model::SoundId::DUH);
 }
 
 // ── ReallyStupidStepModifier ──────────────────────────────────────────────────

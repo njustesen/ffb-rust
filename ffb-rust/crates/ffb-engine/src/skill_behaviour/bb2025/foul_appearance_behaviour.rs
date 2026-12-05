@@ -250,6 +250,10 @@ pub fn execute(game: &mut Game, rng: &mut GameRng, hs: &mut StepFoulAppearanceHo
         roll: hs.roll,
         failed: !may_block,
     };
+    // Java FoulAppearanceBehaviour:83-85 `if (!mayBlock && !reRolled) setSound(SoundId.EW)`.
+    if !may_block && !(already_rerolled && hs.re_roll_state.re_roll_source.is_some()) {
+        game.step_sound = Some(ffb_model::model::SoundId::EW);
+    }
 
     if may_block {
         // Java: step.commitTargetSelection() — calls targetSelectionState.commit() if not null

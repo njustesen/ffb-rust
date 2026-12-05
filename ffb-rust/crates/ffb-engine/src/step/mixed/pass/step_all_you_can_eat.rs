@@ -148,6 +148,10 @@ impl StepAllYouCanEat {
                     SequenceStep::with_params(StepId::Bribes, label_param.clone()),
                     SequenceStep::with_params(StepId::EjectPlayer, label_param),
                 ];
+                // Java StepAllYouCanEat:83-85 `if (!reRolled) setSound(SoundId.WHISTLE)`.
+                if !rerolled {
+                    game.step_sound = Some(ffb_model::model::SoundId::WHISTLE);
+                }
                 return outcome_base.push_seq(seq);
             }
 
@@ -161,6 +165,9 @@ impl StepAllYouCanEat {
             SequenceStep::with_params(StepId::Bribes, label_param.clone()),
             SequenceStep::with_params(StepId::EjectPlayer, label_param),
         ];
+        if !rerolled {
+            game.step_sound = Some(ffb_model::model::SoundId::WHISTLE);
+        }
         StepOutcome::next().push_seq(seq)
     }
 }

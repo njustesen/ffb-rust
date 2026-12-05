@@ -65,6 +65,12 @@ impl StepFoul {
         // Java: getResult().addReport(new ReportFoul(game.getDefenderId()))
         game.report_list.add(ReportFoul::new(defender_id.clone()));
         let attacker_id = game.acting_player.player_id.clone();
+        // Java StepFoul:87-89: FOUL unless the fouler blocks like a chainsaw.
+        let chainsaw = attacker_id.as_deref().and_then(|id| game.player(id))
+            .is_some_and(|p| p.has_skill_property(ffb_model::model::property::named_properties::NamedProperties::BLOCKS_LIKE_CHAINSAW));
+        if !chainsaw {
+            game.step_sound = Some(ffb_model::model::SoundId::FOUL);
+        }
 
         let defender_coord = game.field_model.player_coordinate(&defender_id)
             .unwrap_or(ffb_model::types::FieldCoordinate::new(0, 0));

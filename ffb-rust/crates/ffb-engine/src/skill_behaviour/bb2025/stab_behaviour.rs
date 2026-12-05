@@ -67,6 +67,8 @@ pub fn execute(game: &mut Game, rng: &mut GameRng, hs: &StepStabHookState, grant
     if !has_property {
         return StepOutcome::next();
     }
+    // Java StabBehaviour:44-45: STAB once the stab is on.
+    game.step_sound = Some(ffb_model::model::SoundId::STAB);
     let defender_coord = game.field_model.player_coordinate(&defender_id)
         .unwrap_or(ffb_model::types::FieldCoordinate::new(0, 0));
     let grants_spp = grants_spp_check

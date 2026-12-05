@@ -182,6 +182,7 @@ impl StepSelectBlitzTargetEnd {
                 });
                 game.turn_data_mut().blitz_used = true;
                 game.acting_player.has_moved = true;
+                game.step_sound = Some(ffb_model::model::SoundId::CLICK);
                 return StepOutcome::next().push_seq(seq);
             } else if ts.is_failed() {
                 // Java: `sequence.add(END_MOVING, END_PLAYER_ACTION=true); stepStack.push(...)`.

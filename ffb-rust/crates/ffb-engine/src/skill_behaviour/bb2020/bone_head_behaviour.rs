@@ -139,6 +139,8 @@ fn cancel_bb2020_bone_head(game: &mut Game, player_id: &str) {
     }
 
     game.pass_coordinate = None;
+    // Java: step.getResult().setSound(SoundId.DUH).
+    game.step_sound = Some(ffb_model::model::SoundId::DUH);
 }
 
 // ── BoneHeadStepModifier ──────────────────────────────────────────────────────

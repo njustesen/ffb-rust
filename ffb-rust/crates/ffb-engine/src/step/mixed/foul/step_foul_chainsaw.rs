@@ -102,6 +102,10 @@ impl StepFoulChainsaw {
         }
 
         if !drop_chainsaw_player {
+            // Java StepFoulChainsaw:117-119 `if (!reRolled) setSound(SoundId.CHAINSAW)`.
+            if !already_rerolled {
+                game.step_sound = Some(ffb_model::model::SoundId::CHAINSAW);
+            }
             let roll = rng.d6();
             let minimum_roll = minimum_roll_chainsaw();
             let successful = roll >= minimum_roll;

@@ -220,6 +220,10 @@ pub fn referee(game: &mut Game, rng: &mut GameRng, hs: &StepRefereeHookState, ru
             }
         }
     }
+    // Java SneakyGitBehaviour:121-123 `if (refereeSpotsFoul) setSound(SoundId.WHISTLE)`.
+    if spotted {
+        game.step_sound = Some(ffb_model::model::SoundId::WHISTLE);
+    }
     let mut out = if spotted { StepOutcome::next() } else { StepOutcome::goto(&hs.goto_label_on_end) };
     for e in events {
         out = out.with_event(e);

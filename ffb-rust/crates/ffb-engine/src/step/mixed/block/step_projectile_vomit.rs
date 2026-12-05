@@ -107,6 +107,7 @@ impl StepProjectileVomit {
                 is_vomit_reroll,
                 game.defender_id.clone(),
             ));
+            game.step_sound = Some(ffb_model::model::SoundId::VOMIT);
 
             if successful {
                 let defender_coord = game.field_model.player_coordinate(&defender_id)

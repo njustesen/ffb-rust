@@ -261,7 +261,8 @@ impl StepAnimalSavageryHookState {
                     };
                     game.field_model.set_player_state(&acting_player_id, new_state);
                 }
-                // Java: step.getResult().setSound(SoundId.ROAR) — client-only, no Rust equivalent hook.
+                // Java: step.getResult().setSound(SoundId.ROAR).
+                game.step_sound = Some(ffb_model::model::SoundId::ROAR);
             } else {
                 cancel_player_action_bb2020(game, &acting_player_id, false);
             }
@@ -638,7 +639,8 @@ pub(crate) fn cancel_player_action_bb2020(game: &mut Game, player_id: &str, lash
             };
             game.field_model.set_player_state(player_id, new_state);
         }
-        // Java: step.getResult().setSound(SoundId.ROAR) — client-only, no Rust equivalent hook.
+        // Java: step.getResult().setSound(SoundId.ROAR).
+        game.step_sound = Some(ffb_model::model::SoundId::ROAR);
     }
 
     game.pass_coordinate = None;

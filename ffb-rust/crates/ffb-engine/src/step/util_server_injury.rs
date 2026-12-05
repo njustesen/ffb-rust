@@ -779,7 +779,8 @@ pub(crate) fn raise_player(
     ffb_model::util::util_box::UtilBox::put_player_into_box(game, &raised_id);
 
     game.report_list.add(ReportRaiseDead::new(raised_id.clone(), Some(zombie_position.name.clone()), nurgles_rot));
-    // Java: getResult().setSound(SoundId.ORGAN) -- client-only, no-op in headless
+    // Java: getResult().setSound(SoundId.ORGAN).
+    game.step_sound = Some(ffb_model::model::SoundId::ORGAN);
 
     vec![GameEvent::PlayerAdded {
         team_id: necro_team_id,

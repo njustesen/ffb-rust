@@ -220,6 +220,7 @@ impl StepQuickBite {
                         }
                     }
                 }
+                game.step_sound = Some(ffb_model::model::SoundId::BLOCK);
                 return outcome;
             }
         }

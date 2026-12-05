@@ -189,7 +189,7 @@ impl StepThrowKeg {
         ctx.end_turn = end_turn;
 
         // Java: getResult().setSound(SoundId.EXPLODE)
-        // client-only: SoundId.EXPLODE
+        game.step_sound = Some(ffb_model::model::SoundId::EXPLODE);
 
         StepOutcome::next()
             .publish(StepParameter::DropPlayerContext(Box::new(ctx)))

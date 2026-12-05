@@ -189,6 +189,9 @@ impl StepTrapDoor {
 
     /// Java: `trapDoorTriggered` — apply injury, remove player, scatter ball if needed.
     fn trap_door_triggered(&mut self, game: &mut Game, rng: &mut GameRng, player_id: String, coord: FieldCoordinate, has_ball: bool) -> StepOutcome {
+        // Java trapDoorTriggered ends with `getResult().setSound(SoundId.TRAPDOOR)`; nothing in
+        // between sets another sound.
+        game.step_sound = Some(ffb_model::model::SoundId::TRAPDOOR);
         // Java: eligibleForSpp = playerWasPushed && attacker != null && prayerState.hasFanInteraction(attacker.getTeam())
         let attacker_id = game.acting_player.player_id.clone();
         let eligible_for_spp = self.player_was_pushed

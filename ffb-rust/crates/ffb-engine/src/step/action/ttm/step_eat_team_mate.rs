@@ -90,6 +90,8 @@ impl StepEatTeamMate {
                     .publish(StepParameter::InjuryResult(Box::new(injury)))
                     // Java: publishParameter(THROWN_PLAYER_COORDINATE, null) — avoid reset in end step
                     .publish(StepParameter::ThrownPlayerCoordinate(None));
+                // Java StepEatTeamMate:100: setSound(NOMNOM).
+                game.step_sound = Some(ffb_model::model::SoundId::NOMNOM);
             }
         }
 
