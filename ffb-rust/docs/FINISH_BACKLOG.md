@@ -607,8 +607,20 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     names skills wrong on the wire. **Fixed** centrally: `communication_mut()` hands the game's
     rules to `ClientCommunication`, whose skill-carrying sends (use skill, interceptor choice,
     mercenary skills, skill selection) write `SkillFactory::name_in(rules, id)` for a class
-    name; test from `ClientCommandUseSkill.toJsonValue`. Left: the other client markers
-    (`unimplemented!` are Java's own throws; "not yet" / "stub" notes to read through).
+    name; test from `ClientCommandUseSkill.toJsonValue`. Read through 2026-12-05 (70 lines): 22
+    stale, 36 GUI-only, two real gaps, both in translated but unwired client code (nothing outside
+    `ffb-client` drives it today except `connection::ServerConnection`):
+    - [~] **R4.6e1** the logic plugins (`client/state/logic/plugin/*`, `logic_plugin_factory.rs`)
+      are never resolved. **12-05:** `playerCanNotMove` wired (the edition's base / block plugin,
+      as `LogicPluginFactory.initialize` selects; a rooted / pinned player is offered Blitz again,
+      test from `LogicModule.isBlitzActionAvailable`). Left: the plugins' `availableActions` /
+      `performAvailableAction` / `actionContext`, so bb2025 Chomp and Incorporeal still never
+      appear (Java `LogicModule.java:351`, `BlockLogicExtension.java:28-189`,
+      `MoveLogicModule.java:34-463`, the bb2025 / mixed plugins).
+    - [ ] **R4.6e2** ZapPlayer / UnzapPlayer / UpdateLocalPlayerMarkers handlers exist without an
+      `impl ClientCommandHandler` and are not registered (Java `ClientCommandHandlerZapPlayer`
+      :23-34): the client model keeps the unzapped player.
+    - [ ] **R4.6e3** correct the 22 stale client comments (list in the 12-05 Log).
 
 ## R5 — Server: Java's features, BB2025, 1:1
 

@@ -566,15 +566,20 @@ pub fn is_blitz_action_available(game: &Game, player: &Player) -> bool {
     !game.turn_data().blitz_used
         && !game.field_model.has_card_effect(&player.id, CardEffect::IllegallySubstituted)
         && player_state.is_active()
-        && (player_state.is_able_to_move() || player_can_not_move_placeholder(player_state))
+        && (player_state.is_able_to_move() || plugin_player_can_not_move(game.rules, player_state))
         && !player.has_skill_property(NamedProperties::PREVENT_REGULAR_BLITZ_ACTION)
 }
 
-/// java: `plugin().playerCanNotMove(playerState)` — obtaining the `BaseLogicPlugin` requires
-/// `LogicPluginFactory` (`client/factory/LogicPluginFactory.java`), which is not yet
-/// translated (deferred per the batch plan). Documented gap: conservatively `false`.
-fn player_can_not_move_placeholder(_player_state: PlayerState) -> bool {
-    false
+/// java: `plugin().playerCanNotMove(playerState)` — the BASE plugin `LogicPluginFactory.initialize`
+/// selects for the game: bb2025 (`isPinned`) for BB2025, mixed (`isRooted`) otherwise.
+pub fn plugin_player_can_not_move(rules: ffb_model::enums::Rules, player_state: PlayerState) -> bool {
+    use crate::client::state::logic::plugin::base_logic_plugin::BaseLogicPlugin as _;
+    use crate::client::state::logic::plugin::{bb2025, mixed};
+    if rules == ffb_model::enums::Rules::Bb2025 {
+        bb2025::BaseLogicPlugin.player_can_not_move(player_state)
+    } else {
+        mixed::BaseLogicPlugin.player_can_not_move(player_state)
+    }
 }
 
 /// java: `isFoulActionAvailable(Player<?> player)`
@@ -1424,6 +1429,24 @@ mod tests {
         game.turn_data_mut().blitz_used = true;
         let player = game.player("p1").unwrap().clone();
         assert!(!is_blitz_action_available(&game, &player));
+    }
+
+    /// Java LogicModule.isBlitzActionAvailable: `isAbleToMove() || plugin().playerCanNotMove(state)`
+    /// with the edition's BASE plugin: bb2025 isPinned (rooted or chomped), mixed isRooted.
+    #[test]
+    fn a_rooted_or_pinned_player_may_still_blitz() {
+        let mut game = make_game();
+        add_player(&mut game, true, "p1", FieldCoordinate::new(1, 1));
+        game.field_model.set_player_state("p1",
+            PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true).change_rooted(true));
+        let player = game.player("p1").unwrap().clone();
+        assert!(is_blitz_action_available(&game, &player), "bb2025: rooted is pinned");
+        let mut game = Game::new(make_team("home"), make_team("away"), Rules::Bb2020);
+        add_player(&mut game, true, "p1", FieldCoordinate::new(1, 1));
+        game.field_model.set_player_state("p1",
+            PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true).change_chomped(true));
+        let player = game.player("p1").unwrap().clone();
+        assert!(!is_blitz_action_available(&game, &player), "bb2020: only rooted counts");
     }
 
     #[test]

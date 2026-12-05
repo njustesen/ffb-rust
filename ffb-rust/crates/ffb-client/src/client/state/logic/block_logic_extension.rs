@@ -51,9 +51,10 @@ fn skill_placeholder(id: ffb_model::enums::SkillId) -> Skill {
     Skill::new(id.class_name(), SkillCategory::General)
 }
 
-/// java: `plugin().playerCanNotMove(playerState)` — see module doc gap.
-fn player_can_not_move_placeholder(_player_state: Option<PlayerState>) -> bool {
-    false
+/// java: `plugin.playerCanNotMove(playerState)` — the BLOCK plugin of the game's edition
+/// (bb2025 `isPinned`, mixed `isRooted`, the same test as the base plugin's).
+fn plugin_player_can_not_move(rules: ffb_model::enums::Rules, player_state: Option<PlayerState>) -> bool {
+    player_state.map(|s| crate::client::state::logic::logic_module::plugin_player_can_not_move(rules, s)).unwrap_or(false)
 }
 
 /// 1:1 translation of the `BlockLogicExtension` class.
@@ -276,7 +277,7 @@ impl BlockLogicExtension {
 
         if is_blockable
             && (!do_blitz
-                || player_can_not_move_placeholder(player_state)
+                || client.game().map(|g| plugin_player_can_not_move(g.rules, player_state)).unwrap_or(false)
                 || client.game().map(|g| ffb_model::util::util_player::UtilPlayer::is_next_move_possible(g, false)).unwrap_or(false))
         {
             let defender_coordinate = client.game().and_then(|g| g.field_model.player_coordinate(&defender.id));
