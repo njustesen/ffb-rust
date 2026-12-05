@@ -254,6 +254,7 @@ impl StepPickUp {
 
         if successful {
             game.field_model.ball_moving = false;
+            game.step_sound = Some(ffb_model::model::SoundId::PICKUP);
             // Coverage: `GameEvent::BallPickedUp` had no construction site anywhere in the engine,
             // so a successful pick-up reported the ROLL but never the ball changing hands — 4,362
             // pickup rolls per 8,700 games, and `ball_picked_up` read 0. Report-only.

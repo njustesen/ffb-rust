@@ -145,6 +145,7 @@ impl StepHitAndRun {
                     game.report_list.add(ReportHitAndRun::new(
                         Some(attacker_id.clone()), Some(direction),
                     ));
+                    game.step_sound = Some(ffb_model::model::SoundId::STEP);
                     hit_and_run_event = Some(GameEvent::HitAndRun { player_id: attacker_id.clone(), direction });
                     // Java: actingPlayer.markSkillUsed(canMoveAfterBlock)
                     let sid = game.player(attacker_id).and_then(|p| UtilCards::get_unused_skill_with_property(

@@ -131,6 +131,9 @@ impl StepHypnoticGaze {
 
             let re_rolled = self.re_rolled_action.as_deref() == Some("HYPNOTIC_GAZE")
                 && self.re_roll_source.is_some();
+            if !re_rolled {
+                game.step_sound = Some(ffb_model::model::SoundId::HYPNO);
+            }
             let mut report = ReportHypnoticGazeRoll::new(
                 acting_player_id.clone(),
                 successful,

@@ -188,6 +188,7 @@ impl StepInitFeeding {
             // Java :173: dropPlayer(this, defender, ApothecaryMode.FEEDING)
             let drop_params = crate::step::util_server_injury::drop_player_rng(game, rng, &defender_id, false, ffb_model::enums::ApothecaryMode::Feeding);
             for p in drop_params { outcome = outcome.publish(p); }
+            game.step_sound = Some(ffb_model::model::SoundId::SLURP);
 
             game.acting_player.suffering_blood_lust = false;
         } else {
@@ -223,6 +224,7 @@ impl StepInitFeeding {
                 if let Some(s) = player_state {
                     game.field_model.set_player_state(&acting_id, s.change_confused(true));
                 }
+                game.step_sound = Some(ffb_model::model::SoundId::ROAR);
                 // Java bb2020/bb2025: the "failed to bite anyone causing a turnover" event sits
                 // INSIDE this not-casualty/not-KO/not-reserve block, after changeConfused. A
                 // vampire that fell and was knocked out or injured gets no event (vampire

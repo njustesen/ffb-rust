@@ -143,7 +143,12 @@ impl StepMove {
             UtilServerPlayerMove::update_move_squares(game, false);
         }
         ServerUtilBlock::update_dice_decorations(game);
-        // client-only: SoundId DODGE/STEP — sound playback is client-only
+        // Java: setSound(actingPlayer.isDodging() ? DODGE : STEP).
+        game.step_sound = Some(if game.acting_player.dodging {
+            ffb_model::model::SoundId::DODGE
+        } else {
+            ffb_model::model::SoundId::STEP
+        });
 
         StepOutcome::next()
             // Monolith parity: PlayerMoved fired once per square entered, right where

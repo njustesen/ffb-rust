@@ -234,6 +234,8 @@ impl StepBlockRollMultiple {
                 if brawler_available { roll.add_re_roll_source(ReRollSource::new("Brawler")); }
                 if hatred_available { roll.add_re_roll_source(ReRollSource::new("Hatred")); }
                 if let Some(ref src) = single_die_source { roll.add_re_roll_source(src.clone()); }
+                // Java StepBlockRollMultiple:233, after addReRollData.
+                game.step_sound = Some(ffb_model::model::SoundId::BLOCK);
             }
 
             self.decide_next_step(game)
@@ -248,6 +250,7 @@ impl StepBlockRollMultiple {
                             if let Some(tid) = roll.target_id.clone() {
                                 game.report_list.add(ReportBlock::new(tid));
                             }
+                            game.step_sound = Some(ffb_model::model::SoundId::BLOCK);
                             let implicit_result = match source_name.as_str() {
                                 "Brawler" => Some(BlockResult::BothDown),
                                 "Hatred" => Some(BlockResult::Skull),

@@ -202,7 +202,8 @@ pub fn cancel_take_root_player_action(game: &mut Game, player_id: &str) -> StepO
         game.field_model.set_player_state(player_id, state.change_rooted(true));
     }
 
-    // Java: getResult().setSound(SoundId.ROOT) — sound not tracked in Rust engine; no-op.
+    // Java: getResult().setSound(SoundId.ROOT).
+    game.step_sound = Some(ffb_model::model::SoundId::ROOT);
 
     // Java: state.status = FAILURE → executeStep falls through to NEXT_STEP
     // (WAITING_FOR_RE_ROLL path is stubbed; always NEXT_STEP here)

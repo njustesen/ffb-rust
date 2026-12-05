@@ -76,6 +76,7 @@ impl StepResetFumblerooskie {
                 if self.end_player_action || (ball_carrier_standing && !next_move_possible) {
                     // Java: getResult().addReport(new ReportFumblerooskie(actingPlayer.getPlayerId(), false))
                     game.report_list.add(ReportFumblerooskie::new(Some(player_id.clone()), false));
+                    game.step_sound = Some(ffb_model::model::SoundId::PICKUP);
                     outcome = outcome.with_event(GameEvent::Fumblerooskie {
                         player_id: player_id.clone(),
                         used: false,

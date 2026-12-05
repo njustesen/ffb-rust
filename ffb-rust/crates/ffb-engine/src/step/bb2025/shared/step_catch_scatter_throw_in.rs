@@ -632,6 +632,7 @@ impl StepCatchScatterThrowIn {
             directions: vec![roll],
         });
         game.report_list.add(ReportScatterBall::new(vec![direction], vec![roll], false));
+        game.step_sound = Some(ffb_model::model::SoundId::BOUNCE);
 
         game.field_model.ball_coordinate = Some(ball_coord_end);
         game.field_model.ball_moving = true;
@@ -1021,6 +1022,7 @@ impl StepCatchScatterThrowIn {
                     game.field_model.ball_coordinate = catcher_coord;
                     game.field_model.ball_moving = false;
                 }
+                game.step_sound = Some(ffb_model::model::SoundId::CATCH);
                 self.re_roll_state.re_rolled_action = None;
                 // Java: if hand-off/accurate-pass/punt and wrong team → publish EndTurn(true)
                 let wrong_team = match mode {

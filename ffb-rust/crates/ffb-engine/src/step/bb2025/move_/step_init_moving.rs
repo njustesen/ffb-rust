@@ -410,7 +410,7 @@ impl Step for StepInitMoving {
                     .unwrap_or(false);
                 if allows && has_ball {
                     game.field_model.ball_moving = true;
-                    // client-only: getResult().setSound(SoundId.BOUNCE)
+                    game.step_sound = Some(ffb_model::model::SoundId::BOUNCE);
                     game.report_list.add(ReportFumblerooskie::new(player_id, true));
                     game.acting_player.fumblerooskie_pending = true;
                 }

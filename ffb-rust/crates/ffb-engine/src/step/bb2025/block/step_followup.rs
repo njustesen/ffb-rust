@@ -369,6 +369,7 @@ impl StepFollowup {
                                     from, game.acting_player.current_move - 1));
                             }
                         }
+                        game.step_sound = Some(ffb_model::model::SoundId::STEP);
                     }
                 }
             } else {

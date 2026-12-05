@@ -108,6 +108,10 @@ impl StepChomp {
         let minimum_roll = 3;
         let successful = roll >= minimum_roll;
         let re_rolled = self.re_rolled_action.as_deref() == Some("CHOMP");
+        // Java StepChomp:99 `if (!reRolled) getResult().setSound(SoundId.BLOCK)`.
+        if !re_rolled {
+            game.step_sound = Some(ffb_model::model::SoundId::BLOCK);
+        }
 
         // Java: getResult().addReport(new ReportChompRoll(actingPlayer.getPlayerId(), successful, roll, minimumRoll, reRolled, actingPlayer.getPlayerId(), game.getDefenderId()))
         game.report_list.add(ReportChompRoll::new(

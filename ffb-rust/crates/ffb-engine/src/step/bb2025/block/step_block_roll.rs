@@ -267,6 +267,7 @@ impl StepBlockRoll {
             if let Some(ref did) = game.defender_id.clone() {
                 game.report_list.add(ReportBlock::new(did.clone()));
             }
+            game.step_sound = Some(ffb_model::model::SoundId::BLOCK);
             let source = self.re_roll_source.clone();
             match source.as_deref() {
                 Some("Brawler") => {

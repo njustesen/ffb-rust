@@ -523,7 +523,7 @@ impl StepIntercept {
         let interceptor_for_roll = if rerolled_away { None } else { self.interceptor_id(game) };
         let do_intercept = if let Some(ref interceptor_id) = interceptor_for_roll {
             // Roll the interception
-            let (success, _easy_intercept) = self.intercept(interceptor_id, game, rng);
+            let (success, easy_intercept) = self.intercept(interceptor_id, game, rng);
             // Java: WAITING_FOR_RE_ROLL → doNextStep = false.
             if let Some(prompt) = self.pending_prompt.take() {
                 return StepOutcome::cont().with_prompt(prompt);
@@ -539,6 +539,10 @@ impl StepIntercept {
                     game.field_model.bomb_moving = false;
                 } else {
                     game.field_model.ball_moving = false;
+                }
+                // Java StepIntercept:230-232.
+                if easy_intercept {
+                    game.step_sound = Some(ffb_model::model::SoundId::YOINK);
                 }
             }
             success

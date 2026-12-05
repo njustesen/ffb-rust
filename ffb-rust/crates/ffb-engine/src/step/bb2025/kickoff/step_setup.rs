@@ -99,6 +99,8 @@ impl StepSetup {
             return StepOutcome::cont().with_prompt(AgentPrompt::TeamSetup { team_id, players: player_ids });
         }
 
+        // Java `if (fEndSetup) { getResult().setSound(SoundId.DING); ...`.
+        game.step_sound = Some(ffb_model::model::SoundId::DING);
         let setup_valid = SetupMechanic::new().check_setup(game, game.home_playing);
         // client-only: show setup error dialog when !setup_valid
 

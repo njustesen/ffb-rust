@@ -150,6 +150,9 @@ impl StepBlockChainsaw {
 
         // Java: int roll = rollChainsaw(); int minimumRoll = minimumRollChainsaw() (= 2, only 1 fails)
         let re_rolled = self.re_rolled_action.as_deref() == Some("CHAINSAW") && self.re_roll_source.is_some();
+        if !re_rolled {
+            game.step_sound = Some(ffb_model::model::SoundId::CHAINSAW);
+        }
         let roll = rng.d6();
         let minimum_roll = ffb_mechanics::mechanics::minimum_roll_chainsaw();
         let successful = roll >= minimum_roll;

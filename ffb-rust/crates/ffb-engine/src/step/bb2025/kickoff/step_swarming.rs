@@ -103,6 +103,7 @@ impl StepSwarming {
             // Second entry: coach has submitted their swarming placement.
             if self.end_turn {
                 self.end_turn = false;
+                game.step_sound = Some(ffb_model::model::SoundId::DING);
                 // Count active on-pitch swarming players (those not in box).
                 let placed = if let Some(ref team_id) = self.team_id {
                     let team = if game.team_home.id == *team_id { &game.team_home } else { &game.team_away };
