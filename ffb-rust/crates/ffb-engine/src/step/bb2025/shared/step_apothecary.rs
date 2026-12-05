@@ -138,9 +138,33 @@ impl StepApothecary {
                         ir.passed_regeneration();
                     }
                     self.cure_poison(game);
+                } else if let Some(type_id) = Self::regeneration_inducement_type(game, &defender_id) {
+                    // Java :286-292 (R3.4e3): the team's REGENERATION inducement of the lowest
+                    // priority is offered first -- DialogUseInducementParameter(team, [type]),
+                    // WAIT_FOR_IGOR_USE, CONTINUE; the CLIENT_USE_INDUCEMENT answer is
+                    // `handle_command`'s (Java :155-189).
+                    let team_id = if game.team_home.has_player(&defender_id) {
+                        game.team_home.id.clone()
+                    } else {
+                        game.team_away.id.clone()
+                    };
+                    game.dialog_parameter = Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::UseInducement(
+                        ffb_model::dialog::dialog_use_inducement_parameter::DialogUseInducementParameter {
+                            team_id: Some(team_id.clone()),
+                            inducement_types: vec![Some(type_id.clone())],
+                            ..Default::default()
+                        }));
+                    if let Some(ir) = self.injury_result.as_mut() {
+                        ir.injury_context.apothecary_status = ffb_model::enums::ApothecaryStatus::WaitForIgorUse;
+                    }
+                    let mut out = StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::UseInducement {
+                        team_id,
+                        inducement_types: vec![type_id],
+                    });
+                    for ev in pending_events { out = out.with_event(ev); }
+                    return out;
                 } else {
-                    // Java: the REGENERATION inducement (Igor) is offered first — no parity team
-                    // carries one — then `askForReRollIfAvailable(player, REGENERATION, 4, false)`
+                    // Java: `askForReRollIfAvailable(player, REGENERATION, 4, false)`
                     // (bb2025's RollMechanic shows the dialog iff a team re-roll is available;
                     // bb2020's StepApothecary has no such ask). Accepting it re-rolls in
                     // `handle_command` and calls `passed_regeneration` there.
@@ -569,6 +593,23 @@ impl StepApothecary {
     }
 
     /// Java: private void curePoison() — removes POISONED card effect from the injured player.
+    /// Java `regenerationInducementType()` :411-421: of the injured player's team's inducements
+    /// with REGENERATION usage and uses left, the first by `getPriority()` (Mortuary Assistant 1,
+    /// Plague Doctor 2).
+    fn regeneration_inducement_type(game: &Game, player_id: &str) -> Option<String> {
+        use ffb_model::inducement::usage::Usage;
+        let set = if game.team_home.has_player(player_id) {
+            &game.turn_data_home.inducement_set
+        } else {
+            &game.turn_data_away.inducement_set
+        };
+        let priority = |id: &str| match id { "mortuaryAssistant" => 1, "plagueDoctor" => 2, _ => i32::MAX };
+        set.get_inducements().iter()
+            .filter(|i| i.has_usage(Usage::REGENERATION) && set.has_uses_left(&i.type_id))
+            .min_by_key(|i| priority(&i.type_id))
+            .map(|i| i.type_id.clone())
+    }
+
     fn cure_poison(&self, game: &mut Game) {
         use ffb_model::enums::CardEffect;
         let player_id = self.injury_result.as_ref()
@@ -808,6 +849,78 @@ impl Step for StepApothecary {
                     return self.execute_step(game, rng);
                 }
             }
+            // Java :155-189 (R3.4e3), CLIENT_USE_INDUCEMENT while WAIT_FOR_IGOR_USE: a REGENERATION
+            // type with a use left is spent (a Plague Doctor also spends a PLAGUE apothecary),
+            // ReportInducement(team, type, 1), Regeneration rolled again (success: the new state,
+            // RESULT_CHOICE, no serious injury; failure: DO_REQUEST, or NO_APOTHECARY when no
+            // apothecary type serves the player); a null type (`Action::Acknowledge`, the
+            // client's decline) takes the failure branch's status. Then passedRegeneration.
+            Action::UseInducement { .. } | Action::Acknowledge
+                if self.injury_result.as_ref().map(|ir| ir.injury_context.apothecary_status)
+                    == Some(ApothecaryStatus::WaitForIgorUse) =>
+            {
+                use ffb_model::inducement::usage::Usage;
+                let pid = self.injury_result.as_ref().and_then(|ir| ir.injury_context.defender_id.clone())
+                    .unwrap_or_default();
+                let inducement = match action {
+                    Action::UseInducement { inducement_type: Some(t), .. } =>
+                        ffb_model::factory::inducement_type_factory::for_name_in(game.rules, t),
+                    _ => None,
+                };
+                let no_apothecary_status = |game: &Game, state: Option<PlayerState>| {
+                    use ffb_mechanics::apothecary_mechanic::ApothecaryMechanic as _;
+                    let types = match (game.player(&pid), state) {
+                        (Some(p), Some(ps)) => ffb_mechanics::bb2025::apothecary_mechanic::ApothecaryMechanic::new()
+                            .apothecary_types(game, p, ps),
+                        _ => Vec::new(),
+                    };
+                    if types.is_empty() { ApothecaryStatus::NoApothecary } else { ApothecaryStatus::DoRequest }
+                };
+                let ctx_state = self.injury_result.as_ref().and_then(|ir| ir.injury_context.injury);
+                match inducement {
+                    Some(t) if t.usages.contains(&Usage::REGENERATION) => {
+                        let home = game.team_home.has_player(&pid);
+                        let team_id = if home { game.team_home.id.clone() } else { game.team_away.id.clone() };
+                        let td = if home { &mut game.turn_data_home } else { &mut game.turn_data_away };
+                        if td.inducement_set.has_uses_left(&t.id) {
+                            crate::util::util_server_inducement_use::UtilServerInducementUse::use_inducement_in_set(
+                                &t.id, 1, &mut td.inducement_set);
+                            if t.usages.contains(&Usage::APOTHECARY_JOURNEYMEN) {
+                                td.use_apothecary(ApothecaryType::Plague);
+                            }
+                            game.report_list.add(ffb_model::report::report_inducement::ReportInducement::new(
+                                team_id, t.id.clone(), 1));
+                            let (regenerated, ev) = crate::step::util_server_injury::
+                                handle_regeneration_with_state(game, rng, &pid, ctx_state.unwrap_or_default(), true);
+                            if let Some(ev) = ev { self.pending_regeneration.push(ev); }
+                            if regenerated {
+                                if let Some(ir) = self.injury_result.as_mut() {
+                                    if let Some(st) = game.field_model.player_state(&pid) {
+                                        ir.injury_context.set_injury(st);
+                                    }
+                                    ir.injury_context.apothecary_status = ApothecaryStatus::ResultChoice;
+                                    ir.injury_context.serious_injury = None;
+                                }
+                            } else {
+                                let status = no_apothecary_status(game, ctx_state);
+                                if let Some(ir) = self.injury_result.as_mut() { ir.injury_context.apothecary_status = status; }
+                            }
+                        }
+                        if let Some(ir) = self.injury_result.as_mut() { ir.passed_regeneration(); }
+                    }
+                    Some(_) => {}
+                    None => {
+                        let status = no_apothecary_status(game, ctx_state);
+                        if let Some(ir) = self.injury_result.as_mut() {
+                            ir.injury_context.apothecary_status = status;
+                            ir.passed_regeneration();
+                        }
+                    }
+                }
+                let mut out = self.execute_step(game, rng);
+                for ev in std::mem::take(&mut self.pending_regeneration) { out = out.with_event(ev); }
+                return out;
+            }
             // Java CLIENT_KEYWORD_SELECTION (WAIT_FOR_GETTING_EVEN): hideDialog, one GETTING_EVEN
             // per chosen keyword (pushed in reverse, so they run in the chosen order), NEXT_STEP.
             Action::KeywordSelection { player_id, keywords }
@@ -937,6 +1050,53 @@ mod tests {
         assert_eq!(game.turn_data_home.rerolls, 0, "the team re-roll is spent");
         assert!(rng.call_count > before, "a fresh regeneration die is rolled");
         assert!(step.regen_reroll_pending.is_none());
+    }
+
+    /// Java bb2025 StepApothecary :286-292 and :155-189 (R3.4e3): a failed Regeneration with a
+    /// Mortuary Assistant left offers it (DialogUseInducementParameter) ahead of the team re-roll;
+    /// using it spends it, reports it and rolls Regeneration again; declining spends nothing.
+    #[test]
+    fn a_failed_regeneration_offers_the_regeneration_inducement() {
+        use ffb_model::inducement::inducement::Inducement;
+        use ffb_model::inducement::usage::Usage;
+        use ffb_model::report::report_id::ReportId;
+        use ffb_model::util::rng::GENERAL_DICE_CATEGORY;
+        fn setup() -> (Game, StepApothecary) {
+            let mut game = casualty_regen_game();
+            game.field_model.set_player_state("troll", PlayerState::new(ffb_model::enums::PS_RIP));
+            game.turn_data_home.inducement_set.add_inducement(
+                Inducement::new("mortuaryAssistant", 1, vec![Usage::REGENERATION]));
+            let mut step = StepApothecary::new();
+            step.apothecary_mode = Some(ApothecaryMode::Defender);
+            let mut ir = InjuryResult::new(ApothecaryMode::Defender);
+            ir.injury_context.defender_id = Some("troll".into());
+            ir.injury_context.set_injury(PlayerState::new(ffb_model::enums::PS_RIP));
+            ir.injury_context.apothecary_status = ApothecaryStatus::NoApothecary;
+            ir.injury_context.can_use_apo = true;
+            step.injury_result = Some(ir);
+            (game, step)
+        }
+        fn rng(dice: &[i32]) -> GameRng {
+            let mut r = GameRng::new(0);
+            dice.iter().for_each(|d| r.add_test_roll(GENERAL_DICE_CATEGORY, *d));
+            r
+        }
+        let (mut game, mut step) = setup();
+        assert!(step.injury_result.as_ref().unwrap().is_pre_regeneration());
+        let out = step.start(&mut game, &mut rng(&[1]));
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::UseInducement { ref inducement_types, .. })
+            if inducement_types == &vec!["mortuaryAssistant".to_string()]), "{:?}", out.prompt);
+        step.handle_command(&Action::UseInducement {
+            inducement_type: Some("mortuaryAssistant".into()), card_id: None, player_ids: vec![],
+        }, &mut game, &mut rng(&[6]));
+        assert!(game.report_list.has_report(ReportId::INDUCEMENT));
+        assert!(!game.turn_data_home.inducement_set.has_uses_left("mortuaryAssistant"));
+        assert_eq!(game.turn_data_home.rerolls, 1, "the team re-roll is not asked for");
+
+        let (mut game, mut step) = setup();
+        step.start(&mut game, &mut rng(&[1]));
+        step.handle_command(&Action::Acknowledge, &mut game, &mut rng(&[]));
+        assert!(game.turn_data_home.inducement_set.has_uses_left("mortuaryAssistant"), "declined");
     }
 
     /// Java: the declined offer spends nothing and rolls nothing — passedRegeneration only.

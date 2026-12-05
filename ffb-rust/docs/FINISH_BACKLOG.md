@@ -704,10 +704,16 @@ cards, option switches), with the mechanic counted in both engines.
       inducement`). Test `a_failed_regeneration_offers_the_mortuary_assistant`. Gates
       `FFB_INDUCEMENT_CASH=2000000 --coverage-bias 1`: red ranges 135/135, fresh bb2020 30/30,
       bb2016 15/15; bb2025 at 1M 45/45; without the bias 60/60.
-    - [ ] **R3.4e3 bb2025 at 2M gold**: bb2025 nurgle v human 13/15, vampire v necromantic 11/15,
-      undead v nurgle 4/15 (one parting at step 0, turn 0). Start with bb2025 StepApothecary's
-      Regeneration-inducement branch (the "Igor inducement" arm of the pre-regeneration block,
-      noted absent in the Rust port), then the step-0 seed (undead v nurgle seed 1004806).
+    - [x] **R3.4e3 bb2025 at 2M gold** (2026-12-05): bb2025 nurgle v human 13/15, vampire v
+      necromantic 11/15, undead v nurgle 4/15 all came from one gap: bb2025 StepApothecary's
+      pre-regeneration block offers the team's REGENERATION inducement before the team re-roll
+      (Java :286-292, DialogUseInducementParameter, WAIT_FOR_IGOR_USE) and applies the
+      CLIENT_USE_INDUCEMENT answer inline (:155-189: spend, Plague Doctor apothecary, ReportInducement
+      value 1, Regeneration again, DO_REQUEST / NO_APOTHECARY on failure); Rust had neither.
+      Ported (`regeneration_inducement_type`; `Action::Acknowledge` is the null-type decline,
+      the existing USE_INDUCEMENT agent arms answer it). Test `a_failed_regeneration_offers_the_
+      regeneration_inducement`. Gates with 2M gold and the bias: red ranges 135/135 (the step-0
+      seed included), fresh 45/45; without the bias 30/30.
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:
