@@ -112,6 +112,7 @@ impl ServerCommandHandlerTalk {
                     active_games,
                     now_millis: ffb_engine::util::util_server_timer::now_millis(),
                     sent: Vec::new(),
+                    sync: false,
                 };
                 let handled = handle_talk(&self.handlers, &mut ctx, talk);
                 handled.map(|sync| (sync, ctx.sent))
@@ -323,6 +324,34 @@ mod tests {
         handler.handle_command(1, &ClientCommandTalk::with_talk("/sound block"));
         assert!(rx1.try_recv().unwrap().contains("Playing sound block"));
         assert!(rx1.try_recv().unwrap().contains("serverSound"));
+    }
+
+    /// TalkHandlerProneTest (Identity adapter: the issuing coach's team; PLAYER, TEST_GAME) and
+    /// TalkHandlerProne.handle: the named player goes prone and everyone is told.
+    #[test]
+    fn prone_command_in_a_test_game_puts_the_player_prone() {
+        let (gc, sm, rsm) = setup();
+        let game_id = gc.lock().unwrap().create_game_state();
+        {
+            let mut cache = gc.lock().unwrap();
+            let game = cache.get_game_state_by_id_mut(game_id).unwrap().get_game_mut().unwrap();
+            game.id = game_id as _;
+            game.testing = true;
+            game.team_home.players.push(ffb_model::model::player::Player {
+                id: "h1".into(), name: "Hank".into(), nr: 1, ..Default::default()
+            });
+            game.field_model.set_player_coordinate("h1", ffb_model::types::FieldCoordinate::new(5, 5));
+        }
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
+        let handler = ServerCommandHandlerTalk::new(gc.clone(), sm, rsm);
+
+        handler.handle_command(1, &ClientCommandTalk::with_talk("/prone 1"));
+
+        assert!(rx1.try_recv().unwrap().contains("Player Hank placed prone."));
+        let state = gc.lock().unwrap().get_game_state_by_id(game_id).unwrap().get_game().unwrap()
+            .field_model.player_state("h1").unwrap();
+        assert_eq!(state.base(), ffb_model::enums::PS_PRONE);
     }
 
     #[test]

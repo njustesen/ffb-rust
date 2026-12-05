@@ -41,7 +41,8 @@ impl TalkHandlerActivated {
     /// sets active state of players referenced in the command; returns the
     /// info messages Java would have sent via `communication.sendPlayerTalk`.
     pub fn handle(&self, field_model: &mut FieldModel, commands: &[String], team: &Team) -> Vec<String> {
-        let activated: bool = commands[1].parse().unwrap_or(false);
+        // Java `Boolean.parseBoolean`: "true" in any case.
+        let activated = commands[1].eq_ignore_ascii_case("true");
         let mut info = Vec::new();
         let player_ids: Vec<String> = self.base.find_players_in_command(team, commands)
             .into_iter().map(|p| p.id.clone()).collect();

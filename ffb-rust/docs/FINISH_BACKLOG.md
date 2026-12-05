@@ -781,10 +781,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     SERVER_TEST / SERVER_SPECTATOR_COOLDOWN property store yet (test *games* still meet
     TEST_GAME). Tests: spectator chat, `/specs` to the issuer, `/sound` in and out of a test
     game.
-  - [ ] **R5.8b** the game-editing commands (Prone, Stun, Standup, Box, Injury, SetBall,
+  - [~] **R5.8b** the game-editing commands (Prone, Stun, Standup, Box, Injury, SetBall,
     MoveBall, SetPlayer, MovePlayer, Skill, Stat, ReRoll, Weather, TurnMode, Turn,
     UsedActions, Activated, Card, Prayer, Option, Roll, Redeploy, Playing, ResetState), each
-    with its Test and Live twin; the `todo!` in `talk_handler_injury_test.rs`.
+    with its Test and Live twin; the `todo!` in `talk_handler_injury_test.rs`. **12-05:** a
+    generic `TeamCommand` adapter (Test = Identity, PLAYER, TEST_GAME; Live = Decorating or
+    Identity per the Java twin, SPEC, NONE, EDIT_STATE; the handler's own `syncGameModel`)
+    wires Prone, Stun, Standup, Activated, ReRoll, Turn (Test and Live are different
+    classes), Weather, UsedActions: 16 handlers. Activated parsed the flag with Rust's
+    case-sensitive `parse::<bool>`; Java's `Boolean.parseBoolean` ignores case (fixed). Tests:
+    `/prone`, Turn Test v Live and their requirements, `/set_activated TRUE`, `/set_rerolls`
+    clamp. **Left:** Box, Injury, SetBall, MoveBall, SetPlayer, MovePlayer, Skill, Stat,
+    TurnMode, Card, Prayer, Option, Roll, Redeploy, Playing, ResetState.
 - [ ] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
   seed).
 - [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved
