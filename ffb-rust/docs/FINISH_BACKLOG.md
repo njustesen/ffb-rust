@@ -81,7 +81,9 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    SECURE_THE_BALL / PUNT), today a `game.rules` branch in the shared Rust step, tested.
 4. ~~R4.3~~ closed 2026-12-05 (R4.3a / b / c; the last rows `9736ecf81`, `3255a8674`): every
    Java skill behaviour with step hooks now has its class per edition and every hooked step
-   dispatches. Next R4.4 (live BB2025 stubs, verify each), R4.5, R4.6. `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
+   dispatches. R4.4 [~] (owners named), R4.5 closed 2026-12-05 (E1-E4, E11, Treacherous,
+   the jump flag; E13 / E15 / Secure the Ball moved to R3). Next R4.6 (stub-marker sweep).
+   `check_step_parameters.py` without `--java-only` lists 146 keys only Rust
    accepts and 192 only Rust publishes (R4.6). The union skill table: `SkillId::properties()`
    is the union over the editions and wrong where the classes differ; 86 such triples are
    printed by the ignored test `print_union_only_properties`; use `properties_for(rules)`.
@@ -271,7 +273,10 @@ cards, option switches), with the mechanic counted in both engines.
   choice; re-roll sources other than the team re-roll (Leader, Mascot, Pro, Consummate, single
   die, in the multi-block dialogs too); declining argue the call; punt to crowd; pick-up choice;
   Kick; Blood Lust; Diving Catch; Piling On / Pile Driver; touchback choice; MVP choice; the
-  dump-off with no receiver answered as a real client would (`JAVA_DEFECTS.md:402`).
+  dump-off with no receiver answered as a real client would (`JAVA_DEFECTS.md:402`). From R4.5:
+  Secure the Ball offered by an agent rule (the parked 11-21 client-rule patch is not in the repo;
+  both agents already list SECURE_THE_BALL); no ThrowTeamMate declaration on a roster with no
+  throwable player (BACKLOG E13, both agents, goldens re-blessed).
 - [ ] **R3.3 Kick-off placements and non-regular turns** (Q2.4): Quick Snap, Solid Defence, High
   Kick, Perfect Defence, Charge, and real movement in Blitz! / Pass Block / Kick-off Return turns
   (today: one player activated, then deselected). Live stub *(verify)*:
@@ -298,7 +303,9 @@ cards, option switches), with the mechanic counted in both engines.
   Weeping Dagger; bb2020 Piling On; bb2025 The Ballista, Unsteady, Insignificant; Q3.9's bb2016
   skill sweep; bb2020 squads that skip positionals (`ROSTER_PROVENANCE_BB2020.md:190`). The ledger
   counts a skill only when it fired (Q1.5b). Rare star specials reached: Treacherous, Look Into My
-  Eyes, Swoop, Throw a Rock, Quick Bite.
+  Eyes, Swoop, Throw a Rock, Quick Bite. From R4.5: bb2025 Eye Gouge (BACKLOG E15, the only
+  carrier is a reserve Zombie that never blocks), Indomitable and Putrid Regurgitation's vomit
+  block (fielded on Karla Von Kill / Bilerot, never used in 5-seed gates).
 - [ ] **R3.8 The "options" suite joins `cert_chain`**, at about 1,000 games. The census is
   regenerated from the next approved run. Done: every zero left in the census is Java-proved
   (R1.3).
@@ -514,13 +521,23 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   `model/player.rs:213,217,891` decoders; `model/skill/skill.rs:12-29` placeholder types;
   `InjuryTypeServerFactory`; `injury/context/InjuryContext` (72 / 330), `model/ZappedPlayer`
   (30 / 221), bb2025 `RollMechanic` (53 %); Getting Even ungated in `finish_tail`.
-- [~] **R4.5 Old open engine findings.** **2026-12-05:** fixed the prayer set lookup
+- [x] **R4.5 Old open engine findings.** **Closed 2026-12-05.** Fixed: the prayer set lookup
   (`0469488da`: availablePrayerRolls asked the set by display name, the set holds enum
   names), the XML `<rule>` loader (`461145818`: the matched rule's name, once), the nine
-  rng-less `drop_player` sites (`e9069b591`, Java's ApothecaryMode each, Ball & Chain test);
-  pinned the usage types with a test (`38ddc4350`, already right); verified already done: bb2016
-  `removeUsedSecretWeapons` (ported, tested), bb2020 Hail Mary saved-fumble cascade (the
-  SAVED_FUMBLE arm), mixed StepKickoff turn mode (tested). Left below from canStillJump on.
+  rng-less `drop_player` sites (`e9069b591`, Java's ApothecaryMode each, Ball & Chain test),
+  the client `ClientActingPlayer` jump flag (field `jumping`, the encoder sends DeclareJump as
+  MoveLogicModule:84), E1 bare `has_acted` readers → `acted()` (6 sites), E2/E10 Treacherous
+  (`hasActedIgnoringNegativeTraits`, `justStoodUp`, `wasProne`, `setStandingUp`, UtilPlayer
+  search; Hakflem gate fired, same report line), E3 (one live raw clear: StepSetActingTeam →
+  `clear_player_id`), E4 (six `actingPlayer.markSkillUsed` sites → `mark_skill_used`; the other 26
+  inserts are `player.markUsed` in Java), E11 (StepInitSelecting `CLIENT_HAND_OVER` arm). Pinned
+  the usage types with a test (`38ddc4350`). Verified already done: bb2016
+  `removeUsedSecretWeapons`, bb2020 Hail Mary saved fumble, mixed StepKickoff turn mode, bb2020
+  `canStillJump` (matches Java: unused Leap, or !hasJumped and a downed neighbour), the dead
+  `apply_to` in bb2020 / bb2016 ttm `step_init_scatter_player` (removed by R4.2), Q1.2b (closed
+  as JD-001), F8 (halfling Treeman Loner confirmed by FFB's LRB6 `roster_halfling.xml:55`;
+  derived keywords are a standing note). Moved to R3 (agent / roster coverage, not engine): Secure
+  the Ball rule and E13 → R3.2, E15 Eye Gouge → R3.7.
   Original list: prayer compared by display name
   (`ffb-model/src/factory/prayer_factory.rs:48`); the XML team loader pushes raw `<rule>` text
   where Java uses `SpecialRule.from`; usage-type mismatches (Dodge, Pro, Leader, Sure Feet, Swoop
@@ -1675,4 +1692,19 @@ stay red in `verdicts.log` until then and do not hold up cert16.
   not settled by the blitz's first command now that it lands in StepInitSelecting.
 - Lesson: a change to the activation flow is gated on teams with negatraits and Blood Lust
   (vampire) in all three editions; a 135-game, 45-cell wide gate went green after the fixes.
+
+### 2026-12-05 day: R4.5 closed
+
+- Each finding read against the Java first. Fixed (one commit each, test from the Java line):
+  prayers, XML `<rule>`, nine rng-less drop sites, the client jump flag, E1, E2/E10, E3, E4, E11.
+  Gates 5 seeds each, all identical with reports: drop sites 40/40, Treacherous + vampire / ogre
+  ×3 editions 50/50 (Hakflem's stab fired once, same report line both sides), E3 20/20 (Blitz and
+  Quick Snap kickoffs in them), E4 40/40 (Chainsaw in goblin mirrors, Furious Outburst 8 / 8),
+  E11 25/25.
+- Refuted from the scans: bb2020 canStillJump (already Java's), the dead ttm `apply_to` (gone
+  with R4.2), E3's "30 sites" (29 are test setup), E4's "~15 sites" (26 of 32 are `markUsed` in
+  Java and right).
+- A stale exe nearly gave E4 a false green: the first E4 gate ran the E3 build (exe 4 minutes
+  old, edits newer). Rebuilt, re-ran. Check the gate's "built N min ago" against the last edit.
+- Next: R4.6 (stub-marker sweep).
 
