@@ -754,6 +754,29 @@ impl ServerCommandHandlerFactory {
             _ => {}
         }
 
+        // Java ServerCommunication.handleByGameState: only the home or the away coach's session
+        // reaches `gameState.handleCommand` (with its last ping stamped); a spectator's game
+        // command, or one from a session that has not joined, goes nowhere.
+        let side = {
+            let mut sm = self.session_manager.lock().unwrap();
+            let side = if sm.get_session_of_home_coach(game_id) == Some(session_id) {
+                Some(TeamSide::Home)
+            } else if sm.get_session_of_away_coach(game_id) == Some(session_id) {
+                Some(TeamSide::Away)
+            } else {
+                None
+            };
+            if side.is_some() && !matches!(client_command, AnyClientCommand::ClientDebugClientState(_)) {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+                sm.set_last_ping(session_id, now);
+            }
+            side
+        };
+        let Some(side) = side else {
+            log::debug!("game {game_id}: {:?} from session {session_id}, neither coach, not passed to the game", client_command.get_id());
+            return;
+        };
+
         // Java StepSetup: CLIENT_TEAM_SETUP_LOAD -> UtilServerSetup.loadTeamSetup (a server-side
         // lookup the engine step cannot do; save/delete need the DB and are ignored).
         if let AnyClientCommand::ClientTeamSetupLoad(cmd) = &client_command {
@@ -763,15 +786,6 @@ impl ServerCommandHandlerFactory {
         if matches!(client_command, AnyClientCommand::ClientTeamSetupSave(_) | AnyClientCommand::ClientTeamSetupDelete(_)) {
             return;
         }
-
-        let side = {
-            let sm = self.session_manager.lock().unwrap();
-            if sm.get_session_of_home_coach(game_id) == Some(session_id) {
-                TeamSide::Home
-            } else {
-                TeamSide::Away
-            }
-        };
 
         // Java StepSetup CLIENT_END_TURN: setPlayerCoordinates(command.getPlayerCoordinates()).
         let end_turn_coordinates: Option<Vec<(String, ffb_model::types::FieldCoordinate)>> = match &client_command {
@@ -2943,6 +2957,42 @@ mod tests {
         factory.handle_command(ReceivedCommand::new_internal(AnyInternalServerCommand::FumbblTeamLoaded(cmd), 1)).await;
 
         assert_eq!(sm_arc.lock().unwrap().get_coach_for_session(1), Some("Home"));
+    }
+
+    /// ServerCommunication.handleByGameState: only the home or away coach's session reaches the
+    /// game. A spectator's CLIENT_ILLEGAL_PROCEDURE changes nothing (it used to act as the away
+    /// coach); the away coach's enforces the timeout.
+    #[tokio::test]
+    async fn only_the_coaches_reach_the_game() {
+        use ffb_model::model::ClientMode;
+        use tokio::sync::mpsc;
+        let gc = Arc::new(Mutex::new(crate::game_cache::GameCache::new()));
+        let sm_arc = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
+        let game_id = gc.lock().unwrap().create_game_state();
+        gc.lock().unwrap().get_game_state_by_id_mut(game_id).unwrap().start_game(
+            gm_team("home"), gm_team("away"), ffb_model::enums::Rules::Bb2025, 0,
+        );
+        gc.lock().unwrap().get_game_state_by_id_mut(game_id).unwrap().get_game_mut().unwrap().timeout_possible = true;
+        let (tx1, _rx1) = mpsc::unbounded_channel();
+        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let (tx3, _rx3) = mpsc::unbounded_channel();
+        {
+            let mut sm = sm_arc.lock().unwrap();
+            sm.add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
+            sm.add_session(2, game_id, "Away".into(), ClientMode::PLAYER, false, vec![], tx2);
+            sm.add_session(3, game_id, "Watcher".into(), ClientMode::SPECTATOR, false, vec![], tx3);
+        }
+        let factory = ServerCommandHandlerFactory::new(Arc::clone(&gc), Arc::clone(&sm_arc), db());
+        let illegal = || AnyClientCommand::ClientIllegalProcedure(Default::default());
+        let enforced = || gc.lock().unwrap().get_game_state_by_id(game_id).unwrap().get_game().unwrap().timeout_enforced;
+
+        factory.handle_command(ReceivedCommand::new(illegal(), 3)).await;
+        assert!(!enforced());
+        assert_eq!(sm_arc.lock().unwrap().get_last_ping(3), 0);
+
+        factory.handle_command(ReceivedCommand::new(illegal(), 2)).await;
+        assert!(enforced());
+        assert!(sm_arc.lock().unwrap().get_last_ping(2) > 0);
     }
 
     #[test]

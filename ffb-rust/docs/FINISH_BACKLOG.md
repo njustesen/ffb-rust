@@ -919,6 +919,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     replay-status handler compared every status against the defaults and pushed repeats.
     Ported (`ReplayState::handle_command`, the factory's `handle_by_replay_state` after the
     handler). Tests: the state update; the same status twice is pushed to the other viewer once.
+  - [x] **R5.7b4 Spectators do not play** (12-05). Java's `handleByGameState` passes a
+    command to the game only from the home or the away coach's session (stamping its last
+    ping). The factory took every session that was not the home coach for the AWAY coach, so a
+    spectator's game command (move, end turn, concession, illegal procedure...) was applied as
+    the away team's. Now neither-coach sessions are dropped before the game path. Test: a
+    spectator's illegal procedure changes nothing, the away coach's enforces the timeout.
   - [ ] **R5.7b** the rest:
     UtilServerReplay, spectator join and sync checks, ClientReplayer; replays of finished
     games need persistence (R5.4).
