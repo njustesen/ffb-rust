@@ -6,7 +6,7 @@ use super::dialog_id::DialogId;
 use super::i_dialog_parameter::IDialogParameter;
 
 /// 1:1 translation of com.fumbbl.ffb.dialog.DialogReRollForTargetsParameter.
-/// Note: ReRolledAction serialized as String name (stub not yet translated).
+/// ReRolledAction is held by its name (ReRolledActions::for_name_shared resolves it).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DialogReRollForTargetsParameter {
     pub player_id: Option<String>,
@@ -39,13 +39,79 @@ impl IDialogParameter for DialogReRollForTargetsParameter {
 
 // JSON serialization (BACKLOG §O).
 impl DialogReRollForTargetsParameter {
-    /// Java `initFrom(IFactorySource, JsonValue)`.
-    pub fn init_from(&mut self, _rules: crate::enums::Rules, _json: &serde_json::Value) -> Result<(), String> {
-        Err("DialogReRollForTargetsParameter.initFrom: not ported yet".to_string())
+    /// Java `initFrom(IFactorySource, JsonValue)` (:119-135).
+    pub fn init_from(&mut self, rules: crate::enums::Rules, json: &serde_json::Value) -> Result<(), String> {
+        use crate::factory::re_roll_source_factory::ReRollSourceFactory;
+        use crate::factory::skill_factory::SkillFactory;
+        use crate::model::re_rolled_actions::ReRolledActions;
+        use crate::util::java_json as jj;
+        let obj = jj::to_json_object(json)?;
+        super::util_dialog_parameter::validate_dialog_id_json(DialogId::RE_ROLL_FOR_TARGETS, obj)?;
+        // `Arrays.asList(null)` throws for a missing array.
+        self.target_ids = jj::get_string_array(obj, "playerIds")?
+            .ok_or("playerIds: NullPointerException (Arrays.asList(null))")?.into_iter().flatten().collect();
+        self.re_rolled_action = jj::get_enum_name(obj, "reRolledAction")?
+            .and_then(ReRolledActions::for_name_shared)
+            .map(|a| a.get_name().to_string());
+        self.re_roll_available_against = jj::get_string_array(obj, "reRollAvailableFor")?
+            .ok_or("reRollAvailableFor: NullPointerException (Arrays.asList(null))")?.into_iter().flatten().collect();
+        self.pro_re_roll_available = jj::get_boolean(obj, "proReRollOption")?;
+        self.team_re_roll_available = jj::get_boolean(obj, "teamReRollOption")?;
+        self.minimum_rolls = jj::get_integer_map(obj, "minimumRolls")?.into_iter().collect();
+        self.player_id = jj::get_string(obj, "playerId")?;
+        self.re_roll_skill = SkillFactory::from_json_value_in(rules, obj.get("skill"))?;
+        self.single_use_re_roll_source =
+            jj::get_enum_name(obj, "reRollSourceSingleUse")?.and_then(ReRollSourceFactory::for_name_shared).cloned();
+        if jj::is_defined_in(obj, "consummateOption") {
+            self.consummate_available = jj::get_boolean(obj, "consummateOption")?;
+        }
+        Ok(())
     }
 
-    /// Java `toJsonValue()`.
-    pub fn to_json_value(&self, _rules: crate::enums::Rules) -> Result<serde_json::Value, String> {
-        Err("DialogReRollForTargetsParameter.toJsonValue: not ported yet".to_string())
+    /// Java `toJsonValue()` (:103-116). `minimumRolls` is written in key order (Java's HashMap
+    /// order is not reproducible; the map is read by key).
+    pub fn to_json_value(&self, rules: crate::enums::Rules) -> Result<serde_json::Value, String> {
+        use crate::factory::skill_factory::SkillFactory;
+        use crate::util::java_json as jj;
+        use serde_json::Value;
+        let mut o = serde_json::Map::new();
+        o.insert("dialogId".into(), Value::from(DialogId::RE_ROLL_FOR_TARGETS.get_name()));
+        o.insert("playerIds".into(), jj::string_array(&self.target_ids));
+        o.insert("reRolledAction".into(), jj::string_or_null(self.re_rolled_action.as_deref()));
+        o.insert("reRollAvailableFor".into(), jj::string_array(&self.re_roll_available_against));
+        o.insert("proReRollOption".into(), Value::Bool(self.pro_re_roll_available));
+        o.insert("teamReRollOption".into(), Value::Bool(self.team_re_roll_available));
+        let mut rolls: Vec<(String, i32)> = self.minimum_rolls.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        rolls.sort();
+        o.insert("minimumRolls".into(), jj::integer_map(&rolls));
+        o.insert("playerId".into(), jj::string_or_null(self.player_id.as_deref()));
+        o.insert("skill".into(), SkillFactory::to_json_value_in(rules, self.re_roll_skill)?);
+        o.insert(
+            "reRollSourceSingleUse".into(),
+            jj::string_or_null(self.single_use_re_roll_source.as_ref().map(|s| s.name.as_str())),
+        );
+        o.insert("consummateOption".into(), Value::Bool(self.consummate_available));
+        Ok(Value::Object(o))
+    }
+}
+
+#[cfg(test)]
+mod json_tests {
+    use crate::dialog::dialog_parameter_factory::DialogParameterFactory;
+    use crate::enums::Rules;
+    use serde_json::json;
+
+    /// Java initFrom + toJsonValue (:103-135) round trip.
+    #[test]
+    fn json_round_trip() {
+        let input = json!({"dialogId": "reRollForTargets", "playerIds": ["d1", "d2"], "reRolledAction": "dodge",
+            "reRollAvailableFor": ["d1"], "proReRollOption": true, "teamReRollOption": false,
+            "minimumRolls": {"d2": 4, "d1": 3}, "playerId": "a1", "skill": null, "reRollSourceSingleUse": null,
+            "consummateOption": true});
+        let p = DialogParameterFactory::new().for_json_value(Rules::Bb2025, &input).unwrap().expect("parameter");
+        assert_eq!(p.to_json_value(Rules::Bb2025).unwrap(), json!({"dialogId": "reRollForTargets",
+            "playerIds": ["d1", "d2"], "reRolledAction": "Dodge", "reRollAvailableFor": ["d1"],
+            "proReRollOption": true, "teamReRollOption": false, "minimumRolls": {"d1": 3, "d2": 4},
+            "playerId": "a1", "skill": null, "reRollSourceSingleUse": null, "consummateOption": true}));
     }
 }
