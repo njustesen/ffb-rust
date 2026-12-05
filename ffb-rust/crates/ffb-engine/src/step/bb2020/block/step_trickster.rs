@@ -62,6 +62,27 @@ impl Default for StepTrickster {
 impl Step for StepTrickster {
     fn id(&self) -> StepId { StepId::Trickster }
 
+    /// Java `bb2020/block/StepTrickster.toJsonValue` (:217-233): like bb2025's without
+    /// USING_CHOMP and ATTEMPT_PICK_UP. USING_TRICKSTER is a Boolean, absent while null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("usingStab".into(), self.using_stab.into());
+        obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
+        obj.insert("usingVomit".into(), self.using_vomit.into());
+        obj.insert("usingBreatheFire".into(), self.using_breathe_fire.into());
+        obj.insert("lastTurnMode".into(), self.last_turn_mode.map(|m| m.name()).into());
+        obj.insert("fieldCoordinates".into(), step_json::coordinates(&self.eligible_squares));
+        if let Some(v) = self.using_trickster {
+            obj.insert("usingTrickster".into(), v.into());
+        }
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.to_coordinate));
+        obj.insert("status".into(), match self.action_status {
+            TricksterPhase::WaitingForSkillUse => "WAITING_FOR_SKILL_USE",
+            TricksterPhase::SkillChoiceYes => "SKILL_CHOICE_YES",
+        }.into());
+        obj.insert("withBall".into(), self.with_ball.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

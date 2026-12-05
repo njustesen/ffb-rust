@@ -146,6 +146,13 @@ impl Default for StepFoulChainsaw {
 impl Step for StepFoulChainsaw {
     fn id(&self) -> StepId { StepId::FoulChainsaw }
 
+    /// Java `bb2016/foul/StepFoulChainsaw.toJsonValue` (:140-144) after AbstractStepWithReRoll's
+    /// keys: GOTO_LABEL_ON_FAILURE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll_state.json_fields(obj);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

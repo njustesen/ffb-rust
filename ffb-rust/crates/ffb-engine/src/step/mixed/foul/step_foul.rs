@@ -35,6 +35,12 @@ impl Default for StepFoul {
 impl Step for StepFoul {
     fn id(&self) -> StepId { StepId::Foul }
 
+    /// Java `mixed/foul/StepFoul.toJsonValue` (:110-114): USING_CHAINSAW (a Boolean the foul
+    /// sequence always sets).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

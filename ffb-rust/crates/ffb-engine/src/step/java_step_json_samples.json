@@ -1,0 +1,11372 @@
+{
+"bb2016": {
+"apothecary": [
+{
+"apothecaryMode": "defender",
+"injuryResult": {
+"alreadyReported": true,
+"apothecaryMode": "defender",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+6,
+5
+],
+"attackerId": "teamSkavenParity16Away1",
+"casualtyModifiers": [],
+"casualtyRoll": [
+3,
+2
+],
+"casualtyRollDecay": null,
+"defenderId": "teamOrcParity16Home5",
+"defenderPosition": [
+15,
+10
+],
+"injury": 6,
+"injuryDecay": null,
+"injuryModifiers": [
+"Mighty Blow",
+"Stunty"
+],
+"injuryRoll": [
+6,
+5
+],
+"injuryType": "block",
+"preRegeneration": true,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "blocked",
+"sendToBoxTurn": 3,
+"seriousInjury": null,
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": "apothecaryDefender",
+"showReport": true,
+"stepId": "apothecary",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"apothecaryMode": "attacker",
+"injuryResult": {
+"alreadyReported": true,
+"apothecaryMode": "attacker",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+2,
+6
+],
+"attackerId": "teamUndeadParity16Away1",
+"casualtyModifiers": [],
+"casualtyRoll": [
+2,
+5
+],
+"casualtyRollDecay": null,
+"defenderId": "teamAmazonParity16Home9",
+"defenderPosition": [
+12,
+4
+],
+"injury": 6,
+"injuryDecay": null,
+"injuryModifiers": [
+"Mighty Blow"
+],
+"injuryRoll": [
+5,
+6
+],
+"injuryType": "block",
+"preRegeneration": true,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "blocked",
+"sendToBoxTurn": 1,
+"seriousInjury": null,
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": "apothecaryAttacker",
+"showReport": true,
+"stepId": "apothecary",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"apothecaryMode": "attacker",
+"injuryResult": {
+"alreadyReported": true,
+"apothecaryMode": "attacker",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+6,
+3
+],
+"attackerId": "teamUndeadParity16Away6",
+"casualtyModifiers": [],
+"casualtyRoll": [
+6,
+4
+],
+"casualtyRollDecay": null,
+"defenderId": "teamAmazonParity16Home5",
+"defenderPosition": [
+12,
+5
+],
+"injury": 8,
+"injuryDecay": null,
+"injuryModifiers": [
+"Mighty Blow"
+],
+"injuryRoll": [
+6,
+3
+],
+"injuryType": "block",
+"preRegeneration": true,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "blocked",
+"sendToBoxTurn": 2,
+"seriousInjury": null,
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "rip"
+},
+"label": "apothecaryAttacker",
+"showReport": true,
+"stepId": "apothecary",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"applyKickoffResult": [
+{
+"endKickoff": false,
+"gotoLabelOnBlitz": "blitzTurn",
+"gotoLabelOnEnd": "endKickoff",
+"kickoffResult": null,
+"label": null,
+"stepId": "applyKickoffResult",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"blitzTurn": [
+{
+"endTurn": false,
+"label": "blitzTurn",
+"stepId": "blitzTurn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"endTurn": false,
+"label": "blitzTurn",
+"stepId": "blitzTurn",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"blockBallAndChain": [
+{
+"gotoLabelOnPushback": "pushback",
+"label": null,
+"oldDefenderState": 257,
+"stepId": "blockBallAndChain",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"blockChainsaw": [
+{
+"gotoLabelOnFailure": "apothecaryAttacker",
+"gotoLabelOnSuccess": "apothecaryDefender",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "blockChainsaw",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"blockChoice": [
+{
+"blockResult": null,
+"blockRoll": null,
+"blockRollId": 0,
+"diceIndex": 0,
+"gotoLabelOnDodge": "dodgeBlock",
+"gotoLabelOnJuggernaut": "juggernaut",
+"gotoLabelOnPushback": "pushback",
+"label": null,
+"nrOfDice": 0,
+"oldDefenderState": 257,
+"showNameInReport": false,
+"stepId": "blockChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"suppressExtraEffectHandling": false
+}
+],
+"blockDodge": [
+{
+"label": "dodgeBlock",
+"oldDefenderState": 257,
+"stepId": "blockDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"blockRoll": [
+{
+"blockResult": null,
+"blockRoll": [
+2,
+3,
+3
+],
+"diceIndex": 0,
+"label": null,
+"nrOfDice": 3,
+"playerIdSingleUseReRoll": null,
+"reRollSource": "Team ReRoll",
+"reRolledAction": "Block",
+"stepId": "blockRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"successfulDauntless": false
+},
+{
+"blockResult": null,
+"blockRoll": [
+3,
+4,
+2
+],
+"diceIndex": 0,
+"label": null,
+"nrOfDice": 3,
+"playerIdSingleUseReRoll": null,
+"reRollSource": "Team ReRoll",
+"reRolledAction": "Block",
+"stepId": "blockRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"successfulDauntless": false
+},
+{
+"blockResult": null,
+"blockRoll": [
+3,
+2
+],
+"diceIndex": 0,
+"label": null,
+"nrOfDice": -2,
+"playerIdSingleUseReRoll": null,
+"reRollSource": "Team ReRoll",
+"reRolledAction": "Block",
+"stepId": "blockRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"successfulDauntless": false
+}
+],
+"blockStatistics": [
+{
+"label": null,
+"number": 1,
+"stepId": "blockStatistics",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"bloodLust": [
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bloodLust",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bloodLust",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endSelecting",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bloodLust",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"boneHead": [
+{
+"gotoLabelOnFailure": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "boneHead",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endSelecting",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "boneHead",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"bothDown": [
+{
+"label": null,
+"oldDefenderState": 257,
+"stepId": "bothDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"bribes": [
+{
+"bribesChoice": false,
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"stepId": "bribes",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"stepId": "bribes",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"catchScatterThrowIn": [
+{
+"bombMode": false,
+"catchScatterThrowInMode": "catchHandOff",
+"catcherId": "teamDwarfParity16Home4",
+"label": "scatterBall",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "Catch",
+"scatterBounds": {
+"bottomRight": [
+25,
+14
+],
+"topLeft": [
+0,
+0
+]
+},
+"stepId": "catchScatterThrowIn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"throwInCoordinate": null
+},
+{
+"bombMode": false,
+"catchScatterThrowInMode": null,
+"catcherId": null,
+"label": "endFouling",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "catchScatterThrowIn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"throwInCoordinate": null
+},
+{
+"bombMode": false,
+"catchScatterThrowInMode": null,
+"catcherId": null,
+"label": "scatterBall",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "catchScatterThrowIn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"throwInCoordinate": null
+}
+],
+"coinChoice": [
+{
+"label": null,
+"stepId": "coinChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"dauntless": [
+{
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "dauntless",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingStab": false
+}
+],
+"divingTackle": [
+{
+"coordinateFrom": [
+11,
+4
+],
+"coordinateTo": [
+10,
+5
+],
+"dodgeRoll": 5,
+"gotoLabelOnSuccess": "dodgeAgain",
+"label": null,
+"stepId": "divingTackle",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"coordinateFrom": [
+12,
+10
+],
+"coordinateTo": [
+13,
+9
+],
+"dodgeRoll": 2,
+"gotoLabelOnSuccess": "dodgeAgain",
+"label": null,
+"stepId": "divingTackle",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"coordinateFrom": [
+12,
+6
+],
+"coordinateTo": [
+11,
+5
+],
+"dodgeRoll": 1,
+"gotoLabelOnSuccess": "dodgeAgain",
+"label": null,
+"stepId": "divingTackle",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+}
+],
+"dropDivingTackler": [
+{
+"coordinateFrom": [
+10,
+3
+],
+"label": "fallDown",
+"stepId": "dropDivingTackler",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false
+},
+{
+"coordinateFrom": [
+11,
+13
+],
+"label": "fallDown",
+"stepId": "dropDivingTackler",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false
+},
+{
+"coordinateFrom": [
+11,
+1
+],
+"label": "fallDown",
+"stepId": "dropDivingTackler",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false
+}
+],
+"dropFallingPlayers": [
+{
+"label": "dropFallingPlayers",
+"oldDefenderState": 257,
+"stepId": "dropFallingPlayers",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"dumpOff": [
+{
+"defenderPosition": [
+12,
+8
+],
+"label": null,
+"oldTurnMode": null,
+"stepId": "dumpOff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"defenderPosition": [
+13,
+7
+],
+"label": null,
+"oldTurnMode": null,
+"stepId": "dumpOff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"ejectPlayer": [
+{
+"foulerHasBall": false,
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"stepId": "ejectPlayer",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"stepId": "ejectPlayer",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endBlocking": [
+{
+"defenderPushed": false,
+"endPlayerAction": false,
+"endTurn": true,
+"label": "endBlocking",
+"oldDefenderState": 257,
+"stepId": "endBlocking",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingStab": false
+},
+{
+"defenderPushed": true,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endBlocking",
+"oldDefenderState": 257,
+"stepId": "endBlocking",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingStab": false
+},
+{
+"defenderPushed": false,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endBlocking",
+"oldDefenderState": 257,
+"stepId": "endBlocking",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingStab": false
+}
+],
+"endFouling": [
+{
+"endPlayerAction": false,
+"endTurn": false,
+"label": null,
+"stepId": "endFouling",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endGame": [
+{
+"label": "endGame",
+"stepId": "endGame",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endKickoff": [
+{
+"label": "endKickoff",
+"stepId": "endKickoff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endMoving": [
+{
+"blockDefenderId": null,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endMoving",
+"moveStack": [
+[
+12,
+8
+],
+[
+11,
+8
+],
+[
+10,
+7
+],
+[
+9,
+6
+],
+[
+8,
+5
+],
+[
+7,
+4
+],
+[
+8,
+3
+]
+],
+"stepId": "endMoving",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"blockDefenderId": null,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endMoving",
+"moveStack": [
+[
+7,
+6
+],
+[
+6,
+7
+],
+[
+5,
+8
+],
+[
+6,
+9
+],
+[
+7,
+10
+],
+[
+8,
+11
+],
+[
+9,
+11
+]
+],
+"stepId": "endMoving",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"blockDefenderId": null,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endMoving",
+"moveStack": [
+[
+12,
+8
+],
+[
+11,
+9
+],
+[
+11,
+10
+],
+[
+12,
+11
+],
+[
+13,
+12
+],
+[
+14,
+13
+]
+],
+"stepId": "endMoving",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endPassing": [
+{
+"catcherId": "teamDwarfParity16Home4",
+"dontDropFumble": false,
+"endPlayerAction": true,
+"endTurn": false,
+"interceptorId": null,
+"label": "endPassing",
+"passAccurate": false,
+"passFumble": false,
+"stepId": "endPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity16Home13",
+"dontDropFumble": false,
+"endPlayerAction": false,
+"endTurn": false,
+"interceptorId": null,
+"label": "endPassing",
+"passAccurate": false,
+"passFumble": false,
+"stepId": "endPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity16Home4",
+"dontDropFumble": false,
+"endPlayerAction": false,
+"endTurn": false,
+"interceptorId": null,
+"label": "endPassing",
+"passAccurate": false,
+"passFumble": false,
+"stepId": "endPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endSelecting": [
+{
+"blockDefenderId": null,
+"dispatchPlayerAction": "move",
+"endPlayerAction": false,
+"endTurn": false,
+"foulDefenderId": null,
+"gazeVictimId": null,
+"hailMaryPass": false,
+"kickedPlayerId": null,
+"label": "endSelecting",
+"moveStack": [
+[
+14,
+6
+],
+[
+15,
+5
+],
+[
+16,
+4
+],
+[
+17,
+3
+]
+],
+"nrOfDice": 0,
+"stepId": "endSelecting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"targetCoordinate": null,
+"thrownPlayerId": null
+},
+{
+"blockDefenderId": null,
+"dispatchPlayerAction": "move",
+"endPlayerAction": false,
+"endTurn": false,
+"foulDefenderId": null,
+"gazeVictimId": null,
+"hailMaryPass": false,
+"kickedPlayerId": null,
+"label": "endSelecting",
+"moveStack": [
+[
+13,
+8
+],
+[
+14,
+8
+],
+[
+15,
+9
+]
+],
+"nrOfDice": 0,
+"stepId": "endSelecting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"targetCoordinate": null,
+"thrownPlayerId": null
+},
+{
+"blockDefenderId": null,
+"dispatchPlayerAction": "move",
+"endPlayerAction": false,
+"endTurn": false,
+"foulDefenderId": null,
+"gazeVictimId": null,
+"hailMaryPass": false,
+"kickedPlayerId": null,
+"label": "endSelecting",
+"moveStack": [
+[
+13,
+10
+],
+[
+12,
+9
+]
+],
+"nrOfDice": 0,
+"stepId": "endSelecting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"targetCoordinate": null,
+"thrownPlayerId": null
+}
+],
+"endTurn": [
+{
+"argueTheCallChoiceAway": false,
+"bribesChoiceAway": false,
+"bribesChoiceHome": false,
+"endGame": false,
+"half": 1,
+"label": null,
+"newHalf": false,
+"nextSequencePushed": true,
+"removeUsedSecretWeapons": true,
+"stepId": "endTurn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchdown": true,
+"turnNr": 7,
+"withinSecretWeaponHandling": false
+},
+{
+"argueTheCallChoiceAway": false,
+"bribesChoiceAway": false,
+"bribesChoiceHome": false,
+"endGame": false,
+"half": 1,
+"label": null,
+"newHalf": true,
+"nextSequencePushed": true,
+"removeUsedSecretWeapons": true,
+"stepId": "endTurn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchdown": false,
+"turnNr": 8,
+"withinSecretWeaponHandling": false
+}
+],
+"fallDown": [
+{
+"coordinateFrom": [
+10,
+3
+],
+"injuryType": null,
+"label": null,
+"stepId": "fallDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+11,
+13
+],
+"injuryType": null,
+"label": null,
+"stepId": "fallDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+11,
+1
+],
+"injuryType": null,
+"label": null,
+"stepId": "fallDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"fanFactor": [
+{
+"label": null,
+"stepId": "fanFactor",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"followup": [
+{
+"coordinateFrom": null,
+"defenderPosition": [
+10,
+10
+],
+"label": null,
+"oldDefenderState": 257,
+"stepId": "followup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingFend": false
+},
+{
+"coordinateFrom": null,
+"defenderPosition": [
+10,
+10
+],
+"label": null,
+"oldDefenderState": 257,
+"stepId": "followup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": null,
+"defenderPosition": [
+10,
+11
+],
+"label": null,
+"oldDefenderState": 257,
+"stepId": "followup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingFend": false
+}
+],
+"foul": [
+{
+"label": null,
+"stepId": "foul",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingChainsaw": false
+}
+],
+"foulAppearance": [
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "foulAppearance",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"foulChainsaw": [
+{
+"gotoLabelOnFailure": "apothecaryAttacker",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "foulChainsaw",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"goForIt": [
+{
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "Go For It",
+"secondGoForIt": false,
+"stepId": "goForIt",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "dropFallingPlayers",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"secondGoForIt": false,
+"stepId": "goForIt",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"secondGoForIt": false,
+"stepId": "goForIt",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"gotoLabel": [
+{
+"gotoLabel": "apothecaryAttacker",
+"gotoLabelOnBlock": null,
+"label": null,
+"stepId": "gotoLabel",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"useAlternateLabel": false
+},
+{
+"gotoLabel": "dropFallingPlayers",
+"gotoLabelOnBlock": null,
+"label": null,
+"stepId": "gotoLabel",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"useAlternateLabel": false
+},
+{
+"gotoLabel": "endFouling",
+"gotoLabelOnBlock": null,
+"label": null,
+"stepId": "gotoLabel",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"useAlternateLabel": false
+}
+],
+"hailMaryPass": [
+{
+"gotoLabelOnFailure": "scatterBall",
+"label": "hailMaryPass",
+"passResult": null,
+"passSkillUsed": false,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "hailMaryPass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"handOver": [
+{
+"catcherId": "teamAmazonParity16Home13",
+"label": "handOver",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "handOver",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity16Home4",
+"label": "handOver",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "handOver",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity16Home6",
+"label": "handOver",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "handOver",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"horns": [
+{
+"label": null,
+"stepId": "horns",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"hypnoticGaze": [
+{
+"gotoLabelOnEnd": "endMoving",
+"label": "hypnoticGaze",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "hypnoticGaze",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"initKickoff": [
+{
+"label": null,
+"stepId": "initKickoff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"initSelecting": [
+{
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"gotoLabelOnEnd": "endSelecting",
+"label": null,
+"stepId": "initSelecting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"intercept": [
+{
+"gotoLabelOnFailure": "pass",
+"interceptorChosen": false,
+"interceptorId": null,
+"label": null,
+"oldTurnMode": "regular",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "intercept",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"juggernaut": [
+{
+"gotoLabelOnSuccess": "pushback",
+"label": "juggernaut",
+"oldDefenderState": 257,
+"stepId": "juggernaut",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"jumpUp": [
+{
+"gotoLabelOnFailure": "endSelecting",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "jumpUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"kickoff": [
+{
+"kickoffStartCoordinate": null,
+"label": null,
+"stepId": "kickoff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"kickoffAnimation": [
+{
+"kickingPlayerCoordinate": null,
+"label": "kickoffAnimation",
+"stepId": "kickoffAnimation",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"kickoffResultRoll": [
+{
+"kickoffResult": null,
+"label": null,
+"stepId": "kickoffResultRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"kickoffReturn": [
+{
+"endPlayerAction": false,
+"endTurn": false,
+"label": null,
+"stepId": "kickoffReturn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"kickoffScatterRoll": [
+{
+"kickingPlayerCoordinate": null,
+"kickoffStartCoordinate": null,
+"label": null,
+"scatterDirection": null,
+"scatterDistance": 0,
+"stepId": "kickoffScatterRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"leap": [
+{
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "leap",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"missedPass": [
+{
+"label": "missedPass",
+"passDeviates": false,
+"stepId": "missedPass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"move": [
+{
+"coordinateFrom": [
+11,
+2
+],
+"coordinateTo": [
+10,
+1
+],
+"label": null,
+"moveStackSize": 5,
+"stepId": "move",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+11,
+2
+],
+"coordinateTo": [
+11,
+3
+],
+"label": null,
+"moveStackSize": 3,
+"stepId": "move",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+14,
+6
+],
+"coordinateTo": [
+13,
+5
+],
+"label": null,
+"moveStackSize": 5,
+"stepId": "move",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"moveBallAndChain": [
+{
+"coordinateFrom": [
+11,
+2
+],
+"coordinateTo": [
+10,
+1
+],
+"gotoLabelOnEnd": "endMoving",
+"gotoLabelOnFallDown": "fallDown",
+"label": null,
+"stepId": "moveBallAndChain",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+11,
+2
+],
+"coordinateTo": [
+11,
+3
+],
+"gotoLabelOnEnd": "endMoving",
+"gotoLabelOnFallDown": "fallDown",
+"label": null,
+"stepId": "moveBallAndChain",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+14,
+6
+],
+"coordinateTo": [
+13,
+5
+],
+"gotoLabelOnEnd": "endMoving",
+"gotoLabelOnFallDown": "fallDown",
+"label": null,
+"stepId": "moveBallAndChain",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"moveDodge": [
+{
+"coordinateFrom": [
+11,
+4
+],
+"coordinateTo": [
+10,
+5
+],
+"dodgeRoll": 5,
+"gotoLabelOnFailure": "fallDown",
+"label": "dodgeAgain",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRollUsed": false,
+"reRolledAction": null,
+"stepId": "moveDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"coordinateFrom": [
+11,
+4
+],
+"coordinateTo": [
+10,
+5
+],
+"dodgeRoll": 5,
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRollUsed": false,
+"reRolledAction": "Dodge",
+"stepId": "moveDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"coordinateFrom": [
+12,
+10
+],
+"coordinateTo": [
+13,
+9
+],
+"dodgeRoll": 2,
+"gotoLabelOnFailure": "fallDown",
+"label": "dodgeAgain",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRollUsed": false,
+"reRolledAction": null,
+"stepId": "moveDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+}
+],
+"mvp": [
+{
+"awayPlayersMvp": [],
+"awayPlayersNominated": null,
+"homePlayersMvp": [
+"teamAmazonParity16Home2"
+],
+"homePlayersNominated": null,
+"label": null,
+"nrOfAwayChoices": 0,
+"nrOfAwayMvps": 1,
+"nrOfHomeChoices": 1,
+"nrOfHomeMvps": 1,
+"stepId": "mvp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"awayPlayersMvp": [],
+"awayPlayersNominated": null,
+"homePlayersMvp": [
+"teamAmazonParity16Home4"
+],
+"homePlayersNominated": null,
+"label": null,
+"nrOfAwayChoices": 0,
+"nrOfAwayMvps": 1,
+"nrOfHomeChoices": 1,
+"nrOfHomeMvps": 1,
+"stepId": "mvp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"awayPlayersMvp": [],
+"awayPlayersNominated": null,
+"homePlayersMvp": [
+"teamDwarfParity16Home2"
+],
+"homePlayersNominated": null,
+"label": null,
+"nrOfAwayChoices": 0,
+"nrOfAwayMvps": 1,
+"nrOfHomeChoices": 1,
+"nrOfHomeMvps": 1,
+"stepId": "mvp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"pass": [
+{
+"catcherId": "teamHumanParity16Away11",
+"gotoLabelOnEnd": "endPassing",
+"gotoLabelOnMissedPass": "missedPass",
+"label": "pass",
+"passResult": "INACCURATE",
+"passSkillUsed": true,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "com.fumbbl.ffb.skill.common.Pass",
+"stepId": "pass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity16Home4",
+"gotoLabelOnEnd": "endPassing",
+"gotoLabelOnMissedPass": "missedPass",
+"label": "pass",
+"passResult": "FUMBLE",
+"passSkillUsed": false,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "com.fumbbl.ffb.skill.common.Pass",
+"stepId": "pass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity16Home6",
+"gotoLabelOnEnd": "endPassing",
+"gotoLabelOnMissedPass": "missedPass",
+"label": "pass",
+"passResult": "INACCURATE",
+"passSkillUsed": false,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "com.fumbbl.ffb.skill.common.Pass",
+"stepId": "pass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"pickUp": [
+{
+"gotoLabelOnFailure": "scatterBall",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "Pick Up",
+"stepId": "pickUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "dropFallingPlayers",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "pickUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "scatterBall",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "pickUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"playerLoss": [
+{
+"label": null,
+"stepId": "playerLoss",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"pushback": [
+{
+"label": "pushback",
+"oldDefenderState": 257,
+"startingPushbackSquare": {
+"coordinate": [
+10,
+7
+],
+"direction": "Southwest",
+"homeChoice": true,
+"locked": false,
+"selected": false
+},
+"stepId": "pushback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingSideStep": {},
+"usingStandFirm": {}
+},
+{
+"label": "pushback",
+"oldDefenderState": 257,
+"startingPushbackSquare": {
+"coordinate": [
+12,
+9
+],
+"direction": "East",
+"homeChoice": true,
+"locked": false,
+"selected": false
+},
+"stepId": "pushback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingSideStep": {},
+"usingStandFirm": {}
+},
+{
+"label": "pushback",
+"oldDefenderState": 257,
+"startingPushbackSquare": {
+"coordinate": [
+13,
+10
+],
+"direction": "Northeast",
+"homeChoice": true,
+"locked": false,
+"selected": false
+},
+"stepId": "pushback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingSideStep": {},
+"usingStandFirm": {}
+}
+],
+"reallyStupid": [
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "reallyStupid",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "reallyStupid",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endSelecting",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "reallyStupid",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"receiveChoice": [
+{
+"choosingTeamId": "teamAmazonParity16Home",
+"label": null,
+"stepId": "receiveChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"choosingTeamId": "teamElfParity16Away",
+"label": null,
+"stepId": "receiveChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"choosingTeamId": "teamHumanParity16Away",
+"label": null,
+"stepId": "receiveChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"referee": [
+{
+"gotoLabelOnEnd": "endFouling",
+"injuryResultDefender": {
+"alreadyReported": true,
+"apothecaryMode": "defender",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [
+"1 Offensive Assist"
+],
+"armorRoll": [
+3,
+5
+],
+"attackerId": "teamHumanParity16Home12",
+"casualtyModifiers": [],
+"casualtyRoll": null,
+"casualtyRollDecay": null,
+"defenderId": "teamHumanParity16Away3",
+"defenderPosition": [
+14,
+1
+],
+"injury": 5,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+6,
+2
+],
+"injuryType": "foul",
+"preRegeneration": true,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "fouled",
+"sendToBoxTurn": 3,
+"seriousInjury": null,
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "ko"
+},
+"label": null,
+"stepId": "referee",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "endFouling",
+"injuryResultDefender": {
+"alreadyReported": true,
+"apothecaryMode": "defender",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [
+"1 Offensive Assist"
+],
+"armorRoll": [
+4,
+5
+],
+"attackerId": "teamOrcParity16Home10",
+"casualtyModifiers": [],
+"casualtyRoll": null,
+"casualtyRollDecay": null,
+"defenderId": "teamSkavenParity16Away8",
+"defenderPosition": [
+13,
+5
+],
+"injury": 5,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+3,
+6
+],
+"injuryType": "foul",
+"preRegeneration": true,
+"sendToBoxHalf": 2,
+"sendToBoxReason": "fouled",
+"sendToBoxTurn": 5,
+"seriousInjury": null,
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "ko"
+},
+"label": null,
+"stepId": "referee",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "endFouling",
+"injuryResultDefender": {
+"alreadyReported": true,
+"apothecaryMode": "defender",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [
+"2 Offensive Assists"
+],
+"armorRoll": [
+6,
+5
+],
+"attackerId": "teamHumanParity16Home12",
+"casualtyModifiers": [],
+"casualtyRoll": null,
+"casualtyRollDecay": null,
+"defenderId": "teamHumanParity16Away3",
+"defenderPosition": [
+11,
+5
+],
+"injury": 5,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+3,
+6
+],
+"injuryType": "foul",
+"preRegeneration": true,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "fouled",
+"sendToBoxTurn": 5,
+"seriousInjury": null,
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "ko"
+},
+"label": null,
+"stepId": "referee",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"safeThrow": [
+{
+"gotoLabelOnFailure": "endPassing",
+"interceptorId": null,
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "safeThrow",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"setup": [
+{
+"endKickoff": false,
+"gotoLabelOnEnd": "endKickoff",
+"label": null,
+"stepId": "setup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"shadowing": [
+{
+"coordinateFrom": [
+10,
+3
+],
+"defenderPosition": null,
+"label": "shadowing",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "shadowing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false,
+"usingShadowing": false
+},
+{
+"coordinateFrom": [
+11,
+13
+],
+"defenderPosition": null,
+"label": "shadowing",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "shadowing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false,
+"usingShadowing": false
+},
+{
+"coordinateFrom": [
+11,
+2
+],
+"defenderPosition": null,
+"label": "shadowing",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "shadowing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false,
+"usingShadowing": false
+}
+],
+"stab": [
+{
+"gotoLabelOnSuccess": "apothecaryDefender",
+"label": null,
+"stepId": "stab",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingStab": false
+}
+],
+"standUp": [
+{
+"gotoLabelOnFailure": "endSelecting",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "standUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"swarming": [
+{
+"endTurn": false,
+"handleReceivingTeam": true,
+"label": null,
+"stepId": "swarming",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"swarmingPlayerAmount": 0,
+"swarmingPlayerLimit": -1,
+"swarmingPlayerRoll": -1,
+"teamId": null
+},
+{
+"endTurn": false,
+"handleReceivingTeam": false,
+"label": null,
+"stepId": "swarming",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"swarmingPlayerAmount": 0,
+"swarmingPlayerLimit": -1,
+"swarmingPlayerRoll": -1,
+"teamId": null
+}
+],
+"takeRoot": [
+{
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "takeRoot",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"tentacles": [
+{
+"coordinateFrom": [
+10,
+3
+],
+"gotoLabelOnSuccess": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "tentacles",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+11,
+13
+],
+"gotoLabelOnSuccess": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "tentacles",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+11,
+2
+],
+"gotoLabelOnSuccess": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "tentacles",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"touchback": [
+{
+"label": null,
+"stepId": "touchback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": true,
+"touchbackCoordinate": null
+},
+{
+"label": null,
+"stepId": "touchback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false,
+"touchbackCoordinate": null
+}
+],
+"wildAnimal": [
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "wildAnimal",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endFouling",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "wildAnimal",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "wildAnimal",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"winnings": [
+{
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "winnings",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"wrestle": [
+{
+"label": null,
+"playerStateOld": 257,
+"stepId": "wrestle",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+]
+},
+"bb2020": {
+"animalSavagery": [
+{
+"attackOpponent": false,
+"blockDefenderId": "teamOrcParity20Home6",
+"catcherId": null,
+"endTurn": false,
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"playerIds": [
+"teamSkavenParity20Away8",
+"teamSkavenParity20Away4"
+],
+"reRollSource": null,
+"reRolledAction": "com.fumbbl.ffb.skill.mixed.AnimalSavagery",
+"stepId": "animalSavagery",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+},
+{
+"blockDefenderId": "teamOrcParity20Home1",
+"catcherId": null,
+"endTurn": false,
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"playerIds": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "animalSavagery",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+},
+{
+"blockDefenderId": "teamOrcParity20Home12",
+"catcherId": null,
+"endTurn": false,
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"playerIds": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "animalSavagery",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+}
+],
+"apothecary": [
+{
+"apothecaryMode": "defender",
+"injuryResult": {
+"alreadyReported": true,
+"apothecaryMode": "defender",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [
+"1 Offensive Assist"
+],
+"armorRoll": [
+6,
+3
+],
+"attackerId": "teamHumanParity20Away10",
+"casualtyModifiers": [],
+"casualtyRoll": [
+10,
+6
+],
+"casualtyRollDecay": null,
+"defenderId": "teamHumanParity20Home7",
+"defenderPosition": [
+12,
+4
+],
+"injury": 7,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+5,
+5
+],
+"injuryType": "foul",
+"preRegeneration": true,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "fouled",
+"sendToBoxTurn": 2,
+"seriousInjury": "Serious Injury (NI)",
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": null,
+"showReport": true,
+"stepId": "apothecary",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"apothecaryMode": "attacker",
+"apothecaryType": "TEAM",
+"injuryResult": {
+"alreadyReported": true,
+"apothecaryMode": "attacker",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+5,
+5
+],
+"attackerId": "teamHumanParity20Home10",
+"casualtyModifiers": [],
+"casualtyRoll": [
+10,
+5
+],
+"casualtyRollDecay": null,
+"defenderId": "teamHumanParity20Away11",
+"defenderPosition": [
+6,
+5
+],
+"injury": 7,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+6,
+6
+],
+"injuryType": "block",
+"preRegeneration": true,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "blocked",
+"sendToBoxTurn": 5,
+"seriousInjury": "Serious Injury (NI)",
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": null,
+"showReport": true,
+"stepId": "apothecary",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"apothecaryMode": "attacker",
+"apothecaryType": "TEAM",
+"injuryResult": {
+"alreadyReported": true,
+"apothecaryMode": "attacker",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+6,
+5
+],
+"attackerId": null,
+"casualtyModifiers": [],
+"casualtyRoll": [
+14,
+3
+],
+"casualtyRollDecay": null,
+"defenderId": "teamOrcParity20Home10",
+"defenderPosition": [
+7,
+11
+],
+"injury": 7,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+6,
+4
+],
+"injuryType": "dropDodge",
+"preRegeneration": true,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "dodgeFail",
+"sendToBoxTurn": 6,
+"seriousInjury": "Smashed Knee (-MA)",
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": null,
+"showReport": true,
+"stepId": "apothecary",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"applyKickoffResult": [
+{
+"coordinateTo": null,
+"endKickoff": false,
+"gotoLabelOnBlitz": "blitzTurn",
+"gotoLabelOnEnd": "endKickoff",
+"kickoffBounds": {
+"bottomRight": [
+12,
+14
+],
+"topLeft": [
+0,
+0
+]
+},
+"kickoffResult": null,
+"label": null,
+"nrOfPlayers": 0,
+"nrOfPlayersAllowed": 0,
+"playerId": null,
+"playersAtCoordinates": {},
+"stepId": "applyKickoffResult",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+},
+{
+"coordinateTo": null,
+"endKickoff": false,
+"gotoLabelOnBlitz": "blitzTurn",
+"gotoLabelOnEnd": "endKickoff",
+"kickoffResult": null,
+"label": null,
+"nrOfPlayers": 0,
+"nrOfPlayersAllowed": 0,
+"playerId": null,
+"playersAtCoordinates": {},
+"stepId": "applyKickoffResult",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"blitzTurn": [
+{
+"label": "blitzTurn",
+"stepId": "blitzTurn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"blockBallAndChain": [
+{
+"gotoLabelOnPushback": "pushback",
+"label": "next",
+"oldDefenderState": 257,
+"stepId": "blockBallAndChain",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"blockChainsaw": [
+{
+"gotoLabelOnFailure": "attackerDropped",
+"gotoLabelOnSuccess": "defenderDropped",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "blockChainsaw",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingChainsaw": false
+}
+],
+"blockChoice": [
+{
+"blockResult": null,
+"blockRoll": null,
+"blockRollId": 0,
+"diceIndex": 0,
+"gotoLabelOnDodge": "dodgeBlock",
+"gotoLabelOnJuggernaut": "juggernaut",
+"gotoLabelOnPushback": "pushback",
+"label": null,
+"nrOfDice": 0,
+"oldDefenderState": 16641,
+"showNameInReport": false,
+"stepId": "blockChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"suppressExtraEffectHandling": false
+},
+{
+"blockResult": null,
+"blockRoll": null,
+"blockRollId": 0,
+"diceIndex": 0,
+"gotoLabelOnDodge": "dodgeBlock",
+"gotoLabelOnJuggernaut": "juggernaut",
+"gotoLabelOnPushback": "pushback",
+"label": null,
+"nrOfDice": 0,
+"oldDefenderState": 257,
+"showNameInReport": false,
+"stepId": "blockChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"suppressExtraEffectHandling": false
+}
+],
+"blockDodge": [
+{
+"askForSkill": true,
+"label": "dodgeBlock",
+"oldDefenderState": 257,
+"stepId": "blockDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDodge": true
+},
+{
+"label": "dodgeBlock",
+"oldDefenderState": 16641,
+"stepId": "blockDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": "dodgeBlock",
+"oldDefenderState": 257,
+"stepId": "blockDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"blockRoll": [
+{
+"blockDieIndex": -1,
+"blockResult": null,
+"blockRoll": [
+1,
+1
+],
+"brawlerIndex": -1,
+"diceIndex": 0,
+"label": null,
+"nrOfDice": -2,
+"playerIdSingleUseReRoll": null,
+"proIndex": 0,
+"reRollSource": "Team ReRoll",
+"reRolledAction": "Block",
+"reRolledDice": [],
+"stepId": "blockRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"successfulDauntless": false
+},
+{
+"blockDieIndex": -1,
+"blockResult": null,
+"blockRoll": [
+1,
+1
+],
+"brawlerIndex": -1,
+"diceIndex": 0,
+"label": null,
+"nrOfDice": 2,
+"playerIdSingleUseReRoll": null,
+"proIndex": 0,
+"reRollSource": "Team ReRoll",
+"reRolledAction": "Block",
+"reRolledDice": [],
+"stepId": "blockRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"successfulDauntless": false
+},
+{
+"blockDieIndex": -1,
+"blockResult": null,
+"blockRoll": [
+1,
+5
+],
+"brawlerIndex": -1,
+"diceIndex": 0,
+"label": null,
+"nrOfDice": -2,
+"playerIdSingleUseReRoll": null,
+"proIndex": 0,
+"reRollSource": "Team ReRoll",
+"reRolledAction": "Block",
+"reRolledDice": [],
+"stepId": "blockRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"successfulDauntless": false
+}
+],
+"blockStatistics": [
+{
+"label": null,
+"number": 1,
+"stepId": "blockStatistics",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"bloodLust": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bloodLust",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bloodLust",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endFouling",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bloodLust",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"boneHead": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": "next",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "boneHead",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": "next",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "boneHead",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endFouling",
+"label": "next",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "boneHead",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"bothDown": [
+{
+"label": null,
+"oldDefenderState": 16641,
+"stepId": "bothDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": null,
+"oldDefenderState": 257,
+"stepId": "bothDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"breatheFire": [
+{
+"gotoLabelOnEnd": "endBlocking",
+"gotoLabelOnFailure": "attackerDropped",
+"gotoLabelOnSuccess": "defenderDropped",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "breatheFire",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreatheFire": false
+}
+],
+"bribes": [
+{
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bribes",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"buyCardsAndInducements": [
+{
+"cardChoices": {},
+"cardsUsed": [],
+"inducementCommands": [],
+"inducementGoldAway": 5000,
+"inducementGoldHome": 5000,
+"inducementsSelectedParallel": false,
+"label": null,
+"stepId": "buyCardsAndInducements",
+"stepPhase": "AWAY",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"cardChoices": {},
+"cardsUsed": [],
+"inducementCommands": [],
+"inducementGoldAway": 0,
+"inducementGoldHome": 10000,
+"inducementsSelectedParallel": false,
+"label": null,
+"stepId": "buyCardsAndInducements",
+"stepPhase": "HOME",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"cardChoices": {},
+"cardsUsed": [],
+"inducementCommands": [],
+"inducementGoldAway": 20000,
+"inducementGoldHome": 0,
+"inducementsSelectedParallel": false,
+"label": null,
+"stepId": "buyCardsAndInducements",
+"stepPhase": "AWAY",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"catchScatterThrowIn": [
+{
+"bombMode": false,
+"catchScatterThrowInMode": "catchScatter",
+"catcherId": "teamUndeadParity20Away2",
+"evaluate": false,
+"label": "scatterBall",
+"playerIdSingleUseReRoll": null,
+"playerIds": [],
+"reRollSource": null,
+"reRolledAction": "Catch",
+"reportList": {
+"reports": []
+},
+"roll": 1,
+"scatterBounds": {
+"bottomRight": [
+25,
+14
+],
+"topLeft": [
+0,
+0
+]
+},
+"stepId": "catchScatterThrowIn",
+"stepPhase": "ASK_HOME",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"teamId": null,
+"throwInCoordinate": null
+},
+{
+"bombMode": false,
+"catchScatterThrowInMode": null,
+"catcherId": null,
+"evaluate": false,
+"label": "endFouling",
+"playerIdSingleUseReRoll": null,
+"playerIds": [],
+"reRollSource": null,
+"reRolledAction": null,
+"reportList": {
+"reports": []
+},
+"roll": 0,
+"stepId": "catchScatterThrowIn",
+"stepPhase": "ASK_HOME",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"teamId": null,
+"throwInCoordinate": null
+},
+{
+"bombMode": false,
+"catchScatterThrowInMode": null,
+"catcherId": null,
+"evaluate": false,
+"label": "scatterBall",
+"playerIdSingleUseReRoll": null,
+"playerIds": [],
+"reRollSource": null,
+"reRolledAction": null,
+"reportList": {
+"reports": []
+},
+"roll": 0,
+"stepId": "catchScatterThrowIn",
+"stepPhase": "ASK_HOME",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"teamId": null,
+"throwInCoordinate": null
+}
+],
+"cloudBurster": [
+{
+"gotoLabelOnFailure": "resolvePass",
+"label": null,
+"stepId": "cloudBurster",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"coinChoice": [
+{
+"label": null,
+"stepId": "coinChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"dauntless": [
+{
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "dauntless",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingStab": false,
+"usingVomit": false
+}
+],
+"dedicatedFans": [
+{
+"label": null,
+"stepId": "dedicatedFans",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"dispatchPassing": [
+{
+"catcherId": "teamUndeadParity20Away2",
+"gotoLabelOnEnd": "endPassing",
+"gotoLabelOnHailMaryPass": "hailMaryPass",
+"gotoLabelOnHandOver": "handOver",
+"label": null,
+"stepId": "dispatchPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamUndeadParity20Away9",
+"gotoLabelOnEnd": "endPassing",
+"gotoLabelOnHailMaryPass": "hailMaryPass",
+"gotoLabelOnHandOver": "handOver",
+"label": null,
+"stepId": "dispatchPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"divingTackle": [
+{
+"coordinateFrom": [
+11,
+11
+],
+"coordinateTo": [
+10,
+12
+],
+"dodgeRoll": 2,
+"gotoLabelOnSuccess": "dodgeAgain",
+"label": null,
+"stepId": "divingTackle",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"coordinateFrom": [
+12,
+11
+],
+"coordinateTo": [
+11,
+12
+],
+"dodgeRoll": 2,
+"gotoLabelOnSuccess": "dodgeAgain",
+"label": null,
+"stepId": "divingTackle",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"coordinateFrom": [
+12,
+4
+],
+"coordinateTo": [
+11,
+3
+],
+"dodgeRoll": 1,
+"gotoLabelOnSuccess": "dodgeAgain",
+"label": null,
+"stepId": "divingTackle",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+}
+],
+"dropDivingTackler": [
+{
+"coordinateFrom": [
+1,
+5
+],
+"label": "fallDown",
+"stepId": "dropDivingTackler",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false
+},
+{
+"coordinateFrom": [
+10,
+2
+],
+"label": "fallDown",
+"stepId": "dropDivingTackler",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false
+},
+{
+"coordinateFrom": [
+10,
+5
+],
+"label": "fallDown",
+"stepId": "dropDivingTackler",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false
+}
+],
+"dropFallingPlayers": [
+{
+"label": "dropFallingPlayers",
+"oldDefenderState": 16641,
+"stepId": "dropFallingPlayers",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": "dropFallingPlayers",
+"oldDefenderState": 257,
+"stepId": "dropFallingPlayers",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"dumpOff": [
+{
+"defenderPosition": [
+12,
+10
+],
+"label": null,
+"oldTurnMode": null,
+"stepId": "dumpOff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"defenderPosition": [
+12,
+8
+],
+"label": null,
+"oldTurnMode": null,
+"stepId": "dumpOff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"defenderPosition": [
+13,
+10
+],
+"label": null,
+"oldTurnMode": null,
+"stepId": "dumpOff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"ejectPlayer": [
+{
+"foulerHasBall": false,
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"officiousRef": false,
+"stepId": "ejectPlayer",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"officiousRef": false,
+"stepId": "ejectPlayer",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endBlocking": [
+{
+"addBlockDieHandled": false,
+"allowSecondBlockAction": false,
+"defenderPushed": false,
+"endPlayerAction": false,
+"endTurn": true,
+"label": "endBlocking",
+"oldDefenderState": 16641,
+"playerAction": null,
+"playerId": null,
+"playerIds": [
+"teamSkavenParity20Away1"
+],
+"playerIdsHit": [],
+"stepId": "endBlocking",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingStab": false,
+"usingVomit": false
+},
+{
+"addBlockDieHandled": false,
+"allowSecondBlockAction": false,
+"defenderPushed": false,
+"endPlayerAction": false,
+"endTurn": true,
+"label": "endBlocking",
+"oldDefenderState": 257,
+"playerAction": null,
+"playerId": null,
+"playerIds": [
+"teamHumanParity20Away11"
+],
+"playerIdsHit": [],
+"stepId": "endBlocking",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingStab": false,
+"usingVomit": false
+},
+{
+"addBlockDieHandled": false,
+"allowSecondBlockAction": false,
+"defenderPushed": true,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endBlocking",
+"oldDefenderState": 16641,
+"playerAction": null,
+"playerId": null,
+"playerIds": [
+"teamHumanParity20Home5"
+],
+"playerIdsHit": [],
+"stepId": "endBlocking",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingStab": false,
+"usingVomit": false
+}
+],
+"endFouling": [
+{
+"endPlayerAction": false,
+"endTurn": false,
+"label": null,
+"playerAction": null,
+"stepId": "endFouling",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endGame": [
+{
+"label": "endGame",
+"stepId": "endGame",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endInducement": [
+{
+"endInducementPhase": false,
+"endTurn": false,
+"homeTeam": false,
+"inducementPhase": null,
+"label": null,
+"stepId": "endInducement",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endKickoff": [
+{
+"label": "endKickoff",
+"stepId": "endKickoff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endMoving": [
+{
+"blockDefenderId": null,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": true,
+"label": "endMoving",
+"moveStack": [
+[
+6,
+10
+],
+[
+5,
+9
+],
+[
+4,
+8
+],
+[
+3,
+7
+],
+[
+2,
+8
+],
+[
+1,
+9
+]
+],
+"stepId": "endMoving",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null,
+"usingChainsaw": false
+},
+{
+"blockDefenderId": null,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endMoving",
+"moveStack": [
+[
+11,
+4
+],
+[
+11,
+3
+],
+[
+12,
+2
+],
+[
+13,
+1
+],
+[
+14,
+0
+],
+[
+15,
+0
+],
+[
+16,
+0
+]
+],
+"stepId": "endMoving",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null,
+"usingChainsaw": false
+},
+{
+"blockDefenderId": null,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endMoving",
+"moveStack": [
+[
+15,
+8
+],
+[
+16,
+8
+],
+[
+17,
+9
+],
+[
+18,
+10
+],
+[
+19,
+11
+],
+[
+20,
+12
+]
+],
+"stepId": "endMoving",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null,
+"usingChainsaw": false
+}
+],
+"endPassing": [
+{
+"catcherId": "teamAmazonParity20Home4",
+"dontDropFumble": false,
+"endPlayerAction": false,
+"endTurn": false,
+"interceptorId": null,
+"label": null,
+"passAccurate": false,
+"passFumble": false,
+"passingDistance": "Short Pass",
+"playerAction": null,
+"playerId": null,
+"stepId": "endPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity20Home5",
+"dontDropFumble": false,
+"endPlayerAction": false,
+"endTurn": false,
+"interceptorId": null,
+"label": null,
+"passAccurate": false,
+"passFumble": false,
+"passingDistance": "Short Pass",
+"playerAction": null,
+"playerId": null,
+"stepId": "endPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity20Home6",
+"dontDropFumble": false,
+"endPlayerAction": false,
+"endTurn": false,
+"interceptorId": null,
+"label": null,
+"passAccurate": false,
+"passFumble": false,
+"passingDistance": "Short Pass",
+"playerAction": null,
+"playerId": null,
+"stepId": "endPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endSelecting": [
+{
+"blockDefenderId": null,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"foulDefenderId": null,
+"gazeVictimId": null,
+"hailMaryPass": false,
+"kickedPlayerId": null,
+"label": null,
+"moveStack": null,
+"nrOfDice": 0,
+"playerAction": null,
+"selectedBlockTargets": [],
+"stepId": "endSelecting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"targetCoordinate": null,
+"targetPlayerId": null,
+"thrownPlayerId": null,
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingVomit": false
+}
+],
+"endTurn": [
+{
+"argueTheCallChoiceAway": false,
+"endGame": false,
+"half": 1,
+"label": null,
+"newHalf": false,
+"nextSequencePushed": true,
+"playerIdTouchdown": "teamElfParity20Away3",
+"playerIdsArgued": [],
+"playerIdsFailedBribe": [],
+"playerIdsNaturalOnes": [],
+"removeUsedSecretWeapons": true,
+"stepId": "endTurn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchdown": true,
+"turnNr": 8,
+"useStarOfTheShow": false,
+"withinSecretWeaponHandling": false
+},
+{
+"argueTheCallChoiceAway": false,
+"endGame": false,
+"half": 1,
+"label": null,
+"newHalf": true,
+"nextSequencePushed": true,
+"playerIdTouchdown": null,
+"playerIdsArgued": [],
+"playerIdsFailedBribe": [],
+"playerIdsNaturalOnes": [],
+"removeUsedSecretWeapons": true,
+"stepId": "endTurn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchdown": false,
+"turnNr": 8,
+"useStarOfTheShow": false,
+"withinSecretWeaponHandling": false
+}
+],
+"fallDown": [
+{
+"coordinateFrom": [
+1,
+5
+],
+"injuryType": null,
+"label": null,
+"stepId": "fallDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+10,
+2
+],
+"injuryType": null,
+"label": null,
+"stepId": "fallDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+10,
+5
+],
+"injuryType": null,
+"label": null,
+"stepId": "fallDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"followup": [
+{
+"coordinateFrom": null,
+"defenderPosition": [
+10,
+11
+],
+"label": null,
+"oldDefenderState": 257,
+"stepId": "followup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": null,
+"defenderPosition": [
+10,
+3
+],
+"label": null,
+"oldDefenderState": 16641,
+"stepId": "followup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingFend": false
+},
+{
+"coordinateFrom": null,
+"defenderPosition": [
+10,
+3
+],
+"label": null,
+"oldDefenderState": 16641,
+"stepId": "followup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"foul": [
+{
+"label": null,
+"stepId": "foul",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingChainsaw": false
+}
+],
+"foulAppearance": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "foulAppearance",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "foulAppearance",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"foulChainsaw": [
+{
+"gotoLabelOnFailure": "apothecaryAttacker",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "foulChainsaw",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingChainsaw": false
+}
+],
+"goForIt": [
+{
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"moveStart": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "Rush",
+"roll": 1,
+"secondGoForIt": false,
+"stepId": "goForIt",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"moveStart": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "Rush",
+"roll": 2,
+"secondGoForIt": false,
+"stepId": "goForIt",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "dropFallingPlayers",
+"label": null,
+"moveStart": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"roll": 0,
+"secondGoForIt": false,
+"stepId": "goForIt",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"gotoLabel": [
+{
+"gotoLabel": "next",
+"gotoLabelOnBlock": "endBlitzing",
+"label": null,
+"stepId": "gotoLabel",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"useAlternateLabel": false
+},
+{
+"gotoLabel": "next",
+"gotoLabelOnBlock": "endBlocking",
+"label": null,
+"stepId": "gotoLabel",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"useAlternateLabel": false
+},
+{
+"gotoLabel": "next",
+"gotoLabelOnBlock": "endFouling",
+"label": null,
+"stepId": "gotoLabel",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"useAlternateLabel": false
+}
+],
+"hailMaryPass": [
+{
+"gotoLabelOnFailure": "scatterBall",
+"label": "hailMaryPass",
+"minimumRoll": 0,
+"passResult": null,
+"passSkillUsed": false,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"roll": 0,
+"stepId": "hailMaryPass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"handOver": [
+{
+"catcherId": "teamAmazonParity20Home4",
+"label": "handOver",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "handOver",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity20Home5",
+"label": "handOver",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "handOver",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity20Home6",
+"label": "handOver",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "handOver",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"handleDropPlayerContext": [
+{
+"label": null,
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"skill": null,
+"stepId": "handleDropPlayerContext",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"hypnoticGaze": [
+{
+"gotoLabelOnEnd": "endMoving",
+"label": "hypnoticGaze",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "hypnoticGaze",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"initActivation": [
+{
+"label": null,
+"stepId": "initActivation",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"initInducement": [
+{
+"card": null,
+"homeTeam": true,
+"inducementPhase": "endOfOpponentTurn",
+"inducementType": null,
+"label": null,
+"stepId": "initInducement",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"card": null,
+"homeTeam": false,
+"inducementPhase": "endOfOpponentTurn",
+"inducementType": null,
+"label": null,
+"stepId": "initInducement",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"initKickoff": [
+{
+"label": null,
+"stepId": "initKickoff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"initSelecting": [
+{
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"forceGotoOnDispatch": false,
+"gotoLabelOnEnd": "endSelecting",
+"label": null,
+"stepId": "initSelecting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"intercept": [
+{
+"gotoLabelOnFailure": "resolvePass",
+"label": "intercept",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"skill": null,
+"stepId": "intercept",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"juggernaut": [
+{
+"gotoLabelOnSuccess": "pushback",
+"label": "juggernaut",
+"oldDefenderState": 16641,
+"stepId": "juggernaut",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnSuccess": "pushback",
+"label": "juggernaut",
+"oldDefenderState": 257,
+"stepId": "juggernaut",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"jumpUp": [
+{
+"gotoLabelOnFailure": "endSelecting",
+"label": "next",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "jumpUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "jumpUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "jumpUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"kickoff": [
+{
+"kickoffStartCoordinate": null,
+"label": null,
+"stepId": "kickoff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"kickoffAnimation": [
+{
+"kickingPlayerCoordinate": null,
+"label": "kickoffAnimation",
+"stepId": "kickoffAnimation",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"kickoffResultRoll": [
+{
+"kickoffResult": null,
+"label": null,
+"stepId": "kickoffResultRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"kickoffReturn": [
+{
+"endPlayerAction": false,
+"endTurn": false,
+"label": null,
+"stepId": "kickoffReturn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+},
+{
+"endPlayerAction": false,
+"endTurn": false,
+"label": null,
+"stepId": "kickoffReturn",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"kickoffScatterRoll": [
+{
+"kickingPlayerCoordinate": null,
+"kickoffStartCoordinate": null,
+"label": null,
+"scatterDirection": null,
+"scatterDistance": 0,
+"stepId": "kickoffScatterRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"leap": [
+{
+"alreadyReported": false,
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"moveStart": [
+10,
+6
+],
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"roll": 0,
+"stepId": "leap",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"alreadyReported": false,
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"moveStart": [
+11,
+4
+],
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"roll": 0,
+"stepId": "leap",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"alreadyReported": false,
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"moveStart": [
+12,
+4
+],
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"roll": 0,
+"stepId": "leap",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"missedPass": [
+{
+"coordinate": null,
+"coordinateFrom": null,
+"coordinateTo": null,
+"direction": null,
+"directionArray": [],
+"doRoll": false,
+"label": "missedPass",
+"reRolling": false,
+"roll": 0,
+"rolls": [],
+"stepId": "missedPass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"move": [
+{
+"coordinateFrom": [
+10,
+6
+],
+"coordinateTo": [
+11,
+5
+],
+"label": null,
+"moveStackSize": 4,
+"stepId": "move",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+11,
+4
+],
+"coordinateTo": [
+12,
+3
+],
+"label": null,
+"moveStackSize": 4,
+"stepId": "move",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+12,
+4
+],
+"coordinateTo": [
+11,
+5
+],
+"label": null,
+"moveStackSize": 5,
+"stepId": "move",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"moveBallAndChain": [
+{
+"ballAndChainReRollSetting": null,
+"coordinate": [
+11,
+5
+],
+"coordinateFrom": [
+10,
+6
+],
+"coordinateTo": [
+11,
+5
+],
+"direction": null,
+"gotoLabelOnEnd": "endMoving",
+"gotoLabelOnFallDown": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "moveBallAndChain",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"ballAndChainReRollSetting": null,
+"coordinate": [
+11,
+5
+],
+"coordinateFrom": [
+12,
+4
+],
+"coordinateTo": [
+11,
+5
+],
+"direction": null,
+"gotoLabelOnEnd": "endMoving",
+"gotoLabelOnFallDown": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "moveBallAndChain",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"ballAndChainReRollSetting": null,
+"coordinate": [
+12,
+3
+],
+"coordinateFrom": [
+11,
+4
+],
+"coordinateTo": [
+12,
+3
+],
+"direction": null,
+"gotoLabelOnEnd": "endMoving",
+"gotoLabelOnFallDown": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "moveBallAndChain",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"moveDodge": [
+{
+"coordinateFrom": [
+8,
+7
+],
+"coordinateTo": [
+7,
+8
+],
+"dodgeRoll": 1,
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRollUsed": false,
+"reRolledAction": "Dodge",
+"rollModifiers": [
+"1 Tacklezone"
+],
+"stepId": "moveDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"coordinateFrom": [
+11,
+11
+],
+"coordinateTo": [
+10,
+12
+],
+"dodgeRoll": 2,
+"gotoLabelOnFailure": "fallDown",
+"label": "dodgeAgain",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRollUsed": false,
+"reRolledAction": null,
+"rollModifiers": [],
+"stepId": "moveDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"coordinateFrom": [
+11,
+11
+],
+"coordinateTo": [
+10,
+12
+],
+"dodgeRoll": 2,
+"gotoLabelOnFailure": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRollUsed": false,
+"reRolledAction": "Dodge",
+"rollModifiers": [],
+"stepId": "moveDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+}
+],
+"mvp": [
+{
+"awayPlayersMvp": [],
+"awayPlayersNominated": null,
+"homePlayersMvp": [
+"teamAmazonParity20Home6"
+],
+"homePlayersNominated": null,
+"label": null,
+"nrOfAwayChoices": 0,
+"nrOfAwayMvps": 1,
+"nrOfHomeChoices": 1,
+"nrOfHomeMvps": 1,
+"stepId": "mvp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"awayPlayersMvp": [],
+"awayPlayersNominated": null,
+"homePlayersMvp": [
+"teamDwarfParity20Home1"
+],
+"homePlayersNominated": null,
+"label": null,
+"nrOfAwayChoices": 0,
+"nrOfAwayMvps": 1,
+"nrOfHomeChoices": 1,
+"nrOfHomeMvps": 1,
+"stepId": "mvp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"awayPlayersMvp": [],
+"awayPlayersNominated": null,
+"homePlayersMvp": [
+"teamDwarfParity20Home6"
+],
+"homePlayersNominated": null,
+"label": null,
+"nrOfAwayChoices": 0,
+"nrOfAwayMvps": 1,
+"nrOfHomeChoices": 1,
+"nrOfHomeMvps": 1,
+"stepId": "mvp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"pass": [
+{
+"gotoLabelOnEnd": "intercept",
+"gotoLabelOnMissedPass": "missedPass",
+"gotoLabelOnSavedFumble": "endPassing",
+"label": "pass",
+"minimumRoll": 4,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "com.fumbbl.ffb.skill.common.Pass",
+"roll": 2,
+"stepId": "pass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "intercept",
+"gotoLabelOnMissedPass": "missedPass",
+"gotoLabelOnSavedFumble": "endPassing",
+"label": "pass",
+"minimumRoll": 4,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "com.fumbbl.ffb.skill.common.Pass",
+"roll": 3,
+"stepId": "pass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "intercept",
+"gotoLabelOnMissedPass": "missedPass",
+"gotoLabelOnSavedFumble": "endPassing",
+"label": "pass",
+"minimumRoll": 5,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "com.fumbbl.ffb.skill.common.Pass",
+"roll": 3,
+"stepId": "pass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"passBlock": [
+{
+"currentMove": 8,
+"endPlayerAction": false,
+"endTurn": false,
+"goingForIt": true,
+"gotoLabelOnEnd": "endPassing",
+"label": null,
+"oldPlayerStates": [
+257,
+0,
+257,
+257,
+257,
+257,
+257,
+257,
+257,
+257,
+257,
+257
+],
+"oldTurnMode": "regular",
+"stepId": "passBlock",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"currentMove": 0,
+"endPlayerAction": false,
+"endTurn": false,
+"goingForIt": false,
+"gotoLabelOnEnd": "endPassing",
+"label": null,
+"oldPlayerStates": [
+257,
+257,
+257,
+4,
+257,
+257,
+257,
+257,
+257,
+0,
+257,
+257
+],
+"oldTurnMode": "regular",
+"stepId": "passBlock",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"pickUp": [
+{
+"gotoLabelOnFailure": "scatterBall",
+"ignore": false,
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "Pick Up",
+"stepId": "pickUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+},
+{
+"gotoLabelOnFailure": "dropFallingPlayers",
+"ignore": false,
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "pickUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+},
+{
+"gotoLabelOnFailure": "scatterBall",
+"ignore": false,
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "pickUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+}
+],
+"placeBall": [
+{
+"catchScatterThrowInMode": null,
+"fieldCoordinates": [],
+"label": "attackerDropped",
+"playerId": null,
+"stepId": "placeBall",
+"stepPhase": "ASK",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catchScatterThrowInMode": null,
+"fieldCoordinates": [],
+"label": "defenderDropped",
+"playerId": null,
+"stepId": "placeBall",
+"stepPhase": "ASK",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catchScatterThrowInMode": null,
+"fieldCoordinates": [],
+"label": null,
+"playerId": null,
+"stepId": "placeBall",
+"stepPhase": "ASK",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"playerLoss": [
+{
+"label": null,
+"stepId": "playerLoss",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"prayer": [
+{
+"firstRun": false,
+"label": null,
+"playerId": null,
+"roll": 16,
+"skill": null,
+"stepId": "prayer",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"teamId": "teamHumanParity20Away"
+},
+{
+"firstRun": false,
+"label": null,
+"playerId": null,
+"roll": 8,
+"skill": null,
+"stepId": "prayer",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"teamId": "teamHumanParity20Home"
+}
+],
+"projectileVomit": [
+{
+"gotoLabelOnFailure": "attackerDropped",
+"gotoLabelOnSuccess": "defenderDropped",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "projectileVomit",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingVomit": false
+}
+],
+"pushback": [
+{
+"label": "pushback",
+"oldDefenderState": 16641,
+"startingPushbackSquare": {
+"coordinate": [
+11,
+10
+],
+"direction": "North",
+"homeChoice": true,
+"locked": false,
+"selected": false
+},
+"stepId": "pushback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingSideStep": {},
+"usingStandFirm": {}
+},
+{
+"label": "pushback",
+"oldDefenderState": 16641,
+"startingPushbackSquare": {
+"coordinate": [
+11,
+14
+],
+"direction": "South",
+"homeChoice": true,
+"locked": false,
+"selected": false
+},
+"stepId": "pushback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingSideStep": {},
+"usingStandFirm": {}
+},
+{
+"label": "pushback",
+"oldDefenderState": 16641,
+"startingPushbackSquare": {
+"coordinate": [
+11,
+9
+],
+"direction": "Southwest",
+"homeChoice": true,
+"locked": false,
+"selected": false
+},
+"stepId": "pushback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingSideStep": {},
+"usingStandFirm": {}
+}
+],
+"reallyStupid": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "reallyStupid",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "reallyStupid",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endFouling",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "reallyStupid",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"receiveChoice": [
+{
+"choosingTeamId": "teamElfParity20Away",
+"label": null,
+"stepId": "receiveChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"choosingTeamId": "teamHumanParity20Away",
+"label": null,
+"stepId": "receiveChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"choosingTeamId": "teamOrcParity20Home",
+"label": null,
+"stepId": "receiveChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"referee": [
+{
+"gotoLabelOnEnd": "endFouling",
+"injuryResultDefender": {
+"alreadyReported": true,
+"apothecaryMode": "defender",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [
+"1 Offensive Assist"
+],
+"armorRoll": [
+6,
+3
+],
+"attackerId": "teamHumanParity20Away10",
+"casualtyModifiers": [],
+"casualtyRoll": [
+10,
+6
+],
+"casualtyRollDecay": null,
+"defenderId": "teamHumanParity20Home7",
+"defenderPosition": [
+12,
+4
+],
+"injury": 7,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+5,
+5
+],
+"injuryType": "foul",
+"preRegeneration": true,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "fouled",
+"sendToBoxTurn": 2,
+"seriousInjury": "Serious Injury (NI)",
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": null,
+"stepId": "referee",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"stepId": "referee",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"removeTargetSelectionState": [
+{
+"label": null,
+"retainModelData": true,
+"stepId": "removeTargetSelectionState",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"resetFumblerooskie": [
+{
+"endPlayerAction": false,
+"inSelect": true,
+"label": "endSelecting",
+"resetForFailedBlock": false,
+"stepId": "resetFumblerooskie",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"endPlayerAction": false,
+"inSelect": false,
+"label": null,
+"resetForFailedBlock": true,
+"stepId": "resetFumblerooskie",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"resetToMove": [
+{
+"label": "endPassing",
+"stepId": "resetToMove",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"resolvePass": [
+{
+"label": "resolvePass",
+"stepId": "resolvePass",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"selectBlitzTarget": [
+{
+"confirmed": false,
+"endPlayerAction": false,
+"endTurn": false,
+"gotoLabelOnEnd": "endBlitzing",
+"label": "select",
+"playerId": null,
+"skill": null,
+"stepId": "selectBlitzTarget",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"selectBlitzTargetEnd": [
+{
+"endTurn": false,
+"label": "endBlitzing",
+"playerAction": null,
+"stepId": "selectBlitzTargetEnd",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"setDefender": [
+{
+"defenderId": "teamOrcParity20Home1",
+"ignoreNullValue": false,
+"label": null,
+"stepId": "setDefender",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"defenderId": "teamOrcParity20Home12",
+"ignoreNullValue": false,
+"label": null,
+"stepId": "setDefender",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"defenderId": "teamOrcParity20Home6",
+"ignoreNullValue": false,
+"label": null,
+"stepId": "setDefender",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"setup": [
+{
+"endKickoff": false,
+"gotoLabelOnEnd": "endKickoff",
+"label": null,
+"stepId": "setup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"shadowing": [
+{
+"coordinateFrom": [
+1,
+5
+],
+"defenderPosition": null,
+"label": "shadowing",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"shadowerWasPreviousDefender": false,
+"stepId": "shadowing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false,
+"usingShadowing": false
+},
+{
+"coordinateFrom": [
+10,
+2
+],
+"defenderPosition": null,
+"label": "shadowing",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"shadowerWasPreviousDefender": false,
+"stepId": "shadowing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false,
+"usingShadowing": false
+},
+{
+"coordinateFrom": [
+10,
+5
+],
+"defenderPosition": null,
+"label": "shadowing",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"shadowerWasPreviousDefender": false,
+"stepId": "shadowing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false,
+"usingShadowing": false
+}
+],
+"stab": [
+{
+"gotoLabelOnSuccess": "defenderDropped",
+"label": null,
+"stepId": "stab",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingStab": false
+}
+],
+"standUp": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "standUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "standUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endSelecting",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "standUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"swarming": [
+{
+"endTurn": false,
+"handleReceivingTeam": true,
+"label": null,
+"stepId": "swarming",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"swarmingPlayerAmount": 0,
+"swarmingPlayerLimit": -1,
+"swarmingPlayerRoll": -1,
+"teamId": null
+},
+{
+"endTurn": false,
+"handleReceivingTeam": false,
+"label": null,
+"stepId": "swarming",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"swarmingPlayerAmount": 0,
+"swarmingPlayerLimit": -1,
+"swarmingPlayerRoll": -1,
+"teamId": null
+}
+],
+"takeRoot": [
+{
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "takeRoot",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"tentacles": [
+{
+"coordinateFrom": [
+1,
+5
+],
+"gotoLabelOnSuccess": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "tentacles",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+10,
+2
+],
+"gotoLabelOnSuccess": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "tentacles",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+10,
+5
+],
+"gotoLabelOnSuccess": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "tentacles",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"touchback": [
+{
+"label": null,
+"stepId": "touchback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": true,
+"touchbackCoordinate": null
+},
+{
+"label": null,
+"stepId": "touchback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false,
+"touchbackCoordinate": null
+}
+],
+"trapDoor": [
+{
+"label": "scatterBall",
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"playerWasPushed": true,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "trapDoor",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": "scatterBall",
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"playerWasPushed": false,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "trapDoor",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"trickster": [
+{
+"coordinateTo": null,
+"fieldCoordinates": [],
+"label": null,
+"lastTurnMode": null,
+"status": "WAITING_FOR_SKILL_USE",
+"stepId": "trickster",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingStab": false,
+"usingVomit": false,
+"withBall": false
+}
+],
+"unchannelledFury": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "unchannelledFury",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endBlocking",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "unchannelledFury",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endFouling",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "unchannelledFury",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"winnings": [
+{
+"label": null,
+"stepId": "winnings",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"wrestle": [
+{
+"label": null,
+"playerStateOld": 16641,
+"stepId": "wrestle",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": null,
+"playerStateOld": 257,
+"stepId": "wrestle",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+]
+},
+"bb2025": {
+"animalSavagery": [
+{
+"blockDefenderId": null,
+"catcherId": null,
+"endTurn": false,
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"playerIds": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "animalSavagery",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+},
+{
+"blockDefenderId": null,
+"catcherId": null,
+"endTurn": false,
+"gotoLabelOnFailure": "endFouling",
+"label": null,
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"playerIds": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "animalSavagery",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+},
+{
+"blockDefenderId": null,
+"catcherId": null,
+"endTurn": false,
+"gotoLabelOnFailure": "endSelecting",
+"label": null,
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"playerIds": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "animalSavagery",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+}
+],
+"apothecary": [
+{
+"apothecaryMode": "attacker",
+"injuryResult": {
+"alreadyReported": true,
+"apothecaryMode": "attacker",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+6,
+6
+],
+"attackerId": "teamSkavenParity25Away5",
+"casualtyModifiers": [],
+"casualtyRoll": [
+13,
+4
+],
+"casualtyRollDecay": null,
+"defenderId": "teamOrcParity25Home11",
+"defenderPosition": [
+12,
+8
+],
+"injury": 7,
+"injuryDecay": null,
+"injuryModifiers": [
+"Mighty Blow"
+],
+"injuryRoll": [
+6,
+5
+],
+"injuryType": "block",
+"preRegeneration": false,
+"sendToBoxHalf": 2,
+"sendToBoxReason": "blocked",
+"sendToBoxTurn": 1,
+"seriousInjury": "Broken Arm (-PA)",
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": null,
+"showReport": true,
+"stepId": "apothecary",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"apothecaryMode": "defender",
+"injuryResult": {
+"alreadyReported": true,
+"apothecaryMode": "defender",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+5,
+5
+],
+"attackerId": "teamOrcParity25Home5",
+"casualtyModifiers": [],
+"casualtyRoll": [
+12,
+1
+],
+"casualtyRollDecay": null,
+"defenderId": "teamSkavenParity25Away5",
+"defenderPosition": [
+13,
+5
+],
+"injury": 7,
+"injuryDecay": null,
+"injuryModifiers": [
+"Mighty Blow"
+],
+"injuryRoll": [
+4,
+6
+],
+"injuryType": "block",
+"preRegeneration": false,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "blocked",
+"sendToBoxTurn": 2,
+"seriousInjury": "Serious Injury (NI)",
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": null,
+"showReport": true,
+"stepId": "apothecary",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"apothecaryMode": "defender",
+"injuryResult": {
+"alreadyReported": true,
+"apothecaryMode": "defender",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+5,
+6
+],
+"attackerId": "teamUndeadParity25Home2",
+"casualtyModifiers": [],
+"casualtyRoll": [
+13,
+4
+],
+"casualtyRollDecay": null,
+"defenderId": "teamAmazonParity25Away1",
+"defenderPosition": [
+11,
+8
+],
+"injury": 7,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+5,
+5
+],
+"injuryType": "foul",
+"preRegeneration": false,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "fouled",
+"sendToBoxTurn": 5,
+"seriousInjury": "Broken Arm (-PA)",
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": null,
+"showReport": true,
+"stepId": "apothecary",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"applyKickoffResult": [
+{
+"coordinateTo": null,
+"eligiblePlayerIds": [
+"teamUndeadParity25Home1",
+"teamUndeadParity25Home4",
+"teamUndeadParity25Home5",
+"teamUndeadParity25Home6",
+"teamUndeadParity25Home7",
+"teamUndeadParity25Home8",
+"teamUndeadParity25Home9",
+"teamUndeadParity25Home10"
+],
+"endKickoff": false,
+"gotoLabelOnBlitz": "blitzTurn",
+"gotoLabelOnEnd": "endKickoff",
+"kickoffBounds": {
+"bottomRight": [
+25,
+14
+],
+"topLeft": [
+13,
+0
+]
+},
+"kickoffResult": "Charge",
+"label": null,
+"nrOfPlayers": 0,
+"nrOfPlayersAllowed": 5,
+"playerId": null,
+"playerIdsSelected": [],
+"playersAtCoordinates": {
+"teamUndeadParity25Home1": [
+10,
+4
+],
+"teamUndeadParity25Home10": [
+10,
+13
+],
+"teamUndeadParity25Home4": [
+6,
+9
+],
+"teamUndeadParity25Home5": [
+12,
+8
+],
+"teamUndeadParity25Home6": [
+7,
+1
+],
+"teamUndeadParity25Home7": [
+11,
+8
+],
+"teamUndeadParity25Home8": [
+9,
+1
+],
+"teamUndeadParity25Home9": [
+12,
+7
+]
+},
+"stepId": "applyKickoffResult",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+},
+{
+"coordinateTo": null,
+"eligiblePlayerIds": [
+"teamSkavenParity25Away1",
+"teamSkavenParity25Away2",
+"teamSkavenParity25Away6",
+"teamSkavenParity25Away7",
+"teamSkavenParity25Away8",
+"teamSkavenParity25Away10",
+"teamSkavenParity25Away11",
+"teamSkavenParity25Away12"
+],
+"endKickoff": false,
+"gotoLabelOnBlitz": "blitzTurn",
+"gotoLabelOnEnd": "endKickoff",
+"kickoffBounds": {
+"bottomRight": [
+12,
+14
+],
+"topLeft": [
+0,
+0
+]
+},
+"kickoffResult": "Charge",
+"label": null,
+"nrOfPlayers": 0,
+"nrOfPlayersAllowed": 4,
+"playerId": null,
+"playerIdsSelected": [],
+"playersAtCoordinates": {
+"teamSkavenParity25Away1": [
+16,
+8
+],
+"teamSkavenParity25Away10": [
+16,
+6
+],
+"teamSkavenParity25Away11": [
+14,
+10
+],
+"teamSkavenParity25Away12": [
+16,
+4
+],
+"teamSkavenParity25Away2": [
+18,
+9
+],
+"teamSkavenParity25Away6": [
+14,
+6
+],
+"teamSkavenParity25Away7": [
+17,
+6
+],
+"teamSkavenParity25Away8": [
+16,
+10
+]
+},
+"stepId": "applyKickoffResult",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+},
+{
+"coordinateTo": null,
+"eligiblePlayerIds": [
+"teamUndeadParity25Home1",
+"teamUndeadParity25Home4",
+"teamUndeadParity25Home6",
+"teamUndeadParity25Home7",
+"teamUndeadParity25Home8",
+"teamUndeadParity25Home10"
+],
+"endKickoff": false,
+"gotoLabelOnBlitz": "blitzTurn",
+"gotoLabelOnEnd": "endKickoff",
+"kickoffBounds": {
+"bottomRight": [
+25,
+14
+],
+"topLeft": [
+13,
+0
+]
+},
+"kickoffResult": "Solid Defence",
+"label": null,
+"nrOfPlayers": 0,
+"nrOfPlayersAllowed": 6,
+"playerId": null,
+"playerIdsSelected": [],
+"playersAtCoordinates": {
+"teamUndeadParity25Home1": [
+10,
+3
+],
+"teamUndeadParity25Home10": [
+10,
+12
+],
+"teamUndeadParity25Home4": [
+12,
+4
+],
+"teamUndeadParity25Home6": [
+12,
+13
+],
+"teamUndeadParity25Home7": [
+6,
+3
+],
+"teamUndeadParity25Home8": [
+11,
+10
+]
+},
+"stepId": "applyKickoffResult",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"blitzTurn": [
+{
+"label": "blitzTurn",
+"stepId": "blitzTurn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": "blitzTurn",
+"stepId": "blitzTurn",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"blockChoice": [
+{
+"blockResult": null,
+"blockRoll": null,
+"blockRollId": 0,
+"diceIndex": 0,
+"gotoLabelOnDodge": "dodgeBlock",
+"gotoLabelOnJuggernaut": "juggernaut",
+"gotoLabelOnPushback": "pushback",
+"label": null,
+"nrOfDice": 0,
+"oldDefenderState": 147713,
+"showNameInReport": false,
+"stepId": "blockChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"suppressExtraEffectHandling": false
+},
+{
+"blockResult": null,
+"blockRoll": null,
+"blockRollId": 0,
+"diceIndex": 0,
+"gotoLabelOnDodge": "dodgeBlock",
+"gotoLabelOnJuggernaut": "juggernaut",
+"gotoLabelOnPushback": "pushback",
+"label": null,
+"nrOfDice": 0,
+"oldDefenderState": 16641,
+"showNameInReport": false,
+"stepId": "blockChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"suppressExtraEffectHandling": false
+},
+{
+"blockResult": null,
+"blockRoll": null,
+"blockRollId": 0,
+"diceIndex": 0,
+"gotoLabelOnDodge": "dodgeBlock",
+"gotoLabelOnJuggernaut": "juggernaut",
+"gotoLabelOnPushback": "pushback",
+"label": null,
+"nrOfDice": 0,
+"oldDefenderState": 257,
+"showNameInReport": false,
+"stepId": "blockChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"suppressExtraEffectHandling": false
+}
+],
+"blockDodge": [
+{
+"label": "dodgeBlock",
+"oldDefenderState": 147713,
+"stepId": "blockDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": "dodgeBlock",
+"oldDefenderState": 16641,
+"stepId": "blockDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": "dodgeBlock",
+"oldDefenderState": 257,
+"stepId": "blockDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"blockRoll": [
+{
+"blockDieIndex": -1,
+"blockResult": null,
+"blockRoll": [
+1,
+1
+],
+"diceIndex": 0,
+"label": null,
+"nrOfDice": -2,
+"playerIdSingleUseReRoll": null,
+"reRollSource": "Team ReRoll",
+"reRolledAction": "Block",
+"stepId": "blockRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"successfulDauntless": false
+},
+{
+"blockDieIndex": -1,
+"blockResult": null,
+"blockRoll": [
+1,
+5
+],
+"diceIndex": 0,
+"label": null,
+"nrOfDice": -2,
+"playerIdSingleUseReRoll": null,
+"reRollSource": "Team ReRoll",
+"reRolledAction": "Block",
+"stepId": "blockRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"successfulDauntless": false
+},
+{
+"blockDieIndex": -1,
+"blockResult": null,
+"blockRoll": [
+2,
+1
+],
+"diceIndex": 0,
+"label": null,
+"nrOfDice": -2,
+"playerIdSingleUseReRoll": null,
+"reRollSource": "Team ReRoll",
+"reRolledAction": "Block",
+"stepId": "blockRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"successfulDauntless": false
+}
+],
+"bloodLust": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bloodLust",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endFouling",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bloodLust",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bloodLust",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"boneHead": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": "next",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "boneHead",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endFouling",
+"label": "next",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "boneHead",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endMoving",
+"label": "next",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "boneHead",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"bothDown": [
+{
+"label": null,
+"oldDefenderState": 147713,
+"stepId": "bothDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": null,
+"oldDefenderState": 16641,
+"stepId": "bothDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": null,
+"oldDefenderState": 257,
+"stepId": "bothDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"bribes": [
+{
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "bribes",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"buyInducements": [
+{
+"inducementCommands": [],
+"inducementGoldAway": 5000,
+"inducementGoldHome": 0,
+"inducementsSelectedParallel": false,
+"label": null,
+"stepId": "buyInducements",
+"stepPhase": "AWAY",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"inducementCommands": [],
+"inducementGoldHome": 0,
+"inducementsSelectedParallel": false,
+"label": null,
+"stepId": "buyInducements",
+"stepPhase": "HOME",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"catchScatterThrowIn": [
+{
+"bombMode": false,
+"catchScatterThrowInMode": "catchAccuratePass",
+"catcherId": "teamOrcParity25Home4",
+"evaluate": false,
+"label": "scatterBall",
+"playerIdSingleUseReRoll": null,
+"playerIds": [],
+"reRollSource": null,
+"reRolledAction": "Catch",
+"reportList": {
+"reports": []
+},
+"roll": 1,
+"scatterBounds": {
+"bottomRight": [
+25,
+14
+],
+"topLeft": [
+0,
+0
+]
+},
+"stepId": "catchScatterThrowIn",
+"stepPhase": "ASK_HOME",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"teamId": null,
+"throwInCoordinate": null
+},
+{
+"bombMode": false,
+"catchScatterThrowInMode": "catchHandOff",
+"catcherId": "teamAmazonParity25Away10",
+"evaluate": false,
+"label": "scatterBall",
+"playerIdSingleUseReRoll": null,
+"playerIds": [],
+"reRollSource": null,
+"reRolledAction": "Catch",
+"reportList": {
+"reports": []
+},
+"roll": 2,
+"scatterBounds": {
+"bottomRight": [
+25,
+14
+],
+"topLeft": [
+0,
+0
+]
+},
+"stepId": "catchScatterThrowIn",
+"stepPhase": "ASK_HOME",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"teamId": null,
+"throwInCoordinate": null
+},
+{
+"bombMode": false,
+"catchScatterThrowInMode": "catchHandOff",
+"catcherId": "teamAmazonParity25Away6",
+"evaluate": false,
+"label": "scatterBall",
+"playerIdSingleUseReRoll": null,
+"playerIds": [],
+"reRollSource": null,
+"reRolledAction": "Catch",
+"reportList": {
+"reports": []
+},
+"roll": 1,
+"scatterBounds": {
+"bottomRight": [
+25,
+14
+],
+"topLeft": [
+0,
+0
+]
+},
+"stepId": "catchScatterThrowIn",
+"stepPhase": "ASK_HOME",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"teamId": null,
+"throwInCoordinate": null
+}
+],
+"coinChoice": [
+{
+"label": null,
+"stepId": "coinChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"dedicatedFans": [
+{
+"label": null,
+"stepId": "dedicatedFans",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"dispatchPassing": [
+{
+"catcherId": "teamUndeadParity25Home10",
+"gotoLabelOnEnd": "endPassing",
+"gotoLabelOnHailMaryPass": "hailMaryPass",
+"gotoLabelOnHandOver": "handOver",
+"label": null,
+"stepId": "dispatchPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamUndeadParity25Home8",
+"gotoLabelOnEnd": "endPassing",
+"gotoLabelOnHailMaryPass": "hailMaryPass",
+"gotoLabelOnHandOver": "handOver",
+"label": null,
+"stepId": "dispatchPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"divingTackle": [
+{
+"coordinateFrom": [
+11,
+6
+],
+"coordinateTo": [
+10,
+5
+],
+"dodgeRoll": 3,
+"gotoLabelOnSuccess": "dodgeAgain",
+"label": null,
+"stepId": "divingTackle",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"coordinateFrom": [
+12,
+10
+],
+"coordinateTo": [
+11,
+9
+],
+"dodgeRoll": 2,
+"gotoLabelOnSuccess": "dodgeAgain",
+"label": null,
+"stepId": "divingTackle",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"coordinateFrom": [
+12,
+5
+],
+"coordinateTo": [
+11,
+6
+],
+"dodgeRoll": 2,
+"gotoLabelOnSuccess": "dodgeAgain",
+"label": null,
+"stepId": "divingTackle",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+}
+],
+"dropDivingTackler": [
+{
+"coordinateFrom": [
+1,
+9
+],
+"label": "fallDown",
+"stepId": "dropDivingTackler",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false
+},
+{
+"coordinateFrom": [
+10,
+10
+],
+"label": "fallDown",
+"stepId": "dropDivingTackler",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false
+},
+{
+"coordinateFrom": [
+10,
+2
+],
+"label": "fallDown",
+"stepId": "dropDivingTackler",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false
+}
+],
+"dropFallingPlayers": [
+{
+"label": "dropFallingPlayers",
+"oldDefenderState": 147713,
+"saboteurTriggeredAttacker": false,
+"saboteurTriggeredDefender": false,
+"stepId": "dropFallingPlayers",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": "dropFallingPlayers",
+"oldDefenderState": 16641,
+"saboteurTriggeredAttacker": false,
+"saboteurTriggeredDefender": false,
+"stepId": "dropFallingPlayers",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": "dropFallingPlayers",
+"oldDefenderState": 257,
+"saboteurTriggeredAttacker": false,
+"saboteurTriggeredDefender": false,
+"stepId": "dropFallingPlayers",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"dumpOff": [
+{
+"defenderPosition": null,
+"label": null,
+"oldTurnMode": null,
+"stepId": "dumpOff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"ejectPlayer": [
+{
+"foulerHasBall": false,
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"officiousRef": false,
+"stepId": "ejectPlayer",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"officiousRef": false,
+"stepId": "ejectPlayer",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endBlocking": [
+{
+"addBlockDieHandled": false,
+"allowSecondBlockAction": false,
+"checkForgo": false,
+"defenderPushed": false,
+"endPlayerAction": false,
+"endTurn": true,
+"label": "endBlocking",
+"oldDefenderState": 257,
+"playerAction": null,
+"playerId": null,
+"playerIds": [
+"teamSkavenParity25Away5",
+"teamOrcParity25Home11"
+],
+"playerIdsHit": [],
+"stepId": "endBlocking",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingChomp": false,
+"usingStab": false,
+"usingVomit": false
+},
+{
+"addBlockDieHandled": false,
+"allowSecondBlockAction": false,
+"checkForgo": false,
+"defenderPushed": false,
+"endPlayerAction": false,
+"endTurn": true,
+"label": null,
+"oldDefenderState": 16641,
+"playerAction": null,
+"playerId": null,
+"playerIds": [
+"teamUndeadParity25Home13",
+"teamAmazonParity25Away4"
+],
+"playerIdsHit": [],
+"stepId": "endBlocking",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingChomp": false,
+"usingStab": false,
+"usingVomit": false
+},
+{
+"addBlockDieHandled": false,
+"allowSecondBlockAction": false,
+"checkForgo": false,
+"defenderPushed": true,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endBlocking",
+"oldDefenderState": 257,
+"playerAction": null,
+"playerId": null,
+"playerIds": [
+"teamOrcParity25Home12"
+],
+"playerIdsHit": [],
+"stepId": "endBlocking",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingChomp": false,
+"usingStab": false,
+"usingVomit": false
+}
+],
+"endFouling": [
+{
+"checkForgo": false,
+"endPlayerAction": false,
+"endTurn": false,
+"label": null,
+"playerAction": null,
+"stepId": "endFouling",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endGame": [
+{
+"label": "endGame",
+"stepId": "endGame",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endInducement": [
+{
+"checkForgo": false,
+"endInducementPhase": false,
+"endTurn": false,
+"homeTeam": false,
+"inducementPhase": null,
+"label": null,
+"stepId": "endInducement",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endKickoff": [
+{
+"label": "endKickoff",
+"stepId": "endKickoff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endMoving": [
+{
+"blockDefenderId": null,
+"checkForgo": false,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endMoving",
+"moveStack": [
+[
+10,
+8
+],
+[
+9,
+7
+],
+[
+8,
+6
+],
+[
+7,
+5
+],
+[
+7,
+4
+],
+[
+8,
+3
+],
+[
+9,
+2
+]
+],
+"playerAction": null,
+"stepId": "endMoving",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null,
+"usingChainsaw": false
+},
+{
+"blockDefenderId": null,
+"checkForgo": false,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endMoving",
+"moveStack": [
+[
+15,
+12
+],
+[
+15,
+11
+],
+[
+16,
+10
+],
+[
+17,
+9
+],
+[
+18,
+8
+],
+[
+19,
+7
+],
+[
+20,
+6
+]
+],
+"playerAction": null,
+"stepId": "endMoving",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null,
+"usingChainsaw": false
+},
+{
+"blockDefenderId": null,
+"checkForgo": false,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"label": "endMoving",
+"moveStack": [
+[
+15,
+8
+],
+[
+16,
+9
+],
+[
+17,
+9
+],
+[
+18,
+9
+],
+[
+19,
+10
+],
+[
+20,
+11
+],
+[
+21,
+12
+]
+],
+"playerAction": null,
+"stepId": "endMoving",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null,
+"usingChainsaw": false
+}
+],
+"endPassing": [
+{
+"catcherId": "teamOrcParity25Home4",
+"dontDropFumble": false,
+"endPlayerAction": false,
+"endTurn": false,
+"interceptorId": null,
+"label": null,
+"passAccurate": true,
+"passFumble": false,
+"passingDistance": "Quick Pass",
+"playerAction": null,
+"playerId": null,
+"stepId": "endPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity25Away10",
+"dontDropFumble": false,
+"endPlayerAction": true,
+"endTurn": false,
+"interceptorId": null,
+"label": null,
+"passAccurate": false,
+"passFumble": false,
+"passingDistance": null,
+"playerAction": null,
+"playerId": null,
+"stepId": "endPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamAmazonParity25Away6",
+"dontDropFumble": false,
+"endPlayerAction": true,
+"endTurn": false,
+"interceptorId": null,
+"label": null,
+"passAccurate": false,
+"passFumble": false,
+"passingDistance": null,
+"playerAction": null,
+"playerId": null,
+"stepId": "endPassing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"endSelecting": [
+{
+"blockDefenderId": null,
+"checkForgo": false,
+"dispatchPlayerAction": "move",
+"endPlayerAction": false,
+"endTurn": false,
+"foulDefenderId": null,
+"gazeVictimId": null,
+"hailMaryPass": false,
+"kickedPlayerId": null,
+"label": null,
+"moveStack": [
+[
+14,
+7
+],
+[
+15,
+6
+],
+[
+16,
+5
+],
+[
+15,
+4
+]
+],
+"nrOfDice": 0,
+"playerAction": null,
+"selectedBlockTargets": [],
+"stepId": "endSelecting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"targetCoordinate": null,
+"targetPlayerId": null,
+"thrownPlayerId": null,
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingChomp": false,
+"usingVomit": false
+},
+{
+"blockDefenderId": null,
+"checkForgo": false,
+"dispatchPlayerAction": "move",
+"endPlayerAction": false,
+"endTurn": false,
+"foulDefenderId": null,
+"gazeVictimId": null,
+"hailMaryPass": false,
+"kickedPlayerId": null,
+"label": null,
+"moveStack": [
+[
+11,
+2
+]
+],
+"nrOfDice": 0,
+"playerAction": null,
+"selectedBlockTargets": [],
+"stepId": "endSelecting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"targetCoordinate": null,
+"targetPlayerId": null,
+"thrownPlayerId": null,
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingChomp": false,
+"usingVomit": false
+},
+{
+"blockDefenderId": null,
+"checkForgo": false,
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"foulDefenderId": null,
+"gazeVictimId": null,
+"hailMaryPass": false,
+"kickedPlayerId": null,
+"label": null,
+"moveStack": null,
+"nrOfDice": 0,
+"playerAction": null,
+"selectedBlockTargets": [],
+"stepId": "endSelecting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"targetCoordinate": null,
+"targetPlayerId": null,
+"thrownPlayerId": null,
+"usingBreatheFire": false,
+"usingChainsaw": false,
+"usingChomp": false,
+"usingVomit": false
+}
+],
+"endTurn": [
+{
+"argueTheCallChoiceAway": false,
+"endGame": false,
+"half": 1,
+"label": null,
+"newHalf": false,
+"nextSequencePushed": true,
+"playerIdTouchdown": "teamElfParity25Away6",
+"playerIdsArgued": [],
+"playerIdsFailedBribe": [],
+"playerIdsNaturalOnes": [],
+"removeUsedSecretWeapons": true,
+"stepId": "endTurn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchdown": true,
+"turnNr": 7,
+"useStarOfTheShow": false,
+"withinSecretWeaponHandling": false
+},
+{
+"argueTheCallChoiceAway": false,
+"endGame": false,
+"half": 1,
+"label": null,
+"newHalf": true,
+"nextSequencePushed": true,
+"playerIdTouchdown": null,
+"playerIdsArgued": [],
+"playerIdsFailedBribe": [],
+"playerIdsNaturalOnes": [],
+"removeUsedSecretWeapons": true,
+"stepId": "endTurn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchdown": false,
+"turnNr": 8,
+"useStarOfTheShow": false,
+"withinSecretWeaponHandling": false
+}
+],
+"fallDown": [
+{
+"coordinateFrom": [
+1,
+9
+],
+"injuryType": null,
+"label": null,
+"stepId": "fallDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+10,
+10
+],
+"injuryType": null,
+"label": null,
+"stepId": "fallDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+10,
+2
+],
+"injuryType": null,
+"label": null,
+"stepId": "fallDown",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"followup": [
+{
+"coordinateFrom": null,
+"defenderPosition": [
+1,
+6
+],
+"label": null,
+"oldDefenderState": 16641,
+"stepId": "followup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingFend": false,
+"usingTaunt": false
+},
+{
+"coordinateFrom": null,
+"defenderPosition": [
+1,
+6
+],
+"label": null,
+"oldDefenderState": 16641,
+"stepId": "followup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": null,
+"defenderPosition": [
+10,
+11
+],
+"label": null,
+"oldDefenderState": 16641,
+"stepId": "followup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingFend": false,
+"usingTaunt": false
+}
+],
+"foul": [
+{
+"label": null,
+"stepId": "foul",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingChainsaw": false
+}
+],
+"foulAppearance": [
+{
+"gotoLabelOnFailure": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "foulAppearance",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"foulChainsaw": [
+{
+"gotoLabelOnFailure": "apothecaryAttacker",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "foulChainsaw",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingChainsaw": false
+}
+],
+"goForIt": [
+{
+"gotoLabelOnFailure": "steadyFooting",
+"label": null,
+"moveStart": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "Rush",
+"roll": 1,
+"secondGoForIt": false,
+"stepId": "goForIt",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "steadyFooting",
+"label": null,
+"moveStart": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"roll": 0,
+"secondGoForIt": false,
+"stepId": "goForIt",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"gotoLabel": [
+{
+"gotoLabel": "next",
+"gotoLabelOnBlock": "endBlitzing",
+"label": null,
+"stepId": "gotoLabel",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"useAlternateLabel": false
+},
+{
+"gotoLabel": "next",
+"gotoLabelOnBlock": "endFouling",
+"label": null,
+"stepId": "gotoLabel",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"useAlternateLabel": false
+},
+{
+"gotoLabel": "next",
+"gotoLabelOnBlock": "endSelecting",
+"label": null,
+"stepId": "gotoLabel",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"useAlternateLabel": false
+}
+],
+"hailMaryPass": [
+{
+"gotoLabelOnFailure": "scatterBall",
+"label": "hailMaryPass",
+"minimumRoll": 0,
+"passResult": null,
+"passSkillUsed": false,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"roll": 0,
+"stepId": "hailMaryPass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"handOver": [
+{
+"catcherId": "teamDwarfParity25Home1",
+"label": "handOver",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "handOver",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamDwarfParity25Home10",
+"label": "handOver",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "handOver",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catcherId": "teamDwarfParity25Home3",
+"label": "handOver",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "handOver",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"handleDropPlayerContext": [
+{
+"label": null,
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"skill": null,
+"stepId": "handleDropPlayerContext",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"hypnoticGaze": [
+{
+"gotoLabelOnEnd": "endMoving",
+"label": "hypnoticGaze",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "hypnoticGaze",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"initActivation": [
+{
+"label": null,
+"stepId": "initActivation",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"initInducement": [
+{
+"homeTeam": true,
+"inducementPhase": "endOfOpponentTurn",
+"inducementType": null,
+"label": null,
+"stepId": "initInducement",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"homeTeam": false,
+"inducementPhase": "endOfOpponentTurn",
+"inducementType": null,
+"label": null,
+"stepId": "initInducement",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"initKickoff": [
+{
+"label": null,
+"stepId": "initKickoff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"initSelecting": [
+{
+"dispatchPlayerAction": null,
+"endPlayerAction": false,
+"endTurn": false,
+"forceGotoOnDispatch": false,
+"gotoLabelOnEnd": "endSelecting",
+"label": null,
+"stepId": "initSelecting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"intercept": [
+{
+"gotoLabelOnFailure": "resolvePass",
+"label": "intercept",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"skill": null,
+"stepId": "intercept",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"juggernaut": [
+{
+"gotoLabelOnSuccess": "pushback",
+"label": "juggernaut",
+"oldDefenderState": 147713,
+"stepId": "juggernaut",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnSuccess": "pushback",
+"label": "juggernaut",
+"oldDefenderState": 16641,
+"stepId": "juggernaut",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnSuccess": "pushback",
+"label": "juggernaut",
+"oldDefenderState": 257,
+"stepId": "juggernaut",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"jumpUp": [
+{
+"gotoLabelOnFailure": "endSelecting",
+"label": "next",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "jumpUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "jumpUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"kickoff": [
+{
+"kickoffStartCoordinate": null,
+"label": null,
+"stepId": "kickoff",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"kickoffAnimation": [
+{
+"kickingPlayerCoordinate": null,
+"label": "kickoffAnimation",
+"stepId": "kickoffAnimation",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"kickoffResultRoll": [
+{
+"kickoffResult": null,
+"label": null,
+"stepId": "kickoffResultRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"kickoffReturn": [
+{
+"endPlayerAction": false,
+"endTurn": false,
+"label": null,
+"stepId": "kickoffReturn",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+},
+{
+"endPlayerAction": false,
+"endTurn": false,
+"label": null,
+"stepId": "kickoffReturn",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"kickoffScatterRoll": [
+{
+"kickingPlayerCoordinate": null,
+"kickoffStartCoordinate": null,
+"label": null,
+"scatterDirection": null,
+"stepId": "kickoffScatterRoll",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false
+}
+],
+"leap": [
+{
+"alreadyReported": false,
+"dtRerollAsked": false,
+"gotoLabelOnFailure": "steadyFooting",
+"label": null,
+"moveStart": [
+12,
+4
+],
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"roll": 0,
+"stepId": "leap",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"alreadyReported": false,
+"dtRerollAsked": false,
+"gotoLabelOnFailure": "steadyFooting",
+"label": null,
+"moveStart": [
+12,
+7
+],
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"roll": 0,
+"stepId": "leap",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"alreadyReported": false,
+"dtRerollAsked": false,
+"gotoLabelOnFailure": "steadyFooting",
+"label": null,
+"moveStart": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"roll": 0,
+"stepId": "leap",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"masterChef": [
+{
+"label": null,
+"stepId": "masterChef",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"missedPass": [
+{
+"coordinate": null,
+"coordinateFrom": null,
+"coordinateTo": null,
+"direction": null,
+"directionArray": [],
+"doRoll": false,
+"label": "missedPass",
+"reRolling": false,
+"roll": 0,
+"rolls": [],
+"stepId": "missedPass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"move": [
+{
+"coordinateFrom": [
+12,
+4
+],
+"coordinateTo": [
+11,
+3
+],
+"label": null,
+"moveStackSize": 3,
+"stepId": "move",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+12,
+7
+],
+"coordinateTo": [
+13,
+6
+],
+"label": null,
+"moveStackSize": 4,
+"stepId": "move",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"moveBallAndChain": [
+{
+"ballAndChainReRollSetting": null,
+"coordinate": [
+11,
+3
+],
+"coordinateFrom": [
+12,
+4
+],
+"coordinateTo": [
+11,
+3
+],
+"direction": null,
+"gotoLabelOnEnd": "endMoving",
+"gotoLabelOnFallDown": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "moveBallAndChain",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"ballAndChainReRollSetting": null,
+"coordinate": [
+13,
+6
+],
+"coordinateFrom": [
+12,
+7
+],
+"coordinateTo": [
+13,
+6
+],
+"direction": null,
+"gotoLabelOnEnd": "endMoving",
+"gotoLabelOnFallDown": "fallDown",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "moveBallAndChain",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"moveDodge": [
+{
+"armBarChoice": false,
+"armBarPlayerId": null,
+"coordinateFrom": [
+12,
+5
+],
+"coordinateTo": [
+11,
+6
+],
+"dodgeRoll": 2,
+"dtRerollAsked": false,
+"gotoLabelOnFailure": "steadyFooting",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRollUsed": false,
+"reRolledAction": "Dodge",
+"rollModifiers": [
+"1 Prehensile Tail"
+],
+"stepId": "moveDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"armBarChoice": false,
+"armBarPlayerId": null,
+"coordinateFrom": [
+13,
+6
+],
+"coordinateTo": [
+12,
+5
+],
+"dodgeRoll": 1,
+"dtRerollAsked": false,
+"gotoLabelOnFailure": "steadyFooting",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRollUsed": false,
+"reRolledAction": "Dodge",
+"rollModifiers": [
+"2 Tacklezones"
+],
+"stepId": "moveDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+},
+{
+"armBarChoice": false,
+"armBarPlayerId": null,
+"coordinateFrom": [
+13,
+9
+],
+"coordinateTo": [
+12,
+8
+],
+"dodgeRoll": 2,
+"dtRerollAsked": false,
+"gotoLabelOnFailure": "steadyFooting",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRollUsed": false,
+"reRolledAction": "Dodge",
+"rollModifiers": [
+"2 Tacklezones"
+],
+"stepId": "moveDodge",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingBreakTackle": false
+}
+],
+"mvp": [
+{
+"awayPlayersMvp": [],
+"awayPlayersNominated": null,
+"homePlayersMvp": [
+"teamDwarfParity25Home5"
+],
+"homePlayersNominated": null,
+"label": null,
+"nrOfAwayChoices": 0,
+"nrOfAwayMvps": 1,
+"nrOfHomeChoices": 1,
+"nrOfHomeMvps": 1,
+"stepId": "mvp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"awayPlayersMvp": [],
+"awayPlayersNominated": null,
+"homePlayersMvp": [
+"teamHumanParity25Home5"
+],
+"homePlayersNominated": null,
+"label": null,
+"nrOfAwayChoices": 0,
+"nrOfAwayMvps": 1,
+"nrOfHomeChoices": 1,
+"nrOfHomeMvps": 1,
+"stepId": "mvp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"awayPlayersMvp": [],
+"awayPlayersNominated": null,
+"homePlayersMvp": [
+"teamHumanParity25Home6"
+],
+"homePlayersNominated": null,
+"label": null,
+"nrOfAwayChoices": 0,
+"nrOfAwayMvps": 1,
+"nrOfHomeChoices": 1,
+"nrOfHomeMvps": 1,
+"stepId": "mvp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"pass": [
+{
+"gotoLabelOnEnd": "intercept",
+"gotoLabelOnMissedPass": "missedPass",
+"gotoLabelOnSavedFumble": "endPassing",
+"label": "pass",
+"minimumRoll": 5,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "com.fumbbl.ffb.skill.common.Pass",
+"roll": 2,
+"stepId": "pass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "intercept",
+"gotoLabelOnMissedPass": "missedPass",
+"gotoLabelOnSavedFumble": "endPassing",
+"label": "pass",
+"minimumRoll": 5,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "com.fumbbl.ffb.skill.common.Pass",
+"roll": 3,
+"stepId": "pass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "intercept",
+"gotoLabelOnMissedPass": "missedPass",
+"gotoLabelOnSavedFumble": "endPassing",
+"label": "pass",
+"minimumRoll": 5,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": "com.fumbbl.ffb.skill.common.Pass",
+"roll": 4,
+"stepId": "pass",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"passBlock": [
+{
+"currentMove": 8,
+"endPlayerAction": false,
+"endTurn": false,
+"goingForIt": true,
+"gotoLabelOnEnd": "endPassing",
+"label": null,
+"oldPlayerStates": [
+257,
+257,
+257,
+257,
+257,
+0,
+257,
+259,
+257,
+257,
+257,
+257
+],
+"oldTurnMode": "regular",
+"stepId": "passBlock",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"currentMove": 6,
+"endPlayerAction": false,
+"endTurn": false,
+"goingForIt": true,
+"gotoLabelOnEnd": "endPassing",
+"label": null,
+"oldPlayerStates": [
+0,
+257,
+257,
+259,
+257,
+257,
+257,
+0,
+259,
+257,
+257,
+257
+],
+"oldTurnMode": "regular",
+"stepId": "passBlock",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"pickUp": [
+{
+"attemptPickup": false,
+"gotoLabelOnFailure": "scatterBall",
+"ignore": false,
+"label": null,
+"pickUpOptional": false,
+"playerIdSingleUseReRoll": null,
+"playerOnBallId": null,
+"reRollSource": null,
+"reRolledAction": "Pick Up",
+"secureTheBallUsed": true,
+"stepId": "pickUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+},
+{
+"attemptPickup": false,
+"gotoLabelOnFailure": "scatterBall",
+"ignore": false,
+"label": null,
+"pickUpOptional": false,
+"playerIdSingleUseReRoll": null,
+"playerOnBallId": null,
+"reRollSource": null,
+"reRolledAction": "Pick Up",
+"secureTheBallUsed": false,
+"stepId": "pickUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+},
+{
+"attemptPickup": false,
+"gotoLabelOnFailure": "dropFallingPlayers",
+"ignore": false,
+"label": null,
+"pickUpOptional": false,
+"playerIdSingleUseReRoll": null,
+"playerOnBallId": null,
+"reRollSource": null,
+"reRolledAction": null,
+"secureTheBallUsed": false,
+"stepId": "pickUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"thrownPlayerId": null
+}
+],
+"placeBall": [
+{
+"catchScatterThrowInMode": "scatterBall",
+"fieldCoordinates": [],
+"label": "attackerDropped",
+"playerId": null,
+"prevent": false,
+"stepId": "placeBall",
+"stepPhase": "ASK",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catchScatterThrowInMode": "scatterBall",
+"fieldCoordinates": [],
+"label": "defenderDropped",
+"playerId": null,
+"prevent": false,
+"stepId": "placeBall",
+"stepPhase": "ASK",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"catchScatterThrowInMode": null,
+"fieldCoordinates": [],
+"label": "attackerDropped",
+"playerId": null,
+"prevent": false,
+"stepId": "placeBall",
+"stepPhase": "ASK",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"playerLoss": [
+{
+"label": null,
+"stepId": "playerLoss",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"pushback": [
+{
+"label": "pushback",
+"oldDefenderState": 16641,
+"startingPushbackSquare": {
+"coordinate": [
+12,
+4
+],
+"direction": "North",
+"homeChoice": true,
+"locked": false,
+"selected": false
+},
+"stepId": "pushback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingSideStep": {},
+"usingStandFirm": {}
+},
+{
+"label": "pushback",
+"oldDefenderState": 16641,
+"startingPushbackSquare": {
+"coordinate": [
+12,
+5
+],
+"direction": "East",
+"homeChoice": true,
+"locked": false,
+"selected": false
+},
+"stepId": "pushback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingSideStep": {},
+"usingStandFirm": {}
+},
+{
+"label": "pushback",
+"oldDefenderState": 16641,
+"startingPushbackSquare": {
+"coordinate": [
+13,
+4
+],
+"direction": "East",
+"homeChoice": true,
+"locked": false,
+"selected": false
+},
+"stepId": "pushback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingSideStep": {},
+"usingStandFirm": {}
+}
+],
+"reallyStupid": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "reallyStupid",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endFouling",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "reallyStupid",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "reallyStupid",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"receiveChoice": [
+{
+"choosingTeamId": "teamAmazonParity25Away",
+"label": null,
+"stepId": "receiveChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"choosingTeamId": "teamElfParity25Away",
+"label": null,
+"stepId": "receiveChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"choosingTeamId": "teamHumanParity25Away",
+"label": null,
+"stepId": "receiveChoice",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"referee": [
+{
+"gotoLabelOnEnd": "endFouling",
+"injuryResultDefender": {
+"alreadyReported": true,
+"apothecaryMode": "defender",
+"apothecaryStatus": "waitForApothecaryUse",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+5,
+6
+],
+"attackerId": "teamUndeadParity25Home2",
+"casualtyModifiers": [],
+"casualtyRoll": [
+13,
+4
+],
+"casualtyRollDecay": null,
+"defenderId": "teamAmazonParity25Away1",
+"defenderPosition": [
+11,
+8
+],
+"injury": 7,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+5,
+5
+],
+"injuryType": "foul",
+"preRegeneration": false,
+"sendToBoxHalf": 1,
+"sendToBoxReason": "fouled",
+"sendToBoxTurn": 5,
+"seriousInjury": "Broken Arm (-PA)",
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": null,
+"stepId": "referee",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "endFouling",
+"injuryResultDefender": {
+"alreadyReported": true,
+"apothecaryMode": "defender",
+"apothecaryStatus": "waitForGettingEven",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+6,
+5
+],
+"attackerId": "teamUndeadParity25Home13",
+"casualtyModifiers": [],
+"casualtyRoll": [
+10,
+4
+],
+"casualtyRollDecay": null,
+"defenderId": "teamAmazonParity25Away8",
+"defenderPosition": [
+13,
+7
+],
+"injury": 7,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+5,
+6
+],
+"injuryType": "foul",
+"preRegeneration": false,
+"sendToBoxHalf": 2,
+"sendToBoxReason": "fouled",
+"sendToBoxTurn": 4,
+"seriousInjury": "Seriously Hurt (MNG)",
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "injury"
+},
+"label": null,
+"stepId": "referee",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnEnd": "endFouling",
+"label": null,
+"stepId": "referee",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"removeTargetSelectionState": [
+{
+"label": "endBlocking",
+"retainModelData": true,
+"stepId": "removeTargetSelectionState",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": null,
+"retainModelData": true,
+"stepId": "removeTargetSelectionState",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"resetFumblerooskie": [
+{
+"endPlayerAction": false,
+"inSelect": true,
+"label": "endSelecting",
+"resetForFailedBlock": false,
+"stepId": "resetFumblerooskie",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"endPlayerAction": false,
+"inSelect": false,
+"label": null,
+"resetForFailedBlock": true,
+"stepId": "resetFumblerooskie",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"resetToMove": [
+{
+"label": "endPassing",
+"stepId": "resetToMove",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"resolvePass": [
+{
+"label": "resolvePass",
+"stepId": "resolvePass",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"selectBlitzTarget": [
+{
+"checkForgo": false,
+"confirmed": false,
+"endPlayerAction": false,
+"endTurn": false,
+"gotoLabelOnEnd": "endBlitzing",
+"label": "select",
+"playerId": null,
+"skill": null,
+"stepId": "selectBlitzTarget",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"selectBlitzTargetEnd": [
+{
+"endTurn": false,
+"label": "endBlitzing",
+"playerAction": null,
+"stepId": "selectBlitzTargetEnd",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"setDefender": [
+{
+"defenderId": "teamOrcParity25Home6",
+"ignoreNullValue": false,
+"label": null,
+"stepId": "setDefender",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"setup": [
+{
+"endKickoff": false,
+"label": null,
+"stepId": "setup",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"shadowing": [
+{
+"coordinateFrom": [
+1,
+9
+],
+"defenderPosition": null,
+"label": "shadowing",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"shadowerWasPreviousDefender": false,
+"stepId": "shadowing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false,
+"usingShadowing": false
+},
+{
+"coordinateFrom": [
+10,
+10
+],
+"defenderPosition": null,
+"label": "shadowing",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"shadowerWasPreviousDefender": false,
+"stepId": "shadowing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false,
+"usingShadowing": false
+},
+{
+"coordinateFrom": [
+10,
+2
+],
+"defenderPosition": null,
+"label": "shadowing",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"shadowerWasPreviousDefender": false,
+"stepId": "shadowing",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"usingDivingTackle": false,
+"usingShadowing": false
+}
+],
+"standUp": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "standUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endSelecting",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "standUp",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"steadyFooting": [
+{
+"apothecaryMode": "attacker",
+"gotoLabelOnFailure": null,
+"gotoLabelOnSuccess": null,
+"label": "attackerDropped",
+"oldDefenderState": null,
+"playerId": "teamUndeadParity25Home12",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"removeCatchMode": true,
+"skip": false,
+"steadyFootingContext": {
+"deferredCommands": [
+"DROP_PLAYER"
+],
+"injuryResult": {
+"alreadyReported": false,
+"apothecaryMode": "attacker",
+"apothecaryStatus": "noApothecary",
+"armorBroken": true,
+"armorModifiers": [],
+"armorRoll": [
+3,
+5
+],
+"attackerId": "teamAmazonParity25Away9",
+"casualtyModifiers": [],
+"casualtyRoll": null,
+"casualtyRollDecay": null,
+"defenderId": "teamUndeadParity25Home12",
+"defenderPosition": [
+12,
+10
+],
+"injury": 4,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": [
+2,
+1
+],
+"injuryType": "block",
+"preRegeneration": true,
+"sendToBoxHalf": 0,
+"sendToBoxReason": null,
+"sendToBoxTurn": 0,
+"seriousInjury": null,
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "fall"
+}
+},
+"stepId": "steadyFooting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"apothecaryMode": "attacker",
+"gotoLabelOnFailure": null,
+"gotoLabelOnSuccess": null,
+"label": "attackerDropped",
+"oldDefenderState": null,
+"playerId": "teamOrcParity25Home5",
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"removeCatchMode": true,
+"skip": false,
+"steadyFootingContext": {
+"deferredCommands": [
+"DROP_PLAYER"
+],
+"injuryResult": {
+"alreadyReported": false,
+"apothecaryMode": "attacker",
+"apothecaryStatus": "noApothecary",
+"armorBroken": false,
+"armorModifiers": [
+"Mighty Blow"
+],
+"armorRoll": [
+3,
+5
+],
+"attackerId": "teamSkavenParity25Away5",
+"casualtyModifiers": [],
+"casualtyRoll": null,
+"casualtyRollDecay": null,
+"defenderId": "teamOrcParity25Home5",
+"defenderPosition": [
+12,
+6
+],
+"injury": 3,
+"injuryDecay": null,
+"injuryModifiers": [],
+"injuryRoll": null,
+"injuryType": "block",
+"preRegeneration": true,
+"sendToBoxHalf": 0,
+"sendToBoxReason": null,
+"sendToBoxTurn": 0,
+"seriousInjury": null,
+"seriousInjuryDecay": null,
+"seriousInjuryOld": null,
+"sound": "fall"
+}
+},
+"stepId": "steadyFooting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"apothecaryMode": "attacker",
+"gotoLabelOnFailure": null,
+"gotoLabelOnSuccess": null,
+"label": "attackerDropped",
+"oldDefenderState": null,
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"removeCatchMode": true,
+"skip": false,
+"stepId": "steadyFooting",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"swarming": [
+{
+"endTurn": false,
+"handleReceivingTeam": true,
+"label": null,
+"stepId": "swarming",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"swarmingPlayerRoll": 0,
+"teamId": null
+},
+{
+"endTurn": false,
+"handleReceivingTeam": false,
+"label": null,
+"stepId": "swarming",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"swarmingPlayerRoll": 0,
+"teamId": null
+}
+],
+"takeRoot": [
+{
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "takeRoot",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"tentacles": [
+{
+"coordinateFrom": [
+1,
+9
+],
+"gotoLabelOnSuccess": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "tentacles",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+10,
+10
+],
+"gotoLabelOnSuccess": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "tentacles",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"coordinateFrom": [
+10,
+2
+],
+"gotoLabelOnSuccess": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "tentacles",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"touchback": [
+{
+"label": null,
+"stepId": "touchback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": true,
+"touchbackCoordinate": null
+},
+{
+"label": null,
+"stepId": "touchback",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+},
+"touchback": false,
+"touchbackCoordinate": null
+}
+],
+"trapDoor": [
+{
+"label": "scatterBall",
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"playerWasPushed": true,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "trapDoor",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": "scatterBall",
+"playerId": null,
+"playerIdSingleUseReRoll": null,
+"playerWasPushed": false,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "trapDoor",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"unchannelledFury": [
+{
+"gotoLabelOnFailure": "endBlitzing",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "unchannelledFury",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endFouling",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "unchannelledFury",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"gotoLabelOnFailure": "endMoving",
+"label": null,
+"playerIdSingleUseReRoll": null,
+"reRollSource": null,
+"reRolledAction": null,
+"stepId": "unchannelledFury",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"winnings": [
+{
+"label": null,
+"stepId": "winnings",
+"stepResult": {
+"nextAction": "continue",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+],
+"wrestle": [
+{
+"label": null,
+"playerStateOld": 147713,
+"stepId": "wrestle",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": null,
+"playerStateOld": 16641,
+"stepId": "wrestle",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+},
+{
+"label": null,
+"playerStateOld": 257,
+"stepId": "wrestle",
+"stepResult": {
+"nextAction": "nextStep",
+"nextActionParameter": null,
+"reportList": {
+"reports": []
+},
+"sound": null,
+"synchronize": true
+}
+}
+]
+}
+}
