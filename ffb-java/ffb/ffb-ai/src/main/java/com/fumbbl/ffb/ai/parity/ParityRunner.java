@@ -6317,6 +6317,8 @@ public class ParityRunner {
         "biasedRef", "bugmansXXXXXX", "mortuaryAssistant", "plagueDoctor",
         // R3.4e1: bb2016's Igor, last (random_agent.rs, same list).
         "igor",
+        // R3.4e4: Bribery and Corruption, after it.
+        "briberyAndCorruption",
     };
 
     /**

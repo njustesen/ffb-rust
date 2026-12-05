@@ -2420,6 +2420,8 @@ pub const COVERAGE_INDUCEMENTS: &[&str] = &[
     "biasedRef", "bugmansXXXXXX", "mortuaryAssistant", "plagueDoctor",
     // R3.4e1: bb2016's Igor (Sylvanian Spotlight), last so the earlier purchases keep their gold.
     "igor",
+    // R3.4e4: Bribery and Corruption (the argue re-roll), after it.
+    "briberyAndCorruption",
 ];
 
 /// What [`coverage_hires`] hires, and the gold it leaves for the inducements.

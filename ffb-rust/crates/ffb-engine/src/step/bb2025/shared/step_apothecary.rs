@@ -820,7 +820,12 @@ impl Step for StepApothecary {
             // orders consume identical engine dice and agent draws (the apo handlers spend zero).
             Action::UseReRoll { use_reroll } => {
                 if let Some(pid) = self.regen_reroll_pending.take() {
-                    if *use_reroll
+                    // Java :193 `if (getReRollSource() == TEAM_RE_ROLL)`: only the team re-roll
+                    // re-rolls Regeneration; any other source the answer names (the Mascot a biased
+                    // coach takes from the dialog) just passes (R3.4e4, underworld v orc bb2025
+                    // seed 1005050: Rust spent the Mascot, Java nothing).
+                    let team_source = game.command_re_roll_source.as_ref().is_none_or(|s| s.name == "TRR");
+                    if *use_reroll && team_source
                         && crate::step::util_server_re_roll::use_reroll(
                             game, &ffb_model::enums::ReRollSource::new("TRR"), &pid, rng)
                     {
@@ -1097,6 +1102,26 @@ mod tests {
         step.start(&mut game, &mut rng(&[1]));
         step.handle_command(&Action::Acknowledge, &mut game, &mut rng(&[]));
         assert!(game.turn_data_home.inducement_set.has_uses_left("mortuaryAssistant"), "declined");
+    }
+
+    /// Java :192-205: only a TEAM_RE_ROLL answer re-rolls Regeneration; a Mascot answer spends
+    /// nothing and rolls nothing.
+    #[test]
+    fn a_mascot_answer_does_not_re_roll_regeneration() {
+        use ffb_model::inducement::inducement::Inducement;
+        use ffb_model::inducement::usage::Usage;
+        let mut game = casualty_regen_game();
+        game.turn_data_home.inducement_set.add_inducement(
+            Inducement::new("teamMascot", 1, vec![Usage::CONDITIONAL_REROLL]));
+        let mut step = StepApothecary::new();
+        step.regen_reroll_pending = Some("troll".into());
+        game.command_re_roll_source = Some(ffb_model::enums::ReRollSource::new("Team Mascot"));
+        let mut rng = GameRng::new(0);
+        let before = rng.call_count;
+        step.handle_command(&crate::action::Action::UseReRoll { use_reroll: true }, &mut game, &mut rng);
+        assert_eq!(rng.call_count, before, "no mascot roll, no regeneration roll");
+        assert!(game.turn_data_home.inducement_set.has_uses_left("teamMascot"));
+        assert_eq!(game.turn_data_home.rerolls, 1);
     }
 
     /// Java: the declined offer spends nothing and rolls nothing — passedRegeneration only.

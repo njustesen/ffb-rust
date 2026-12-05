@@ -714,6 +714,18 @@ cards, option switches), with the mechanic counted in both engines.
       the existing USE_INDUCEMENT agent arms answer it). Test `a_failed_regeneration_offers_the_
       regeneration_inducement`. Gates with 2M gold and the bias: red ranges 135/135 (the step-0
       seed included), fresh 45/45; without the bias 30/30.
+    - [x] **R3.4e4 Bribery and Corruption** (2026-12-05): `briberyAndCorruption` joins
+      COVERAGE_INDUCEMENTS (both lists, after `igor`). Gate 2M gold + bias: goblin v snotling,
+      underworld v orc bb2020 / bb2025 59/60, the red one a bias path: bb2025 StepApothecary
+      re-rolls a failed Regeneration only for a TEAM_RE_ROLL answer (Java :193); a Mascot answer
+      (the bias takes the dialog's Mascot) passes, where Rust spent the Mascot (test
+      `a_mascot_answer_does_not_re_roll_regeneration`; underworld v orc seed 1005050, re-run
+      15/15). The re-roll is granted in every game (`briberyAndCorruptionReRoll ADDED`); using it
+      needs an Argue the Call, which the bias declines (§Q2.3) -- the default runs argue but buy
+      nothing, so the use stays for the options suite with the default argue (R3.8).
+    - [ ] **R3.4e5 Riotous Rookies** (from the R3.4e probe): `riotousRookies` makes Swarming
+      reachable where ParityRunner has no SWARMING arm, and the underworld v ogre setup parts at
+      step 0; next.
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:
