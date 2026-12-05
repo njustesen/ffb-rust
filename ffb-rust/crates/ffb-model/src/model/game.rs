@@ -113,10 +113,14 @@ pub struct Game {
     pub concession_possible: bool,
     pub conceded_legally: bool,
     pub testing: bool,
-    /// Java: `fTurnTime` (no notification for observers). Only the replay loader (BACKLOG §O)
-    /// sets it today; the engine does not track time.
+    /// Java: `fTurnTime` (no notification for observers), kept by `UtilServerTimer`.
     #[serde(default)]
     pub turn_time: i64,
+    /// Java: `GameState.fTurnTimeStarted` (server side, epoch millis, 0 = stopped). Kept on the
+    /// Game, like the additional assists, because the steps that start and stop the turn timer
+    /// reach only the Game.
+    #[serde(default)]
+    pub turn_time_started: i64,
     /// Java: `fGameTime` (no notification for observers); see `turn_time`.
     #[serde(default)]
     pub game_time: i64,
@@ -254,6 +258,7 @@ impl Game {
             conceded_legally: false,
             testing: false,
             turn_time: 0,
+            turn_time_started: 0,
             game_time: 0,
             turnover: false,
             home_additional_assists: 0,
@@ -450,6 +455,14 @@ impl Game {
             ids.push(id);
         }
         ids
+    }
+
+    /// Java: `Game.isTurnTimeEnabled()` (Game.java:491-494): started, not finished, and a regular
+    /// or Blitz turn.
+    pub fn is_turn_time_enabled(&self) -> bool {
+        self.started.is_some()
+            && self.finished.is_none()
+            && matches!(self.turn_mode, TurnMode::Regular | TurnMode::Blitz)
     }
 
     /// Java: `Game.startTurn()` — resets per-turn state on both teams' TurnData and clears acting player.

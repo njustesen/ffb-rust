@@ -723,8 +723,24 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   PilingOn, TeamSetup, UseIgors, UseMortuaryAssistant); the 31 ModelChange kinds; Mascot and Pro
   re-roll sources refused; hired stars and mercenaries not forwarded (`serverAddPlayer` /
   `serverRemovePlayer`, factory `:1299`); `ServerCommandModelSync.transform(rules)`.
-- [ ] **R5.3 Turn timer.** `util/util_server_timer.rs` is three no-ops: turn timer, timeout
-  possible, illegal procedure, time in the game state.
+- [~] **R5.3 Turn timer.** `util/util_server_timer.rs` is three no-ops: turn timer, timeout
+  possible, illegal procedure, time in the game state. Split 12-05 (25 Java call sites in 17
+  files):
+  - [x] **R5.3a** the timer itself. `UtilServerTimer` start / stop / sync ported
+    (UtilServerTimer.java:14-45) on `Game::turn_time_started` (Java `GameState.fTurnTimeStarted`;
+    on the Game like the additional assists, because the steps reach only the Game);
+    `Game::is_turn_time_enabled` (Game.java:491-494); `java_json::parse_date_millis` for
+    `Date.getTime()`. The server's `ServerGameTimeTask` (scheduled every second) and the
+    socket-closed handler now run it on the game, so `serverGameTime` carries real times.
+    Tests from the Java for each, plus the task's broadcast. Nothing hashes or reports the
+    times, so parity is untouched.
+  - [ ] **R5.3b** the engine call sites, Java order: `UtilServerDialog.showDialog` /
+    `hideDialog` (stop / start), StepEndTurn ×3 (stop + `setTurnTime(0)` in the
+    `!fNextSequencePushed` block, start after `startTurn` unless the game ends), StepBlitzTurn
+    ×3, StepPlaceBall ×2 (bb2020 / bb2025), SideStep ×3, `UtilServerGame`,
+    `UtilServerStartGame`, JoinApproved.
+  - [ ] **R5.3c** timeout and illegal procedure: the client's timeout command, the
+    `timeoutEnforced` path, the task's `syncGameModel(WHISTLE)` when `timeoutPossible` flips.
 - [ ] **R5.4 Persistence and resume.** `GameCache::queue_db_update` is called only from tests and
   writes an empty blob; `query_from_db` returns undecoded gzip; `GameState::init_from` reads
   Rust's own format with no step stack; `load_game_state_by_id` reads the cache only. Port the

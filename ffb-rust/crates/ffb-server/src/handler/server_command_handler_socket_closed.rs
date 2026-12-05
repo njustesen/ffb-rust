@@ -101,8 +101,11 @@ impl ServerCommandHandlerSocketClosed {
             // Java: "stop timer whenever a player drops out".
             if mode == Some(ClientMode::PLAYER) {
                 let now = current_time_millis();
-                UtilServerTimer::sync_time(now);
-                UtilServerTimer::stop_turn_timer(now);
+                let mut gc = self.game_cache.lock().unwrap();
+                if let Some(game) = gc.get_game_state_by_id_mut(game_id).and_then(|gs| gs.get_game_mut()) {
+                    UtilServerTimer::sync_time(game, now);
+                    UtilServerTimer::stop_turn_timer(game, now);
+                }
             }
 
             // Java: if the game was ACTIVE and either coach seat is now empty, pause the game

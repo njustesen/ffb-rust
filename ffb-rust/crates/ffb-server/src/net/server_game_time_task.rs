@@ -59,10 +59,12 @@ impl ServerGameTimeTask {
             };
 
             // Java: `UtilServerTimer.syncTime(gameState, currentTimeMillis)`.
-            // The ported `UtilServerTimer::sync_time` is an intentional no-op
-            // (headless engine has no turn timer, per its own doc comment),
-            // so `timeout_possible` cannot actually change here yet.
-            UtilServerTimer::sync_time(now);
+            {
+                let mut gc = game_cache.lock().unwrap();
+                if let Some(game) = gc.get_game_state_by_id_mut(game_id).and_then(|gs| gs.get_game_mut()) {
+                    UtilServerTimer::sync_time(game, now);
+                }
+            }
 
             // Java: `fServer.getCommunication().sendGameTime(gameState)` — broadcasts
             // `ServerCommandGameTime(game.getGameTime(), game.getTurnTime())` to every
@@ -88,11 +90,8 @@ impl ServerGameTimeTask {
 
             if timeout_possible_before != timeout_possible_after {
                 // Java: `UtilServerGame.syncGameModel(gameState, null, null, SoundId.WHISTLE)`.
-                // `UtilServerGame::sync_game_model` is not ported (it touches
-                // IStep/server/WebSocket layers per that file's header comment), and
-                // this branch is unreachable today since `sync_time` above never
-                // changes the flag — kept for structural fidelity with the Java
-                // source and to pick up automatically once both land.
+                // Not wired from here yet (R5.3c): the model sync of the server lives in
+                // `util::server_game_sync`, which this task does not reach.
                 log::debug!(
                     "game {} timeout_possible changed but UtilServerGame::sync_game_model is not yet ported",
                     game_id
@@ -179,6 +178,29 @@ mod tests {
         let msg = rx.try_recv().expect("expected a serverGameTime broadcast");
         let value: serde_json::Value = serde_json::from_str(&msg).unwrap();
         assert_eq!(value["netCommandId"], "serverGameTime");
+    }
+
+    /// ServerGameTimeTask.run -> UtilServerTimer.syncTime -> sendGameTime: the broadcast
+    /// carries the game time synced from the start date.
+    #[test]
+    fn tick_syncs_the_game_clock_before_broadcasting() {
+        let gc = Arc::new(Mutex::new(GameCache::new()));
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        let game_id = {
+            let mut cache = gc.lock().unwrap();
+            let id = cache.create_game_state();
+            let gs = cache.get_game_state_by_id_mut(id).unwrap();
+            gs.start_game(empty_team("home"), empty_team("away"), Rules::Bb2025, 1);
+            gs.get_game_mut().unwrap().started = Some(ffb_model::util::java_json::format_date_millis(1_000));
+            id
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Coach".into(), ffb_model::model::ClientMode::PLAYER, true, vec![], tx);
+
+        ServerGameTimeTask::tick(&gc, &sm, 61_000);
+
+        let value: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(value["gameTime"], 60_000);
     }
 
     #[test]

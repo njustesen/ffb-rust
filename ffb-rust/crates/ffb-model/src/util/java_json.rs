@@ -107,6 +107,26 @@ pub fn format_date_millis(millis: i64) -> String {
     )
 }
 
+/// Java `Date.getTime()` of a canonical `yyyy-MM-dd'T'HH:mm:ss.SSS` UTC timestamp (the inverse of
+/// `format_date_millis`); `None` for any other text.
+pub fn parse_date_millis(s: &str) -> Option<i64> {
+    if !is_canonical_timestamp(s) {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| s[r].parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (hh, mi, ss, ms) = (n(11..13)?, n(14..16)?, n(17..19)?, n(20..23)?);
+    // H. Hinnant's days_from_civil.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400_000 + hh * 3_600_000 + mi * 60_000 + ss * 1000 + ms)
+}
+
 /// `yyyy-MM-dd'T'HH:mm:ss.SSS`, ASCII digits, every field in its calendar range (so the lenient
 /// Java parse does not roll it over).
 fn is_canonical_timestamp(s: &str) -> bool {
@@ -378,6 +398,15 @@ mod tests {
         assert_eq!(format_date_millis(951_782_400_123), "2000-02-29T00:00:00.123");
         assert_eq!(format_date_millis(1_795_453_448_027), "2026-11-23T17:04:08.027");
         assert!(is_canonical_timestamp(&format_date_millis(1_795_453_448_027)));
+    }
+
+    #[test]
+    fn parse_date_millis_inverts_format_date_millis() {
+        for millis in [0, 951_782_400_123, 1_795_453_448_027, -86_400_001] {
+            assert_eq!(parse_date_millis(&format_date_millis(millis)), Some(millis));
+        }
+        assert_eq!(parse_date_millis("2023-02-29T00:00:00.000"), None);
+        assert_eq!(parse_date_millis("x"), None);
     }
 
     #[test]
