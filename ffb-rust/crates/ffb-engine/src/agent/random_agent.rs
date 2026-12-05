@@ -210,6 +210,47 @@ pub(crate) fn is_handled_acting_action(pa: PlayerActionChoice) -> bool {
             // the client's CLIENT_GAZE with the canBeGazed victim pick (fold_gaze_target).
             | PlayerActionChoice::HypnoticGaze
     )
+    // R3.2h: under `--coverage-bias` SECURE_THE_BALL is carried out -- the first move walks
+    // `secure_the_ball_path` (ParityRunner sendConcreteAction / isHandledActingAction mirror it).
+    || (pa == PlayerActionChoice::SecureTheBall && crate::agent::heuristic_agent::coverage_bias() > 0.0)
+}
+
+/// R3.2h: the coverage-bias Secure the Ball walk -- from the player's square, each step to the
+/// free on-pitch neighbour closest to the ball (Chebyshev distance), ties by (x, y), until on the
+/// ball, no neighbour is closer, or the player's MA is spent. Server coordinates. Mirrors
+/// `ParityRunner.secureTheBallPath`.
+pub(crate) fn secure_the_ball_path(game: &Game, player_id: &str) -> Vec<FieldCoordinate> {
+    let (Some(mut at), Some(ball)) = (game.field_model.player_coordinate(player_id), game.field_model.ball_coordinate) else {
+        return Vec::new();
+    };
+    let ma = game.player(player_id).map(|p| p.movement_with_modifiers()).unwrap_or(0).max(0) as usize;
+    let dist = |c: FieldCoordinate| (c.x - ball.x).abs().max((c.y - ball.y).abs());
+    let mut path = Vec::new();
+    while at != ball && path.len() < ma {
+        let mut best: Option<FieldCoordinate> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let c = FieldCoordinate::new(at.x + dx, at.y + dy);
+                if !ffb_model::types::FieldCoordinateBounds::FIELD.is_in_bounds(c)
+                    || game.field_model.player_at(c).is_some()
+                    || dist(c) >= dist(at)
+                {
+                    continue;
+                }
+                best = match best {
+                    Some(b) if (dist(b), b.x, b.y) <= (dist(c), c.x, c.y) => Some(b),
+                    _ => Some(c),
+                };
+            }
+        }
+        let Some(next) = best else { break };
+        path.push(next);
+        at = next;
+    }
+    path
 }
 
 impl RandomAgent {
@@ -891,6 +932,18 @@ impl Agent for RandomAgent {
                 if gs.game.acting_player.player_action == Some(PlayerAction::Gaze) {
                     self.moved_this_activation = true;
                     return Action::EndPlayerAction;
+                }
+                // R3.2h: a coverage-bias SECURE_THE_BALL's first move is the walk to the ball
+                // (ParityRunner sendConcreteAction); the follow-up prompt is INIT_MOVING's deselect.
+                if gs.game.acting_player.player_action == Some(PlayerAction::SecureTheBall)
+                    && crate::agent::heuristic_agent::coverage_bias() > 0.0
+                {
+                    if self.moved_this_activation {
+                        return Action::EndPlayerAction;
+                    }
+                    self.moved_this_activation = true;
+                    let path = secure_the_ball_path(&gs.game, &player_id);
+                    return if path.is_empty() { Action::EndPlayerAction } else { Action::Move { path } };
                 }
                 // Blitz: with the two-phase declaration the target was chosen at
                 // SELECT_BLITZ_TARGET (which spent the actionRng pick) and the acting action is
@@ -3154,6 +3207,27 @@ mod rng_trace_tests {
         eprintln!("(next) n=7: {} % 7 = {}", v2, v2 as usize % 7);
         
         assert!(true);
+    }
+
+    /// R3.2h: the Secure the Ball walk steps to the free neighbour closest to the ball (ties by
+    /// (x, y)), stops on the ball, and is capped by MA -- the rule ParityRunner.secureTheBallPath
+    /// applies.
+    #[test]
+    fn secure_the_ball_path_walks_greedily_to_the_ball() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        let mut game = Game::new(crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0), ffb_model::enums::Rules::Bb2025);
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "s".into(), nr: 1, movement: 6, ..Default::default()
+        });
+        game.field_model.set_player_coordinate("s", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("s", PlayerState::new(PS_STANDING));
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(8, 5));
+        assert_eq!(secure_the_ball_path(&game, "s"),
+            vec![FieldCoordinate::new(6, 4), FieldCoordinate::new(7, 4), FieldCoordinate::new(8, 5)],
+            "ties go to the smaller (x, y): (6,4) before (6,5) and (6,6)");
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(20, 5));
+        assert_eq!(secure_the_ball_path(&game, "s").len(), 6, "capped by MA");
     }
 
     /// `ParityRunner.sendConcreteAction`'s switch handles only MOVE/STAND_UP/BLOCK/BLITZ*/FOUL*/

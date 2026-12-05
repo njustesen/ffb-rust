@@ -3451,6 +3451,17 @@ public class ParityRunner {
             case HAND_OVER:
                 sendHandOverAction(game, gameState, pid);
                 break;
+            case SECURE_THE_BALL: {
+                // R3.2h (only reached under --coverage-bias, see isHandledActingAction): walk to the
+                // ball; random_agent.rs / heuristic_agent.rs answer the first Move prompt the same.
+                List<FieldCoordinate> stb = secureTheBallPath(game, pid);
+                if (stb.isEmpty()) {
+                    MatchRunner.inject(gameState, new ClientCommandActingPlayer(null, null, false));
+                } else {
+                    sendPath(game, gameState, pid, playerCoordinate(game, pid), stb);
+                }
+                break;
+            }
             case THROW_TEAM_MATE:
             case THROW_TEAM_MATE_MOVE:
             // A kick uses the same declaration command and the same candidate rule: every
@@ -5993,8 +6004,24 @@ public class ParityRunner {
                 // the harness offered SecureTheBall to an Unsteady Flesh Golem that Rust omits, so
                 // the two agents' eligible lists differed in size and the shared actionRng picked a
                 // different action (necromantic seed 83 i=142: home_03 SECURE_THE_BALL vs HandOff).
+                // R3.2h: under --coverage-bias the CLIENT's rule (LogicModule
+                // .isSecureTheBallActionAvailable :332-343): not a Big Guy, no opponent with tackle
+                // zones within two squares of the ball, wherever the player stands. legal_actions
+                // mirrors the switch.
+                boolean secureSquareOk;
+                if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f) {
+                    secureSquareOk = ballCoord != null
+                        && !p.getPosition().getKeywords().contains(com.fumbbl.ffb.model.Keyword.BIG_GUY)
+                        && !com.fumbbl.ffb.util.ArrayTool.isProvided(
+                            com.fumbbl.ffb.util.UtilPlayer.findPlayersWithTackleZonesTwoSquaresAway(game,
+                                game.getOtherTeam(p.getTeam()), ballCoord))
+                        // only with a first square to walk (legal_actions agrees)
+                        && !secureTheBallPath(game, p.getId()).isEmpty();
+                } else {
+                    secureSquareOk = ballCoord != null && ballCoord.equals(coord);
+                }
                 if (isBb2025(game) && fm.isBallInPlay() && fm.isBallMoving()
-                        && ballCoord != null && ballCoord.equals(coord)
+                        && secureSquareOk
                         && !td.isSecureTheBallUsed()
                         && !p.hasSkillProperty(com.fumbbl.ffb.model.property.NamedProperties.preventSecureTheBallAction)) {
                     actions.add(PlayerAction.SECURE_THE_BALL);
@@ -6465,9 +6492,63 @@ public class ParityRunner {
             case WISDOM_OF_THE_WHITE_DWARF:
             case AUTO_GAZE_ZOAT:
                 return true;
+            // R3.2h: carried out under --coverage-bias (sendConcreteAction walks secureTheBallPath);
+            // random_agent.rs is_handled_acting_action mirrors it.
+            case SECURE_THE_BALL:
+                return com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f;
             default:
                 return false;
         }
+    }
+
+    /**
+     * R3.2h: the coverage-bias Secure the Ball walk -- from the player's square, each step to the
+     * free on-pitch neighbour closest to the ball (Chebyshev distance), ties by (x, y), until on
+     * the ball, no neighbour is closer, or the player's MA is spent. Server coordinates. Mirrors
+     * random_agent.rs secure_the_ball_path.
+     */
+    private static List<FieldCoordinate> secureTheBallPath(Game game, String playerId) {
+        List<FieldCoordinate> path = new ArrayList<>();
+        FieldModel fm = game.getFieldModel();
+        Player<?> p = game.getPlayerById(playerId);
+        FieldCoordinate at = p == null ? null : fm.getPlayerCoordinate(p);
+        FieldCoordinate ball = fm.getBallCoordinate();
+        if (at == null || ball == null) {
+            return path;
+        }
+        int ma = Math.max(0, p.getMovementWithModifiers());
+        while (!at.equals(ball) && path.size() < ma) {
+            FieldCoordinate best = null;
+            int bestDist = Integer.MAX_VALUE;
+            int atDist = Math.max(Math.abs(at.getX() - ball.getX()), Math.abs(at.getY() - ball.getY()));
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (dx == 0 && dy == 0) {
+                        continue;
+                    }
+                    FieldCoordinate c = new FieldCoordinate(at.getX() + dx, at.getY() + dy);
+                    if (!com.fumbbl.ffb.FieldCoordinateBounds.FIELD.isInBounds(c) || fm.getPlayer(c) != null) {
+                        continue;
+                    }
+                    int d = Math.max(Math.abs(c.getX() - ball.getX()), Math.abs(c.getY() - ball.getY()));
+                    if (d >= atDist) {
+                        continue;
+                    }
+                    if (best == null || d < bestDist
+                            || (d == bestDist && (c.getX() < best.getX()
+                                || (c.getX() == best.getX() && c.getY() < best.getY())))) {
+                        best = c;
+                        bestDist = d;
+                    }
+                }
+            }
+            if (best == null) {
+                break;
+            }
+            path.add(best);
+            at = best;
+        }
+        return path;
     }
 
     private static String getDialogTeamId(IDialogParameter dialog) {

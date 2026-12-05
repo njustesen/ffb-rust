@@ -98,6 +98,20 @@ pub(crate) fn filter_stale_actions(
 /// a non-REGULAR mode allows one activation) do not close it, so the team activates until its
 /// eligible list is spent. Without the bias the guards stand. Mirrored in ParityRunner's
 /// INIT_SELECTING arm (`kickoffBlitzOpen`).
+/// Whether `--coverage-bias` is on (`heuristic_agent::coverage_bias() > 0`), for engine code
+/// outside the agent module (the bias-gated harness rules in `legal_actions`).
+pub(crate) fn coverage_bias_on() -> bool {
+    crate::agent::heuristic_agent::coverage_bias() > 0.0
+}
+
+/// The coverage-bias Secure the Ball walk (`random_agent::secure_the_ball_path`), for the
+/// eligibility rule in `legal_actions`.
+pub(crate) fn secure_the_ball_path(game: &ffb_model::model::game::Game, player_id: &str)
+    -> Vec<ffb_model::types::FieldCoordinate>
+{
+    random_agent::secure_the_ball_path(game, player_id)
+}
+
 pub fn kickoff_blitz_open(game: &ffb_model::model::game::Game) -> bool {
     crate::agent::heuristic_agent::coverage_bias() > 0.0
         && game.turn_mode == ffb_model::enums::TurnMode::Blitz

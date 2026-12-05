@@ -2603,6 +2603,16 @@ impl HeuristicAgent {
             self.just_deselected = true;
             return Action::EndPlayerAction;
         }
+        // R3.2h: a coverage-bias SECURE_THE_BALL's FIRST move is ParityRunner's phase-2
+        // `sendConcreteAction` walk to the ball (`secure_the_ball_path`, zero draws); later
+        // prompts are INIT_MOVING and go through the plan replay below, as Java's do.
+        if g.acting_player.player_action == Some(PlayerAction::SecureTheBall)
+            && !g.acting_player.has_moved
+            && coverage_bias() > 0.0
+        {
+            let path = crate::agent::random_agent::secure_the_ball_path(g, &player_id);
+            return if path.is_empty() { Action::EndPlayerAction } else { Action::Move { path } };
+        }
         // The whole state machine lives in `replay_plan`, so it can be pinned against the Java
         // twin with made-up inputs. What is left here is gathering the board facts it reads and
         // turning its verdict into an `Action`.

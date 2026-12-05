@@ -694,10 +694,28 @@ pub fn legal_activate_player_actions(game: &Game, side: TeamSide) -> Vec<Action>
         // register. Testing the Unsteady SKILL alone offered the action to a Norse Beer Boar (No
         // Ball) standing on a loose, still-moving kick — one extra activation option, and the
         // uniform arm's next pick read a different index (norse bb2025 @1e6 seed 91 i=7).
+        // R3.2h: under `--coverage-bias` the CLIENT's rule instead
+        // (`LogicModule.isSecureTheBallActionAvailable` :332-343): the ball in play and loose, the
+        // action unused, no prevent property, not a Big Guy (position keyword), and no opponent
+        // with tackle zones within two squares of the ball -- wherever the player stands.
+        // ParityRunner.computeEligiblePlayers applies the same switch.
+        let client_rule = crate::agent::coverage_bias_on();
+        let secure_square_ok = if client_rule {
+            let opponents = if game.team_home.has_player(&pid) { &game.team_away } else { &game.team_home };
+            !player.keywords.iter().any(|k| k.eq_ignore_ascii_case("Big Guy"))
+                && ball_coord.is_some_and(|b| ffb_model::util::util_player::UtilPlayer::find_players_with_tackle_zones(
+                    game, opponents, b, 2).is_empty())
+                // ... and only when the walk the agents take has a first square: with none, Java's
+                // phase-2 deselect is a no-op while Rust's EndPlayerAction runs StepEndMoving's
+                // Secure the Ball turnover (orc bb2025 seed 1003137).
+                && !crate::agent::secure_the_ball_path(game, &pid).is_empty()
+        } else {
+            ball_coord == Some(coord)
+        };
         if game.rules == Rules::Bb2025
             && game.field_model.ball_in_play
             && game.field_model.ball_moving
-            && ball_coord == Some(coord)
+            && secure_square_ok
             && !turn_data.secure_the_ball_used
             && !player.has_skill_property(ffb_model::model::property::named_properties::NamedProperties::PREVENT_SECURE_THE_BALL_ACTION)
         {

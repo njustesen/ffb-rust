@@ -409,7 +409,17 @@ cards, option switches), with the mechanic counted in both engines.
     re-rolling step's `use_reroll` consumes that source. Then both agents take Pro / the
     single-use source under the bias. Leader / Mascot: verify how each edition spends them
     (team-re-roll bucket or own source) as the first step.
-  - [ ] **R3.2h Secure the Ball as the client offers it.** Both harnesses offer it only to a
+  - [x] **R3.2h Secure the Ball** -- done under the bias 2026-12-05: both eligibility lists
+    use the client's rule (`LogicModule:332-343`: loose ball, unused, no prevent property, no
+    Big Guy keyword, no opponent with tackle zones within two squares of the ball) plus "the walk
+    has a first square"; SECURE_THE_BALL is a handled action whose first move is a greedy walk
+    to the ball (Rust `secure_the_ball_path`, Java `secureTheBallPath`: closest free neighbour,
+    ties by (x, y), up to MA), later prompts as INIT_MOVING. An empty walk had Java deselect at
+    phase 2 (no-op) while Rust's EndPlayerAction ran StepEndMoving's Secure the Ball turnover,
+    hence the first-square rule. Test `secure_the_ball_path_walks_greedily_to_the_ball`. Gate
+    with the bias 120 games, red ranges re-run 75/75 after the rule; pick-ups with
+    `secureTheBallUsed` and the "could not secure" turnover fire in nearly every game; smoke
+    15/15 without the bias. Default runs keep the on-the-ball rule. Original text: Both harnesses offer it only to a
     player standing on the ball; Java's client offers it when the ball is in play and moving,
     the action is unused, the player is neither a Big Guy nor barred, and no opponent with tackle
     zones is within two squares of the ball (`LogicModule.isSecureTheBallActionAvailable:332-343`).
