@@ -2672,6 +2672,38 @@ public class ParityRunner {
         return sb.toString();
     }
 
+    /** R2.1e: `h03` / `a11` -- a player's index in the order the player parts use (squad number,
+     *  whole roster); `-` for none, `?` for an id on neither roster. Matches state_hash.rs player_index. */
+    private static String playerIndex(Game game, String pid) {
+        if (pid == null || pid.isEmpty()) return "-";
+        Team[] teams = { game.getTeamHome(), game.getTeamAway() };
+        String[] prefixes = { "h", "a" };
+        for (int t = 0; t < 2; t++) {
+            if (teams[t] == null) continue;
+            List<Player<?>> players = new ArrayList<>(java.util.Arrays.asList(teams[t].getPlayers()));
+            players.sort(java.util.Comparator.comparingInt(Player::getNr));
+            for (int i = 0; i < players.size(); i++) {
+                if (pid.equals(players.get(i).getId())) return String.format("%s%02d", prefixes[t], i);
+            }
+        }
+        return "?";
+    }
+
+    /** FINISH_BACKLOG R2.1e: pass coordinate, defender index and action, thrower index and action,
+     *  last turn mode, then homeFirstOffense setupOffense concededLegally timeoutPossible timeoutEnforced
+     *  bits, `/`-joined. Must stay byte-identical with ffb-rust `state_hash.rs` `game_part`. */
+    private static String gamePart(Game game) {
+        FieldCoordinate pc = game.getPassCoordinate();
+        return (pc != null ? pc.getX() + "," + pc.getY() : "-")
+            + "/" + playerIndex(game, game.getDefenderId())
+            + "/" + (game.getDefenderAction() != null ? game.getDefenderAction().getName() : "-")
+            + "/" + playerIndex(game, game.getThrowerId())
+            + "/" + (game.getThrowerAction() != null ? game.getThrowerAction().getName() : "-")
+            + "/" + (game.getLastTurnMode() != null ? game.getLastTurnMode().getName() : "-")
+            + "/" + (game.isHomeFirstOffense() ? 1 : 0) + (game.isSetupOffense() ? 1 : 0)
+            + (game.isConcededLegally() ? 1 : 0) + (game.isTimeoutPossible() ? 1 : 0) + (game.isTimeoutEnforced() ? 1 : 0);
+    }
+
     /** FINISH_BACKLOG R2.1d: a team's cards (available / active / deactivated, by name), star-player
      *  position ids and prayers (by constant name), each sorted and `;`-joined (`-` when empty),
      *  the five lists `/`-joined. Must stay byte-identical with ffb-rust `state_hash.rs` `card_part`. */
@@ -2747,6 +2779,8 @@ public class ParityRunner {
         sb.append(" tr").append(teamResultPart(game.getGameResult().getTeamResultHome())).append(',').append(teamResultPart(game.getGameResult().getTeamResultAway()));
         // R2.1d: cards, star players, prayers. Must match state_hash.rs card_part.
         sb.append(" ic").append(cardPart(game.getTurnDataHome().getInducementSet())).append(',').append(cardPart(game.getTurnDataAway().getInducementSet()));
+        // R2.1e: Game fields. Must match state_hash.rs game_part.
+        sb.append(" g").append(gamePart(game));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));
@@ -2799,6 +2833,8 @@ public class ParityRunner {
         sb.append(" tr").append(teamResultPart(game.getGameResult().getTeamResultHome())).append(',').append(teamResultPart(game.getGameResult().getTeamResultAway()));
         // R2.1d: cards, star players, prayers. Must match state_hash.rs card_part.
         sb.append(" ic").append(cardPart(game.getTurnDataHome().getInducementSet())).append(',').append(cardPart(game.getTurnDataAway().getInducementSet()));
+        // R2.1e: Game fields. Must match state_hash.rs game_part.
+        sb.append(" g").append(gamePart(game));
         sb.append(" k").append(bombPart(fm));
         // §Q2.8: each team's turn InducementSet. Must match state_hash.rs inducement_part.
         sb.append(" i").append(inducementPart(game.getTurnDataHome().getInducementSet())).append(',').append(inducementPart(game.getTurnDataAway().getInducementSet()));

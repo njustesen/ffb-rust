@@ -96,6 +96,9 @@ pub fn state_string(game: &Game) -> String {
     s.push_str(&card_part(&game.turn_data_home.inducement_set));
     s.push(',');
     s.push_str(&card_part(&game.turn_data_away.inducement_set));
+    // R2.1e: Game fields. Must match ParityRunner.gamePart.
+    s.push_str(" g");
+    s.push_str(&game_part(game));
     s.push_str(" k");
     match game.field_model.bomb_coordinate {
         None => s.push('-'),
@@ -255,6 +258,40 @@ fn turn_data_part(td: &crate::model::turn_data::TurnData) -> String {
         td.plague_doctors, td.leader_state.name())
 }
 
+/// R2.1e: `h03` / `a11` -- the index the player parts use; `-` for none, `?` for an unknown id.
+/// Byte-identical with `ParityRunner.playerIndex`.
+fn player_index(game: &Game, pid: Option<&str>) -> String {
+    let pid = match pid {
+        Some(id) if !id.is_empty() => id,
+        _ => return "-".to_string(),
+    };
+    for (home, prefix) in [(true, "h"), (false, "a")] {
+        let team = if home { &game.team_home } else { &game.team_away };
+        let mut players: Vec<_> = team.players.iter().collect();
+        players.sort_by_key(|p| p.nr);
+        if let Some(i) = players.iter().position(|p| p.id == pid) {
+            return format!("{prefix}{i:02}");
+        }
+    }
+    "?".to_string()
+}
+
+/// FINISH_BACKLOG R2.1e: pass coordinate, defender index / action, thrower index / action, last turn
+/// mode, then the homeFirstOffense setupOffense concededLegally timeoutPossible timeoutEnforced bits.
+/// Byte-identical with `ParityRunner.gamePart`.
+fn game_part(game: &Game) -> String {
+    let b = |v: bool| if v { '1' } else { '0' };
+    format!("{}/{}/{}/{}/{}/{}/{}{}{}{}{}",
+        game.pass_coordinate.map(|c| format!("{},{}", c.x, c.y)).unwrap_or_else(|| "-".to_string()),
+        player_index(game, game.defender_id.as_deref()),
+        game.defender_action.map(|a| a.name()).unwrap_or("-"),
+        player_index(game, game.thrower_id.as_deref()),
+        game.thrower_action.map(|a| a.name()).unwrap_or("-"),
+        game.last_turn_mode.map(|t| t.name()).unwrap_or("-"),
+        b(game.home_first_offense), b(game.setup_offense), b(game.conceded_legally),
+        b(game.timeout_possible), b(game.timeout_enforced))
+}
+
 /// FINISH_BACKLOG R2.1d: available / active / deactivated cards, star position ids, prayers, each
 /// sorted and `;`-joined (`-` when empty), `/`-joined. Byte-identical with `ParityRunner.cardPart`.
 fn card_part(set: &crate::model::inducement_set::InducementSet) -> String {
@@ -404,6 +441,18 @@ mod tests {
         g.turn_data_home.inducement_set.add_star_player_position_id("star.b");
         g.turn_data_home.inducement_set.add_star_player_position_id("star.a");
         assert!(state_string(&g).contains(" ic-/-/-/star.a;star.b/IRON_MAN,-/-/-/-/-"), "{}", state_string(&g));
+    }
+
+    /// R2.1e: the Game fields are in the state (`ParityRunner.gamePart`), the defender by index.
+    #[test]
+    fn the_game_fields_are_part_of_the_state() {
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        g.team_away.players.push(crate::model::player::Player { id: "d".into(), nr: 4, ..Default::default() });
+        // A fresh game: Java's Game fields all default false (homeFirstOffense included).
+        assert!(state_string(&g).contains(" g-/-/-/-/-/-/00000 "), "{}", state_string(&g));
+        g.defender_id = Some("d".into());
+        g.pass_coordinate = Some(crate::types::FieldCoordinate::new(3, 7));
+        assert!(state_string(&g).contains(" g3,7/a00/"), "{}", state_string(&g));
     }
 
     #[test]

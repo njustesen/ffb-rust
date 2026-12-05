@@ -215,7 +215,9 @@ impl Game {
             last_turn_mode: None,
             half: 1,
             home_playing: true,
-            home_first_offense: true,
+            // Java `private boolean fHomeFirstOffense;` (no initializer): false until the coin
+            // toss sets it. Found by R2.1e's hash part (start states differed in every game).
+            home_first_offense: false,
             setup_offense: false,
             weather: Weather::Nice,
             team_home: home,
