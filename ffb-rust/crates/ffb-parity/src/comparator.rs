@@ -76,6 +76,18 @@ pub fn compare_logs(seed: u64, edition: &str, home: &str, away: &str) -> Compare
     compare_lines(&java_lines, &rust_lines)
 }
 
+/// FINISH_BACKLOG R2.3 for one game: `None` when a log is missing or either side carries no
+/// step-stack digests (skipped), `Some(None)` when every shared step agrees, otherwise the first
+/// difference.
+pub fn compare_stacks(seed: u64, edition: &str, home: &str, away: &str) -> Option<Option<(u64, String, String)>> {
+    let java = GameLog::read_from_file(&java_log_path_for(seed, edition, home, away)).ok()?;
+    let rust = GameLog::read_from_file(&rust_log_path_for(seed, edition, home, away)).ok()?;
+    if !has_stacks(&java) || !has_stacks(&rust) {
+        return None;
+    }
+    Some(first_stack_diff(&java, &rust))
+}
+
 /// The verdict for one game from its two parsed logs.
 ///
 /// A game matches only when EVERY step agrees (state hash entering the step, post hash, turn, half,
@@ -172,6 +184,28 @@ fn abort_reason(java_lines: &[LogLine], rust_lines: &[LogLine]) -> Option<String
     if why.is_empty() { None } else { Some(why.join(", ")) }
 }
 
+/// FINISH_BACKLOG R2.3: the first step whose step-stack digest differs, as (step index, java,
+/// rust). `None` when every shared step agrees; steps without a digest on either side (older
+/// logs) are skipped. Reported beside the parity verdict.
+pub fn first_stack_diff(java_lines: &[LogLine], rust_lines: &[LogLine]) -> Option<(u64, String, String)> {
+    let stacks = |lines: &[LogLine]| -> Vec<(u64, Option<String>)> {
+        lines.iter().filter_map(|l| match l {
+            LogLine::Step { i, stack, .. } => Some((*i, stack.clone())),
+            _ => None,
+        }).collect()
+    };
+    let (j, r) = (stacks(java_lines), stacks(rust_lines));
+    j.iter().zip(r.iter()).find_map(|((i, a), (_, b))| match (a, b) {
+        (Some(a), Some(b)) if a != b => Some((*i, a.clone(), b.clone())),
+        _ => None,
+    })
+}
+
+/// Whether both logs carry step-stack digests at all.
+pub fn has_stacks(lines: &[LogLine]) -> bool {
+    lines.iter().any(|l| matches!(l, LogLine::Step { stack: Some(_), .. }))
+}
+
 fn steps_differ(a: &LogLine, b: &LogLine) -> bool {
     match (a, b) {
         (LogLine::Step { state_hash: ha, turn: ta, half: ha2, active: aa, post_hash: pa, .. },
@@ -210,10 +244,29 @@ mod tests {
         LogLine::Step {
             i, turn: 1, half: 1, active: "home".into(), dialog: String::new(), state_hash: h.into(),
             actions: vec![], chosen: String::new(), dice: vec![], post_hash: post.into(), state: None,
+            stack: None,
         }
     }
     fn end(h: &str) -> LogLine {
         end_with(h, Some("finished"), None)
+    }
+
+    /// R2.3: the first differing step-stack digest is found; equal digests and missing ones pass.
+    #[test]
+    fn the_first_differing_step_stack_is_reported() {
+        let with = |i: u64, s: Option<&str>| match step(i, "a", "b") {
+            LogLine::Step { i, turn, half, active, dialog, state_hash, actions, chosen, dice, post_hash, state, .. } =>
+                LogLine::Step { i, turn, half, active, dialog, state_hash, actions, chosen, dice, post_hash, state,
+                    stack: s.map(|s| s.to_string()) },
+            other => other,
+        };
+        let java = vec![with(0, Some("initselecting:-;endturn:-")), with(1, Some("initselecting:-"))];
+        let same = vec![with(0, Some("initselecting:-;endturn:-")), with(1, Some("initselecting:-"))];
+        assert_eq!(first_stack_diff(&java, &same), None);
+        let other = vec![with(0, Some("initselecting:-;endturn:-")), with(1, Some("initselecting:-;bonehead:-"))];
+        assert_eq!(first_stack_diff(&java, &other),
+            Some((1, "initselecting:-".to_string(), "initselecting:-;bonehead:-".to_string())));
+        assert_eq!(first_stack_diff(&java, &[with(0, None)]), None);
     }
     fn end_with(h: &str, reason: Option<&str>, loops: Option<u32>) -> LogLine {
         LogLine::GameEnd { i: 9, home_score: 0, away_score: 0, state_hash: h.into(),

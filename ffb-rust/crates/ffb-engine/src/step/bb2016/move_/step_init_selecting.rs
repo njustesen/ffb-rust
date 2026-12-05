@@ -446,14 +446,13 @@ impl Step for StepInitSelecting {
 }
 
 impl StepInitSelecting {
-    /// Attaches the parked `GameEvent::PlayerAction` (see `pending_activation`) to whichever
-    /// outcome the step produces. Report-only, so every return path can share one exit.
+    /// The PlayerAction event is bridged by the driver from the ReportPlayerAction that
+    /// `change_player_action` writes, 1:1 with Java's (FINISH_BACKLOG R2.3: hand-built events
+    /// missed Java's gaze / special-action reports); the parked activation is only cleared here.
     pub fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let out = self.execute_step_inner(game, rng);
-        match self.pending_activation.take() {
-            Some((player_id, action)) => out.with_event(GameEvent::PlayerAction { player_id, action }),
-            None => out,
-        }
+        self.pending_activation = None;
+        out
     }
 
     fn execute_step_inner(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {

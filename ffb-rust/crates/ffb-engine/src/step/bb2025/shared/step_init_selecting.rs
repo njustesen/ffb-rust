@@ -361,8 +361,7 @@ impl StepInitSelecting {
                     util_server_steps::change_player_action(game, player_id, PlayerAction::MultipleBlock, false);
                     game.defender_id = None;
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::MultipleBlock });
+                    return self.execute_step(game, rng);
                 }
                 // THROW_BOMB declared alone (`PlayerActionChoice::ThrowBombDeclare`): Java's
                 // CLIENT_ACTING_PLAYER(THROW_BOMB) -- `passState.setOriginalBombardier`, the action
@@ -376,8 +375,7 @@ impl StepInitSelecting {
                     game.defender_id = None;
                     Self::check_for_staller(game);
                     return StepOutcome::cont()
-                        .with_prompt(AgentPrompt::BombRethrow { player_id: player_id.clone() })
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::ThrowBomb });
+                        .with_prompt(AgentPrompt::BombRethrow { player_id: player_id.clone() });
                 }
                 // Rust bridging: BLACK_INK stands for ActingPlayer(MOVE) + UseSkill(blackInk)
                 // — the client offers the ink from the ordinary action modules and the player
@@ -390,8 +388,7 @@ impl StepInitSelecting {
                     self.dispatch_player_action = Some(PlayerAction::BlackInk);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::BlackInk });
+                    return self.execute_step(game, rng);
                 }
                 // Rust bridging: WISDOM_OF_THE_WHITE_DWARF stands for
                 // ActingPlayer(MOVE) + ClientCommandUseTeamMatesWisdom. Java's StepInitSelecting
@@ -427,8 +424,7 @@ impl StepInitSelecting {
                     // it a prone blitzer skips the stand-up movement cost and owes no GO FOR IT.
                     Self::apply_moving_activation_updates(game, player_id, PlayerAction::BlitzMove);
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::BlitzMove });
+                    return self.execute_step(game, rng);
                 }
                 // bb2020 Java StepInitSelecting :113 -- the gaze twin of the BLITZ_SELECT arm above:
                 //   else if (playerAction == GAZE_MOVE && targetSelectionState == null) {
@@ -442,8 +438,7 @@ impl StepInitSelecting {
                     self.dispatch_player_action = Some(PlayerAction::AutoGazeZoat);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::AutoGazeZoat });
+                    return self.execute_step(game, rng);
                 }
                 if *player_action == PlayerActionChoice::WisdomOfTheWhiteDwarf {
                     game.original_bombardier = None;
@@ -452,8 +447,7 @@ impl StepInitSelecting {
                     self.dispatch_player_action = Some(PlayerAction::WisdomOfTheWhiteDwarf);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::WisdomOfTheWhiteDwarf });
+                    return self.execute_step(game, rng);
                 }
                 if *player_action == PlayerActionChoice::ThenIStartedBlastin {
                     // Java client: ActingPlayer + sendUseSkill(blastin); the server's
@@ -464,8 +458,7 @@ impl StepInitSelecting {
                     self.dispatch_player_action = Some(PlayerAction::ThenIStartedBlastin);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::ThenIStartedBlastin });
+                    return self.execute_step(game, rng);
                 }
                 if *player_action == PlayerActionChoice::CatchOfTheDay {
                     // Java client: ActingPlayer + sendUseSkill(catchOfTheDay); the server's
@@ -476,8 +469,7 @@ impl StepInitSelecting {
                     self.dispatch_player_action = Some(PlayerAction::CatchOfTheDay);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::CatchOfTheDay });
+                    return self.execute_step(game, rng);
                 }
                 if *player_action == PlayerActionChoice::BalefulHex {
                     // Java client: ActingPlayer + sendUseSkill(balefulHex); the server's
@@ -488,8 +480,7 @@ impl StepInitSelecting {
                     self.dispatch_player_action = Some(PlayerAction::BalefulHex);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::BalefulHex });
+                    return self.execute_step(game, rng);
                 }
                 if *player_action == PlayerActionChoice::LookIntoMyEyes {
                     // Java client: ActingPlayer + sendUseSkill(lookIntoMyEyes); the server's
@@ -500,8 +491,7 @@ impl StepInitSelecting {
                     self.dispatch_player_action = Some(PlayerAction::LookIntoMyEyes);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::LookIntoMyEyes });
+                    return self.execute_step(game, rng);
                 }
                 if *player_action == PlayerActionChoice::RaidingParty {
                     // Java client: sendActingPlayer(player, MOVE) then sendUseSkill(raidingSkill)
@@ -513,8 +503,7 @@ impl StepInitSelecting {
                     self.dispatch_player_action = Some(PlayerAction::RaidingParty);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::RaidingParty });
+                    return self.execute_step(game, rng);
                 }
                 if *player_action == PlayerActionChoice::Treacherous {
                     game.original_bombardier = None;
@@ -523,8 +512,7 @@ impl StepInitSelecting {
                     self.dispatch_player_action = Some(PlayerAction::Treacherous);
                     self.force_goto_on_dispatch = true;
                     Self::check_for_staller(game);
-                    return self.execute_step(game, rng)
-                        .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: PlayerAction::Treacherous });
+                    return self.execute_step(game, rng);
                 }
                 let pa = pac_to_player_action(*player_action);
                 // Java CLIENT_ACTING_PLAYER: `if (playerAction.isBomb()) {
@@ -686,8 +674,7 @@ impl StepInitSelecting {
                 // seed 1). A blitz's CLIENT_BLOCK is its second pass (the BlitzMove branch above).
                 let client_block = block_defender_id.is_some()
                     && (special_block || *player_action == PlayerActionChoice::Block);
-                let mut out = self.execute_step(game, rng)
-                    .with_event(GameEvent::PlayerAction { player_id: player_id.clone(), action: pa });
+                let mut out = self.execute_step(game, rng);
                 if client_block {
                     out = out.publish(StepParameter::UseAlternateLabel(true));
                 }

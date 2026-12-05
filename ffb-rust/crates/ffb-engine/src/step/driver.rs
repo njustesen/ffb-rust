@@ -1178,6 +1178,22 @@ impl DriverGameState {
     pub fn rng_call_count(&self) -> u64 { self.rng.call_count }
     pub fn state_hash_str(&self) -> String { state_hash(&self.game) }
 
+    /// FINISH_BACKLOG R2.3: the current step, then the step stack top first, as `id:label` entries,
+    /// both lowercased without `_` (Java `INIT_SELECTING` / Rust `InitSelecting` read
+    /// `initselecting`; Java label `endSelecting` / Rust `END_SELECTING` read `endselecting`), label
+    /// `-` when none, `;`-joined. Byte-identical with `ParityRunner.stepStackDigest`.
+    pub fn step_stack_digest(&self) -> String {
+        let norm = |s: &str| s.replace('_', "").to_lowercase();
+        let entry = |e: &DriverStepEntry| format!("{}:{}",
+            norm(&format!("{:?}", e.step.id())), e.label.as_deref().map(norm).unwrap_or_else(|| "-".to_string()));
+        let mut s = self.current.as_ref().map(entry).unwrap_or_else(|| "-".to_string());
+        for e in self.stack.steps.iter().rev() {
+            s.push(';');
+            s.push_str(&entry(e));
+        }
+        s
+    }
+
     pub fn apply(&mut self, _side: TeamSide, action: Action) -> Result<Vec<GameEvent>, String> {
         self.apply_action(action);
         let mut evs = self.take_events();
@@ -1471,6 +1487,17 @@ impl DriverGameState {
                 // FINISH_BACKLOG R2.2b: one event per report for these five; the hand-built emits
                 // missed whole editions (bb2016 Right Stuff, bb2016 / bb2025 Blitz, regeneration
                 // outside the apothecary path, special effects that report without a die).
+                ReportId::PLAYER_ACTION => {
+                    // One PlayerAction event per ReportPlayerAction (change_player_action writes it
+                    // as Java's UtilServerGame.changeActingPlayer does). The select steps' hand-built
+                    // events missed gaze moves and other special actions (vampire bb2025: 106 v 127).
+                    if let Some(r) = any.downcast_ref::<ffb_model::report::report_player_action::ReportPlayerAction>() {
+                        out.push(GameEvent::PlayerAction {
+                            player_id: r.acting_player_id.clone(),
+                            action: r.player_action,
+                        });
+                    }
+                }
                 ReportId::DODGE_ROLL => {
                     // Both shapes (bb2016's and the mixed one) carry the same skill-roll base. The
                     // steps' hand-built events re-fired on the Diving Tackle re-evaluation, which
@@ -2177,6 +2204,18 @@ mod tests {
         assert_eq!(n, 2, "{evs:?}");
     }
 
+    /// R2.3: one PlayerAction event per ReportPlayerAction, a gaze move's included.
+    #[test]
+    fn every_player_action_report_becomes_one_event() {
+        use ffb_model::report::report_player_action::ReportPlayerAction;
+        use ffb_model::enums::PlayerAction;
+        let mut gs = new_game(1);
+        gs.reports_evented = gs.game.report_list.size();
+        gs.game.report_list.add(ReportPlayerAction::new("home_03".into(), PlayerAction::GazeMove));
+        let evs = gs.drain_report_events();
+        assert_eq!(evs, vec![GameEvent::PlayerAction { player_id: "home_03".into(), action: PlayerAction::GazeMove }]);
+    }
+
     /// R2.2b: one ConfusionRoll event per ReportConfusionRoll, Take Root's included (it had none).
     #[test]
     fn every_confusion_report_becomes_one_event() {
@@ -2231,6 +2270,18 @@ mod tests {
             &GameEvent::ArgueTheCall { player_id: pid.clone(), roll: 1, success: false },
         ]);
         assert_eq!(evs.iter().filter(|e| matches!(e, GameEvent::CoachBanned { .. })).count(), 1);
+    }
+
+    /// R2.3: current step first, then the stack top first; ids and labels normalised the way
+    /// ParityRunner.stepStackDigest normalises Java's (`INIT_SELECTING` / `endSelecting`).
+    #[test]
+    fn step_stack_digest_lists_current_then_stack_top_first() {
+        let mut gs = new_game(1);
+        gs.stack.clear();
+        gs.current = Some(DriverStepEntry::new(Box::new(NoOpStep(StepId::InitSelecting))));
+        gs.stack.push(DriverStepEntry::labelled(Box::new(NoOpStep(StepId::EndSelecting)), "END_SELECTING"));
+        gs.stack.push(DriverStepEntry::new(Box::new(NoOpStep(StepId::StandUp))));
+        assert_eq!(gs.step_stack_digest(), "initselecting:-;standup:-;endselecting:endselecting");
     }
 
     #[test]

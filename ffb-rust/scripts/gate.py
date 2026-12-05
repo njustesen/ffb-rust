@@ -79,15 +79,20 @@ for g in gates:
     # FINISH_BACKLOG R2.2: GameEvent kinds paired with a Java report id; counted like REPORTS.
     events = [l for l in lines if l.startswith("EVENTS: ")]
     e = events[-1] if events else "no EVENTS line"
+    # FINISH_BACKLOG R2.3: the step-stack digest at each decision; counted like REPORTS.
+    stacks = [l for l in lines if l.startswith("STACK: ")]
+    s = stacks[-1] if stacks else "no STACK line"
     mm = re.search(r"PARITY: (\d+)/(\d+) games match", v)
     rr = re.search(r"REPORTS: (\d+)/(\d+)", r)
     ee = re.search(r"EVENTS: (\d+)/(\d+)", e)
+    ss = re.search(r"STACK: (\d+)/(\d+)", s)
     green = bool(mm and mm.group(1) == mm.group(2) and (not rr or rr.group(1) == rr.group(2))
-                 and (not ee or ee.group(1) == ee.group(2)) and "JAVA-CRASH" not in v)
-    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}  {e}", flush=True)
+                 and (not ee or ee.group(1) == ee.group(2)) and (not ss or ss.group(1) == ss.group(2))
+                 and "JAVA-CRASH" not in v)
+    print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}  {e}  {s}", flush=True)
     if not green:
         bad += 1
-        for l in [l for l in lines if re.search(r"PARITY FAIL|EVENTS DIFF|panicked|JAVA-CRASH|stalled|UNHANDLED", l)][:6]:
+        for l in [l for l in lines if re.search(r"PARITY FAIL|EVENTS DIFF|STACK DIFF|panicked|JAVA-CRASH|stalled|UNHANDLED", l)][:6]:
             print("      " + l[:220])
         print(f"      log: {out}")
 sys.exit(1 if bad else 0)

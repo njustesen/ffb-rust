@@ -158,6 +158,8 @@ public class ParityRunner {
         String stateHash;
         String chosen;
         String postHash = "";
+        /** FINISH_BACKLOG R2.3: the step-stack digest at this decision (stepStackDigest). */
+        String stack = "";
 
         PendingStep(int i, int turn, int half, String active, String stateHash, String chosen) {
             this.i = i;
@@ -515,8 +517,8 @@ public class ParityRunner {
                 "{\"i\":%d,\"type\":\"step\",\"turn\":%d,\"half\":%d,\"active\":\"%s\","
                 + "\"dialog\":\"None\",\"state_hash\":\"%s\","
                 + "\"actions\":[\"EndTurn\"],\"chosen\":\"%s\","
-                + "\"dice\":[],\"post_hash\":\"%s\"}",
-                s.i, s.turn, s.half, s.active, s.stateHash, s.chosen, s.postHash));
+                + "\"dice\":[],\"post_hash\":\"%s\",\"stack\":\"%s\"}",
+                s.i, s.turn, s.half, s.active, s.stateHash, s.chosen, s.postHash, s.stack));
         }
 
         int scoreHome = game.getGameResult().getScoreHome();
@@ -806,7 +808,7 @@ public class ParityRunner {
                                     + " pid=" + hPlayerId + " -- deselecting, no step logged");
                                 continue;
                             }
-                            recordStep(game, "Activate(" + hPlayerId + "," + hAction + ")",
+                            recordStep(game, gameState, "Activate(" + hPlayerId + "," + hAction + ")",
                                 gameState.getDiceRoller().getCallCount());
                             blitzBlockSent = false;
                             bb2016BlitzMoveSent = false;
@@ -885,7 +887,7 @@ public class ParityRunner {
                             continue;
                         }
                         String chosen = "Activate(" + playerId + "," + action.toString() + ")";
-                        recordStep(game, chosen, gameState.getDiceRoller().getCallCount());
+                        recordStep(game, gameState, chosen, gameState.getDiceRoller().getCallCount());
                         blitzBlockSent = false;
                         bb2016BlitzMoveSent = false;
                         // BLITZ is declared as BLITZ_MOVE: StepInitSelecting dispatches it to
@@ -2608,7 +2610,7 @@ public class ParityRunner {
 
     // ── Step recording ────────────────────────────────────────────────────────
 
-    private void recordStep(Game game, String chosen, int callCount) {
+    private void recordStep(Game game, GameState gameState, String chosen, int callCount) {
         // Reports produced while this step is handled are stamped with its index (ReportSink).
         ReportSink.stepIndex = stepIndex;
         boolean homePlaying = game.isHomePlaying();
@@ -2648,7 +2650,25 @@ public class ParityRunner {
                 System.err.println("CLIENT_VIEW write failed: " + e.getMessage());
             }
         }
-        pending.add(new PendingStep(stepIndex++, turn, half, active, hash, chosen));
+        PendingStep ps = new PendingStep(stepIndex++, turn, half, active, hash, chosen);
+        ps.stack = stepStackDigest(gameState);
+        pending.add(ps);
+    }
+
+    /** FINISH_BACKLOG R2.3: the current step, then the step stack top first, as `id:label` entries,
+     *  both lowercased without underscores (StepId name; label `-` when none), `;`-joined. Must
+     *  stay byte-identical with ffb-rust `DriverGameState::step_stack_digest`. */
+    static String stepStackDigest(GameState gs) {
+        java.util.function.Function<String, String> norm = x -> x.replace("_", "").toLowerCase();
+        java.util.function.Function<IStep, String> entry = s -> norm.apply(s.getId().name())
+            + ":" + (s.getLabel() != null ? norm.apply(s.getLabel()) : "-");
+        StringBuilder sb = new StringBuilder();
+        IStep cur = gs.getCurrentStep();
+        sb.append(cur != null ? entry.apply(cur) : "-");
+        for (IStep s : gs.getStepStack().toArray()) {
+            sb.append(';').append(entry.apply(s));
+        }
+        return sb.toString();
     }
 
     /** FINISH_BACKLOG R2.1a: the rest of a team's TurnData, as

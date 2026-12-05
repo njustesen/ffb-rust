@@ -707,6 +707,8 @@ fn main() {
     let mut reports_skipped = 0usize;
     // R2.2: GameEvent kinds paired 1:1 with a Java report id (event_compare::PAIRS).
     let (mut events_ok, mut events_differ, mut events_skipped) = (0usize, 0usize, 0usize);
+    // R2.3: the step-stack digest at each decision (comparator::compare_stacks).
+    let (mut stacks_ok, mut stacks_differ, mut stacks_skipped) = (0usize, 0usize, 0usize);
 
     for seed in args.seed_start..=args.seed_end {
         println!("Seed {seed}: {} vs {} ({})", args.home, args.away, args.edition);
@@ -774,6 +776,15 @@ fn main() {
             }
         }
 
+        match comparator::compare_stacks(seed, &args.edition, &args.home, &args.away) {
+            None => stacks_skipped += 1,
+            Some(None) => stacks_ok += 1,
+            Some(Some((i, j, r))) => {
+                stacks_differ += 1;
+                eprintln!("STACK DIFF seed={seed} ({} vs {}) step {i}:\n  java={j}\n  rust={r}", args.home, args.away);
+            }
+        }
+
         if result.matches {
             if result.is_java_crash() {
                 mirrored_crashes += 1;
@@ -816,6 +827,8 @@ fn main() {
         reports_identical + reports_differ);
     println!("EVENTS: {events_ok}/{} games consistent, {events_differ} differ, {events_skipped} skipped.",
         events_ok + events_differ);
+    println!("STACK: {stacks_ok}/{} games identical, {stacks_differ} differ, {stacks_skipped} skipped.",
+        stacks_ok + stacks_differ);
 
     // Tier-3 coverage checklist: write T3_COVERAGE.md + t3_coverage.html and print
     // the verdict. A missing required item fails the run even when parity passes.

@@ -27,6 +27,11 @@ pub enum LogLine {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[serde(default)]
         state: Option<String>,
+        /// FINISH_BACKLOG R2.3: the step-stack digest at this decision (current step, then the
+        /// stack top first, `id:label;...`). Both harnesses write it; absent in older logs.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default)]
+        stack: Option<String>,
     },
     GameEnd {
         i: u64,
@@ -228,6 +233,7 @@ mod tests {
             dice: vec![],
             post_hash: "deadbeefdeadbeef".into(),
             state: None,
+            stack: Some("initselecting:-;endturn:-".into()),
         };
         let json = serde_json::to_string(&line).unwrap();
         assert!(json.contains("\"type\":\"step\""));

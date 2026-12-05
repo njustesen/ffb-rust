@@ -63,7 +63,7 @@ def clean(verdict, out):
               for v in verdict)
     rep = any(re.search(r"REPORTS: .* 0 differ, 0 skipped", v) for v in verdict)
     # FINISH_BACKLOG R2.2: a build that prints an EVENTS line must have 0 differ.
-    ev = not any(re.search(r"EVENTS: .* [1-9]\d* differ", v) for v in verdict)
+    ev = not any(re.search(r"(EVENTS|STACK): .* [1-9]\d* differ", v) for v in verdict)
     m = re.search(r"(\d+) steps, (\d+) identical", out)
     return par and rep and ev and m is not None and m.group(1) == m.group(2) and m.group(1) != "0"
 
@@ -88,7 +88,7 @@ def run(ed, home, away, hs, aws):
             "--edition", ed, "--tier", "3", "--seeds", seeds, "--no-abort", "--agent", "heuristic",
             "--heur-scale", scale, "--heur-classes", "all", "--quiet", "--out", d],
             cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT)
-    verdict = [l.strip() for l in open(logp, errors="replace") if "PARITY:" in l or "REPORTS:" in l or "EVENTS:" in l]
+    verdict = [l.strip() for l in open(logp, errors="replace") if "PARITY:" in l or "REPORTS:" in l or "EVENTS:" in l or "STACK:" in l]
     out = subprocess.run([sys.executable, "-I", os.path.join(REPO, "scripts", "client_view_check.py"), vd],
                          capture_output=True, text=True).stdout
     with open(chk, "w") as f:

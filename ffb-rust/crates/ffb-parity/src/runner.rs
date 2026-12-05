@@ -713,6 +713,8 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         };
         let half = engine.game.half;
         let pre_hash = state_hash(&engine.game);
+        // FINISH_BACKLOG R2.3: the step stack at this decision, as ParityRunner.stepStackDigest.
+        let pre_stack = engine.step_stack_digest();
         // BACKLOG §P P2 gate: the whole client-visible game (Java JSON) before the step, written
         // next to Java's twin when FFB_CLIENT_VIEW_DIR is set (scripts/client_view_check.py).
         let pre_view = std::env::var_os("FFB_CLIENT_VIEW_DIR")
@@ -835,6 +837,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
                 hash: pre_hash,
                 chosen,
                 state: pre_state_str,
+                stack: pre_stack,
             });
             step_index += 1;
         }
@@ -875,6 +878,7 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
             dice: vec![],
             post_hash,
             state: s.state.clone(),
+            stack: Some(s.stack.clone()),
         });
     }
 
@@ -949,6 +953,8 @@ struct PendingStep {
     hash: String,
     chosen: String,
     state: Option<String>,
+    /// FINISH_BACKLOG R2.3: DriverGameState::step_stack_digest at this decision.
+    stack: String,
 }
 
 /// Build a team. `roster_name` is "lineman" (generic) or a race name like "human".
@@ -2845,6 +2851,7 @@ pub fn run_bench_game(
                 hash: pre_hash,
                 chosen,
                 state: None,
+                stack: String::new(),
             });
             step_index += 1;
             t.steps += 1;
@@ -2874,6 +2881,7 @@ pub fn run_bench_game(
                 dice: vec![],
                 post_hash,
                 state: s.state.clone(),
+                stack: None,
             });
         }
         lines.push(LogLine::GameEnd {
