@@ -196,6 +196,57 @@ impl StepInitSelecting {
         StepOutcome::cont().with_prompt(AgentPrompt::ActivatePlayer { eligible_players: eligible })
     }
 
+    /// Java CLIENT_ACTING_PLAYER with no player while one is acting (:141-175), the deselect.
+    /// A blitz or gaze whose target is chosen but which has not moved yet: with the selection
+    /// committed the coach is asked to confirm (`DialogConfirmEndActionParameter`, SKIP_STEP);
+    /// otherwise the blitz is given back, the old state restored and the move undone. Every
+    /// other deselect ends the action. No acting player: SKIP_STEP.
+    fn deselect(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let Some(player_id) = game.acting_player.player_id.clone() else {
+            return self.skip_inactive_selection(game);
+        };
+        let action = game.acting_player.player_action;
+        let unused_blitz = action.map_or(false, |a| a.is_blitzing()) && !game.acting_player.has_blocked;
+        let unused_gaze = action.map_or(false, |a| a.is_gaze())
+            && util_server_steps::acting_unused_skill_with_property(game, &player_id, NamedProperties::INFLICTS_CONFUSION).is_some();
+        // Java: isStandingUp() && getCurrentMove() == Constant.MINIMUM_MOVE_TO_STAND_UP (3).
+        let only_marked_as_standing_up = game.acting_player.standing_up && game.acting_player.current_move == 3;
+        let unmoved = game.acting_player.current_move == 0 || only_marked_as_standing_up;
+        if let Some(state) = game.field_model.target_selection_state.clone() {
+            if (unused_blitz || unused_gaze) && unmoved {
+                if state.is_committed() {
+                    let parameter = ffb_model::dialog::dialog_confirm_end_action_parameter::DialogConfirmEndActionParameter {
+                        team_id: Some(game.active_team().id.clone()),
+                        player_action: action,
+                    };
+                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                        game,
+                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(parameter),
+                        false,
+                    );
+                    let team_id = game.active_team().id.clone();
+                    return StepOutcome::cont().with_prompt(AgentPrompt::ConfirmEndAction { team_id });
+                }
+                if action.map_or(false, |a| a.is_blitzing()) {
+                    game.turn_data_mut().blitz_used = false;
+                }
+                if let Some(old_state) = state.get_old_acting_player_state() {
+                    let old_state = if only_marked_as_standing_up {
+                        old_state.change_base(ffb_model::enums::PS_PRONE)
+                    } else {
+                        old_state
+                    };
+                    game.field_model.set_player_state(&player_id, old_state);
+                }
+                game.acting_player.has_moved = false;
+                game.acting_player.current_move = 0;
+                game.acting_player.standing_up = false;
+            }
+        }
+        self.end_player_action = true;
+        self.execute_step(game, rng)
+    }
+
     /// The rest of `start` once the post-BLITZ_SELECT continuation does not apply.
     fn start_after_blitz_continuation(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         let acted = game.acting_player.has_moved
@@ -322,8 +373,16 @@ impl StepInitSelecting {
             // Without this arm the command fell through and the MultiBlockTargets window
             // re-prompted forever (dark_elf bb2020 seed 2 i=6).
             Action::EndPlayerAction => {
-                // (Java bb2020 has no `resetStalling()` here: stalling is BB2025 state.)
-                util_server_steps::change_player_action_to_none(game);
+                return self.deselect(game, rng);
+            }
+            // Java :98-101 CLIENT_CONFIRM ends the target-select action; the server decodes several
+            // commands to Acknowledge, so it is CLIENT_CONFIRM here only while the dialog is up.
+            Action::Acknowledge if matches!(
+                game.dialog_parameter,
+                Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(_))
+            ) => {
+                self.end_player_action = true;
+                return self.execute_step(game, rng);
             }
             Action::ActivatePlayer { player_id, player_action, block_defender_id } => {
                 // Java StepInitSelecting (bb2020 / bb2025) CLIENT_ACTING_PLAYER: the command only
@@ -1708,6 +1767,48 @@ mod tests {
         assert_eq!(out.goto_label.as_deref(), Some("end_label"));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
         assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(_))));
+    }
+
+    /// A blitzer "p1" that has chosen its target and not moved yet.
+    fn blitz_with_target(committed: bool) -> Game {
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+        game.turn_data_mut().blitz_used = true;
+        let mut state = TargetSelectionState::new("a1");
+        state.set_old_acting_player_state(Some(ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true)));
+        if committed {
+            state.commit();
+        }
+        game.field_model.target_selection_state = Some(state);
+        game
+    }
+
+    /// Java bb2020 StepInitSelecting :145-150, then CLIENT_CONFIRM (:98-101).
+    #[test]
+    fn deselecting_a_committed_blitz_asks_to_confirm() {
+        let mut game = blitz_with_target(true);
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(out.prompt, Some(AgentPrompt::ConfirmEndAction { .. })));
+        assert!(game.turn_data().blitz_used);
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+    }
+
+    /// :151-166: an uncommitted target gives the blitz back and restores the old state.
+    #[test]
+    fn deselecting_an_uncommitted_blitz_gives_the_blitz_back() {
+        let mut game = blitz_with_target(false);
+        game.field_model.set_player_state("p1", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_MOVING).change_active(true));
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(!game.turn_data().blitz_used);
+        assert_eq!(game.field_model.player_state("p1").unwrap().base(), ffb_model::enums::PS_STANDING);
     }
 
     #[test]

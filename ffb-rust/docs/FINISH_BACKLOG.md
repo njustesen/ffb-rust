@@ -750,12 +750,22 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     the set; `useTeamReRoll` is its own function as in Java. The server decodes the five names
     to `Action::UseNamedReRoll`. Tests from the Java (four in `mascot_tests`, the decode);
     smoke 15/15, seeds 1000051-1000065.
-  - [ ] **R5.2c** StepInitSelecting's deselect (`StepInitSelecting.java:144-190`): the
+  - [x] **R5.2c** StepInitSelecting's deselect (`StepInitSelecting.java:144-190`): the
     committed-selection branch shows `DialogConfirmEndActionParameter` and skips; Rust ends the
     action in every case and has none of the un-committed restores (blitz-used reset, old
     state, Incorporeal). A command-flow change: vampire and negatrait mirrors in all three
     editions as gate. (Punt direction / distance were already in, through
-    `show_skill_re_roll_dialog`; the claim was stale.)
+    `show_skill_re_roll_dialog`; the claim was stale.) **Done 12-05:** bb2025 (:144-193) and
+    bb2020 (:141-175) ported: a committed blitz / gaze target with no move asks for the
+    confirm (dialog + `AgentPrompt::ConfirmEndAction`), CLIENT_CONFIRM (Acknowledge while that
+    dialog is up) ends the action; uncommitted: blitz given back, old state restored (PRONE
+    after a stand-up only), Incorporeal off (bb2025), move undone; every deselect now ends the
+    action through `END_PLAYER_ACTION` as Java does (Rust had stayed in the step). bb2016
+    StepEndSelecting's `hideDialog` ported. Found by the gate: the bb2020 / bb2025 block
+    chainsaw and the foul chainsaw wrote the report without the `ChainsawRoll` event (goblin
+    bb2025 seed 1000085); emitted on every exit now. Tests from the Java for each. Gate: smoke
+    15 + vampire, goblin, ogre, khemri, undead × three editions × 3 seeds = 60 games, all four
+    verdicts identical (seeds 1000096-1000155).
   - [ ] **R5.2d** the dialogs never produced, the ModelChange kinds, hired stars and
     mercenaries forwarded, `ServerCommandModelSync.transform(rules)`.
 - [x] **R5.3 Turn timer.** `util/util_server_timer.rs` is three no-ops: turn timer, timeout

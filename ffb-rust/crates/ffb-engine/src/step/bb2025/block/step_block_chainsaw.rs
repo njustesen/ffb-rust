@@ -49,6 +49,9 @@ pub struct StepBlockChainsaw {
     // AbstractStepWithReRoll stubs
     pub re_rolled_action: Option<String>,
     pub re_roll_source: Option<String>,
+    /// Coverage events of this execution (the chainsaw roll), attached to whatever outcome
+    /// `execute_step` returns.
+    pending_events: Vec<ffb_model::events::GameEvent>,
 }
 
 impl StepBlockChainsaw {
@@ -59,6 +62,7 @@ impl StepBlockChainsaw {
             using_chainsaw: false,
             re_rolled_action: None,
             re_roll_source: None,
+            pending_events: Vec::new(),
         }
     }
 }
@@ -92,6 +96,14 @@ impl Step for StepBlockChainsaw {
 
 impl StepBlockChainsaw {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut out = self.execute_step_body(game, rng);
+        for event in self.pending_events.drain(..) {
+            out = out.with_event(event);
+        }
+        out
+    }
+
+    fn execute_step_body(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let attacker_id = match game.acting_player.player_id.clone() {
             Some(id) => id,
             None => return StepOutcome::next(),
@@ -169,6 +181,13 @@ impl StepBlockChainsaw {
                 vec![],
                 None, // Java: `new ReportChainsawRoll(..., reRolled, null)` -- no defender
             ));
+            self.pending_events.push(ffb_model::events::GameEvent::ChainsawRoll {
+                player_id: attacker_id.clone(),
+                roll,
+                minimum_roll,
+                success: successful,
+                rerolled: re_rolled,
+            });
         }
 
         if successful {

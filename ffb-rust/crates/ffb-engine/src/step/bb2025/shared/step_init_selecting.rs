@@ -196,6 +196,83 @@ impl StepInitSelecting {
         StepOutcome::cont().with_prompt(AgentPrompt::ActivatePlayer { eligible_players: eligible })
     }
 
+    /// Java CLIENT_ACTING_PLAYER with no player while one is acting (:144-193), the deselect.
+    /// A blitz or gaze whose target is chosen but which has not moved yet: with the selection
+    /// committed the coach is asked to confirm (`DialogConfirmEndActionParameter`, SKIP_STEP);
+    /// otherwise the blitz is given back, the old state restored, Incorporeal taken off and the
+    /// move undone. Every other deselect ends the action (Incorporeal taken off when unmoved).
+    /// No acting player: SKIP_STEP.
+    fn deselect(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let Some(player_id) = game.acting_player.player_id.clone() else {
+            return self.skip_inactive_selection(game);
+        };
+        let action = game.acting_player.player_action;
+        let unused_blitz = action.map_or(false, |a| a.is_blitzing()) && !game.acting_player.has_blocked;
+        let unused_gaze = action.map_or(false, |a| a.is_gaze())
+            && util_server_steps::acting_unused_skill_with_property(game, &player_id, NamedProperties::INFLICTS_CONFUSION).is_some();
+        // Java ActingPlayer.hasOnlyStandingUpMove: standing up and currentMove == 3.
+        let only_marked_as_standing_up = game.acting_player.standing_up && game.acting_player.current_move == 3;
+        // Java `player.hasActiveEnhancement(canAvoidDodging)`: the Incorporeal enhancement is on.
+        let avoid_dodge_skill = game.player(&player_id).and_then(|p| p.all_skill_ids().find(|s| {
+            s.has_property_in(game.rules, NamedProperties::CAN_AVOID_DODGING)
+                && p.has_active_enhancement(s.category_and_name_for(game.rules).1)
+        }));
+        let unmoved = game.acting_player.current_move == 0 || only_marked_as_standing_up;
+        let target_selection = game.field_model.target_selection_state.clone();
+        match target_selection {
+            Some(state) if (unused_blitz || unused_gaze) && unmoved => {
+                if state.is_committed() {
+                    let parameter = ffb_model::dialog::dialog_confirm_end_action_parameter::DialogConfirmEndActionParameter {
+                        team_id: Some(game.active_team().id.clone()),
+                        player_action: action,
+                    };
+                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                        game,
+                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(parameter),
+                        false,
+                    );
+                    let team_id = game.active_team().id.clone();
+                    return StepOutcome::cont().with_prompt(AgentPrompt::ConfirmEndAction { team_id });
+                }
+                if action.map_or(false, |a| a.is_blitzing()) {
+                    game.turn_data_mut().blitz_used = false;
+                }
+                if let Some(old_state) = state.get_old_acting_player_state() {
+                    let old_state = if only_marked_as_standing_up {
+                        old_state.change_base(ffb_model::enums::PS_PRONE)
+                    } else {
+                        old_state
+                    };
+                    game.field_model.set_player_state(&player_id, old_state);
+                }
+                if let Some(skill) = avoid_dodge_skill {
+                    Self::remove_avoid_dodging(game, &player_id, skill);
+                }
+                game.acting_player.has_moved = false;
+                game.acting_player.current_move = 0;
+                game.acting_player.standing_up = false;
+            }
+            _ => {
+                if let Some(skill) = avoid_dodge_skill.filter(|_| unmoved) {
+                    Self::remove_avoid_dodging(game, &player_id, skill);
+                }
+            }
+        }
+        // Java `getGameState().resetStalling()` on every ending branch.
+        game.stalling = false;
+        self.end_player_action = true;
+        self.execute_step(game, rng)
+    }
+
+    /// Java `fieldModel.removeSkillEnhancements(player, incorporeal); actingPlayer.markSkillUnused(incorporeal)`.
+    fn remove_avoid_dodging(game: &mut Game, player_id: &str, skill: ffb_model::enums::SkillId) {
+        let name = skill.category_and_name_for(game.rules).1;
+        if let Some(p) = game.player_mut(player_id) {
+            p.remove_enhancements(name);
+        }
+        util_server_steps::mark_skill_unused(game, player_id, skill);
+    }
+
     /// The rest of `start` once the post-BLITZ_SELECT continuation does not apply.
     fn start_after_blitz_continuation(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         let acted = game.acting_player.has_moved
@@ -311,14 +388,17 @@ impl StepInitSelecting {
             // Without this arm the command fell through and the MultiBlockTargets window
             // re-prompted forever (dark_elf bb2020 seed 2 i=6).
             Action::EndPlayerAction => {
-                // Java: every deselect branch except the committed-target-selection confirm
-                // dialog calls `getGameState().resetStalling()` before ending the action.
-                let committed = game.field_model.target_selection_state.as_ref()
-                    .map(|t| t.is_committed()).unwrap_or(false);
-                if !committed {
-                    game.stalling = false;
-                }
-                util_server_steps::change_player_action_to_none(game);
+                return self.deselect(game, rng);
+            }
+            // Java :103-106 CLIENT_CONFIRM, "confirms ending target select action like blitz or
+            // gaze": end the action. The server decodes several commands to Acknowledge, so it
+            // is CLIENT_CONFIRM here only while the confirm dialog is up.
+            Action::Acknowledge if matches!(
+                game.dialog_parameter,
+                Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(_))
+            ) => {
+                self.end_player_action = true;
+                return self.execute_step(game, rng);
             }
             Action::ActivatePlayer { player_id, player_action, block_defender_id } => {
                 // Java StepInitSelecting (bb2020 / bb2025) CLIENT_ACTING_PLAYER: the command only
@@ -1800,6 +1880,72 @@ mod tests {
         assert_eq!(out.goto_label.as_deref(), Some("end_label"));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(true))));
+    }
+
+    /// A blitzer "p1" that has chosen its target and not moved yet.
+    fn blitz_with_target(committed: bool) -> Game {
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+        game.turn_data_mut().blitz_used = true;
+        let mut state = TargetSelectionState::new("a1");
+        state.set_old_acting_player_state(Some(ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true)));
+        if committed {
+            state.commit();
+        }
+        game.field_model.target_selection_state = Some(state);
+        game
+    }
+
+    /// Java StepInitSelecting :149-154: a committed blitz target and no move yet: the coach is
+    /// asked (DialogConfirmEndActionParameter), the action goes on; CLIENT_CONFIRM (:103-106)
+    /// then ends it.
+    #[test]
+    fn deselecting_a_committed_blitz_asks_to_confirm() {
+        let mut game = blitz_with_target(true);
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(out.prompt, Some(AgentPrompt::ConfirmEndAction { .. })));
+        assert!(matches!(game.dialog_parameter,
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(_))));
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
+        assert!(game.turn_data().blitz_used);
+
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+    }
+
+    /// :155-176: an uncommitted target: the blitz is given back, the old state restored, the
+    /// move undone, the stalling reset, the action ended.
+    #[test]
+    fn deselecting_an_uncommitted_blitz_gives_the_blitz_back() {
+        let mut game = blitz_with_target(false);
+        game.stalling = true;
+        game.field_model.set_player_state("p1", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_MOVING).change_active(true));
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+        assert!(!game.turn_data().blitz_used);
+        assert_eq!(game.field_model.player_state("p1").unwrap().base(), ffb_model::enums::PS_STANDING);
+        assert!(!game.stalling);
+    }
+
+    /// :185-188: any other deselect ends the action; with nobody acting it is SKIP_STEP.
+    #[test]
+    fn a_plain_deselect_ends_the_action() {
+        let mut game = make_game();
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue, "nobody acting: skip");
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
     }
 
     #[test]

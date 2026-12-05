@@ -33,7 +33,6 @@ use crate::step::util_server_steps::change_player_action;
 ///          TARGET_COORDINATE, THROWN_PLAYER_ID, KICKED_PLAYER_ID, NR_OF_DICE, USING_STAB.
 ///
 /// isSufferingBloodLust, REMOVE_CONFUSION (with setHasMoved), STAND_UP / STAND_UP_BLITZ are all wired.
-/// client-only: UtilServerDialog.hideDialog
 /// no-op: gameCache.queueDbUpdate — headless engine has no DB layer (confirmed intentional).
 pub struct StepEndSelecting {
     /// Java: fEndTurn
@@ -133,7 +132,8 @@ impl Step for StepEndSelecting {
 
 impl StepEndSelecting {
     fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        // client-only: UtilServerDialog.hideDialog
+        // Java StepEndSelecting:155 `UtilServerDialog.hideDialog(getGameState())`.
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
 
         // ── Branch 1: end turn or end player action ─────────────────────────────
         if self.end_turn || self.end_player_action {

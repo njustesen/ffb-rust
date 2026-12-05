@@ -29,6 +29,9 @@ pub struct StepFoulChainsaw {
     pub using_chainsaw: bool,
     /// AbstractStepWithReRoll state
     pub re_roll_state: ReRollState,
+    /// Coverage events of this execution (the chainsaw roll), attached to whatever outcome
+    /// `execute_step` returns.
+    pending_events: Vec<ffb_model::events::GameEvent>,
 }
 
 impl StepFoulChainsaw {
@@ -37,6 +40,7 @@ impl StepFoulChainsaw {
             goto_label_on_failure,
             using_chainsaw: false,
             re_roll_state: ReRollState::new(),
+            pending_events: Vec::new(),
         }
     }
 }
@@ -73,6 +77,14 @@ impl Step for StepFoulChainsaw {
 
 impl StepFoulChainsaw {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut out = self.execute_step_body(game, rng);
+        for event in self.pending_events.drain(..) {
+            out = out.with_event(event);
+        }
+        out
+    }
+
+    fn execute_step_body(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let attacker_id = match game.acting_player.player_id.clone() {
             Some(id) => id,
             None => return StepOutcome::next(),
@@ -120,6 +132,13 @@ impl StepFoulChainsaw {
                 vec![],
                 None, // Java passes null for defender_id in foul context
             ));
+            self.pending_events.push(ffb_model::events::GameEvent::ChainsawRoll {
+                player_id: attacker_id.clone(),
+                roll,
+                minimum_roll,
+                success: successful,
+                rerolled: already_rerolled,
+            });
 
             if successful {
                 return StepOutcome::next()
@@ -254,6 +273,28 @@ mod tests {
             game.report_list.has_report(ReportId::CHAINSAW_ROLL),
             "should add ReportChainsawRoll when chainsaw roll is made"
         );
+    }
+
+    /// Java StepFoulChainsaw writes ReportChainsawRoll on every roll; the coverage event goes
+    /// with it on the success exit and on the backfire exit alike (goblin bb2025 seed 1000085:
+    /// the report without its event).
+    #[test]
+    fn the_chainsaw_roll_event_goes_with_every_report() {
+        for (roll, success) in [(5, true), (1, false)] {
+            let mut game = make_game();
+            add_player(&mut game, "home", "atk", Some(SkillId::Chainsaw));
+            game.acting_player.player_id = Some("atk".into());
+            let mut step = StepFoulChainsaw::new("fail".into());
+            step.using_chainsaw = true;
+            let mut rng = GameRng::new(0);
+            rng.add_test_roll(ffb_model::util::rng::GENERAL_DICE_CATEGORY, roll);
+            let out = step.start(&mut game, &mut rng);
+            let events: Vec<_> = out.events.iter()
+                .filter(|e| matches!(e, ffb_model::events::GameEvent::ChainsawRoll { .. }))
+                .collect();
+            assert_eq!(events.len(), 1, "roll {roll}");
+            assert!(matches!(events[0], ffb_model::events::GameEvent::ChainsawRoll { success: s, .. } if *s == success));
+        }
     }
 
     #[test]
