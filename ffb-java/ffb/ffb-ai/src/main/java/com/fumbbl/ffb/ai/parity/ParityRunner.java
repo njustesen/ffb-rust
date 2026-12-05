@@ -633,6 +633,26 @@ public class ParityRunner {
                         break;
                     }
                 }
+                // R3.3b: a coverage-bias Solid Defence sets each chosen player up again on the
+                // square he left (coach's view), in choice order, then ends the turn.
+                if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                        && game.getTurnMode() == TurnMode.SOLID_DEFENCE) {
+                    Object[] next = null;
+                    for (Object[] e : solidDefenceSquares) {
+                        Player<?> p = game.getPlayerById((String) e[0]);
+                        if (p != null && !e[1].equals(game.getFieldModel().getPlayerCoordinate(p))) {
+                            next = e;
+                            break;
+                        }
+                    }
+                    if (next != null) {
+                        FieldCoordinate at = (FieldCoordinate) next[1];
+                        MatchRunner.inject(gameState, new com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer(
+                            (String) next[0], game.isHomePlaying() ? at : at.transform()));
+                        break;
+                    }
+                    solidDefenceSquares.clear();
+                }
                 MatchRunner.inject(gameState, new ClientCommandEndTurn(game.getTurnMode(), null));
                 break;
             }
@@ -2286,6 +2306,29 @@ public class ParityRunner {
                             if (p != null) picks.add(p);
                         }
                         selection = picks.toArray(new Player[0]);
+                    } else if (mode == PlayerChoiceMode.SOLID_DEFENCE
+                            && com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                            && pids != null && pids.length > 0) {
+                        // R3.3b: under --coverage-bias the dialog's maxSelects players, first in list
+                        // order (StepApplyKickoffResult :323-331), zero draws; their squares are kept so
+                        // each is set up there again (APPLY_KICKOFF_RESULT arm). random_agent.rs mirrors.
+                        // handleSolidDefense never hides this dialog: answering it again re-recorded the
+                        // chosen players' (box) squares and the game hit max_iterations (bb2025 human
+                        // seed 1001787). The answer is given once and the dialog cleared below, as a
+                        // client closes it.
+                        clearPlayerChoiceAfterAnswer = true;
+                        int n = Math.min(Math.max(0, pcp.getMaxSelects()), pids.length);
+                        java.util.List<Player<?>> sd = new java.util.ArrayList<>();
+                        solidDefenceSquares.clear();
+                        for (int k = 0; k < n; k++) {
+                            Player<?> p = game.getPlayerById(pids[k]);
+                            if (p != null) {
+                                sd.add(p);
+                                FieldCoordinate at = game.getFieldModel().getPlayerCoordinate(p);
+                                if (at != null) solidDefenceSquares.add(new Object[] { p.getId(), at });
+                            }
+                        }
+                        selection = sd.toArray(new Player[0]);
                     } else if (mode == PlayerChoiceMode.CHARGE
                             && com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
                             && pids != null && pids.length > 0) {
@@ -2528,6 +2571,12 @@ public class ParityRunner {
                         }
                     } catch (RuntimeException e) {
                         game.setDialogParameter(null);
+                    }
+                    if (clearPlayerChoiceAfterAnswer) {
+                        clearPlayerChoiceAfterAnswer = false;
+                        if (game.getDialogParameter() == dialog) {
+                            game.setDialogParameter(null);
+                        }
                     }
                 } else {
                     game.setDialogParameter(null);
@@ -3594,6 +3643,16 @@ public class ParityRunner {
      * multi_block_defender_id, set by the step.
      */
     private String multiBlockFirstDefenderId;
+
+    /**
+     * R3.3b: the players chosen for a coverage-bias Solid Defence and the squares they stood on
+     * ({playerId, FieldCoordinate}, server coordinates); each is set up there again before the
+     * turn ends. Mirrors random_agent.rs solid_defence_squares.
+     */
+    private final List<Object[]> solidDefenceSquares = new ArrayList<>();
+
+    /** Clear the PLAYER_CHOICE dialog once this answer is injected (R3.3b, Solid Defence). */
+    private boolean clearPlayerChoiceAfterAnswer;
 
     /**
      * R3.1: a bb2016 Multiple Block's second target -- the first coordinate-sorted block candidate

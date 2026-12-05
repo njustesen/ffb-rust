@@ -122,6 +122,10 @@ pub struct RandomAgent {
     /// The gaze victim drawn when a GAZE was declared (`fold_gaze_target`). bb2020 asks for it
     /// later, at `AgentPrompt::GazeTarget`, where Java spends that same single actionRng pick.
     pending_gaze_target: Option<String>,
+    /// R3.3b: the players chosen for a coverage-bias Solid Defence and the squares they stood on
+    /// (server coordinates); each is set up there again before the turn ends. Mirrors
+    /// `ParityRunner.solidDefenceSquares`.
+    solid_defence_squares: Vec<(String, FieldCoordinate)>,
 }
 
 /// Mirror of `ParityRunner.isHandledActingAction` — the `PlayerAction`s whose
@@ -226,6 +230,7 @@ impl RandomAgent {
             moved_this_activation: false,
             pending_move: None,
             pending_gaze_target: None,
+            solid_defence_squares: Vec::new(),
         }
     }
 
@@ -247,6 +252,7 @@ impl RandomAgent {
             moved_this_activation: false,
             pending_move: None,
             pending_gaze_target: None,
+            solid_defence_squares: Vec::new(),
         }
     }
 
@@ -1425,6 +1431,28 @@ impl Agent for RandomAgent {
                     mode: "CHARGE".into(),
                 }
             }
+            // R3.3b: the Solid Defence choice. Default: nobody. Under `--coverage-bias` the dialog's
+            // `max_selects` players, first in list order (StepApplyKickoffResult :323-331), zero
+            // draws; their squares are remembered so each is set up again (the placement arm
+            // below). ParityRunner mirrors it.
+            Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. })
+                if reason == "SOLID_DEFENCE" && crate::agent::heuristic_agent::coverage_bias() > 0.0 =>
+            {
+                let n = match &gs.game.dialog_parameter {
+                    Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(p)) =>
+                        (p.max_selects.max(0) as usize).min(eligible_players.len()),
+                    _ => 0,
+                };
+                let chosen: Vec<String> = eligible_players.iter().take(n).cloned().collect();
+                self.solid_defence_squares = chosen.iter()
+                    .filter_map(|id| gs.game.field_model.player_coordinate(id).map(|c| (id.clone(), c)))
+                    .collect();
+                Action::PlayerChoice {
+                    player_id: chosen.first().cloned(),
+                    player_ids: chosen,
+                    mode: "SOLID_DEFENCE".into(),
+                }
+            }
             Some(AgentPrompt::PlayerChoice { eligible_players, reason, .. })
                 if reason == "RAIDING_PARTY" =>
             {
@@ -1826,6 +1854,26 @@ impl Agent for RandomAgent {
                 match quick_snap_move(&gs.game) {
                     Some((player_id, coord)) => Action::PlacePlayer { player_id, coord },
                     None => Action::EndTurn,
+                }
+            }
+            // R3.3b: a coverage-bias Solid Defence sets each chosen player up again on the square
+            // he left (in the coach's view), first in choice order, then ends the turn.
+            Some(AgentPrompt::KickoffEventPlacement { .. })
+                if crate::agent::heuristic_agent::coverage_bias() > 0.0
+                    && gs.game.turn_mode == ffb_model::enums::TurnMode::SolidDefence =>
+            {
+                let next = self.solid_defence_squares.iter().find(|(id, at)| {
+                    gs.game.field_model.player_coordinate(id) != Some(*at)
+                }).cloned();
+                match next {
+                    Some((player_id, at)) => Action::PlacePlayer {
+                        player_id,
+                        coord: if gs.game.home_playing { at } else { at.transform() },
+                    },
+                    None => {
+                        self.solid_defence_squares.clear();
+                        Action::EndTurn
+                    }
                 }
             }
             Some(AgentPrompt::KickoffEventPlacement { .. }) => Action::EndTurn,

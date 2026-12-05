@@ -450,8 +450,14 @@ cards, option switches), with the mechanic counted in both engines.
     bb2025, 15 fresh seeds each); Charge with chosen players reached in about 20 games
     (blitzRoll after kickoffResult Charge). The kick-off Blitz turn then ends without an
     activation in the sampled game: that is R3.3c.
-  - [ ] **R3.3b Solid Defence chosen**: the chosen players go to the reserves box and must be
-    set up again before END_TURN in both agents (the earlier stall).
+  - [x] **R3.3b Solid Defence chosen** (2026-12-05): under `--coverage-bias` both agents pick
+    the dialog's `maxSelects` players (list order), remember their squares, set each up again on
+    its square once it is in the box (CLIENT_SETUP_PLAYER, coach's view) and then end the turn
+    (Rust `solid_defence_squares`, Java `solidDefenceSquares`). Java's handleSolidDefense never
+    hides the choice dialog; the harness re-answered it, re-recorded the box squares and hit
+    max_iterations, so it now clears the answered dialog like a client. The Rust step needed no
+    change. Gate with the bias 90/90 bb2025 (red ranges re-run green, Solid Defence played in 18
+    games) and 45/45 bb2020 (no choice dialog there); smoke 15/15.
   - [~] **R3.3c Movement in kick-off Blitz! / Charge / Quick Snap / Kick-off Return turns.**
     Blitz! / Charge (TurnMode BLITZ) done 2026-12-05: the contract's two turn guards (`turn < 1`
     ends the turn; a non-REGULAR mode allows one activation, deselected at phase 2) closed every
