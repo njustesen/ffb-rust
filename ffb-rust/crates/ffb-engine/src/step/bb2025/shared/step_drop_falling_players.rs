@@ -216,8 +216,16 @@ impl StepDropFallingPlayers {
         // Java's `action.block.StepDropFallingPlayers` with the PilingOnBehaviour hooks.)
         if defender_is_falling && self.injury_result_defender.is_none() {
             // Java: pick injuryType based on oldDefenderState
-            // Ball and Chain + Violent Innovator grantsSpp check — stub false (skill props not yet wired)
-            let grants_spp = false;
+            // Java :139-142, Ball and Chain + Violent Innovator: grantsSpp = attacker has movesRandomly
+            // && grantsSppFromSpecialActionsCas && the defender is on the other team.
+            let grants_spp = game.acting_player.player_id.as_deref()
+                .and_then(|aid| game.player(aid).map(|a| (aid, a)))
+                .map(|(aid, a)| {
+                    a.has_skill_property_in(game.rules, NamedProperties::MOVES_RANDOMLY)
+                        && a.has_skill_property_in(game.rules, NamedProperties::GRANTS_SPP_FROM_SPECIAL_ACTIONS_CAS)
+                        && game.team_home.player(aid).is_some() != game.team_home.player(&defender_id).is_some()
+                })
+                .unwrap_or(false);
             let injury_type_name = match self.old_defender_state {
                 Some(s) if s.is_stunned() => {
                     if grants_spp { "InjuryTypeBlockStunnedForSpp" } else { "InjuryTypeBlockStunned" }
@@ -434,6 +442,34 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::SteadyFootingContext(_))),
             "expected SteadyFootingContext for falling defender");
+    }
+
+    /// Java StepDropFallingPlayers:139-146: a Ball & Chain attacker with Violent Innovator
+    /// (movesRandomly + grantsSppFromSpecialActionsCas) hitting an opposing prone player uses
+    /// InjuryTypeBlockProneForSpp.
+    #[test]
+    fn ball_and_chain_violent_innovator_hits_for_spp() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        let coord = FieldCoordinate::new(5, 5);
+        add_player(&mut game, "home", "atk", coord, PS_STANDING);
+        game.team_home.players[0].starting_skills = vec![
+            SkillWithValue::new(ffb_model::enums::SkillId::BallAndChain),
+            SkillWithValue::new(ffb_model::enums::SkillId::ViolentInnovator),
+        ];
+        add_player(&mut game, "away", "def", coord, PS_FALLING);
+        game.acting_player.player_id = Some("atk".into());
+        game.defender_id = Some("def".into());
+        let mut step = StepDropFallingPlayers::new();
+        step.old_defender_state = Some(PlayerState::new(ffb_model::enums::PS_PRONE));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let name = out.published.iter().find_map(|p| match p {
+            StepParameter::SteadyFootingContext(c) => c.drop_player_context()
+                .and_then(|d| d.injury_result.as_ref())
+                .and_then(|r| r.injury_context().injury_type_name.clone()),
+            _ => None,
+        });
+        assert_eq!(name.as_deref(), Some("BlockProneForSpp"));
     }
 
     #[test]

@@ -52,8 +52,14 @@ pub fn cancel_negatrait_player_action(game: &mut Game, player_id: &str) {
             game.turn_data_mut().hand_over_used = true;
         }
         Some(PlayerAction::Foul) | Some(PlayerAction::FoulMove) => {
-            // Java: skip if player has allowsAdditionalFoul property (stub = false → always mark used)
-            game.turn_data_mut().foul_used = true;
+            // Java (bb2020 / bb2025 BoneHead :132, ReallyStupid :149): not for a player with
+            // allowsAdditionalFoul (Sneakiest of the Lot).
+            let additional_foul = game.player(player_id)
+                .map(|p| p.has_skill_property_in(game.rules, ffb_model::model::property::named_properties::NamedProperties::ALLOWS_ADDITIONAL_FOUL))
+                .unwrap_or(false);
+            if !additional_foul {
+                game.turn_data_mut().foul_used = true;
+            }
         }
         Some(PlayerAction::SecureTheBall) => {
             game.turn_data_mut().secure_the_ball_used = true;
@@ -124,5 +130,21 @@ mod tests {
         assert_eq!(state.base(), before_base);
         assert!(state.is_confused());
         assert!(!state.is_active());
+    }
+
+    /// Java bb2025 BoneHeadBehaviour:130-134: a failed foul does not spend the team's foul for a
+    /// player with allowsAdditionalFoul (Sneakiest of the Lot); it does for anyone else.
+    #[test]
+    fn a_sneakiest_of_the_lot_player_keeps_the_foul() {
+        use ffb_model::enums::{PlayerAction, SkillId};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        for (skills, expected) in [(vec![], true), (vec![SkillWithValue::new(SkillId::SneakiestOfTheLot)], false)] {
+            let (mut game, pid) = make_game(false);
+            game.team_home.players.push(Player { id: pid.clone(), starting_skills: skills, ..Default::default() });
+            game.acting_player.player_action = Some(PlayerAction::Foul);
+            cancel_negatrait_player_action(&mut game, &pid);
+            assert_eq!(game.turn_data().foul_used, expected);
+        }
     }
 }

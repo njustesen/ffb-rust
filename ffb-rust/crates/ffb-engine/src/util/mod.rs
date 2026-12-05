@@ -25,7 +25,6 @@ pub mod util_server_db;
 pub mod util_server_dialog;
 pub mod util_server_game;
 pub mod util_server_inducement_use;
-pub mod util_server_injury;
 pub mod util_server_player_move;
 pub mod util_server_player_swoop;
 pub mod util_server_pushback;

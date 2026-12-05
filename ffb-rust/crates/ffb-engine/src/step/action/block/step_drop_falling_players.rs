@@ -172,7 +172,8 @@ impl StepDropFallingPlayers {
                     drop_player_rng(game, rng, &defender_id, false, ApothecaryMode::Defender);
             }
             // Java: pick injuryType based on oldDefenderState
-            // Ball and Chain + Violent Innovator grantsSpp check — stub false (skill props not yet wired)
+            // The Ball and Chain + Violent Innovator grantsSpp check exists only in bb2025's
+            // StepDropFallingPlayers (:139); the bb2016 / bb2020 classes have none.
             let grants_spp = false;
             let injury_type_name = match self.old_defender_state {
                 Some(s) if s.is_stunned() => {
