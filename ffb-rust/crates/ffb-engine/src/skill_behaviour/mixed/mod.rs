@@ -1,5 +1,6 @@
 pub mod abstract_dodging_behaviour;
 pub mod armour_increase_behaviour;
+pub mod blind_rage_behaviour;
 pub mod dauntless_behaviour;
 pub mod indomitable_behaviour;
 pub mod juggernaut_behaviour;

@@ -1,36 +1,29 @@
+/// 1:1 translation of com.fumbbl.ffb.server.skillbehaviour.mixed.DauntlessBehaviour (BB2020 +
+/// BB2025), its StepDauntless modifier (priority 2): the Dauntless roll, Blind Rage's re-roll of a
+/// failed one, the team re-roll offer, and the Indomitable dialog after a success (the choice is
+/// resolved by `IndomitableBehaviour`, priority 3). `bb2016.DauntlessBehaviour` is its own class.
+///
+/// The second Java modifier (StepDauntlessMultiple, the multi-block roll) is still in
+/// `step/mixed/multiblock/step_dauntless_multiple.rs`.
 use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
 use crate::model::step_modifier::StepModifierTrait;
-use crate::step::framework::StepId;
 use crate::skill_behaviour::registry::SkillRegistry;
-use ffb_model::enums::SkillId;
+use crate::step::action::block::step_dauntless::{DauntlessStatus, StepDauntlessHookState};
+use crate::step::framework::{StepAction, StepId, StepOutcome, StepParameter};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+use ffb_mechanics::mechanics::minimum_roll_dauntless;
+use ffb_model::enums::{ReRollSource, SkillId};
+use ffb_model::events::GameEvent;
+use ffb_model::model::game::Game;
+use ffb_model::model::property::named_properties::NamedProperties;
+use ffb_model::report::report_dauntless_roll::ReportDauntlessRoll;
+use ffb_model::util::rng::GameRng;
 
-/// Dauntless: can attempt to reduce the opponent ST for a block (multi-edition).
-///
-/// **This modifier is dead/unreachable code** (Phase AAH audit): it targets `StepId::Dauntless`,
-/// which no step ever dispatches through `dispatch::execute_step_hooks`. The real logic for both
-/// of Java's `DauntlessBehaviour` modifiers is ported directly into the step files instead — the
-/// same "direct-in-step" pattern already established for Wrestle/Stab/DumpOff/Bombardier:
-///
-/// - **Modifier 1 (single-block, priority 2)** → `step/action/block/step_dauntless.rs`: the
-///   die-roll/re-roll/Blind-Rage-silent-reroll logic, chained with Indomitable's own priority-3
-///   modifier (`IndomitableBehaviour.java`, also ported directly into that same file — Rust has
-///   no separate `IndomitableStepModifier`; see `skill_behaviour/mixed/indomitable_behaviour.rs`,
-///   itself dead for the same reason).
-/// - **Modifier 2 (multi-block)** → `step/mixed/multiblock/step_dauntless_multiple.rs`.
-///
-/// Left registered (harmless — Java's `StepModifier` shape is what registration validates against,
-/// not reachability) rather than deleted, matching the precedent set for Wrestle/Stab/DumpOff.
-///
-/// Mirrors Java `com.fumbbl.ffb.server.skillbehaviour.mixed.DauntlessBehaviour`.
 pub struct DauntlessBehaviour;
 
 impl DauntlessBehaviour {
     pub fn new() -> Self { Self }
 
-    /// Register DauntlessStepModifier into the given SkillBehaviourContainer, then insert
-    /// it into the SkillRegistry under SkillId::Dauntless.
-    ///
-    /// Java: DauntlessBehaviour constructor calls `registerModifier(new StepModifier<>() {...})`.
     pub fn register_into(registry: &mut SkillRegistry) {
         let mut sb = SbContainer::new();
         sb.register_step_modifier(Box::new(DauntlessStepModifier));
@@ -42,8 +35,7 @@ impl Default for DauntlessBehaviour {
     fn default() -> Self { Self::new() }
 }
 
-// ── DauntlessStepModifier ─────────────────────────────────────────────────────
-
+/// Java: `new StepModifier<StepDauntless, StepState>(2)`.
 pub struct DauntlessStepModifier;
 
 impl StepModifierTrait for DauntlessStepModifier {
@@ -51,45 +43,163 @@ impl StepModifierTrait for DauntlessStepModifier {
 
     fn priority(&self) -> i32 { 2 }
 
-    // Dead — real logic lives directly in step/action/block/step_dauntless.rs (see the module
-    // doc comment above). Kept as a no-op to avoid dead duplicate logic.
-    fn handle_execute_step(
-        &self,
-        _game: &mut ffb_model::model::game::Game,
-        _rng: &mut ffb_model::util::rng::GameRng,
-        _step_state: &mut dyn std::any::Any,
-    ) -> bool {
-        false
+    /// Java: handleExecuteStepHook(StepDauntless step, StepState state); returns stopProcessing.
+    fn handle_execute_step(&self, game: &mut Game, rng: &mut GameRng, step_state: &mut dyn std::any::Any) -> bool {
+        let hs = step_state.downcast_mut::<StepDauntlessHookState>().expect("StepDauntlessHookState");
+        execute(game, rng, hs)
     }
+}
+
+fn execute(game: &mut Game, rng: &mut GameRng, hs: &mut StepDauntlessHookState) -> bool {
+    let st = &mut hs.state;
+    let player_id = match game.acting_player.player_id.clone() {
+        Some(id) => id,
+        None => {
+            hs.outcome = Some(StepOutcome::next());
+            return false;
+        }
+    };
+    let mut outcome = StepOutcome::next();
+    let mut do_next_step = true;
+    let mut stop_processing = false;
+
+    // Java: if (state.status == null && hasSkill(actingPlayer, skill) && strengthInRange
+    //           && !state.usesSpecialAction())
+    if st.status.is_none() {
+        let re_rolled = st.re_rolled_action.as_deref() == Some("DAUNTLESS");
+        let eligible = re_rolled || {
+            let has_dauntless = game.player(&player_id)
+                .map(|p| p.has_skill(SkillId::Dauntless) && !p.used_skills.contains(&SkillId::Dauntless))
+                .unwrap_or(false);
+            has_dauntless && !st.uses_special_action()
+        };
+        // Java: actingPlayer.getStrength() -- raw strength, no modifiers.
+        let attacker_st = game.player(&player_id).map(|p| p.strength).unwrap_or(3);
+        // Java: game.getDefender().getStrengthWithModifiers().
+        let defender_st = game.defender_id.as_ref()
+            .and_then(|id| game.player(id))
+            .map(|p| p.strength_with_modifiers())
+            .unwrap_or(3);
+        let in_range = attacker_st < defender_st && attacker_st + 6 > defender_st;
+
+        if eligible && in_range {
+            // Java: if (reRolledAction == DAUNTLESS) { if (source == null || !useReRoll) doDauntless = false }
+            let mut do_roll = true;
+            if re_rolled {
+                match st.re_roll_source.clone() {
+                    Some(source_name) => {
+                        if !use_reroll(game, &ReRollSource::new(source_name.as_str()), &player_id, rng) {
+                            do_roll = false;
+                        }
+                    }
+                    None => do_roll = false,
+                }
+            }
+            if do_roll {
+                let min_roll = minimum_roll_dauntless(attacker_st, defender_st);
+                let mut roll = rng.d6();
+                let mut success = roll >= min_roll;
+                let mut events: Vec<GameEvent> = vec![GameEvent::DauntlessRoll {
+                    player_id: player_id.clone(),
+                    roll,
+                    success,
+                }];
+
+                // Java: if (!successful) { reRollSource = UtilCards.getUnusedRerollSource(actingPlayer,
+                //   DAUNTLESS); if (reRollSource != null) { report; roll again; report the re-roll } }
+                // Blind Rage is the only skill re-roll source for DAUNTLESS. Java never marks it used
+                // here, so it applies to every failed Dauntless roll.
+                if !success && !re_rolled {
+                    let has_blind_rage = game.player(&player_id)
+                        .map(|p| p.has_skill(SkillId::BlindRage) && !p.used_skills.contains(&SkillId::BlindRage))
+                        .unwrap_or(false);
+                    if has_blind_rage {
+                        // Java DauntlessBehaviour (mixed :81) uses the 6-arg constructor: no defender.
+                        game.report_list.add(ReportDauntlessRoll::new(
+                            Some(player_id.clone()), success, roll, min_roll, false, defender_st, None,
+                        ));
+                        roll = rng.d6();
+                        success = roll >= min_roll;
+                        st.re_rolled_action = Some("DAUNTLESS".into());
+                        st.re_roll_source = Some("Blind Rage".into());
+                        // Java: ReportReRoll(playerId, reRollSource, successful, minimumRoll).
+                        game.report_list.add(ffb_model::report::report_re_roll::ReportReRoll::new(
+                            Some(player_id.clone()),
+                            ReRollSource::new("Blind Rage"),
+                            success,
+                            min_roll,
+                        ));
+                        events.push(GameEvent::DauntlessRoll { player_id: player_id.clone(), roll, success });
+                    }
+                }
+
+                let reported_rerolled = st.re_rolled_action.as_deref() == Some("DAUNTLESS")
+                    && st.re_roll_source.is_some();
+                game.report_list.add(ReportDauntlessRoll::new(
+                    Some(player_id.clone()), success, roll, min_roll, reported_rerolled, defender_st, None,
+                ));
+                for event in events { outcome = outcome.with_event(event); }
+
+                if success {
+                    outcome = outcome.publish(StepParameter::SuccessfulDauntless(true));
+                    // Java: Skill indomitable = UtilCards.getUnusedSkillWithProperty(actingPlayer,
+                    //   canDoubleStrengthAfterDauntless); if (indomitable != null) { WAITING_FOR_SKILL_USE; dialog }
+                    let indomitable = game.player(&player_id)
+                        .filter(|p| p.has_skill(SkillId::Indomitable) && !p.used_skills.contains(&SkillId::Indomitable))
+                        .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_DOUBLE_STRENGTH_AFTER_DAUNTLESS));
+                    if let Some(skill) = indomitable {
+                        do_next_step = false;
+                        st.status = Some(DauntlessStatus::WaitingForSkillUse);
+                        let stop_turn_timer = game.active_team().players.iter().any(|p| p.id == player_id);
+                        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                            game,
+                            ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                                ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                                    player_id: Some(player_id.clone()),
+                                    skill: Some(skill),
+                                    minimum_roll: 0,
+                                    ..Default::default()
+                                },
+                            ),
+                            stop_turn_timer,
+                        );
+                        outcome = outcome.with_prompt(ffb_model::prompts::AgentPrompt::SkillUse {
+                            player_id: player_id.clone(),
+                            skill_id: skill as u16,
+                            skill_name: format!("{:?}", skill),
+                        });
+                    }
+                } else if !re_rolled && !reported_rerolled {
+                    // Java: `else if (!reRolled && askForReRollIfAvailable(...)) { doNextStep = false;
+                    // stopProcessing = true; }` -- `reRolled` is read after the Blind Rage re-roll.
+                    if let Some(prompt) = ask_for_reroll_if_available(game, "DAUNTLESS", min_roll, false) {
+                        st.re_rolled_action = Some("DAUNTLESS".into());
+                        st.re_roll_source = Some("TRR".into());
+                        do_next_step = false;
+                        stop_processing = true;
+                        outcome = outcome.with_prompt(prompt);
+                    }
+                }
+            }
+        }
+    }
+
+    outcome.action = if do_next_step { StepAction::NextStep } else { StepAction::Continue };
+    hs.outcome = Some(outcome);
+    stop_processing
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ffb_model::enums::Rules;
 
     #[test]
-    fn default_creates_instance_same_as_new() {
-        let _a = DauntlessBehaviour::new();
-        let _b = DauntlessBehaviour::default();
-    }
-
-    #[test]
-    fn register_into_adds_step_modifier() {
-        let mut reg = SkillRegistry::empty();
-        DauntlessBehaviour::register_into(&mut reg);
-        let sb = reg.get(SkillId::Dauntless).expect("Dauntless must be registered");
-        assert_eq!(sb.get_step_modifiers().len(), 1);
-    }
-
-    #[test]
-    fn step_modifier_applies_to_correct_step() {
-        let m = DauntlessStepModifier;
-        assert!(m.applies_to(StepId::Dauntless));
-    }
-
-    #[test]
-    fn step_modifier_does_not_apply_to_wrong_step() {
-        let m = DauntlessStepModifier;
-        assert!(!m.applies_to(StepId::BlockRoll));
+    fn bb2020_and_bb2025_register_this_class() {
+        for rules in [Rules::Bb2020, Rules::Bb2025] {
+            let reg = crate::skill_behaviour::registry::registry_for(rules);
+            let name = reg.get(SkillId::Dauntless).expect("registered").get_step_modifiers()[0].type_name();
+            assert!(name.contains("::mixed::dauntless_behaviour::"), "{rules:?}: {name}");
+        }
     }
 }

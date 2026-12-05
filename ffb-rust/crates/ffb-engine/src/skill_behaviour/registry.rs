@@ -151,6 +151,8 @@ impl SkillRegistry {
         WrestleBehaviour::register_into(&mut reg);
         // Mixed (shared logic across editions)
         DauntlessBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::mixed::indomitable_behaviour::IndomitableBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::mixed::blind_rage_behaviour::BlindRageBehaviour::register_into(&mut reg);
         // Stat increases: load-time PlayerModifiers (§M 2b(h)); +MA/+AV are the mixed classes.
         crate::skill_behaviour::bb2025::stat_increase_behaviours::AgilityIncreaseBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2025::stat_increase_behaviours::PassingIncreaseBehaviour::register_into(&mut reg);
@@ -237,6 +239,8 @@ impl SkillRegistry {
         TheBallistaBehaviour::register_into(&mut reg);
         // Mixed (shared logic across editions)
         DauntlessBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::mixed::indomitable_behaviour::IndomitableBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::mixed::blind_rage_behaviour::BlindRageBehaviour::register_into(&mut reg);
         // Stat increases: load-time PlayerModifiers (§M 2b(h)); +MA/+AV are the mixed classes.
         crate::skill_behaviour::bb2020::stat_increase_behaviours::AgilityIncreaseBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2020::stat_increase_behaviours::PassingIncreaseBehaviour::register_into(&mut reg);
@@ -277,7 +281,6 @@ impl SkillRegistry {
             stand_firm_behaviour::StandFirmBehaviour,
             wild_animal_behaviour::WildAnimalBehaviour,
         };
-        use crate::skill_behaviour::mixed::dauntless_behaviour::DauntlessBehaviour;
         let mut reg = Self::empty();
         // Common (all editions)
         HornsBehaviour::register_into(&mut reg);
@@ -308,8 +311,7 @@ impl SkillRegistry {
         SneakyGitBehaviour::register_into(&mut reg);
         StandFirmBehaviour::register_into(&mut reg);
         WildAnimalBehaviour::register_into(&mut reg);
-        // Mixed (shared logic across editions)
-        DauntlessBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2016::dauntless_behaviour::DauntlessBehaviour::register_into(&mut reg);
         // Stat increases: load-time PlayerModifiers (§M 2b(h)); BB2016 has its own four classes.
         crate::skill_behaviour::bb2016::stat_increase_behaviours::AgilityIncreaseBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::stat_increase_behaviours::ArmourIncreaseBehaviour::register_into(&mut reg);
@@ -452,7 +454,7 @@ mod tests {
     // + mixed MA/AV.
     fn bb2025_registry_has_thirty_nine_entries() {
         let reg = SkillRegistry::build_bb2025();
-        assert_eq!(reg.len(), 39, "BB2025 registry should have 39 registered skill entries (32 + Dodge + WatchOut + 5 stat increases)");
+        assert_eq!(reg.len(), 41, "BB2025 registry should have 41 registered skill entries (32 + Dodge + WatchOut + Indomitable + BlindRage + 5 stat increases)");
     }
 
     #[test]
@@ -462,9 +464,9 @@ mod tests {
     }
 
     #[test]
-    fn bb2020_registry_has_thirty_six_entries() {
+    fn bb2020_registry_has_thirty_eight_entries() {
         let reg = SkillRegistry::build_bb2020();
-        assert_eq!(reg.len(), 36, "BB2020 registry should have 36 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + UnchannelledFury + Swoop + ThrowTeamMate + Pass + AnimalSavagery + 5 stat increases)");
+        assert_eq!(reg.len(), 38, "BB2020 registry should have 38 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + UnchannelledFury + Swoop + ThrowTeamMate + Pass + AnimalSavagery + Indomitable + BlindRage + 5 stat increases)");
     }
 
     #[test]
