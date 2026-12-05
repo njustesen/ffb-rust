@@ -426,6 +426,24 @@ mod tests {
         assert!(game.report_list.has_report(ReportId::PASS_ROLL));
     }
 
+    /// Java PassBehaviour(bb2025) :152-157 reports every rolled die (`doRoll`); the engine's event
+    /// channel must carry one PassRoll per report, the prompt-returning re-roll offer included
+    /// (EVENTS red elf_sk bb2025 seed 1000620: two passRoll reports, no event).
+    #[test]
+    fn every_rolled_hmp_die_emits_a_pass_roll_event() {
+        let is_pass_roll = |e: &ffb_model::events::GameEvent| matches!(e, ffb_model::events::GameEvent::PassRoll { .. });
+        let mut game = make_game_with_thrower(2);
+        let mut step = StepHailMaryPass::new("fail".into());
+        step.roll = 5;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.events.iter().filter(|e| is_pass_roll(e)).count(), 1, "an inaccurate HMP");
+        let (mut game, mut step) = fumbled_hmp_with_pass_thrower();
+        let out = step.start(&mut game, &mut GameRng::new(7));
+        assert_eq!(out.action, StepAction::Continue, "waits on the Pass re-roll offer");
+        assert_eq!(out.events.iter().filter(|e| is_pass_roll(e)).count(), 1,
+            "the fumbled roll's event travels with the re-roll prompt");
+    }
+
     #[test]
     fn fumble_roll_emits_pass_roll_report() {
         use ffb_model::report::report_id::ReportId;

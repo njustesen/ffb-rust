@@ -8,6 +8,7 @@ use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
 use crate::skill_behaviour::registry::SkillRegistry;
 use crate::step::bb2025::pass::step_hail_mary_pass::*;
 use ffb_model::enums::{PassOutcome, PassingDistance, ReRollSource, SkillId};
+use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
 use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::util::rng::GameRng;
@@ -175,11 +176,27 @@ impl StepHailMaryPassState {
         // result, true, statBased))` — written under `doRoll`, BEFORE the fumble re-roll
         // cascade, so a fumble that is then re-rolled reports BOTH rolls. Rust wrote one report
         // after the cascade with no distance/result/modifiers (elf bb2025 seed 5).
+        // The engine's event channel for that report: one GameEvent::PassRoll per rolled die, as
+        // StepPass and the bb2016 hook emit. Missing, a Hail Mary's passRoll reports had no event
+        // (EVENTS red, elf_sk bb2025 seed 1000620: java reports 2, rust events 0).
+        let mut roll_event: Option<GameEvent> = None;
         if do_roll {
             use ffb_mechanics::pass_result::PassResult as PR;
             let state_result = if raw_result == PR::ACCURATE { PR::INACCURATE } else { raw_result };
             let re_rolled = self.re_rolled_action.as_deref() == Some(REROLLED_ACTION_PASS)
                 && self.re_roll_source.is_some();
+            roll_event = Some(GameEvent::PassRoll {
+                player_id: game.thrower_id.clone().unwrap_or_default(),
+                target: self.minimum_roll,
+                distance: PassingDistance::LongBomb,
+                roll: self.roll,
+                result: if matches!(state_result, PR::FUMBLE | PR::SAVED_FUMBLE) {
+                    PassOutcome::Fumble
+                } else {
+                    PassOutcome::Inaccurate
+                },
+                rerolled: re_rolled,
+            });
             game.report_list.add(ReportPassRoll::new(
                 game.thrower_id.clone(),
                 state_result == PR::INACCURATE, // Java: ACCURATE || (hailMary && INACCURATE)
@@ -240,13 +257,13 @@ impl StepHailMaryPassState {
                         ),
                         stop,
                     );
-                    return StepOutcome::cont().with_prompt(
+                    return with_roll_event(StepOutcome::cont().with_prompt(
                         ffb_model::prompts::AgentPrompt::SkillUse {
                             player_id: game.thrower_id.clone().unwrap_or_default(),
                             skill_id: skill_id as u16,
                             skill_name: source.name.clone(),
                         },
-                    );
+                    ), roll_event);
                 }
             }
             // Java bb2025 PassBehaviour: askForReRollIfAvailable(gameState, actingPlayer, PASS,
@@ -255,7 +272,7 @@ impl StepHailMaryPassState {
             if let Some(prompt) = ask_for_reroll_if_available(game, REROLLED_ACTION_PASS, self.minimum_roll, false) {
                 self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
                 self.re_roll_source = Some("TRR".into());
-                return StepOutcome::cont().with_prompt(prompt);
+                return with_roll_event(StepOutcome::cont().with_prompt(prompt), roll_event);
             }
         }
 
@@ -291,11 +308,11 @@ impl StepHailMaryPassState {
                             ),
                             stop,
                         );
-                        return StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::SkillUse {
+                        return with_roll_event(StepOutcome::cont().with_prompt(ffb_model::prompts::AgentPrompt::SkillUse {
                             player_id: thrower_id,
                             skill_id: safe_pass as u16,
                             skill_name: format!("{:?}", safe_pass),
-                        });
+                        }), roll_event);
                     }
                     Some(false) => self.saved_fumble = false,
                     Some(true) => {
@@ -374,10 +391,19 @@ impl StepHailMaryPassState {
             // Java bb2020 StepMissedPass reads PassState.result; Rust hands it over as a parameter.
             out
         };
-        match dont_drop_fumble {
+        let out = match dont_drop_fumble {
             Some(d) => out.publish(StepParameter::DontDropFumble(d)),
             None => out,
-        }
+        };
+        with_roll_event(out, roll_event)
+    }
+}
+
+/// Attach the hook's PassRoll event (if this entry rolled) to whichever outcome it returns.
+fn with_roll_event(out: StepOutcome, roll_event: Option<GameEvent>) -> StepOutcome {
+    match roll_event {
+        Some(ev) => out.with_event(ev),
+        None => out,
     }
 }
 

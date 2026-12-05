@@ -1611,6 +1611,16 @@ impl Agent for RandomAgent {
             // activation (BB2016 Tentacles reads it), the Diving Tackle prompt names its mode, and
             // Pick-me-up selects in coordinate order because both engines' candidate lists are
             // hash-set ordered. Every other mode below still declines with an empty selection.
+            // R3.2b: the bb2020 / bb2025 "which declared diver tries" choice (DIVING_CATCH, min 1).
+            // It only arises once divers were declared, which only `--coverage-bias` does (the
+            // SwarmingPlayers arm); then take the first in list order, zero draws, as
+            // ParityRunner's PLAYER_CHOICE arm does.
+            Some(AgentPrompt::PlayerChoice { eligible_players, .. })
+                if crate::agent::heuristic_agent::coverage_bias() > 0.0
+                    && is_dialog_mode(gs, "divingCatch") =>
+            {
+                Action::SelectPlayer { player_id: eligible_players.first().cloned().unwrap_or_default() }
+            }
             Some(AgentPrompt::PlayerChoice { .. }) => {
                 Action::SelectPlayer { player_id: String::new() }
             }
@@ -1860,7 +1870,17 @@ impl Agent for RandomAgent {
             // and still advances. The agent previously answered Acknowledge (and EndTurn) which the step
             // ignores → the prompt re-fired forever (slann seed 3 half-2 kickoff: NO_PROGRESS → rust=None).
             // Decline like Java's ParityRunner (same pattern as the dark_elf PlayerChoice decline).
-            Some(AgentPrompt::SwarmingPlayers { .. }) => Action::SelectPlayer { player_id: String::new() },
+            // R3.2b: under `--coverage-bias` declare the first eligible diver (the list is sorted
+            // by player number in both engines, `findDivingCatchers`), zero draws, so Diving Catch
+            // runs; ParityRunner's PLAYER_CHOICE arm does the same for DECLARE_DIVING_CATCH and the
+            // bb2016 DIVING_CATCH dialog.
+            Some(AgentPrompt::SwarmingPlayers { eligible_players, .. }) => Action::SelectPlayer {
+                player_id: if crate::agent::heuristic_agent::coverage_bias() > 0.0 {
+                    eligible_players.first().cloned().unwrap_or_default()
+                } else {
+                    String::new()
+                },
+            },
             // Bomb re-throw window (TurnMode Bomb*). StepInitPassing.executeStep returns
             // immediately while the thrower is unset, so a decline CANNOT advance the step --
             // EndTurn and deselect both set their flag and are swallowed by that early return.
@@ -2005,6 +2025,14 @@ pub(crate) fn player_action_to_pac(pa: &PlayerAction) -> PlayerActionChoice {
         | PlayerAction::ViciousVines | PlayerAction::Chomp
         | PlayerAction::Incorporeal | PlayerAction::Forgo => PlayerActionChoice::Move,
     }
+}
+
+/// Is the open dialog a player choice in this mode (`PlayerChoiceMode.getName()`)? ParityRunner
+/// reads `DialogPlayerChoiceParameter.getPlayerChoiceMode()` from the same dialog.
+fn is_dialog_mode(gs: &GameState, mode_name: &str) -> bool {
+    matches!(&gs.game.dialog_parameter,
+        Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(p))
+            if p.player_choice_mode.as_deref() == Some(mode_name))
 }
 
 /// §Q3.2: the coverage spell target — the opposing team's player on the pitch with the smallest

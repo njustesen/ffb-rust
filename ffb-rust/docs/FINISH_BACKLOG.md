@@ -373,6 +373,18 @@ cards, option switches), with the mechanic counted in both engines.
   - [ ] **R3.2b Branches still missing**: Leader / Mascot / Pro / Consummate as the re-roll
     taken, Blood Lust, Diving Catch, Piling On / Pile Driver declined, touchback choice, the
     dump-off answered as a client would, Secure the Ball.
+  - [x] **R3.2d Diving Catch** (2026-12-05): under `--coverage-bias` both agents declare the
+    first eligible diver (player-nr order in both engines) and pick the first when two divers
+    remain. The engine's CLIENT_PLAYER_CHOICE handler in bb2020 / bb2025 StepCatchScatterThrowIn
+    is now Java's `:143-164`: every selected id is added, and when both teams declare the ACTING
+    team controls (`:158`; Rust kept home). Found on the way: the bb2020 / bb2025 Hail Mary hook
+    (PassBehaviour) reported each roll but emitted no `GameEvent::PassRoll` (EVENTS red elf_sk
+    bb2025 seed 1000620); fixed like bb2016's hook. Tests
+    `diving_catch_both_teams_declare_acting_team_controls` (×2),
+    `every_rolled_hmp_die_emits_a_pass_roll_event`. Gate with the bias on: 80/80 (slann × 3,
+    elf_sk, slann_sk, halfling_sk, elf bb2020 / bb2025), Diving Catch fired in 15 games in all
+    three editions; seed 1000620 green. Left open: the bb2016 step shows no DIVING_CATCH
+    dialog to the GUI (Java `:329-333` `showDialog`), R5.2.
   - [x] **R3.2c E13** (2026-12-05): both heuristics drop a Throw / Kick Team-Mate from a
     player's live actions when the contract's target pick has nobody (standing, adjacent,
     `canBeThrown`): Rust `has_team_mate_to_throw`, Java `eligibleFor` over the new

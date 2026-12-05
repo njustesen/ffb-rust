@@ -2248,6 +2248,15 @@ public class ParityRunner {
                             if (p != null) picks.add(p);
                         }
                         selection = picks.toArray(new Player[0]);
+                    } else if ((mode == PlayerChoiceMode.DECLARE_DIVING_CATCH
+                            || mode == PlayerChoiceMode.DIVING_CATCH)
+                            && com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                            && pids != null && pids.length > 0) {
+                        // R3.2b: under --coverage-bias declare (and then pick) the first diver in the
+                        // dialog's order (findDivingCatchers sorts by player nr), zero draws, so Diving
+                        // Catch runs; random_agent.rs SwarmingPlayers / divingCatch arms mirror it.
+                        Player<?> diver = game.getPlayerById(pids[0]);
+                        selection = (diver != null) ? new Player[]{ diver } : new Player[0];
                     } else if ((mode == PlayerChoiceMode.ANIMAL_SAVAGERY
                             || mode == PlayerChoiceMode.BLACK_INK) && pids != null && pids.length > 0) {
                         // Animal Savagery is MANDATORY (min=1, max=1): a confused player with ≥2

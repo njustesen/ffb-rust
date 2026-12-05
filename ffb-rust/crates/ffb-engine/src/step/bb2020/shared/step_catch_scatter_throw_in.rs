@@ -145,28 +145,15 @@ impl Step for StepCatchScatterThrowIn {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
-            Action::SelectPlayer {player_id } => {
-                match self.phase {
-                    DivingCatchPhase::AskHome => {
-                        if !player_id.is_empty() {
-                            self.diving_catchers.push(player_id.clone());
-                            self.diving_catch_control_team = Some(game.team_home.id.clone());
-                        }
-                        self.phase = DivingCatchPhase::AskAway;
-                    }
-                    DivingCatchPhase::AskAway => {
-                        if !player_id.is_empty() {
-                            self.diving_catchers.push(player_id.clone());
-                            if self.diving_catch_control_team.is_none() {
-                                self.diving_catch_control_team = Some(game.team_away.id.clone());
-                            }
-                        }
-                        self.phase = DivingCatchPhase::Process;
-                    }
-                    DivingCatchPhase::Process => {
-                        self.catcher_id = Some(player_id.clone());
-                    }
-                }
+            // Java handleCommand CLIENT_PLAYER_CHOICE (`bb2020/shared/StepCatchScatterThrowIn:143-164`):
+            // the agents answer with one id (empty = none), the GUI with the whole selection.
+            Action::SelectPlayer { player_id } => {
+                let selected: Vec<String> =
+                    if player_id.is_empty() { Vec::new() } else { vec![player_id.clone()] };
+                self.handle_player_choice(selected, game);
+            }
+            Action::PlayerChoice { player_ids, .. } => {
+                self.handle_player_choice(player_ids.clone(), game);
             }
             Action::UseSkill { skill_id: _, use_skill } => {
                 // Java: if skill hasProperty grantsCatchBonusToReceiver → evaluate=true
@@ -811,6 +798,38 @@ impl StepCatchScatterThrowIn {
         crate::util::util_server_cards::UtilServerCards::deactivate_while_holding_ball(game);
     }
 
+    /// Java handleCommand, case CLIENT_PLAYER_CHOICE (`bb2020/shared/StepCatchScatterThrowIn:143-164`).
+    /// Both teams declaring leaves control with the ACTING team (`:158`), not the home team.
+    fn handle_player_choice(&mut self, selected: Vec<String>, game: &Game) {
+        match self.phase {
+            DivingCatchPhase::AskHome => {
+                let any = !selected.is_empty();
+                self.diving_catchers.extend(selected);
+                self.phase = DivingCatchPhase::AskAway;
+                if any {
+                    self.diving_catch_control_team = Some(game.team_home.id.clone());
+                }
+            }
+            DivingCatchPhase::AskAway => {
+                let any = !selected.is_empty();
+                self.diving_catchers.extend(selected);
+                self.phase = DivingCatchPhase::Process;
+                if any {
+                    self.diving_catch_control_team = Some(if self.diving_catch_control_team.is_none() {
+                        game.team_away.id.clone()
+                    } else if game.home_playing {
+                        game.team_home.id.clone()
+                    } else {
+                        game.team_away.id.clone()
+                    });
+                }
+            }
+            DivingCatchPhase::Process => {
+                self.catcher_id = selected.into_iter().next();
+            }
+        }
+    }
+
     /// Java: divingCatch(pCoordinate) — 3-phase ASK_HOME → ASK_AWAY → PROCESS.
     ///
     /// Shows dialogs for each team with DivingCatch-skilled adjacent players.
@@ -1348,6 +1367,24 @@ mod tests {
 
         step.handle_command(&Action::SelectPlayer {player_id: "".into() }, &mut game, &mut GameRng::new(0));
         assert_eq!(step.phase, DivingCatchPhase::Process);
+    }
+
+    /// Java `bb2020/shared/StepCatchScatterThrowIn:147-163`: every selected diver is added, and
+    /// when BOTH teams declare, control passes to the acting team (`:158`) -- Rust kept home.
+    #[test]
+    fn diving_catch_both_teams_declare_acting_team_controls() {
+        let mut game = make_game();
+        game.home_playing = false;
+        let mut step = StepCatchScatterThrowIn::new();
+        step.handle_player_choice(vec!["h1".into(), "h2".into()], &game);
+        assert_eq!(step.diving_catchers, vec!["h1".to_string(), "h2".to_string()]);
+        assert_eq!(step.diving_catch_control_team.as_deref(), Some(game.team_home.id.as_str()));
+        step.handle_player_choice(vec!["a1".into()], &game);
+        assert_eq!(step.phase, DivingCatchPhase::Process);
+        assert_eq!(step.diving_catch_control_team.as_deref(), Some(game.team_away.id.as_str()),
+            "both declared, away acting: the acting team controls");
+        step.handle_player_choice(vec!["a1".into()], &game);
+        assert_eq!(step.catcher_id.as_deref(), Some("a1"));
     }
 
     // ── scatter_ball / bounce_ball tests ─────────────────────────────────────────
