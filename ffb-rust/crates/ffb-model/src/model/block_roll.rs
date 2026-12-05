@@ -41,6 +41,56 @@ impl Default for BlockRoll {
 }
 
 impl BlockRoll {
+    /// Java `BlockRoll.initFrom(IFactorySource, JsonValue)` (:167-188).
+    pub fn init_from(&mut self, json: &serde_json::Value) -> Result<(), String> {
+        use crate::factory::re_roll_source_factory::ReRollSourceFactory;
+        use crate::util::java_json as jj;
+        let obj = jj::to_json_object(json)?;
+        self.target_id = jj::get_string(obj, "playerId")?;
+        self.successful_dauntless = jj::get_boolean(obj, "successfulDauntless")?;
+        self.nr_of_dice = jj::get_int(obj, "nrOfDice")?;
+        self.block_roll = jj::get_int_array(obj, "blockRoll")?.unwrap_or_default();
+        self.selected_index = jj::get_int(obj, "selectedIndex")?;
+        self.own_choice = jj::get_boolean(obj, "isOwnChoice")?;
+        self.old_player_state = jj::get_player_state(obj, "playerStateOld")?;
+        self.id = jj::get_int(obj, "blockRollId")?;
+        if let Some(values) = jj::get_array(obj, "reRollSources")? {
+            for v in values {
+                if let Some(src) = v.as_str().and_then(ReRollSourceFactory::for_name_shared) {
+                    self.re_roll_sources.insert(src.clone());
+                }
+            }
+        }
+        self.re_roll_dice_indexes = jj::get_int_array(obj, "reRolledDice")?.unwrap_or_default();
+        self.pro_index = jj::get_int(obj, "proIndex")?;
+        // toPrimitive(Boolean): null -> false.
+        self.double_target_strength = jj::get_boolean_object(obj, "doubleTargetStrength")?.unwrap_or(false);
+        Ok(())
+    }
+
+    /// Java `BlockRoll.toJsonValue()` (:191-208). Java's `blockRoll` is null until rolled (written
+    /// as null here when empty); `reRollSources` is a HashSet whose order Java does not fix, written
+    /// in name order.
+    pub fn to_json_value(&self) -> serde_json::Value {
+        use crate::util::java_json as jj;
+        use serde_json::Value;
+        let mut o = serde_json::Map::new();
+        o.insert("playerId".into(), jj::string_or_null(self.target_id.as_deref()));
+        o.insert("successfulDauntless".into(), Value::Bool(self.successful_dauntless));
+        o.insert("nrOfDice".into(), Value::from(self.nr_of_dice));
+        o.insert("blockRoll".into(), if self.block_roll.is_empty() { Value::Null } else { jj::int_array_or_null(Some(&self.block_roll)) });
+        o.insert("selectedIndex".into(), Value::from(self.selected_index));
+        o.insert("isOwnChoice".into(), Value::Bool(self.own_choice));
+        o.insert("playerStateOld".into(), jj::player_state_or_null(self.old_player_state.map(|s| s.0 as i32)));
+        o.insert("blockRollId".into(), Value::from(self.id));
+        let mut names: Vec<&str> = self.re_roll_sources.iter().map(|s| s.name.as_str()).collect();
+        names.sort();
+        o.insert("reRollSources".into(), Value::Array(names.into_iter().map(Value::from).collect()));
+        o.insert("reRolledDice".into(), jj::int_array_or_null(Some(&self.re_roll_dice_indexes)));
+        o.insert("proIndex".into(), Value::from(self.pro_index));
+        o.insert("doubleTargetStrength".into(), Value::Bool(self.double_target_strength));
+        Value::Object(o)
+    }
     pub fn new_with(target_id: impl Into<PlayerId>, old_player_state: Option<PlayerState>, id: i32) -> Self {
         BlockRoll { target_id: Some(target_id.into()), old_player_state, id, ..Default::default() }
     }
