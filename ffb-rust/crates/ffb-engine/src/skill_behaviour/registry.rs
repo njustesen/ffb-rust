@@ -215,6 +215,7 @@ impl SkillRegistry {
         crate::skill_behaviour::bb2020::throw_team_mate_behaviour::ThrowTeamMateBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2020::pass_behaviour::PassBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2020::animal_savagery_behaviour::AnimalSavageryBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2020::swarming_behaviour::SwarmingBehaviour::register_into(&mut reg);
         UnchannelledFuryBehaviour::register_into(&mut reg);
         // Java has its own `skillbehaviour/bb2020/SneakyGitBehaviour` (@RulesCollection BB2020)
         // whose StepEjectPlayer modifier is byte-identical to the BB2025 one — it is the ONLY
@@ -314,6 +315,7 @@ impl SkillRegistry {
         crate::skill_behaviour::bb2016::dauntless_behaviour::DauntlessBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::dodge_behaviour::DodgeBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::leap_behaviour::LeapBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2016::swarming_behaviour::SwarmingBehaviour::register_into(&mut reg);
         // Stat increases: load-time PlayerModifiers (§M 2b(h)); BB2016 has its own four classes.
         crate::skill_behaviour::bb2016::stat_increase_behaviours::AgilityIncreaseBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::stat_increase_behaviours::ArmourIncreaseBehaviour::register_into(&mut reg);
@@ -460,15 +462,15 @@ mod tests {
     }
 
     #[test]
-    fn bb2016_registry_has_thirty_three_entries() {
+    fn bb2016_registry_has_thirty_four_entries() {
         let reg = SkillRegistry::build_bb2016();
-        assert_eq!(reg.len(), 33, "BB2016 registry should have 33 registered skill entries (20 + Catch + MonstrousMouth + 4 stat increases + SneakyGit + DivingTackle + Swoop + ThrowTeamMate + Pass + Dodge + Leap, Java's bb2016 classes)");
+        assert_eq!(reg.len(), 34, "BB2016 registry should have 34 registered skill entries (20 + Catch + MonstrousMouth + 4 stat increases + SneakyGit + DivingTackle + Swoop + ThrowTeamMate + Pass + Dodge + Leap + Swarming, Java's bb2016 classes)");
     }
 
     #[test]
-    fn bb2020_registry_has_thirty_eight_entries() {
+    fn bb2020_registry_has_thirty_nine_entries() {
         let reg = SkillRegistry::build_bb2020();
-        assert_eq!(reg.len(), 38, "BB2020 registry should have 38 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + UnchannelledFury + Swoop + ThrowTeamMate + Pass + AnimalSavagery + Indomitable + BlindRage + 5 stat increases)");
+        assert_eq!(reg.len(), 39, "BB2020 registry should have 39 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + UnchannelledFury + Swoop + ThrowTeamMate + Pass + AnimalSavagery + Indomitable + BlindRage + Swarming + 5 stat increases)");
     }
 
     #[test]

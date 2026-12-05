@@ -7,8 +7,6 @@ use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
 use ffb_model::util::util_player::UtilPlayer;
 use crate::action::Action;
-use crate::mechanic::mixed::setup_mechanic::SetupMechanic;
-use crate::mechanic::setup_mechanic::SetupMechanic as SetupMechanicTrait;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::util::util_server_setup::UtilServerSetup;

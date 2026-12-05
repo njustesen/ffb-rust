@@ -19,6 +19,7 @@ pub mod sneaky_git_behaviour;
 pub mod stab_behaviour;
 pub mod stand_firm_behaviour;
 pub mod stat_increase_behaviours;
+pub mod swarming_behaviour;
 pub mod swoop_behaviour;
 pub mod throw_team_mate_behaviour;
 pub mod take_root_behaviour;

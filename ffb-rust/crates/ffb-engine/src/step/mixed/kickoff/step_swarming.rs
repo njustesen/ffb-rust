@@ -1,14 +1,8 @@
-use ffb_model::enums::{TurnMode, SkillId, PS_PRONE, PS_RESERVE};
-use ffb_model::model::SpecialRule;
-use ffb_model::report::bb2025::report_swarming_roll::ReportSwarmingRoll;
+use ffb_model::enums::{TurnMode, SkillId};
 use ffb_model::report::report_id::ReportId;
-use ffb_model::types::FieldCoordinateBounds;
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
-use ffb_model::util::util_player::UtilPlayer;
 use crate::action::Action;
-use crate::mechanic::mixed::setup_mechanic::SetupMechanic;
-use crate::mechanic::setup_mechanic::SetupMechanic as SetupMechanicTrait;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::util::util_server_setup::UtilServerSetup;
@@ -30,11 +24,10 @@ use crate::util::util_server_setup::UtilServerSetup;
 ///     - Roll for swarming players (Java: `DiceRoller.rollSwarmingPlayers()` = d6).
 ///     - Set TurnMode::Swarming, push self back onto stack, show dialog.
 ///
-/// `checkSetup`, `pinPlayersInTacklezones`, the `leave()` path, and error dialog
-/// are TODO stubs. The TurnMode transition and reserve-detection are implemented.
-///
-/// Mirrors Java `com.fumbbl.ffb.server.step.bb2025.kickoff.StepSwarming`.
-pub struct StepSwarming {
+/// Mirrors Java `com.fumbbl.ffb.server.step.mixed.kickoff.StepSwarming` (bb2016, bb2020); the
+/// hook is the edition's SwarmingBehaviour (`skill_behaviour/bb2020/swarming_behaviour.rs`, with
+/// the bb2016 class calling the same body).
+pub struct StepSwarmingState {
     /// Java: state.status — not yet ported (ActionStatus enum).
     pub status: Option<String>,
     /// Java: state.endTurn — set true when CLIENT_END_TURN arrives.
@@ -50,7 +43,7 @@ pub struct StepSwarming {
     pub team_id: Option<String>,
 }
 
-impl StepSwarming {
+impl StepSwarmingState {
     pub fn new() -> Self {
         Self {
             status: None,
@@ -60,6 +53,44 @@ impl StepSwarming {
             allowed_amount: 0,
             team_id: None,
         }
+    }
+}
+
+impl Default for StepSwarmingState {
+    fn default() -> Self { Self::new() }
+}
+
+/// Java mixed `StepSwarming`: holds the state, read and written by the edition's SwarmingBehaviour.
+pub struct StepSwarming {
+    pub state: StepSwarmingState,
+}
+
+impl std::ops::Deref for StepSwarming {
+    type Target = StepSwarmingState;
+    fn deref(&self) -> &StepSwarmingState { &self.state }
+}
+
+impl std::ops::DerefMut for StepSwarming {
+    fn deref_mut(&mut self) -> &mut StepSwarmingState { &mut self.state }
+}
+
+/// What the hooks see: the step's state, and the outcome they decide.
+pub struct StepSwarmingHookState {
+    pub state: StepSwarmingState,
+    pub outcome: Option<StepOutcome>,
+}
+
+impl StepSwarming {
+    pub fn new() -> Self {
+        Self { state: StepSwarmingState::new() }
+    }
+
+    /// Java: `getGameState().executeStepHooks(this, state)`.
+    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut hs = StepSwarmingHookState { state: std::mem::take(&mut self.state), outcome: None };
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::Swarming, &mut hs);
+        self.state = hs.state;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -99,245 +130,6 @@ impl Step for StepSwarming {
     }
 }
 
-impl StepSwarming {
-    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        if game.turn_mode == TurnMode::Swarming {
-            // Second entry: coach has submitted their swarming placement.
-            if self.end_turn {
-                self.end_turn = false;
-                // Count active on-pitch swarming players (those not in box).
-                let placed = if let Some(ref team_id) = self.team_id {
-                    let team = if game.team_home.id == *team_id { &game.team_home } else { &game.team_away };
-                    team.players.iter().filter(|p| {
-                        game.field_model.player_coordinate(&p.id)
-                            .map(|c| FieldCoordinateBounds::FIELD.is_in_bounds(c))
-                            .unwrap_or(false)
-                            && game.field_model.player_state(&p.id)
-                                   .map(|s| s.is_active())
-                                   .unwrap_or(false)
-                    }).count() as i32
-                } else {
-                    0
-                };
-
-                let allowed = self.allowance(game);
-                if placed > allowed {
-                    // Java: showDialog(new DialogSwarmingErrorParameter(allowed, placedSwarmingPlayers), false)
-                    // -- `state.rolledAmount` (bb2025), `state.allowedAmount` (bb2016/bb2020).
-                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-                        game,
-                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::SwarmingError(
-                            ffb_model::dialog::dialog_swarming_error_parameter::DialogSwarmingErrorParameter {
-                                allowed,
-                                actual: placed,
-                            },
-                        ),
-                        false,
-                    );
-                    return StepOutcome::cont().with_prompt(self.placement_prompt(game));
-                }
-
-                // Java bb2025: `mechanic.checkSetup(gameState, isHomePlaying, rolledAmount)` with the
-                // EDITION's SetupMechanic (§Q2.5b: this called the mixed one without the swarmers,
-                // which rejects a team over eleven). bb2016/bb2020 SwarmingBehaviour run no setup
-                // check: within the allowance they leave.
-                // Java leave(): pop the step, NEXT_STEP.
-                self.leave(game, placed);
-                return StepOutcome::next();
-            }
-            return StepOutcome::cont().with_prompt(self.placement_prompt(game));
-        }
-
-        // First entry.
-
-        // Java: if !handleReceivingTeam → gameState.setKickingSwarmers(0)
-        if !self.handle_receiving_team {
-            game.kicking_swarmers = 0;
-        }
-
-        // Determine the swarming team.
-        let team_id = self.swarming_team_id(game);
-        self.team_id = Some(team_id.clone());
-
-        // EDITION TWINS DIFFER on how a swarming team is RECOGNISED, and this file is live for
-        // every edition:
-        //   bb2025 `StepSwarming`      -> team.getSpecialRules().contains(SWARMING), reserves by
-        //                                 the LINEMAN keyword;
-        //   bb2020/bb2016 `SwarmingBehaviour` -> a SKILL behaviour: UtilCards.hasSkill(player, skill).
-        // bb2020 rosters carry NO `special_rules` field at all, so the bb2025 gate below was always
-        // false there and bb2020 never swarmed -- snotling bb2020 diverged at the KICKOFF of every
-        // seed (0/100), because Java spent two d3s on `rollSwarmingPlayers` that Rust never spent,
-        // and the kickoff-result roll then read the next pair of dice (4+2=6 Cheering Fans in Rust
-        // against 5+2=7 Brilliant Coaching in Java).
-        let team = if game.team_home.id == team_id { &game.team_home } else { &game.team_away };
-        let is_swarming_team = team.players.iter().any(|p| p.has_skill(SkillId::Swarming));
-        if !is_swarming_team {
-            return StepOutcome::next();
-        }
-        // Java: partitions the team's players into playersOnPitch (FIELD bounds) and,
-        // for players in the RESERVE box, playersReserveNoSwarming (non-LINEMAN
-        // reserves) vs. hasSwarmingReserves (any LINEMAN reserve).
-        let mut has_swarming_reserves = false;
-        let mut players_on_pitch: Vec<String> = Vec::new();
-        let mut players_reserve_no_swarming: Vec<String> = Vec::new();
-        // Java bb2020 SwarmingBehaviour: `limitingAmount = swarmersOnPitch` (Swarming players
-        // already on the field cap how many may swarm on).
-        let mut swarmers_on_pitch = 0;
-        for p in &team.players {
-            let coord = game.field_model.player_coordinate(&p.id);
-            if coord.map(|c| FieldCoordinateBounds::FIELD.is_in_bounds(c)).unwrap_or(false) {
-                if p.has_skill(SkillId::Swarming) {
-                    swarmers_on_pitch += 1;
-                }
-                players_on_pitch.push(p.id.clone());
-            } else if game.field_model.player_state(&p.id).map(|s| s.base() == PS_RESERVE).unwrap_or(false) {
-                // bb2025 keys the reserve on the LINEMAN keyword; the bb2016/bb2020 behaviour
-                // keys it on the Swarming SKILL itself.
-                let counts_as_swarmer = p.has_skill(SkillId::Swarming);
-                if counts_as_swarmer {
-                    has_swarming_reserves = true;
-                } else {
-                    players_reserve_no_swarming.push(p.id.clone());
-                }
-            }
-        }
-
-        if !has_swarming_reserves {
-            return StepOutcome::next();
-        }
-
-        // Java: deactivate all on-pitch players, and set non-lineman reserves to PRONE.
-        for pid in &players_on_pitch {
-            if let Some(state) = game.field_model.player_state(pid) {
-                game.field_model.set_player_state(pid, state.change_active(false));
-            }
-        }
-        for pid in &players_reserve_no_swarming {
-            if let Some(state) = game.field_model.player_state(pid) {
-                game.field_model.set_player_state(pid, state.change_base(PS_PRONE));
-            }
-        }
-
-        // Flip home_playing if we are handling the receiving team.
-        if self.handle_receiving_team {
-            game.home_playing = !game.home_playing;
-        }
-
-        game.set_turn_mode(TurnMode::Swarming);
-
-        // Java `DiceRoller.rollSwarmingPlayers()` is `rollDice(3)` -- a d3 in EVERY edition. This
-        // read d6, so even where the step did fire it consumed the wrong die.
-        self.rolled_amount = rng.d3();
-        // Java bb2016 `allowedAmount = roll`; bb2020 `allowedAmount = min(limitingAmount, roll)`.
-        self.allowed_amount = if game.rules == ffb_model::enums::Rules::Bb2020 {
-            swarmers_on_pitch.min(self.rolled_amount)
-        } else {
-            self.rolled_amount
-        };
-
-        // The report differs per edition, and BB2016/BB2020 run this shared step:
-        //   bb2025 StepSwarming:     new ReportSwarmingRoll(teamId, rolledAmount)
-        //   bb2020 SwarmingBehaviour: new ReportSwarmingRoll(teamId, allowedAmount = min(limit, rolled),
-        //                                                    rolledAmount, limitingAmount)
-        //   bb2016 SwarmingBehaviour: new ReportSwarmingRoll(teamId, allowedAmount = rolled, -1, -1)
-        match game.rules {
-            ffb_model::enums::Rules::Bb2020 => game.report_list.add(
-                ffb_model::report::mixed::report_swarming_roll::ReportSwarmingRoll::new(
-                    Some(team_id.clone()), swarmers_on_pitch.min(self.rolled_amount), self.rolled_amount, swarmers_on_pitch)),
-            // bb2016 SwarmingBehaviour (the other edition of this mixed step)
-            _ => game.report_list.add(
-                ffb_model::report::mixed::report_swarming_roll::ReportSwarmingRoll::new(
-                    Some(team_id.clone()), self.rolled_amount, -1, -1)),
-        }
-
-        self.end_turn = false;
-        // Java bb2020 SwarmingBehaviour: `if (allowedAmount == 0) { leave(.., 0); NEXT_STEP }` --
-        // no dialog, no wait.
-        if game.rules == ffb_model::enums::Rules::Bb2020 && self.allowed_amount == 0 {
-            self.leave(game, 0);
-            return StepOutcome::next();
-        }
-
-        // Java bb2025: showDialog(new DialogSwarmingPlayersParameter(rolledAmount, false), false);
-        // bb2016/bb2020: showDialog(new DialogSwarmingPlayersParameter(allowedAmount), false) --
-        // the one-argument constructor restricts placement.
-        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-            game,
-            ffb_model::dialog::dialog_parameter_factory::DialogParameter::SwarmingPlayers(
-                ffb_model::dialog::dialog_swarming_players_parameter::DialogSwarmingPlayersParameter {
-                    amount: self.allowance(game),
-                    restrict_placement: true,
-                },
-            ),
-            false,
-        );
-
-        // Java pushes itself back on the stack and waits for the coach to place swarmers
-        // (CLIENT_SETUP_PLAYER) and end the turn (CLIENT_END_TURN). §Q2.5b: every edition now
-        // waits the same way, asking the agent (`AgentPrompt::SwarmingPlacement`);
-        // ParityRunner.placeSwarmers answers with the same rule.
-        StepOutcome::cont().with_prompt(self.placement_prompt(game))
-    }
-
-    /// How many swarmers may be placed: Java bb2025 `rolledAmount`, bb2016/bb2020 `allowedAmount`.
-    fn allowance(&self, _game: &Game) -> i32 {
-        self.allowed_amount
-    }
-
-    fn placement_prompt(&self, game: &Game) -> ffb_model::prompts::AgentPrompt {
-        ffb_model::prompts::AgentPrompt::SwarmingPlacement {
-            team_id: self.team_id.clone().unwrap_or_default(),
-            amount: self.allowance(game),
-        }
-    }
-
-    fn leave(&mut self, game: &mut Game, placed_swarming_players: i32) {
-        // Java: restore PRONE → RESERVE for all swarming-team players, then kickoff housekeeping.
-        if let Some(ref team_id) = self.team_id.clone() {
-            let team = if game.team_home.id == *team_id { &game.team_home } else { &game.team_away };
-            let prone_ids: Vec<String> = team.players.iter()
-                .filter(|p| game.field_model.player_state(&p.id).map(|s| s.base() == PS_PRONE).unwrap_or(false))
-                .map(|p| p.id.clone())
-                .collect();
-            for pid in prone_ids {
-                if let Some(state) = game.field_model.player_state(&pid) {
-                    game.field_model.set_player_state(&pid, state.change_base(PS_RESERVE));
-                }
-            }
-        }
-        let mechanic = crate::mechanic::game_mechanic_for(game.rules);
-        UtilPlayer::refresh_players_for_turn_start(game, &mechanic.enhancements_to_remove_at_end_of_turn(), &mechanic.enhancements_to_remove_at_end_of_turn_when_not_setting_active());
-        game.field_model.clear_track_numbers();
-
-        if self.handle_receiving_team {
-            game.home_playing = !game.home_playing;
-        } else {
-            // Java: gameState.setKickingSwarmers(placedSwarmingPlayers)
-            game.kicking_swarmers = placed_swarming_players;
-        }
-
-        game.set_turn_mode(TurnMode::Kickoff);
-        // Java: UtilServerDialog.hideDialog(getGameState())
-        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
-    }
-
-    fn swarming_team_id(&self, game: &Game) -> String {
-        // Java: if handleReceivingTeam → receiving team; else → kicking team.
-        if self.handle_receiving_team {
-            if game.home_playing {
-                game.team_away.id.clone()
-            } else {
-                game.team_home.id.clone()
-            }
-        } else {
-            if game.home_playing {
-                game.team_home.id.clone()
-            } else {
-                game.team_away.id.clone()
-            }
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
