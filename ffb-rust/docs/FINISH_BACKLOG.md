@@ -378,7 +378,22 @@ cards, option switches), with the mechanic counted in both engines.
     single-die skill re-rolls). Smoke with the bias on: 15/15 green on the head (seeds
     1000446-1000460), apothecaryChoice and apothecaryRoll fired in both engines.
   - [ ] **R3.2b Branches still missing** (read 2026-12-05; each is a sub-item below):
-  - [ ] **R3.2g Re-roll source chosen.** Java's dialog lists Pro (`isProReRollAvailable`) and
+  - [~] **R3.2g Re-roll source chosen** -- bb2025 done 2026-12-05. The engine already had the
+    plumbing (`Action::UseNamedReRoll` sets `game.command_re_roll_source`, which `use_reroll`
+    spends instead of the recorded "TRR"; `use_pro_or_skill_re_roll` rolls Pro), and bb2025's
+    DialogReRollPropertiesParameter lists Pro and Mascot like Java's. Under `--coverage-bias`
+    both agents answer a dialog listing Pro with the Pro source, else one listing the Team
+    Mascot with the Mascot source, draw-free, after the single-die skill check
+    (`agent::bias_re_roll_source`, Java RE_ROLL_PROPERTIES arm). Found on the way: bb2025
+    StepApothecaryMultiple dropped a regenerated casualty instead of keeping it (RESERVE, no SI,
+    NO_APOTHECARY) and applying it with the others (Java :646-650, :388-417), so its
+    send-to-box reason / turn / half were never recorded (state hash, khemri_sk seed 1002432);
+    ported, test `a_regenerated_casualty_is_still_applied`. Gate with the bias 105/105 (khemri_sk,
+    necromantic, undead, vampire, human_sk, orc_sk, imperial_nobility bb2025), Pro / Mascot taken
+    in most games; without the bias 105/105 on the same rosters. Left: bb2016 / bb2020, whose
+    Rust offer carries no Pro option (port the
+    DialogReRollParameter's proOption / singleUseReRollSource first).
+    Original text: Java's dialog lists Pro (`isProReRollAvailable`) and
     a single-use source (bb2020 `LORD_OF_CHAOS`, `RollMechanic:245-265`) beside the team
     re-roll; Rust's offer records "TRR" for all of them (`util_server_re_roll.rs:497-503`,
     BACKLOG §H.10) and `Action::UseReRoll` carries no source. Port: the prompt carries the

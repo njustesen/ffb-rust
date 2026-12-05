@@ -136,6 +136,11 @@ pub struct StepApothecaryMultiple {
     /// Java bb2025 executeStep reports the regeneration-failed results ("only report cas rolls")
     /// once the regeneration phase is over; later executions find them already reported.
     post_regeneration_reported: bool,
+    /// Java keeps a regenerated result in `injuryResults` (injury = the new RESERVE state, no
+    /// serious injury, NO_APOTHECARY; :646-650) and applies it with the others (:412-416), which
+    /// records its send-to-box reason / turn / half. Rust took it out of the list; these are the
+    /// results that pass, applied in the final pass.
+    regenerated_results: Vec<Box<InjuryResult>>,
 }
 
 impl StepApothecaryMultiple {
@@ -152,6 +157,7 @@ impl StepApothecaryMultiple {
             regeneration_done: false,
             regen_reroll_pending: None,
             post_regeneration_reported: false,
+            regenerated_results: Vec::new(),
         }
     }
 
@@ -249,7 +255,14 @@ impl StepApothecaryMultiple {
                 match (player_id.as_deref(), ctx_state) {
                     (Some(pid), Some(state)) if can_regen && is_casualty => {
                         if crate::step::util_server_injury::handle_regeneration_with_state(game, rng, pid, state, false).0 {
-                            continue; // regenerated: the injury is nullified
+                            // Java :647-650: the result stays, now describing the cure, and is
+                            // applied in the final pass (no apothecary, nothing reported again).
+                            r.injury_context_mut().injury = game.field_model.player_state(pid);
+                            r.injury_context_mut().serious_injury = None;
+                            r.passed_regeneration();
+                            r.injury_context_mut().apothecary_status = ApothecaryStatus::NoApothecary;
+                            self.regenerated_results.push(r);
+                            continue;
                         }
                         if !self.regeneration_re_rolls_available(game, pid) {
                             r.passed_regeneration();
@@ -357,6 +370,28 @@ impl StepApothecaryMultiple {
         let applied = |status: ApothecaryStatus| status == ApothecaryStatus::NoApothecary
             || status == ApothecaryStatus::DoNotUseApothecary
             || status == ApothecaryStatus::ResultChoice;
+        // Java :388-417 over the WHOLE injuryResults list, regenerated results included: outside a
+        // double attacker down every result is applied (the regenerated ones record their
+        // send-to-box reason / turn / half -- the state hash's PlayerResult, khemri_sk bb2025 seed
+        // 1002432); in a double attacker down with no failed regeneration and both results
+        // RESERVE, the first one is.
+        {
+            let acting_team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+            let total = self.injury_results.len() + self.regenerated_results.len();
+            let java_double = total == 2 && self.team_id.as_deref() == Some(acting_team_id.as_str());
+            let regenerated = std::mem::take(&mut self.regenerated_results);
+            if !java_double {
+                for r in &regenerated {
+                    r.apply_to_with_stats(game, false);
+                }
+            } else if self.injury_results.is_empty()
+                && regenerated.iter().all(|r| r.injury_context().injury.is_some_and(|s| s.base() == ffb_model::enums::PS_RESERVE))
+            {
+                if let Some(r) = regenerated.first() {
+                    r.apply_to_with_stats(game, false);
+                }
+            }
+        }
         // bb2025 `applyTo(this, false)`; bb2020 `injuryResult.applyTo(this)` -- WITH the
         // statistics, casualty SPPs and the blood spot.
         for r in &self.injury_results {
@@ -633,6 +668,7 @@ impl Default for StepApothecaryMultiple {
             regeneration_done: false,
             regen_reroll_pending: None,
             post_regeneration_reported: false,
+            regenerated_results: Vec::new(),
         }
     }
 }
@@ -1154,6 +1190,30 @@ mod tests {
         let mut rng = GameRng::new(seed);
         let out = step.start(&mut game, &mut rng);
         (game, step, out, rng)
+    }
+
+    /// Java bb2025 StepApothecaryMultiple :646-650 + :412-416: a casualty that regenerates stays
+    /// in `injuryResults` (now RESERVE, no serious injury) and is applied with the others, which
+    /// records its send-to-box reason on the player result (khemri_sk bb2025 seed 1002432).
+    #[test]
+    fn a_regenerated_casualty_is_still_applied() {
+        use ffb_model::enums::{PlayerState, PS_RESERVE, PS_SERIOUS_INJURY, SendToBoxReason};
+        let (game, _) = (0..200u64).find_map(|seed| {
+            let mut game = make_game();
+            regenerating_home_player(&mut game, "home_03", 3);
+            let mut step = StepApothecaryMultiple::default();
+            step.team_id = Some("home".to_string());
+            let mut ir = make_injury("home_03", ApothecaryMode::Defender, ApothecaryStatus::NoApothecary);
+            ir.injury_context_mut().injury = Some(PlayerState::new(PS_SERIOUS_INJURY));
+            ir.injury_context_mut().send_to_box_reason = Some(SendToBoxReason::Blocked);
+            step.injury_results.push(ir);
+            step.start(&mut game, &mut GameRng::new(seed));
+            (game.field_model.player_state("home_03").map(|s| s.base()) == Some(PS_RESERVE))
+                .then_some((game, seed))
+        }).expect("a seed where Regeneration succeeds");
+        let pr = game.game_result.home.player_results.get("home_03").expect("player result");
+        assert_eq!(pr.send_to_box_reason, Some(SendToBoxReason::Blocked));
+        assert!(pr.serious_injury.is_none());
     }
 
     /// Java bb2025 StepApothecaryMultiple.regenerationHandled: SEVERAL failed Regenerations that a

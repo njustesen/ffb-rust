@@ -4195,6 +4195,10 @@ impl Agent for HeuristicAgent {
             if let Some(skill_id) = re_roll_skill {
                 return Action::UseSkillReRoll { skill_id: *skill_id };
             }
+            // R3.2g: under the bias a listed Pro / Team Mascot source is taken, draw-free.
+            if let Some(source) = crate::agent::bias_re_roll_source(g) {
+                return Action::UseNamedReRoll { source: source.to_string() };
+            }
             if !*team_re_roll_option {
                 return Action::UseReRoll { use_reroll: false };
             }

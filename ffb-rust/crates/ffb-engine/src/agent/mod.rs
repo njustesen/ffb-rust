@@ -114,6 +114,27 @@ pub fn kickoff_window_played(game: &ffb_model::model::game::Game) -> bool {
         && matches!(game.turn_mode, TurnMode::Blitz | TurnMode::KickoffReturn)
 }
 
+/// R3.2g: under `--coverage-bias` a bb2025 re-roll dialog that lists Pro is answered with the
+/// Pro source, else one that lists the Team Mascot with the Mascot source (Java
+/// `ReRollSources.PRO` "Pro" / `MASCOT` "Team Mascot"), zero draws, before the team re-roll is
+/// weighed. bb2016 / bb2020 are not covered: their Rust re-roll offer carries no Pro option.
+/// Mirrored by ParityRunner's RE_ROLL_PROPERTIES arm.
+pub(crate) fn bias_re_roll_source(game: &ffb_model::model::game::Game) -> Option<&'static str> {
+    use ffb_model::enums::ReRollProperty;
+    if crate::agent::heuristic_agent::coverage_bias() <= 0.0 || game.rules != ffb_model::enums::Rules::Bb2025 {
+        return None;
+    }
+    let Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollProperties(p)) =
+        &game.dialog_parameter else { return None };
+    if p.re_roll_properties.contains(&Some(ReRollProperty::Pro)) {
+        Some("Pro")
+    } else if p.re_roll_properties.contains(&Some(ReRollProperty::Mascot)) {
+        Some("Team Mascot")
+    } else {
+        None
+    }
+}
+
 /// Java `StepInitSelecting` CLIENT_FOUL (bb2020 :203, bb2025 :221) and the client's
 /// `LogicModule` :363 accept a foul when `!turnData.isFoulUsed() ||
 /// player.hasSkillProperty(allowsAdditionalFoul)` -- Sneakiest of the Lot lets the Black Gobbo

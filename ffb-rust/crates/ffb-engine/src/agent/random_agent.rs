@@ -1096,8 +1096,11 @@ impl Agent for RandomAgent {
             // decisionRng, no extra game die). The old code random-sampled via pick_bool, which both
             // sometimes USED a team reroll (extra dodge/etc. die → wrong injury) and drew a spurious
             // decision_rng call desyncing later picks.
-            Some(AgentPrompt::ReRollOffer { .. }) =>
-                Action::UseReRoll { use_reroll: false },
+            // R3.2g: under the bias a listed bb2025 Pro / Team Mascot source is taken, draw-free.
+            Some(AgentPrompt::ReRollOffer { .. }) => match crate::agent::bias_re_roll_source(&gs.game) {
+                Some(source) => Action::UseNamedReRoll { source: source.to_string() },
+                None => Action::UseReRoll { use_reroll: false },
+            },
             // Dump Off is OPTIONAL and DECLINED by the parity harness: a blocked/blitzed ball-carrier
             // does NOT throw a Quick Pass. Java's ParityRunner sends no "use" for the DEFENDER_ACTION
             // dump-off dialog (RandomStrategy no-op), so the carrier keeps the ball and the block

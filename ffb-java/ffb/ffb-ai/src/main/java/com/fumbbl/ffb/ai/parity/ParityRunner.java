@@ -1993,8 +1993,16 @@ public class ParityRunner {
                 } else if (dialog instanceof com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter) {
                     com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter rp =
                         (com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter) dialog;
+                    boolean biasRr = com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                        && isBb2025(game);
                     if (usesSingleDieSkillReRoll(rp.getReRollSkill(), rp.getReRolledAction(), gameState)) {
                         comm.sendUseSkill(rp.getReRollSkill(), true, rp.getPlayerId(), rp.getReRolledAction());
+                    } else if (biasRr && rp.hasProperty(com.fumbbl.ffb.ReRollProperty.PRO)) {
+                        // R3.2g: under --coverage-bias a listed Pro / Team Mascot source is taken,
+                        // zero draws (agent/mod.rs bias_re_roll_source mirrors it).
+                        comm.sendUseReRoll(rp.getReRolledAction(), com.fumbbl.ffb.ReRollSources.PRO);
+                    } else if (biasRr && rp.hasProperty(com.fumbbl.ffb.ReRollProperty.MASCOT)) {
+                        comm.sendUseReRoll(rp.getReRolledAction(), com.fumbbl.ffb.ReRollSources.MASCOT);
                     } else {
                         comm.sendUseReRoll(rp.getReRolledAction(),
                             reRollSourceFor(game, rp.getReRolledAction(), true));
