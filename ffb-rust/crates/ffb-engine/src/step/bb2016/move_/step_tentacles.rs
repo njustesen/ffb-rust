@@ -1,17 +1,11 @@
-use ffb_model::enums::ReRollSource;
 use ffb_model::model::game::Game;
-use ffb_model::model::property::named_properties::NamedProperties;
-use ffb_model::report::bb2016::report_tentacles_shadowing_roll::ReportTentaclesShadowingRoll;
 use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
-use ffb_model::util::util_player::UtilPlayer;
 use crate::action::Action;
-use crate::dice_interpreter::DiceInterpreter;
 use crate::step::framework::{Step, StepOutcome, StepId, StepParameter};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_reroll};
 
-/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.move.StepTentacles +
-/// inline of com.fumbbl.ffb.server.skillbehaviour.bb2016.TentaclesBehaviour.
+/// 1:1 translation of com.fumbbl.ffb.server.step.bb2016.move.StepTentacles; the hook is the bb2016
+/// TentaclesBehaviour (`skill_behaviour/bb2016/tentacles_behaviour.rs`).
 ///
 /// Handles the Tentacles skill check during movement (BB2016).
 ///
@@ -28,7 +22,7 @@ use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_rero
 /// - Re-roll action: "TENTACLES_ESCAPE"
 /// - On Tentacles win: publish FEEDING_ALLOWED=false, END_PLAYER_ACTION=true, COORDINATE_FROM=null
 ///   then GOTO_LABEL(gotoLabelOnSuccess)
-pub struct StepTentacles {
+pub struct StepTentaclesState {
     /// Java: StepState.goToLabelOnSuccess
     pub goto_label_on_success: String,
     /// Java: StepState.coordinateFrom
@@ -41,7 +35,7 @@ pub struct StepTentacles {
     pub re_roll_source: Option<String>,
 }
 
-impl StepTentacles {
+impl StepTentaclesState {
     pub fn new(goto_label_on_success: impl Into<String>) -> Self {
         Self {
             goto_label_on_success: goto_label_on_success.into(),
@@ -51,127 +45,43 @@ impl StepTentacles {
             re_roll_source: None,
         }
     }
+}
 
+impl Default for StepTentaclesState {
+    fn default() -> Self { Self::new(String::new()) }
+}
+
+/// Java `StepTentacles` (bb2016): holds the state, read and written by the bb2016 TentaclesBehaviour.
+pub struct StepTentacles {
+    pub state: StepTentaclesState,
+}
+
+impl std::ops::Deref for StepTentacles {
+    type Target = StepTentaclesState;
+    fn deref(&self) -> &StepTentaclesState { &self.state }
+}
+
+impl std::ops::DerefMut for StepTentacles {
+    fn deref_mut(&mut self) -> &mut StepTentaclesState { &mut self.state }
+}
+
+/// What the hooks see: the step's state, and the outcome they decide.
+pub struct StepTentaclesHookState {
+    pub state: StepTentaclesState,
+    pub outcome: Option<StepOutcome>,
+}
+
+impl StepTentacles {
+    pub fn new(goto_label_on_success: impl Into<String>) -> Self {
+        Self { state: StepTentaclesState::new(goto_label_on_success) }
+    }
+
+    /// Java: `getGameState().executeStepHooks(this, state)`.
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: if (state.usingTentacles == null) { ... find tentacles players ... }
-        if self.using_tentacles.is_none() {
-            if game.acting_player.dodging || game.acting_player.jumping {
-                if let Some(coord_from) = self.coordinate_from {
-                    let actor_id = game.acting_player.player_id.clone().unwrap_or_default();
-                    // Java: UtilPlayer.findAdjacentOpposingPlayersWithSkill(game, coordinateFrom, skill, false)
-                    let tentaclers: Vec<String> = UtilPlayer::find_adjacent_opposing_players_with_skill(
-                        game,
-                        &actor_id,
-                        coord_from,
-                        ffb_model::enums::SkillId::Tentacles,
-                        false,
-                    ).into_iter().cloned().collect();
-
-                    if !tentaclers.is_empty() {
-                        let prompt = ffb_model::prompts::AgentPrompt::PlayerChoice {
-                            eligible_players: tentaclers,
-                            reason: "TENTACLES".into(),
-                            descriptions: vec![],
-                        };
-                        return StepOutcome::cont().with_prompt(prompt);
-                    } else {
-                        self.using_tentacles = Some(false);
-                    }
-                } else {
-                    self.using_tentacles = Some(false);
-                }
-            } else {
-                self.using_tentacles = Some(false);
-            }
-        }
-
-        // Java: if (state.usingTentacles != null) { ... roll or next step ... }
-        if let Some(using) = self.using_tentacles {
-            let mut do_next_step = true;
-
-            if using {
-                if let Some(ref defender_id) = game.defender_id.clone() {
-                    if game.player(defender_id).is_some() {
-                        let re_rolled = self.re_rolled_action.as_deref() == Some("TENTACLES_ESCAPE");
-                        let mut roll_tentacles = true;
-
-                        if re_rolled {
-                            if let Some(ref source_str) = self.re_roll_source.clone() {
-                                let source = ReRollSource::new(source_str.as_str());
-                                let actor_id = game.acting_player.player_id.clone().unwrap_or_default();
-                                if !use_reroll(game, &source, &actor_id, rng) {
-                                    roll_tentacles = false;
-                                }
-                            } else {
-                                roll_tentacles = false;
-                            }
-                        }
-
-                        if roll_tentacles {
-                            let dice = [rng.d6(), rng.d6()];
-                            let defender_st = game.player(defender_id)
-                                .map(|p| p.strength_with_modifiers())
-                                .unwrap_or(0);
-                            let actor_st = game.acting_player.strength;
-                            let min_roll = DiceInterpreter::minimum_roll_tentacles_escape(defender_st, actor_st);
-                            let successful = DiceInterpreter::is_tentacles_escape_successful(&dice, defender_st, actor_st);
-
-                            // Java: getResult().addReport(new ReportTentaclesShadowingRoll(skill,
-                            //         game.getDefenderId(), rollEscape, successful, minimumRoll, reRolled))
-                            game.report_list.add(ReportTentaclesShadowingRoll::new(
-                                "Tentacles".into(),
-                                defender_id.clone(),
-                                dice.to_vec(),
-                                successful,
-                                min_roll,
-                                // Java: reRolled = (reRolledAction == TENTACLES_ESCAPE) && (reRollSource != null)
-                                re_rolled && self.re_roll_source.is_some(),
-                            ));
-
-                            if successful {
-                                self.using_tentacles = Some(false);
-                            } else if !re_rolled {
-                                // Java: askForReRollIfAvailable(gameState, actingPlayer.getPlayer(), TENTACLES_ESCAPE, ..)
-                                let actor_id = game.acting_player.player_id.clone().unwrap_or_default();
-                                if let Some(prompt) = ask_for_reroll_if_available_for(
-                                    game, Some(actor_id.as_str()), "TENTACLES_ESCAPE", min_roll, false)
-                                {
-                                    self.re_rolled_action = Some("TENTACLES_ESCAPE".into());
-                                    // The offer carries the real source (skill re-roll or TRR).
-                                    if let ffb_model::prompts::AgentPrompt::ReRollOffer { ref source, .. } = prompt {
-                                        self.re_roll_source = Some(source.name.clone());
-                                    }
-                                    do_next_step = false;
-                                    return StepOutcome::cont().with_prompt(prompt);
-                                }
-                                // No re-roll available — tentacles wins, fall through to do_next_step
-                            }
-                        }
-                    }
-                }
-            }
-
-            if do_next_step {
-                if self.using_tentacles == Some(true) {
-                    // Tentacles wins: move actor back to coordinateFrom
-                    if let (Some(ref actor_id), Some(coord)) = (game.acting_player.player_id.clone(), self.coordinate_from) {
-                        let has_ball = UtilPlayer::has_ball(game, actor_id);
-                        game.field_model.set_player_coordinate(actor_id, coord);
-                        if has_ball {
-                            game.field_model.ball_coordinate = Some(coord);
-                        }
-                    }
-                    let label = self.goto_label_on_success.clone();
-                    return StepOutcome::goto(&label)
-                        .publish(StepParameter::FeedingAllowed(false))
-                        .publish(StepParameter::EndPlayerAction(true))
-                        .publish(StepParameter::CoordinateFrom(None));
-                }
-                return StepOutcome::next();
-            }
-        }
-
-        StepOutcome::next()
+        let mut hs = StepTentaclesHookState { state: std::mem::take(&mut self.state), outcome: None };
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::Tentacles, &mut hs);
+        self.state = hs.state;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 

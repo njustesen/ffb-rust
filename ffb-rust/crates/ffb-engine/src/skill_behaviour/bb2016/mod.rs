@@ -23,6 +23,7 @@ pub mod swarming_behaviour;
 pub mod swoop_behaviour;
 pub mod throw_team_mate_behaviour;
 pub mod take_root_behaviour;
+pub mod tentacles_behaviour;
 pub mod wild_animal_behaviour;
 pub mod wrestle_behaviour;
 

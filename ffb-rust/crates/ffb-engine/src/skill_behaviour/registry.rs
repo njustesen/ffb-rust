@@ -260,7 +260,6 @@ impl SkillRegistry {
         use crate::skill_behaviour::bb2025::{
             bombardier_behaviour::BombardierBehaviour,
             foul_appearance_behaviour::FoulAppearanceBehaviour,
-            tentacles_behaviour::TentaclesBehaviour,
         };
         // BB2016-specific implementations
         use crate::skill_behaviour::bb2016::{
@@ -299,7 +298,7 @@ impl SkillRegistry {
         crate::skill_behaviour::bb2016::pass_behaviour::PassBehaviour::register_into(&mut reg);
         StabBehaviour::register_into(&mut reg);
         TakeRootBehaviour::register_into(&mut reg);
-        TentaclesBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2016::tentacles_behaviour::TentaclesBehaviour::register_into(&mut reg);
         WrestleBehaviour::register_into(&mut reg);
         // BB2016-specific behaviours
         BoneHeadBehaviour::register_into(&mut reg);
