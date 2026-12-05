@@ -48,6 +48,9 @@ impl Default for StepWrestle {
 impl Step for StepWrestle {
     fn id(&self) -> StepId { StepId::Wrestle }
 
+    /// Java constructor `super(pGameState, StepAction.NEXT_STEP)` (:48).
+    fn default_next_action(&self) -> &'static str { "nextStep" }
+
     /// Java `toJsonValue` (:69-75): USING_WRESTLE_ATTACKER / _DEFENDER (Booleans, absent while
     /// null), PLAYER_STATE_OLD.
     fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {

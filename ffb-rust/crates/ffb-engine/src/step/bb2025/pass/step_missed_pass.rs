@@ -72,7 +72,8 @@ impl StepMissedPass {
             last_valid_coordinate: None,
             direction: None,
             roll: 0,
-            do_roll: true,
+            // Java `private boolean doRoll` (:63) starts false; executeStep sets it on first entry.
+            do_roll: false,
             re_rolling: false,
             pass_result: None,
             using_blast_it: None,

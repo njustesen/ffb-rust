@@ -1725,6 +1725,15 @@
    "always": [],
    "sometimes": []
   },
+  "dispatchPassing": {
+   "always": [
+    "catcherId",
+    "gotoLabelOnEnd",
+    "gotoLabelOnHailMaryPass",
+    "gotoLabelOnHandOver"
+   ],
+   "sometimes": []
+  },
   "divingTackle": {
    "always": [
     "coordinateFrom",
@@ -1784,7 +1793,10 @@
     "usingStab",
     "usingVomit"
    ],
-   "sometimes": []
+   "sometimes": [
+    "usingPileDriver",
+    "usingPutridRegurgitation"
+   ]
   },
   "endFouling": {
    "always": [
@@ -2170,6 +2182,18 @@
     "reRollSource",
     "reRolledAction",
     "roll"
+   ],
+   "sometimes": []
+  },
+  "passBlock": {
+   "always": [
+    "currentMove",
+    "endPlayerAction",
+    "endTurn",
+    "goingForIt",
+    "gotoLabelOnEnd",
+    "oldPlayerStates",
+    "oldTurnMode"
    ],
    "sometimes": []
   },

@@ -55,6 +55,9 @@ impl Default for StepResolvePass {
 impl Step for StepResolvePass {
     fn id(&self) -> StepId { StepId::ResolvePass }
 
+    /// Java constructor `super(pGameState, StepAction.NEXT_STEP)` (:25).
+    fn default_next_action(&self) -> &'static str { "nextStep" }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         Self::java_pass_accurate(self.execute_step(game, rng))
     }

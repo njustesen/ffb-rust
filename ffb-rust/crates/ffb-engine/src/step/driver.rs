@@ -382,7 +382,9 @@ impl DriverStepEntry {
         let mut obj = serde_json::Map::new();
         obj.insert("stepId".into(), crate::factory::step_id_factory::StepIdFactory::name_for(self.step.id()).into());
         obj.insert("label".into(), self.label.as_deref().map(crate::step::generator::sequence::labels::to_java).into());
-        let next_action = if self.re_pushed && !waiting { "nextStep" } else { "continue" };
+        let next_action = if waiting { "continue" }
+            else if self.re_pushed { "nextStep" }
+            else { self.step.default_next_action() };
         obj.insert("stepResult".into(), serde_json::json!({
             "nextAction": next_action, "nextActionParameter": null, "reportList": { "reports": [] },
             "sound": null, "synchronize": true,
@@ -2388,6 +2390,7 @@ mod tests {
             ("rightStuff", "thrownPlayerHasBall"), // StepRightStuff.fThrownPlayerHasBall (:66)
             ("buyCardsAndInducements", "inducementGoldHome"), // bb2020 :765 `!= null`
             ("referee", "injuryResultDefender"), // StepReferee writes it only when set
+            ("passBlock", "oldPlayerStates"), // StepPassBlock :298 `fOldPlayerStates != null`
         ];
         let table: serde_json::Value = serde_json::from_str(include_str!("java_step_json_keys.json")).unwrap();
         let mut problems = Vec::new();

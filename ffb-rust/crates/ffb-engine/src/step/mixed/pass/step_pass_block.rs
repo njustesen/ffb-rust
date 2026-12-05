@@ -9,11 +9,10 @@
 /// until no blocker is active — then restores the saved states, hands control
 /// back to the thrower and continues the pass sequence.
 ///
-/// Java keeps the SAME step instance on the stack (`pushCurrentStepOnStack()`);
-/// the Rust stack re-creates steps from `SequenceStep` descriptors, so the
-/// instance state (`fOldTurnMode`/`fOldPlayerStates`/`currentMove`/
-/// `isGoingForIt`) travels via `StepParameter::PassBlockResume` on the
-/// re-pushed descriptor instead.
+/// Java keeps the SAME step instance on the stack (`pushCurrentStepOnStack()`), and so
+/// does Rust (`StepOutcome::push_self`): the instance state (`fOldTurnMode` /
+/// `fOldPlayerStates` / `currentMove` / `isGoingForIt`, in `resume`) stays with it.
+/// `StepParameter::PassBlockResume` still sets that state on a step built from a descriptor.
 ///
 /// Init parameters (mandatory): GOTO_LABEL_ON_END.
 /// Incoming parameters: END_PLAYER_ACTION, END_TURN — consumed while the
@@ -45,23 +44,14 @@ pub struct StepPassBlock {
     /// Java: `fOldTurnMode`/`fOldPlayerStates`/`currentMove`/`isGoingForIt` — present on the
     /// re-pushed continuation instance only (`Some` ⇔ Java `fOldTurnMode != null`).
     pub resume: Option<PassBlockResumeState>,
+    /// Java `fOldPlayerStates` as its JSON writes it (:298-308): one id per opposing-team player
+    /// in roster order, 0 where none was saved; `None` until the window opens.
+    pub old_player_state_ids: Option<Vec<u32>>,
 }
 
 impl StepPassBlock {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Java `pushCurrentStepOnStack()` equivalent: descriptor re-pushing this step with
-    /// its label + resume state, so the continuation instance is reconstructed intact.
-    fn self_seq(&self, resume: &PassBlockResumeState) -> Vec<SequenceStep> {
-        let mut resume = resume.clone();
-        resume.end_turn = self.end_turn;
-        resume.end_player_action = self.end_player_action;
-        vec![SequenceStep::with_params(StepId::PassBlock, vec![
-            StepParameter::GotoLabelOnEnd(self.goto_label_on_end.clone()),
-            StepParameter::PassBlockResume(resume),
-        ])]
     }
 
     /// Java: `Select.pushSequence(new Select.SequenceParams(getGameState(), false))`.
@@ -127,18 +117,16 @@ impl StepPassBlock {
                         self.end_turn = true;
                     } else {
                         self.end_player_action = false;
-                        let resume = self.resume.clone().expect("pass-block re-entry without resume state");
                         return StepOutcome::next()
-                            .push_seq(self.self_seq(&resume))
-                            .push_seq(Self::select_seq(game.rules));
+                            .push_seq(Self::select_seq(game.rules))
+                            .push_self();
                     }
                 } else {
                     crate::step::util_server_steps::change_player_action_to_none(game);
                     self.end_player_action = false;
-                    let resume = self.resume.clone().expect("pass-block re-entry without resume state");
                     return StepOutcome::next()
-                        .push_seq(self.self_seq(&resume))
-                        .push_seq(Self::select_seq(game.rules));
+                        .push_seq(Self::select_seq(game.rules))
+                        .push_self();
                 }
             }
 
@@ -221,12 +209,14 @@ impl StepPassBlock {
             game.acting_player.clear_player_id();
 
             // Java: save every on-pitch defender's state, then activate exactly the available blockers.
-            for player in &opposing_team.players {
+            let mut state_ids = vec![0u32; opposing_team.players.len()];
+            for (i, player) in opposing_team.players.iter().enumerate() {
                 let on_pitch = game.field_model.player_coordinate(&player.id)
                     .map(|c| !c.is_box_coordinate())
                     .unwrap_or(false);
                 if on_pitch {
                     if let Some(state) = game.field_model.player_state(&player.id) {
+                        state_ids[i] = state.0;
                         old_player_states.push((player.id.clone(), state));
                         game.field_model.set_player_state(
                             &player.id,
@@ -236,6 +226,7 @@ impl StepPassBlock {
                 }
             }
             let resume = PassBlockResumeState { old_player_states, ..resume };
+            self.old_player_state_ids = Some(state_ids);
 
             // Java: Hail Mary marks the pass coordinate with a faded ball / bomb.
             if game.thrower_action == Some(PlayerAction::HailMaryPass) {
@@ -256,14 +247,17 @@ impl StepPassBlock {
                     ffb_model::dialog::dialog_pass_block_parameter::DialogPassBlockParameter),
                 false,
             );
+            // Java pushCurrentStepOnStack(): this instance (with its fOldTurnMode / fOldPlayerStates
+            // / currentMove / isGoingForIt, and its NEXT_STEP result) goes back under the Select.
+            self.resume = Some(resume);
             StepOutcome::next()
                 .with_event(ffb_model::events::GameEvent::PassBlock { player_id: None })
                 .with_event(ffb_model::events::GameEvent::PassBlockEligible {
                     player_ids: eligible_ids,
                     home_defending,
                 })
-                .push_seq(self.self_seq(&resume))
                 .push_seq(Self::select_seq(game.rules))
+                .push_self()
         }
     }
 
@@ -290,6 +284,22 @@ impl StepPassBlock {
 
 impl Step for StepPassBlock {
     fn id(&self) -> StepId { StepId::PassBlock }
+
+    /// Java `toJsonValue` (:290-310): CURRENT_MOVE, GOING_FOR_IT, GOTO_LABEL_ON_END,
+    /// OLD_TURN_MODE, END_TURN, END_PLAYER_ACTION, OLD_PLAYER_STATES when set. Before the window
+    /// opens Java's currentMove / isGoingForIt / fOldTurnMode are 0 / false / null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        let r = self.resume.as_ref();
+        obj.insert("currentMove".into(), r.map(|r| r.current_move).unwrap_or(0).into());
+        obj.insert("goingForIt".into(), r.map(|r| r.going_for_it).unwrap_or(false).into());
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        obj.insert("oldTurnMode".into(), r.map(|r| r.old_turn_mode.name()).into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        if let Some(ids) = &self.old_player_state_ids {
+            obj.insert("oldPlayerStates".into(), ids.clone().into());
+        }
+    }
 
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
@@ -484,8 +494,9 @@ mod tests {
         let mut rng = GameRng::new(0);
         let out = step.start(&mut game, &mut rng);
         assert_eq!(out.action, StepAction::NextStep);
-        assert_eq!(out.pushes.len(), 2, "must push self-descriptor + Select sequence");
-        assert_eq!(out.pushes[0][0].step_id, StepId::PassBlock);
+        // Java pushCurrentStepOnStack() + Select.pushSequence: the instance itself goes back.
+        assert!(out.push_self, "the current instance is re-pushed");
+        assert_eq!(out.pushes.len(), 1, "only the Select sequence is pushed");
         assert_eq!(game.turn_mode, TurnMode::PassBlock);
         assert!(!game.home_playing, "homePlaying must flip to the defending team");
         assert!(game.acting_player.player_id.is_none());
@@ -493,8 +504,10 @@ mod tests {
             "On The Ball defender stays active");
         assert!(!game.field_model.player_state("plain1").unwrap().is_active(),
             "non-blocker defenders are deactivated");
-        // The re-pushed descriptor carries the resume state.
-        assert!(out.pushes[0][0].params.iter().any(|p| matches!(p, StepParameter::PassBlockResume(_))));
+        // The instance keeps the resume state and Java's fOldPlayerStates array (roster order:
+        // p-less home side is the thrower's; the away defenders otb1, plain1 were both saved).
+        assert!(step.resume.is_some());
+        assert_eq!(step.old_player_state_ids.as_ref().map(|v| v.len()), Some(2));
     }
 
     /// Java: END_TURN in PASS_BLOCK mode → restore saved states, thrower becomes acting
@@ -502,20 +515,12 @@ mod tests {
     #[test]
     fn end_turn_restores_state_and_returns_control_to_thrower() {
         let mut game = game_with_on_the_ball_defender();
-        // Enter the window first.
-        let mut entry_step = StepPassBlock::new();
-        entry_step.set_parameter(&StepParameter::GotoLabelOnEnd("endPassing".into()));
-        let mut rng = GameRng::new(0);
-        let out = entry_step.start(&mut game, &mut rng);
-        let resume = out.pushes[0][0].params.iter().find_map(|p| match p {
-            StepParameter::PassBlockResume(s) => Some(s.clone()),
-            _ => None,
-        }).expect("resume state on the re-pushed descriptor");
-
-        // Continuation instance (as reconstructed from the descriptor) receives END_TURN.
+        // Enter the window first; the same instance (push_self) continues.
         let mut cont = StepPassBlock::new();
         cont.set_parameter(&StepParameter::GotoLabelOnEnd("endPassing".into()));
-        cont.set_parameter(&StepParameter::PassBlockResume(resume));
+        let mut rng = GameRng::new(0);
+        let out = cont.start(&mut game, &mut rng);
+        assert!(out.push_self);
         cont.set_parameter(&StepParameter::EndTurn(true));
         assert!(cont.consumes_parameter(&StepParameter::EndTurn(true)),
             "continuation instance must consume END_TURN (Java: mode == PASS_BLOCK)");

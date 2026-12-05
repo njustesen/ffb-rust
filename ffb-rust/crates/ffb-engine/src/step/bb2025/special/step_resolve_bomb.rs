@@ -28,6 +28,9 @@ impl Default for StepResolveBomb {
 impl Step for StepResolveBomb {
     fn id(&self) -> StepId { StepId::ResolveBomb }
 
+    /// Java constructor `super(gameState, StepAction.NEXT_STEP)` (:42).
+    fn default_next_action(&self) -> &'static str { "nextStep" }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -529,6 +529,10 @@ pub trait Step: Send {
     /// ported yet adds nothing. `rules` is the game's edition: Java writes a skill under the
     /// edition's name.
     fn json_fields(&self, _rules: ffb_model::enums::Rules, _obj: &mut serde_json::Map<String, serde_json::Value>) {}
+    /// Java `AbstractStep(GameState, StepAction defaultStepResult)`: the step result a step has
+    /// before it runs (R5.4: `stepResult.nextAction` of a waiting step). CONTINUE for all but the
+    /// classes constructed with `super(gameState, StepAction.NEXT_STEP)`.
+    fn default_next_action(&self) -> &'static str { "continue" }
 }
 
 /// Test helper: create a minimal team for unit tests.
