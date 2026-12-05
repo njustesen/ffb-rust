@@ -139,6 +139,33 @@ impl Default for StepCatchScatterThrowIn {
 impl Step for StepCatchScatterThrowIn {
     fn id(&self) -> StepId { StepId::CatchScatterThrowIn }
 
+    /// Java bb2020.shared.StepCatchScatterThrowIn `toJsonValue` (:819-836) after
+    /// AbstractStepWithReRoll's keys. SCATTER_BOUNDS is only set inside an execution (never on a
+    /// waiting step); USING_MODIFYING_SKILL is a Boolean, absent while null; REPORT_LIST is the
+    /// step's collected reports (Rust adds reports to the game directly, so the list is always
+    /// empty here).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        obj.insert("catchScatterThrowInMode".into(), self.catch_scatter_throw_in_mode.map(|m| m.get_name()).into());
+        obj.insert("throwInCoordinate".into(), step_json::coordinate(self.throw_in_coordinate));
+        obj.insert("bombMode".into(), self.bomb_mode.into());
+        obj.insert("stepPhase".into(), match self.phase {
+            DivingCatchPhase::AskHome => "ASK_HOME",
+            DivingCatchPhase::AskAway => "ASK_AWAY",
+            DivingCatchPhase::Process => "PROCESS",
+        }.into());
+        obj.insert("teamId".into(), self.diving_catch_control_team.as_deref().into());
+        obj.insert("playerIds".into(), step_json::strings(Some(&self.diving_catchers)));
+        obj.insert("roll".into(), self.roll.into());
+        if let Some(using) = self.using_modifying_skill {
+            obj.insert("usingModifyingSkill".into(), using.into());
+        }
+        obj.insert("evaluate".into(), self.evaluate.into());
+        obj.insert("reportList".into(), serde_json::json!({ "reports": [] }));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

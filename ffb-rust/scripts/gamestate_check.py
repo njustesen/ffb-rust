@@ -31,6 +31,30 @@ def load(path):
     return out
 
 
+def id_map(java_gs, rust_gs):
+    """Rust player id -> Java player id, paired by team and shirt number. The Rust harness names
+    some rosters' players differently (bb2020 "home_07" for Java "teamHumanParity20Home7"); the
+    state hash already compares them through the same pairing."""
+    out = {}
+    for team in ("teamHome", "teamAway"):
+        jp = {p.get("playerNr"): p.get("playerId") for p in ((java_gs.get("game") or {}).get(team) or {}).get("playerArray", [])}
+        for p in ((rust_gs.get("game") or {}).get(team) or {}).get("playerArray", []):
+            j = jp.get(p.get("playerNr"))
+            if j and p.get("playerId") != j:
+                out[p["playerId"]] = j
+    return out
+
+
+def rename(value, ids):
+    if isinstance(value, str):
+        return ids.get(value, value)
+    if isinstance(value, list):
+        return [rename(v, ids) for v in value]
+    if isinstance(value, dict):
+        return {ids.get(k, k): rename(v, ids) for k, v in value.items()}
+    return value
+
+
 def steps_of(gs):
     steps = list((gs.get("stepStack") or {}).get("steps") or [])
     cur = gs.get("currentStep")
@@ -58,7 +82,8 @@ def main():
         seed = os.path.basename(jpath).split("_")[1]
         for i in sorted(set(java) & set(rust)):
             pairs += 1
-            js, rs = steps_of(java[i]), steps_of(rust[i])
+            ids = id_map(java[i], rust[i])
+            js, rs = steps_of(java[i]), rename(steps_of(rust[i]), ids)
             jids = [(s.get("stepId"), s.get("label")) for s in js]
             rids = [(s.get("stepId"), s.get("label")) for s in rs]
             if jids != rids:

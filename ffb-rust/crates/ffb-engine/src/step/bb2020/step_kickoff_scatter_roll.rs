@@ -66,6 +66,24 @@ impl Default for StepKickoffScatterRoll {
 impl Step for StepKickoffScatterRoll {
     fn id(&self) -> StepId { StepId::KickoffScatterRoll }
 
+    /// Java bb2020.StepKickoffScatterRoll `toJsonValue` (:222-234): KICKOFF_START_COORDINATE,
+    /// USE_KICK_CHOICE (Boolean, absent while null), SCATTER_DIRECTION, SCATTER_DISTANCE,
+    /// KICKING_PLAYER_COORDINATE, KICKOFF_BOUNDS when set, TOUCHBACK.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("kickoffStartCoordinate".into(), step_json::coordinate(self.kickoff_start_coordinate));
+        if let Some(v) = self.use_kick_choice {
+            obj.insert("useKickChoice".into(), v.into());
+        }
+        obj.insert("scatterDirection".into(), self.scatter_direction.map(|d| d.name()).into());
+        obj.insert("scatterDistance".into(), self.scatter_distance.into());
+        obj.insert("kickingPlayerCoordinate".into(), step_json::coordinate(self.kicking_player_coordinate));
+        if let Some(b) = &self.kickoff_bounds {
+            obj.insert("kickoffBounds".into(), step_json::bounds(b));
+        }
+        obj.insert("touchback".into(), self.touchback.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

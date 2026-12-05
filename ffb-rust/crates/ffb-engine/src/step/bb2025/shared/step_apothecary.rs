@@ -777,11 +777,13 @@ pub(crate) fn show_raise_dead_dialog(
 impl Step for StepApothecary {
     fn id(&self) -> StepId { StepId::Apothecary }
 
-    /// Java `toJsonValue` (:528-539): APOTHECARY_MODE, INJURY_RESULT when set (R5.4b: the
-    /// injury result's own JSON is not ported yet), SHOW_REPORT, APOTHECARY_TYPE (`name()`) when
-    /// set.
-    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+    /// Java `toJsonValue` (:528-539): APOTHECARY_MODE, INJURY_RESULT when set, SHOW_REPORT,
+    /// APOTHECARY_TYPE (`name()`) when set.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
         obj.insert("apothecaryMode".into(), self.apothecary_mode.map(|m| m.name()).into());
+        if let Some(result) = &self.injury_result {
+            obj.insert("injuryResult".into(), result.to_json_value(rules));
+        }
         obj.insert("showReport".into(), self.show_report.into());
         if let Some(t) = self.apothecary_type {
             obj.insert("apothecaryType".into(), t.name().into());

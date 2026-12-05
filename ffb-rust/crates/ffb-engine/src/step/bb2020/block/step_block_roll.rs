@@ -75,6 +75,29 @@ impl Default for StepBlockRoll {
 impl Step for StepBlockRoll {
     fn id(&self) -> StepId { StepId::BlockRoll }
 
+    /// Java bb2020.block.StepBlockRoll `toJsonValue` (:375-387) after AbstractStepWithReRoll's
+    /// keys: NR_OF_DICE, BLOCK_ROLL, DICE_INDEX, BLOCK_RESULT, SUCCESSFUL_DAUNTLESS,
+    /// RE_ROLLED_DICE_INDEXES (`new int[0]` in Java, so never null), PRO_INDEX, BRAWLER_INDEX,
+    /// BLOCK_DIE_INDEX. Rust keeps Java's `proIndex` (Pro / Consummate commands, :102/:112) and
+    /// `dieIndex` (single-die command, :121) in one `die_index`: it is written as PRO_INDEX when
+    /// the re-roll source is Pro / Consummate Professional (BLOCK_DIE_INDEX then -1), else as
+    /// BLOCK_DIE_INDEX (PRO_INDEX then Java's default 0).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("nrOfDice".into(), self.nr_of_dice.into());
+        obj.insert("blockRoll".into(), crate::step::step_json::ints_or_null(&self.block_roll));
+        obj.insert("diceIndex".into(), (self.dice_index as i64).into());
+        obj.insert("blockResult".into(), self.block_result.map(|r| r.name()).into());
+        obj.insert("successfulDauntless".into(), self.successful_dauntless.into());
+        obj.insert("reRolledDice".into(), self.re_rolled_dice_indexes.clone().into());
+        let pro_source = matches!(self.re_roll_source.as_deref(), Some("Pro") | Some("ConsummateProfessional"));
+        let (pro_index, die_index) = if pro_source { (self.die_index, -1) } else { (0, self.die_index) };
+        obj.insert("proIndex".into(), pro_index.into());
+        obj.insert("brawlerIndex".into(), self.brawler_index.into());
+        obj.insert("blockDieIndex".into(), die_index.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

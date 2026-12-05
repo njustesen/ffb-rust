@@ -113,6 +113,22 @@ impl Default for StepCatchScatterThrowIn {
 impl Step for StepCatchScatterThrowIn {
     fn id(&self) -> StepId { StepId::CatchScatterThrowIn }
 
+    /// Java bb2016 `StepCatchScatterThrowIn.toJsonValue` (:528-539) after AbstractStepWithReRoll's
+    /// keys. `divingCatchChoice` is a Java `Boolean` (absent while null). R5.4b gap:
+    /// `scatterBounds` is left out: Java's field is null until `executeStep` sets it (:166-171),
+    /// while Rust keeps FIELD from construction, so "set" cannot be told apart.
+    fn json_fields(&self, _rules: Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        obj.insert("catchScatterThrowInMode".into(), self.catch_scatter_throw_in_mode.map(|m| m.get_name()).into());
+        obj.insert("throwInCoordinate".into(), step_json::coordinate(self.throw_in_coordinate));
+        if let Some(v) = self.diving_catch_choice {
+            obj.insert("divingCatchChoice".into(), v.into());
+        }
+        obj.insert("bombMode".into(), self.bomb_mode.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

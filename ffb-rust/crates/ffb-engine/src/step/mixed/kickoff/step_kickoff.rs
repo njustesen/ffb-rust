@@ -35,6 +35,11 @@ impl Default for StepKickoff {
 impl Step for StepKickoff {
     fn id(&self) -> StepId { StepId::Kickoff }
 
+    /// Java `mixed/kickoff/StepKickoff.toJsonValue` (:96-100): KICKOFF_START_COORDINATE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("kickoffStartCoordinate".into(), crate::step::step_json::coordinate(self.kickoff_start_coordinate));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

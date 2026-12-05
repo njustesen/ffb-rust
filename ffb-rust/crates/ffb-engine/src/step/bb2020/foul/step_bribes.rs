@@ -63,6 +63,23 @@ impl StepBribes {
 impl Step for StepBribes {
     fn id(&self) -> StepId { StepId::Bribes }
 
+    /// Java bb2020.foul.StepBribes `toJsonValue` (:276-282) after AbstractStepWithReRoll's keys
+    /// (Rust keeps the two re-roll values Java compares against as flags: ARGUE_THE_CALL,
+    /// BRIBERY_AND_CORRUPTION): GOTO_LABEL_ON_END, BRIBES_CHOICE and BRIBE_SUCCESSFUL (Booleans,
+    /// absent while null).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj,
+            self.re_rolled_argue.then_some("ARGUE_THE_CALL"),
+            self.re_roll_source_bribery.then_some("BRIBERY_AND_CORRUPTION"), None);
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        if let Some(v) = self.bribes_choice {
+            obj.insert("bribesChoice".into(), v.into());
+        }
+        if let Some(v) = self.bribe_successful {
+            obj.insert("bribeSuccessful".into(), v.into());
+        }
+    }
+
     // Java: init(StepParameterSet) reads GOTO_LABEL_ON_END (mandatory init param). Without
     // accepting it the label stayed empty and the success path did goto(""), silently
     // draining the whole step stack and ending the game mid-foul.

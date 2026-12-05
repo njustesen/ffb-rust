@@ -277,6 +277,21 @@ impl Default for StepFollowup {
 impl Step for StepFollowup {
     fn id(&self) -> StepId { StepId::Followup }
 
+    /// Java bb2016 `StepFollowup.toJsonValue` (:193-201); `usingFend` (usingSkillPreventingFollowUp)
+    /// and `followupChoice` are Java `Boolean`s (:42-43), absent while null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_from));
+        obj.insert("defenderPosition".into(), step_json::coordinate(self.defender_position));
+        if let Some(v) = self.using_skill_preventing_follow_up {
+            obj.insert("usingFend".into(), v.into());
+        }
+        if let Some(v) = self.followup_choice {
+            obj.insert("followupChoice".into(), v.into());
+        }
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_defender_state));
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

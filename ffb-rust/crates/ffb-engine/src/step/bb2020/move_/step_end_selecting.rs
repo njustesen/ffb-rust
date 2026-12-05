@@ -124,6 +124,36 @@ impl Default for StepEndSelecting {
 impl Step for StepEndSelecting {
     fn id(&self) -> StepId { StepId::EndSelecting }
 
+    /// Java bb2020.move.StepEndSelecting `toJsonValue` (:421-445). MOVE_STACK is null until the
+    /// parameter arrives (Rust keeps an empty vector); USING_STAB is a Boolean, absent while null.
+    /// No CHECK_FORGO / USING_CHOMP in bb2020.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("dispatchPlayerAction".into(), self.dispatch_player_action.map(|a| a.name()).into());
+        obj.insert("moveStack".into(), if self.move_stack.is_empty() { serde_json::Value::Null }
+            else { step_json::coordinates(&self.move_stack) });
+        obj.insert("gazeVictimId".into(), self.gaze_victim_id.as_deref().into());
+        obj.insert("blockDefenderId".into(), self.block_defender_id.as_deref().into());
+        if let Some(stab) = self.using_stab {
+            obj.insert("usingStab".into(), stab.into());
+        }
+        obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
+        obj.insert("usingVomit".into(), self.using_vomit.into());
+        obj.insert("usingBreatheFire".into(), self.using_breathe_fire.into());
+        obj.insert("foulDefenderId".into(), self.foul_defender_id.as_deref().into());
+        obj.insert("targetCoordinate".into(), step_json::coordinate(self.target_coordinate));
+        obj.insert("hailMaryPass".into(), self.hail_mary_pass.into());
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("kickedPlayerId".into(), self.kicked_player_id.as_deref().into());
+        obj.insert("nrOfDice".into(), self.num_dice.into());
+        obj.insert("selectedBlockTargets".into(),
+            serde_json::Value::Array(self.block_targets.iter().map(|t| t.to_json_value()).collect()));
+        obj.insert("targetPlayerId".into(), self.target_player_id.as_deref().into());
+        obj.insert("playerAction".into(), self.bloodlust_action.map(|a| a.name()).into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

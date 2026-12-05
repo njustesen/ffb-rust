@@ -58,6 +58,20 @@ impl Default for StepMvp {
 impl Step for StepMvp {
     fn id(&self) -> StepId { StepId::Mvp }
 
+    /// Java bb2020.end.StepMvp `toJsonValue` (:227-238): the four counts and the four player id
+    /// arrays (the nominated arrays are null until the nomination dialog answers).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("nrOfAwayChoices".into(), self.nr_of_away_choices.into());
+        obj.insert("nrOfAwayMvps".into(), self.nr_of_away_mvps.into());
+        obj.insert("nrOfHomeChoices".into(), self.nr_of_home_choices.into());
+        obj.insert("nrOfHomeMvps".into(), self.nr_of_home_mvps.into());
+        obj.insert("awayPlayersMvp".into(), step_json::strings(Some(&self.away_players_mvp)));
+        obj.insert("awayPlayersNominated".into(), step_json::strings(self.away_players_nominated.as_deref()));
+        obj.insert("homePlayersMvp".into(), step_json::strings(Some(&self.home_players_mvp)));
+        obj.insert("homePlayersNominated".into(), step_json::strings(self.home_players_nominated.as_deref()));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

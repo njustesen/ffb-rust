@@ -101,6 +101,18 @@ impl Default for StepDropFallingPlayers {
 impl Step for StepDropFallingPlayers {
     fn id(&self) -> StepId { StepId::DropFallingPlayers }
 
+    /// Java `action/block/StepDropFallingPlayers.toJsonValue` (:90-98): INJURY_RESULT_DEFENDER
+    /// when set, USING_PILING_ON (Boolean, absent while null), OLD_DEFENDER_STATE.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        if let Some(result) = &self.injury_result_defender {
+            obj.insert("injuryResultDefender".into(), result.to_json_value(rules));
+        }
+        if let Some(v) = self.using_piling_on {
+            obj.insert("usingPilingOn".into(), v.into());
+        }
+        obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.old_defender_state));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

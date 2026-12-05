@@ -29,6 +29,14 @@ impl Default for StepBloodLust {
 impl Step for StepBloodLust {
     fn id(&self) -> StepId { StepId::BloodLust }
 
+    /// Java bb2016 `StepBloodLust.toJsonValue` (:86-90): AbstractStepWithReRoll's three keys and
+    /// `gotoLabelOnFailure` only (no status / bloodlustAction, unlike bb2025).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.0.re_rolled_action.as_deref(),
+            self.0.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::opt_label(self.0.goto_label_on_failure.as_deref()));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.0.start(game, rng)
     }

@@ -74,6 +74,14 @@ impl Default for StepInitSelecting {
 impl Step for StepInitSelecting {
     fn id(&self) -> StepId { StepId::InitSelecting }
 
+    /// Java bb2016 `StepInitSelecting.toJsonValue` (:322-329).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        obj.insert("dispatchPlayerAction".into(), self.dispatch_player_action.map(|a| a.name()).into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         // Java: if (fUpdatePersistence) { fUpdatePersistence=false; gameCache.queueDbUpdate(...); }
         // no-op: headless engine has no DB layer; gameCache.queueDbUpdate is skipped

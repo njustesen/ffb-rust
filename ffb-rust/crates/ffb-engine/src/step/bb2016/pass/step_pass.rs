@@ -100,6 +100,19 @@ fn thrower_eligible_to_reroll(game: &Game) -> bool {
 impl Step for StepPass {
     fn id(&self) -> StepId { StepId::Pass }
 
+    /// Java bb2016 `StepPass.toJsonValue` (:288-296) after AbstractStepWithReRoll's keys. bb2016
+    /// writes no gotoLabelOnSavedFumble / roll / minimumRoll.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("gotoLabelOnMissedPass".into(), step_json::label(&self.goto_label_on_missed_pass));
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        obj.insert("passResult".into(), self.pass_result.map(|r| r.get_name()).into());
+        obj.insert("passSkillUsed".into(), self.pass_skill_used.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: `StepPass`'s CONSTRUCTOR does `pGameState.setPassState(new PassState())`
         // (`bb2020/pass/StepPass.java:75`, same in bb2025), and `PassState.populate` carries over

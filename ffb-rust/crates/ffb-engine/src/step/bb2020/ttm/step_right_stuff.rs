@@ -127,6 +127,24 @@ impl Default for StepRightStuff {
 impl Step for StepRightStuff {
     fn id(&self) -> StepId { StepId::RightStuff }
 
+    /// Java bb2020.ttm.StepRightStuff `toJsonValue` (:234-244) after AbstractStepWithReRoll's
+    /// keys: THROWN_PLAYER_HAS_BALL (a `Boolean`, absent while null), THROWN_PLAYER_ID,
+    /// DROP_THROWN_PLAYER, PASS_RESULT (`mechanics.PassResult.name()`), GOTO_LABEL_ON_SUCCESS,
+    /// IS_KICKED_PLAYER, OLD_DEFENDER_STATE (oldPlayerState).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        if let Some(v) = self.thrown_player_has_ball {
+            obj.insert("thrownPlayerHasBall".into(), v.into());
+        }
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("dropThrownPlayer".into(), self.drop_thrown_player.into());
+        obj.insert("passResult".into(), step_json::pass_result(self.pass_result, false));
+        obj.insert("gotoLabelOnSuccess".into(), step_json::label(&self.goto_on_success));
+        obj.insert("isKickedPlayer".into(), self.kicked_player.into());
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

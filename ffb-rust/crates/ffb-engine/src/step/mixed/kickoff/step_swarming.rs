@@ -39,6 +39,9 @@ pub struct StepSwarmingState {
     /// Java bb2016/bb2020 SwarmingBehaviour `state.allowedAmount` (bb2016: the roll; bb2020:
     /// min(swarmers already on the pitch, roll)); bb2025 has none (the roll is the allowance).
     pub allowed_amount: i32,
+    /// Java: state.limitingAmount (-1 until bb2020 SwarmingBehaviour :93 sets the swarmers on
+    /// the pitch).
+    pub limiting_amount: i32,
     /// Java: state.teamId — ID of the swarming team.
     pub team_id: Option<String>,
 }
@@ -49,8 +52,10 @@ impl StepSwarmingState {
             status: None,
             end_turn: false,
             handle_receiving_team: false,
-            rolled_amount: 0,
+            // Java StepSwarming.StepState :30: rolledAmount = -1, limitingAmount = -1.
+            rolled_amount: -1,
             allowed_amount: 0,
+            limiting_amount: -1,
             team_id: None,
         }
     }
@@ -100,6 +105,19 @@ impl Default for StepSwarming {
 
 impl Step for StepSwarming {
     fn id(&self) -> StepId { StepId::Swarming }
+
+    /// Java `mixed/kickoff/StepSwarming.toJsonValue` (:90-99): END_TURN, HANDLE_RECEIVING_TEAM,
+    /// SWARMING_PLAYER_AMOUNT (allowedAmount), SWARMING_PLAYER_LIMIT (limitingAmount),
+    /// SWARMING_PLAYER_ROLL (rolledAmount), TEAM_ID.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        let s = &self.state;
+        obj.insert("endTurn".into(), s.end_turn.into());
+        obj.insert("handleReceivingTeam".into(), s.handle_receiving_team.into());
+        obj.insert("swarmingPlayerAmount".into(), s.allowed_amount.into());
+        obj.insert("swarmingPlayerLimit".into(), s.limiting_amount.into());
+        obj.insert("swarmingPlayerRoll".into(), s.rolled_amount.into());
+        obj.insert("teamId".into(), s.team_id.as_deref().into());
+    }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)

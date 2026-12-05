@@ -114,6 +114,23 @@ impl Default for StepMissedPass {
 impl Step for StepMissedPass {
     fn id(&self) -> StepId { StepId::MissedPass }
 
+    /// Java bb2020.pass.StepMissedPass `toJsonValue` (:219-233): ROLLS, COORDINATE_FROM,
+    /// COORDINATE_TO, COORDINATE, DIRECTION, ROLL, DO_ROLL, RE_ROLLING, DIRECTION_ARRAY (direction
+    /// names).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("rolls".into(), serde_json::Value::Array(self.roll_list.iter().map(|r| (*r).into()).collect()));
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_start));
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.coordinate_end));
+        obj.insert("coordinate".into(), step_json::coordinate(self.last_valid_coordinate));
+        obj.insert("direction".into(), self.direction.map(|d| d.name()).into());
+        obj.insert("roll".into(), self.roll.into());
+        obj.insert("doRoll".into(), self.do_roll.into());
+        obj.insert("reRolling".into(), self.re_rolling.into());
+        obj.insert("directionArray".into(),
+            serde_json::Value::Array(self.direction_list.iter().map(|d| d.name().into()).collect()));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

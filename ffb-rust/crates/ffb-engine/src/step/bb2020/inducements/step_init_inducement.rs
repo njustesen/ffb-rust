@@ -53,6 +53,17 @@ impl Default for StepInitInducement {
 impl Step for StepInitInducement {
     fn id(&self) -> StepId { StepId::InitInducement }
 
+    /// Java bb2020.inducements.StepInitInducement `toJsonValue` (:203-210): INDUCEMENT_PHASE,
+    /// HOME_TEAM, INDUCEMENT_TYPE, CARD. The card path is not ported (see the struct doc), so
+    /// Java's `fCard` is never set in a Rust game: CARD is written as null (R5.4b gap once cards
+    /// are played).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("inducementPhase".into(), self.inducement_phase.map(|p| p.name()).into());
+        obj.insert("homeTeam".into(), self.home_team.into());
+        obj.insert("inducementType".into(), self.inducement_type.as_deref().into());
+        obj.insert("card".into(), serde_json::Value::Null);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -65,6 +65,22 @@ impl Default for StepEndMoving {
 impl Step for StepEndMoving {
     fn id(&self) -> StepId { StepId::EndMoving }
 
+    /// Java bb2016 `StepEndMoving.toJsonValue` (:251-260). `feedingAllowed` is a Java `Boolean`
+    /// (:57), absent while null; MOVE_STACK is null until the parameter arrives (Rust keeps an
+    /// empty vector).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        if let Some(v) = self.feeding_allowed {
+            obj.insert("feedingAllowed".into(), v.into());
+        }
+        obj.insert("moveStack".into(), if self.move_stack.is_empty() { serde_json::Value::Null }
+            else { step_json::coordinates(&self.move_stack) });
+        obj.insert("dispatchPlayerAction".into(), self.dispatch_player_action.map(|a| a.name()).into());
+        obj.insert("blockDefenderId".into(), self.block_defender_id.as_deref().into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

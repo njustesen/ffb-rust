@@ -81,6 +81,22 @@ impl Default for StepMoveDodge {
 impl Step for StepMoveDodge {
     fn id(&self) -> StepId { StepId::MoveDodge }
 
+    /// Java bb2016 `StepMoveDodge.toJsonValue` (:279-289) after AbstractStepWithReRoll's keys;
+    /// `usingDivingTackle` is a Java `Boolean` (:76), absent while null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_from));
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.coordinate_to));
+        obj.insert("dodgeRoll".into(), self.dodge_roll.into());
+        if let Some(v) = self.using_diving_tackle {
+            obj.insert("usingDivingTackle".into(), v.into());
+        }
+        obj.insert("usingBreakTackle".into(), self.using_break_tackle.into());
+        obj.insert("reRollUsed".into(), self.re_roll_used.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

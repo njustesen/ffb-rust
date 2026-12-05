@@ -120,6 +120,13 @@ impl Default for StepSetup {
 impl Step for StepSetup {
     fn id(&self) -> StepId { StepId::Setup }
 
+    /// Java bb2020.kickoff.StepSetup `toJsonValue` (:153-158): GOTO_LABEL_ON_END, END_KICKOFF
+    /// (fEndSetup).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        obj.insert("endKickoff".into(), self.end_setup.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: start() calls executeStep() (no super.start() call in bb2020 version)
         self.execute_step(game, rng)

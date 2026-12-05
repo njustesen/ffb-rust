@@ -87,6 +87,18 @@ impl Default for StepEjectPlayer {
 impl Step for StepEjectPlayer {
     fn id(&self) -> StepId { StepId::EjectPlayer }
 
+    /// Java bb2016 `StepEjectPlayer.toJsonValue` (:134-140); `foulerHasBall` /
+    /// `argueTheCallSuccessful` are Java `Boolean`s (:44-45), absent while null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        if let Some(v) = self.fouler_has_ball {
+            obj.insert("foulerHasBall".into(), v.into());
+        }
+        if let Some(v) = self.argue_the_call_successful {
+            obj.insert("argueTheCallSuccessful".into(), v.into());
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

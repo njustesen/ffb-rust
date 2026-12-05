@@ -164,6 +164,12 @@ impl Default for StepCloudBurster {
 impl Step for StepCloudBurster {
     fn id(&self) -> StepId { StepId::CloudBurster }
 
+    /// Java bb2020.CloudBursterBehaviour.StepCloudBurster `toJsonValue` (:126-130):
+    /// GOTO_LABEL_ON_FAILURE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: public void start() { super.start(); executeStep(); }
         self.execute_step(game, rng)

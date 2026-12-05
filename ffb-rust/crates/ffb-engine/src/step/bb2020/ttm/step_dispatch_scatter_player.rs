@@ -78,6 +78,19 @@ impl Default for StepDispatchScatterPlayer {
 impl Step for StepDispatchScatterPlayer {
     fn id(&self) -> StepId { StepId::DispatchScatterPlayer }
 
+    /// Java bb2020.ttm.StepDispatchScatterPlayer `toJsonValue` (:131-140): THROWN_PLAYER_ID,
+    /// THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL, PASS_RESULT (`mechanics.PassResult.name()`),
+    /// IS_KICKED_PLAYER, OLD_DEFENDER_STATE (oldPlayerState).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), self.thrown_player_has_ball.into());
+        obj.insert("passResult".into(), step_json::pass_result(Some(self.pass_result), false));
+        obj.insert("isKickedPlayer".into(), self.is_kicked_player.into());
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

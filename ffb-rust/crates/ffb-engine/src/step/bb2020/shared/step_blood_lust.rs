@@ -30,6 +30,12 @@ impl Default for StepBloodLust {
 impl Step for StepBloodLust {
     fn id(&self) -> StepId { StepId::BloodLust }
 
+    /// Java bb2020.shared.StepBloodLust `toJsonValue` (:112-122) is textually the bb2025 one:
+    /// the wrapped struct writes the same keys.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.0.json_fields(rules, obj)
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.0.start(game, rng)
     }

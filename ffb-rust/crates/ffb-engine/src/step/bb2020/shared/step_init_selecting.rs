@@ -66,6 +66,16 @@ impl StepInitSelecting {
 impl Step for StepInitSelecting {
     fn id(&self) -> StepId { StepId::InitSelecting }
 
+    /// Java bb2020.shared.StepInitSelecting `toJsonValue` (:492-500): GOTO_LABEL_ON_END,
+    /// DISPATCH_PLAYER_ACTION, END_TURN, END_PLAYER_ACTION, FORCE_GOTO_ON_DISPATCH.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        obj.insert("dispatchPlayerAction".into(), self.dispatch_player_action.map(|a| a.name()).into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("forceGotoOnDispatch".into(), self.force_goto_on_dispatch.into());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         // Post-special continuation (Treacherous bridging): the acting player still carries
         // PASS_MOVE and must now throw the declared pass — Java's select-sequence InitSelecting

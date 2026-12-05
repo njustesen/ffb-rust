@@ -112,11 +112,13 @@ impl Default for StepDropFallingPlayers {
 impl Step for StepDropFallingPlayers {
     fn id(&self) -> StepId { StepId::DropFallingPlayers }
 
-    /// Java `toJsonValue` (:223-234): INJURY_RESULT_DEFENDER when set (R5.4b: the injury
-    /// result's JSON is not ported yet), OLD_DEFENDER_STATE, SABOTEUR_TRIGGERED_DEFENDER,
-    /// USING_SABOTEUR_DEFENDER, SABOTEUR_TRIGGERED_ATTACKER, USING_SABOTEUR_ATTACKER (the
-    /// USING_ ones are Booleans, absent while null).
-    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+    /// Java `toJsonValue` (:223-234): INJURY_RESULT_DEFENDER when set, OLD_DEFENDER_STATE,
+    /// SABOTEUR_TRIGGERED_DEFENDER, USING_SABOTEUR_DEFENDER, SABOTEUR_TRIGGERED_ATTACKER,
+    /// USING_SABOTEUR_ATTACKER (the USING_ ones are Booleans, absent while null).
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        if let Some(result) = &self.injury_result_defender {
+            obj.insert("injuryResultDefender".into(), result.to_json_value(rules));
+        }
         obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.old_defender_state));
         obj.insert("saboteurTriggeredDefender".into(), self.saboteur_triggered_defender.into());
         if let Some(using) = self.using_saboteur_defender {

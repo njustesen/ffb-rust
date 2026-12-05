@@ -81,6 +81,23 @@ impl Default for StepPushback {
 impl Step for StepPushback {
     fn id(&self) -> StepId { StepId::Pushback }
 
+    /// Java bb2020.block.StepPushback `toJsonValue` (:240-250): OLD_DEFENDER_STATE,
+    /// STARTING_PUSHBACK_SQUARE when set, USING_GRAB (Boolean, absent while null), USING_SIDE_STEP
+    /// / USING_STAND_FIRM (player id -> Boolean maps).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.old_defender_state));
+        if let Some(square) = &self.starting_pushback_square {
+            obj.insert("startingPushbackSquare".into(), square.to_json_value());
+        }
+        if let Some(v) = self.grabbing {
+            obj.insert("usingGrab".into(), v.into());
+        }
+        let map = |m: &HashMap<String, bool>| serde_json::Value::Object(
+            m.iter().map(|(k, v)| (k.clone(), serde_json::Value::from(*v))).collect());
+        obj.insert("usingSideStep".into(), map(&self.side_stepping));
+        obj.insert("usingStandFirm".into(), map(&self.standing_firm));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

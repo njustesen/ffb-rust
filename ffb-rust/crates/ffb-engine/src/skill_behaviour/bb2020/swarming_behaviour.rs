@@ -173,6 +173,11 @@ impl StepSwarmingState {
 
         // Java `DiceRoller.rollSwarmingPlayers()` is `rollDice(3)` -- a d3 in EVERY edition. This
         // read d6, so even where the step did fire it consumed the wrong die.
+        // Java bb2020 SwarmingBehaviour :93: `state.limitingAmount = swarmersOnPitch` (bb2016 keeps
+        // the -1 default).
+        if is_bb2020 {
+            self.limiting_amount = swarmers_on_pitch;
+        }
         self.rolled_amount = rng.d3();
         // Java bb2016 `allowedAmount = roll`; bb2020 `allowedAmount = min(limitingAmount, roll)`.
         self.allowed_amount = if is_bb2020 {

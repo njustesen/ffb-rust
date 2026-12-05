@@ -57,6 +57,15 @@ impl StepPickUp {
 impl Step for StepPickUp {
     fn id(&self) -> StepId { StepId::PickUp }
 
+    /// Java bb2020.move.StepPickUp `toJsonValue` (:221-227) after AbstractStepWithReRoll's keys:
+    /// GOTO_LABEL_ON_FAILURE, THROWN_PLAYER_ID, IGNORE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll_state.json_fields(obj);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("ignore".into(), self.ignore.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

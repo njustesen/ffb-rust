@@ -43,6 +43,14 @@ impl Default for StepHandOver {
 impl Step for StepHandOver {
     fn id(&self) -> StepId { StepId::HandOver }
 
+    /// Java `action/pass/StepHandOver.toJsonValue` (:96-100) after AbstractStepWithReRoll's
+    /// keys: CATCHER_ID.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

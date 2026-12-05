@@ -285,6 +285,15 @@ impl Default for StepEndBlocking {
 impl Step for StepEndBlocking {
     fn id(&self) -> StepId { StepId::EndBlocking }
 
+    /// Java bb2016 `StepEndBlocking.toJsonValue` (:189-197).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("defenderPushed".into(), self.defender_pushed.into());
+        obj.insert("usingStab".into(), self.using_stab.into());
+        obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.old_defender_state));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -57,6 +57,14 @@ impl Default for StepMove {
 impl Step for StepMove {
     fn id(&self) -> StepId { StepId::Move }
 
+    /// Java bb2016 `StepMove.toJsonValue` (:120-126).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_from));
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.coordinate_to));
+        obj.insert("moveStackSize".into(), (self.move_stack_size as i64).into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

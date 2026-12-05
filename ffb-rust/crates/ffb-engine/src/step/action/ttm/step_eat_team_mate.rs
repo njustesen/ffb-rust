@@ -41,6 +41,12 @@ impl Default for StepEatTeamMate {
 impl Step for StepEatTeamMate {
     fn id(&self) -> StepId { StepId::EatTeamMate }
 
+    /// Java `toJsonValue` (:108-113): THROWN_PLAYER_COORDINATE, THROWN_PLAYER_ID.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("thrownPlayerCoordinate".into(), crate::step::step_json::coordinate(self.thrown_player_coordinate));
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

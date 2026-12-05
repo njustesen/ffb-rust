@@ -91,6 +91,27 @@ impl StepJump {
 impl Step for StepJump {
     fn id(&self) -> StepId { StepId::Jump }
 
+    /// Java bb2020.move.StepJump `toJsonValue` (:357-370) after AbstractStepWithReRoll's keys.
+    /// USING_DIVING_TACKLE and both USING_MODIFIER_IGNORING_SKILL keys (Java writes
+    /// `useIgnoreModifierAfterRollSkill` under both) are Booleans, absent while null. No
+    /// DT_REROLL_ASKED in bb2020. R5.4b gap: STATUS (`ActionStatus`, set by the first leap) has no
+    /// Rust field (`leapt` records only that it ran), so the key is left out.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("moveStart".into(), step_json::coordinate(self.move_start));
+        obj.insert("roll".into(), self.roll.into());
+        if let Some(v) = self.using_diving_tackle {
+            obj.insert("usingDivingTackle".into(), v.into());
+        }
+        obj.insert("alreadyReported".into(), self.already_reported.into());
+        if let Some(v) = self.use_ignore_modifier_after_roll_skill {
+            obj.insert("usingModifierIgnoringSkillBeforeRoll".into(), v.into());
+            obj.insert("usingModifierIgnoringSkill".into(), v.into());
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

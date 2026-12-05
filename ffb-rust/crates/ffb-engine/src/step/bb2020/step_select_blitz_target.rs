@@ -67,6 +67,18 @@ impl Default for StepSelectBlitzTarget {
 impl Step for StepSelectBlitzTarget {
     fn id(&self) -> StepId { StepId::SelectBlitzTarget }
 
+    /// Java bb2020.StepSelectBlitzTarget `toJsonValue` (:279-288): GOTO_LABEL_ON_END, PLAYER_ID,
+    /// END_PLAYER_ACTION, END_TURN, SKILL, CONFIRMED (no CHECK_FORGO in bb2020).
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("playerId".into(), self.selected_player_id.as_deref().into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("skill".into(), step_json::skill(rules, self.used_skill));
+        obj.insert("confirmed".into(), self.confirmed.into());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

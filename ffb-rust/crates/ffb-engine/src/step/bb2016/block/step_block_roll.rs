@@ -366,6 +366,16 @@ impl Default for StepBlockRoll {
 impl Step for StepBlockRoll {
     fn id(&self) -> StepId { StepId::BlockRoll }
 
+    /// Java bb2016 `StepBlockRoll.toJsonValue` (:142-150) after AbstractStepWithReRoll's keys.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll.json_fields(obj);
+        obj.insert("nrOfDice".into(), self.nr_of_dice.into());
+        obj.insert("blockRoll".into(), crate::step::step_json::ints_or_null(&self.block_roll));
+        obj.insert("diceIndex".into(), (self.dice_index as i64).into());
+        obj.insert("blockResult".into(), self.block_result.map(|r| r.name()).into());
+        obj.insert("successfulDauntless".into(), self.successful_dauntless.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

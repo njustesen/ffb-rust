@@ -156,6 +156,21 @@ impl Default for StepThrowTeamMate {
 impl Step for StepThrowTeamMate {
     fn id(&self) -> StepId { StepId::ThrowTeamMate }
 
+    /// Java bb2020.ttm.StepThrowTeamMate `toJsonValue` (:117-125) after AbstractStepWithReRoll's
+    /// keys: THROWN_PLAYER_ID, THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL, PASS_RESULT
+    /// (`mechanics.PassResult.name()`), IS_KICKED_PLAYER.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        let s = &self.state;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, s.re_rolled_action.as_deref(),
+            s.re_roll_source.as_deref(), None);
+        obj.insert("thrownPlayerId".into(), s.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(s.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), s.thrown_player_has_ball.into());
+        obj.insert("passResult".into(), step_json::pass_result(s.pass_result, false));
+        obj.insert("isKickedPlayer".into(), s.kicked.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

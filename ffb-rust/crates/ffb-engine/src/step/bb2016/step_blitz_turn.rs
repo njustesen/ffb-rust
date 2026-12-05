@@ -34,6 +34,11 @@ impl Default for StepBlitzTurn {
 impl Step for StepBlitzTurn {
     fn id(&self) -> StepId { StepId::BlitzTurn }
 
+    /// Java bb2016 `StepBlitzTurn.toJsonValue` (:122-126).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

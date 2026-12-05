@@ -58,6 +58,19 @@ impl Default for StepGoForIt {
 impl Step for StepGoForIt {
     fn id(&self) -> StepId { StepId::GoForIt }
 
+    /// Java bb2016 `StepGoForIt.toJsonValue` (:196-201) after AbstractStepWithReRoll's keys. The
+    /// bb2016 re-rolled action is ReRolledActions.GO_FOR_IT ("Go For It"), not bb2020+'s RUSH,
+    /// which `re_rolled_actions::java_name("GFI")` returns.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        let action = self.re_roll_state.re_rolled_action.as_ref()
+            .map(|a| if a.name == "GFI" { "GO_FOR_IT" } else { a.name.as_str() });
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, action,
+            self.re_roll_state.re_roll_source.as_ref().map(|s| s.name.as_str()),
+            self.re_roll_state.player_id_single_use_re_roll.as_deref());
+        obj.insert("secondGoForIt".into(), self.second_go_for_it.into());
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

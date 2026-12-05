@@ -103,6 +103,33 @@ impl StepMoveDodge {
 impl Step for StepMoveDodge {
     fn id(&self) -> StepId { StepId::MoveDodge }
 
+    /// Java bb2020.move.StepMoveDodge `toJsonValue` (:450-465) after AbstractStepWithReRoll's
+    /// keys. USING_DIVING_TACKLE, USING_MODIFYING_SKILL and USING_MODIFIER_IGNORING_SKILL are
+    /// Booleans, absent while null. ROLL_MODIFIERS is Java's `dodgeModifiers` field (the last
+    /// dodge pass's modifiers); Rust keeps only that pass's minimum roll, so the array is written
+    /// empty (R5.4b gap: a step waiting on a re-roll after a modified dodge differs here). No arm
+    /// bar / DT_REROLL_ASKED keys in bb2020.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_from));
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.coordinate_to));
+        obj.insert("dodgeRoll".into(), self.dodge_roll.into());
+        if let Some(v) = self.using_diving_tackle {
+            obj.insert("usingDivingTackle".into(), v.into());
+        }
+        obj.insert("usingBreakTackle".into(), self.using_break_tackle.into());
+        obj.insert("reRollUsed".into(), self.re_roll_used.into());
+        if let Some(v) = self.using_modifying_skill {
+            obj.insert("usingModifyingSkill".into(), v.into());
+        }
+        if let Some(v) = self.using_modifier_ignoring_skill {
+            obj.insert("usingModifierIgnoringSkill".into(), v.into());
+        }
+        obj.insert("rollModifiers".into(), serde_json::Value::Array(Vec::new()));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

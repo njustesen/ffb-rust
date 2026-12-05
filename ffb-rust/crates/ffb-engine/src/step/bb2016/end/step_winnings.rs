@@ -137,6 +137,14 @@ impl StepWinnings {
 impl Step for StepWinnings {
     fn id(&self) -> StepId { StepId::Winnings }
 
+    /// Java bb2016 `StepWinnings` has no `toJsonValue` of its own: AbstractStepWithReRoll's three
+    /// keys. Rust keeps them as flags: the only re-rolled action is WINNINGS, and the only source
+    /// the client sends is ReRollSources.WINNINGS (DialogWinningsReRollHandler:50).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj,
+            self.re_rolled.then_some("WINNINGS"), self.re_roll_source.then_some("WINNINGS"), None);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

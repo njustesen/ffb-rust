@@ -55,6 +55,21 @@ impl Default for StepEndThrowTeamMate {
 impl Step for StepEndThrowTeamMate {
     fn id(&self) -> StepId { StepId::EndThrowTeamMate }
 
+    /// Java bb2020.ttm.StepEndThrowTeamMate `toJsonValue` (:172-183): END_TURN,
+    /// END_PLAYER_ACTION, THROWN_PLAYER_ID, THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL,
+    /// THROWN_PLAYER_COORDINATE, OLD_DEFENDER_STATE (oldPlayerState), PLAYER_ACTION.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), self.thrown_player_has_ball.into());
+        obj.insert("thrownPlayerCoordinate".into(), step_json::coordinate(self.thrown_player_coordinate));
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
+        obj.insert("playerAction".into(), self.bloodlust_action.map(|a| a.name()).into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

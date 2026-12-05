@@ -50,6 +50,13 @@ impl Default for StepWildAnimal {
 impl Step for StepWildAnimal {
     fn id(&self) -> StepId { StepId::WildAnimal }
 
+    /// Java bb2016 `StepWildAnimal.toJsonValue` (:89-93) after AbstractStepWithReRoll's keys.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

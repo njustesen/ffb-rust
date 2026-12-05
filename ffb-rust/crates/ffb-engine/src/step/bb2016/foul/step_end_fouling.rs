@@ -29,6 +29,12 @@ impl Default for StepEndFouling {
 impl Step for StepEndFouling {
     fn id(&self) -> StepId { StepId::EndFouling }
 
+    /// Java bb2016 `StepEndFouling.toJsonValue` (:76-81).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

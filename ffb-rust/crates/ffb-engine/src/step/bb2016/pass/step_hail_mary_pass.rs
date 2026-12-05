@@ -92,6 +92,17 @@ impl Default for StepHailMaryPass {
 impl Step for StepHailMaryPass {
     fn id(&self) -> StepId { StepId::HailMaryPass }
 
+    /// Java bb2016 `StepHailMaryPass.toJsonValue` (:92-98) after AbstractStepWithReRoll's keys.
+    /// The bb2016 result is FUMBLE or INACCURATE only (no saved fumble).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        let s = &self.state;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, s.re_rolled_action.as_deref(),
+            s.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&s.goto_label_on_failure));
+        obj.insert("passResult".into(), crate::step::step_json::pass_result(s.result, false));
+        obj.insert("passSkillUsed".into(), s.pass_skill_used.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

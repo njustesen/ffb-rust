@@ -55,6 +55,15 @@ impl Default for StepBlockDodge {
 impl Step for StepBlockDodge {
     fn id(&self) -> StepId { StepId::BlockDodge }
 
+    /// Java bb2016 `StepBlockDodge.toJsonValue` (:85-90); `usingDodge` is a Java `Boolean`
+    /// (absent while null).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        if let Some(v) = self.state.using_dodge {
+            obj.insert("usingDodge".into(), v.into());
+        }
+        obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.state.old_defender_state));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

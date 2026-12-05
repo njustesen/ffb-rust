@@ -36,6 +36,12 @@ impl Default for StepSetDefender {
 impl Step for StepSetDefender {
     fn id(&self) -> StepId { StepId::SetDefender }
 
+    /// Java `toJsonValue` (:86-91): DEFENDER_ID, IGNORE_NULL_VALUE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("defenderId".into(), self.defender_id.as_deref().into());
+        obj.insert("ignoreNullValue".into(), self.ignore_null_value.into());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

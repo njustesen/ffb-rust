@@ -50,6 +50,12 @@ impl Default for StepSetup {
 impl Step for StepSetup {
     fn id(&self) -> StepId { StepId::Setup }
 
+    /// Java bb2016 `StepSetup.toJsonValue` (:195-200): fEndSetup is written as `endKickoff`.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::opt_label(self.goto_label_on_end.as_deref()));
+        obj.insert("endKickoff".into(), self.end_setup.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

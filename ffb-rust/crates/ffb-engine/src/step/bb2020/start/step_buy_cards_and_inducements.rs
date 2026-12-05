@@ -743,6 +743,31 @@ impl Default for StepBuyCardsAndInducements {
 impl Step for StepBuyCardsAndInducements {
     fn id(&self) -> StepId { StepId::BuyCardsAndInducements }
 
+    /// Java bb2020.start.StepBuyCardsAndInducements `toJsonValue` (:760-787):
+    /// INDUCEMENT_GOLD_AWAY / _HOME only when set (Integers), CARD_CHOICES, CARDS_USED,
+    /// CARD_SELECTION when set (`CardType.name()`), INDUCEMENT_COMMANDS (the buffered
+    /// parallel-mode commands' JSON), STEP_PHASE (`phase.name()`), INDUCEMENTS_SELECTED_PARALLEL.
+    /// No card can be drawn or bought in a bb2020 game (the bb2020 `Cards` set is empty, see the
+    /// module doc), so Java's `cardChoices` stays `new CardChoices()` (written `{}`) and
+    /// `usedCards` stays empty: Rust keeps no fields for them and writes those values.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        if let Some(gold) = self.available_inducement_gold_away {
+            obj.insert("inducementGoldAway".into(), gold.into());
+        }
+        if let Some(gold) = self.available_inducement_gold_home {
+            obj.insert("inducementGoldHome".into(), gold.into());
+        }
+        obj.insert("cardChoices".into(), serde_json::json!({}));
+        obj.insert("cardsUsed".into(), serde_json::json!([]));
+        if let Some(selection) = &self.current_selection {
+            obj.insert("cardSelection".into(), selection.as_str().into());
+        }
+        obj.insert("inducementCommands".into(), serde_json::Value::Array(self.buy_inducement_commands.iter()
+            .map(|c| serde_json::from_str(c).unwrap_or_else(|_| serde_json::Value::from(c.as_str()))).collect()));
+        obj.insert("stepPhase".into(), self.phase.as_name().into());
+        obj.insert("inducementsSelectedParallel".into(), self.parallel.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: super.start(); executeStep()
         self.execute_step(game, rng)

@@ -55,6 +55,12 @@ impl StepStandUp {
 impl Step for StepStandUp {
     fn id(&self) -> StepId { StepId::StandUp }
 
+    /// Java bb2016 `StepStandUp.toJsonValue` (:170-174) after AbstractStepWithReRoll's keys.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll_state.json_fields(obj);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -54,6 +54,18 @@ impl Default for StepAlwaysHungry {
 impl Step for StepAlwaysHungry {
     fn id(&self) -> StepId { StepId::AlwaysHungry }
 
+    /// Java bb2020.ttm.StepAlwaysHungry `toJsonValue` (:192-199) after AbstractStepWithReRoll's
+    /// keys: GOTO_LABEL_ON_FAILURE, GOTO_LABEL_ON_SUCCESS, THROWN_PLAYER_ID, IS_KICKED_PLAYER.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("gotoLabelOnSuccess".into(), step_json::label(&self.goto_label_on_success));
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("isKickedPlayer".into(), self.is_kicked.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

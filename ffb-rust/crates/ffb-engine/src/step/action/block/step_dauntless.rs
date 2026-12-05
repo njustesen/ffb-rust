@@ -93,8 +93,9 @@ impl Step for StepDauntless {
     /// when set, USING_CHAINSAW, USING_VOMIT, USING_BREATHE_FIRE, USING_CHOMP. The five are
     /// Java Booleans, absent while null; Rust keeps them as `bool`. The first four arrive with the
     /// block's parameters and are written; usingChomp, never published to this step in the
-    /// sequences seen, is written only when true.
-    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+    /// sequences seen, is written only when true. The bb2016 block sequence publishes only
+    /// USING_STAB, so there the other three stay null too (written only when true).
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
         let s = &self.state;
         crate::step::abstract_step_with_re_roll::re_roll_json(obj, s.re_rolled_action.as_deref(),
             s.re_roll_source.as_deref(), None);
@@ -106,9 +107,13 @@ impl Step for StepDauntless {
                 DauntlessStatus::SkillChoiceNo => "SKILL_CHOICE_NO",
             }.into());
         }
-        obj.insert("usingChainsaw".into(), s.using_chainsaw.into());
-        obj.insert("usingVomit".into(), s.using_vomit.into());
-        obj.insert("usingBreatheFire".into(), s.using_breathe_fire.into());
+        let bb2016 = rules == ffb_model::enums::Rules::Bb2016;
+        for (key, value) in [("usingChainsaw", s.using_chainsaw), ("usingVomit", s.using_vomit),
+                             ("usingBreatheFire", s.using_breathe_fire)] {
+            if !bb2016 || value {
+                obj.insert(key.into(), value.into());
+            }
+        }
         if s.using_chomp {
             obj.insert("usingChomp".into(), true.into());
         }

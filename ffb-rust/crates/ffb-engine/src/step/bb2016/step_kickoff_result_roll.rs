@@ -72,6 +72,11 @@ impl Default for StepKickoffResultRoll {
 impl Step for StepKickoffResultRoll {
     fn id(&self) -> StepId { StepId::KickoffResultRoll }
 
+    /// Java bb2016 `StepKickoffResultRoll.toJsonValue` (:73-77).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("kickoffResult".into(), self.kickoff_result.map(|r| r.name()).into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -60,6 +60,13 @@ impl Default for StepBlockBallAndChain {
 impl Step for StepBlockBallAndChain {
     fn id(&self) -> StepId { StepId::BlockBallAndChain }
 
+    /// Java bb2016 `StepBlockBallAndChain.toJsonValue` (:100-105).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnPushback".into(), step_json::label(&self.goto_label_on_pushback));
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_defender_state));
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

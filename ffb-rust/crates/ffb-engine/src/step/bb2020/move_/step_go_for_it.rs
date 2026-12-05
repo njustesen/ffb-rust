@@ -68,6 +68,21 @@ impl StepGoForIt {
 impl Step for StepGoForIt {
     fn id(&self) -> StepId { StepId::GoForIt }
 
+    /// Java bb2020.move.StepGoForIt `toJsonValue` (:280-288) after AbstractStepWithReRoll's keys:
+    /// SECOND_GO_FOR_IT, GOTO_LABEL_ON_FAILURE, MOVE_START, USING_MODIFIER_IGNORING_SKILL
+    /// (Boolean, absent while null), ROLL.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        obj.insert("secondGoForIt".into(), self.second_go_for_it.into());
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("moveStart".into(), step_json::coordinate(self.move_start));
+        if let Some(v) = self.using_modifier_ignoring_skill {
+            obj.insert("usingModifierIgnoringSkill".into(), v.into());
+        }
+        obj.insert("roll".into(), self.roll.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

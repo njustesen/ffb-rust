@@ -107,6 +107,15 @@ impl StepMoveBallAndChain {
 impl Step for StepMoveBallAndChain {
     fn id(&self) -> StepId { StepId::MoveBallAndChain }
 
+    /// Java bb2016 `StepMoveBallAndChain.toJsonValue` (:169-176).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("gotoLabelOnFallDown".into(), step_json::label(&self.goto_label_on_fall_down));
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_from));
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.coordinate_to));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

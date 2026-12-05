@@ -82,6 +82,19 @@ impl Default for StepApplyKickoffResult {
 impl Step for StepApplyKickoffResult {
     fn id(&self) -> StepId { StepId::ApplyKickoffResult }
 
+    /// Java bb2016 `StepApplyKickoffResult.toJsonValue` (:608-619).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("gotoLabelOnBlitz".into(), step_json::label(&self.goto_label_on_blitz));
+        obj.insert("kickoffResult".into(), self.kickoff_result.map(|r| r.name()).into());
+        obj.insert("touchback".into(), self.touchback.into());
+        if let Some(b) = &self.kickoff_bounds {
+            obj.insert("kickoffBounds".into(), step_json::bounds(b));
+        }
+        obj.insert("endKickoff".into(), self.end_kickoff.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

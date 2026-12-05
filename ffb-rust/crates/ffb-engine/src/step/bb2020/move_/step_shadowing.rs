@@ -103,6 +103,21 @@ impl Default for StepShadowing {
 impl Step for StepShadowing {
     fn id(&self) -> StepId { StepId::Shadowing }
 
+    /// Java bb2020.move.StepShadowing `toJsonValue` (:106-114) after AbstractStepWithReRoll's
+    /// keys: DEFENDER_POSITION, COORDINATE_FROM, USING_DIVING_TACKLE, USING_SHADOWING (Java writes
+    /// `usingDivingTackle` under this key too, :111), SHADOWER_WAS_PREVIOUS_DEFENDER.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        let s = &self.state;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, s.re_rolled_action.as_deref(),
+            s.re_roll_source.as_deref(), None);
+        obj.insert("defenderPosition".into(), step_json::coordinate(s.defender_position));
+        obj.insert("coordinateFrom".into(), step_json::coordinate(s.coordinate_from));
+        obj.insert("usingDivingTackle".into(), s.using_diving_tackle.into());
+        obj.insert("usingShadowing".into(), s.using_diving_tackle.into());
+        obj.insert("shadowerWasPreviousDefender".into(), s.shadower_was_previous_defender.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -93,6 +93,12 @@ impl Default for StepJump {
 impl Step for StepJump {
     fn id(&self) -> StepId { StepId::Jump }
 
+    /// Java bb2016 `StepJump.toJsonValue` (:88-92) after AbstractStepWithReRoll's keys.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.state.re_roll_state.json_fields(obj);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.state.goto_label_on_failure));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

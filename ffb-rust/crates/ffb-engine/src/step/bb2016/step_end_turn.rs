@@ -1255,6 +1255,30 @@ impl Default for StepEndTurn {
 impl Step for StepEndTurn {
     fn id(&self) -> StepId { StepId::EndTurn }
 
+    /// Java bb2016 `StepEndTurn.toJsonValue` (:666-681). The touchdown / argue-the-call /
+    /// bribes fields are Java `Boolean`s (:87-91), absent while null; bb2016 writes no
+    /// `useStarOfTheShow`.
+    fn json_fields(&self, _rules: Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        for (key, value) in [
+            ("touchdown", self.touchdown),
+            ("argueTheCallChoiceHome", self.argue_the_call_choice_home),
+            ("argueTheCallChoiceAway", self.argue_the_call_choice_away),
+            ("bribesChoiceHome", self.bribes_choice_home),
+            ("bribesChoiceAway", self.bribes_choice_away),
+        ] {
+            if let Some(v) = value {
+                obj.insert(key.into(), v.into());
+            }
+        }
+        obj.insert("nextSequencePushed".into(), self.next_sequence_pushed.into());
+        obj.insert("removeUsedSecretWeapons".into(), self.remove_used_secret_weapons.into());
+        obj.insert("newHalf".into(), self.new_half.into());
+        obj.insert("endGame".into(), self.end_game.into());
+        obj.insert("withinSecretWeaponHandling".into(), self.within_secret_weapon_handling.into());
+        obj.insert("half".into(), self.half.into());
+        obj.insert("turnNr".into(), self.turn_nr.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let out = self.execute_step(game, rng);
         match self.pending_turn_end.take() {

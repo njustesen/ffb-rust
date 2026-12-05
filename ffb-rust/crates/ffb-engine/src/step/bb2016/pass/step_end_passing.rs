@@ -91,6 +91,17 @@ impl Default for StepEndPassing {
 impl Step for StepEndPassing {
     fn id(&self) -> StepId { StepId::EndPassing }
 
+    /// Java bb2016 `StepEndPassing.toJsonValue` (:206-216).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("interceptorId".into(), self.interceptor_id.as_deref().into());
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        obj.insert("passAccurate".into(), self.pass_accurate.into());
+        obj.insert("passFumble".into(), self.pass_fumble.into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("dontDropFumble".into(), self.dont_drop_fumble.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

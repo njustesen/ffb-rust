@@ -92,6 +92,19 @@ impl Default for StepTentacles {
 impl Step for StepTentacles {
     fn id(&self) -> StepId { StepId::Tentacles }
 
+    /// Java bb2016 `StepTentacles.toJsonValue` (:116-122) after AbstractStepWithReRoll's keys;
+    /// `usingTentacles` is a Java `Boolean` (:139), absent while null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.state.re_rolled_action.as_deref(),
+            self.state.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnSuccess".into(), step_json::label(&self.state.goto_label_on_success));
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.state.coordinate_from));
+        if let Some(v) = self.state.using_tentacles {
+            obj.insert("usingTentacles".into(), v.into());
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

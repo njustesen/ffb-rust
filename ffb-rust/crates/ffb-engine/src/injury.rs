@@ -255,6 +255,51 @@ impl InjuryContext {
     pub fn set_injury_roll(&mut self, roll: [i32; 2]) { self.injury_roll = Some(roll); }
     // Java: InjuryContext.setArmorRoll
     pub fn set_armor_roll(&mut self, roll: [i32; 2]) { self.armor_roll = Some(roll); }
+
+    /// Java `InjuryContext.toJsonValue(JsonObject)` (:339-384), keys in Java's order. Every
+    /// `addTo` writes null for a null value (JsonAbstractOption.addValueTo :40-45); the modifier
+    /// lists are the modifier names; MODIFIED_INJURY_CONTEXT only when there is one.
+    pub fn write_json(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use serde_json::Value;
+        let ints = |r: Option<[i32; 2]>| r.map(|r| Value::from(r.to_vec())).unwrap_or(Value::Null);
+        let state = |s: Option<PlayerState>| s.map(|s| Value::from(s.0)).unwrap_or(Value::Null);
+        let si = |s: Option<SeriousInjuryKind>| s
+            .map(|s| Value::from(crate::mechanic::state_mechanic::serious_injury_display_name(s, rules)))
+            .unwrap_or(Value::Null);
+        let names = |ms: &[Modifier]| Value::Array(ms.iter().map(|m| Value::from(m.name.to_string())).collect());
+        let injury_type = self.java_type_name.clone().or_else(|| self.injury_type_name.as_deref().map(|c| {
+            let mut chars = c.chars();
+            chars.next().map(|f| f.to_lowercase().collect::<String>() + chars.as_str()).unwrap_or_default()
+        }));
+        obj.insert("injuryType".into(), injury_type.into());
+        obj.insert("defenderId".into(), self.defender_id.as_deref().into());
+        obj.insert("defenderPosition".into(), self.defender_coordinate.map(|c| c.to_json_value()).unwrap_or(Value::Null));
+        obj.insert("attackerId".into(), self.attacker_id.as_deref().into());
+        obj.insert("armorRoll".into(), ints(self.armor_roll));
+        obj.insert("armorBroken".into(), self.armor_broken.into());
+        obj.insert("injuryRoll".into(), ints(self.injury_roll));
+        obj.insert("injury".into(), state(self.injury));
+        obj.insert("injuryDecay".into(), state(self.injury_decay));
+        obj.insert("casualtyRoll".into(), ints(self.casualty_roll));
+        obj.insert("seriousInjury".into(), si(self.serious_injury));
+        obj.insert("seriousInjuryOld".into(), si(self.original_serious_injury));
+        obj.insert("casualtyRollDecay".into(), ints(self.casualty_roll_decay));
+        obj.insert("seriousInjuryDecay".into(), si(self.serious_injury_decay));
+        obj.insert("apothecaryStatus".into(), self.apothecary_status.name().into());
+        obj.insert("sendToBoxReason".into(), self.send_to_box_reason.map(|r| r.name()).into());
+        obj.insert("sendToBoxTurn".into(), self.send_to_box_turn.into());
+        obj.insert("sendToBoxHalf".into(), self.send_to_box_half.into());
+        obj.insert("sound".into(), self.sound.map(|s| s.get_name()).into());
+        obj.insert("apothecaryMode".into(), self.apothecary_mode.name().into());
+        obj.insert("armorModifiers".into(), names(&self.armor_modifiers));
+        obj.insert("injuryModifiers".into(), names(&self.injury_modifiers));
+        obj.insert("casualtyModifiers".into(), names(&self.casualty_modifiers));
+        if let Some(modified) = &self.modified_injury_context {
+            let mut alternate = serde_json::Map::new();
+            modified.write_json(rules, &mut alternate);
+            obj.insert("modifiedInjuryContext".into(), Value::Object(alternate));
+        }
+    }
 }
 
 // ── InjuryResult ──────────────────────────────────────────────────────────────
@@ -296,6 +341,16 @@ impl InjuryResult {
 
     pub fn injury_context(&self) -> &InjuryContext { &self.injury_context }
     pub fn injury_context_mut(&mut self) -> &mut InjuryContext { &mut self.injury_context }
+
+    /// Java `InjuryResult.toJsonValue` (:219-226): ALREADY_REPORTED, PRE_REGENERATION, then the
+    /// injury context's keys in the same object.
+    pub fn to_json_value(&self, rules: ffb_model::enums::Rules) -> serde_json::Value {
+        let mut obj = serde_json::Map::new();
+        obj.insert("alreadyReported".into(), self.already_reported.into());
+        obj.insert("preRegeneration".into(), self.pre_regeneration.into());
+        self.injury_context.write_json(rules, &mut obj);
+        serde_json::Value::Object(obj)
+    }
 
     pub fn is_already_reported(&self) -> bool { self.already_reported }
     pub fn set_already_reported(&mut self, v: bool) { self.already_reported = v; }
@@ -1102,6 +1157,39 @@ mod tests {
     use ffb_model::model::player::Player;
     use ffb_model::model::team::Team;
     use ffb_model::types::{FieldCoordinate, KO_HOME_X};
+
+    /// InjuryResult.toJsonValue :219-226 + InjuryContext.toJsonValue :339-384: the injury result a
+    /// bb2020 StepApothecary held in a game-state dump (KO by a block, waiting for the apothecary).
+    #[test]
+    fn injury_result_json_is_the_java_injury_result() {
+        let mut result = InjuryResult::new(ApothecaryMode::Defender);
+        result.already_reported = true;
+        let ctx = result.injury_context_mut();
+        ctx.java_type_name = Some("block".into());
+        ctx.defender_id = Some("teamHumanParity20Home1".into());
+        ctx.defender_coordinate = Some(FieldCoordinate::new(11, 10));
+        ctx.attacker_id = Some("teamHumanParity20Away1".into());
+        ctx.armor_roll = Some([6, 3]);
+        ctx.armor_broken = true;
+        ctx.injury_roll = Some([4, 5]);
+        ctx.injury = Some(PlayerState::new(PS_KNOCKED_OUT));
+        ctx.apothecary_status = ApothecaryStatus::WaitForApothecaryUse;
+        ctx.send_to_box_reason = Some(SendToBoxReason::Blocked);
+        ctx.send_to_box_turn = 2;
+        ctx.send_to_box_half = 1;
+        ctx.sound = Some(SoundId::KO);
+        assert_eq!(result.to_json_value(Rules::Bb2020), serde_json::json!({
+            "alreadyReported": true, "preRegeneration": true, "injuryType": "block",
+            "defenderId": "teamHumanParity20Home1", "defenderPosition": [11, 10],
+            "attackerId": "teamHumanParity20Away1", "armorRoll": [6, 3], "armorBroken": true,
+            "injuryRoll": [4, 5], "injury": 5, "injuryDecay": null, "casualtyRoll": null,
+            "seriousInjury": null, "seriousInjuryOld": null, "casualtyRollDecay": null,
+            "seriousInjuryDecay": null, "apothecaryStatus": "waitForApothecaryUse",
+            "sendToBoxReason": "blocked", "sendToBoxTurn": 2, "sendToBoxHalf": 1, "sound": "ko",
+            "apothecaryMode": "defender", "armorModifiers": [], "injuryModifiers": [],
+            "casualtyModifiers": [],
+        }));
+    }
 
     fn make_player(id: &str) -> Player {
         Player {

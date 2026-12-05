@@ -65,6 +65,21 @@ impl Default for StepPlaceBall {
 impl Step for StepPlaceBall {
     fn id(&self) -> StepId { StepId::PlaceBall }
 
+    /// Java bb2020.shared.StepPlaceBall `toJsonValue` (:211-223): PLAYER_ID,
+    /// CATCH_SCATTER_THROW_IN_MODE, STEP_PHASE (`phase.name()`), FIELD_COORDINATE when a square is
+    /// selected, FIELD_COORDINATES (the adjacent squares; Rust keeps them sorted, Java's HashSet
+    /// order is not reproduced). No PREVENT in bb2020.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("catchScatterThrowInMode".into(), self.catch_scatter_throw_in_mode.map(|m| m.get_name()).into());
+        obj.insert("stepPhase".into(), self.phase_name.as_str().into());
+        if self.selected_coordinate.is_some() {
+            obj.insert("fieldCoordinate".into(), step_json::coordinate(self.selected_coordinate));
+        }
+        obj.insert("fieldCoordinates".into(), step_json::coordinates(&self.adjacent_squares));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

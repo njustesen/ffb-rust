@@ -96,16 +96,11 @@ impl StepApothecary {
         // Java writes two injury reports per casualty — and (b) every later report kept the
         // pre-regeneration `skipInjuryParts`. Report order and content only: the one Regeneration
         // die is thrown in the same place relative to every other die (H.50).
-        let pre_regen = self.injury_result.as_ref().map(|ir| ir.is_pre_regeneration()).unwrap_or(false);
-        // BB2016 runs this shared step but has NO pre-regeneration block: bb2016 StepApothecary
-        // asks for the apothecary first (DO_REQUEST reports the injury; a decline reports the
-        // apothecary roll) and rolls Regeneration in the default branch AFTER applyTo (line 245),
-        // handled in the tail below. BB2020 is the same shape: bb2020 StepApothecary.executeStep
-        // has no pre-regeneration block either — DO_REQUEST / NO_APOTHECARY report the injury,
-        // then the default branch does applyTo and handleRegeneration (bb2020 StepApothecary:254-273).
-        if pre_regen {
-            if let Some(ir) = self.injury_result.as_mut() { ir.passed_regeneration(); }
-        }
+        // BB2020 has no pre-regeneration block: DO_REQUEST / NO_APOTHECARY report the injury, then
+        // the default branch does applyTo and handleRegeneration (bb2020 StepApothecary:254-273).
+        // Java never calls `passedRegeneration` outside bb2025, so the flag stays true (R5.4: the
+        // saved injury result's `preRegeneration`); the bb2020 report (mixed StateMechanic) does
+        // not read it.
 
         let apo_status = self.injury_result.as_ref().unwrap().injury_context.apothecary_status;
 
@@ -526,6 +521,19 @@ impl Default for StepApothecary {
 impl Step for StepApothecary {
     fn id(&self) -> StepId { StepId::Apothecary }
 
+    /// Java bb2020.StepApothecary `toJsonValue` (:369-380): APOTHECARY_MODE, INJURY_RESULT when
+    /// set, SHOW_REPORT, APOTHECARY_TYPE (`name()`) when set.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("apothecaryMode".into(), self.apothecary_mode.map(|m| m.name()).into());
+        if let Some(result) = &self.injury_result {
+            obj.insert("injuryResult".into(), result.to_json_value(rules));
+        }
+        obj.insert("showReport".into(), self.show_report.into());
+        if let Some(t) = self.apothecary_type {
+            obj.insert("apothecaryType".into(), t.name().into());
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let mut out = self.execute_step(game, rng);
         for ev in std::mem::take(&mut self.pending_regeneration) {
@@ -924,6 +932,9 @@ mod tests {
             step.injury_result.as_ref().unwrap().injury_context.apothecary_status,
             ApothecaryStatus::WaitForApothecaryUse
         );
+        // bb2020 StepApothecary never calls passedRegeneration (only bb2025 classes do): the
+        // result waiting for the apothecary answer is still pre-regeneration, as in Java's dump.
+        assert!(step.injury_result.as_ref().unwrap().is_pre_regeneration());
     }
 
     #[test]
