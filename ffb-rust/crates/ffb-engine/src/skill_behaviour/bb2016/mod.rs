@@ -6,6 +6,7 @@ pub mod dauntless_behaviour;
 pub mod dodge_behaviour;
 pub mod diving_tackle_behaviour;
 pub mod dump_off_behaviour;
+pub mod foul_appearance_behaviour;
 pub mod grab_behaviour;
 pub mod jump_up_behaviour;
 pub mod leap_behaviour;

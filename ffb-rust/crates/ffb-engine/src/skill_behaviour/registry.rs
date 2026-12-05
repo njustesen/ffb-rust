@@ -259,7 +259,6 @@ impl SkillRegistry {
         // BB2025 impls reused unchanged for BB2016
         use crate::skill_behaviour::bb2025::{
             bombardier_behaviour::BombardierBehaviour,
-            foul_appearance_behaviour::FoulAppearanceBehaviour,
         };
         // BB2016-specific implementations
         use crate::skill_behaviour::bb2016::{
@@ -290,7 +289,7 @@ impl SkillRegistry {
         BombardierBehaviour::register_into(&mut reg);
         DivingTackleBehaviour::register_into(&mut reg);
         DumpOffBehaviour::register_into(&mut reg);
-        FoulAppearanceBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2016::foul_appearance_behaviour::FoulAppearanceBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::jump_up_behaviour::JumpUpBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::shadowing_behaviour::ShadowingBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::swoop_behaviour::SwoopBehaviour::register_into(&mut reg);
