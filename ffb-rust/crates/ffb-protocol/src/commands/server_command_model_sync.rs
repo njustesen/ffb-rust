@@ -53,9 +53,10 @@ impl ServerCommandModelSync {
     pub fn to_json_value(&self) -> serde_json::Value {
         let base = ServerCommand { command_nr: self.command_nr };
         let mut map = base.base_json_fields(self.get_id());
+        // Java `ModelChangeList.toJsonValue()`: `{"modelChangeArray": [...]}`.
         map.insert(
             "modelChangeList".to_string(),
-            serde_json::to_value(&self.model_changes).unwrap_or(serde_json::Value::Null),
+            ffb_model::model::change::model_change_diff::list_to_json_value(&self.model_changes),
         );
         map.insert("reportList".to_string(), serde_json::json!({ "size": self.report_list.size() }));
         map.insert(
@@ -73,10 +74,13 @@ impl ServerCommandModelSync {
     /// wire payload and is always restored empty.
     pub fn from_json(json: &serde_json::Value) -> Self {
         let base = ServerCommand::base_from_json(json);
-        let model_changes = json
-            .get("modelChangeList")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
+        // Java: `fModelChanges = new ModelChangeList(); if (object != null) initFrom(..)`.
+        let mut model_changes = ModelChangeList::default();
+        if let Some(list) = json.get("modelChangeList").filter(|v| !v.is_null()) {
+            // A list Java could not read throws there; here it stays empty (from_json has no
+            // error channel).
+            let _ = model_changes.init_from(list);
+        }
         let animation = json
             .get("animation")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -185,6 +189,19 @@ mod tests {
         assert_eq!(restored.sound, SoundId::BLOCK);
         assert_eq!(restored.game_time, 7000);
         assert_eq!(restored.turn_time, 3000);
+    }
+
+    /// ServerCommandModelSync.java:88, :106-110 with ModelChangeList.toJsonValue / initFrom: the
+    /// changes travel as `modelChangeList.modelChangeArray`, which is what the Java server sends.
+    #[test]
+    fn model_changes_use_javas_model_change_array() {
+        let java = serde_json::json!({"netCommandId": "serverModelSync", "commandNr": 3,
+            "modelChangeList": {"modelChangeArray": [
+                {"modelChangeId": "gameSetHalf", "modelChangeKey": null, "modelChangeValue": 2}]},
+            "sound": "block", "gameTime": 1, "turnTime": 2});
+        let cmd = ServerCommandModelSync::from_json(&java);
+        assert_eq!(cmd.model_changes.len(), 1);
+        assert_eq!(cmd.to_json_value()["modelChangeList"], java["modelChangeList"]);
     }
 
     #[test]

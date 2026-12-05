@@ -685,9 +685,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       GAME_OPTIONS_ADD_OPTION and INDUCEMENT_SET_CARD_CHOICES ("not ported yet") and the data
       type could not decode GAME_OPTION / CARD_CHOICES; **ported 12-05** (ModelChangeProcessor
       .java:349-351, :365-371, GameOptionFactory.fromJsonValue :406-414, `new CardChoices()
-      .initFrom`), tests; DIALOG_ID and SKETCH_STATE decoding remain (no model side). Also found: `ServerCommandModelSync::from_json` decodes the
-      change list with serde instead of `initFrom` (`modelChangeArray`), drops the reports and
-      cannot hold a null animation; `Animation` lacks Java's thrown-player id and old player
+      .initFrom`), tests; DIALOG_ID and SKETCH_STATE decoding remain (no model side). Also found: `ServerCommandModelSync::from_json` / `to_json_value`
+      used serde for the change list instead of Java's `modelChangeArray` (fixed 12-05, test;
+      the server already had its own Java encoder), and still drop the reports and cannot hold
+      a null animation; `Animation` lacks Java's thrown-player id and old player
       state (so the TTM / KTM / Trickster animation arms) → R5.1.
     - (history) **R4.6e2** ZapPlayer / UnzapPlayer / UpdateLocalPlayerMarkers handlers exist without an
       `impl ClientCommandHandler` and are not registered (Java `ClientCommandHandlerZapPlayer`
