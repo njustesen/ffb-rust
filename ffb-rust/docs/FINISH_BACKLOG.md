@@ -446,7 +446,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   - [x] **R4.3a Blood Lust** (2026-12-05, `03593d16f`): body in the behaviour, bb2016 / bb2020 /
     bb2025 classes registered per edition. Its gate found two regressions of R4.2i / R4.2k
     (fixed in `75bbabd49`, see Log).
-  - [~] **R4.3b** the other rows, one per sub-item as worked, smallest Java diff first within a
+  - [x] **R4.3b** (2026-12-05, last row `9736ecf81`) the other rows, one per sub-item as worked, smallest Java diff first within a
     skill; rows whose Java class equals the serving one (0 lines) need the move but no edition
     file. Done: Bombardier, all editions (`2e4d5d5aa`); Tentacles bb2020 + bb2025 (`6aa084208`;
     bb2016 runs its own step, still inline); Wrestle, all editions (`0d2ddf986`); Stab, all
@@ -474,11 +474,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     (`f3b70c29d`); Swarming bb2016 + bb2020 (`97d87a579`; no bb2016 team fields it); bb2016
     Tentacles (`b81d10323`); bb2016 StepEjectPlayer's Sneaky Git hook (`e0201e252`); bb2016
     Foul Appearance (`90e727782`); AbstractStepModifierMultipleBlock with Dauntless's and Foul
-    Appearance's multi-block modifiers (`93898e13f`).
-    Rows still inline: the Pass command hooks (the Pass skill answer on StepPass /
-    StepHailMaryPass in all editions, bb2016's THROW_TEAM_MATE answer on StepThrowTeamMate).
+    Appearance's multi-block modifiers (`93898e13f`); the Pass command hooks on StepPass /
+    StepHailMaryPass / bb2016 StepThrowTeamMate, with The Ballista's StepPass hook (`9736ecf81`).
     Each gated with the skill's teams (or its `_sk` squads at 10 seeds
     with `--coverage-bias 1` when no drafted team fields it) plus vampire / negatrait cells.
+    Closing check: `check_skill_behaviours.py --all` = 94 Java behaviours, 0 differ (the
+    checker now follows a thin class into the shared body it calls), 5 with no file of their
+    own by design (Bombardier bb2016 / bb2020 and Animosity bb2020 are Java classes equal to the
+    bb2025 one serving them; AbstractPassBehaviour bb2020 / bb2025 is the parent whose StepPass
+    hook each pass_behaviour.rs holds); 3 known entries: the Hail Mary offer of the modifying
+    skill (canAddStrengthToPass, getModifyingSkill / ReportModifiedPassResult) is not ported,
+    carried to R4.6.
   - [~] **R4.3c** the empty containers (~~bb2025 animal_savagery~~ (`927b620d3`), bullseye,
     stat_increase, ~~unchannelled_fury~~ (`400a7db84`), mixed juggernaut): port the Java hooks or record why none.
 
@@ -509,6 +515,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   (`db_updater`, `dice_roller`, `game_state`, `team_setup_cache`, `deferred_command_factory`,
   `util/rng/*`, `util_server_db`) are ported or the file is removed where `ffb-server` holds the
   real one. 17 "Stub placeholder" step files and 32 re-export model files recorded in the tracker.
+  From R4.3b: the Hail Mary offer of the modifying skill (PassBehaviour bb2020 / bb2025
+  `showUseModifyingSkillDialog` / `getModifyingSkill`, ReportModifiedPassResult and the
+  ADD_STRENGTH_TO_ROLL skill use) is not ported (the DEVIATION notes in the Hail Mary body;
+  `check_skill_behaviours.py`'s 3 KNOWN entries); Take Root's cancel stubs `updateMoveSquares`.
   Done: tracker 0 ○, 0 ~, 0 dead twin outside the GUI; R4.1 allow-list empty.
 
 ## R5 — Server: Java's features, BB2025, 1:1

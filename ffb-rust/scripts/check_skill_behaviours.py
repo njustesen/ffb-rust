@@ -37,15 +37,20 @@ KNOWN = {
         "step_hail_mary_pass.rs says so at its two DEVIATION notes",
     ("PassBehaviour", "report", "REPORTSKILLUSE"):
         "R4.3: same thing, the ADD_STRENGTH_TO_ROLL report of the modifying skill on a bb2020 Hail Mary Pass",
-    ("SwoopBehaviour", "publish", "CATCH_SCATTER_THROW_IN_MODE"): "R3.7: bb2016 Swoop, no roster fields it",
-    ("SwoopBehaviour", "publish", "DROP_THROWN_PLAYER"): "R3.7: bb2016 Swoop",
-    ("SwoopBehaviour", "publish", "END_TURN"): "R3.7: bb2016 Swoop",
-    ("SwoopBehaviour", "publish", "INJURY_RESULT"): "R3.7: bb2016 Swoop",
-    ("SwoopBehaviour", "publish", "THROW_IN_COORDINATE"): "R3.7: bb2016 Swoop",
-    ("SwoopBehaviour", "report", "REPORTSWOOPPLAYER"): "R3.7: bb2016 Swoop",
-    ("SwoopBehaviour", "injury", "INJURYTYPECROWDPUSH"): "R3.7: bb2016 Swoop",
-    ("SwoopBehaviour", "injury", "INJURYTYPETTMHITPLAYER"): "R3.7: bb2016 Swoop",
 }
+
+
+def impls_by_type():
+    """Type name -> the skill_behaviour files with an `impl <Type> {` block."""
+    out = defaultdict(list)
+    for f in RUST_B.rglob("*.rs"):
+        body = f.read_text(encoding="utf-8", errors="replace").split("#[cfg(test)]")[0]
+        for t in set(re.findall(r"(?m)^impl (\w+) \{", body)):
+            out[t].append(f)
+    return out
+
+
+IMPLS = impls_by_type()
 
 
 def snake_file(name):
@@ -123,6 +128,26 @@ def main():
                         rf = csp.rust_file(rel)
                         if rf and rf not in files:
                             files.append(rf)
+            # An edition's class often runs a body shared with another edition's file (the bb2020
+            # class calling the bb2025 body with its edition flag): follow those references.
+            # A thin class may instead call a method of the step's state type that another file
+            # implements (`impl StepXState { fn execute_hook .. }`): follow those too.
+            for f in list(files):
+                body = f.read_text(encoding="utf-8", errors="replace").split("#[cfg(test)]")[0]
+                for ed_dir, mod in re.findall(r"crate::skill_behaviour::(bb2016|bb2020|bb2025|mixed)::(\w+_behaviour)\b", body):
+                    shared = RUST_B / ed_dir / f"{mod}.rs"
+                    if shared.exists() and shared not in files:
+                        files.append(shared)
+                if f.is_relative_to(RUST_B):
+                    types = set()
+                    for group in re.findall(r"use crate::step::[\w:]+::\{?([\w, ]+)\}?;", body):
+                        types |= {t.strip() for t in group.split(",") if t.strip()}
+                    # a hook state carries the step's state: `StepXHookState { state: StepXState }`
+                    types |= {t.replace("HookState", "State") for t in types if t.endswith("HookState")}
+                    for t in types:
+                        for impl_file in IMPLS.get(t, []):
+                            if impl_file not in files:
+                                files.append(impl_file)
             rp, rr, ri, rroll = rust_side(files)
             rows = []
             for kind, j, r in (("publish", jp, rp), ("report", jr, rr), ("injury", ji, ri)):
