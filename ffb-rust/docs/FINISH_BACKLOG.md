@@ -473,10 +473,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     StepBlockDodge (`08615003b`; with Java's literal-BLOCK Grab test); bb2016 Leap on StepJump
     (`f3b70c29d`); Swarming bb2016 + bb2020 (`97d87a579`; no bb2016 team fields it); bb2016
     Tentacles (`b81d10323`); bb2016 StepEjectPlayer's Sneaky Git hook (`e0201e252`); bb2016
-    Foul Appearance (`90e727782`).
-    Rows still inline: the Dauntless multi-block modifier (StepDauntlessMultiple); the Pass command hooks (the Pass skill answer on StepPass /
-    StepHailMaryPass in all editions, bb2016's THROW_TEAM_MATE answer on StepThrowTeamMate);
-    the StepFoulAppearanceMultiple hook (bb2020 / bb2025). Each gated with the skill's teams (or its `_sk` squads at 10 seeds
+    Foul Appearance (`90e727782`); AbstractStepModifierMultipleBlock with Dauntless's and Foul
+    Appearance's multi-block modifiers (`93898e13f`).
+    Rows still inline: the Pass command hooks (the Pass skill answer on StepPass /
+    StepHailMaryPass in all editions, bb2016's THROW_TEAM_MATE answer on StepThrowTeamMate).
+    Each gated with the skill's teams (or its `_sk` squads at 10 seeds
     with `--coverage-bias 1` when no drafted team fields it) plus vampire / negatrait cells.
   - [~] **R4.3c** the empty containers (~~bb2025 animal_savagery~~ (`927b620d3`), bullseye,
     stat_increase, ~~unchannelled_fury~~ (`400a7db84`), mixed juggernaut): port the Java hooks or record why none.
