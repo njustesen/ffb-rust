@@ -73,6 +73,8 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("rightStuffRoll", "rightStuffRoll"),
     // R2.2b: kickoff gust, missed pass and bomb bounce scattered with no event.
     ("scatterBall", "scatterBall"),
+    // R2.2b: the TTM scatter reported without an event (Ball & Chain had one per square).
+    ("scatterPlayer", "scatterPlayer"),
     ("selectBlitzTarget", "selectBlitzTarget"),
     ("selectGazeTarget", "selectGazeTarget"),
     // R2.2b: StepBlockChoice's hand-built SkillUse events (Dodge / Tackle) doubled the bridged
@@ -91,16 +93,19 @@ pub const PAIRS: &[(&str, &str)] = &[
 /// Same-named kinds whose counts differ from Java's reports in the sample. "R2.2b" = still open
 /// in FINISH_BACKLOG R2.2b (a Rust emit gap to fix, or not 1:1 by design, to be decided per kind).
 pub const NOT_PAIRED: &[(&str, &str)] = &[
-    ("animalSavagery", "R2.2b"),
+    // Not 1:1 by design: one event per Animal Savagery roll (the roll is also a confusionRoll
+    // report and event); Java's animalSavagery report names the lash-out target only.
+    ("animalSavagery", "one event per roll; Java reports the lash-out target"),
     // Not 1:1 by design: the event is one per block ACTION (the coverage census counts block
     // actions with it); Java writes ReportBlock on every roll, re-rolls included.
     ("block", "one event per block action; Java reports every roll"),
     // Not 1:1 by design: one event per push; Java's ReportPushback marks only special push modes.
     ("pushback", "one event per push; Java reports special push modes only"),
-    ("scatterPlayer", "R2.2b"),
     // Not 1:1 by design: one event per banned player; Java's report lists every rolled weapon.
     ("secretWeaponBan", "one event per banned player; one Java report lists all"),
-    ("winningsRoll", "R2.2b"),
+    // Not 1:1 by design: one result event per team in every edition; Java reports a winnings ROLL
+    // only in bb2016 (bb2020 / bb2025 winnings have no die), both teams in one report.
+    ("winningsRoll", "one result event per team; Java: one bb2016 report for both"),
 ];
 
 #[derive(Debug)]

@@ -217,6 +217,11 @@ impl StepInitScatterPlayer {
                 .publish(StepParameter::ThrownPlayerHasBall(self.thrown_player_has_ball))
                 .publish(StepParameter::IsKickedPlayer(self.is_kicked_player))
         };
+        // FINISH_BACKLOG R2.2b: one ScatterPlayer event per ReportScatterPlayer.
+        let outcome = match scatter_result.event(Some(&thrown_player_id)) {
+            Some(ev) => outcome.with_event(ev),
+            None => outcome,
+        };
         if let Some(ev) = swoop_event { outcome.with_event(ev) } else { outcome }
     }
 

@@ -85,6 +85,12 @@ impl StepMoveBallAndChain {
             false
         };
 
+        // FINISH_BACKLOG R2.2b: the ScatterPlayer event goes with the ReportScatterPlayer (one per
+        // roll, the re-rolled one included), attached to whichever outcome this call returns. It
+        // was raised once per pass through the publish block instead: none for a scatter that
+        // returned a re-roll prompt, one for the declined re-entry that reports nothing.
+        let mut scatter_event: Option<ffb_model::events::GameEvent> = None;
+
         if do_roll {
             // Java: int scatterRoll = getGameState().getDiceRoller().rollThrowInDirection()
             // — rollThrowInDirection() is rollDice(6), a d6 (NOT a d8 scatter): the B&C player
@@ -110,9 +116,10 @@ impl StepMoveBallAndChain {
 
             // Java: getResult().addReport(new ReportScatterPlayer(fCoordinateFrom, fCoordinateTo, new Direction[]{playerScatter}, new int[]{scatterRoll}))
             game.report_list.add(ReportScatterPlayer::new(coord_from, new_coord, vec![scatter_dir], vec![scatter_roll], None));
-
-            // The scatter event is emitted from the unconditional publish block below (fired
-            // once per scatter, from self.coordinate_to).
+            scatter_event = Some(ffb_model::events::GameEvent::ScatterPlayer {
+                player_id: game.acting_player.player_id.clone().unwrap_or_default(),
+                coords: vec![new_coord],
+            });
 
             // Java: if (getReRollSource() == null) { ... askForReRoll? ... }
             // (Java bb2016's own StepMoveBallAndChain has no re-roll dialog at all; it is
@@ -165,7 +172,7 @@ impl StepMoveBallAndChain {
                                 player_id: pid,
                                 skill_id: sid as u16,
                                 skill_name: format!("{:?}", sid),
-                            });
+                            }).with_events(scatter_event.take().into_iter().collect());
                         }
                     }
                     if !has_skill_source && option_allows_trr {
@@ -184,7 +191,8 @@ impl StepMoveBallAndChain {
                             if let ffb_model::prompts::AgentPrompt::ReRollOffer { ref source, .. } = prompt {
                                 self.re_roll_state.re_roll_source = Some(source.clone());
                             }
-                            return StepOutcome::cont().with_prompt(prompt);
+                            return StepOutcome::cont().with_prompt(prompt)
+                                .with_events(scatter_event.take().into_iter().collect());
                         }
                     }
                 }
@@ -206,10 +214,7 @@ impl StepMoveBallAndChain {
         {
             let pid = game.acting_player.player_id.clone().unwrap_or_default();
             let mut outcome = StepOutcome::next()
-                .with_event(ffb_model::events::GameEvent::ScatterPlayer {
-                    player_id: pid.clone(),
-                    coords: vec![new_coord],
-                });
+                .with_events(scatter_event.take().into_iter().collect());
             // Java: if (!FieldCoordinateBounds.FIELD.isInBounds(fCoordinateTo))
             if !is_in_bounds(new_coord) {
                 // Java: publishParameter(INJURY_TYPE, new InjuryTypeCrowdPush())
@@ -680,10 +685,18 @@ mod tests {
         assert_eq!(out.action, StepAction::Continue);
         assert!(step.re_roll_state.re_roll_source.is_some());
 
-        let _ = step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
+        let out2 = step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut rng);
 
         assert!(step.re_roll_state.re_roll_source.is_none(), "declining must clear the stashed source");
         assert_eq!(game.turn_data_home.rerolls, 1, "declining must not consume the TRR");
+        // FINISH_BACKLOG R2.2b: one ScatterPlayer event per ReportScatterPlayer -- the first
+        // scatter's event rides with the offer, the declined re-entry reports and raises nothing.
+        let scatter = |o: &StepOutcome| o.events.iter()
+            .filter(|e| matches!(e, ffb_model::events::GameEvent::ScatterPlayer { .. })).count();
+        assert_eq!((scatter(&out), scatter(&out2)), (1, 0));
+        let reports = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::SCATTER_PLAYER).count();
+        assert_eq!(reports, 1);
     }
 
     /// Regression test: Java only offers a TRR-backed Ball & Chain reroll when

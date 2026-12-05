@@ -18,11 +18,23 @@ pub struct ScatterResult {
     pub last_valid_coordinate: FieldCoordinate,
     /// Java: fInBounds
     pub in_bounds: bool,
+    /// Rust only: `scatter_player` wrote its ReportScatterPlayer, so the calling step raises the
+    /// matching ScatterPlayer event (the helper does not know the thrown player; FINISH_BACKLOG
+    /// R2.2b).
+    pub reported: bool,
 }
 
 impl ScatterResult {
     pub fn new(last_valid_coordinate: FieldCoordinate, in_bounds: bool) -> Self {
-        Self { last_valid_coordinate, in_bounds }
+        Self { last_valid_coordinate, in_bounds, reported: false }
+    }
+
+    /// The ScatterPlayer event for this result, when a scatter report was written.
+    pub fn event(&self, player_id: Option<&str>) -> Option<ffb_model::events::GameEvent> {
+        self.reported.then(|| ffb_model::events::GameEvent::ScatterPlayer {
+            player_id: player_id.unwrap_or_default().to_string(),
+            coords: vec![self.last_valid_coordinate],
+        })
     }
 }
 
@@ -75,7 +87,7 @@ pub fn scatter_player(game: &mut Game, rng: &mut GameRng, start: FieldCoordinate
         Some(throw_scatter),
     ));
 
-    ScatterResult::new(last_valid, in_bounds)
+    ScatterResult { reported: true, ..ScatterResult::new(last_valid, in_bounds) }
 }
 
 /// Java: UtilThrowTeamMateSequence.kickPlayer — walk the player toward target, then scatter.
@@ -140,6 +152,18 @@ mod tests {
         // Mid-pitch start with only 3 scatter steps stays in bounds, and must have moved.
         assert!(result.in_bounds);
         assert_ne!(result.last_valid_coordinate, start);
+    }
+
+    /// FINISH_BACKLOG R2.2b: a scatter that writes its ReportScatterPlayer says so, and its event
+    /// names the thrown player; a kick that leaves the pitch before scattering reports nothing.
+    #[test]
+    fn a_reported_scatter_yields_one_scatter_player_event() {
+        let mut game = make_game(Rules::Bb2025);
+        let result = scatter_player(&mut game, &mut GameRng::new(42), FieldCoordinate::new(12, 7), true);
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::SCATTER_PLAYER));
+        assert_eq!(result.event(Some("home_04")), Some(ffb_model::events::GameEvent::ScatterPlayer {
+            player_id: "home_04".into(), coords: vec![result.last_valid_coordinate] }));
+        assert_eq!(ScatterResult::new(FieldCoordinate::new(0, 0), false).event(Some("x")), None);
     }
 
     #[test]

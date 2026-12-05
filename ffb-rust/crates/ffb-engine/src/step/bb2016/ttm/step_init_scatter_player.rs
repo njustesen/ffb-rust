@@ -85,6 +85,10 @@ impl StepInitScatterPlayer {
         // client-only: setAnimation, syncGameModel
 
         let mut outcome = StepOutcome::next();
+        // FINISH_BACKLOG R2.2b: one ScatterPlayer event per ReportScatterPlayer.
+        if let Some(ev) = scatter_result.event(Some(&thrown_player_id)) {
+            outcome = outcome.with_event(ev);
+        }
         let mut player_landed_upon: Option<String> = None;
 
         if std::env::var("FFB_BOMB").is_ok() {

@@ -107,6 +107,9 @@ impl StepInitScatterPlayer {
             scatter_player(game, rng, start_coordinate, self.throw_scatter)
         };
         let end_coordinate = scatter_result.last_valid_coordinate;
+        if let Some(ev) = scatter_result.event(Some(&thrown_player_id)) {
+            outcome = outcome.with_event(ev);
+        }
         // Java: getResult().setAnimation(..); UtilServerGame.syncGameModel(this) -- client only.
 
         let mut player_landed_upon: Option<String> = None;
