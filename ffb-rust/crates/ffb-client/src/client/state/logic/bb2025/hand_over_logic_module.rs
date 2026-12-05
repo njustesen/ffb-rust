@@ -189,11 +189,12 @@ impl LogicModule for HandOverLogicModule {
 
         if logic_module::is_incorporeal_available_ap(game, acting_player) {
             action_context.add_action(ClientAction::INCORPOREAL);
-            // java: `player.hasActiveEnhancement(NamedProperties.canAvoidDodging)` — no
-            // enhancement-tracking exists on the Rust `Player` (documented gap already
-            // established in `logic_module.rs`'s `is_incorporeal_available_ap`); conservatively
-            // `false`.
-            let has_active_enhancement = false;
+            // java: `player.hasActiveEnhancement(NamedProperties.canAvoidDodging)`.
+            let has_active_enhancement = acting_player
+                .player_id
+                .as_deref()
+                .and_then(|id| game.player(id))
+                .is_some_and(|p| logic_module::has_active_enhancement_with_property(game.rules, p,ffb_model::model::property::NamedProperties::CAN_AVOID_DODGING));
             if has_active_enhancement {
                 action_context.add_influence(Influences::INCORPOREAL_ACTIVE);
             }

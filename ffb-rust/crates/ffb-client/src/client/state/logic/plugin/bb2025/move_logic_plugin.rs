@@ -5,10 +5,14 @@ use std::collections::HashSet;
 
 use ffb_model::enums::PlayerAction;
 use ffb_model::model::acting_player::ActingPlayer;
+use ffb_model::model::game::Game;
+use ffb_model::model::property::NamedProperties;
 
 use crate::client::net::client_communication::ClientCommunication;
 use crate::client::state::logic::client_action::ClientAction;
+use crate::client::state::logic::influences::Influences;
 use crate::client::state::logic::interaction::ActionContext;
+use crate::client::state::logic::logic_module;
 use crate::client::state::logic::plugin::logic_plugin::{LogicPlugin, LogicPluginType};
 use crate::client::state::logic::plugin::move_logic_plugin::MoveLogicPlugin as MoveLogicPluginTrait;
 
@@ -21,6 +25,11 @@ impl LogicPlugin for MoveLogicPlugin {
     }
 }
 
+/// Java `player.hasActiveEnhancement(NamedProperties.canAvoidDodging)`.
+fn incorporeal_active(game: &Game, player: &ffb_model::model::player::Player) -> bool {
+    logic_module::has_active_enhancement_with_property(game.rules, player, NamedProperties::CAN_AVOID_DODGING)
+}
+
 impl MoveLogicPluginTrait for MoveLogicPlugin {
     fn available_actions(&self) -> HashSet<ClientAction> {
         HashSet::from([ClientAction::INCORPOREAL])
@@ -30,44 +39,40 @@ impl MoveLogicPluginTrait for MoveLogicPlugin {
         &self,
         action: ClientAction,
         acting_player: &ActingPlayer,
-        logic_module: &mut (),
+        game: &Game,
         communication: &mut ClientCommunication,
     ) {
+        let player = acting_player.player_id.as_deref().and_then(|id| game.player(id));
         match action {
             ClientAction::INCORPOREAL => {
-                // DOCUMENTED GAP: java calls `logicModule.isIncorporealAvailable(actingPlayer)`,
-                // then resolves `actingPlayer.getPlayer().getSkillWithProperty(canAvoidDodging)`
-                // and `.hasActiveEnhancement(skill)` before `communication.sendUseSkill(...)`.
-                // `MoveLogicModule` isn't wired into the crate yet (see module doc comment) and
-                // `ActingPlayer` here only stores the player id, not the resolved `Player`
-                // object or skill-lookup helpers Java relies on, so none of this is
-                // translatable today.
-                let _ = (acting_player, logic_module, communication);
+                if logic_module::is_incorporeal_available_ap(game, acting_player) {
+                    if let Some(player) = player {
+                        if let Some(skill_id) = player.skill_id_with_property(NamedProperties::CAN_AVOID_DODGING) {
+                            let skill = ffb_model::model::skill::skill::Skill::new(
+                                skill_id.class_name(),
+                                ffb_model::enums::SkillCategory::General,
+                            );
+                            communication.send_use_skill(&skill, !incorporeal_active(game, player), player.id.clone());
+                        }
+                    }
+                }
             }
             ClientAction::MOVE => {
-                // java: `if (PlayerAction.PUNT == actingPlayer.getPlayerAction())`
                 if acting_player.player_action == Some(PlayerAction::Punt) {
-                    // DOCUMENTED GAP: java calls `communication.sendActingPlayer(
-                    // actingPlayer.getPlayer(), PlayerAction.PUNT_MOVE, actingPlayer.isJumping())`;
-                    // `ActingPlayer` only stores the player id, not the resolved `Player` object
-                    // `sendActingPlayer` needs, so the send itself can't be translated yet.
-                    let _ = communication;
+                    communication.send_acting_player(player, PlayerAction::PuntMove, acting_player.jumping);
                 }
             }
             _ => {}
         }
     }
 
-    fn action_context(
-        &self,
-        acting_player: &ActingPlayer,
-        action_context: ActionContext,
-        logic_module: &(),
-    ) -> ActionContext {
-        // DOCUMENTED GAP: java adds `ClientAction.INCORPOREAL` (and, conditionally,
-        // `Influences.INCORPOREAL_ACTIVE`) when `logicModule.isIncorporealAvailable(actingPlayer)`
-        // — not translatable until `MoveLogicModule` lands (see module doc comment).
-        let _ = (acting_player, logic_module);
+    fn action_context(&self, acting_player: &ActingPlayer, mut action_context: ActionContext, game: &Game) -> ActionContext {
+        if logic_module::is_incorporeal_available_ap(game, acting_player) {
+            action_context.add_action(ClientAction::INCORPOREAL);
+            if acting_player.player_id.as_deref().and_then(|id| game.player(id)).is_some_and(|p| incorporeal_active(game, p)) {
+                action_context.add_influence(Influences::INCORPOREAL_ACTIVE);
+            }
+        }
         action_context
     }
 }
@@ -78,32 +83,6 @@ mod tests {
 
     #[test]
     fn available_actions_is_incorporeal_only() {
-        let plugin = MoveLogicPlugin;
-        assert_eq!(
-            plugin.available_actions(),
-            HashSet::from([ClientAction::INCORPOREAL])
-        );
-    }
-
-    #[test]
-    fn perform_available_action_does_not_panic_for_move_and_incorporeal() {
-        let plugin = MoveLogicPlugin;
-        let mut acting_player = ActingPlayer::new();
-        acting_player.player_action = Some(PlayerAction::Punt);
-        let mut logic_module = ();
-        let mut communication = ClientCommunication::new();
-
-        plugin.perform_available_action(
-            ClientAction::MOVE,
-            &acting_player,
-            &mut logic_module,
-            &mut communication,
-        );
-        plugin.perform_available_action(
-            ClientAction::INCORPOREAL,
-            &acting_player,
-            &mut logic_module,
-            &mut communication,
-        );
+        assert_eq!(MoveLogicPlugin.available_actions(), HashSet::from([ClientAction::INCORPOREAL]));
     }
 }

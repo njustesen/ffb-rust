@@ -348,9 +348,12 @@ impl LogicModule for FoulLogicModule {
                         .and_then(|id| client.game().and_then(|g| g.player(id)))
                         .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_AVOID_DODGING))
                     {
-                        // java: `player.hasActiveEnhancement(skill)` — see module doc gap;
-                        // conservatively `false`.
-                        let incorporeal_active = false;
+                        // java: `player.hasActiveEnhancement(skill)`.
+                        let incorporeal_active = acting_player
+                            .player_id
+                            .as_deref()
+                            .and_then(|id| client.game().and_then(|g| g.player(id)))
+                            .is_some_and(|p| p.has_active_enhancement(skill_id.category_and_name_for(ffb_model::enums::Rules::Bb2025).1));
                         if let Some(id) = acting_player.player_id.clone() {
                             send_skill_used(client, skill_id, id, !incorporeal_active);
                         }

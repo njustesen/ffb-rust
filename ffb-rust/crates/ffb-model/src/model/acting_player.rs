@@ -260,6 +260,12 @@ impl ActingPlayer {
         self.player_id.is_some()
     }
 
+    /// Java: `hasOnlyStandingUpMove()` — `isStandingUp() && getCurrentMove() ==
+    /// Constant.MINIMUM_MOVE_TO_STAND_UP` (3).
+    pub fn has_only_standing_up_move(&self) -> bool {
+        self.standing_up && self.current_move == 3
+    }
+
     /// Java: `isMustCompleteAction()`.
     pub fn is_must_complete_action(&self) -> bool {
         self.must_complete_action

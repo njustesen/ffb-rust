@@ -940,22 +940,26 @@ pub fn is_zoat_gaze_available(game: &Game, player: &Player) -> bool {
         })
 }
 
-/// java: `isIncorporealAvailable(ActingPlayer actingPlayer)`
-///
-/// Java also checks `actingPlayer.hasOnlyStandingUpMove()` and
-/// `player.hasActiveEnhancement(...)` — neither has a Rust-model equivalent (documented
-/// gaps at the top of this file); both are treated conservatively as `false`.
+/// java: `isIncorporealAvailable(ActingPlayer actingPlayer)` (LogicModule.java:707-711).
 pub fn is_incorporeal_available_ap(game: &Game, acting_player: &ActingPlayer) -> bool {
-    let has_only_standing_up_move = false; // java: gap — see module doc comment.
-    if !(acting_player.current_move == 0 || has_only_standing_up_move) {
+    if !(acting_player.current_move == 0 || acting_player.has_only_standing_up_move()) {
         return false;
     }
     let player = match acting_player.player_id.as_deref().and_then(|id| game.player(id)) {
         Some(p) => p,
         None => return false,
     };
-    let has_active_enhancement = false; // java: gap — see module doc comment.
-    is_incorporeal_available(player) || has_active_enhancement
+    is_incorporeal_available(player)
+        || has_active_enhancement_with_property(game.rules, player, NamedProperties::CAN_AVOID_DODGING)
+}
+
+/// java: `Player.hasActiveEnhancement(ISkillProperty)` — `getSkillWithProperty(property)` and,
+/// when there is one, `hasActiveEnhancement(skill.getName())` (the edition's skill name, under
+/// which the server sources the enhancement).
+pub fn has_active_enhancement_with_property(rules: ffb_model::enums::Rules, player: &Player, property: &str) -> bool {
+    player
+        .skill_id_with_property(property)
+        .is_some_and(|skill| player.has_active_enhancement(skill.category_and_name_for(rules).1))
 }
 
 /// java: `protected boolean isIncorporealAvailable(Player<?> player)`

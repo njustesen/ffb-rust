@@ -4,10 +4,13 @@
 use std::collections::HashSet;
 
 use ffb_model::model::acting_player::ActingPlayer;
+use ffb_model::model::game::Game;
+use ffb_model::model::property::NamedProperties;
 
 use crate::client::net::client_communication::ClientCommunication;
 use crate::client::state::logic::client_action::ClientAction;
 use crate::client::state::logic::interaction::ActionContext;
+use crate::client::state::logic::logic_module;
 use crate::client::state::logic::plugin::logic_plugin::{LogicPlugin, LogicPluginType};
 use crate::client::state::logic::plugin::move_logic_plugin::MoveLogicPlugin as MoveLogicPluginTrait;
 
@@ -29,31 +32,25 @@ impl MoveLogicPluginTrait for MoveLogicPlugin {
         &self,
         action: ClientAction,
         acting_player: &ActingPlayer,
-        logic_module: &mut (),
+        game: &Game,
         communication: &mut ClientCommunication,
     ) {
-        // DOCUMENTED GAP: java calls `logicModule.isThenIStartedBlastinAvailable(actingPlayer)`
-        // then resolves `actingPlayer.getPlayer().getSkillWithProperty(canBlastRemotePlayer)`
-        // before `communication.sendUseSkill(...)`. `MoveLogicModule` isn't wired into the
-        // crate yet (see `move_logic_plugin.rs`'s module doc), and `ActingPlayer` here only
-        // stores the player id, not the resolved `Player`/skill Java relies on, so none of
-        // this is translatable today.
-        let _ = (acting_player, logic_module, communication);
-        if let ClientAction::THEN_I_STARTED_BLASTIN = action {
-            // no-op until MoveLogicModule lands.
+        if action == ClientAction::THEN_I_STARTED_BLASTIN
+            && logic_module::is_then_i_started_blastin_available_ap(game, acting_player)
+        {
+            let player = acting_player.player_id.as_deref().and_then(|id| game.player(id));
+            if let Some(skill_id) = player.and_then(|p| p.skill_id_with_property(NamedProperties::CAN_BLAST_REMOTE_PLAYER)) {
+                let skill =
+                    ffb_model::model::skill::skill::Skill::new(skill_id.class_name(), ffb_model::enums::SkillCategory::General);
+                communication.send_use_skill(&skill, true, acting_player.player_id.clone().unwrap_or_default());
+            }
         }
     }
 
-    fn action_context(
-        &self,
-        acting_player: &ActingPlayer,
-        action_context: ActionContext,
-        logic_module: &(),
-    ) -> ActionContext {
-        // DOCUMENTED GAP: java adds `ClientAction.THEN_I_STARTED_BLASTIN` when
-        // `logicModule.isThenIStartedBlastinAvailable(actingPlayer)` — not translatable until
-        // `MoveLogicModule` lands (see module doc comment).
-        let _ = (acting_player, logic_module);
+    fn action_context(&self, acting_player: &ActingPlayer, mut action_context: ActionContext, game: &Game) -> ActionContext {
+        if logic_module::is_then_i_started_blastin_available_ap(game, acting_player) {
+            action_context.add_action(ClientAction::THEN_I_STARTED_BLASTIN);
+        }
         action_context
     }
 }
@@ -64,10 +61,6 @@ mod tests {
 
     #[test]
     fn available_actions_is_then_i_started_blastin_only() {
-        let plugin = MoveLogicPlugin;
-        assert_eq!(
-            plugin.available_actions(),
-            HashSet::from([ClientAction::THEN_I_STARTED_BLASTIN])
-        );
+        assert_eq!(MoveLogicPlugin.available_actions(), HashSet::from([ClientAction::THEN_I_STARTED_BLASTIN]));
     }
 }

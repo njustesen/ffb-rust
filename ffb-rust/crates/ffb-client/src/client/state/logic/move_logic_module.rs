@@ -3,9 +3,8 @@
 //! Java's `MoveLogicModule` is a base `LogicModule` subclass extended by six edition-specific
 //! logic modules (Blitz/DumpOff/KickoffReturn/PassBlock/Swoop/ThrowTeamMate — a later batch).
 //! Its constructor resolves a `MoveLogicPlugin` via `LogicPluginFactory` (translated:
-//! `client/factory/logic_plugin_factory.rs`); resolving the plugin here is FINISH_BACKLOG R4.6e1,
-//! so there is no `plugin` field yet; every call site that would delegate to `plugin.xxx(...)` is
-//! left with a `// java: plugin — gap` comment and a conservative fallback.
+//! `client/factory/logic_plugin_factory.rs`); here the plugin is resolved from the game's rules at
+//! each call (`move_plugin_for`), which is the factory's choice for that game.
 //!
 //! Other documented gaps:
 //! - `LogicModule::player_interaction`/`field_interaction`/`field_peek`'s trait-default
@@ -43,6 +42,7 @@ use crate::client::state::logic::influences::Influences;
 use crate::client::state::logic::interaction::action_context::ActionContext;
 use crate::client::state::logic::interaction::interaction_result::InteractionResult;
 use crate::client::state::logic::logic_module::{self, LogicModule};
+use crate::client::state::logic::plugin::move_logic_plugin::move_plugin_for;
 
 /// java: `Constant.MINIMUM_MOVE_TO_STAND_UP` — see module doc gap.
 const MINIMUM_MOVE_TO_STAND_UP: i32 = 3;
@@ -52,8 +52,8 @@ const MINIMUM_MOVE_TO_STAND_UP: i32 = 3;
 pub struct MoveLogicModule;
 
 impl MoveLogicModule {
-    /// java: `public MoveLogicModule(FantasyFootballClient client)` — see module doc gap
-    /// regarding the un-translated `plugin` field.
+    /// java: `public MoveLogicModule(FantasyFootballClient client)`; the plugin is resolved per
+    /// call from the game (module doc).
     pub fn new() -> Self {
         Self
     }
@@ -78,6 +78,13 @@ impl MoveLogicModule {
         } else {
             None
         }
+    }
+
+    /// java: `plugin.performAvailableAction(action, actingPlayer, this, communication)`, the
+    /// plugin being the game's (`LogicPluginFactory.forType(MOVE)`).
+    fn perform_plugin_action(&self, client: &mut FantasyFootballClient, action: ClientAction, acting_player: &ActingPlayer) {
+        let Some(game) = client.game().cloned() else { return };
+        move_plugin_for(game.rules).perform_available_action(action, acting_player, &game, client.communication_mut());
     }
 
     /// java: `public MoveSquare.Kind kind(MoveSquare moveSquare)`.
@@ -386,7 +393,11 @@ impl LogicModule for MoveLogicModule {
         actions.insert(ClientAction::CATCH_OF_THE_DAY);
         actions.insert(ClientAction::BOUNDING_LEAP);
         actions.insert(ClientAction::AUTO_GAZE_ZOAT);
-        // java: plugin.availableActions() — gap, contributes nothing extra.
+        // java: `addAll(plugin.availableActions())`. The module is built without a game here,
+        // so both editions' plugin actions are listed; the game's plugin acts only on its own
+        // (`perform_available_action` / `action_context` resolve it from the game's rules).
+        actions.insert(ClientAction::INCORPOREAL);
+        actions.insert(ClientAction::THEN_I_STARTED_BLASTIN);
         actions
     }
 
@@ -450,8 +461,8 @@ impl LogicModule for MoveLogicModule {
         if logic_module::is_zoat_gaze_available_ap(game, acting_player) {
             context.add_action(ClientAction::AUTO_GAZE_ZOAT);
         }
-        // java: plugin.actionContext(actingPlayer, context, this) — gap; pass through unchanged.
-        context
+        // java: `return plugin.actionContext(actingPlayer, context, this)`.
+        move_plugin_for(game.rules).action_context(acting_player, context, game)
     }
 
     /// java: `protected void performAvailableAction(Player<?> player, ClientAction action)`.
@@ -521,9 +532,7 @@ impl LogicModule for MoveLogicModule {
                 Some(PlayerAction::KickTeamMate) => {
                     client.communication_mut().send_acting_player(Some(player), PlayerAction::KickTeamMateMove, acting_player.jumping);
                 }
-                _ => {
-                    // java: plugin.performAvailableAction(action, actingPlayer, this, communication) — gap.
-                }
+                _ => self.perform_plugin_action(client, action, &acting_player),
             },
             ClientAction::GAZE => {
                 let available = match client.game() {
@@ -645,9 +654,7 @@ impl LogicModule for MoveLogicModule {
                     }
                 }
             }
-            _ => {
-                // java: plugin.performAvailableAction(action, actingPlayer, this, communication) — gap.
-            }
+            _ => self.perform_plugin_action(client, action, &acting_player),
         }
     }
 
@@ -744,7 +751,47 @@ mod tests {
         assert!(actions.contains(&ClientAction::END_MOVE));
         assert!(actions.contains(&ClientAction::JUMP));
         assert!(actions.contains(&ClientAction::AUTO_GAZE_ZOAT));
-        assert_eq!(actions.len(), 20);
+        // + plugin.availableActions(): INCORPOREAL (bb2025) / THEN_I_STARTED_BLASTIN (mixed).
+        assert!(actions.contains(&ClientAction::INCORPOREAL));
+        assert_eq!(actions.len(), 22);
+    }
+
+    /// MoveLogicModule.actionContext ends in `plugin.actionContext(..)`: the bb2025 plugin offers
+    /// INCORPOREAL to an unmoved player with the skill (LogicModule.isIncorporealAvailable) and
+    /// marks it active once the enhancement is on (bb2025 MoveLogicPlugin.actionContext).
+    #[test]
+    fn the_bb2025_plugin_offers_incorporeal() {
+        let mut game = make_game();
+        add_player(&mut game, true, "p1", FieldCoordinate::new(5, 5));
+        game.team_home.players[0].add_skill(ffb_model::enums::SkillId::Incorporeal);
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        let module = MoveLogicModule::new();
+        let context = module.action_context(&game, &game.acting_player.clone());
+        assert!(context.get_actions().contains(&ClientAction::INCORPOREAL));
+        assert!(!context.get_influences().contains(&Influences::INCORPOREAL_ACTIVE));
+
+        let name = ffb_model::enums::SkillId::Incorporeal.category_and_name_for(Rules::Bb2025).1;
+        game.team_home.players[0].begin_enhancement(name);
+        game.team_home.players[0].add_temporary_properties(name, &[NamedProperties::IGNORE_TACKLEZONES_WHEN_MOVING]);
+        let context = module.action_context(&game, &game.acting_player.clone());
+        assert!(context.get_influences().contains(&Influences::INCORPOREAL_ACTIVE));
+
+        // Moved already: isIncorporealAvailable needs currentMove 0 (or only the stand-up move).
+        game.acting_player.current_move = 2;
+        let context = module.action_context(&game, &game.acting_player.clone());
+        assert!(!context.get_actions().contains(&ClientAction::INCORPOREAL));
+    }
+
+    /// The mixed (bb2020 / bb2016) plugin has no Incorporeal.
+    #[test]
+    fn the_mixed_plugin_does_not_offer_incorporeal() {
+        let mut game = Game::new(make_team("home"), make_team("away"), Rules::Bb2020);
+        add_player(&mut game, true, "p1", FieldCoordinate::new(5, 5));
+        game.team_home.players[0].add_skill(ffb_model::enums::SkillId::Incorporeal);
+        game.acting_player.player_id = Some("p1".into());
+        let context = MoveLogicModule::new().action_context(&game, &game.acting_player.clone());
+        assert!(!context.get_actions().contains(&ClientAction::INCORPOREAL));
     }
 
     // NOTE (test equalization): `action_context_empty_without_any_special_availability` pruned —

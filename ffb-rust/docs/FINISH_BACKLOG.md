@@ -661,7 +661,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     - [~] **R4.6e1** the logic plugins (`client/state/logic/plugin/*`, `logic_plugin_factory.rs`)
       are never resolved. **12-05:** `playerCanNotMove` wired (the edition's base / block plugin,
       as `LogicPluginFactory.initialize` selects; a rooted / pinned player is offered Blitz again,
-      test from `LogicModule.isBlitzActionAvailable`). Left: the plugins' `availableActions` /
+      test from `LogicModule.isBlitzActionAvailable`). **12-05, move plugin:** `MoveLogicModule`
+      delegates to the game's move plugin (`move_plugin_for(rules)`) at Java's three sites
+      (`availableActions`, `actionContext`, `performAvailableAction`); the bb2025 plugin offers
+      and toggles INCORPOREAL and sends PUNT_MOVE, the mixed one THEN_I_STARTED_BLASTIN. With it
+      `LogicModule.isIncorporealAvailable` is whole (`ActingPlayer.hasOnlyStandingUpMove`
+      ported; `Player.hasActiveEnhancement(property)` read under the edition's skill name, as
+      the server sources it), and five modules that hard-coded "not active" read it (hand-over,
+      pass, punt, foul, blitz). Tests: bb2025 offers Incorporeal and marks it active, not after
+      moving; the mixed plugin never offers it. Left: the block-extension plugin's
+      `availableActions` / `performAvailableAction` / `actionContext` (bb2025 Chomp), and the
+      base plugin's. Was: the plugins' `availableActions` /
       `performAvailableAction` / `actionContext`, so bb2025 Chomp and Incorporeal still never
       appear (Java `LogicModule.java:351`, `BlockLogicExtension.java:28-189`,
       `MoveLogicModule.java:34-463`, the bb2025 / mixed plugins).

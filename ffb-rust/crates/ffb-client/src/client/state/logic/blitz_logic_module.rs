@@ -214,10 +214,9 @@ impl LogicModule for BlitzLogicModule {
                 if logic_module::is_incorporeal_available_ap(client.game().unwrap(), &acting_player) {
                     if let Some(attacker) = acting_player.player_id.as_deref().and_then(|id| client.game()?.player(id)).cloned() {
                         if let Some(skill_id) = attacker.skill_id_with_property(NamedProperties::CAN_AVOID_DODGING) {
-                            // java: `player.hasActiveEnhancement(skill)` — see module doc gap;
-                            // conservatively `false`, so `active` is always `false` and the
-                            // command always requests activation (`!active` == `true`).
-                            let active = false;
+                            // java: `player.hasActiveEnhancement(skill)`.
+                            let rules = client.game().map_or(ffb_model::enums::Rules::Bb2025, |g| g.rules);
+                            let active = attacker.has_active_enhancement(skill_id.category_and_name_for(rules).1);
                             client.communication_mut().send_use_skill(&skill_placeholder(skill_id), !active, attacker.id);
                         }
                     }
