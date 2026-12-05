@@ -939,8 +939,31 @@ impl ModelChangeProcessor {
                 _ => return Err(cast_err(change)),
             },
 
-            Id::GameOptionsAddOption | Id::InducementSetCardChoices => {
-                return Err(format!("{}: model change not ported yet", change.change_id.get_name()));
+            // pGame.getOptions().addOption((IGameOption) value) -- addOption(null) is a no-op.
+            Id::GameOptionsAddOption => match &change.value {
+                ModelChangeValue::GameOption(id, value) => {
+                    let mut option = crate::factory::game_option_factory::GameOptionFactory::new().create_game_option(*id);
+                    if let Some(o) = option.as_mut() {
+                        o.set_value(value);
+                    }
+                    game.options.add_option(option);
+                }
+                ModelChangeValue::Null => {}
+                _ => return Err(cast_err(change)),
+            },
+            // if (dialogParameter instanceof DialogBuyCardsAndInducementsParameter)
+            //     setCardChoices((CardChoices) value);
+            Id::InducementSetCardChoices => {
+                let choices = match &change.value {
+                    ModelChangeValue::CardChoices(c) => Some((**c).clone()),
+                    ModelChangeValue::Null => None,
+                    _ => return Err(cast_err(change)),
+                };
+                if let Some(crate::dialog::dialog_parameter_factory::DialogParameter::BuyCardsAndInducements(p)) =
+                    game.dialog_parameter.as_mut()
+                {
+                    p.card_choices = choices;
+                }
             }
 
             // FieldModel.addPrayerEnhancements(player, prayerFactory.valueOf(name)):
@@ -1231,6 +1254,36 @@ mod tests {
         let change = ModelChange::init_from(&json!({"modelChangeId": id, "modelChangeKey": key, "modelChangeValue": value}))?;
         let decoded = DecodedModelChange::decode(game, &change)?;
         ModelChangeProcessor.apply(game, &decoded)
+    }
+
+    /// ModelChangeProcessor.java:349-351 + GameOptionFactory.fromJsonValue (:406-414) +
+    /// GameOptions.addOption: the option is stored, and an unknown id is a no-op.
+    #[test]
+    fn game_options_add_option_stores_the_option() {
+        let mut g = game();
+        apply(&mut g, "gameOptionsAddOption", None, json!({"gameOptionId": "pitchUrl", "gameOptionValue": "http://p"})).unwrap();
+        assert_eq!(g.options.get("pitchUrl"), Some("http://p"));
+        apply(&mut g, "gameOptionsAddOption", None, json!({"gameOptionId": "noSuchOption", "gameOptionValue": "1"})).unwrap();
+        assert_eq!(g.options.get("noSuchOption"), None);
+        // addOption's mutual exclusion still runs (pilingOnArmorOnly switches injury-only off).
+        apply(&mut g, "gameOptionsAddOption", None, json!({"gameOptionId": "pilingOnInjuryOnly", "gameOptionValue": "true"})).unwrap();
+        apply(&mut g, "gameOptionsAddOption", None, json!({"gameOptionId": "pilingOnArmorOnly", "gameOptionValue": "true"})).unwrap();
+        assert_eq!(g.options.get("pilingOnInjuryOnly"), Some("false"));
+    }
+
+    /// ModelChangeProcessor.java:365-371: the choices land on a buy-cards dialog parameter and
+    /// nowhere else.
+    #[test]
+    fn inducement_set_card_choices_sets_the_buy_cards_dialog() {
+        use crate::dialog::dialog_parameter_factory::DialogParameter;
+        let choices = json!({"cardChoiceFirst": {"cardChoiceType": "dirtyTrick", "cardChoice1": null, "cardChoice2": null}});
+        let mut g = game();
+        apply(&mut g, "inducementSetCardChoices", None, choices.clone()).unwrap();
+        assert!(g.dialog_parameter.is_none());
+        g.dialog_parameter = Some(DialogParameter::BuyCardsAndInducements(Default::default()));
+        apply(&mut g, "inducementSetCardChoices", None, choices).unwrap();
+        let Some(DialogParameter::BuyCardsAndInducements(p)) = &g.dialog_parameter else { panic!() };
+        assert!(p.card_choices.as_ref().unwrap().initial.is_some());
     }
 
     #[test]

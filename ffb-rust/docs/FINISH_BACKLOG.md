@@ -681,9 +681,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       GAME_SET_TIMEOUT_POSSIBLE, GAME_SET_DEFENDER_ID and the pitch-URL option, which the old
       note called missing from the enum (they were not). Tests from :78-88 and :231-245.
       **Left:** GameState's `apply_game_state` (needs `setGame` and the client mode on the
-      client, not only the game). **Found, owned elsewhere:** the processor refuses
-      GAME_OPTIONS_ADD_OPTION and INDUCEMENT_SET_CARD_CHOICES ("not ported yet",
-      `model_change_processor.rs:942`) → R4.4; `ServerCommandModelSync::from_json` decodes the
+      client, not only the game). **Found:** the processor refused
+      GAME_OPTIONS_ADD_OPTION and INDUCEMENT_SET_CARD_CHOICES ("not ported yet") and the data
+      type could not decode GAME_OPTION / CARD_CHOICES; **ported 12-05** (ModelChangeProcessor
+      .java:349-351, :365-371, GameOptionFactory.fromJsonValue :406-414, `new CardChoices()
+      .initFrom`), tests; DIALOG_ID and SKETCH_STATE decoding remain (no model side). Also found: `ServerCommandModelSync::from_json` decodes the
       change list with serde instead of `initFrom` (`modelChangeArray`), drops the reports and
       cannot hold a null animation; `Animation` lacks Java's thrown-player id and old player
       state (so the TTM / KTM / Trickster animation arms) → R5.1.

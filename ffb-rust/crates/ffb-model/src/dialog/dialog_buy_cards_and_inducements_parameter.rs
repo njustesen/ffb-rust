@@ -75,7 +75,7 @@ pub struct DialogCardChoices {
 
 impl DialogCardChoices {
     /// Java `CardChoices.initFrom`: each JsonObjectOption present -> `new CardChoice().initFrom`.
-    fn init_from(&mut self, rules: crate::enums::Rules, obj: &crate::util::java_json::JsonObject) -> Result<(), String> {
+    pub(crate) fn init_from(&mut self, rules: crate::enums::Rules, obj: &crate::util::java_json::JsonObject) -> Result<(), String> {
         use crate::util::java_json as jj;
         if let Some(choice) = jj::get_object(obj, "cardChoiceFirst")? {
             let mut c = DialogCardChoice::default();

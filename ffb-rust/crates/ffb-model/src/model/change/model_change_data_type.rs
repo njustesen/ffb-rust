@@ -55,6 +55,10 @@ pub enum ModelChangeValue {
     /// The ruleset's card of that name (`CardFactory.forName`).
     Card(crate::inducement::card::Card),
     CardEffect(crate::enums::CardEffect),
+    /// Java `CardChoices`.
+    CardChoices(Box<crate::dialog::dialog_buy_cards_and_inducements_parameter::DialogCardChoices>),
+    /// Java `IGameOption`: its id and `getValueAsString()` (the form `GameOptions` keeps).
+    GameOption(crate::option::game_option_id::GameOptionId, String),
 }
 
 impl ModelChangeValue {
@@ -78,8 +82,8 @@ impl ModelChangeDataType {
     /// Java: `ModelChangeDataType.fromJsonValue(source, jsonValue)` for a game of `rules` with
     /// `options` (the factory source). A JSON null (or absent value) is `Null` for every type.
     /// `Err` where Java throws (`asBoolean`/`asInt`/`asString` on the wrong type, a broken nested
-    /// object) and for the types the Rust model cannot hold yet (cards, card effects, card
-    /// choices, game options, dialog ids, sketch states -- none occur in the replay corpus).
+    /// object) and for the types the Rust model cannot hold yet (dialog ids, sketch states --
+    /// neither occurs in the replay corpus).
     pub fn from_json_value(self, rules: Rules, options: &GameOptions, json: &Value) -> Result<ModelChangeValue, String> {
         use ModelChangeDataType as T;
         use ModelChangeValue as V;
@@ -169,7 +173,29 @@ impl ModelChangeDataType {
                     .find(|e| j::java_equals_ignore_case(e.name(), name))
                     .map_or(V::Null, V::CardEffect)
             }
-            T::CardChoices | T::GameOption | T::DialogId | T::SketchState => {
+            // new CardChoices().initFrom(source, jsonValue).
+            T::CardChoices => {
+                let mut choices = crate::dialog::dialog_buy_cards_and_inducements_parameter::DialogCardChoices::default();
+                choices.init_from(rules, j::to_json_object(json)?)?;
+                V::CardChoices(Box::new(choices))
+            }
+            // GameOptionFactory.fromJsonValue (GameOptionFactory.java:406-414): the option of
+            // `gameOptionId` with `gameOptionValue` set; an id the factory does not know is null.
+            T::GameOption => {
+                let o = j::to_json_object(json)?;
+                let id = o.get("gameOptionId").and_then(|v| v.as_str()).and_then(crate::option::game_option_id::GameOptionId::for_name);
+                match id {
+                    None => V::Null,
+                    Some(id) => match o.get("gameOptionValue") {
+                        Some(Value::String(s)) => V::GameOption(id, s.clone()),
+                        None | Some(Value::Null) => {
+                            return Err(format!("gameOption {}: null value (not supported)", id.get_name()))
+                        }
+                        Some(other) => return Err(format!("gameOption: asString on {other}")),
+                    },
+                }
+            }
+            T::DialogId | T::SketchState => {
                 return Err(format!("ModelChangeDataType {}: decoding not ported yet ({json})", self.name()));
             }
         })
@@ -206,6 +232,10 @@ mod tests {
         assert!(matches!(decode(ModelChangeDataType::Skill, json!("Block")).unwrap(), ModelChangeValue::Skill(SkillId::Block)));
         assert!(matches!(decode(ModelChangeDataType::Skill, json!("No Such Skill")).unwrap(), ModelChangeValue::Null));
         assert!(matches!(decode(ModelChangeDataType::Date, json!("2026-11-01T10:11:12.345")).unwrap(), ModelChangeValue::Date(d) if d == "2026-11-01T10:11:12.345"));
-        assert!(decode(ModelChangeDataType::GameOption, json!({})).is_err());
+        // GameOptionFactory.createGameOption(null) is null (GameOptionFactory.java:21-23).
+        assert!(matches!(decode(ModelChangeDataType::GameOption, json!({})).unwrap(), ModelChangeValue::Null));
+        assert!(matches!(decode(ModelChangeDataType::GameOption, json!({"gameOptionId": "pitchUrl", "gameOptionValue": "u"})).unwrap(),
+            ModelChangeValue::GameOption(_, v) if v == "u"));
+        assert!(decode(ModelChangeDataType::DialogId, json!("x")).is_err());
     }
 }
