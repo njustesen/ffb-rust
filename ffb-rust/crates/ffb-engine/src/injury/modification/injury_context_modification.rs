@@ -100,26 +100,25 @@ pub trait InjuryContextModification: Send + Sync {
             Some(id) => id.to_owned(),
             None => return false,
         };
-        // Java: UtilCards.hasUnusedSkillWithProperty(defender, ignoresArmourModifiersFromSkills)
-        // Stub: always false (full implementation requires skill factory).
-        if self.defender_ignores_armour_modifications(game, &defender_id) {
-            return false;
-        }
-
-        let mut new_ctx = clone_for_modification(injury_ctx, self.skill_use());
-        let allowed = self.allowed_for_attacker_and_defender_teams(game, injury_ctx);
-        if !allowed {
-            return false;
-        }
-
+        // Java :35 `context(injuryContext)`: the existing modified context, else a new one.
+        let (new_ctx, reused) = context(injury_ctx, self.skill_use());
         let mut params = ModificationParams::new(game, rng, new_ctx, injury_type_name);
-        if self.try_armour_roll_modification(&params) && self.modify_armour_internal(&mut params) {
+        // Java :40-43: !ignoresArmourModifiersFromSkills && allowed... && try... && internal.
+        if !self.defender_ignores_armour_modifications(game, &defender_id)
+            && self.allowed_for_attacker_and_defender_teams(game, injury_ctx)
+            && self.try_armour_roll_modification(&params)
+            && self.modify_armour_internal(&mut params)
+        {
             params.new_context.set_modification(InjuryModification::ARMOUR);
             if let Some(id) = self.skill_id() {
                 params.new_context.set_used_skill_id(id);
             }
             injury_ctx.modified_injury_context = Some(Box::new(params.new_context));
             return true;
+        }
+        // Java worked on the existing modified context in place; it stays on the injury context.
+        if reused {
+            injury_ctx.modified_injury_context = Some(Box::new(params.new_context));
         }
         false
     }
@@ -178,7 +177,8 @@ pub trait InjuryContextModification: Send + Sync {
         if !self.try_injury_modification(game, injury_ctx, injury_type_name) {
             return false;
         }
-        let mut new_ctx = clone_for_modification(injury_ctx, self.skill_use());
+        // Java :87 `context(injuryContext)`: the existing modified context, else a new one.
+        let (mut new_ctx, reused) = context(injury_ctx, self.skill_use());
         if self.allowed_for_attacker_and_defender_teams(game, injury_ctx)
             && self.modify_injury_internal(game, rng, &mut new_ctx)
         {
@@ -188,6 +188,9 @@ pub trait InjuryContextModification: Send + Sync {
             }
             injury_ctx.modified_injury_context = Some(Box::new(new_ctx));
             return true;
+        }
+        if reused {
+            injury_ctx.modified_injury_context = Some(Box::new(new_ctx));
         }
         false
     }
@@ -265,6 +268,15 @@ pub trait InjuryContextModification: Send + Sync {
 
 // ── Free helpers ─────────────────────────────────────────────────────────────
 
+/// Java `InjuryContextModification.context(InjuryContext)` (:152-157): the injury context's
+/// modified context when it has one (taken out; `true`), else `newContext` (`false`).
+pub fn context(injury_ctx: &mut InjuryContext, skill_use: SkillUse) -> (InjuryContext, bool) {
+    match injury_ctx.modified_injury_context.take() {
+        Some(existing) => (*existing, true),
+        None => (clone_for_modification(injury_ctx, skill_use), false),
+    }
+}
+
 /// Clone the base InjuryContext into a new context for modification,
 /// setting the skill_use field (Java: newContext.setSkillUse(skillUse())).
 pub fn clone_for_modification(base: &InjuryContext, skill_use: SkillUse) -> InjuryContext {
@@ -321,6 +333,49 @@ mod armour_with_modifiers_tests {
         assert_eq!(ctx.casualty_roll, None);
         assert_eq!(ctx.casualty_roll_decay, None);
         assert!(ctx.serious_injury.is_none() && ctx.serious_injury_decay.is_none());
+    }
+
+    /// Java context(:152-157): an injury context that already holds a modified context is
+    /// modified further, not replaced by a fresh copy of the base (newContext only when none).
+    #[test]
+    fn context_reuses_the_existing_modified_context() {
+        let mut base = InjuryContext::new(ApothecaryMode::Defender);
+        base.defender_id = Some("d".into());
+        base.injury_roll = Some([2, 2]);
+        let mut alternate = base.clone();
+        alternate.injury_roll = Some([6, 5]);
+        base.modified_injury_context = Some(Box::new(alternate));
+        let (ctx, reused) = context(&mut base, SkillUse::RE_ROLL_INJURY);
+        assert!(reused);
+        assert_eq!(ctx.injury_roll, Some([6, 5]));
+        assert!(base.modified_injury_context.is_none(), "taken out while it is worked on");
+        let (fresh, reused) = context(&mut base, SkillUse::RE_ROLL_INJURY);
+        assert!(!reused);
+        assert_eq!(fresh.injury_roll, Some([2, 2]));
+    }
+
+    /// Java modifyInjury(:85-97): a failed modification of a reused context leaves it on the
+    /// injury context (Java worked on that object in place).
+    #[test]
+    fn a_failed_injury_modification_keeps_the_existing_modified_context() {
+        struct Gate;
+        impl InjuryContextModification for Gate {
+            fn skill_use(&self) -> SkillUse { SkillUse::RE_ROLL_INJURY }
+            fn valid_types(&self) -> &'static [&'static str] { &["Block"] }
+            fn skill_id(&self) -> Option<SkillId> { None }
+            fn set_skill_id(&mut self, _id: SkillId) {}
+            fn try_injury_modification(&self, _g: &Game, _c: &InjuryContext, _t: &str) -> bool { true }
+            // Same team: allowedForAttackerAndDefenderTeams fails.
+            fn allowed_for_attacker_and_defender_teams(&self, _g: &Game, _c: &InjuryContext) -> bool { false }
+        }
+        let game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025);
+        let mut base = InjuryContext::new(ApothecaryMode::Defender);
+        base.defender_id = Some("d".into());
+        let mut alternate = base.clone();
+        alternate.injury_roll = Some([6, 5]);
+        base.modified_injury_context = Some(Box::new(alternate));
+        assert!(!Gate.modify_injury(&game, &mut GameRng::new(0), &mut base, "Block"));
+        assert_eq!(base.modified_injury_context.as_ref().and_then(|c| c.injury_roll), Some([6, 5]));
     }
 
     /// Java modifyArmourInternal: `params.getDiceInterpreter().isArmourBroken(gameState, newContext)`
