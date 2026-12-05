@@ -490,7 +490,7 @@ impl Agent for UniformAgent {
                     purchases: purchases.into_iter()
                         .map(|(id, _cost)| InducementPurchase { id, count: 1 })
                         .collect(),
-                    star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+                    star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
                 }
             }
             Some(AgentPrompt::BuyPrayersAndInducements { team_id, available, prayers, budget, .. }) => {
@@ -504,7 +504,7 @@ impl Agent for UniformAgent {
                     purchases: purchases.into_iter()
                         .map(|(id, _cost)| InducementPurchase { id, count: 1 })
                         .collect(),
-                    star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+                    star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
                 }
             }
             // BloodlustAction: a genuine binary choice (switch action after failed blood lust,

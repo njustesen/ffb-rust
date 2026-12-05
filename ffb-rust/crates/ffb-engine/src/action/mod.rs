@@ -225,6 +225,9 @@ pub enum Action {
         mercenary_position_ids: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         mercenary_skills: Vec<Option<SkillId>>,
+        /// Java `staffPositionIds` (bb2025 infamous coaching staff, `addStaff`).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        staff_position_ids: Vec<String>,
     },
     /// Java: CLIENT_BUY_CARD (bb2016 `StepBuyCards`). `card_type` None = the team is done buying;
     /// `home` names the sending coach (StepBuyCards keys the team on the session).
@@ -576,7 +579,7 @@ mod tests {
             purchases: vec![InducementPurchase { id: "bribes".into(), count: 2 }],
             star_player_position_ids: vec![],
             mercenary_position_ids: vec![],
-            mercenary_skills: vec![],
+            mercenary_skills: vec![], staff_position_ids: vec![],
         });
     }
 
@@ -590,14 +593,14 @@ mod tests {
             purchases: vec![InducementPurchase { id: "starPlayers".into(), count: 1 }],
             star_player_position_ids: vec!["griff".into()],
             mercenary_position_ids: vec!["lineman".into(), "blitzer".into()],
-            mercenary_skills: vec![None, Some(SkillId::Block)],
+            mercenary_skills: vec![None, Some(SkillId::Block)], staff_position_ids: vec![],
         });
         let json = serde_json::to_string(&Action::BuyInducements {
             home: true,
             purchases: vec![],
             star_player_position_ids: vec![],
             mercenary_position_ids: vec![],
-            mercenary_skills: vec![],
+            mercenary_skills: vec![], staff_position_ids: vec![],
         }).unwrap();
         assert_eq!(json, r#"{"type":"buyInducements","home":true,"purchases":[]}"#);
         let old: Action = serde_json::from_str(&json).unwrap();

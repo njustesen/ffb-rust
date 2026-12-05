@@ -334,7 +334,7 @@ impl Step for StepBuyInducements {
         // Java: CLIENT_BUY_INDUCEMENTS → inducement set, addStarPlayers, addMercenaries, fGoldUsed.
         let mut events = Vec::new();
         if let Action::BuyInducements { home, purchases, star_player_position_ids, mercenary_position_ids,
-                                        mercenary_skills } = action {
+                                        mercenary_skills, .. } = action {
             // Java: `turnData.getInducementSet().add(command.getInducementSet())` and
             // `fGoldUsed = fInducementGold - command.getAvailableGold()` -- the client sends the gold
             // it has left, i.e. its gold minus the cost (`getActualCostId(team)` options) of what it
@@ -581,7 +581,7 @@ mod tests {
             &Action::BuyInducements {
                 home: true,
                 purchases: vec![InducementPurchase { id: "bribes".into(), count: 1 }],
-                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -605,7 +605,7 @@ mod tests {
             &Action::BuyInducements {
                 home: true,
                 purchases: vec![InducementPurchase { id: "bribes".into(), count: 1 }],
-                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -626,7 +626,7 @@ mod tests {
             &Action::BuyInducements {
                 home: true,
                 purchases: vec![InducementPurchase { id: "wizard".into(), count: 1 }],
-                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -646,7 +646,7 @@ mod tests {
             &Action::BuyInducements {
                 home: true,
                 purchases: vec![InducementPurchase { id: "bribes".into(), count: 3 }], // 300,000 requested
-                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -671,7 +671,7 @@ mod tests {
             &Action::BuyInducements {
                 home: true,
                 purchases: vec![InducementPurchase { id: "bribes".into(), count: 1 }],
-                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -680,7 +680,7 @@ mod tests {
             &Action::BuyInducements {
                 home: false,
                 purchases: vec![InducementPurchase { id: "wizard".into(), count: 1 }],
-                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+                star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
             },
             &mut game,
             &mut GameRng::new(0),
@@ -753,7 +753,7 @@ mod tests {
             purchases: selected_player_inducements(Rules::Bb2016, stars.len(), mercs.len()),
             star_player_position_ids: stars.iter().map(|s| s.to_string()).collect(),
             mercenary_position_ids: mercs.iter().map(|(id, _)| id.to_string()).collect(),
-            mercenary_skills: mercs.iter().map(|(_, skill)| *skill).collect(),
+            mercenary_skills: mercs.iter().map(|(_, skill)| *skill).collect(), staff_position_ids: vec![],
         }
     }
 
@@ -888,7 +888,7 @@ mod tests {
         step.handle_command(&Action::BuyInducements {
             home: true,
             purchases: vec![InducementPurchase { id: "bribes".into(), count: 1 }],
-            star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+            star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
         }, &mut game, &mut GameRng::new(0));
         assert!(game.team_home.players.is_empty() && game.team_away.players.is_empty());
         assert_eq!(step.gold_used_home, 100_000);

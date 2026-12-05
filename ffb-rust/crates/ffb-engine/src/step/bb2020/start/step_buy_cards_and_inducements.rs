@@ -763,7 +763,7 @@ impl Step for StepBuyCardsAndInducements {
         //     EXECUTE_STEP
         let mut events = Vec::new();
         if let Action::BuyInducements { home, purchases, star_player_position_ids, mercenary_position_ids,
-                                        mercenary_skills } = action {
+                                        mercenary_skills, .. } = action {
             events = self.apply_purchase(game, *home, purchases, star_player_position_ids,
                 mercenary_position_ids, mercenary_skills);
             if !self.parallel {
@@ -869,7 +869,7 @@ mod tests {
     fn buy(home: bool, purchases: Vec<InducementPurchase>) -> Action {
         Action::BuyInducements {
             home, purchases,
-            star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+            star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
         }
     }
 
@@ -899,7 +899,7 @@ mod tests {
             purchases: selected_player_inducements(Rules::Bb2020, stars.len(), mercs.len()),
             star_player_position_ids: stars.iter().map(|s| s.to_string()).collect(),
             mercenary_position_ids: mercs.iter().map(|(id, _)| id.to_string()).collect(),
-            mercenary_skills: mercs.iter().map(|(_, skill)| *skill).collect(),
+            mercenary_skills: mercs.iter().map(|(_, skill)| *skill).collect(), staff_position_ids: vec![],
         }
     }
 

@@ -1778,7 +1778,7 @@ impl Agent for RandomAgent {
                     home: *team_id == gs.game.team_home.id, purchases,
                     star_player_position_ids: hires.star_player_position_ids,
                     mercenary_position_ids: hires.mercenary_position_ids,
-                    mercenary_skills: hires.mercenary_skills,
+                    mercenary_skills: hires.mercenary_skills, staff_position_ids: vec![],
                 }
             }
             // §Q2.8: under --coverage-bias buy one of each COVERAGE_INDUCEMENTS entry the dialog
@@ -1805,7 +1805,7 @@ impl Agent for RandomAgent {
                     home: *team_id == gs.game.team_home.id, purchases,
                     star_player_position_ids: hires.star_player_position_ids,
                     mercenary_position_ids: hires.mercenary_position_ids,
-                    mercenary_skills: hires.mercenary_skills,
+                    mercenary_skills: hires.mercenary_skills, staff_position_ids: vec![],
                 }
             }
             // Java ParityRunner PETTY_CASH case: `new ClientCommandPettyCash(0)` for the dialog's

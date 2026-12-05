@@ -815,6 +815,7 @@ pub fn buy_action(rules: ffb_model::enums::Rules, home: bool, bought: &std::coll
         mercenary_skills: vec![None; mercenaries.len()],
         star_player_position_ids: stars,
         mercenary_position_ids: mercenaries,
+        staff_position_ids: vec![],
     }
 }
 

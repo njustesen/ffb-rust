@@ -1393,8 +1393,7 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
             // The hired stars and mercenaries (the sync sends them as serverAddPlayer, and a
             // double-hired star's removal as serverRemovePlayer). Java initFrom reads the
             // mercenaries only when both arrays are provided; a skill name the factory does not
-            // know ("" for none) is null. The infamous staff (`staffPositionIds`) are not
-            // forwarded yet (FINISH_BACKLOG R5.2d2).
+            // know ("" for none) is null. The infamous staff go to `addStaff`.
             let (mercenary_position_ids, mercenary_skills) =
                 if c.mercenary_position_ids.is_empty() || c.mercenary_skill_ids.is_empty() {
                     (vec![], vec![])
@@ -1406,6 +1405,7 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
                 home: side == TeamSide::Home, purchases,
                 star_player_position_ids: c.star_player_position_ids.clone(),
                 mercenary_position_ids, mercenary_skills,
+                staff_position_ids: c.staff_position_ids.clone(),
             })
         }
 
@@ -1757,11 +1757,14 @@ mod tests {
     fn buy_inducements_forwards_the_hired_players() {
         let r = decode(serde_json::json!({"netCommandId": "clientBuyInducements", "teamId": "a",
             "availableGold": 300000, "starPlayerPositionIds": ["griff"],
-            "mercenaryPositionIds": ["lineman", "blitzer"], "mercenarySkills": ["", "Block"]}), TeamSide::Away);
-        let Ok(Action::BuyInducements { home, star_player_position_ids, mercenary_position_ids, mercenary_skills, .. }) = r else {
+            "mercenaryPositionIds": ["lineman", "blitzer"], "mercenarySkills": ["", "Block"],
+            "staffPositionIds": ["coach"]}), TeamSide::Away);
+        let Ok(Action::BuyInducements { home, star_player_position_ids, mercenary_position_ids, mercenary_skills,
+            staff_position_ids, .. }) = r else {
             panic!("{r:?}");
         };
         assert!(!home);
+        assert_eq!(staff_position_ids, vec!["coach".to_string()]);
         assert_eq!(star_player_position_ids, vec!["griff".to_string()]);
         assert_eq!(mercenary_position_ids, vec!["lineman".to_string(), "blitzer".to_string()]);
         assert_eq!(mercenary_skills, vec![None, Some(SkillId::Block)]);

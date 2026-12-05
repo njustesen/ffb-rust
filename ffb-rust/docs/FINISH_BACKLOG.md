@@ -773,10 +773,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     the other side hires too, `addStarPlayers` :476-481) goes out as `serverRemovePlayer`
     before the additions, and the clients' copy drops it as `ClientCommandHandlerRemovePlayer`
     does. Tests: the decode, the removal and the diff after it.
-  - [ ] **R5.2d2** infamous staff: `Action::BuyInducements` has no staff list and bb2025
+  - [x] **R5.2d2** infamous staff: `Action::BuyInducements` has no staff list and bb2025
     `StepBuyInducements.addStaff` (:495-552, `ReportDoubleHiredStaff`, ALLOW_STAFF_ON_BOTH_TEAMS)
     is not ported; the decode drops `staffPositionIds`. Adding the field touches ~25 sites
-    (agents, decision records).
+    (agents, decision records). **Done 12-05:** `staff_position_ids` on the action (absent from
+    the JSON when empty, so recorded decisions read as before), `addStaff` ported beside
+    `addStarPlayers` (`<team>I<n>`, the double-hire removal, STAFF inducement off both teams,
+    `ReportDoubleHiredStaff`), costed into the used gold; bb2016 / bb2020 ignore the list as
+    their Java has no staff; the server decodes `staffPositionIds`. Tests: hire then double
+    hire, the decode. Smoke 15/15, seeds 1000156-1000170.
   - [ ] **R5.2d3** the dialogs never produced, the ModelChange kinds,
     `ServerCommandModelSync.transform(rules)`.
 - [x] **R5.3 Turn timer.** `util/util_server_timer.rs` is three no-ops: turn timer, timeout

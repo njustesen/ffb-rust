@@ -2334,7 +2334,7 @@ mod hire_tests {
             Hire { position_id: "blitzer".into(), star: false, cost: 120_000, partner: None },
             Hire { position_id: "lineman".into(), star: false, cost: 80_000, partner: None },
         ];
-        let Action::BuyInducements { home, purchases, star_player_position_ids, mercenary_position_ids, mercenary_skills } = buy_action(Rules::Bb2025, false, &bought, &hired) else {
+        let Action::BuyInducements { home, purchases, star_player_position_ids, mercenary_position_ids, mercenary_skills, .. } = buy_action(Rules::Bb2025, false, &bought, &hired) else {
             panic!("not a buy action")
         };
         assert!(!home);

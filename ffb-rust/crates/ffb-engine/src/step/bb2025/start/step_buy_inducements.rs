@@ -358,7 +358,7 @@ impl StepBuyInducements {
     /// so coverage tooling can see that a purchase happened.
     fn apply_purchase(&mut self, game: &mut Game, home: bool, purchases: &[InducementPurchase],
                       star_player_position_ids: &[String], mercenary_position_ids: &[String],
-                      mercenary_skills: &[Option<SkillId>]) -> Vec<GameEvent> {
+                      mercenary_skills: &[Option<SkillId>], staff_position_ids: &[String]) -> Vec<GameEvent> {
         // Java `handleTeamInducements`: the command's InducementSet (one Inducement per type, the
         // last one for a repeated type, as `addInducement` keys by type).
         let types = bb2025_inducement_types();
@@ -395,7 +395,7 @@ impl StepBuyInducements {
             });
         }
         // Java: `turnData.getInducementSet().add(inducementSet)`, then
-        // `starCost = addStarPlayers(..)`, `staffCost = addStaff(..)` (no staff ids on the action),
+        // `starCost = addStarPlayers(..)`, `staffCost = addStaff(..)`,
         // `mercCost = addMercenaries(..)`, `usedInducementGold = starCost + mercCost + inducementCost
         // + staffCost`.
         if home {
@@ -404,14 +404,15 @@ impl StepBuyInducements {
             game.turn_data_away.inducement_set.add(&inducement_set);
         }
         let star_cost = self.add_star_players(game, home, star_player_position_ids);
+        let staff_cost = self.add_staff(game, home, staff_position_ids);
         let merc_cost = self.add_mercenaries(game, home, mercenary_position_ids, mercenary_skills);
-        let used_inducement_gold = star_cost + merc_cost + inducement_cost;
+        let used_inducement_gold = star_cost + merc_cost + inducement_cost + staff_cost;
         // Java: `throw new FantasyFootballException(..)` when a team spends more than its
         // available gold (the client keeps within it). With no hired players this stays the check
         // it was (debug builds only); a hire is always checked.
         let available = if home { self.available_inducement_gold_home } else { self.available_inducement_gold_away };
         let available_inducement_gold = available.unwrap_or(0);
-        if star_cost + merc_cost > 0 {
+        if star_cost + merc_cost + staff_cost > 0 {
             assert!(used_inducement_gold <= available_inducement_gold,
                 "Team {team_id} spent more gold than should be available, spent {used_inducement_gold} vs available {available_inducement_gold}");
         } else {
@@ -482,6 +483,62 @@ impl StepBuyInducements {
                 other_team.players.retain(|p| &p.id != player_id);
                 game.field_model.remove_player(player_id);
                 game.report_list.add(ReportDoubleHiredStarPlayer::new(player_name.clone()));
+            }
+        }
+        sum
+    }
+
+    /// Java: `addStaff(Team, List<String> positionIds)` (:495-552) -- `addStarPlayers` for the
+    /// infamous coaching staff: a new player per position (id `<teamId>I<n>`, the position's name,
+    /// the next shirt number), put into the reserve box; the position costs summed. A staff
+    /// member the other team already has (type INFAMOUS_STAFF, matched by name) is, unless
+    /// ALLOW_STAFF_ON_BOTH_TEAMS, removed from the other team instead, one taken off both teams'
+    /// STAFF inducement, and reported (`ReportDoubleHiredStaff`).
+    fn add_staff(&self, game: &mut Game, home: bool, position_ids: &[String]) -> i32 {
+        let mut sum = 0;
+        if position_ids.is_empty() {
+            return sum;
+        }
+        let Some(roster) = roster_of(game, if home { &game.team_home } else { &game.team_away }) else { return sum };
+        let team_id = if home { game.team_home.id.clone() } else { game.team_away.id.clone() };
+        let other_team_staff_by_name: HashMap<String, String> = {
+            let other_team = if home { &game.team_away } else { &game.team_home };
+            other_team.players.iter()
+                .filter(|p| p.player_type == PlayerType::InfamousStaff)
+                .map(|p| (p.name.clone(), p.id.clone()))
+                .collect()
+        };
+        let mut added_players = 0;
+        let mut removed_player_list: Vec<(String, String)> = Vec::new();
+        for position_id in position_ids {
+            // Java: `roster.getPositionById(id)` (an unknown id is a NullPointerException there).
+            let Some(position) = roster.position(position_id) else { continue };
+            sum += position.cost;
+            let other_team_staff = other_team_staff_by_name.get(&position.name);
+            if !is_option_enabled(game, ffb_model::option::game_option_id::ALLOW_STAFF_ON_BOTH_TEAMS)
+                && other_team_staff.is_some()
+            {
+                removed_player_list.push((other_team_staff.unwrap().clone(), position.name.clone()));
+            } else {
+                added_players += 1;
+                let team = if home { &mut game.team_home } else { &mut game.team_away };
+                let nr = team.players.iter().map(|p| p.nr).fold(0, i32::max) + 1;
+                let staff = Player::from_position(format!("{team_id}I{added_players}"), position.name.clone(), nr, position);
+                let player_id = staff.id.clone();
+                team.players.push(staff);
+                game.field_model.set_player_state(&player_id, PlayerState::new(PS_RESERVE));
+                UtilBox::put_player_into_box(game, &player_id);
+            }
+        }
+        if !removed_player_list.is_empty() {
+            let removed = removed_player_list.len() as i32;
+            Self::remove_duplicate_player_inducements(&mut game.turn_data_home, removed, Usage::STAFF);
+            Self::remove_duplicate_player_inducements(&mut game.turn_data_away, removed, Usage::STAFF);
+            for (player_id, player_name) in &removed_player_list {
+                let other_team = if home { &mut game.team_away } else { &mut game.team_home };
+                other_team.players.retain(|p| &p.id != player_id);
+                game.field_model.remove_player(player_id);
+                game.report_list.add(ffb_model::report::mixed::report_double_hired_staff::ReportDoubleHiredStaff::new(Some(player_name.clone())));
             }
         }
         sum
@@ -654,9 +711,9 @@ impl Step for StepBuyInducements {
             return self.build_prompt(game);
         }
         if let Action::BuyInducements { home, purchases, star_player_position_ids, mercenary_position_ids,
-                                        mercenary_skills } = action {
+                                        mercenary_skills, staff_position_ids } = action {
             events = self.apply_purchase(game, *home, purchases, star_player_position_ids,
-                mercenary_position_ids, mercenary_skills);
+                mercenary_position_ids, mercenary_skills, staff_position_ids);
             if !self.parallel {
                 let (used, prayers, team_value) = if *home {
                     (self.used_inducement_gold_home, self.prayers_bought_home, game.team_home.team_value)
@@ -734,7 +791,7 @@ mod tests {
     fn buy(home: bool, purchases: Vec<InducementPurchase>) -> Action {
         Action::BuyInducements {
             home, purchases,
-            star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+            star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![], staff_position_ids: vec![],
         }
     }
 
@@ -769,7 +826,7 @@ mod tests {
             purchases: selected_player_inducements(Rules::Bb2025, stars.len(), mercs.len()),
             star_player_position_ids: stars.iter().map(|s| s.to_string()).collect(),
             mercenary_position_ids: mercs.iter().map(|(id, _)| id.to_string()).collect(),
-            mercenary_skills: mercs.iter().map(|(_, skill)| *skill).collect(),
+            mercenary_skills: mercs.iter().map(|(_, skill)| *skill).collect(), staff_position_ids: vec![],
         }
     }
 
@@ -885,7 +942,7 @@ mod tests {
         answer(&mut step, &mut game, false, vec![]);
         step.handle_command(&Action::BuyInducements {
             home: true, purchases: vec![], star_player_position_ids: vec![],
-            mercenary_position_ids: vec!["lineman".into()], mercenary_skills: vec![],
+            mercenary_position_ids: vec!["lineman".into()], mercenary_skills: vec![], staff_position_ids: vec![],
         }, &mut game, &mut GameRng::new(0));
         assert!(game.team_home.players.is_empty());
         assert_eq!(step.used_inducement_gold_home, 0);
@@ -935,6 +992,38 @@ mod tests {
             ReportId::PRAYERS_AND_INDUCEMENTS_BOUGHT]);
         assert_eq!(reports[2].to_json().unwrap()["nrOfStars"], 0);
         assert_eq!(reports[2].to_json().unwrap()["gold"], 280_000);
+    }
+
+    /// Java bb2025 StepBuyInducements.addStaff (:495-552): the staff member joins the hiring team
+    /// (id `<team>I1`, reserve box) at its cost; when the other team has him already (and
+    /// ALLOW_STAFF_ON_BOTH_TEAMS is off) he leaves that team instead, one STAFF inducement comes
+    /// off both teams and ReportDoubleHiredStaff is written.
+    #[test]
+    fn infamous_staff_join_and_are_lost_to_both_when_hired_twice() {
+        use ffb_model::model::roster_position::RosterPosition;
+        use ffb_model::report::report_id::ReportId;
+        let (mut game, mut step) = hire_game(300_000, 300_000);
+        let mut roster = test_hire_roster();
+        roster.positions.push(RosterPosition {
+            id: "coach".into(), name: "Infamous Coach".into(), player_type: PlayerType::InfamousStaff,
+            quantity: 1, cost: 100_000, ..Default::default()
+        });
+        game.team_home.roster = Some(Box::new(roster.clone()));
+        game.team_away.roster = Some(Box::new(roster));
+        let staff = |home: bool| Action::BuyInducements {
+            home, purchases: vec![], star_player_position_ids: vec![], mercenary_position_ids: vec![],
+            mercenary_skills: vec![], staff_position_ids: vec!["coach".into()],
+        };
+        step.handle_command(&staff(false), &mut game, &mut GameRng::new(0));
+        assert_eq!(game.team_away.players.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["awayI1"]);
+        assert_eq!(game.field_model.player_state("awayI1").map(|s| s.base()), Some(PS_RESERVE));
+        assert_eq!(step.used_inducement_gold_away, 100_000);
+
+        step.handle_command(&staff(true), &mut game, &mut GameRng::new(0));
+        assert!(game.team_away.players.is_empty(), "the other team's staff member leaves");
+        assert!(game.team_home.players.is_empty(), "and the hiring team does not get him");
+        assert_eq!(step.used_inducement_gold_home, 100_000);
+        assert!(game.report_list.has_report(ReportId::DOUBLE_HIRED_STAFF));
     }
 
     /// With ALLOW_STAR_ON_BOTH_TEAMS on, both teams field the star.

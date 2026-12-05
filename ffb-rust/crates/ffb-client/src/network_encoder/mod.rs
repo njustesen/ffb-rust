@@ -442,6 +442,7 @@ mod tests {
             home: true,
             purchases: vec![InducementPurchase { id: "wizard".into(), count: 1 }],
             star_player_position_ids: vec![], mercenary_position_ids: vec![], mercenary_skills: vec![],
+            staff_position_ids: vec![],
         };
         if let ClientCommand::ClientBuyInducements(b) = enc(action) {
             assert_eq!(b.purchases.len(), 1);
