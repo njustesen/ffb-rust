@@ -353,9 +353,15 @@ impl IXmlReadable for Team {
             // Java: `<division>`/`<baseIconPath>`/`<logo>` — administrative/cosmetic-only
             // fields with no field on this struct; discarded, same treatment as elsewhere.
             if tag == XML_TAG_RULE {
-                // Java: `SpecialRule.from(pValue)`; an unknown rule is logged and dropped.
-                if SpecialRule::from(value).is_some() {
-                    self.special_rules.push(value.to_string());
+                // Java: `SpecialRule rule = SpecialRule.from(pValue)` (case-insensitive on the rule
+                // name; an unknown rule is logged and dropped) added to a Set. The engine keeps a
+                // rule by its `getRuleName()`, so the matched rule's name goes in, once -- not the
+                // raw text, which may differ in case from every engine check.
+                if let Some(rule) = SpecialRule::from(value) {
+                    let rule_name = rule.get_rule_name().to_string();
+                    if !self.special_rules.contains(&rule_name) {
+                        self.special_rules.push(rule_name);
+                    }
                 }
             }
         }
@@ -407,6 +413,17 @@ mod tests {
             vampire_lord: false, roster: None, base_icon_path: None, logo_url: None,
             necromancer: false,
         }
+    }
+
+    /// Java Team.endXmlElement `<rule>`: `SpecialRule.from` (case-insensitive) into a Set -- the
+    /// rule is kept by its name, once; an unknown rule is dropped.
+    #[test]
+    fn an_xml_rule_is_kept_by_its_rule_name_once() {
+        let mut team = empty_team();
+        team.end_xml_element(None, XML_TAG_RULE, "bribery and corruption");
+        team.end_xml_element(None, XML_TAG_RULE, "Bribery and Corruption");
+        team.end_xml_element(None, XML_TAG_RULE, "No Such Rule");
+        assert_eq!(team.special_rules, vec![SpecialRule::BRIBERY_AND_CORRUPTION.get_rule_name().to_string()]);
     }
 
     #[test]
