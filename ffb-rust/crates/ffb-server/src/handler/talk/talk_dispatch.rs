@@ -156,7 +156,18 @@ pub fn handlers() -> Vec<Box<dyn TalkCommand>> {
         // Injury: the Test twin adds a lasting injury, the Live twin edits the player result.
         Box::new(TeamCommand::test_ctx("/injury", 2, injury_test).without_own_sync()),
         Box::new(TeamCommand::live_per_team_ctx("/injury", 2, injury_live).without_own_sync()),
+        // TalkHandlerPrayer has only this form (`super("/prayer", 0, PLAYER, TEST_GAME)`).
+        Box::new(TeamCommand::test_ctx("/prayer", 0, prayer).without_own_sync()),
     ]
+}
+
+/// Java `TalkHandlerPrayer.handle` (needs the game's dice for `initEffect`); syncs only when it
+/// gets to the end.
+fn prayer(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
+    let Some(rng) = ctx.rng.as_deref_mut() else { return };
+    let (infos, synced) = super::talk_handler_prayer::TalkHandlerPrayer::new().handle(ctx.game, commands, team, rng);
+    infos.into_iter().for_each(|info| ctx.sent.push(TalkSend::PlayerTalk(info)));
+    ctx.sync |= synced;
 }
 
 /// Java `TalkHandlerBox.handle`: `putPlayerIntoBox` per named player (a Serious Injury rolled

@@ -1,43 +1,11 @@
 /// 1:1 translation of com.fumbbl.ffb.server.handler.talk.TalkHandlerPrayer.
-/// Handles /prayer command — applies a prayer inducement effect.
-///
-/// Ported using the real prayer subsystem that exists today:
-/// `ffb_model::factory::{bb2020,bb2025}::prayer_factory::PrayerFactory` (roll → `Prayer`
-/// lookup, matching Java's `PrayerFactory.forRoll`) and
-/// `ffb_engine::factory::mixed::prayer_handler_factory::PrayerHandlerFactory` +
-/// `PrayerHandler` trait (replacing Java's `PrayerHandlerFactory`/`PrayerHandler`).
-///
-/// Two deliberate deviations from the Java body, both forced by real infra gaps:
-///
-/// 1. Java resolves `genericParameter = game.getDialogParameter()` and branches on its
-///    concrete dialog type (`DialogSelectSkillParameter` for skill-choice prayers,
-///    `DialogPlayerChoiceParameter` for player-choice prayers) to read back the coach's
-///    dialog answer. `Game` has no `dialog_parameter` field in Rust — the concrete
-///    handlers already ported in `ffb-engine` (e.g. `KnuckleDustersHandler`,
-///    `IronManHandler`) resolve their target player *inside* `init_effect` via a
-///    `PlayerSelector` (random selection) instead of waiting for a coach dialog, so
-///    `init_effect` alone fully applies these prayers with no dialog round-trip needed.
-///    To stay faithful to the Java *shape* of the method, this port still takes the
-///    dialog parameters as explicit optional inputs (mirroring `TalkHandler`'s existing
-///    pattern of passing otherwise-missing `GameState` data in as parameters — see
-///    `play_sound_after_cooldown`) so the branch exists and is exercised once a dialog
-///    system lands; today the caller has nothing to pass, so both are `None`.
-/// 2. `PrayerHandler::apply_selection` (the Rust trait) only takes `team_id` — it has no
-///    parameter for the resolved `player_id`/`skill`, unlike Java's
-///    `handler.applySelection(null, gameState, new PrayerDialogSelection(playerId, skill))`.
-///    That is a genuine trait-signature gap (owned by the prayer-handler translation
-///    pass), so the resolved `player_id`/`skill` are computed (for the info messages,
-///    matching Java's user-visible text exactly) but cannot be threaded into
-///    `apply_selection` — that specific call is left narrower than Java's, calling the
-///    trait method with only what it accepts.
-///
-/// Java's trailing `UtilServerGame.syncGameModel(...)` has no wired Rust target yet
-/// (see `talk_handler_activated.rs`) — the caller is responsible for it once available.
+/// Handles /prayer command — applies a prayer inducement effect (test games): the prayer for
+/// the roll, its handler's `initEffect`, the dialog that set up answered from the command, then
+/// `applySelection`.
 use std::collections::HashSet;
 use ffb_engine::factory::mixed::prayer_handler_factory::PrayerHandlerFactory;
-use ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter;
-use ffb_model::dialog::dialog_select_skill_parameter::DialogSelectSkillParameter;
-use ffb_model::enums::Rules;
+use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+use ffb_model::enums::{Rules, SkillId};
 use ffb_model::model::game::Game;
 use ffb_model::model::team::Team;
 use ffb_model::util::rng::GameRng;
@@ -85,132 +53,111 @@ impl TalkHandlerPrayer {
         }
     }
 
-    /// Java: `handle(FantasyFootballServer, GameState, String[], Team, Session)`.
-    /// `dialog_select_skill`/`dialog_player_choice` stand in for
-    /// `game.getDialogParameter()` — see the module doc comment above. Returns the info
-    /// message(s) Java would have sent via `communication.sendPlayerTalk` (Java can send
-    /// more than one message in the success path: the "Adding ..." line plus the trailing
-    /// "Added prayer ..." line).
-    pub fn handle(
-        &self,
-        game: &mut Game,
-        commands: &[String],
-        team: &Team,
-        rng: &mut GameRng,
-        dialog_select_skill: Option<&DialogSelectSkillParameter>,
-        dialog_player_choice: Option<&DialogPlayerChoiceParameter>,
-    ) -> Vec<String> {
-        if commands.len() < 2 {
-            return vec!["Prayer roll/Number missing.".to_string()];
-        }
+    /// Java: `handle(FantasyFootballServer, GameState, String[], Team, Session)`
+    /// (TalkHandlerPrayer.java). Returns the `sendPlayerTalk` lines, and `true` when Java
+    /// reaches the trailing `syncGameModel`.
+    pub fn handle(&self, game: &mut Game, commands: &[String], team: &Team, rng: &mut GameRng) -> (Vec<String>, bool) {
+        let mut info = Vec::new();
+        let synced = self.handle_into(game, commands, team, rng, &mut info);
+        (info, synced)
+    }
 
+    fn handle_into(&self, game: &mut Game, commands: &[String], team: &Team, rng: &mut GameRng, info: &mut Vec<String>) -> bool {
+        macro_rules! say_and_return {
+            ($($t:tt)*) => {{ info.push(format!($($t)*)); return false; }};
+        }
+        if commands.len() < 2 {
+            say_and_return!("Prayer roll/Number missing.");
+        }
         let roll: i32 = match commands[1].parse() {
             Ok(r) => r,
-            Err(_) => return vec![format!("{} is not a number.", commands[1])],
+            Err(_) => say_and_return!("{} is not a number.", commands[1]),
         };
-
-        let (prayer_key, prayer_display_name) = match Self::prayer_for_roll(game, roll) {
-            Some(p) => p,
-            None => {
-                return vec![format!(
-                    "No prayer found for {} must be between 1 and 16 (inclusive).",
-                    commands[1]
-                )];
-            }
+        let Some((prayer_key, prayer_display_name)) = Self::prayer_for_roll(game, roll) else {
+            say_and_return!("No prayer found for {} must be between 1 and 16 (inclusive).", commands[1]);
         };
-
         let mut handler_factory = PrayerHandlerFactory::new();
         handler_factory.initialize(game.rules);
-        let handler = match handler_factory.for_prayer(&prayer_key) {
-            Some(h) => h,
-            None => return vec![format!("No handler found for prayer {prayer_display_name}")],
+        let Some(handler) = handler_factory.for_prayer(&prayer_key) else {
+            say_and_return!("No handler found for prayer {prayer_display_name}");
         };
 
         let mut prayer_state = std::mem::take(&mut game.prayer_state);
         handler.init_effect(&mut prayer_state, game, rng, &team.id);
         game.prayer_state = prayer_state;
+        // Java: `IDialogParameter genericParameter = game.getDialogParameter();
+        // UtilServerDialog.hideDialog(gameState);` -- the dialog initEffect set up.
+        let generic_parameter = game.dialog_parameter.clone();
+        ffb_engine::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
 
         let requires_argument = matches!(roll, 4 | 5 | 8 | 16);
         if commands.len() < 3 && requires_argument {
-            return vec![format!("Prayer {prayer_display_name} requires an additional parameter.")];
+            say_and_return!("Prayer {prayer_display_name} requires an additional parameter.");
         }
 
-        let mut info: Vec<String> = Vec::new();
+        let mut skill: Option<SkillId> = None;
         let mut player_id: Option<String> = None;
-
-        if let Some(dialog_parameter) = dialog_select_skill {
-            let player_id_from_dialog = dialog_parameter.get_player_id();
-            let player = player_id_from_dialog
-                .filter(|id| !id.is_empty())
-                .and_then(|id| game.player(id));
-            let player = match player {
-                Some(p) => p,
-                None => return vec!["Could not select a random player.".to_string()],
-            };
-            if dialog_parameter.get_skills().is_empty() {
-                return vec![format!(
-                    "Randomly selected player {} already has all primary skills.",
-                    player.name
-                )];
-            } else {
-                let player_name = player.name.clone();
-                let requested_skill_name = commands[2].replace('_', " ");
-                // Java compares against `Skill.getName()` (a proper display name, e.g.
-                // "Mighty Blow"). `SkillId` has no display-name table in Rust yet, only
-                // `class_name()` (e.g. "MightyBlow"), so this matches against that with
-                // spaces stripped from both sides instead.
-                let found = dialog_parameter.get_skills().iter().find(|s| {
-                    s.class_name().eq_ignore_ascii_case(&requested_skill_name.replace(' ', ""))
+        match &generic_parameter {
+            Some(DialogParameter::SelectSkill(dialog_parameter)) => {
+                let player_id_from_dialog = dialog_parameter.get_player_id().filter(|id| !id.is_empty());
+                let Some(player_name) = player_id_from_dialog.and_then(|id| game.player(id)).map(|p| p.name.clone()) else {
+                    say_and_return!("Could not select a random player.");
+                };
+                if dialog_parameter.get_skills().is_empty() {
+                    say_and_return!("Randomly selected player {player_name} already has all primary skills.");
+                }
+                player_id = player_id_from_dialog.map(str::to_string);
+                let skill_name = commands[2].replace('_', " ");
+                // Java: `s.getName().equalsIgnoreCase(skillName)` -- the edition's display name.
+                let found = dialog_parameter.get_skills().iter().copied().find(|s| {
+                    ffb_model::factory::skill_factory::SkillFactory::name_in(game.rules, *s)
+                        .is_some_and(|n| n.eq_ignore_ascii_case(&skill_name))
                 });
                 match found {
-                    Some(skill) => {
-                        player_id = player_id_from_dialog.map(|s| s.to_string());
-                        info.push(format!("Adding {} to player {player_name}.", skill.class_name()));
+                    Some(s) => {
+                        skill = Some(s);
+                        let name = ffb_model::factory::skill_factory::SkillFactory::name_in(game.rules, s).unwrap_or_default();
+                        info.push(format!("Adding {name} to player {player_name}."));
                     }
-                    None => {
-                        return vec![format!(
-                            "Skill {requested_skill_name} is not available for this player."
-                        )];
-                    }
+                    None => say_and_return!("Skill {skill_name} is not available for this player."),
                 }
             }
-        } else if let Some(dialog_parameter) = dialog_player_choice {
-            let player_number: i32 = match commands[2].parse() {
-                Ok(n) => n,
-                Err(_) => return vec![format!("{} is not a number.", commands[2])],
-            };
-            let found_player = dialog_parameter
-                .get_player_ids()
-                .iter()
-                .filter_map(|id| game.player(id))
-                .find(|p| p.nr == player_number);
-            match found_player {
-                Some(p) => {
-                    player_id = Some(p.id.clone());
-                    info.push(format!("Adding effect of {prayer_display_name} to player {}.", p.name));
-                }
-                None => {
-                    return vec![format!(
-                        "Player with #{} is not eligible for selection.",
-                        commands[2]
-                    )];
+            Some(DialogParameter::PlayerChoice(dialog_parameter)) => {
+                let player_number: i32 = match commands[2].parse() {
+                    Ok(n) => n,
+                    Err(_) => say_and_return!("{} is not a number.", commands[2]),
+                };
+                let found = dialog_parameter.get_player_ids().iter()
+                    .filter_map(|id| game.player(id))
+                    .find(|p| p.nr == player_number)
+                    .map(|p| (p.id.clone(), p.name.clone()));
+                match found {
+                    Some((id, name)) => {
+                        player_id = Some(id);
+                        info.push(format!("Adding effect of {prayer_display_name} to player {name}."));
+                    }
+                    None => say_and_return!("Player with #{} is not eligible for selection.", commands[2]),
                 }
             }
+            _ => {}
         }
 
-        if player_id.filter(|id| !id.is_empty()).is_some() {
+        match player_id.filter(|id| !id.is_empty()) {
             // Java: `handler.applySelection(null, gameState, new PrayerDialogSelection(playerId, skill))`.
-            // The Rust `PrayerHandler::apply_selection` trait method only accepts `team_id`
-            // (no player_id/skill parameter yet) — see the module doc comment above.
-            let mut prayer_state = std::mem::take(&mut game.prayer_state);
-            handler.apply_selection(&mut prayer_state, game, &team.id);
-            game.prayer_state = prayer_state;
-        } else if requires_argument {
-            return vec!["No eligible players/skills".to_string()];
+            Some(id) => {
+                let mut prayer_state = std::mem::take(&mut game.prayer_state);
+                match skill {
+                    Some(s) => handler.apply_skill_selection(&mut prayer_state, game, &id, s),
+                    None => handler.apply_selection(&mut prayer_state, game, &id),
+                }
+                game.prayer_state = prayer_state;
+            }
+            None if requires_argument => say_and_return!("No eligible players/skills"),
+            None => {}
         }
 
         info.push(format!("Added prayer {prayer_display_name} for coach {}.", team.coach));
-        info
+        true
     }
 }
 
@@ -256,7 +203,7 @@ mod tests {
         let h = TalkHandlerPrayer::new();
         let mut g = game();
         let commands = vec!["/prayer".to_string()];
-        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0), None, None);
+        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0)).0;
         assert_eq!(info, vec!["Prayer roll/Number missing.".to_string()]);
     }
 
@@ -265,7 +212,7 @@ mod tests {
         let h = TalkHandlerPrayer::new();
         let mut g = game();
         let commands = vec!["/prayer".to_string(), "abc".to_string()];
-        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0), None, None);
+        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0)).0;
         assert_eq!(info, vec!["abc is not a number.".to_string()]);
     }
 
@@ -274,7 +221,7 @@ mod tests {
         let h = TalkHandlerPrayer::new();
         let mut g = game();
         let commands = vec!["/prayer".to_string(), "99".to_string()];
-        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0), None, None);
+        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0)).0;
         assert_eq!(info.len(), 1);
         assert!(info[0].contains("No prayer found for 99"));
     }
@@ -285,7 +232,7 @@ mod tests {
         let mut g = game();
         // roll 13 = FOULING_FRENZY (bb2025), no dialog argument required.
         let commands = vec!["/prayer".to_string(), "13".to_string()];
-        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0), None, None);
+        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0)).0;
         assert_eq!(info.len(), 1);
         assert!(info[0].contains("Added prayer Fouling Frenzy for coach Coach."));
     }
@@ -296,7 +243,7 @@ mod tests {
         let mut g = game();
         // roll 4 = IRON_MAN (bb2025), requires an argument per Java's [4,5,8,16] list.
         let commands = vec!["/prayer".to_string(), "4".to_string()];
-        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0), None, None);
+        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0)).0;
         assert_eq!(info.len(), 1);
         assert!(info[0].contains("requires an additional parameter"));
     }
@@ -307,47 +254,37 @@ mod tests {
         let mut g = game();
         // roll 4 = IRON_MAN; third arg present but no dialog parameter wired → no eligible players/skills.
         let commands = vec!["/prayer".to_string(), "4".to_string(), "1".to_string()];
-        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0), None, None);
+        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0)).0;
         assert_eq!(info, vec!["No eligible players/skills".to_string()]);
     }
 
+    /// TalkHandlerPrayer.java: the dialog Knuckle Dusters' initEffect sets up (a player choice)
+    /// is read back, hidden, and answered from the command; then applySelection and the sync.
     #[test]
-    fn handle_select_skill_dialog_reports_adding_skill_and_final_message() {
-        let h = TalkHandlerPrayer::new();
-        let mut g = game();
-        g.team_home.players.push(make_player("p1", 1));
-        let dialog = DialogSelectSkillParameter {
-            player_id: Some("p1".to_string()),
-            skills: vec![SkillId::MightyBlow],
-            skill_choice_mode: None,
-            null_skill_slots: vec![],
-        };
-        // roll 5 = KNUCKLE_DUSTERS (bb2025), requires argument.
-        let commands = vec!["/prayer".to_string(), "5".to_string(), "Mighty_Blow".to_string()];
-        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0), Some(&dialog), None);
-        assert_eq!(info.len(), 2);
-        assert!(info[0].contains("Adding MightyBlow to player Player1."));
-        assert!(info[1].contains("Added prayer Knuckle Dusters for coach Coach."));
-    }
-
-    #[test]
-    fn handle_player_choice_dialog_reports_adding_effect_and_final_message() {
+    fn handle_answers_the_player_choice_the_prayer_set_up() {
         let h = TalkHandlerPrayer::new();
         let mut g = game();
         g.team_home.players.push(make_player("p1", 7));
-        let dialog = DialogPlayerChoiceParameter {
-            team_id: Some("home".to_string()),
-            player_choice_mode: None,
-            player_ids: vec!["p1".to_string()],
-            descriptions: vec![],
-            max_selects: 1,
-            min_selects: 1,
-        };
+        // The bb2025 PlayerSelector offers the team's players in reserve.
+        g.field_model.set_player_state("p1", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_RESERVE));
         // roll 5 = KNUCKLE_DUSTERS (bb2025), requires argument; commands[2] = player number 7.
         let commands = vec!["/prayer".to_string(), "5".to_string(), "7".to_string()];
-        let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0), None, Some(&dialog));
-        assert_eq!(info.len(), 2);
-        assert!(info[0].contains("Adding effect of Knuckle Dusters to player Player7."));
-        assert!(info[1].contains("Added prayer Knuckle Dusters for coach Coach."));
+        let (info, synced) = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0));
+        assert_eq!(info, vec![
+            "Adding effect of Knuckle Dusters to player Player7.".to_string(),
+            "Added prayer Knuckle Dusters for coach Coach.".to_string(),
+        ]);
+        assert!(synced);
+        assert!(g.dialog_parameter.is_none(), "hideDialog");
+    }
+
+    /// The early returns send their message and do not sync.
+    #[test]
+    fn handle_early_returns_do_not_sync() {
+        let h = TalkHandlerPrayer::new();
+        let mut g = game();
+        let (_, synced) = h.handle(&mut g, &["/prayer".to_string(), "abc".to_string()], &team("home"), &mut GameRng::new(0));
+        assert!(!synced);
+        let _ = SkillId::Block;
     }
 }

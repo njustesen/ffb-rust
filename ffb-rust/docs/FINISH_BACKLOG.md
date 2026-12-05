@@ -809,9 +809,16 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Injury (Test / Live). The `todo!` in `talk_handler_injury_test.rs` is gone: Java's
     `updatePosition(position, true, ...)` is the model's `update_position_with_stats` with the
     team roster's position (test: a -MA injury takes MA 6 to 5); a null injury fails as Java's
-    NPE does. Tests: `/box ko`, Live `/injury_home ni`. 52 of Java's 65 handlers wired.
-    **Left:** Card (the model's `Card` has no short name for `forShortName`), Prayer, Roll
-    (the dice roller's test rolls, R5.9), Redeploy, ResetState.
+    NPE does. Tests: `/box ko`, Live `/injury_home ni`. **Fifth chunk:** Prayer, re-ported:
+    the old port took the dialog parameters from its caller (none ever came), skipped
+    `hideDialog`, matched skills by class name and passed the TEAM id to `apply_selection`,
+    whose implementations take the chosen PLAYER. Now 1:1: the dialog `initEffect` set up is
+    read back and hidden, skills match the edition's display name, `applySelection` /
+    `apply_skill_selection` get the player (and skill), the sync only at the end. Test: Knuckle
+    Dusters' player choice answered with `/prayer 5 7`. 53 of 65 handlers wired.
+    **Left:** Card (the model's `Card` has no short name for `forShortName`), Roll (the dice
+    roller's test rolls, R5.9), Redeploy (server redeploy), ResetState (`GameStateService`,
+    R5.5).
 - [ ] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
   seed).
 - [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved
