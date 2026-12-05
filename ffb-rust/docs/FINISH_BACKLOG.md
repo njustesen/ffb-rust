@@ -687,7 +687,14 @@ Unit tests are written in Rust and derived from the Java class under test (user,
 from the port and share its reading of the code: a test counts as verification where it can be
 traced to the Java method, line by line.
 
-- [ ] **R7.1** Port the Java tests not yet ported (Q6.4: 38 of 120 generators, about 50 steps).
+- [x] **R7.1** Port the Java tests not yet ported (Q6.4: 38 of 120 generators, about 50 steps).
+  **Closed 2026-12-05 by inventory** (scratch `notests.py` over `ffb-engine/src/step`): 49 of 509
+  files have no test. 17 are the three-line "Stub placeholder" re-exports (`step_id.rs`,
+  `i_step.rs`, ...). The other 32 are the top-level abstract generator classes
+  (`generator/block.rs` = Java `step/generator/Block.java`: a SequenceParams struct and a Builder,
+  no logic); every edition generator (`generator/bb20xx/*`) and every step file has tests. The
+  Java tree itself has no step or generator tests (`ffb-server/src/test` holds five unrelated
+  classes), so the item meant Rust tests for untested files, which leaves nothing with logic.
 - [x] **R7.2** (closed 2026-12-05: every listed file has tests now; counts `#[test]` +
   `#[tokio::test]`: ruleset_skill_names 1, injury_context_modification 4 (two Java-derived added
   12-05 with the `context()` port), server_communication 5, join 5, fumbbl_team_loaded 3,
