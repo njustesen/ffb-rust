@@ -723,9 +723,17 @@ cards, option switches), with the mechanic counted in both engines.
       15/15). The re-roll is granted in every game (`briberyAndCorruptionReRoll ADDED`); using it
       needs an Argue the Call, which the bias declines (§Q2.3) -- the default runs argue but buy
       nothing, so the use stays for the options suite with the default argue (R3.8).
-    - [ ] **R3.4e5 Riotous Rookies** (from the R3.4e probe): `riotousRookies` makes Swarming
-      reachable where ParityRunner has no SWARMING arm, and the underworld v ogre setup parts at
-      step 0; next.
+    - [~] **R3.4e5 Riotous Rookies** (2026-12-05). The probe's "no SWARMING arm" was a misread:
+      ParityRunner's SWARMING arm places the swarmers and its UNHANDLED_STEP default then ends
+      the turn by design. The step-0 split was an engine bug, fixed: Java `riotousPlayer`
+      (StepRiotousRookies :73-74) rolls `rollGender()` (a d4) per rookie and Rust rolled nothing,
+      shifting every later die; the fallback name is Java's `RiotousRookie #<n>` (test
+      `each_rookie_rolls_a_gender`); `normalise_id` learned the `Riotous<n>` suffix. With
+      `riotousRookies` in both purchase lists (2M gold + bias): underworld v ogre, goblin v
+      snotling red ranges 20/20; fresh ogre v underworld bb2025, underworld v ogre and snotling v
+      goblin bb2020, goblin v orc bb2016 60/60; but bb2025 snotling v goblin 12/15 (seeds
+      1005071 activation choice at report 65, 1005072 a bomb catch vs a spell effect), so the
+      list entry is reverted until those are root-caused (next step); without the bias 30/30.
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:

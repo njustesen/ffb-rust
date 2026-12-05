@@ -223,6 +223,12 @@ impl GameRng {
         self.die(3)
     }
 
+    /// Java `DiceRoller.rollGender()` :270-272: `rollDice(4)` -- `PlayerGender.fromOrdinal` (1 male,
+    /// 2 female, 3 nonbinary, else neutral) for a Riotous Rookie.
+    pub fn roll_gender(&mut self) -> i32 {
+        self.die(4)
+    }
+
     /// Roll riotous rookies count: returns [d3, d3].
     /// Java: `DiceRoller.rollRiotousRookies()` → `{ rollDice(3), rollDice(3) }`.
     pub fn roll_riotous_rookies(&mut self) -> [i32; 2] {

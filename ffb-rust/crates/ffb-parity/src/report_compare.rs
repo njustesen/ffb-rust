@@ -61,6 +61,13 @@ pub fn normalise_id(s: &str) -> String {
             !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
                 && parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
         }
+        // R3.4e5: a Riotous Rookie is `team id + "Riotous" + n` (StepRiotousRookies :77).
+        if let Some(i) = id.rfind("Riotous") {
+            let digits = &id[i + "Riotous".len()..];
+            if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+                return Some((&id[..i], &id[i..]));
+            }
+        }
         id.char_indices().rev()
             .filter(|(_, c)| matches!(c, 'S' | 'M' | 'I'))
             .map(|(i, _)| i)
@@ -252,6 +259,9 @@ mod tests {
         // A raised hired player keeps both suffixes.
         assert_eq!(normalise_id("teamNurgleParity25HomeM1R1"), "homeM1R1");
         assert_eq!(normalise_id("home_nurgle.lrb6M1R1"), "homeM1R1");
+        // R3.4e5: Riotous Rookies.
+        assert_eq!(normalise_id("teamOgreParity25AwayRiotous1"), "awayRiotous1");
+        assert_eq!(normalise_id("away_ogre.lrb6Riotous1"), "awayRiotous1");
         assert_eq!(normalise_id("Coach_home"), "home");
         assert_eq!(normalise_id("Home"), "home");
         assert_eq!(normalise_id("Bone Head"), "Bone Head");

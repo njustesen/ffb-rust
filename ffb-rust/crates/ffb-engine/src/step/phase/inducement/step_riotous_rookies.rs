@@ -79,7 +79,7 @@ impl StepRiotousRookies {
                 // no report is added, but rookieCounter still advances.
                 if let Some(pos) = position.as_ref() {
                     for i in 0..rookies {
-                        self.riotous_player(game, home, rookie_counter + i, Some(pos));
+                        self.riotous_player_rolled(game, rng, home, rookie_counter + i, Some(pos));
                     }
                     game.report_list.add(ReportRiotousRookies::new(roll.to_vec(), rookies, team_id.clone()));
                 }
@@ -96,6 +96,28 @@ impl StepRiotousRookies {
     /// no-op: player name via HTTP — headless engine uses fallback name (confirmed intentional).
     /// no-op: server.sendAddPlayer() — headless engine has no server communication layer.
     fn riotous_player(&self, game: &mut Game, home: bool, index: i32, position: Option<&ffb_model::model::RosterPosition>) {
+        self.riotous_player_with_gender(game, home, index, position, ffb_model::enums::PlayerGender::Male);
+    }
+
+    /// Java `riotousPlayer` :71-90 with its first line: `int genderOrdinal =
+    /// getDiceRoller().rollGender(); PlayerGender gender = PlayerGender.fromOrdinal(genderOrdinal)`
+    /// -- one d4 per rookie, which Rust did not roll (R3.4e5, underworld v ogre bb2025: every
+    /// later die shifted).
+    fn riotous_player_rolled(&self, game: &mut Game, rng: &mut GameRng, home: bool, index: i32,
+                             position: Option<&ffb_model::model::RosterPosition>) {
+        use ffb_model::enums::PlayerGender;
+        let gender = match rng.roll_gender() {
+            1 => PlayerGender::Male,
+            2 => PlayerGender::Female,
+            3 => PlayerGender::Nonbinary,
+            _ => PlayerGender::Neutral,
+        };
+        self.riotous_player_with_gender(game, home, index, position, gender);
+    }
+
+    fn riotous_player_with_gender(&self, game: &mut Game, home: bool, index: i32,
+                                  position: Option<&ffb_model::model::RosterPosition>,
+                                  gender: ffb_model::enums::PlayerGender) {
         let team = if home { &game.team_home } else { &game.team_away };
         let team_id = team.id.clone();
         // Java: team.getPlayerList() max nr + 1
@@ -105,13 +127,16 @@ impl StepRiotousRookies {
         // Java: riotousPlayer.setId(team.getId() + "Riotous" + index);
         let id = format!("{}Riotous{}", team_id, index);
         let player_id = id.clone();
-        // Java: rookieName(generator, fallback) — HTTP deferred, fallback used
-        let name = self.rookie_name("", &format!("Riotous Rookie #{}", index));
+        // Java: rookieName(generator, gender, "RiotousRookie #" + index) — HTTP deferred, the
+        // fallback (Java's spelling, no space) used.
+        let name = self.rookie_name("", &format!("RiotousRookie #{}", index));
 
         let mut player = Player::default();
         player.id = id;
         player.name = name;
         player.nr = nr;
+        // Java: riotousPlayer.setGender(gender)
+        player.gender = gender;
         player.player_type = PlayerType::RiotousRookie;
         player.player_status = PlayerStatus::JOURNEYMAN;
         // Java: SkillFactory adds Loner to the rookie's skill set
@@ -189,6 +214,30 @@ mod tests {
         let mut rng = GameRng::new(0);
         let outcome = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
         assert_eq!(outcome.action, StepAction::Continue);
+    }
+
+    /// Java StepRiotousRookies :57-62 and riotousPlayer :73-74: two d3 for the count, then ONE
+    /// `rollGender()` d4 per rookie (1 male, 2 female, 3 nonbinary, else neutral); the fallback name
+    /// is "RiotousRookie #<n>".
+    #[test]
+    fn each_rookie_rolls_a_gender() {
+        use ffb_model::enums::PlayerGender;
+        use ffb_model::inducement::inducement::Inducement;
+        let mut game = make_game();
+        game.team_home.roster_id = "human.lrb6".into();
+        game.turn_data_home.inducement_set.add_inducement(
+            Inducement::new("riotousRookies", 1, vec![Usage::ADD_LINEMEN]));
+        let mut rng = GameRng::new(0);
+        for d in [1, 1, 2, 3, 4] {
+            rng.add_test_roll(ffb_model::util::rng::GENERAL_DICE_CATEGORY, d);
+        }
+        let step = StepRiotousRookies::new();
+        step.hire_riotous_rookies_for_team(&mut game, &mut rng, true);
+        let rookies: Vec<_> = game.team_home.players.iter().filter(|p| p.player_type == PlayerType::RiotousRookie).collect();
+        assert_eq!(rookies.len(), 3, "1 + 1 + 1 rookies");
+        assert_eq!(rookies.iter().map(|p| p.gender).collect::<Vec<_>>(),
+            vec![PlayerGender::Female, PlayerGender::Nonbinary, PlayerGender::Neutral]);
+        assert_eq!(rookies[0].name, "RiotousRookie #0");
     }
 
     /// Java: roll = rollRiotousRookies()[0] + rollRiotousRookies()[1] + 1.
