@@ -1993,6 +1993,10 @@ public class ParityRunner {
                         // R3.2g: under --coverage-bias a listed Pro option is taken, zero draws
                         // (agent/mod.rs bias_re_roll_source mirrors it).
                         comm.sendUseReRoll(rr.getReRolledAction(), com.fumbbl.ffb.ReRollSources.PRO);
+                    } else if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                            && rr.getSingleUseReRollSource() != null) {
+                        // R3.2g: ... else the listed single-use source (Lord of Chaos).
+                        comm.sendUseReRoll(rr.getReRolledAction(), rr.getSingleUseReRollSource());
                     } else {
                         comm.sendUseReRoll(rr.getReRolledAction(),
                             reRollSourceFor(game, rr.getReRolledAction(), rr.isTeamReRollOption()));

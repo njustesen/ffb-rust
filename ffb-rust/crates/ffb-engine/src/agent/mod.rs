@@ -141,8 +141,10 @@ pub(crate) fn bias_re_roll_source(game: &ffb_model::model::game::Game) -> Option
         return None;
     }
     if game.rules != ffb_model::enums::Rules::Bb2025 {
+        // ... else the listed single-use source (bb2020 Lord of Chaos, R3.2g).
         return match &game.dialog_parameter {
             Some(DialogParameter::ReRoll(p)) if p.pro_re_roll_option => Some("Pro"),
+            Some(DialogParameter::ReRoll(p)) if p.single_use_re_roll_source.is_some() => Some("Lord of Chaos"),
             _ => None,
         };
     }

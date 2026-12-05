@@ -378,7 +378,7 @@ cards, option switches), with the mechanic counted in both engines.
     single-die skill re-rolls). Smoke with the bias on: 15/15 green on the head (seeds
     1000446-1000460), apothecaryChoice and apothecaryRoll fired in both engines.
   - [ ] **R3.2b Branches still missing** (read 2026-12-05; each is a sub-item below):
-  - [~] **R3.2g Re-roll source chosen** -- bb2025 done 2026-12-05. The engine already had the
+  - [x] **R3.2g Re-roll source chosen** -- bb2025 done 2026-12-05. The engine already had the
     plumbing (`Action::UseNamedReRoll` sets `game.command_re_roll_source`, which `use_reroll`
     spends instead of the recorded "TRR"; `use_pro_or_skill_re_roll` rolls Pro), and bb2025's
     DialogReRollPropertiesParameter lists Pro and Mascot like Java's. Under `--coverage-bias`
@@ -400,7 +400,17 @@ cards, option switches), with the mechanic counted in both engines.
     tests updated to the Java contract (Pro-only offers in every edition). Gates: with the bias
     150/150 + 90/90 (lizardman_sk, necromantic_sk, nippon_sk bb2016; black_orc_sk, dark_elf_sk,
     orc_sk bb2020; human, orc), Pro taken in most games; without the bias 165/165 (vampire,
-    renegades, human, Pro squads, amazon). Left: the single-use (Lord of Chaos) source taken.
+    renegades, human, Pro squads, amazon). Single-use source done 2026-12-05: Rust's
+    `use_reroll` had no Lord of Chaos branch, so a "Lord of Chaos" answer fell into the skill
+    branch and the re-roller (not the lord) had no such skill: no re-roll. Ported from bb2016 /
+    bb2020 `RollMechanic.useReRoll` (:261/:281, :277-292/:297-312) with
+    `AbstractStepWithReRoll.reRollSourceSuccessfully` (:107-127): report the source (roll 0), mark
+    the lord's skill used, recount the single-use re-rolls, Loner roll (`use_lord_of_chaos`; the
+    >1-lord player choice is unreachable, a star is hired once). Test
+    `a_lord_of_chaos_re_roll_spends_the_lords_single_use`. Under the bias both agents take the
+    listed single-use source after Pro. Gate with the bias 45/45 (bb2020 chaos v chaos, chaos_dwarf
+    v human, chaos v orc, Lord Borak home): the Lord of Chaos re-roll reported in 42 games;
+    without the bias 15/15.
     Original text: Java's dialog lists Pro (`isProReRollAvailable`) and
     a single-use source (bb2020 `LORD_OF_CHAOS`, `RollMechanic:245-265`) beside the team
     re-roll; Rust's offer records "TRR" for all of them (`util_server_re_roll.rs:497-503`,

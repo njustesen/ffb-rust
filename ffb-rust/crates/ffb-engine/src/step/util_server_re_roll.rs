@@ -774,9 +774,69 @@ pub fn use_reroll_with_events(
         events.extend(team_events);
         return (ok, events);
     }
+    // Java bb2016 / bb2020 `RollMechanic.useReRoll` (bb2016 :261, bb2020 :281): `lordOfChaos =
+    // LORD_OF_CHAOS == source && step instanceof HasIdForSingleUseReRoll` (every
+    // AbstractStepWithReRoll); bb2025's mechanic has no such branch.
+    if name == "Lord of Chaos" && game.rules != ffb_model::enums::Rules::Bb2025 {
+        let (ok, lord_events) = use_lord_of_chaos(game, player_id, rng);
+        events.extend(lord_events);
+        return (ok, events);
+    }
     let (ok, other_events) = use_pro_or_skill_re_roll(game, re_roll_source, player_id, rng, mascot_type);
     events.extend(other_events);
     (ok, events)
+}
+
+/// The single-use team re-roll of a Lord of Chaos (R3.2g).
+///
+/// Java `AbstractStepWithReRoll.reRollSourceSuccessfully` (:107-127) picks the lord when the
+/// command arrives: the acting team's players with an unused
+/// `grantsSingleUseTeamRerollWhenOnPitch`; exactly one is `playerIdForSingleUseReRoll`, more
+/// than one raises the LORD_OF_CHAOS player choice (unreachable here: a star is hired once per
+/// team, and only bb2020 Lord of Chaos registers the property). The state does not change
+/// between that command and the step's re-run, so the lord is found here.
+///
+/// Then bb2020 `RollMechanic.useReRoll` :297-312 (bb2016 :277-292): report the source with
+/// `successful` still false and roll 0, mark the lord's skill used, recount the team's single-use
+/// re-rolls into the turn data (`UtilServerGame.updateSingleUseReRolls(turnData,
+/// player.getTeam(), fieldModel)`), then the Loner roll.
+fn use_lord_of_chaos(game: &mut Game, player_id: &str, rng: &mut GameRng)
+    -> (bool, Vec<ffb_model::events::GameEvent>)
+{
+    use ffb_model::model::property::named_properties::NamedProperties;
+    use ffb_model::util::util_cards::UtilCards;
+    let rules = game.rules;
+    let property = NamedProperties::GRANTS_SINGLE_USE_TEAM_REROLL_WHEN_ON_PITCH;
+    let acting = if game.home_playing { &game.team_home } else { &game.team_away };
+    let lords: Vec<String> = acting.players.iter()
+        .filter(|p| UtilCards::has_unused_skill_with_property_for(p, property, rules))
+        .map(|p| p.id.clone())
+        .collect();
+    game.report_list.add(ffb_model::report::report_re_roll::ReportReRoll::new(
+        Some(player_id.to_string()),
+        ReRollSource::new("Lord of Chaos"),
+        false,
+        0,
+    ));
+    if let [lord] = lords.as_slice() {
+        // `pReRollSource.getSkill(game)`: the Lord of Chaos skill.
+        let skill = game.player(lord)
+            .and_then(|p| p.all_skill_ids().find(|id| id.properties_for(rules).contains(&property)));
+        if let Some(skill) = skill {
+            game.mark_skill_used(lord, skill);
+        }
+    }
+    let home = game.team_home.has_player(player_id);
+    let team = if home { &game.team_home } else { &game.team_away };
+    let count = team.players.iter()
+        .filter(|p| UtilCards::has_unused_skill_with_property_for(p, property, rules))
+        .filter(|p| game.field_model.player_state(&p.id)
+            .map(|s| !s.is_casualty() && s.base() != ffb_model::enums::PS_BANNED)
+            .unwrap_or(false))
+        .count() as i32;
+    game.turn_data_mut().single_use_rerolls = count;
+    let (ok, event) = loner_roll(game, player_id, rng);
+    (ok, event.into_iter().collect())
 }
 
 /// Java `RollMechanic.useReRoll`'s Pro roll: `proRoll = rollSkill(); successful =
@@ -1125,6 +1185,41 @@ mod mascot_tests {
         assert!(ok);
         assert_eq!(g.turn_data_home.rerolls, 0);
         assert!(g.field_model.player_state("pro").unwrap().has_used_pro());
+    }
+
+    /// bb2020 `RollMechanic.useReRoll` :281, :297-312 with `AbstractStepWithReRoll`
+    /// :107-127: a dodger re-rolls with his team's Lord of Chaos source. The bank is untouched,
+    /// the report names "Lord of Chaos" with roll 0, the lord's skill is marked used and the
+    /// single-use count drops to 0. Before R3.2g the source fell into the skill branch, where the
+    /// dodger has no Lord of Chaos: no re-roll.
+    #[test]
+    fn a_lord_of_chaos_re_roll_spends_the_lords_single_use() {
+        use ffb_model::enums::{PlayerState, SkillId, PS_STANDING};
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut g = game(2);
+        g.rules = Rules::Bb2020;
+        for (id, skills) in [("lord", vec![SkillId::LordOfChaos]), ("dodger", vec![])] {
+            g.team_home.players.push(ffb_model::model::player::Player {
+                id: id.into(), name: id.into(), nr: 1,
+                starting_skills: skills.into_iter().map(|skill_id| SkillWithValue { skill_id, value: None }).collect(),
+                ..Default::default()
+            });
+            g.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+        }
+        g.turn_data_home.single_use_rerolls = 1;
+        let ok = use_reroll(&mut g, &ReRollSource::new("Lord of Chaos"), "dodger", &mut rng(&[]));
+        assert!(ok);
+        assert_eq!(g.turn_data_home.rerolls, 2);
+        assert_eq!(g.turn_data_home.single_use_rerolls, 0);
+        assert!(g.player("lord").unwrap().used_skills.contains(&SkillId::LordOfChaos));
+        assert!(g.report_list.has_report(ReportId::RE_ROLL));
+
+        // bb2025's mechanic has no Lord of Chaos branch (and its skill grants no single use).
+        let mut g2 = game(2);
+        g2.team_home.players.push(ffb_model::model::player::Player {
+            id: "dodger".into(), name: "dodger".into(), nr: 1, ..Default::default()
+        });
+        assert!(!use_reroll(&mut g2, &ReRollSource::new("Lord of Chaos"), "dodger", &mut rng(&[])));
     }
 
     /// Only bb2025's mechanic knows the Mascot: elsewhere the source is no skill, no re-roll.
