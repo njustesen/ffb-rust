@@ -16,7 +16,7 @@ use crate::action::Action;
 use crate::injury::injuryType::injury_type_bitten::InjuryTypeBitten;
 use crate::step::framework::{CatchScatterThrowInMode, Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::util_server_injury::{drop_player, handle_injury};
+use crate::step::util_server_injury::handle_injury;
 
 /// 1:1 translation of `com.fumbbl.ffb.server.step.bb2025.shared.StepInitFeeding` (BB2025).
 ///

@@ -179,7 +179,7 @@ impl StepResolvePass {
             // over (seed 23 i=158: away_04 at (21,4) needed a 4+ catch instead of 3+ and missed d6=3).
             let effective_catcher_id = self.catcher_id.clone()
                 .or_else(|| pass_coord.and_then(|pc| game.field_model.player_at(pc).cloned()));
-            // Java: check catcher state (tacklezones) — simplified: assume catcher present and standing
+            // Java: check catcher state (tacklezones)
             if let Some(ref catcher_id) = effective_catcher_id {
                 // Java: PlayerState catcherState = getPlayerState(catcher)
                 // Java: if catcher==null || catcherState==null || !catcherState.hasTacklezones()

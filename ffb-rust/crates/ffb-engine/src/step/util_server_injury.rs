@@ -359,7 +359,9 @@ pub fn injury_type_causes_turnover(name: &str) -> bool {
     t.falling_down_causes_turnover()
 }
 
-/// Simplified port of `UtilServerInjury.dropPlayer(step, player, ApothecaryMode, eligibleForSafePairOfHands)`.
+/// Test helper: `UtilServerInjury.dropPlayer` WITHOUT the Ball & Chain branch (no rng). Live code
+/// calls `drop_player_rng`, which is the full Java method.
+#[cfg(test)]
 ///
 /// Places the player PRONE (unless already prone/stunned) and deactivates them.
 /// If the player had the ball the returned parameters include a `ScatterBall` mode
@@ -412,7 +414,8 @@ pub fn drop_player_rng(
 /// logic. The `apothecaryMode != THROWN_PLAYER` exception on the deactivate condition is not
 /// threaded through (no caller of the public `drop_player` currently passes an ApothecaryMode);
 /// the `STUNNED == pPlayerBase` half of that condition (Java: always deactivate a stunned
-/// player) is implemented, since that's what `stun_player` genuinely needs.
+/// player) is implemented, since that's what `stun_player` genuinely needs. Test helpers only.
+#[cfg(test)]
 fn drop_player_with_base(
     game: &mut Game,
     player_id: &str,
@@ -544,8 +547,8 @@ fn drop_player_with_base_rng(
     params
 }
 
-/// Port of `UtilServerInjury.dropPlayer(step, player, ApothecaryMode)` —
-/// without Safe Pair of Hands eligibility.
+/// Test helper: `drop_player` without Safe Pair of Hands eligibility.
+#[cfg(test)]
 pub fn drop_player_no_sph(game: &mut Game, player_id: &str) -> Vec<StepParameter> {
     drop_player(game, player_id, false)
 }
@@ -556,7 +559,9 @@ pub fn drop_player_no_sph(game: &mut Game, player_id: &str) -> Vec<StepParameter
 /// `dropPlayer(step, player, STUNNED, mode, false)` path as `drop_player`, so it now returns
 /// the same ball-scatter/end-turn `StepParameter`s that dropping a ball carrier can trigger
 /// (previously a bare state mutation only). Used by PitchInvasion, cards' blockable-player
-/// selection, and similar effects.
+/// selection, and similar effects. Test helper (no Ball & Chain branch); live code calls
+/// `stun_player_rng`.
+#[cfg(test)]
 pub fn stun_player(game: &mut Game, player_id: &str) -> Vec<StepParameter> {
     drop_player_with_base(game, player_id, PS_STUNNED, false)
 }

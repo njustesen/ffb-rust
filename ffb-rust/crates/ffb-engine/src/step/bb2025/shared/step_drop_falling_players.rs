@@ -25,7 +25,7 @@ use crate::injury::injuryType::injury_type_piling_on_knocked_out::InjuryTypePili
 use crate::injury::InjuryResult;
 use crate::step::framework::{Step, StepOutcome, StepParameter};
 use crate::step::framework::StepId;
-use crate::step::util_server_injury::{drop_player, drop_player_rng, handle_injury, handle_injury_by_name};
+use crate::step::util_server_injury::{drop_player_rng, handle_injury, handle_injury_by_name};
 use crate::step::util_server_re_roll::use_reroll;
 use crate::util::util_server_re_roll::UtilServerReRoll;
 

@@ -255,7 +255,8 @@ impl StepRightStuff {
         // the pre-injury board, exactly as Java does, and apply the injury afterwards; the final
         // state is unchanged because Java's apothecary step applies the same injury over the
         // PRONE that dropPlayer set.
-        let mut drop_params = util_server_injury::drop_player_no_sph(game, player_id);
+        // Java :169: dropPlayer(this, thrownPlayer, ApothecaryMode.THROWN_PLAYER)
+        let mut drop_params = util_server_injury::drop_player_rng(game, rng, player_id, false, ApothecaryMode::ThrownPlayer);
         // No applyTo here: Java's StepRightStuff only publishes the result, StepApothecary applies
         // it ONCE (applying here too doubled the client's blood spot and statistics).
 
