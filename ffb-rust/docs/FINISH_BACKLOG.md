@@ -485,6 +485,11 @@ cards, option switches), with the mechanic counted in both engines.
     `quick_snap_setup_player_moves_and_keeps_waiting`); the agents' Quick Snap rule is on in
     bb2016 again. Gate with the bias 90/90 bb2016 (human, orc, elf, skaven, khemri_sk,
     high_elf_sk; Quick Snap in 23 games), the stalled khemri_sk range 45/45.
+  - [x] **R3.3f High Kick played** (2026-12-05): under `--coverage-bias` both agents move the
+    first active on-pitch player (roster order) onto the ball's square when it is free
+    (CLIENT_SETUP_PLAYER; Rust `high_kick_move`, Java `highKickMove`), then end the turn. No
+    engine change. Gate with the bias 135/135 (human, orc, elf × 3 editions), High Kick in about
+    34 games.
   - [x] **R3.3d Quick Snap played** (2026-12-05): under `--coverage-bias` both agents move the
     first active on-pitch player (roster order) one square, to the first free (x, y) square in
     his own half (Rust `random_agent::quick_snap_move`, Java `quickSnapMove`), until the step ends

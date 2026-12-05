@@ -1856,6 +1856,17 @@ impl Agent for RandomAgent {
                     None => Action::EndTurn,
                 }
             }
+            // R3.3f: under `--coverage-bias` a High Kick moves the first active on-pitch player
+            // (roster order) under the ball when its square is free (`high_kick_move`), then ends.
+            Some(AgentPrompt::KickoffEventPlacement { .. })
+                if crate::agent::heuristic_agent::coverage_bias() > 0.0
+                    && gs.game.turn_mode == ffb_model::enums::TurnMode::HighKick =>
+            {
+                match high_kick_move(&gs.game) {
+                    Some((player_id, coord)) => Action::PlacePlayer { player_id, coord },
+                    None => Action::EndTurn,
+                }
+            }
             // R3.3b: a coverage-bias Solid Defence sets each chosen player up again on the square
             // he left (in the coach's view), first in choice order, then ends the turn.
             Some(AgentPrompt::KickoffEventPlacement { .. })
@@ -2155,6 +2166,26 @@ pub(crate) fn quick_snap_move(game: &Game) -> Option<(String, FieldCoordinate)> 
         }
     }
     None
+}
+
+/// R3.3f: the coverage-bias High Kick move -- when the ball lies on the pitch on a free square,
+/// the first acting-team player (roster order) who is on the pitch and active goes there (coach's
+/// view). `None` once the square is taken, or with nobody to move. Mirrors
+/// `ParityRunner.highKickMove`.
+pub(crate) fn high_kick_move(game: &Game) -> Option<(String, FieldCoordinate)> {
+    let ball = game.field_model.ball_coordinate?;
+    if !ffb_model::types::FieldCoordinateBounds::FIELD.is_in_bounds(ball)
+        || game.field_model.player_at(ball).is_some()
+    {
+        return None;
+    }
+    let team = if game.home_playing { &game.team_home } else { &game.team_away };
+    let p = team.players.iter().find(|p| {
+        game.field_model.player_coordinate(&p.id)
+            .is_some_and(|c| ffb_model::types::FieldCoordinateBounds::FIELD.is_in_bounds(c))
+            && game.field_model.player_state(&p.id).is_some_and(|s| s.is_active())
+    })?;
+    Some((p.id.clone(), if game.home_playing { ball } else { ball.transform() }))
 }
 
 /// Is the open dialog a player choice in this mode (`PlayerChoiceMode.getName()`)? ParityRunner

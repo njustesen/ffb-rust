@@ -633,6 +633,17 @@ public class ParityRunner {
                         break;
                     }
                 }
+                // R3.3f: a coverage-bias High Kick moves the first active on-pitch player under the
+                // ball when its square is free (highKickMove; random_agent.rs high_kick_move).
+                if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                        && game.getTurnMode() == TurnMode.HIGH_KICK) {
+                    Object[] hk = highKickMove(game);
+                    if (hk != null) {
+                        MatchRunner.inject(gameState, new com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer(
+                            (String) hk[0], (FieldCoordinate) hk[1]));
+                        break;
+                    }
+                }
                 // R3.3b: a coverage-bias Solid Defence sets each chosen player up again on the
                 // square he left (coach's view), in choice order, then ends the turn.
                 if (com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
@@ -4251,6 +4262,29 @@ public class ParityRunner {
         int idx = (int) Long.remainderUnsigned(actionRng.nextLong(), targets.size());
         String thrownId = targets.get(idx).getId();
         sendThrowTeamMateCommand(game, gameState, playerId, thrownId, targets.size(), idx);
+    }
+
+    /**
+     * R3.3f: the coverage-bias High Kick move -- when the ball lies on the pitch on a free square,
+     * the first acting-team player (roster order) on the pitch and active goes there (coach's view).
+     * Null once the square is taken or with nobody to move. Mirrors random_agent.rs high_kick_move.
+     */
+    private Object[] highKickMove(Game game) {
+        FieldModel fm = game.getFieldModel();
+        FieldCoordinate ball = fm.getBallCoordinate();
+        if (ball == null || !com.fumbbl.ffb.FieldCoordinateBounds.FIELD.isInBounds(ball) || fm.getPlayer(ball) != null) {
+            return null;
+        }
+        Team team = game.isHomePlaying() ? game.getTeamHome() : game.getTeamAway();
+        for (Player<?> p : team.getPlayers()) {
+            FieldCoordinate at = fm.getPlayerCoordinate(p);
+            PlayerState ps = fm.getPlayerState(p);
+            if (at != null && com.fumbbl.ffb.FieldCoordinateBounds.FIELD.isInBounds(at)
+                    && ps != null && ps.isActive()) {
+                return new Object[] { p.getId(), game.isHomePlaying() ? ball : ball.transform() };
+            }
+        }
+        return null;
     }
 
     /**
