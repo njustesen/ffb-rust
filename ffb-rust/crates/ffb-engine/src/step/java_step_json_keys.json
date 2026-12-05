@@ -1,0 +1,862 @@
+{
+ "bb2025": {
+  "animalSavagery": {
+   "always": [
+    "blockDefenderId",
+    "catcherId",
+    "endTurn",
+    "gotoLabelOnFailure",
+    "playerId",
+    "playerIdSingleUseReRoll",
+    "playerIds",
+    "reRollSource",
+    "reRolledAction",
+    "thrownPlayerId"
+   ],
+   "sometimes": []
+  },
+  "apothecary": {
+   "always": [
+    "apothecaryMode",
+    "showReport"
+   ],
+   "sometimes": [
+    "injuryResult"
+   ]
+  },
+  "applyKickoffResult": {
+   "always": [
+    "coordinateTo",
+    "eligiblePlayerIds",
+    "endKickoff",
+    "gotoLabelOnBlitz",
+    "gotoLabelOnEnd",
+    "kickoffResult",
+    "nrOfPlayers",
+    "nrOfPlayersAllowed",
+    "playerId",
+    "playerIdsSelected",
+    "playersAtCoordinates",
+    "touchback"
+   ],
+   "sometimes": [
+    "kickoffBounds"
+   ]
+  },
+  "blitzTurn": {
+   "always": [],
+   "sometimes": []
+  },
+  "blockBallAndChain": {
+   "always": [
+    "gotoLabelOnPushback",
+    "oldDefenderState"
+   ],
+   "sometimes": []
+  },
+  "blockChainsaw": {
+   "always": [
+    "gotoLabelOnFailure",
+    "gotoLabelOnSuccess",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "usingChainsaw"
+   ],
+   "sometimes": []
+  },
+  "blockChoice": {
+   "always": [
+    "blockResult",
+    "blockRoll",
+    "blockRollId",
+    "diceIndex",
+    "gotoLabelOnDodge",
+    "gotoLabelOnJuggernaut",
+    "gotoLabelOnPushback",
+    "nrOfDice",
+    "oldDefenderState",
+    "showNameInReport",
+    "suppressExtraEffectHandling"
+   ],
+   "sometimes": []
+  },
+  "blockDodge": {
+   "always": [
+    "oldDefenderState"
+   ],
+   "sometimes": []
+  },
+  "blockRoll": {
+   "always": [
+    "blockDieIndex",
+    "blockResult",
+    "blockRoll",
+    "diceIndex",
+    "nrOfDice",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "successfulDauntless"
+   ],
+   "sometimes": []
+  },
+  "blockStatistics": {
+   "always": [
+    "number"
+   ],
+   "sometimes": []
+  },
+  "bloodLust": {
+   "always": [
+    "gotoLabelOnFailure",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "boneHead": {
+   "always": [
+    "gotoLabelOnFailure",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "bothDown": {
+   "always": [
+    "oldDefenderState"
+   ],
+   "sometimes": []
+  },
+  "breatheFire": {
+   "always": [
+    "gotoLabelOnEnd",
+    "gotoLabelOnFailure",
+    "gotoLabelOnSuccess",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "usingBreatheFire"
+   ],
+   "sometimes": []
+  },
+  "bribes": {
+   "always": [
+    "gotoLabelOnEnd",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "catchScatterThrowIn": {
+   "always": [
+    "bombMode",
+    "catchScatterThrowInMode",
+    "catcherId",
+    "evaluate",
+    "playerIdSingleUseReRoll",
+    "playerIds",
+    "reRollSource",
+    "reRolledAction",
+    "reportList",
+    "roll",
+    "stepPhase",
+    "teamId",
+    "throwInCoordinate"
+   ],
+   "sometimes": []
+  },
+  "chomp": {
+   "always": [
+    "gotoLabelOnEnd",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "usingChomp"
+   ],
+   "sometimes": []
+  },
+  "coinChoice": {
+   "always": [],
+   "sometimes": []
+  },
+  "dauntless": {
+   "always": [
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "usingBreatheFire",
+    "usingChainsaw",
+    "usingStab",
+    "usingVomit"
+   ],
+   "sometimes": []
+  },
+  "dedicatedFans": {
+   "always": [],
+   "sometimes": []
+  },
+  "divingTackle": {
+   "always": [
+    "coordinateFrom",
+    "coordinateTo",
+    "dodgeRoll",
+    "gotoLabelOnSuccess",
+    "usingBreakTackle"
+   ],
+   "sometimes": []
+  },
+  "dropDivingTackler": {
+   "always": [
+    "coordinateFrom",
+    "usingDivingTackle"
+   ],
+   "sometimes": []
+  },
+  "dropFallingPlayers": {
+   "always": [
+    "oldDefenderState",
+    "saboteurTriggeredAttacker",
+    "saboteurTriggeredDefender"
+   ],
+   "sometimes": []
+  },
+  "dumpOff": {
+   "always": [
+    "defenderPosition",
+    "oldTurnMode"
+   ],
+   "sometimes": []
+  },
+  "ejectPlayer": {
+   "always": [
+    "foulerHasBall",
+    "gotoLabelOnEnd",
+    "officiousRef"
+   ],
+   "sometimes": []
+  },
+  "endBlocking": {
+   "always": [
+    "addBlockDieHandled",
+    "allowSecondBlockAction",
+    "checkForgo",
+    "defenderPushed",
+    "endPlayerAction",
+    "endTurn",
+    "oldDefenderState",
+    "playerAction",
+    "playerId",
+    "playerIds",
+    "playerIdsHit",
+    "usingBreatheFire",
+    "usingChainsaw",
+    "usingChomp",
+    "usingStab",
+    "usingVomit"
+   ],
+   "sometimes": []
+  },
+  "endFouling": {
+   "always": [
+    "checkForgo",
+    "endPlayerAction",
+    "endTurn",
+    "playerAction"
+   ],
+   "sometimes": []
+  },
+  "endGame": {
+   "always": [],
+   "sometimes": []
+  },
+  "endInducement": {
+   "always": [
+    "checkForgo",
+    "endInducementPhase",
+    "endTurn",
+    "homeTeam",
+    "inducementPhase"
+   ],
+   "sometimes": []
+  },
+  "endKickoff": {
+   "always": [],
+   "sometimes": []
+  },
+  "endMoving": {
+   "always": [
+    "blockDefenderId",
+    "checkForgo",
+    "dispatchPlayerAction",
+    "endPlayerAction",
+    "endTurn",
+    "moveStack",
+    "playerAction",
+    "thrownPlayerId",
+    "usingChainsaw"
+   ],
+   "sometimes": []
+  },
+  "endPassing": {
+   "always": [
+    "catcherId",
+    "dontDropFumble",
+    "endPlayerAction",
+    "endTurn",
+    "interceptorId",
+    "passAccurate",
+    "passFumble",
+    "passingDistance",
+    "playerAction",
+    "playerId"
+   ],
+   "sometimes": []
+  },
+  "endSelecting": {
+   "always": [
+    "blockDefenderId",
+    "checkForgo",
+    "dispatchPlayerAction",
+    "endPlayerAction",
+    "endTurn",
+    "foulDefenderId",
+    "gazeVictimId",
+    "hailMaryPass",
+    "kickedPlayerId",
+    "moveStack",
+    "nrOfDice",
+    "playerAction",
+    "selectedBlockTargets",
+    "targetCoordinate",
+    "targetPlayerId",
+    "thrownPlayerId",
+    "usingBreatheFire",
+    "usingChainsaw",
+    "usingChomp",
+    "usingVomit"
+   ],
+   "sometimes": []
+  },
+  "fallDown": {
+   "always": [
+    "coordinateFrom",
+    "injuryType"
+   ],
+   "sometimes": []
+  },
+  "followup": {
+   "always": [
+    "coordinateFrom",
+    "defenderPosition",
+    "oldDefenderState"
+   ],
+   "sometimes": [
+    "usingFend",
+    "usingTaunt"
+   ]
+  },
+  "foulAppearance": {
+   "always": [
+    "gotoLabelOnFailure",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "gettingEven": {
+   "always": [
+    "keyword",
+    "playerId",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "goForIt": {
+   "always": [
+    "gotoLabelOnFailure",
+    "moveStart",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "roll",
+    "secondGoForIt"
+   ],
+   "sometimes": []
+  },
+  "gotoLabel": {
+   "always": [
+    "gotoLabel",
+    "gotoLabelOnBlock",
+    "useAlternateLabel"
+   ],
+   "sometimes": []
+  },
+  "hailMaryPass": {
+   "always": [
+    "gotoLabelOnFailure",
+    "minimumRoll",
+    "passResult",
+    "passSkillUsed",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "roll"
+   ],
+   "sometimes": []
+  },
+  "handOver": {
+   "always": [
+    "catcherId",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "handleDropPlayerContext": {
+   "always": [
+    "playerId",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "skill"
+   ],
+   "sometimes": []
+  },
+  "hypnoticGaze": {
+   "always": [
+    "gotoLabelOnEnd",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "initActivation": {
+   "always": [],
+   "sometimes": []
+  },
+  "initInducement": {
+   "always": [
+    "homeTeam",
+    "inducementPhase",
+    "inducementType"
+   ],
+   "sometimes": []
+  },
+  "initKickoff": {
+   "always": [],
+   "sometimes": []
+  },
+  "initSelecting": {
+   "always": [
+    "dispatchPlayerAction",
+    "endPlayerAction",
+    "endTurn",
+    "forceGotoOnDispatch",
+    "gotoLabelOnEnd"
+   ],
+   "sometimes": []
+  },
+  "intercept": {
+   "always": [
+    "gotoLabelOnFailure",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "skill"
+   ],
+   "sometimes": []
+  },
+  "juggernaut": {
+   "always": [
+    "gotoLabelOnSuccess",
+    "oldDefenderState"
+   ],
+   "sometimes": []
+  },
+  "jumpUp": {
+   "always": [
+    "gotoLabelOnFailure",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "kickoff": {
+   "always": [
+    "kickoffStartCoordinate"
+   ],
+   "sometimes": []
+  },
+  "kickoffAnimation": {
+   "always": [
+    "kickingPlayerCoordinate",
+    "touchback"
+   ],
+   "sometimes": []
+  },
+  "kickoffResultRoll": {
+   "always": [
+    "kickoffResult"
+   ],
+   "sometimes": []
+  },
+  "kickoffReturn": {
+   "always": [
+    "endPlayerAction",
+    "endTurn",
+    "touchback"
+   ],
+   "sometimes": []
+  },
+  "kickoffScatterRoll": {
+   "always": [
+    "kickingPlayerCoordinate",
+    "kickoffStartCoordinate",
+    "scatterDirection",
+    "touchback"
+   ],
+   "sometimes": []
+  },
+  "leap": {
+   "always": [
+    "alreadyReported",
+    "dtRerollAsked",
+    "gotoLabelOnFailure",
+    "moveStart",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "roll"
+   ],
+   "sometimes": []
+  },
+  "masterChef": {
+   "always": [],
+   "sometimes": []
+  },
+  "missedPass": {
+   "always": [
+    "coordinate",
+    "coordinateFrom",
+    "coordinateTo",
+    "direction",
+    "directionArray",
+    "doRoll",
+    "reRolling",
+    "roll",
+    "rolls"
+   ],
+   "sometimes": []
+  },
+  "move": {
+   "always": [
+    "coordinateFrom",
+    "coordinateTo",
+    "moveStackSize"
+   ],
+   "sometimes": []
+  },
+  "moveBallAndChain": {
+   "always": [
+    "ballAndChainReRollSetting",
+    "coordinate",
+    "coordinateFrom",
+    "coordinateTo",
+    "direction",
+    "gotoLabelOnEnd",
+    "gotoLabelOnFallDown",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "moveDodge": {
+   "always": [
+    "armBarChoice",
+    "armBarPlayerId",
+    "coordinateFrom",
+    "coordinateTo",
+    "dodgeRoll",
+    "dtRerollAsked",
+    "gotoLabelOnFailure",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRollUsed",
+    "reRolledAction",
+    "rollModifiers",
+    "usingBreakTackle"
+   ],
+   "sometimes": []
+  },
+  "mvp": {
+   "always": [
+    "awayPlayersMvp",
+    "awayPlayersNominated",
+    "homePlayersMvp",
+    "homePlayersNominated",
+    "nrOfAwayChoices",
+    "nrOfAwayMvps",
+    "nrOfHomeChoices",
+    "nrOfHomeMvps"
+   ],
+   "sometimes": []
+  },
+  "pass": {
+   "always": [
+    "gotoLabelOnEnd",
+    "gotoLabelOnMissedPass",
+    "gotoLabelOnSavedFumble",
+    "minimumRoll",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "roll"
+   ],
+   "sometimes": []
+  },
+  "pickUp": {
+   "always": [
+    "attemptPickup",
+    "gotoLabelOnFailure",
+    "ignore",
+    "pickUpOptional",
+    "playerIdSingleUseReRoll",
+    "playerOnBallId",
+    "reRollSource",
+    "reRolledAction",
+    "secureTheBallUsed",
+    "thrownPlayerId"
+   ],
+   "sometimes": []
+  },
+  "placeBall": {
+   "always": [
+    "catchScatterThrowInMode",
+    "fieldCoordinates",
+    "playerId",
+    "prevent",
+    "stepPhase"
+   ],
+   "sometimes": []
+  },
+  "playerLoss": {
+   "always": [],
+   "sometimes": []
+  },
+  "projectileVomit": {
+   "always": [
+    "gotoLabelOnFailure",
+    "gotoLabelOnSuccess",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "usingVomit"
+   ],
+   "sometimes": []
+  },
+  "pushback": {
+   "always": [
+    "oldDefenderState",
+    "usingSideStep",
+    "usingStandFirm"
+   ],
+   "sometimes": []
+  },
+  "reallyStupid": {
+   "always": [
+    "gotoLabelOnFailure",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "receiveChoice": {
+   "always": [
+    "choosingTeamId"
+   ],
+   "sometimes": []
+  },
+  "removeTargetSelectionState": {
+   "always": [
+    "retainModelData"
+   ],
+   "sometimes": []
+  },
+  "resetFumblerooskie": {
+   "always": [
+    "endPlayerAction",
+    "inSelect",
+    "resetForFailedBlock"
+   ],
+   "sometimes": []
+  },
+  "resetToMove": {
+   "always": [],
+   "sometimes": []
+  },
+  "resolvePass": {
+   "always": [],
+   "sometimes": []
+  },
+  "selectBlitzTarget": {
+   "always": [
+    "checkForgo",
+    "confirmed",
+    "endPlayerAction",
+    "endTurn",
+    "gotoLabelOnEnd",
+    "playerId",
+    "skill"
+   ],
+   "sometimes": []
+  },
+  "selectBlitzTargetEnd": {
+   "always": [
+    "endTurn",
+    "playerAction"
+   ],
+   "sometimes": []
+  },
+  "setup": {
+   "always": [
+    "endKickoff"
+   ],
+   "sometimes": []
+  },
+  "shadowing": {
+   "always": [
+    "coordinateFrom",
+    "defenderPosition",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "shadowerWasPreviousDefender",
+    "usingDivingTackle",
+    "usingShadowing"
+   ],
+   "sometimes": []
+  },
+  "stab": {
+   "always": [
+    "gotoLabelOnSuccess",
+    "usingStab"
+   ],
+   "sometimes": []
+  },
+  "standUp": {
+   "always": [
+    "gotoLabelOnFailure",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "steadyFooting": {
+   "always": [
+    "apothecaryMode",
+    "gotoLabelOnFailure",
+    "gotoLabelOnSuccess",
+    "oldDefenderState",
+    "playerId",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction",
+    "removeCatchMode",
+    "skip"
+   ],
+   "sometimes": []
+  },
+  "swarming": {
+   "always": [
+    "endTurn",
+    "handleReceivingTeam",
+    "swarmingPlayerRoll",
+    "teamId"
+   ],
+   "sometimes": []
+  },
+  "takeRoot": {
+   "always": [
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "tentacles": {
+   "always": [
+    "coordinateFrom",
+    "gotoLabelOnSuccess",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "touchback": {
+   "always": [
+    "touchback",
+    "touchbackCoordinate"
+   ],
+   "sometimes": []
+  },
+  "trapDoor": {
+   "always": [
+    "playerId",
+    "playerIdSingleUseReRoll",
+    "playerWasPushed",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "trickster": {
+   "always": [
+    "coordinateTo",
+    "fieldCoordinates",
+    "lastTurnMode",
+    "status",
+    "usingBreatheFire",
+    "usingChainsaw",
+    "usingChomp",
+    "usingStab",
+    "usingVomit",
+    "withBall"
+   ],
+   "sometimes": []
+  },
+  "unchannelledFury": {
+   "always": [
+    "gotoLabelOnFailure",
+    "playerIdSingleUseReRoll",
+    "reRollSource",
+    "reRolledAction"
+   ],
+   "sometimes": []
+  },
+  "winnings": {
+   "always": [],
+   "sometimes": []
+  },
+  "wrestle": {
+   "always": [
+    "playerStateOld"
+   ],
+   "sometimes": []
+  }
+ }
+}

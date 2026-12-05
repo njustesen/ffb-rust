@@ -107,6 +107,27 @@ impl Step for StepBloodLust {
             _ => false,
         }
     }
+
+    /// Java `toJsonValue` (:108-118): AbstractStepWithReRoll's keys, GOTO_LABEL_ON_FAILURE,
+    /// STATUS (`ActionStatus.name()`) and PLAYER_ACTION only when set.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::opt_label(self.goto_label_on_failure.as_deref()));
+        let status = match self.status {
+            BloodLustStatus::None => None,
+            BloodLustStatus::WaitingForReRoll => Some("WAITING_FOR_RE_ROLL"),
+            BloodLustStatus::WaitForActionChange => Some("WAIT_FOR_ACTION_CHANGE"),
+            BloodLustStatus::Success => Some("SUCCESS"),
+            BloodLustStatus::Failure => Some("FAILURE"),
+        };
+        if let Some(status) = status {
+            obj.insert("status".into(), status.into());
+        }
+        if let Some(action) = self.bloodlust_action {
+            obj.insert("playerAction".into(), action.name().into());
+        }
+    }
 }
 
 impl StepBloodLust {

@@ -94,6 +94,12 @@ impl Step for StepTakeRoot {
             _ => false,
         }
     }
+
+    /// Java StepTakeRoot has no `toJsonValue`: AbstractStepWithReRoll's keys only.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+    }
 }
 
 impl StepTakeRoot {

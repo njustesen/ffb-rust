@@ -102,6 +102,13 @@ impl StepResetFumblerooskie {
 impl Step for StepResetFumblerooskie {
     fn id(&self) -> StepId { StepId::ResetFumblerooskie }
 
+    /// Java `toJsonValue` (:124-130): RESET_FOR_FAILED_BLOCK, END_PLAYER_ACTION, IN_SELECT.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("resetForFailedBlock".into(), self.reset_for_failed_block.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("inSelect".into(), self.in_select.into());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

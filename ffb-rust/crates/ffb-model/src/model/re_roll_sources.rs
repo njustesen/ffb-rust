@@ -73,6 +73,43 @@ impl Default for ReRollSources {
     fn default() -> Self { Self::new() }
 }
 
+/// Java `ReRollSources.java:9-46`: each constant's field name with its name.
+pub const JAVA_CONSTANTS: [(&str, &str); 38] = [
+    ("TEAM_RE_ROLL", "Team ReRoll"), ("BRILLIANT_COACHING", "Brilliant Coaching ReRoll"),
+    ("DODGE", "Dodge"), ("PRO", "Pro"), ("SURE_FEET", "Sure Feet"), ("SURE_HANDS", "Sure Hands"),
+    ("CATCH", "Catch"), ("PASS", "Pass"), ("WINNINGS", "Winnings"), ("LONER", "Loner"),
+    ("LEADER", "Leader"), ("MONSTROUS_MOUTH", "Monstrous Mouth"), ("BRAWLER", "Brawler"),
+    ("BRIBERY_AND_CORRUPTION", "Bribery and Corruption"), ("BLIND_RAGE", "Blind Rage"),
+    ("THE_BALLISTA", "The Ballista"), ("MESMERISING_DANCE", "Mesmerising Dance"),
+    ("MESMERIZING_DANCE", "Mesmerizing Dance"), ("LORD_OF_CHAOS", "Lord of Chaos"),
+    ("CONSUMMATE_PROFESSIONAL", "Consummate Professional"),
+    ("PUMP_UP_THE_CROWD", "Pump up the Crowd"), ("SHOW_STAR", "Star of the Show"),
+    ("WHIRLING_DERVISH", "Whirling Dervish"), ("THINKING_MANS_TROLL", "Thinking Man's Troll"),
+    ("HALFLING_LUCK", "Halfling Luck"), ("BOUNDING_LEAP", "Bounding Leap"),
+    ("UNSTOPPABLE_MOMENTUM", "Unstoppable Momentum"), ("SAVAGE_BLOW", "Savage Blow"),
+    ("MASCOT", "Team Mascot"), ("MASCOT_TRR", "Mascot TRR"), ("PRO_MASCOT", "Pro Mascot"),
+    ("PRO_MASCOT_TRR", "Pro Mascot TRR"), ("PRO_TRR", "Pro TRR"), ("SWOOP", "Swoop"),
+    ("HATRED", "Hatred"), ("WORKING_IN_TANDEM", "Working in Tandem"),
+    ("WOODLAND_FURY", "Woodland Fury"), ("KICK", "Kick"),
+];
+
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
+}
+
+/// The Java name of a re-roll source as the Rust engine names it, for the JSON Java writes
+/// (`IServerJsonOption.RE_ROLL_SOURCE`, FINISH_BACKLOG R5.4). The engine uses "TRR" for the team
+/// re-roll, a skill's debug name ("SavageBlow"), a Java constant ("LORD_OF_CHAOS") or the Java
+/// name; all are matched without case or punctuation against the constant and the name.
+pub fn java_name(engine_name: &str) -> Option<&'static str> {
+    let key = squash(engine_name);
+    if key == "trr" {
+        return Some("Team ReRoll");
+    }
+    JAVA_CONSTANTS.iter().find(|(constant, value)| squash(constant) == key || squash(value) == key)
+        .map(|(_, value)| *value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +141,18 @@ mod tests {
         let ballista = r.for_name("The Ballista").expect("The Ballista must be in the registry");
         assert_eq!(ballista.name, "The Ballista");
         assert_eq!(ballista.priority, 2);
+    }
+
+    /// Java's JSON name of the team re-roll is "Team ReRoll" (ReRollSources.java:9, the dumps).
+    #[test]
+    fn engine_names_map_to_the_java_names() {
+        assert_eq!(java_name("TRR"), Some("Team ReRoll"));
+        assert_eq!(java_name("SavageBlow"), Some("Savage Blow"));
+        assert_eq!(java_name("TheBallista"), Some("The Ballista"));
+        assert_eq!(java_name("LORD_OF_CHAOS"), Some("Lord of Chaos"));
+        assert_eq!(java_name("Team Mascot"), Some("Team Mascot"));
+        assert_eq!(java_name("MonstrousMouth"), Some("Monstrous Mouth"));
+        assert_eq!(java_name("Nothing"), None);
+        assert_eq!(JAVA_CONSTANTS.len(), ReRollSources::new().values().len());
     }
 }

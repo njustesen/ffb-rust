@@ -526,8 +526,9 @@ pub trait Step: Send {
     /// Java: the subclass part of `toJsonValue()` -- every key the step class adds after
     /// `super.toJsonValue()` (FINISH_BACKLOG R5.4). `DriverStepEntry::to_json_value` writes
     /// AbstractStep's own `stepId` / `label` / `stepResult` first. A step that has not been
-    /// ported yet adds nothing.
-    fn json_fields(&self, _obj: &mut serde_json::Map<String, serde_json::Value>) {}
+    /// ported yet adds nothing. `rules` is the game's edition: Java writes a skill under the
+    /// edition's name.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, _obj: &mut serde_json::Map<String, serde_json::Value>) {}
 }
 
 /// Test helper: create a minimal team for unit tests.

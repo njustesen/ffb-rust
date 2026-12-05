@@ -60,6 +60,15 @@ impl Step for StepGotoLabel {
     fn consumes_parameter(&self, param: &StepParameter) -> bool {
         matches!(param, StepParameter::UseAlternateLabel(_))
     }
+
+    /// Java `toJsonValue` (:73-79): GOTO_LABEL, ALTERNATE_GOTO_LABEL ("gotoLabelOnBlock"),
+    /// USE_ALTERNATE_LABEL.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::generator::sequence::labels::to_java;
+        obj.insert("gotoLabel".into(), to_java(&self.goto_label).into());
+        obj.insert("gotoLabelOnBlock".into(), self.alternate_label.as_deref().map(to_java).into());
+        obj.insert("useAlternateLabel".into(), self.use_alternate_label.into());
+    }
 }
 
 #[cfg(test)]
@@ -121,6 +130,21 @@ mod tests {
         step.use_alternate_label = false;
         let out = step.start(&mut make_game(), &mut GameRng::new(0));
         assert_eq!(out.goto_label.as_deref(), Some("end"));
+    }
+
+    /// StepGotoLabel.toJsonValue :73-79, the shape Java writes for the activation sequence's
+    /// jump (game-state dump): {"gotoLabel":"next","gotoLabelOnBlock":"endSelecting",
+    /// "useAlternateLabel":false}.
+    #[test]
+    fn json_fields_are_the_java_keys_with_java_label_values() {
+        let mut step = StepGotoLabel::new();
+        step.set_parameter(&StepParameter::GotoLabel("NEXT".into()));
+        step.set_parameter(&StepParameter::AlternateGotoLabel("END_SELECTING".into()));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(serde_json::Value::Object(obj), serde_json::json!({
+            "gotoLabel": "next", "gotoLabelOnBlock": "endSelecting", "useAlternateLabel": false,
+        }));
     }
 
     #[test]

@@ -162,6 +162,26 @@ impl Step for StepSteadyFooting {
             _ => false,
         }
     }
+
+    /// Java `toJsonValue` (:279-295): AbstractStepWithReRoll's keys, STEADY_FOOTING_CONTEXT when
+    /// set (R5.4b: the context's own JSON is not ported yet), OLD_DEFENDER_STATE, SKILL_USED (a
+    /// Boolean: absent while null), APOTHECARY_MODE, GOTO_LABEL_ON_FAILURE / _SUCCESS, PLAYER_ID,
+    /// SKIP, REMOVE_CATCH_MODE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_defender_state));
+        if let Some(used) = self.use_skill {
+            obj.insert("skillUsed".into(), used.into());
+        }
+        obj.insert("apothecaryMode".into(), self.apothecary_mode.map(|m| m.name()).into());
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("gotoLabelOnSuccess".into(), step_json::label(&self.goto_label_on_success));
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("skip".into(), self.skip.into());
+        obj.insert("removeCatchMode".into(), self.remove_catch_mode.into());
+    }
 }
 
 impl StepSteadyFooting {

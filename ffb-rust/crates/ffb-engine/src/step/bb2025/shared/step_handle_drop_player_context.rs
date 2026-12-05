@@ -128,6 +128,15 @@ impl Step for StepHandleDropPlayerContext {
         matches!(param,
             StepParameter::DropPlayerContext(_) | StepParameter::SuccessfulPro(_))
     }
+
+    /// Java `toJsonValue` (:168-176): AbstractStepWithReRoll's keys, DROP_PLAYER_CONTEXT when
+    /// set (R5.4b: the context's own JSON is not ported yet), PLAYER_ID, SKILL.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("skill".into(), crate::step::step_json::skill(rules, self.skill));
+    }
 }
 
 impl StepHandleDropPlayerContext {

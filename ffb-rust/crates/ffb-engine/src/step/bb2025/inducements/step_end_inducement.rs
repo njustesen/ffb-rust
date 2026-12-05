@@ -43,6 +43,16 @@ impl Default for StepEndInducement {
 impl Step for StepEndInducement {
     fn id(&self) -> StepId { StepId::EndInducement }
 
+    /// Java `toJsonValue` (:139-147): INDUCEMENT_PHASE, HOME_TEAM, END_TURN,
+    /// END_INDUCEMENT_PHASE, CHECK_FORGO.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("inducementPhase".into(), self.inducement_phase.map(|p| p.name()).into());
+        obj.insert("homeTeam".into(), self.home_team.into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endInducementPhase".into(), self.end_inducement_phase.into());
+        obj.insert("checkForgo".into(), self.check_forgo.into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -73,6 +73,13 @@ impl Step for StepBoneHead {
             _ => false,
         }
     }
+
+    /// Java `toJsonValue` (:91-95) after AbstractStepWithReRoll's keys: GOTO_LABEL_ON_FAILURE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+    }
 }
 
 impl StepBoneHead {

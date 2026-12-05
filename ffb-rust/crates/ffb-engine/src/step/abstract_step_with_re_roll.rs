@@ -42,6 +42,31 @@ impl ReRollState {
     }
 }
 
+/// Java `AbstractStepWithReRoll.toJsonValue` (:135-141): the three keys after AbstractStep's,
+/// each value under its Java name (`re_rolled_actions::java_name` / `re_roll_sources::java_name`;
+/// a name with no Java counterpart is written as it is, so the comparison shows it).
+pub fn re_roll_json(
+    obj: &mut serde_json::Map<String, serde_json::Value>,
+    re_rolled_action: Option<&str>,
+    re_roll_source: Option<&str>,
+    player_id_single_use_re_roll: Option<&str>,
+) {
+    use ffb_model::model::{re_roll_sources, re_rolled_actions};
+    obj.insert("reRolledAction".into(),
+        re_rolled_action.map(|a| re_rolled_actions::java_name(a).unwrap_or(a)).into());
+    obj.insert("reRollSource".into(),
+        re_roll_source.map(|s| re_roll_sources::java_name(s).unwrap_or(s)).into());
+    obj.insert("playerIdSingleUseReRoll".into(), player_id_single_use_re_roll.into());
+}
+
+impl ReRollState {
+    /// `re_roll_json` over the embedded state.
+    pub fn json_fields(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        re_roll_json(obj, self.re_rolled_action.as_ref().map(|a| a.name.as_str()),
+            self.re_roll_source.as_ref().map(|s| s.name.as_str()), self.player_id_single_use_re_roll.as_deref());
+    }
+}
+
 /// Java: `AbstractStepWithReRoll.findSkillReRollSource` →
 /// `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction)`.
 ///

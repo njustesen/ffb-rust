@@ -104,6 +104,63 @@ impl Default for ReRolledActions {
     fn default() -> Self { Self::new() }
 }
 
+/// Java `ReRolledActions.java:21-82`: each constant's field name with its `getName()` (a class
+/// constructor's name is the class's full name).
+pub const JAVA_CONSTANTS: [(&str, &str); 62] = [
+    ("GO_FOR_IT", "Go For It"), ("RUSH", "Rush"), ("DODGE", "Dodge"), ("CATCH", "Catch"),
+    ("PICK_UP", "Pick Up"), ("PASS", "com.fumbbl.ffb.skill.common.Pass"),
+    ("DAUNTLESS", "com.fumbbl.ffb.skill.common.Dauntless"), ("JUMP", "Jump"),
+    ("FOUL_APPEARANCE", "com.fumbbl.ffb.skill.common.FoulAppearance"), ("BLOCK", "Block"),
+    ("REALLY_STUPID", "Really Stupid"), ("BONE_HEAD", "Bone Head"), ("BONEHEAD", "Bone-Head"),
+    ("WILD_ANIMAL", "com.fumbbl.ffb.skill.bb2016.WildAnimal"),
+    ("ANIMAL_SAVAGERY", "com.fumbbl.ffb.skill.mixed.AnimalSavagery"), ("TAKE_ROOT", "Take Root"),
+    ("WINNINGS", "Winnings"), ("ALWAYS_HUNGRY", "Always Hungry"),
+    ("THROW_TEAM_MATE", "Throw Team-Mate"), ("KICK_TEAM_MATE", "Kick Team-Mate"),
+    ("RIGHT_STUFF", "Right Stuff"), ("SHADOWING", "Shadowing"),
+    ("SHADOWING_ESCAPE", "Shadowing Escape"), ("TENTACLES", "Tentacles"),
+    ("TENTACLES_ESCAPE", "Tentacles Escape"), ("ESCAPE", "Escape"), ("SAFE_THROW", "Safe Throw"),
+    ("INTERCEPTION", "Interception"), ("JUMP_UP", "com.fumbbl.ffb.skill.common.JumpUp"),
+    ("STAND_UP", "standUp"), ("CHAINSAW", "Chainsaw"), ("CHOMP", "Chomp"),
+    ("BLOOD_LUST", "Bloodlust"), ("HYPNOTIC_GAZE", "Hypnotic Gaze"), ("ANIMOSITY", "Animosity"),
+    ("UNCHANNELED_FURY", "com.fumbbl.ffb.skill.mixed.UnchannelledFury"),
+    ("PROJECTILE_VOMIT", "Projectile Vomit"), ("BREATHE_FIRE", "Breathe Fire"),
+    ("TRAP_DOOR", "Trapdoor"), ("ARGUE_THE_CALL", "Argue the Call"), ("OLD_PRO", "Old Pro"),
+    ("THROW_KEG", "Throw Keg"), ("DIRECTION", "Direction"),
+    ("LOOK_INTO_MY_EYES", "Look Into My Eyes"), ("BALEFUL_HEX", "Baleful Hex"),
+    ("SINGLE_DIE", "Single Die"), ("ALL_YOU_CAN_EAT", "All You Can Eat"),
+    ("CATCH_OF_THE_DAY", "com.fumbbl.ffb.skill.mixed.special.CatchOfTheDay"),
+    ("SINGLE_BLOCK_DIE", "Single Block Die"),
+    ("THEN_I_STARTED_BLASTIN", "com.fumbbl.ffb.skill.bb2020.special.ThenIStartedBlastin"),
+    ("MULTI_BLOCK_DICE", "Multi Block Dice"), ("STEADY_FOOTING", "Steady Footing"),
+    ("SINGLE_BOTH_DOWN", "Single BothDown"),
+    ("SINGLE_DIE_PER_ACTIVATION", "Single Die Per Activation"), ("GETTING_EVEN", "Getting Even"),
+    ("SINGLE_SKULL", "Single Skull"), ("REGENERATION", "Regeneration"),
+    ("BLASTIN_SOLVES_EVERYTHING", "com.fumbbl.ffb.skill.bb2025.special.BlastinSolvesEverything"),
+    ("PUNT_DIRECTION", "Punt Direction"), ("PUNT_DISTANCE", "Punt Distance"),
+    ("SWOOP_DIRECTION", "Swoop Direction"), ("SWOOP_DISTANCE", "Swoop Distance"),
+];
+
+fn squash(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
+}
+
+/// The Java `getName()` of a re-rolled action as the Rust engine names it, for the JSON Java
+/// writes (`IServerJsonOption.RE_ROLLED_ACTION`, FINISH_BACKLOG R5.4). The engine uses the Java
+/// constant name ("BONE_HEAD"), a few aliases ("PICKUP", "UNCHANNELLED_FURY") or the Java value
+/// itself; all are matched without case or punctuation against the constant, the value and a
+/// class value's simple name. "GFI" is RUSH, the BB2020 / BB2025 constant; the bb2016 Go For It
+/// step names GO_FOR_IT itself.
+pub fn java_name(engine_name: &str) -> Option<&'static str> {
+    let key = squash(engine_name);
+    if key == "gfi" {
+        return Some("Rush");
+    }
+    JAVA_CONSTANTS.iter().find(|(constant, value)| {
+        squash(constant) == key || squash(value) == key
+            || squash(value.rsplit('.').next().unwrap_or(value)) == key
+    }).map(|(_, value)| *value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +180,25 @@ mod tests {
         // Keys are lowercased, but the stored action preserves the original name
         let action = r.for_name("DODGE").expect("should find Dodge case-insensitively");
         assert_eq!(action.get_name(), "Dodge");
+    }
+
+    /// Java's JSON names (ReRolledActions.java), seen in the game-state dumps: "Rush", "Block",
+    /// "Pick Up", "Dodge", "com.fumbbl.ffb.skill.common.Pass".
+    #[test]
+    fn engine_names_map_to_the_java_names() {
+        assert_eq!(java_name("GFI"), Some("Rush"));
+        assert_eq!(java_name("GO_FOR_IT"), Some("Go For It"));
+        assert_eq!(java_name("BLOCK"), Some("Block"));
+        assert_eq!(java_name("PICKUP"), Some("Pick Up"));
+        assert_eq!(java_name("DODGE"), Some("Dodge"));
+        assert_eq!(java_name("PASS"), Some("com.fumbbl.ffb.skill.common.Pass"));
+        assert_eq!(java_name("UNCHANNELLED_FURY"), Some("com.fumbbl.ffb.skill.mixed.UnchannelledFury"));
+        assert_eq!(java_name("BONE_HEAD"), Some("Bone Head"));
+        assert_eq!(java_name("BLOOD_LUST"), Some("Bloodlust"));
+        assert_eq!(java_name("STAND_UP"), Some("standUp"));
+        assert_eq!(java_name("Take Root"), Some("Take Root"));
+        assert_eq!(java_name("NO_SUCH_ACTION"), None);
+        assert_eq!(JAVA_CONSTANTS.len(), ReRolledActions::new().values().len());
     }
 
 }

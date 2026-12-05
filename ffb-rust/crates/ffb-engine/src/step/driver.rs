@@ -373,7 +373,7 @@ impl DriverStepEntry {
     /// (`Step::json_fields`): `stepId` (StepId name), `label` (IStepLabel value), `stepResult`.
     /// The step result of a step waiting on the stack is the constructor's: CONTINUE, no
     /// parameter, no reports, no sound, synchronize (StepResult.java).
-    pub fn to_json_value(&self) -> serde_json::Value {
+    pub fn to_json_value(&self, rules: Rules) -> serde_json::Value {
         let mut obj = serde_json::Map::new();
         obj.insert("stepId".into(), crate::factory::step_id_factory::StepIdFactory::name_for(self.step.id()).into());
         obj.insert("label".into(), self.label.as_deref().map(crate::step::generator::sequence::labels::to_java).into());
@@ -381,7 +381,7 @@ impl DriverStepEntry {
             "nextAction": "continue", "nextActionParameter": null, "reportList": { "reports": [] },
             "sound": null, "synchronize": true,
         }));
-        self.step.json_fields(&mut obj);
+        self.step.json_fields(rules, &mut obj);
         serde_json::Value::Object(obj)
     }
 }
@@ -1228,11 +1228,12 @@ impl DriverGameState {
     /// `fStack` in order; the Rust vector keeps the top last), the current step and the game.
     /// Pass, blitz-turn and prayer state, active effects and the rest follow (R5.4d).
     pub fn to_json_value(&self) -> serde_json::Value {
-        let steps: Vec<serde_json::Value> = self.stack.steps.iter().rev().map(DriverStepEntry::to_json_value).collect();
+        let rules = self.game.rules;
+        let steps: Vec<serde_json::Value> = self.stack.steps.iter().rev().map(|e| e.to_json_value(rules)).collect();
         let mut obj = serde_json::Map::new();
         obj.insert("stepStack".into(), serde_json::json!({ "steps": steps }));
         if let Some(current) = &self.current {
-            obj.insert("currentStep".into(), current.to_json_value());
+            obj.insert("currentStep".into(), current.to_json_value(rules));
         }
         obj.insert("game".into(), self.game.to_json_value().unwrap_or_else(|e| serde_json::json!({ "error": e })));
         serde_json::Value::Object(obj)
@@ -2354,6 +2355,59 @@ mod tests {
         gs.stack.push(DriverStepEntry::labelled(Box::new(NoOpStep(StepId::EndSelecting)), "END_SELECTING"));
         gs.stack.push(DriverStepEntry::new(Box::new(NoOpStep(StepId::StandUp))));
         assert_eq!(gs.step_stack_digest(), "initselecting:-;standup:-;endselecting:endselecting");
+    }
+
+    /// R5.4b: each step's `toJsonValue` keys, as Java wrote them in the game-state dumps
+    /// (`java_step_json_keys.json`, `scripts/gen_step_json_keys.py`): a step built by
+    /// `make_step_for` writes every key Java always writes and none Java never writes. The step
+    /// ids not ported yet are listed; the list only shrinks.
+    #[test]
+    fn step_json_writes_the_java_keys() {
+        const NOT_PORTED: &[&str] = &[
+            "applyKickoffResult", "blockBallAndChain", "blockChainsaw", "blockChoice", "blockDodge",
+            "blockRoll", "blockStatistics", "bothDown", "breatheFire", "bribes", "chomp", "dauntless",
+            "divingTackle", "dropDivingTackler", "dropFallingPlayers", "dumpOff", "ejectPlayer",
+            "endBlocking", "endFouling", "endMoving", "endPassing", "fallDown", "followup",
+            "foulAppearance", "gettingEven", "goForIt", "hailMaryPass", "handOver", "hypnoticGaze",
+            "intercept", "juggernaut", "kickoff", "kickoffAnimation", "kickoffResultRoll",
+            "kickoffReturn", "kickoffScatterRoll", "leap", "missedPass", "move", "moveBallAndChain",
+            "moveDodge", "mvp", "pass", "pickUp", "projectileVomit", "pushback", "receiveChoice",
+            "removeTargetSelectionState", "selectBlitzTarget", "selectBlitzTargetEnd", "setup",
+            "shadowing", "stab", "swarming", "tentacles", "touchback", "trapDoor", "trickster",
+            "wrestle",
+        ];
+        let table: serde_json::Value = serde_json::from_str(include_str!("java_step_json_keys.json")).unwrap();
+        let mut problems = Vec::new();
+        let mut still_missing = Vec::new();
+        for (edition, steps) in table.as_object().unwrap() {
+            let rules = match edition.as_str() {
+                "bb2016" => Rules::Bb2016, "bb2020" => Rules::Bb2020, _ => Rules::Bb2025,
+            };
+            for (name, keys) in steps.as_object().unwrap() {
+                let id = crate::factory::step_id_factory::StepIdFactory::for_name(name)
+                    .unwrap_or_else(|| panic!("unknown step id {name}"));
+                let always: std::collections::BTreeSet<&str> = keys["always"].as_array().unwrap()
+                    .iter().map(|k| k.as_str().unwrap()).collect();
+                let sometimes: std::collections::BTreeSet<&str> = keys["sometimes"].as_array().unwrap()
+                    .iter().map(|k| k.as_str().unwrap()).collect();
+                let mut obj = serde_json::Map::new();
+                make_step_for(id, rules).json_fields(rules, &mut obj);
+                let written: std::collections::BTreeSet<&str> = obj.keys().map(|k| k.as_str()).collect();
+                let missing: Vec<&&str> = always.difference(&written).collect();
+                let extra: Vec<&&str> = written.iter().filter(|k| !always.contains(*k) && !sometimes.contains(*k)).collect();
+                if NOT_PORTED.contains(&name.as_str()) {
+                    if missing.is_empty() && extra.is_empty() {
+                        problems.push(format!("{edition} {name}: ported, remove it from NOT_PORTED"));
+                    }
+                    still_missing.push(name.clone());
+                    continue;
+                }
+                if !missing.is_empty() || !extra.is_empty() {
+                    problems.push(format!("{edition} {name}: missing {missing:?}, extra {extra:?}"));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 
     /// R5.4a: GameState.toJsonValue writes the stack top first (StepStack.push inserts at 0,

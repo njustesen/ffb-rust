@@ -50,6 +50,13 @@ impl Default for StepInitInducement {
 impl Step for StepInitInducement {
     fn id(&self) -> StepId { StepId::InitInducement }
 
+    /// Java `toJsonValue` (:180-186): INDUCEMENT_PHASE, HOME_TEAM, INDUCEMENT_TYPE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("inducementPhase".into(), self.inducement_phase.map(|p| p.name()).into());
+        obj.insert("homeTeam".into(), self.home_team.into());
+        obj.insert("inducementType".into(), self.inducement_type.as_deref().into());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
