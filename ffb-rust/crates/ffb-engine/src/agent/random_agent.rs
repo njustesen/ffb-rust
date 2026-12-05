@@ -2172,8 +2172,17 @@ impl Agent for RandomAgent {
             // ParityRunner: USE_INDUCEMENT -> RandomStrategy's sendUseInducement(null) and
             // RE_ROLL_REGENERATION_MULTIPLE -> sendUseInducement(type, null): no player, the
             // failed Regeneration stands.
-            Some(AgentPrompt::RegenerationReRolls { inducement_type, .. }) => Action::UseInducement {
-                inducement_type: inducement_type.clone(), card_id: None, player_ids: vec![],
+            // R3.4e1: the bb2016 Igor offer (same prompt, ParityRunner USE_IGOR) is USED under
+            // --coverage-bias: the one listed player. The multi-player bb2025 dialog stays declined.
+            Some(AgentPrompt::RegenerationReRolls { inducement_type, player_ids, .. }) => Action::UseInducement {
+                inducement_type: inducement_type.clone(), card_id: None,
+                player_ids: if crate::agent::heuristic_agent::coverage_bias() > 0.0
+                    && gs.game.rules == ffb_model::enums::Rules::Bb2016 && player_ids.len() == 1
+                {
+                    player_ids.clone()
+                } else {
+                    vec![]
+                },
             },
             // Each remaining prompt is wired as its producing step lands in Phase D; the loud
             // failure here names exactly which handler is still missing.
@@ -2405,6 +2414,8 @@ pub const COVERAGE_INDUCEMENTS: &[&str] = &[
     "prayers", "throwARock", "weatherMage", "wizard", "halflingMasterChef", "bribes", "bloodweiserBabes",
     "extraTeamTraining", "wanderingApothecaries", "partTimeCoach", "tempCheerleader", "teamMascot",
     "biasedRef", "bugmansXXXXXX", "mortuaryAssistant", "plagueDoctor",
+    // R3.4e1: bb2016's Igor (Sylvanian Spotlight), last so the earlier purchases keep their gold.
+    "igor",
 ];
 
 /// What [`coverage_hires`] hires, and the gold it leaves for the inducements.

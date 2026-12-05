@@ -234,13 +234,28 @@ impl StepApothecary {
                         .and_then(|ir| ir.injury_context.defender_id.clone());
                     if let Some(ref id) = defender_id2 {
                         let is_home = game.team_home.has_player(id);
-                        if is_home {
-                            game.turn_data_home.inducement_set.use_one_for_usage(Usage::REGENERATION);
-                        } else {
-                            game.turn_data_away.inducement_set.use_one_for_usage(Usage::REGENERATION);
+                        // Java :229-237: the single-usage REGENERATION type (Igor): useInducement,
+                        // ReportInducement(team, type, 0), handleRegeneration, curePoison on success.
+                        let (team_id, igor) = {
+                            let (team, set) = if is_home {
+                                (&game.team_home, &game.turn_data_home.inducement_set)
+                            } else {
+                                (&game.team_away, &game.turn_data_away.inducement_set)
+                            };
+                            (team.id.clone(), Self::igor_type(set))
+                        };
+                        if let Some(igor) = igor {
+                            if is_home {
+                                game.turn_data_home.inducement_set.use_one_for_usage(Usage::REGENERATION);
+                            } else {
+                                game.turn_data_away.inducement_set.use_one_for_usage(Usage::REGENERATION);
+                            }
+                            game.report_list.add(ffb_model::report::report_inducement::ReportInducement::new(
+                                team_id, igor, 0));
+                            let (success, ev) = crate::step::util_server_injury::handle_regeneration_reporting(game, rng, id);
+                            if let Some(ev) = ev { self.pending_regeneration.push(ev); }
+                            if success { self.cure_poison(game); }
                         }
-                        let (_, ev) = crate::step::util_server_injury::handle_regeneration_reporting(game, rng, id);
-                        if let Some(ev) = ev { self.pending_regeneration.push(ev); }
                     }
                 }
                 _ => {
@@ -267,8 +282,16 @@ impl StepApothecary {
                                 let (regenerated, ev) = crate::step::util_server_injury::
                                     handle_regeneration_with_state(game, rng, &pid, state, false);
                                 if let Some(ev) = ev { self.pending_regeneration.push(ev); }
-                                // The Igor offer on failure: no parity team carries an Igor.
-                                if regenerated { self.cure_poison(game); }
+                                if regenerated {
+                                    self.cure_poison(game);
+                                } else if let Some(prompt) = Self::igor_offer(game, &pid) {
+                                    // Java :246-255: a team with an Igor left (not for a star):
+                                    // DialogUseIgorParameter, WAIT_FOR_IGOR_USE, no next step.
+                                    self.injury_result.as_mut().unwrap().injury_context.apothecary_status =
+                                        ApothecaryStatus::WaitForIgorUse;
+                                    self.pending_regeneration.extend(std::mem::take(&mut pending_events));
+                                    return StepOutcome::cont().with_prompt(prompt);
+                                }
                             }
                         }
                     }
@@ -280,6 +303,39 @@ impl StepApothecary {
             return StepOutcome::cont();
         }
         self.finish_tail(game, pending_events)
+    }
+
+    /// Java `type.hasSingleUsage(Usage.REGENERATION) && inducementSet.hasUsesLeft(type)` -- the
+    /// bb2016 Igor among the team's bought inducements.
+    fn igor_type(set: &ffb_model::model::inducement_set::InducementSet) -> Option<String> {
+        set.get_inducements().iter()
+            .find(|i| i.usages == [Usage::REGENERATION] && set.has_uses_left(&i.type_id))
+            .map(|i| i.type_id.clone())
+    }
+
+    /// Java :245-255: after a failed Regeneration, a team with an Igor left is asked
+    /// (`game.setDialogParameter(new DialogUseIgorParameter(playerId))`) unless the player is a
+    /// star. The agents answer CLIENT_USE_INDUCEMENT (`Action::UseInducement`): the player to use
+    /// it, none to decline (the `RegenerationReRolls` prompt).
+    fn igor_offer(game: &mut Game, player_id: &str) -> Option<AgentPrompt> {
+        let home = game.team_home.has_player(player_id);
+        let (team, set) = if home {
+            (&game.team_home, &game.turn_data_home.inducement_set)
+        } else {
+            (&game.team_away, &game.turn_data_away.inducement_set)
+        };
+        let igor = Self::igor_type(set)?;
+        let team_id = team.id.clone();
+        if game.player(player_id)?.player_type == ffb_model::enums::PlayerType::Star {
+            return None;
+        }
+        game.dialog_parameter = Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::UseIgor(
+            ffb_model::dialog::dialog_use_igor_parameter::DialogUseIgorParameter { player_id: Some(player_id.to_string()) }));
+        Some(AgentPrompt::RegenerationReRolls {
+            team_id,
+            player_ids: vec![player_id.to_string()],
+            inducement_type: Some(igor),
+        })
     }
 
     /// Java executeStep tail: `UtilServerInjury.handleInjurySideEffects(this, fInjuryResult)`
@@ -493,6 +549,21 @@ impl Step for StepApothecary {
                     return self.execute_step(game, rng);
                 }
             }
+            // Java :125-137: CLIENT_USE_INDUCEMENT of a REGENERATION type while WAIT_FOR_IGOR_USE --
+            // USE_IGOR when it names the defender, DO_NOT_USE_IGOR otherwise; EXECUTE_STEP.
+            Action::UseInducement { inducement_type, player_ids, .. } => {
+                let regeneration = inducement_type.as_deref().and_then(|t|
+                    ffb_model::factory::inducement_type_factory::for_name_in(game.rules, t))
+                    .is_some_and(|t| t.usages.contains(&Usage::REGENERATION));
+                let waiting = self.injury_result.as_ref()
+                    .is_some_and(|ir| ir.injury_context.apothecary_status == ApothecaryStatus::WaitForIgorUse);
+                if regeneration && waiting {
+                    let defender = self.injury_result.as_ref().and_then(|ir| ir.injury_context.defender_id.clone());
+                    let use_igor = defender.is_some_and(|d| player_ids.iter().any(|p| *p == d));
+                    self.injury_result.as_mut().unwrap().injury_context.apothecary_status =
+                        if use_igor { ApothecaryStatus::UseIgor } else { ApothecaryStatus::DoNotUseIgor };
+                }
+            }
             // Java: CLIENT_APOTHECARY_CHOICE → handleApothecaryChoice(state, seriousInjury)
             Action::ApothecaryChoice { player_state, serious_injury } => {
                 if self.injury_result.is_some() {
@@ -581,6 +652,66 @@ mod tests {
         ir.injury_context.defender_id = Some("d1".to_string());
         ir.injury_context.set_injury(PlayerState::new(PS_SERIOUS_INJURY));
         ir
+    }
+
+    /// Java bb2016 StepApothecary :245-255 and :125-137, :226-238: a failed Regeneration with an
+    /// Igor left raises DialogUseIgorParameter and waits; CLIENT_USE_INDUCEMENT(igor, player) uses
+    /// the Igor (ReportInducement) and rolls Regeneration again; no player declines.
+    #[test]
+    fn a_failed_regeneration_offers_the_igor_and_its_answer_is_applied() {
+        use ffb_model::enums::{SkillId, PS_RIP};
+        use ffb_model::inducement::inducement::Inducement;
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::report::report_id::ReportId;
+        use ffb_model::types::FieldCoordinate;
+        use ffb_model::util::rng::GENERAL_DICE_CATEGORY;
+
+        fn setup() -> (Game, StepApothecary) {
+            let mut game = make_game();
+            let mut p = Player { id: "d1".into(), ..Default::default() };
+            p.starting_skills = vec![SkillWithValue::new(SkillId::Regeneration)];
+            game.team_home.players.push(p);
+            game.field_model.set_player_coordinate("d1", FieldCoordinate::new(5, 5));
+            game.field_model.set_player_state("d1", PlayerState::new(PS_RIP));
+            game.turn_data_home.inducement_set.add_inducement(Inducement::new("igor", 1, vec![Usage::REGENERATION]));
+            let mut step = StepApothecary::default();
+            step.apothecary_mode = Some(ApothecaryMode::Defender);
+            let mut ir = InjuryResult::new(ApothecaryMode::Defender);
+            ir.injury_context.defender_id = Some("d1".into());
+            ir.injury_context.set_injury(PlayerState::new(PS_RIP));
+            ir.injury_context.apothecary_status = ApothecaryStatus::NoApothecary;
+            ir.injury_context.can_use_apo = true;
+            step.injury_result = Some(ir);
+            (game, step)
+        }
+        fn rng(dice: &[i32]) -> GameRng {
+            let mut r = GameRng::new(0);
+            dice.iter().for_each(|d| r.add_test_roll(GENERAL_DICE_CATEGORY, *d));
+            r
+        }
+
+        let (mut game, mut step) = setup();
+        let out = step.start(&mut game, &mut rng(&[1]));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(matches!(out.prompt, Some(AgentPrompt::RegenerationReRolls { ref player_ids, .. }) if player_ids == &vec!["d1".to_string()]));
+        assert!(matches!(game.dialog_parameter,
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::UseIgor(_))));
+        let out = step.handle_command(&Action::UseInducement {
+            inducement_type: Some("igor".into()), card_id: None, player_ids: vec!["d1".into()],
+        }, &mut game, &mut rng(&[6]));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(game.report_list.has_report(ReportId::INDUCEMENT));
+        assert!(!game.turn_data_home.inducement_set.has_uses_left("igor"));
+
+        // Declined: the Igor stays, no inducement report.
+        let (mut game, mut step) = setup();
+        step.start(&mut game, &mut rng(&[1]));
+        let out = step.handle_command(&Action::UseInducement {
+            inducement_type: Some("igor".into()), card_id: None, player_ids: vec![],
+        }, &mut game, &mut rng(&[]));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(game.turn_data_home.inducement_set.has_uses_left("igor"));
     }
 
     #[test]

@@ -674,6 +674,20 @@ cards, option switches), with the mechanic counted in both engines.
     Igor (dialog + apothecary arms, then reds), Riotous Rookies (setup of the added linemen in
     both canonical setups, the Swarming arm), Bribery and Corruption (argue re-roll). The list
     change was reverted to keep the head green. Then the options suite's inducement cells (R3.8).
+    - [x] **R3.4e1 bb2016 Igor** (2026-12-05): the Rust bb2016 StepApothecary never raised the
+      Igor offer after a failed Regeneration ("no parity team carries an Igor"): ported Java
+      :245-255 (DialogUseIgorParameter unless a star, WAIT_FOR_IGOR_USE), the CLIENT_USE_INDUCEMENT
+      answer :125-137 (USE_IGOR when it names the defender, else DO_NOT_USE_IGOR) and the missing
+      ReportInducement + curePoison of the USE_IGOR branch :226-238. Prompt
+      `RegenerationReRolls` (one player); the agents use it under the bias, decline otherwise
+      (Rust random agent, ParityRunner's new USE_IGOR arm). `igor` joins COVERAGE_INDUCEMENTS
+      (both lists, last). Test `a_failed_regeneration_offers_the_igor_and_its_answer_is_applied`.
+      Gates `FFB_INDUCEMENT_CASH=2000000 --coverage-bias 1`: the red seeds 40/40, fresh 45/45
+      (necromantic, undead, vampire bb2016); the Igor used in 11 of 40 games; without the bias
+      30/30. Next: bb2020's Mortuary Assistant / Plague Doctor offer (bb2020 StepApothecary
+      :232-275 differs: any REGENERATION type by priority, mercenaries excluded, the Plague
+      Doctor count, DialogUseMortuaryAssistantParameter), then Riotous Rookies, Bribery and
+      Corruption.
 - [ ] **R3.5 Cards** (Q3.3a, Q3.3b; JD-003 stands): bb2016 card effects (`inducement/bb2016/
   Cards` is 96 lines against 266), buy, draw over the declaration order, play, deactivate, a
   `FFB_CARDS` harness switch, cards in the hash. Stubs *(verify)*:

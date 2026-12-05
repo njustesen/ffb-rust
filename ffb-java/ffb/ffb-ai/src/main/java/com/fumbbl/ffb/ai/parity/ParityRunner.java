@@ -2739,6 +2739,28 @@ public class ParityRunner {
                 break;
             }
 
+            // R3.4e1: bb2016 StepApothecary :245-255 asks a team with an Igor after a failed
+            // Regeneration (DialogUseIgorParameter); the client answers CLIENT_USE_INDUCEMENT with
+            // the Igor type and the player to use it, no player to decline (:125-137). Under
+            // --coverage-bias it is used, otherwise declined, zero draws. random_agent.rs
+            // RegenerationReRolls arm mirrors it.
+            case USE_IGOR: {
+                com.fumbbl.ffb.dialog.DialogUseIgorParameter ig = (com.fumbbl.ffb.dialog.DialogUseIgorParameter) dialog;
+                com.fumbbl.ffb.factory.InducementTypeFactory igFactory =
+                    game.getFactory(com.fumbbl.ffb.FactoryType.Factory.INDUCEMENT_TYPE);
+                com.fumbbl.ffb.inducement.InducementType igor = igFactory.allTypes().stream()
+                    .filter(t -> t.hasSingleUsage(com.fumbbl.ffb.inducement.Usage.REGENERATION))
+                    .findFirst().orElse(null);
+                comm.clearCaptured();
+                comm.sendUseInducement(igor,
+                    com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f ? ig.getPlayerId() : (String) null);
+                injectCaptured(dialog, game, gameState);
+                if (game.getDialogParameter() == dialog) {
+                    game.setDialogParameter(null);
+                }
+                break;
+            }
+
             case DEFENDER_ACTION:
                 game.setDialogParameter(null);
                 if (game.getTurnMode() == TurnMode.DUMP_OFF
@@ -6271,6 +6293,8 @@ public class ParityRunner {
         "prayers", "throwARock", "weatherMage", "wizard", "halflingMasterChef", "bribes", "bloodweiserBabes",
         "extraTeamTraining", "wanderingApothecaries", "partTimeCoach", "tempCheerleader", "teamMascot",
         "biasedRef", "bugmansXXXXXX", "mortuaryAssistant", "plagueDoctor",
+        // R3.4e1: bb2016's Igor, last (random_agent.rs, same list).
+        "igor",
     };
 
     /**
