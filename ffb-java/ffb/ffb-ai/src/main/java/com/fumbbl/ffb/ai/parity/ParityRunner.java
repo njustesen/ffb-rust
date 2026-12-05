@@ -703,7 +703,13 @@ public class ParityRunner {
                     boolean homePlaying = game.isHomePlaying();
                     int turn = homePlaying ? game.getTurnDataHome().getTurnNr()
                                           : game.getTurnDataAway().getTurnNr();
-                    if (turn < 1) {
+                    // R3.3c: under --coverage-bias a kick-off Blitz turn (TurnMode.BLITZ: Blitz! /
+                    // Charge!) is played -- neither turn guard closes it; agent/mod.rs
+                    // kickoff_blitz_open mirrors this.
+                    boolean kickoffBlitzOpen =
+                        com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                            && game.getTurnMode() == TurnMode.BLITZ;
+                    if (turn < 1 && !kickoffBlitzOpen) {
                         probeEndTurn(game, "turn<1");
                         MatchRunner.inject(gameState, new ClientCommandEndTurn(game.getTurnMode(), null));
                         break;
@@ -717,7 +723,7 @@ public class ParityRunner {
                         usedThisTurn.clear();
                     }
                     // Non-Regular modes (kickoff Blitz!, QuickSnap): one activation then EndTurn.
-                    if (game.getTurnMode() != TurnMode.REGULAR && !usedThisTurn.isEmpty()) {
+                    if (game.getTurnMode() != TurnMode.REGULAR && !kickoffBlitzOpen && !usedThisTurn.isEmpty()) {
                         justDeselected = true;
                         probeEndTurn(game, "window-closed");
                         MatchRunner.inject(gameState, new ClientCommandEndTurn(game.getTurnMode(), null));
@@ -1102,7 +1108,12 @@ public class ParityRunner {
                     // Player is activated (phase 2).
                     // Tier 2 and non-Regular modes (Blitz!, QuickSnap): immediately deselect;
                     // justDeselected makes the next phase-1 visit EndTurn (one pick per turn).
-                    if (tier <= 2 || game.getTurnMode() != TurnMode.REGULAR) {
+                    // R3.3c: under --coverage-bias a kick-off Blitz turn is played (the mover acts);
+                    // heuristic_agent.rs's Move-prompt deselect has the same exception.
+                    boolean kickoffBlitzPlayed =
+                        com.fumbbl.ffb.ai.parity.heuristic.HeuristicDriver.COVERAGE_BIAS > 0.0f
+                            && game.getTurnMode() == TurnMode.BLITZ;
+                    if (tier <= 2 || (game.getTurnMode() != TurnMode.REGULAR && !kickoffBlitzPlayed)) {
                         justDeselected = true;
                         MatchRunner.inject(gameState, new ClientCommandActingPlayer(null, null, false));
                     } else {

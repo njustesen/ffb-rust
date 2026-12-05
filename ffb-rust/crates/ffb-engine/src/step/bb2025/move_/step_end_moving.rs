@@ -230,9 +230,10 @@ impl StepEndMoving {
 
         // ── Branch 1: end turn or end player action ─────────────────────────────
         if self.end_turn || self.end_player_action {
+            // Java :231 passes endPlayerAction = TRUE (not the field).
             let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
                 feeding_allowed,
-                end_player_action: self.end_player_action,
+                end_player_action: true,
                 end_turn: self.end_turn,
                 check_forgo: self.check_forgo,
                             rules: game.rules,
@@ -359,9 +360,10 @@ impl StepEndMoving {
         }
 
         // ── Branch 6 (else): end player action ──────────────────────────────────
+        // Java :287 passes endPlayerAction = TRUE (not the field).
         let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
             feeding_allowed,
-            end_player_action: self.end_player_action,
+            end_player_action: true,
             end_turn: self.end_turn,
             check_forgo: self.check_forgo,
                     rules: game.rules,

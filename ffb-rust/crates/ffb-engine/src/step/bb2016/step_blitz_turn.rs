@@ -93,7 +93,11 @@ impl StepBlitzTurn {
             UtilServerGame::update_player_state_dependent_properties(game);
 
             // Push order: self first (bottom), Select on top (runs first).
-            let self_seq = vec![SequenceStep::new(StepId::BlitzTurn)];
+            // Java :108 `pushCurrentStepOnStack()` re-pushes this step WITH its label (the
+            // kick-off's BLITZ_TURN); unlabelled, the step-stack digest differed in every played
+            // bb2016 Blitz! turn (R3.3c, orc seed 1001250).
+            let self_seq = vec![SequenceStep::labelled(
+                StepId::BlitzTurn, crate::step::generator::sequence::labels::BLITZ_TURN, Vec::new())];
             let select_seq = Select::build_sequence(&SelectParams { update_persistence: true });
             StepOutcome::next()
                 .push_seq(self_seq)
@@ -144,6 +148,8 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.pushes.len(), 2);
         assert_eq!(out.pushes[0][0].step_id, StepId::BlitzTurn);
+        // Java :108 pushCurrentStepOnStack keeps the kick-off's BLITZ_TURN label.
+        assert_eq!(out.pushes[0][0].label.as_deref(), Some(crate::step::generator::sequence::labels::BLITZ_TURN));
         assert_eq!(out.pushes[1][0].step_id, StepId::InitSelecting);
     }
 

@@ -202,9 +202,13 @@ impl StepEndMoving {
 
         // ── Branch 1: end turn or end player action ─────────────────────────────
         if self.end_turn || self.end_player_action {
+            // Java :176 `new EndPlayerAction.SequenceParams(gameState, fFeedingAllowed, true, fEndTurn)`
+            // -- endPlayerAction is the literal TRUE. Passing the field (false on a turnover that
+            // only set fEndTurn) hid the activation from StepInitFeeding's Blitz! count (R3.3c,
+            // human bb2020 seed 1001193: the Blitz! mover falls on a Rush).
             let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
                 feeding_allowed,
-                end_player_action: self.end_player_action,
+                end_player_action: true,
                 end_turn: self.end_turn,
                 check_forgo: false,
                             rules: game.rules,
@@ -327,9 +331,10 @@ impl StepEndMoving {
         }
 
         // ── Branch 6 (else): end player action ──────────────────────────────────
+        // Java :220 passes endPlayerAction = TRUE here too.
         let seq = EndPlayerAction::build_sequence(&EndPlayerActionParams {
             feeding_allowed,
-            end_player_action: self.end_player_action,
+            end_player_action: true,
             end_turn: self.end_turn,
             check_forgo: false,
                     rules: game.rules,
@@ -486,6 +491,20 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(!out.pushes.is_empty(), "should push EndPlayerAction sequence");
+    }
+
+    /// Java `bb2020/move/StepEndMoving:175-176`: a turnover (fEndTurn only) still pushes the end
+    /// sequence with endPlayerAction = TRUE, which StepInitFeeding reads to count a Blitz!
+    /// activation (R3.3c, human bb2020 seed 1001193).
+    #[test]
+    fn end_turn_alone_pushes_end_player_action_true() {
+        let mut game = make_game();
+        let mut step = StepEndMoving::new();
+        step.end_turn = true;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let params: Vec<&StepParameter> = out.pushes.iter().flatten().flat_map(|s| s.params.iter()).collect();
+        assert!(params.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
+            "endPlayerAction must be the literal true: {params:?}");
     }
 
     #[test]

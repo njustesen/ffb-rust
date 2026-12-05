@@ -469,7 +469,7 @@ impl Agent for RandomAgent {
                 // not started a turn this half yet (counter still 0): the window closes with
                 // zero movers and zero rng draws (amazon seed 1 i=173, home10's pass while
                 // away's half-2 counter was 0).
-                if turn_nr < 1 {
+                if turn_nr < 1 && !crate::agent::kickoff_blitz_open(&gs.game) {
                     return Action::EndTurn;
                 }
                 let turn_key = (gs.game.half, turn_nr, gs.game.home_playing);
@@ -482,6 +482,7 @@ impl Agent for RandomAgent {
                 // Java ParityRunner: non-Regular modes (PASS_BLOCK, kickoff Blitz!, QuickSnap)
                 // allow ONE activation, then EndTurn with justDeselected set.
                 if gs.game.turn_mode != ffb_model::enums::TurnMode::Regular
+                    && !crate::agent::kickoff_blitz_open(&gs.game)
                     && !self.used_this_turn.is_empty()
                 {
                     self.just_deselected = true;

@@ -445,7 +445,20 @@ cards, option switches), with the mechanic counted in both engines.
     activation in the sampled game: that is R3.3c.
   - [ ] **R3.3b Solid Defence chosen**: the chosen players go to the reserves box and must be
     set up again before END_TURN in both agents (the earlier stall).
-  - [ ] **R3.3c Movement in kick-off Blitz! / Charge / Quick Snap / Kick-off Return turns.**
+  - [~] **R3.3c Movement in kick-off Blitz! / Charge / Quick Snap / Kick-off Return turns.**
+    Blitz! / Charge (TurnMode BLITZ) done 2026-12-05: the contract's two turn guards (`turn < 1`
+    ends the turn; a non-REGULAR mode allows one activation, deselected at phase 2) closed every
+    kick-off Blitz turn. Under `--coverage-bias` both are lifted for BLITZ in ParityRunner's
+    INIT_SELECTING arm (both phases), the Rust random agent and both heuristic copies
+    (`agent::kickoff_blitz_open`); the Rust runner logs turn-0 activations then, as Java does.
+    Default runs keep the guards. The played turns reached three engine bugs, fixed: bb2016
+    StepBlitzTurn re-pushed itself without its BLITZ_TURN label (Java :108); StepEndMoving in all
+    three editions passed its field where Java passes the literal `endPlayerAction = true`
+    (bb2020 :176/:220, bb2025 :231/:287, bb2016 :159/:186), so a turnover hid the activation from
+    StepInitFeeding's Blitz! count (test `end_turn_alone_pushes_end_player_action_true`). Gate
+    with the bias 135/135 (human, orc, elf × 3 editions); activation counts reported in 5 bb2020
+    games; without the bias 135/135 (vampire, renegades, human × 3). Left: Quick Snap
+    placements and the Kick-off Return / Pass Block windows.
 - [ ] **R3.4 Bought inducements in a suite** (Q2.8, Q2.2, Q2.3, Q2.10): stars, star pairs, more
   than one hire per team, mercenaries and their extra skills, infamous staff, wizard, bribes,
   Igor, Mortuary Assistant, Master Chef, Weather Mage, Riotous Rookies, biased ref, mascot,

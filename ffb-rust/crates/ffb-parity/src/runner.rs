@@ -711,6 +711,10 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         } else {
             engine.game.turn_data_away.turn_nr
         };
+        // ParityRunner records every activation; its turn guard meant none happened at turn 0.
+        // R3.3c: under the coverage bias a kick-off Blitz turn (turn 0) is played, so its
+        // activations are logged too (ffb_engine::agent::kickoff_blitz_open).
+        let log_turn = turn_nr >= 1 || ffb_engine::agent::kickoff_blitz_open(&engine.game);
         let half = engine.game.half;
         let pre_hash = state_hash(&engine.game);
         // FINISH_BACKLOG R2.3: the step stack at this decision, as ParityRunner.stepStackDigest.
@@ -815,10 +819,10 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         // Tier 3: one step line per player activation (Phase 1 and Phase 2), matching
         // Java's per-activation recordStep().
         let log_step = if tier >= 3 { is_activation } else { is_turn_boundary };
-        if log_step && turn_nr >= 1 && std::env::var_os("FFB_TRACE").is_some() {
+        if log_step && log_turn && std::env::var_os("FFB_TRACE").is_some() {
             eprintln!("RUST_STEP i={} rng_calls={} turn={} half={} active={} chosen={} state={}", step_index, pre_rng, turn_nr, half, active_str, chosen, pre_state_str.as_deref().unwrap_or("?"));
         }
-        if log_step && turn_nr >= 1 {
+        if log_step && log_turn {
             if let Some(ref ids) = pre_idstate {
                 eprintln!("RIDSTATE i={} {}", step_index, ids);
             }
@@ -2809,6 +2813,7 @@ pub fn run_bench_game(
         } else {
             engine.game.turn_data_away.turn_nr
         };
+        let log_turn = turn_nr >= 1 || ffb_engine::agent::kickoff_blitz_open(&engine.game);
         let half = engine.game.half;
         let active_str = if engine.game.home_playing { "home" } else { "away" };
 
@@ -2841,7 +2846,7 @@ pub fn run_bench_game(
             Err(_) => break,
         }
 
-        if opts.log && is_activation && turn_nr >= 1 {
+        if opts.log && is_activation && log_turn {
             let log_t0 = std::time::Instant::now();
             pending_steps.push(PendingStep {
                 i: step_index,

@@ -93,6 +93,16 @@ pub(crate) fn filter_stale_actions(
     live
 }
 
+/// R3.3c: under `--coverage-bias` a kick-off Blitz turn (TurnMode::Blitz -- bb2016 / bb2020
+/// Blitz!, bb2025 Charge!) is PLAYED: the contract's two turn guards (`turn < 1` ends the turn,
+/// a non-REGULAR mode allows one activation) do not close it, so the team activates until its
+/// eligible list is spent. Without the bias the guards stand. Mirrored in ParityRunner's
+/// INIT_SELECTING arm (`kickoffBlitzOpen`).
+pub fn kickoff_blitz_open(game: &ffb_model::model::game::Game) -> bool {
+    crate::agent::heuristic_agent::coverage_bias() > 0.0
+        && game.turn_mode == ffb_model::enums::TurnMode::Blitz
+}
+
 /// Java `StepInitSelecting` CLIENT_FOUL (bb2020 :203, bb2025 :221) and the client's
 /// `LogicModule` :363 accept a foul when `!turnData.isFoulUsed() ||
 /// player.hasSkillProperty(allowsAdditionalFoul)` -- Sneakiest of the Lot lets the Black Gobbo
