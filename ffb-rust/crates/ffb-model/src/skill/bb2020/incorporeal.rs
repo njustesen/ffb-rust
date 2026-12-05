@@ -1,7 +1,7 @@
 /// 1:1 translation of com.fumbbl.ffb.skill.bb2020::Incorporeal.
-// NOTE: Java (bb2020) postConstruct also calls setStatBasedRollModifierFactory(new StatBasedRollModifierFactory(
-// getName(), PlayerStatKey.ST)) to let the player add their Strength to a failed dodge roll. There is no
-// per-skill stat-based-roll-modifier registration mechanism in the Rust codebase, so this is not yet wired up.
+// Java (bb2020) postConstruct's StatBasedRollModifierFactory(ST) — add Strength to a failed dodge — is
+// applied by the dodge step (`ReportDodgeRoll::with_stat_value`); this struct only carries the name
+// and category, the live tables key on `SkillId`.
 use crate::model::skill::skill::Skill;
 use crate::enums::{SkillCategory, SkillUsageType};
 

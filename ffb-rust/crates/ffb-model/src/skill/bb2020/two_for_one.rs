@@ -1,7 +1,7 @@
 /// 1:1 translation of com.fumbbl.ffb.skill.bb2020::TwoForOne.
-// NOTE: Java postConstruct also calls setEnhancements(new TemporaryEnhancements().withSkills(singleton(
-// SkillClassWithValue(Loner.class, "2")))) so the surviving partner replaces Loner (4+) with Loner (2+).
-// Skill::set_enhancements is dead code in this codebase (no live consumer), so this is not yet wired up.
+// Java postConstruct's enhancement (Loner (2+) for the surviving partner) is applied by the engine
+// (`ffb-engine` `util_server_game`); this struct only carries the name and category, the live
+// tables key on `SkillId`.
 use crate::model::skill::skill::Skill;
 use crate::enums::{SkillCategory, SkillUsageType};
 

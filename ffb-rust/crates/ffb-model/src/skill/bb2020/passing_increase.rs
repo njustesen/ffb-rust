@@ -14,8 +14,6 @@ impl PassingIncrease {
 
     /// Java `getCost(Player<?> player)` — bb2020 PassingIncrease always costs a flat 30000,
     /// overriding the base Skill.getCost() position/category-based calculation.
-    /// NOTE: base Skill.getCost() (position/double-category dependent default) is not yet
-    /// wired up in Rust; this returns the fixed override value only.
     pub fn get_cost(&self) -> i32 {
         30000
     }

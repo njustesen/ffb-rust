@@ -647,7 +647,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     corrected (variable armour lookup, the bb2020 gaze collection IS used, the injury either/or
     lives in the injury types, jump / pass skill modifiers are `find_skill_modifiers`, property
     names are the Rust representation). `calculatePlayerLevel` (bb2020 / bb2025) is GUI-only
-    (player panel) and needs the client's skill evaluators: R5.10.
+    (player panel) and needs the client's skill evaluators: R5.10. **Model skill notes 12-05:**
+    the eleven per-skill files (`model/skill/*`) said their Java postConstruct modifier or
+    enhancement was "not yet wired"; each was checked and is live by `SkillId` (A Sneaky Pair,
+    Diving Catch, Extra Arms, Two Heads in the mechanics factories; Excuse Me, Frenzied Rush,
+    Two for One, bb2020 Incorporeal in the engine; Thick Skull's modifier never applies in
+    Java): notes corrected, the two Increase cost notes dropped. `ReportList::add_list` was a
+    silent no-op with no caller (Java shares report references, Rust boxes cannot be copied):
+    removed. Left in the model: the client-side model-change decoders (R5.2 / R6).
   - [x] **R4.6d `ffb-protocol`, `ffb-parity`, `ffb-server`** (2026-12-05, read through): every
     marker is server or wire scope with an owner: protocol command shapes holding skills /
     injury descriptions / cards as strings or raw JSON → R5.1 (byte-equal fixtures); the

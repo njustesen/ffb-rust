@@ -1,13 +1,7 @@
 /// 1:1 translation of com.fumbbl.ffb.skill.common::ThickSkull.
-// NOTE: Java's postConstruct() also does:
-//   registerModifier(new StaticInjuryModifier("Thick Skull", 0, false) {
-//       @Override public boolean appliesToContext(InjuryModifierContext context) { return false; }
-//   });
-// `InjuryModifier` is stubbed as `String` in the Rust `Skill` struct (no modifier
-// subsystem ported yet), so this registration cannot be translated with the
-// current infra. Note the Java modifier's appliesToContext always returns
-// false, i.e. it never actually applies — so behaviorally this is a no-op in
-// Java too. Deferred until the injury modifier subsystem is ported.
+// Java's postConstruct registers StaticInjuryModifier("Thick Skull", 0) whose appliesToContext
+// always returns false: it never applies, so there is nothing to port. Thick Skull's effect is
+// its property, read by the injury interpretation.
 use crate::model::skill::skill::Skill;
 use crate::enums::SkillCategory;
 use crate::model::property::{NamedProperties, NamedProperty};

@@ -1,7 +1,7 @@
 /// 1:1 translation of com.fumbbl.ffb.skill.bb2020::ExcuseMeAreYouAZoat.
-// NOTE: Java postConstruct also calls setEnhancements(new TemporaryEnhancements().withSkills(singleton(
-// SkillClassWithValue(HypnoticGaze.class)))) to temporarily grant the Hypnotic Gaze skill. Skill::set_enhancements
-// is dead code in this codebase (no live consumer), so this temporary-skill-grant behavior is not yet wired up.
+// Java postConstruct's enhancement (a temporary Hypnotic Gaze) is applied by the engine where the
+// skill is used (`ffb-engine` bb2025 `step_auto_gaze_zoat`, `util_server_game`); this struct only
+// carries the name and category, the live tables key on `SkillId`.
 use crate::model::skill::skill::Skill;
 use crate::enums::{SkillCategory, SkillUsageType};
 

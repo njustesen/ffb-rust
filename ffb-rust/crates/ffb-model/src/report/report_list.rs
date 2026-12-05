@@ -41,14 +41,6 @@ impl ReportList {
         }
     }
 
-    pub fn add_list(&mut self, other: &ReportList) {
-        for r in &other.reports {
-            // IReport is not Clone so we re-create a placeholder — append by forwarding
-            // the Box ref is not cloneable; callers who need merging should prefer add_boxed
-            let _ = r; // intentional no-op; merge via add_boxed
-        }
-    }
-
     pub fn has_report(&self, id: ReportId) -> bool {
         self.reports.iter().any(|r| r.get_id() == id)
     }

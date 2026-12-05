@@ -1,8 +1,7 @@
 /// 1:1 translation of com.fumbbl.ffb.skill.bb2020::ASneakyPair.
-// NOTE: Java postConstruct registers a StaticInjuryModifierAttacker(+1, foul/stab when a partner marks the
-// defender) via registerModifier(). There is no per-skill dynamic injury-modifier registration mechanism in the
-// Rust codebase (the mechanics-crate modifier factories only cover a fixed global pool: Bomb/Fireball/Lightning),
-// so this behavior is not yet wired up. Left as a gap pending that infrastructure.
+// Java postConstruct's StaticInjuryModifierAttacker(+1, foul / stab when a partner marks the
+// defender) is `ffb-mechanics` `injury_modifier_factory`'s ASneakyPair arm (bb2020 and bb2025).
+// This struct only carries the name and category.
 use crate::model::skill::skill::Skill;
 use crate::enums::SkillCategory;
 
