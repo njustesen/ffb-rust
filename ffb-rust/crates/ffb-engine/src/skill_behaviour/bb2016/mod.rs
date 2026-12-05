@@ -8,6 +8,7 @@ pub mod diving_tackle_behaviour;
 pub mod dump_off_behaviour;
 pub mod grab_behaviour;
 pub mod jump_up_behaviour;
+pub mod leap_behaviour;
 pub mod monstrous_mouth_behaviour;
 pub mod pass_behaviour;
 pub mod piling_on_behaviour;

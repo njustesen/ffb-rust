@@ -313,6 +313,7 @@ impl SkillRegistry {
         WildAnimalBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::dauntless_behaviour::DauntlessBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::dodge_behaviour::DodgeBehaviour::register_into(&mut reg);
+        crate::skill_behaviour::bb2016::leap_behaviour::LeapBehaviour::register_into(&mut reg);
         // Stat increases: load-time PlayerModifiers (§M 2b(h)); BB2016 has its own four classes.
         crate::skill_behaviour::bb2016::stat_increase_behaviours::AgilityIncreaseBehaviour::register_into(&mut reg);
         crate::skill_behaviour::bb2016::stat_increase_behaviours::ArmourIncreaseBehaviour::register_into(&mut reg);
@@ -459,9 +460,9 @@ mod tests {
     }
 
     #[test]
-    fn bb2016_registry_has_thirty_two_entries() {
+    fn bb2016_registry_has_thirty_three_entries() {
         let reg = SkillRegistry::build_bb2016();
-        assert_eq!(reg.len(), 32, "BB2016 registry should have 32 registered skill entries (20 + Catch + MonstrousMouth + 4 stat increases + SneakyGit + DivingTackle + Swoop + ThrowTeamMate + Pass + Dodge, Java's bb2016 classes)");
+        assert_eq!(reg.len(), 33, "BB2016 registry should have 33 registered skill entries (20 + Catch + MonstrousMouth + 4 stat increases + SneakyGit + DivingTackle + Swoop + ThrowTeamMate + Pass + Dodge + Leap, Java's bb2016 classes)");
     }
 
     #[test]
