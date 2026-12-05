@@ -17,6 +17,7 @@ pub mod stat_increase_behaviours;
 pub mod take_root_behaviour;
 pub mod tentacles_behaviour;
 pub mod the_ballista_behaviour;
+pub mod unchannelled_fury_behaviour;
 pub mod wrestle_behaviour;
 
 pub use bone_head_behaviour::BoneHeadBehaviour;

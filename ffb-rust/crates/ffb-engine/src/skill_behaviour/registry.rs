@@ -176,6 +176,7 @@ impl SkillRegistry {
         // BB2020-specific implementations
         use crate::skill_behaviour::bb2020::{
             blood_lust_behaviour::BloodLustBehaviour,
+            unchannelled_fury_behaviour::UnchannelledFuryBehaviour,
             diving_tackle_behaviour::DivingTackleBehaviour,
             dump_off_behaviour::DumpOffBehaviour,
             foul_appearance_behaviour::FoulAppearanceBehaviour,
@@ -211,6 +212,7 @@ impl SkillRegistry {
         FoulAppearanceBehaviour::register_into(&mut reg);
         JumpUpBehaviour::register_into(&mut reg);
         ShadowingBehaviour::register_into(&mut reg);
+        UnchannelledFuryBehaviour::register_into(&mut reg);
         // Java has its own `skillbehaviour/bb2020/SneakyGitBehaviour` (@RulesCollection BB2020)
         // whose StepEjectPlayer modifier is byte-identical to the BB2025 one — it is the ONLY
         // code that sets PlayerState.BANNED on a spotted fouler. Without it registered, BB2020's
@@ -458,9 +460,9 @@ mod tests {
     }
 
     #[test]
-    fn bb2020_registry_has_thirty_one_entries() {
+    fn bb2020_registry_has_thirty_two_entries() {
         let reg = SkillRegistry::build_bb2020();
-        assert_eq!(reg.len(), 31, "BB2020 registry should have 31 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + 5 stat increases)");
+        assert_eq!(reg.len(), 32, "BB2020 registry should have 32 registered skill entries (21 + Catch + MonstrousMouth + TheBallista + SneakyGit + DivingTackle + UnchannelledFury + 5 stat increases)");
     }
 
     #[test]
