@@ -67,6 +67,14 @@ impl ReplaySessionManager {
         }
     }
 
+    /// Java `ServerCommunication.sendAllSessions(ReplayState, NetCommand)`: the command to every
+    /// session of the replay (`sessionsForReplay(replayState.getName())`).
+    pub fn send_all_sessions(&self, replay_name: &str, message: &str) {
+        for session in self.sessions_for_replay(replay_name).unwrap_or_default() {
+            self.send_to(session, message);
+        }
+    }
+
     pub fn add_session(&mut self, session: u64, name: String, coach: String) {
         let mut client = ReplayClient::new(name.clone(), coach);
         let sessions = self.sessions_for_replay.entry(name).or_insert_with(HashSet::new);

@@ -1,29 +1,21 @@
 /// 1:1 translation of com.fumbbl.ffb.server.handler.ServerCommandHandlerReplayStatus.
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use ffb_engine::replay_state::ReplayState;
+use ffb_engine::replay_cache::ReplayCache;
 use ffb_model::enums::NetCommandId;
 use ffb_protocol::commands::client_command_replay_status::ClientCommandReplayStatus;
 use ffb_protocol::commands::server_command_replay_status::ServerCommandReplayStatus;
 use crate::net::replay_session_manager::ReplaySessionManager;
 
 /// Java: `ServerCommandHandlerReplayStatus extends ServerCommandHandler`.
-///
-/// Java's `getServer().getReplayCache().replayState(name)` returns a `ReplayState`
-/// keyed by replay name; the Rust MVP has no server-level `ReplayCache` wiring yet, so
-/// (matching `ServerCommandHandlerTransferControl` / `ServerCommandHandlerSetPreventSketching`)
-/// this handler owns its own name -> `ReplayState` map directly.
 pub struct ServerCommandHandlerReplayStatus {
     replay_session_manager: Arc<Mutex<ReplaySessionManager>>,
-    replay_states: Arc<Mutex<HashMap<String, ReplayState>>>,
+    /// Java: `getServer().getReplayCache()`, the server's one cache.
+    replay_cache: Arc<Mutex<ReplayCache>>,
 }
 
 impl ServerCommandHandlerReplayStatus {
-    pub fn new(
-        replay_session_manager: Arc<Mutex<ReplaySessionManager>>,
-        replay_states: Arc<Mutex<HashMap<String, ReplayState>>>,
-    ) -> Self {
-        Self { replay_session_manager, replay_states }
+    pub fn new(replay_session_manager: Arc<Mutex<ReplaySessionManager>>, replay_cache: Arc<Mutex<ReplayCache>>) -> Self {
+        Self { replay_session_manager, replay_cache }
     }
 
     /// Java: getId() — returns NetCommandId for REPLAY_STATUS.
@@ -50,8 +42,8 @@ impl ServerCommandHandlerReplayStatus {
             //       ReplayState state = cache.replayState(replayName);
             //       if (state != null && requiresPushToOtherClients(state, cmd)) { ... }
             let requires_push = {
-                let states = self.replay_states.lock().unwrap();
-                states.get(&replay_name).map(|state| {
+                let cache = self.replay_cache.lock().unwrap();
+                cache.replay_state(&replay_name).map(|state| {
                     Self::requires_push_to_other_clients(
                         state.is_forward(),
                         state.is_running(),
@@ -94,24 +86,15 @@ impl ServerCommandHandlerReplayStatus {
         ServerCommandReplayStatus::new(cmd.get_command_nr(), cmd.get_speed(), cmd.is_running(), cmd.is_forward(), cmd.is_skip())
     }
 
-    /// `ServerCommandReplayStatus` has no serde impl of its own (it isn't a
-    /// `ffb_protocol::server_commands::ServerCommand` variant), so the JSON is built directly
-    /// from its fields, same as the sketch handlers' manual `to_json` helpers.
+    /// Java `ServerCommandReplayStatus.toJsonValue()`.
     fn to_json(cmd: &ServerCommandReplayStatus) -> String {
-        format!(
-            "{{\"netCommandId\":\"serverReplayStatus\",\"commandNr\":{},\"speed\":{},\"running\":{},\"forward\":{},\"skip\":{}}}",
-            cmd.get_command_nr(),
-            cmd.get_speed(),
-            cmd.is_running(),
-            cmd.is_forward(),
-            cmd.is_skip()
-        )
+        cmd.to_json_value().to_string()
     }
 }
 
 impl Default for ServerCommandHandlerReplayStatus {
     fn default() -> Self {
-        Self::new(Arc::new(Mutex::new(ReplaySessionManager::new())), Arc::new(Mutex::new(HashMap::new())))
+        Self::new(Arc::new(Mutex::new(ReplaySessionManager::new())), Arc::new(Mutex::new(ReplayCache::new())))
     }
 }
 
@@ -134,7 +117,7 @@ mod tests {
             m.add_session(1, "replay1".to_string(), "coach1".to_string());
             m.add_session(2, "replay1".to_string(), "coach2".to_string());
         }
-        let h = ServerCommandHandlerReplayStatus::new(rsm, Arc::new(Mutex::new(HashMap::new())));
+        let h = ServerCommandHandlerReplayStatus::new(rsm, Arc::new(Mutex::new(ReplayCache::new())));
         let cmd = ClientCommandReplayStatus::with_params(10, 1, true, true, false);
         // Session 2 has no control, so the ReplayCache lookup is never reached.
         assert!(h.handle_command(&cmd, 2));
@@ -147,7 +130,7 @@ mod tests {
             let mut m = rsm.lock().unwrap();
             m.add_session(1, "replay1".to_string(), "coach1".to_string());
         }
-        let h = ServerCommandHandlerReplayStatus::new(rsm, Arc::new(Mutex::new(HashMap::new())));
+        let h = ServerCommandHandlerReplayStatus::new(rsm, Arc::new(Mutex::new(ReplayCache::new())));
         let cmd = ClientCommandReplayStatus::with_params(10, 1, true, true, false);
         // No ReplayState cached yet for "replay1" — nothing to compare against.
         assert!(h.handle_command(&cmd, 1));
@@ -163,8 +146,8 @@ mod tests {
             m.add_session(2, "replay1".to_string(), "coach2".to_string());
             m.register_sender(2, tx2);
         }
-        let states = Arc::new(Mutex::new(HashMap::new()));
-        states.lock().unwrap().insert("replay1".to_string(), ReplayState::new("replay1"));
+        let states = Arc::new(Mutex::new(ReplayCache::new()));
+        states.lock().unwrap().add(ffb_engine::replay_state::ReplayState::new("replay1"));
         let h = ServerCommandHandlerReplayStatus::new(rsm, states);
         // Cached state defaults to speed=0/running=false/forward=false; this command differs.
         let cmd = ClientCommandReplayStatus::with_params(10, 1, true, true, false);
@@ -184,8 +167,8 @@ mod tests {
             m.add_session(2, "replay1".to_string(), "coach2".to_string());
             m.register_sender(2, tx2.clone());
         }
-        let states = Arc::new(Mutex::new(HashMap::new()));
-        states.lock().unwrap().insert("replay1".to_string(), ReplayState::new("replay1"));
+        let states = Arc::new(Mutex::new(ReplayCache::new()));
+        states.lock().unwrap().add(ffb_engine::replay_state::ReplayState::new("replay1"));
         let h = ServerCommandHandlerReplayStatus::new(rsm, states);
         // Cached state defaults to speed=0/running=false/forward=false, not skip — this
         // command matches exactly, so no push is required.

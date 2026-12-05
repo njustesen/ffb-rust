@@ -1,36 +1,24 @@
 /// 1:1 translation of com.fumbbl.ffb.server.handler.ServerCommandHandlerTransferControl.
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use ffb_engine::replay_state::ReplayState;
+use ffb_engine::replay_cache::ReplayCache;
 use ffb_model::enums::NetCommandId;
 use ffb_protocol::commands::client_command_transfer_replay_control::ClientCommandTransferReplayControl;
 use ffb_protocol::commands::server_command_replay_control::ServerCommandReplayControl;
 use ffb_protocol::commands::server_command_set_prevent_sketching::ServerCommandSetPreventSketching;
 use crate::model::received_command::SessionId;
 use crate::net::replay_session_manager::ReplaySessionManager;
-use crate::net::session_manager::SessionManager;
 
 /// Java: `ServerCommandHandlerTransferControl extends ServerCommandHandler`.
-///
-/// Java's `getServer().getReplayCache().replayState(name)` returns a
-/// `ReplayState` keyed by replay name; the Rust MVP has no server-level
-/// `ReplayCache` wiring, so this handler owns its own name → `ReplayState`
-/// map directly (the `ffb_engine::replay_state::ReplayState` 1:1 translation
-/// already tracks per-coach sketching-prevention).
 pub struct ServerCommandHandlerTransferControl {
     replay_session_manager: Arc<Mutex<ReplaySessionManager>>,
-    replay_states: Arc<Mutex<HashMap<String, ReplayState>>>,
-    session_manager: Arc<Mutex<SessionManager>>,
+    /// Java: `getServer().getReplayCache()`, the server's one cache.
+    replay_cache: Arc<Mutex<ReplayCache>>,
 }
 
 impl ServerCommandHandlerTransferControl {
     /// Java: `protected ServerCommandHandlerTransferControl(FantasyFootballServer pServer)`
-    pub fn new(
-        replay_session_manager: Arc<Mutex<ReplaySessionManager>>,
-        replay_states: Arc<Mutex<HashMap<String, ReplayState>>>,
-        session_manager: Arc<Mutex<SessionManager>>,
-    ) -> Self {
-        Self { replay_session_manager, replay_states, session_manager }
+    pub fn new(replay_session_manager: Arc<Mutex<ReplaySessionManager>>, replay_cache: Arc<Mutex<ReplayCache>>) -> Self {
+        Self { replay_session_manager, replay_cache }
     }
 
     /// Java: `getId()` — returns `NetCommandId.CLIENT_TRANSFER_REPLAY_CONTROL`.
@@ -39,49 +27,18 @@ impl ServerCommandHandlerTransferControl {
     }
 
     /// Java: `handleCommand(ReceivedCommand)`.
-    pub fn handle_command(
-        &self,
-        session_id: SessionId,
-        command: &ClientCommandTransferReplayControl,
-    ) -> bool {
-        if let Some(coach) = command.get_coach() {
-            // Java: `StringTool.isProvided(command.getCoach())`.
-            if !coach.is_empty() {
-                let transferred = self
-                    .replay_session_manager
-                    .lock()
-                    .unwrap()
-                    .transfer_control(session_id, coach);
-
-                if transferred {
-                    let replay_name = self
-                        .replay_session_manager
-                        .lock()
-                        .unwrap()
-                        .replay_name_for_session(session_id);
-
-                    let mut states = self.replay_states.lock().unwrap();
-                    if let Some(replay_state) = states.get_mut(&replay_name) {
-                        let rsm = self.replay_session_manager.lock().unwrap();
-                        let sessions = rsm.sessions_for_replay(&replay_name).unwrap_or_default();
-                        let sm = self.session_manager.lock().unwrap();
-
-                        // Java: `getServer().getCommunication().sendReplayControlChange(replayState, coach)`.
-                        let control_msg = ServerCommandReplayControl::new(coach);
-                        let json = replay_control_to_json(&control_msg);
-                        for &s in &sessions {
-                            sm.send_to(s, &json);
-                        }
-
-                        if replay_state.is_coach_prevented_from_sketching(coach) {
-                            // Java: `getServer().getCommunication().sendReplayPreventSketching(replayState, coach, false)`.
-                            let sketch_msg = ServerCommandSetPreventSketching::new(coach, false);
-                            let json = prevent_sketching_to_json(&sketch_msg);
-                            for &s in &sessions {
-                                sm.send_to(s, &json);
-                            }
-                        }
-                    }
+    pub fn handle_command(&self, session_id: SessionId, command: &ClientCommandTransferReplayControl) -> bool {
+        // Java: `StringTool.isProvided(command.getCoach())`.
+        let Some(coach) = command.get_coach().filter(|c| !c.is_empty()) else { return true };
+        let mut rsm = self.replay_session_manager.lock().unwrap();
+        if rsm.transfer_control(session_id, coach) {
+            let replay_name = rsm.replay_name_for_session(session_id);
+            let cache = self.replay_cache.lock().unwrap();
+            // Java dereferences the state unchecked (an NPE without one).
+            if let Some(replay_state) = cache.replay_state(&replay_name) {
+                send_replay_control_change(&rsm, replay_state.get_name(), coach);
+                if replay_state.is_coach_prevented_from_sketching(coach) {
+                    send_replay_prevent_sketching(&rsm, replay_state.get_name(), coach, false);
                 }
             }
         }
@@ -89,119 +46,84 @@ impl ServerCommandHandlerTransferControl {
     }
 }
 
-/// Manual JSON encoding for `ServerCommandReplayControl` (see `talk_to_json`
-/// in `server_command_handler_talk.rs` for why: the `ffb_protocol::commands`
-/// structs don't derive `Serialize`).
-fn replay_control_to_json(msg: &ServerCommandReplayControl) -> String {
-    serde_json::json!({
-        "netCommandId": "serverReplayControl",
-        "coach": msg.get_coach(),
-    })
-    .to_string()
+/// Java `ServerCommunication.sendReplayControlChange(replayState, coach)`.
+pub fn send_replay_control_change(rsm: &ReplaySessionManager, replay_name: &str, coach: &str) {
+    rsm.send_all_sessions(replay_name, &ServerCommandReplayControl::new(coach).to_json_value().to_string());
 }
 
-/// Manual JSON encoding for `ServerCommandSetPreventSketching`.
-fn prevent_sketching_to_json(msg: &ServerCommandSetPreventSketching) -> String {
-    serde_json::json!({
-        "netCommandId": "serverSetPreventSketching",
-        "preventSketching": msg.is_prevent_sketching(),
-    })
-    .to_string()
+/// Java `ServerCommunication.sendReplayPreventSketching(replayState, coach, preventSketching)`.
+pub fn send_replay_prevent_sketching(rsm: &ReplaySessionManager, replay_name: &str, coach: &str, prevent_sketching: bool) {
+    let command = ServerCommandSetPreventSketching::new(coach, prevent_sketching);
+    rsm.send_all_sessions(replay_name, &command.to_json_value().to_string());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ffb_model::model::ClientMode;
+    use ffb_engine::replay_state::ReplayState;
     use tokio::sync::mpsc;
 
-    fn setup() -> (
-        Arc<Mutex<ReplaySessionManager>>,
-        Arc<Mutex<HashMap<String, ReplayState>>>,
-        Arc<Mutex<SessionManager>>,
-    ) {
-        (
-            Arc::new(Mutex::new(ReplaySessionManager::new())),
-            Arc::new(Mutex::new(HashMap::new())),
-            Arc::new(Mutex::new(SessionManager::new())),
-        )
+    type Rx = mpsc::UnboundedReceiver<String>;
+
+    /// Two coaches in "replay1", session 1 (joined first) in control.
+    fn setup(state: Option<ReplayState>) -> (Arc<Mutex<ReplaySessionManager>>, Arc<Mutex<ReplayCache>>, Rx, Rx) {
+        let rsm = Arc::new(Mutex::new(ReplaySessionManager::new()));
+        let (tx1, rx1) = mpsc::unbounded_channel();
+        let (tx2, rx2) = mpsc::unbounded_channel();
+        {
+            let mut r = rsm.lock().unwrap();
+            r.add_session(1, "replay1".into(), "coach1".into());
+            r.add_session(2, "replay1".into(), "coach2".into());
+            r.register_sender(1, tx1);
+            r.register_sender(2, tx2);
+        }
+        let cache = Arc::new(Mutex::new(ReplayCache::new()));
+        if let Some(state) = state {
+            cache.lock().unwrap().add(state);
+        }
+        (rsm, cache, rx1, rx2)
     }
 
     #[test]
     fn missing_coach_is_a_noop() {
-        let (rsm, states, sm) = setup();
-        let handler = ServerCommandHandlerTransferControl::new(rsm, states, sm);
-        let result = handler.handle_command(1, &ClientCommandTransferReplayControl::new());
-        assert!(result);
+        let (rsm, cache, mut rx1, _rx2) = setup(Some(ReplayState::new("replay1")));
+        let handler = ServerCommandHandlerTransferControl::new(rsm, cache);
+        assert!(handler.handle_command(1, &ClientCommandTransferReplayControl::new()));
+        assert!(rx1.try_recv().is_err());
     }
 
+    /// sendReplayControlChange goes to every session of the replay (sendAllSessions(ReplayState)).
     #[test]
-    fn successful_transfer_broadcasts_control_change() {
-        let (rsm, states, sm) = setup();
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        let (tx2, mut rx2) = mpsc::unbounded_channel();
-        {
-            let mut r = rsm.lock().unwrap();
-            r.add_session(1, "replay1".into(), "coach1".into());
-            r.add_session(2, "replay1".into(), "coach2".into());
-            let mut s = sm.lock().unwrap();
-            s.add_session(1, 0, "coach1".into(), ClientMode::SPECTATOR, false, vec![], tx1);
-            s.add_session(2, 0, "coach2".into(), ClientMode::SPECTATOR, false, vec![], tx2);
-            states.lock().unwrap().insert("replay1".to_string(), ReplayState::new("replay1"));
-        }
-
-        let handler = ServerCommandHandlerTransferControl::new(rsm.clone(), states, sm);
-        let result = handler.handle_command(1, &ClientCommandTransferReplayControl::with_coach("coach2"));
-        assert!(result);
+    fn successful_transfer_broadcasts_control_change_to_the_replay_sessions() {
+        let (rsm, cache, mut rx1, mut rx2) = setup(Some(ReplayState::new("replay1")));
+        let handler = ServerCommandHandlerTransferControl::new(rsm.clone(), cache);
+        assert!(handler.handle_command(1, &ClientCommandTransferReplayControl::with_coach("coach2")));
         assert!(rsm.lock().unwrap().has_control(2));
-
-        let msg1 = rx1.try_recv().unwrap();
-        let msg2 = rx2.try_recv().unwrap();
-        assert!(msg1.contains("coach2"));
-        assert_eq!(msg1, msg2);
+        let expected = r#"{"netCommandId":"serverReplayControl","coach":"coach2"}"#;
+        let msg1: serde_json::Value = serde_json::from_str(&rx1.try_recv().unwrap()).unwrap();
+        assert_eq!(msg1, serde_json::from_str::<serde_json::Value>(expected).unwrap());
+        assert_eq!(rx2.try_recv().unwrap(), msg1.to_string());
     }
 
     #[test]
-    fn transfer_to_prevented_coach_also_sends_allow_sketching() {
-        let (rsm, states, sm) = setup();
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        let (tx2, _rx2) = mpsc::unbounded_channel();
-        {
-            let mut r = rsm.lock().unwrap();
-            r.add_session(1, "replay1".into(), "coach1".into());
-            r.add_session(2, "replay1".into(), "coach2".into());
-            let mut s = sm.lock().unwrap();
-            s.add_session(1, 0, "coach1".into(), ClientMode::SPECTATOR, false, vec![], tx1);
-            s.add_session(2, 0, "coach2".into(), ClientMode::SPECTATOR, false, vec![], tx2);
-            let mut rs = ReplayState::new("replay1");
-            rs.prevent_coach_from_sketching("coach2");
-            states.lock().unwrap().insert("replay1".to_string(), rs);
-        }
-
-        let handler = ServerCommandHandlerTransferControl::new(rsm, states, sm);
+    fn transfer_to_prevented_coach_also_allows_sketching() {
+        let mut state = ReplayState::new("replay1");
+        state.prevent_coach_from_sketching("coach2");
+        let (rsm, cache, mut rx1, _rx2) = setup(Some(state));
+        let handler = ServerCommandHandlerTransferControl::new(rsm, cache);
         handler.handle_command(1, &ClientCommandTransferReplayControl::with_coach("coach2"));
-
-        // First message is the control-change broadcast, second is the prevent-sketching one.
-        let _control_msg = rx1.try_recv().unwrap();
-        let sketch_msg = rx1.try_recv().unwrap();
-        assert!(sketch_msg.contains("preventSketching") || sketch_msg.contains("prevent_sketching"));
+        let _control = rx1.try_recv().unwrap();
+        let sketch: serde_json::Value = serde_json::from_str(&rx1.try_recv().unwrap()).unwrap();
+        assert_eq!(sketch["netCommandId"], "serverSetPreventSketching");
+        assert_eq!(sketch["coach"], "coach2");
+        assert_eq!(sketch["prevent"], false);
     }
 
     #[test]
     fn transfer_failure_sends_nothing() {
-        let (rsm, states, sm) = setup();
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        {
-            let mut r = rsm.lock().unwrap();
-            r.add_session(1, "replay1".into(), "coach1".into());
-            let mut s = sm.lock().unwrap();
-            s.add_session(1, 0, "coach1".into(), ClientMode::SPECTATOR, false, vec![], tx1.clone());
-        }
-        let handler = ServerCommandHandlerTransferControl::new(rsm, states, sm);
-        // Target coach not present in the replay — transfer_control fails.
-        let result = handler.handle_command(1, &ClientCommandTransferReplayControl::with_coach("nobody"));
-        assert!(result);
+        let (rsm, cache, mut rx1, _rx2) = setup(Some(ReplayState::new("replay1")));
+        let handler = ServerCommandHandlerTransferControl::new(rsm, cache);
+        assert!(handler.handle_command(1, &ClientCommandTransferReplayControl::with_coach("nobody")));
         assert!(rx1.try_recv().is_err());
-        drop(tx1);
     }
 }

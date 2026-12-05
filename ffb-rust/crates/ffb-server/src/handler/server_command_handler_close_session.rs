@@ -33,6 +33,12 @@ impl ServerCommandHandlerCloseSession {
     pub fn handle_command(&self, session_id: SessionId) -> bool {
         self.socket_closed.handle_command(session_id)
     }
+
+    /// `handle_command` with the socket-closed handler's server-side effects returned to the
+    /// caller (see `ServerCommandHandlerSocketClosed::handle`).
+    pub fn handle(&self, session_id: SessionId) -> crate::handler::server_command_handler_socket_closed::SocketClosedEffects {
+        self.socket_closed.handle(session_id)
+    }
 }
 
 #[cfg(test)]
@@ -56,6 +62,7 @@ mod tests {
             session_manager,
             Arc::new(Mutex::new(ReplaySessionManager::new())),
             Arc::new(Mutex::new(ServerSketchManager::new())),
+            Arc::new(Mutex::new(ffb_engine::replay_cache::ReplayCache::new())),
         );
         ServerCommandHandlerCloseSession::new(socket_closed)
     }

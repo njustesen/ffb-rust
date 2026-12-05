@@ -12,7 +12,6 @@ use tokio::sync::mpsc;
 use ffb_engine::action::{Action, PlayerActionChoice};
 use ffb_engine::legal_actions::TeamSide;
 use ffb_engine::replay_cache::ReplayCache;
-use ffb_engine::replay_state::ReplayState;
 use ffb_engine::server_replayer::ServerReplayer;
 use ffb_engine::server_sketch_manager::ServerSketchManager;
 use ffb_model::enums::{PlayerAction, SkillId};
@@ -116,11 +115,6 @@ pub struct ServerCommandHandlerFactory {
     sketch_set_label_handler: ServerCommandHandlerSketchSetLabel,
     set_marker_handler: ServerCommandHandlerSetMarker,
     set_prevent_sketching_handler: ServerCommandHandlerSetPreventSketching,
-    /// `pub(crate)` so this file's own tests can seed a cached `ReplayState` directly (the
-    /// same ad hoc name → `ReplayState` map `transfer_control_handler`/
-    /// `set_prevent_sketching_handler`/`replay_status_handler` all share per their own
-    /// documented "no server-level `ReplayCache` wired in yet" gap).
-    pub(crate) replay_states: Arc<Mutex<HashMap<String, ReplayState>>>,
     update_player_markings_handler: ServerCommandHandlerUpdatePlayerMarkings,
     /// `pub(crate)` so this file's own tests can inspect the enqueued request without a
     /// network round trip (see `ServerCommandHandlerLoadAutomaticPlayerMarkings::request_processor`).
@@ -132,11 +126,8 @@ pub struct ServerCommandHandlerFactory {
     /// own doc comment for the same reuse of these two).
     markings_request_processor: Arc<Mutex<ServerRequestProcessor>>,
     markings_http_client: Arc<dyn HttpClient + Send + Sync>,
-    /// Java: `getServer().getReplayCache()` — a real `ReplayCache` (unlike the ad hoc
-    /// name → `ReplayState` map `transfer_control_handler`/`set_prevent_sketching_handler`/
-    /// `replay_status_handler` fall back to per their own documented gaps), shared with
-    /// `join_replay_handler` below since that's the only handler in this factory translated
-    /// directly against `ReplayCache` rather than the stand-in map.
+    /// Java: `getServer().getReplayCache()` — the server's one cache, shared by join replay,
+    /// transfer control, prevent sketching, replay status and socket closed.
     pub replay_cache: Arc<Mutex<ReplayCache>>,
     join_replay_handler: ServerCommandHandlerJoinReplay,
     /// Shared with `replay_loaded_handler` below — one server-wide replay-playback queue,
@@ -215,11 +206,14 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&replay_session_manager),
         );
         let sketch_manager = Arc::new(Mutex::new(ServerSketchManager::new()));
+        // Java: `getServer().getReplayCache()` -- one cache for every replay-aware handler.
+        let replay_cache: Arc<Mutex<ReplayCache>> = Arc::new(Mutex::new(ReplayCache::new()));
         let socket_closed_handler = ServerCommandHandlerSocketClosed::new(
             Arc::clone(&game_cache),
             Arc::clone(&session_manager),
             Arc::clone(&replay_session_manager),
             Arc::clone(&sketch_manager),
+            Arc::clone(&replay_cache),
         );
         // Sensible empty defaults for the standalone-mode disk-XML lookup tables and the
         // `client.*` server properties — a real deployment would build these once at server
@@ -290,21 +284,12 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&session_manager),
             Arc::clone(&replay_session_manager),
             Arc::clone(&sketch_manager),
+            Arc::clone(&replay_cache),
         );
         let close_session_handler = ServerCommandHandlerCloseSession::new(close_session_socket_closed);
         let delete_game_handler = ServerCommandHandlerDeleteGame::new(Arc::clone(&db_connection_manager));
-        // Java's `getServer().getReplayCache().replayState(name)` — no server-level
-        // `ReplayCache` is wired into this crate yet (see this handler's own doc comment), so
-        // an empty, private name → `ReplayState` map stands in for it: `transfer_control`
-        // itself still runs for real against `replay_session_manager`, only the
-        // broadcast-on-success branch (which needs a `ReplayState` lookup) is a documented
-        // no-op until an entry exists.
-        let replay_states: Arc<Mutex<HashMap<String, ReplayState>>> = Arc::new(Mutex::new(HashMap::new()));
-        let transfer_control_handler = ServerCommandHandlerTransferControl::new(
-            Arc::clone(&replay_session_manager),
-            Arc::clone(&replay_states),
-            Arc::clone(&session_manager),
-        );
+        let transfer_control_handler =
+            ServerCommandHandlerTransferControl::new(Arc::clone(&replay_session_manager), Arc::clone(&replay_cache));
         let request_version_client_properties: HashMap<String, String> =
             client_properties.iter().cloned().collect();
         let request_version_handler = ServerCommandHandlerRequestVersion::new(
@@ -346,13 +331,8 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&game_cache),
             Arc::clone(&session_manager),
         );
-        // Reuses `replay_states` (see `transfer_control_handler` above) — same documented
-        // "no server-level ReplayCache yet" gap applies here.
-        let set_prevent_sketching_handler = ServerCommandHandlerSetPreventSketching::new(
-            Arc::clone(&replay_session_manager),
-            Arc::clone(&replay_states),
-            Arc::clone(&session_manager),
-        );
+        let set_prevent_sketching_handler =
+            ServerCommandHandlerSetPreventSketching::new(Arc::clone(&replay_session_manager), Arc::clone(&replay_cache));
         // No server-startup config wiring exists yet for the FUMBBL markings-fetch URL
         // template (same documented gap as `team_cache`/`roster_cache`/`client_properties`
         // above), so it defaults to empty — real HTTP calls built from it will simply fail
@@ -375,7 +355,6 @@ impl ServerCommandHandlerFactory {
         );
 
         // ── Replay handler family ───────────────────────────────────────────
-        let replay_cache: Arc<Mutex<ReplayCache>> = Arc::new(Mutex::new(ReplayCache::new()));
         let join_replay_handler = ServerCommandHandlerJoinReplay::new(
             Arc::clone(&replay_session_manager),
             Arc::clone(&replay_cache),
@@ -402,12 +381,8 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&session_manager),
             Arc::clone(&replayer),
         );
-        // Reuses `replay_states` (see `transfer_control_handler` above) — same documented
-        // "no server-level ReplayCache yet" gap applies here.
-        let replay_status_handler = ServerCommandHandlerReplayStatus::new(
-            Arc::clone(&replay_session_manager),
-            Arc::clone(&replay_states),
-        );
+        let replay_status_handler =
+            ServerCommandHandlerReplayStatus::new(Arc::clone(&replay_session_manager), Arc::clone(&replay_cache));
 
         // ── Game-management handler family ──────────────────────────────────
         let add_loaded_team_handler = ServerCommandHandlerAddLoadedTeam::new();
@@ -471,7 +446,6 @@ impl ServerCommandHandlerFactory {
             sketch_set_label_handler,
             set_marker_handler,
             set_prevent_sketching_handler,
-            replay_states,
             update_player_markings_handler,
             load_automatic_player_markings_handler,
             markings_request_processor: Arc::clone(&markings_request_processor),
@@ -664,7 +638,8 @@ impl ServerCommandHandlerFactory {
                 return;
             }
             AnyClientCommand::ClientCloseSession(_) => {
-                self.close_session_handler.handle_command(session_id);
+                let effects = self.close_session_handler.handle(session_id);
+                self.apply_socket_closed_effects(effects).await;
                 return;
             }
             AnyClientCommand::ClientTransferReplayControl(cmd) => {
@@ -1023,13 +998,34 @@ impl ServerCommandHandlerFactory {
         }
     }
 
+    /// `ServerCommandHandlerSocketClosed.closeGameSession`'s calls into the server:
+    /// `gameCache.queueDbUpdate(gameState, true)` for a game it paused, then
+    /// `gameCache.closeGame(gameId)` once the game's last session is gone.
+    async fn apply_socket_closed_effects(&self, effects: crate::handler::server_command_handler_socket_closed::SocketClosedEffects) {
+        if let Some(game_id) = effects.queue_db_update {
+            let game = self.game_cache.lock().unwrap().get_game_state_by_id(game_id).and_then(|gs| gs.get_game().cloned());
+            if let Some(game) = game {
+                let db = self.db_connection_manager.lock().unwrap().clone();
+                if let Err(e) = GameCache::queue_db_update(&db, &game, true).await {
+                    log::warn!("game {game_id}: queueDbUpdate after a dropped coach failed: {e:?}");
+                }
+            }
+        }
+        if let Some(game_id) = effects.close_game {
+            let db = self.db_connection_manager.lock().unwrap().clone();
+            let command = crate::net::commands::internal_server_command_close_game::InternalServerCommandCloseGame::new(game_id);
+            self.close_game_handler.handle_command(&command, &self.communication_handle, &db).await;
+        }
+    }
+
     /// Java: the `InternalServerCommand` half of `handleCommand`'s dispatch — routes each
     /// concrete internal command to its `ServerCommandHandler*`. See `handle_command`'s doc
     /// comment for which are wired vs. still gated behind their own missing infra.
     async fn handle_internal_command(&self, internal: AnyInternalServerCommand, session_id: crate::model::received_command::SessionId) {
         match internal {
             AnyInternalServerCommand::SocketClosed(_) => {
-                self.socket_closed_handler.handle_command(session_id);
+                let effects = self.socket_closed_handler.handle(session_id);
+                self.apply_socket_closed_effects(effects).await;
             }
             AnyInternalServerCommand::DeleteGame(cmd) => {
                 self.delete_game_handler.handle_command(&cmd).await;
@@ -2319,6 +2315,8 @@ mod tests {
         )).await;
 
         assert!(sm_arc.lock().unwrap().get_coach_for_session(1).is_none());
+        // ServerCommandHandlerSocketClosed: the game's last session gone -> GameCache.closeGame.
+        assert!(gc.lock().unwrap().get_game_state_by_id(game_id).is_none());
     }
 
     #[tokio::test]
@@ -2600,21 +2598,18 @@ mod tests {
 
     #[tokio::test]
     async fn handle_command_set_prevent_sketching_reaches_real_handler() {
-        use ffb_model::model::ClientMode;
         use tokio::sync::mpsc;
 
         let gc = Arc::new(Mutex::new(crate::game_cache::GameCache::new()));
         let sm_arc = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        let (tx2, _rx2) = mpsc::unbounded_channel();
-        sm_arc.lock().unwrap().add_session(1, 0, "coach1".into(), ClientMode::SPECTATOR, false, vec![], tx1);
-        sm_arc.lock().unwrap().add_session(2, 0, "coach2".into(), ClientMode::SPECTATOR, false, vec![], tx2);
-
         let factory = ServerCommandHandlerFactory::new(Arc::clone(&gc), Arc::clone(&sm_arc), db());
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
         {
             let mut rsm = factory.replay_session_manager.lock().unwrap();
             rsm.add_session(1, "replay1".into(), "coach1".into());
+            rsm.register_sender(1, tx1);
         }
+        factory.replay_cache.lock().unwrap().add(ffb_engine::replay_state::ReplayState::new("replay1"));
 
         factory.handle_command(ReceivedCommand::new(
             AnyClientCommand::ClientSetPreventSketching(ffb_protocol::commands::client_command_set_prevent_sketching::ClientCommandSetPreventSketching {
@@ -2623,11 +2618,9 @@ mod tests {
             1,
         )).await;
 
-        // Session 1 has control (first to join replay1) and broadcasts the real
-        // `ServerCommandSetPreventSketching` message to itself and other sessions on the
-        // replay — no `ReplayState` is registered in the factory's private map (documented
-        // gap, same as `handle_command_transfer_replay_control_reaches_real_handler`), but the
-        // broadcast over `SessionManager` still runs for real.
+        // Session 1 has control (first to join replay1): the server's ReplayCache records the
+        // prevention and the replay sessions get ServerCommandSetPreventSketching.
+        assert!(factory.replay_cache.lock().unwrap().replay_state("replay1").unwrap().is_coach_prevented_from_sketching("coach2"));
         let msg = rx1.try_recv().expect("expected a real serverSetPreventSketching broadcast");
         assert!(msg.contains("serverSetPreventSketching"));
     }
@@ -2746,13 +2739,10 @@ mod tests {
         }
         let (tx2, mut rx2) = mpsc::unbounded_channel();
         factory.replay_session_manager.lock().unwrap().register_sender(2, tx2);
-        // Seed the factory's cached `ReplayState` for "replay1" (see `replay_states`'s own
-        // doc comment) so `requires_push_to_other_clients` has something to compare against —
-        // its default speed=0/running=false/forward=false differs from the command below.
-        factory.replay_states.lock().unwrap().insert(
-            "replay1".to_string(),
-            ffb_engine::replay_state::ReplayState::new("replay1"),
-        );
+        // Seed the server's ReplayCache for "replay1" so `requires_push_to_other_clients` has
+        // something to compare against — its default speed=0/running=false/forward=false
+        // differs from the command below.
+        factory.replay_cache.lock().unwrap().add(ffb_engine::replay_state::ReplayState::new("replay1"));
 
         factory.handle_command(ReceivedCommand::new(
             AnyClientCommand::ClientReplayStatus(ffb_protocol::commands::client_command_replay_status::ClientCommandReplayStatus {

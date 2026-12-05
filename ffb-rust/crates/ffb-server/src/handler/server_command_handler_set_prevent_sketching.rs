@@ -1,33 +1,23 @@
 /// 1:1 translation of com.fumbbl.ffb.server.handler.ServerCommandHandlerSetPreventSketching.
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use ffb_engine::replay_state::ReplayState;
+use ffb_engine::replay_cache::ReplayCache;
 use ffb_model::enums::NetCommandId;
 use ffb_protocol::commands::client_command_set_prevent_sketching::ClientCommandSetPreventSketching;
 use ffb_protocol::commands::server_command_set_prevent_sketching::ServerCommandSetPreventSketching;
 use crate::model::received_command::SessionId;
 use crate::net::replay_session_manager::ReplaySessionManager;
-use crate::net::session_manager::SessionManager;
 
 /// Java: `ServerCommandHandlerSetPreventSketching extends ServerCommandHandler`.
-///
-/// As in `ServerCommandHandlerTransferControl`, the Rust MVP has no
-/// server-level `ReplayCache`, so this handler owns its own replay-name →
-/// `ReplayState` map directly.
 pub struct ServerCommandHandlerSetPreventSketching {
     replay_session_manager: Arc<Mutex<ReplaySessionManager>>,
-    replay_states: Arc<Mutex<HashMap<String, ReplayState>>>,
-    session_manager: Arc<Mutex<SessionManager>>,
+    /// Java: `getServer().getReplayCache()`, the server's one cache.
+    replay_cache: Arc<Mutex<ReplayCache>>,
 }
 
 impl ServerCommandHandlerSetPreventSketching {
     /// Java: `protected ServerCommandHandlerSetPreventSketching(FantasyFootballServer pServer)`
-    pub fn new(
-        replay_session_manager: Arc<Mutex<ReplaySessionManager>>,
-        replay_states: Arc<Mutex<HashMap<String, ReplayState>>>,
-        session_manager: Arc<Mutex<SessionManager>>,
-    ) -> Self {
-        Self { replay_session_manager, replay_states, session_manager }
+    pub fn new(replay_session_manager: Arc<Mutex<ReplaySessionManager>>, replay_cache: Arc<Mutex<ReplayCache>>) -> Self {
+        Self { replay_session_manager, replay_cache }
     }
 
     /// Java: `getId()` — returns `NetCommandId.CLIENT_SET_PREVENT_SKETCHING`.
@@ -36,23 +26,15 @@ impl ServerCommandHandlerSetPreventSketching {
     }
 
     /// Java: `handleCommand(ReceivedCommand)`.
-    pub fn handle_command(
-        &self,
-        session_id: SessionId,
-        command: &ClientCommandSetPreventSketching,
-    ) -> bool {
+    pub fn handle_command(&self, session_id: SessionId, command: &ClientCommandSetPreventSketching) -> bool {
         let rsm = self.replay_session_manager.lock().unwrap();
         if rsm.has(session_id) && rsm.has_control(session_id) {
-            let replay_name = rsm.replay_for_session(session_id);
-            // Java: `command.getCoach()` may be null; a `HashSet<String>` tolerates that,
-            // but `ReplayState`'s coach set here is keyed by non-optional `&str`.
             let coach = command.get_coach().unwrap_or("");
-
             {
-                let mut states = self.replay_states.lock().unwrap();
-                if let Some(replay_state) = states.get_mut(&replay_name) {
-                    // Java: `synchronized (replayState) { ... }` — the surrounding mutex lock
-                    // on `replay_states` already serializes access here.
+                // Java: `synchronized (replayState)`; the cache's mutex serialises it here. Java
+                // dereferences the state unchecked (an NPE without one).
+                let mut cache = self.replay_cache.lock().unwrap();
+                if let Some(replay_state) = cache.replay_state_mut(&rsm.replay_for_session(session_id)) {
                     if command.is_prevent_sketching() {
                         replay_state.prevent_coach_from_sketching(coach);
                     } else {
@@ -60,118 +42,78 @@ impl ServerCommandHandlerSetPreventSketching {
                     }
                 }
             }
-
-            // Java: `Set<Session> sessions = new HashSet<>(); sessions.add(session);
-            // sessions.addAll(sessionManager.otherSessions(session));`
+            // Java: the session and `otherSessions(session)`, each `sendToReplaySession`.
             let mut sessions: Vec<SessionId> = vec![session_id];
             sessions.extend(rsm.other_sessions(session_id));
-
-            // Java: `new ServerCommandSetPreventSketching(command.getCoach(), command.isPreventSketching())`
-            let msg = ServerCommandSetPreventSketching::new(
-                command.get_coach().unwrap_or("").to_string(),
-                command.is_prevent_sketching(),
-            );
-            let json = prevent_sketching_to_json(&msg);
-            let sm = self.session_manager.lock().unwrap();
+            let json = ServerCommandSetPreventSketching::new(coach, command.is_prevent_sketching()).to_json_value().to_string();
             for s in sessions {
-                sm.send_to(s, &json);
+                rsm.send_to(s, &json);
             }
         }
         true
     }
 }
 
-/// Manual JSON encoding for `ServerCommandSetPreventSketching` — the
-/// `ffb_protocol::commands` structs don't derive `Serialize`.
-fn prevent_sketching_to_json(msg: &ServerCommandSetPreventSketching) -> String {
-    serde_json::json!({
-        "netCommandId": "serverSetPreventSketching",
-        "preventSketching": msg.is_prevent_sketching(),
-    })
-    .to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ffb_model::model::ClientMode;
+    use ffb_engine::replay_state::ReplayState;
     use tokio::sync::mpsc;
 
-    fn setup() -> (
-        Arc<Mutex<ReplaySessionManager>>,
-        Arc<Mutex<HashMap<String, ReplayState>>>,
-        Arc<Mutex<SessionManager>>,
-    ) {
-        (
-            Arc::new(Mutex::new(ReplaySessionManager::new())),
-            Arc::new(Mutex::new(HashMap::new())),
-            Arc::new(Mutex::new(SessionManager::new())),
-        )
-    }
+    type Rx = mpsc::UnboundedReceiver<String>;
 
-    #[test]
-    fn non_replay_session_is_a_noop() {
-        let (rsm, states, sm) = setup();
-        let handler = ServerCommandHandlerSetPreventSketching::new(rsm, states, sm);
-        let result = handler.handle_command(1, &ClientCommandSetPreventSketching::with_fields("coach1", true));
-        assert!(result);
-    }
-
-    #[test]
-    fn session_without_control_is_a_noop() {
-        let (rsm, states, sm) = setup();
-        rsm.lock().unwrap().add_session(1, "replay1".into(), "coach1".into());
-        rsm.lock().unwrap().add_session(2, "replay1".into(), "coach2".into()); // controlling session
-        let handler = ServerCommandHandlerSetPreventSketching::new(rsm, states, sm);
-        // Session 1 joined first and would have control unless another session took it;
-        // use session 2, which never has control since session 1 got it first.
-        let result = handler.handle_command(2, &ClientCommandSetPreventSketching::with_fields("coach1", true));
-        assert!(result);
-    }
-
-    #[test]
-    fn controlling_session_prevents_sketching_and_broadcasts() {
-        let (rsm, states, sm) = setup();
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        let (tx2, mut rx2) = mpsc::unbounded_channel();
+    fn setup() -> (Arc<Mutex<ReplaySessionManager>>, Arc<Mutex<ReplayCache>>, Rx, Rx) {
+        let rsm = Arc::new(Mutex::new(ReplaySessionManager::new()));
+        let (tx1, rx1) = mpsc::unbounded_channel();
+        let (tx2, rx2) = mpsc::unbounded_channel();
         {
             let mut r = rsm.lock().unwrap();
             r.add_session(1, "replay1".into(), "coach1".into());
             r.add_session(2, "replay1".into(), "coach2".into());
-            let mut s = sm.lock().unwrap();
-            s.add_session(1, 0, "coach1".into(), ClientMode::SPECTATOR, false, vec![], tx1);
-            s.add_session(2, 0, "coach2".into(), ClientMode::SPECTATOR, false, vec![], tx2);
-            states.lock().unwrap().insert("replay1".to_string(), ReplayState::new("replay1"));
+            r.register_sender(1, tx1);
+            r.register_sender(2, tx2);
         }
+        let cache = Arc::new(Mutex::new(ReplayCache::new()));
+        cache.lock().unwrap().add(ReplayState::new("replay1"));
+        (rsm, cache, rx1, rx2)
+    }
 
-        let handler = ServerCommandHandlerSetPreventSketching::new(rsm, states.clone(), sm);
-        let result = handler.handle_command(1, &ClientCommandSetPreventSketching::with_fields("coach2", true));
-        assert!(result);
+    #[test]
+    fn non_replay_session_is_a_noop() {
+        let (rsm, cache, mut rx1, _rx2) = setup();
+        let handler = ServerCommandHandlerSetPreventSketching::new(rsm, cache);
+        assert!(handler.handle_command(9, &ClientCommandSetPreventSketching::with_fields("coach1", true)));
+        assert!(rx1.try_recv().is_err());
+    }
 
-        let states = states.lock().unwrap();
-        let rs = states.get("replay1").unwrap();
-        assert!(rs.is_coach_prevented_from_sketching("coach2"));
+    #[test]
+    fn session_without_control_is_a_noop() {
+        let (rsm, cache, mut rx1, _rx2) = setup();
+        let handler = ServerCommandHandlerSetPreventSketching::new(rsm, cache.clone());
+        assert!(handler.handle_command(2, &ClientCommandSetPreventSketching::with_fields("coach1", true)));
+        assert!(!cache.lock().unwrap().replay_state("replay1").unwrap().is_coach_prevented_from_sketching("coach1"));
+        assert!(rx1.try_recv().is_err());
+    }
 
-        let msg1 = rx1.try_recv().unwrap();
-        let msg2 = rx2.try_recv().unwrap();
-        assert_eq!(msg1, msg2);
+    /// The state in the server's ReplayCache changes and every replay session gets
+    /// serverSetPreventSketching with the coach.
+    #[test]
+    fn controlling_session_prevents_sketching_and_tells_the_replay() {
+        let (rsm, cache, mut rx1, mut rx2) = setup();
+        let handler = ServerCommandHandlerSetPreventSketching::new(rsm, cache.clone());
+        assert!(handler.handle_command(1, &ClientCommandSetPreventSketching::with_fields("coach2", true)));
+        assert!(cache.lock().unwrap().replay_state("replay1").unwrap().is_coach_prevented_from_sketching("coach2"));
+        let msg: serde_json::Value = serde_json::from_str(&rx1.try_recv().unwrap()).unwrap();
+        assert_eq!(msg, serde_json::json!({"netCommandId": "serverSetPreventSketching", "coach": "coach2", "prevent": true}));
+        assert_eq!(rx2.try_recv().unwrap(), msg.to_string());
     }
 
     #[test]
     fn allow_sketching_clears_prevention() {
-        let (rsm, states, sm) = setup();
-        {
-            let mut r = rsm.lock().unwrap();
-            r.add_session(1, "replay1".into(), "coach1".into());
-            let mut rs = ReplayState::new("replay1");
-            rs.prevent_coach_from_sketching("coach1");
-            states.lock().unwrap().insert("replay1".to_string(), rs);
-        }
-
-        let handler = ServerCommandHandlerSetPreventSketching::new(rsm, states.clone(), sm);
+        let (rsm, cache, _rx1, _rx2) = setup();
+        cache.lock().unwrap().replay_state_mut("replay1").unwrap().prevent_coach_from_sketching("coach1");
+        let handler = ServerCommandHandlerSetPreventSketching::new(rsm, cache.clone());
         handler.handle_command(1, &ClientCommandSetPreventSketching::with_fields("coach1", false));
-
-        let states = states.lock().unwrap();
-        assert!(!states.get("replay1").unwrap().is_coach_prevented_from_sketching("coach1"));
+        assert!(!cache.lock().unwrap().replay_state("replay1").unwrap().is_coach_prevented_from_sketching("coach1"));
     }
 }

@@ -897,7 +897,22 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     array is null and the key absent (the GUI got empty rolls; the parity compare normalises
     `[]` away, so no suite saw it) -- fixed. Smoke 15/15 on the four verdicts, seeds
     1000226-1000240.
-  - [ ] **R5.7b** the rest: ReplayCache on socket close,
+  - [x] **R5.7b2 One ReplayCache; socket close as Java** (12-05). Join replay wrote the
+    factory's ReplayCache while transfer control, prevent sketching and replay status read a
+    second, always-empty map, so a shared replay's state was never found: all five handlers
+    (with socket closed) now share Java's one `getServer().getReplayCache()`. Transfer
+    control and prevent sketching sent through the GAME session manager (replay sessions are
+    not in it, nothing arrived) with hand-built JSON lacking the coach and using
+    `preventSketching` for Java's `prevent`; now `sendAllSessions(ReplayState)` /
+    `sendToReplaySession` with the typed commands. `ServerCommandHandlerSocketClosed` ported
+    1:1: an ACTIVE game losing a coach goes PAUSED and is queued for the DB, the leave is
+    `ServerCommandLeave` (the hand-built one sent `mode` and a list where Java sends
+    `clientMode`, a count and `spectatorNames`), the last session closes the game
+    (`GameCache.closeGame` via the close-game handler); a replay session's close removes its
+    sketches for the others, sends the replay leave, hands control to the first coach not
+    prevented from sketching (control change + allow sketching), and closes the replay when
+    it was the last. Tests for each branch from the Java.
+  - [ ] **R5.7b** the rest:
     UtilServerReplay, spectator join and sync checks, ClientReplayer; replays of finished
     games need persistence (R5.4).
 - [~] **R5.8 Talk commands.** The 70 `handler/talk/*` sub-handlers dispatched from
