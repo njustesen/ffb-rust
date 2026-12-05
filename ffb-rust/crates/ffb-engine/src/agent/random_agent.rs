@@ -1802,6 +1802,14 @@ impl Agent for RandomAgent {
             }
             // §Q3.2 USE_INDUCEMENT (StepInitInducement): under --coverage-bias use the first type
             // by name; otherwise decline (Java RandomStrategy's null type). Zero draws.
+            // R3.5d Illegal Substitution: set up one reserve in the coach's end zone, then end the
+            // turn (ParityRunner's PLAY_CARD arm, same rule, zero draws).
+            Some(AgentPrompt::IllegalSubstitution { placed, .. }) => {
+                match (*placed, illegal_substitution_setup(&gs.game)) {
+                    (false, Some((player_id, coord))) => Action::PlacePlayer { player_id, coord },
+                    _ => Action::EndTurn,
+                }
+            }
             // R3.5d: with no inducement picked, play the playable card whose name sorts first
             // (cards exist only under the FFB_CARDS hands); ParityRunner, same rule.
             Some(AgentPrompt::UseInducement { inducement_types, cards, .. }) => {
@@ -2310,6 +2318,21 @@ pub(crate) fn quick_snap_move(game: &Game) -> Option<(String, FieldCoordinate)> 
         }
     }
     None
+}
+
+/// R3.5d: the Illegal Substitution set-up (bb2016 StepPlayCard, CLIENT_SETUP_PLAYER): the first
+/// acting-team player in roster order who is a RESERVE, to the first free square of the coach's
+/// own end zone (home x 0, away x 25) in y order; the coach's view (mirrored for away). Mirrors
+/// `ParityRunner.illegalSubstitutionSetup`.
+pub(crate) fn illegal_substitution_setup(game: &Game) -> Option<(String, FieldCoordinate)> {
+    let home = game.home_playing;
+    let team = if home { &game.team_home } else { &game.team_away };
+    let reserve = team.players.iter().find(|p| {
+        game.field_model.player_state(&p.id).is_some_and(|s| s.base() == ffb_model::enums::PS_RESERVE)
+    })?;
+    let x = if home { 0 } else { 25 };
+    let square = (0..15).map(|y| FieldCoordinate::new(x, y)).find(|c| game.field_model.player_at(*c).is_none())?;
+    Some((reserve.id.clone(), if home { square } else { square.transform() }))
 }
 
 /// R3.3g: the coverage-bias re-set-up move of a bb2016 Perfect Defence / bb2020 Solid Defence

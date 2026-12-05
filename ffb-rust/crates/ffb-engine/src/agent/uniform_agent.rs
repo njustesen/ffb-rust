@@ -592,6 +592,8 @@ impl Agent for UniformAgent {
                 let cmd = if is_home { target } else { target.transform() };
                 Action::ThrowTeamMate { player_id: thrown_player_id.clone(), coord: cmd }
             }
+            // bb2016 Illegal Substitution: no substitute, end the card's set-up turn.
+            Some(AgentPrompt::IllegalSubstitution { .. }) => Action::EndTurn,
             None => Action::Acknowledge,
         }
     }

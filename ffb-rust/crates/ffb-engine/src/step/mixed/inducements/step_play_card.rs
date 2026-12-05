@@ -29,6 +29,8 @@ pub struct StepPlayCard {
     illegal_substitution: bool,
     /// Java: `fSetupPlayerId`
     setup_player_id: Option<String>,
+    /// Java: `fSetupPlayerCoordinate` (the coach's view, as CLIENT_SETUP_PLAYER carries it)
+    setup_player_coordinate: Option<ffb_model::types::FieldCoordinate>,
 
     // Transient fields (not serialized in Java)
     /// Java: `fPlayerId` (transient)
@@ -101,8 +103,17 @@ impl StepPlayCard {
         } else {
             // Java: doNextStep == false leaves next_action unset (CONTINUE by default) —
             // the illegal-substitution flow drives the rest via CLIENT_SETUP_PLAYER/CLIENT_END_TURN.
-            StepOutcome::cont()
+            self.illegal_substitution_prompt(game)
         }
+    }
+
+    /// The coach's ILLEGAL_SUBSTITUTION turn (the Java client's setup mode for this card).
+    fn illegal_substitution_prompt(&self, game: &Game) -> StepOutcome {
+        let team_id = if self.home_team { game.team_home.id.clone() } else { game.team_away.id.clone() };
+        StepOutcome::cont().with_prompt(AgentPrompt::IllegalSubstitution {
+            team_id,
+            placed: self.setup_player_id.is_some(),
+        })
     }
 
     fn play_card_on_player(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -202,23 +213,30 @@ impl Step for StepPlayCard {
             Action::Block { defender_id } => {
                 self.opponent_id = Some(defender_id.clone());
             }
-            // Java: case CLIENT_END_TURN with illegal substitution:
-            //   fEndCardPlaying = true; process setup player if available; game.setTurnMode(REGULAR)
-            //
-            // NOTE: Java's full branch also does `game.getFieldModel().addCardEffect(setupPlayer,
-            // CardEffect.ILLEGALLY_SUBSTITUTED); UtilServerSetup.setupPlayer(gameState,
-            // fSetupPlayerId, fSetupPlayerCoordinate)` before clearing `fSetupPlayerId`/
-            // `fSetupPlayerCoordinate` — the coordinate is populated by a `CLIENT_SETUP_PLAYER`
-            // command, which has no `Action` variant in this engine yet (no player-placement
-            // step in this flow reaches that far), so the substituted player is not actually
-            // placed on the field here. That remains a known, documented gap. This fix only
-            // restores the `turn_mode` reset, whose absence left the engine permanently stuck
-            // in `TurnMode::IllegalSubstitution` after any Illegal Substitution card — every
-            // subsequent turn's mode checks would see the wrong mode forever.
+            // Java :116-123: case CLIENT_SETUP_PLAYER with illegal substitution: remember the
+            // player and the square, SKIP_STEP (nothing executes until the end of the turn).
+            Action::PlacePlayer { player_id, coord } => {
+                if self.illegal_substitution {
+                    self.setup_player_id = Some(player_id.clone());
+                    self.setup_player_coordinate = Some(*coord);
+                    return self.illegal_substitution_prompt(game);
+                }
+            }
+            // Java :124-137: case CLIENT_END_TURN with illegal substitution: fEndCardPlaying; the
+            // set-up player (when both id and square are given) gets ILLEGALLY_SUBSTITUTED and is
+            // placed by `UtilServerSetup.setupPlayer`; the turn mode goes back to REGULAR.
             Action::EndTurn => {
                 if self.illegal_substitution {
                     self.end_card_playing = true;
+                    if let (Some(pid), Some(coord)) = (self.setup_player_id.clone(), self.setup_player_coordinate) {
+                        if game.player(&pid).is_some() {
+                            let _ = ffb_model::model::change::model_change_processor::java_add_card_effect(
+                                game, Some(pid.as_str()), Some(ffb_model::enums::CardEffect::IllegallySubstituted));
+                            crate::util::util_server_setup::UtilServerSetup::setup_player(game, &pid, coord);
+                        }
+                    }
                     self.setup_player_id = None;
+                    self.setup_player_coordinate = None;
                     self.illegal_substitution = false;
                     game.set_turn_mode(ffb_model::enums::TurnMode::Regular);
                 }
@@ -278,6 +296,38 @@ mod tests {
         let mut rng = GameRng::new(0);
         let out = step.start(&mut game, &mut rng);
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java StepPlayCard :116-137 with Illegal Substitution: the card waits in TurnMode
+    /// ILLEGAL_SUBSTITUTION; CLIENT_SETUP_PLAYER only remembers the player and square
+    /// (SKIP_STEP); CLIENT_END_TURN gives the player ILLEGALLY_SUBSTITUTED, sets him up
+    /// (`UtilServerSetup.setupPlayer`), restores REGULAR and ends the card.
+    #[test]
+    fn illegal_substitution_sets_up_the_reserve_at_the_end_of_the_turn() {
+        use ffb_model::enums::{CardEffect, PS_RESERVE, TurnMode};
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016);
+        add_player(&mut game, true, "sub", FieldCoordinate::new(-1, 0));
+        game.field_model.set_player_state("sub", PlayerState::new(PS_RESERVE));
+        game.home_playing = true;
+        game.turn_data_home.inducement_set.add_available_card("Illegal Substitution");
+        let card = ffb_model::factory::card_factory::card_in(game.rules, "Illegal Substitution").unwrap().unwrap();
+        let mut step = StepPlayCard::new();
+        step.set_parameter(&StepParameter::CardId(Some(card)));
+        step.set_parameter(&StepParameter::HomeTeam(true));
+        let mut rng = GameRng::new(0);
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(game.turn_mode, TurnMode::IllegalSubstitution);
+        assert!(matches!(out.prompt, Some(AgentPrompt::IllegalSubstitution { placed: false, .. })));
+        let square = FieldCoordinate::new(0, 3);
+        let out = step.handle_command(&Action::PlacePlayer { player_id: "sub".into(), coord: square }, &mut game, &mut rng);
+        assert!(matches!(out.prompt, Some(AgentPrompt::IllegalSubstitution { placed: true, .. })));
+        assert_ne!(game.field_model.player_coordinate("sub"), Some(square), "nothing happens before the end of the turn");
+        let out = step.handle_command(&Action::EndTurn, &mut game, &mut rng);
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.turn_mode, TurnMode::Regular);
+        assert_eq!(game.field_model.player_coordinate("sub"), Some(square));
+        assert!(game.field_model.has_card_effect("sub", CardEffect::IllegallySubstituted));
     }
 
     #[test]

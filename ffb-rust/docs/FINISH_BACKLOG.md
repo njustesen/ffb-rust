@@ -794,8 +794,8 @@ cards, option switches), with the mechanic counted in both engines.
     ran through `deactivate_cards`. Tests `a_played_card_grants_its_skills_and_deactivation_
     removes_them`, `gikta_keeps_its_card_and_its_strength_after_deactivation`,
     `lucky_charm_is_used_up_by_the_first_armour_break`. Smoke 20/20.
-  - [~] **R3.5d Harness fixed hands** (2026-12-05/06; 23 of 24 cards green, Illegal
-    Substitution open): `FFB_CARDS=<home cards>;<away cards>` hands each team its cards before
+  - [x] **R3.5d Harness fixed hands** (2026-12-05; all 24 cards green): `FFB_CARDS=<home
+    cards>;<away cards>` hands each team its cards before
     the start sequence in both harnesses (`HeadlessGameSetup.create`, runner `fixed_card_hands`
     + `GameState::new_full_pregame_prepared`; disjoint hands, Java's own-team lookup asks the
     home set first). Agents: the first playable card by name when no inducement is picked; the
@@ -813,8 +813,15 @@ cards, option switches), with the mechanic counted in both engines.
     `the_target_must_stand_next_to_the_card_owners_player`. Gates (jar r61): red seeds re-run
     green; fresh 11 pairs x 5 bb2016 match-ups 55/55, 22 cards played in every game of their
     pair (Force Shield 3/5: needs the ball carrier), Lucky Charm 6/6 earlier; smoke 20/20.
-    **Open:** Illegal Substitution needs StepPlayCard's CLIENT_SETUP_PLAYER (no `Action`) and an
-    agent placement rule; the Poisoned card effect (non-card path) still uses the plain
+    Illegal Substitution (closing commit): StepPlayCard ports Java :116-137 -- CLIENT_SETUP_PLAYER
+    (`Action::PlacePlayer`) only remembers player and square, CLIENT_END_TURN gives the player
+    ILLEGALLY_SUBSTITUTED and sets him up (`UtilServerSetup.setupPlayer`), REGULAR again; the
+    wait raises `AgentPrompt::IllegalSubstitution`; both agents set up the first acting-team
+    RESERVE (roster order) on the first free square of the own end zone (y order), then end the
+    turn (`illegal_substitution_setup`, ParityRunner PLAY_CARD arm). Test `illegal_substitution_
+    sets_up_the_reserve_at_the_end_of_the_turn`. Gate (jar r62) "Illegal Substitution;Rabbit's
+    Foot" bb2016 human + orc 10/10 (substitute placed, effect in the state); smoke 20/20.
+    Left for later: the Poisoned card effect (non-card path) still uses the plain
     `field_model.add_card_effect` (Java also creates the "Poisoned" source key).
   - [ ] **R3.5e Buy and draw**: CardDeck + drawCard over the declaration order (JD-003), agents
     buy under the bias; gate the buy up to the draw.

@@ -1312,11 +1312,62 @@ public class ParityRunner {
                 }
                 break;
 
+            case PLAY_CARD:
+                // R3.5d Illegal Substitution (TurnMode ILLEGAL_SUBSTITUTION): set up one reserve in
+                // the coach's end zone (illegalSubstitutionSetup), then end the turn; random_agent.rs
+                // IllegalSubstitution arm, same rule, zero draws. CLIENT_SETUP_PLAYER is SKIP_STEP in
+                // StepPlayCard, so the harness remembers that it placed.
+                if (game.getTurnMode() == TurnMode.ILLEGAL_SUBSTITUTION && !illegalSubstitutionPlaced) {
+                    Object[] sub = illegalSubstitutionSetup(game);
+                    if (sub != null) {
+                        illegalSubstitutionPlaced = true;
+                        MatchRunner.inject(gameState, new com.fumbbl.ffb.net.commands.ClientCommandSetupPlayer(
+                            (String) sub[0], (FieldCoordinate) sub[1]));
+                        break;
+                    }
+                }
+                illegalSubstitutionPlaced = false;
+                MatchRunner.inject(gameState, new ClientCommandEndTurn(game.getTurnMode(), null));
+                break;
+
             default:
                 System.err.println("UNHANDLED_STEP: " + stepId + " turnMode=" + game.getTurnMode());
                 MatchRunner.inject(gameState, new ClientCommandEndTurn(game.getTurnMode(), null));
                 break;
         }
+    }
+
+    /** R3.5d: true once this Illegal Substitution turn has set up its player. */
+    private boolean illegalSubstitutionPlaced;
+
+    /**
+     * R3.5d: the Illegal Substitution set-up -- the first acting-team player in roster order who is
+     * a RESERVE, to the first free square of the coach's own end zone (home x 0, away x 25) in y
+     * order; the coach's view (mirrored for away). random_agent.rs illegal_substitution_setup.
+     */
+    private Object[] illegalSubstitutionSetup(Game game) {
+        FieldModel fm = game.getFieldModel();
+        boolean home = game.isHomePlaying();
+        Team team = home ? game.getTeamHome() : game.getTeamAway();
+        Player<?> reserve = null;
+        for (Player<?> p : team.getPlayers()) {
+            PlayerState ps = fm.getPlayerState(p);
+            if (ps != null && ps.getBase() == PlayerState.RESERVE) {
+                reserve = p;
+                break;
+            }
+        }
+        if (reserve == null) {
+            return null;
+        }
+        int x = home ? 0 : 25;
+        for (int y = 0; y < 15; y++) {
+            FieldCoordinate c = new FieldCoordinate(x, y);
+            if (fm.getPlayer(c) == null) {
+                return new Object[] { reserve.getId(), home ? c : c.transform() };
+            }
+        }
+        return null;
     }
 
     /**

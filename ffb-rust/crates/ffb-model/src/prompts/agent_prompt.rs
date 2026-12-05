@@ -388,6 +388,13 @@ pub enum AgentPrompt {
         team_id: String,
         target_coord: Option<FieldCoordinate>,
     },
+    /// bb2016 Illegal Substitution (StepPlayCard, TurnMode ILLEGAL_SUBSTITUTION): the coach may
+    /// set up one reserve in his end zone (CLIENT_SETUP_PLAYER = `Action::PlacePlayer`, coach's
+    /// view) and ends with CLIENT_END_TURN (`Action::EndTurn`). `placed` once a player is chosen.
+    IllegalSubstitution {
+        team_id: String,
+        placed: bool,
+    },
     Journeymen {
         team_id: String,
         count: i32,
