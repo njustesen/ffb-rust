@@ -34,26 +34,23 @@ impl TalkHandlerInjuryTest {
     ///
     /// Java calls `lastingInjury.getName()` unconditionally (no null-check), so a `None`
     /// attribute here mirrors that latent NPE via `.expect(...)`.
-    pub fn apply_injury(&self, game: &mut Game, player_id: &str, attribute: Option<InjuryAttribute>) -> Vec<String> {
-        let attr = attribute.expect("Java calls lastingInjury.getName() unconditionally here too");
+    /// Java `applyInjury` (TalkHandlerInjuryTest.java): `player.addLastingInjury(lastingInjury)`,
+    /// `player.updatePosition(player.getPosition(), true, rules, gameId)` (stats from the position
+    /// with the lasting injuries applied), then `sendAddPlayer` + `sendPlayerTalk` (the dispatch's).
+    /// An unknown attribute is Java's null injury: `updatePosition` throws on it (`Err`).
+    pub fn apply_injury(&self, game: &mut Game, player_id: &str, attribute: Option<InjuryAttribute>) -> Result<Vec<String>, String> {
+        let attr = attribute.ok_or("lastingInjury is null (NullPointerException in Java)")?;
         let (kind, name) = TalkHandlerInjury::resolve_lasting_injury(game, attr);
-
-        // Java: `player.addLastingInjury(lastingInjury)`.
-        if let Some(player) = game.player_mut(player_id) {
-            player.stat_injuries.push(kind);
-        }
-
-        // Java: `player.updatePosition(player.getPosition(), true, game.getRules(), game.getId())`
-        // — recalculates stats from position + lasting injuries via StatsMechanic. ffb-server
-        // has no dependency on ffb-mechanics yet, so the recalculation itself is unwired.
-        Self::update_position_stats(game, player_id);
-
-        let player_name = game.player(player_id).map(|p| p.name.clone()).unwrap_or_default();
-        vec![format!("Player {player_name} suffers injury {name}.")]
-    }
-
-    fn update_position_stats(_game: &mut Game, _player_id: &str) {
-        todo!("FINISH_BACKLOG R5.8: needs RosterPlayer::update_position (stat recalculation via StatsMechanic) wiring — ffb-server has no dependency on ffb-mechanics yet")
+        let rules = game.rules;
+        let team = if game.team_home.player(player_id).is_some() { &mut game.team_home } else { &mut game.team_away };
+        let Team { players, roster, .. } = team;
+        let player = players.iter_mut().find(|p| p.id == player_id).ok_or("no such player")?;
+        player.lasting_injuries.push(Some(kind));
+        player.stat_injuries.push(kind);
+        let position_id = player.position_id.clone();
+        let position = roster.as_deref_mut().and_then(|r| r.position_mut(&position_id));
+        player.update_position_with_stats(rules, position)?;
+        Ok(vec![format!("Player {} suffers injury {name}.", player.name)])
     }
 }
 
@@ -89,27 +86,34 @@ mod tests {
         }
     }
 
+    /// Java: a null injury makes `updatePosition` throw; the handler fails.
     #[test]
-    #[should_panic(expected = "Java calls lastingInjury.getName")]
-    fn apply_injury_without_attribute_panics_like_java_npe() {
+    fn apply_injury_without_attribute_fails_like_java() {
         let h = TalkHandlerInjuryTest::new();
         let home = make_team("home", vec![make_player("p1", 1)]);
         let mut game = Game::new(home, make_team("away", vec![]), Rules::Bb2025);
-        let _ = h.apply_injury(&mut game, "p1", None);
+        assert!(h.apply_injury(&mut game, "p1", None).is_err());
     }
 
+    /// TalkHandlerInjuryTest.applyInjury: the lasting injury is added and `updatePosition`
+    /// recomputes the stats from the position (MA 6 -> 5 for a -MA injury).
     #[test]
-    #[should_panic(expected = "FINISH_BACKLOG R5.8: needs RosterPlayer::update_position")]
-    fn apply_injury_with_attribute_hits_unwired_stats_recalculation() {
-        // The `SeriousInjuryFactory::for_attribute` lookup is wired up (see
-        // `talk_handler_injury.rs::resolve_lasting_injury`); this now panics further
-        // down, in `update_position_stats`, which still needs `RosterPlayer::update_position`
-        // (StatsMechanic wiring) — out of scope for this fix (ffb-server has no
-        // dependency on ffb-mechanics yet).
+    fn apply_injury_adds_the_injury_and_recomputes_the_stats() {
         let h = TalkHandlerInjuryTest::new();
-        let home = make_team("home", vec![make_player("p1", 1)]);
+        let mut home = make_team("home", vec![make_player("p1", 1)]);
+        home.roster = Some(Box::new(ffb_model::model::roster::Roster {
+            positions: vec![ffb_model::model::roster_position::RosterPosition {
+                id: "lineman".into(), movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
         let mut game = Game::new(home, make_team("away", vec![]), Rules::Bb2025);
-        let _ = h.apply_injury(&mut game, "p1", Some(InjuryAttribute::NI));
+        let info = h.apply_injury(&mut game, "p1", Some(InjuryAttribute::MA)).unwrap();
+        let p = game.team_home.player("p1").unwrap();
+        assert_eq!(p.movement, 5);
+        assert_eq!(p.lasting_injuries.len(), 1);
+        assert!(info[0].starts_with("Player Player1 suffers injury"));
     }
 
     #[test]

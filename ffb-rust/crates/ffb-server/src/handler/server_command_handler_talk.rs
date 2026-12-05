@@ -98,7 +98,14 @@ impl ServerCommandHandlerTalk {
         let active_games = active_games(&gc);
         if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
             let mut cooldowns = std::mem::take(&mut gs.spectator_cooldown_time);
-            let handled = gs.get_game_mut().and_then(|game| {
+            // The game and, once the engine runs, its dice (Java gameState.getDiceRoller()).
+            let (game, rng) = if gs.driver.is_some() {
+                let d = gs.driver.as_mut().expect("checked");
+                (Some(&mut d.game), Some(&mut d.rng))
+            } else {
+                (gs.get_game_mut(), None)
+            };
+            let handled = game.and_then(|game| {
                 let mut ctx = TalkContext {
                     session_manager: &sm,
                     game_id,
@@ -113,6 +120,7 @@ impl ServerCommandHandlerTalk {
                     now_millis: ffb_engine::util::util_server_timer::now_millis(),
                     sent: Vec::new(),
                     sync: false,
+                    rng,
                 };
                 let handled = handle_talk(&self.handlers, &mut ctx, talk);
                 handled.map(|sync| (sync, ctx.sent))

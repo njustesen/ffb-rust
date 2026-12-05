@@ -60,6 +60,8 @@ pub struct TalkContext<'a> {
     pub sent: Vec<TalkSend>,
     /// The handler called `UtilServerGame.syncGameModel` itself.
     pub sync: bool,
+    /// Java `gameState.getDiceRoller()`: the engine's dice (`None` before the game starts).
+    pub rng: Option<&'a mut ffb_model::util::rng::GameRng>,
 }
 
 /// One concrete Java `TalkHandler`.
@@ -149,7 +151,51 @@ pub fn handlers() -> Vec<Box<dyn TalkCommand>> {
         Box::new(TeamCommand::live_identity_ctx("/turn_mode", 0, turn_mode).without_own_sync()),
         // TalkHandlerPlayingLive has no Test twin.
         Box::new(TeamCommand::live_per_team("/playing", 0, playing).without_own_sync()),
+        Box::new(TeamCommand::test_ctx("/box", 2, box_players)),
+        Box::new(TeamCommand::live_per_team_ctx("/box", 2, box_players)),
+        // Injury: the Test twin adds a lasting injury, the Live twin edits the player result.
+        Box::new(TeamCommand::test_ctx("/injury", 2, injury_test).without_own_sync()),
+        Box::new(TeamCommand::live_per_team_ctx("/injury", 2, injury_live).without_own_sync()),
     ]
+}
+
+/// Java `TalkHandlerBox.handle`: `putPlayerIntoBox` per named player (a Serious Injury rolled
+/// on the game's dice); the handler syncs.
+fn box_players(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
+    let Some(rng) = ctx.rng.as_deref_mut() else { return };
+    let handler = super::talk_handler_box_test::TalkHandlerBoxTest::new();
+    for info in handler.handle(ctx.game, rng, commands, team) {
+        ctx.sent.push(TalkSend::PlayerTalk(info));
+    }
+}
+
+/// Java `TalkHandlerInjury.handle` with `TalkHandlerInjuryTest.applyInjury`: per player, the
+/// injury added and the stats recomputed, then `sendAddPlayer` + `sendPlayerTalk`.
+fn injury_test(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
+    let handler = super::talk_handler_injury_test::TalkHandlerInjuryTest::new();
+    let home = ctx.game.team_home.id == team.id;
+    for (player_id, attribute) in handler.handle(team, commands) {
+        match handler.apply_injury(ctx.game, &player_id, attribute) {
+            Ok(infos) => {
+                ctx.sent.push(TalkSend::AddPlayer { home, player_id: player_id.clone() });
+                infos.into_iter().for_each(|info| ctx.sent.push(TalkSend::PlayerTalk(info)));
+            }
+            // Java's exception ends the handler.
+            Err(_) => return,
+        }
+    }
+}
+
+/// Java `TalkHandlerInjuryLive.applyInjury`: per player, the serious injury (or its decay, or
+/// both removed), then `sendAddPlayer` and the talk when there is one.
+fn injury_live(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
+    let handler = super::talk_handler_injury_live::TalkHandlerInjuryLive::new();
+    let home = ctx.game.team_home.id == team.id;
+    for (player_id, attribute) in handler.handle(team, commands) {
+        let infos = handler.apply_injury(ctx.game, &player_id, attribute);
+        ctx.sent.push(TalkSend::AddPlayer { home, player_id: player_id.clone() });
+        infos.into_iter().for_each(|info| ctx.sent.push(TalkSend::PlayerTalk(info)));
+    }
 }
 
 /// Java `TalkHandlerOption`: `super("/option", 1, PLAYER, TEST_GAME)`; `sendPlayerTalk`, then
@@ -220,7 +266,7 @@ mod tests {
         let mut ctx = TalkContext {
             session_manager: sm, game_id: 7, session, game, server_test_mode: false,
             spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
-            now_millis: 0, sent: vec![], sync: false,
+            now_millis: 0, sent: vec![], sync: false, rng: None,
         };
         let handled = handle_talk(&handlers(), &mut ctx, text);
         (handled, ctx.sent)
@@ -286,6 +332,36 @@ mod tests {
         assert_eq!(sent, vec![TalkSend::PlayerTalk("Set player Hank to coordinate (7,7).".into())]);
         let (_, sent) = talk(&sm, &mut game, 1, "/set_player 1 99 99");
         assert_eq!(sent, vec![TalkSend::PlayerTalk("Coordinate (99,99) is not on the pitch.".into())]);
+    }
+
+    /// TalkHandlerBox (`putPlayerIntoBox`): the player goes to the KO box, everyone is told,
+    /// the handler syncs; without the engine's dice (game not started) nothing happens.
+    #[test]
+    fn box_puts_the_player_into_the_box() {
+        let (sm, mut game) = fixture();
+        let mut rng = ffb_model::util::rng::GameRng::new(1);
+        let mut cooldowns = HashMap::new();
+        let mut ctx = TalkContext {
+            session_manager: &sm, game_id: 7, session: 1, game: &mut game, server_test_mode: false,
+            spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
+            now_millis: 0, sent: vec![], sync: false, rng: Some(&mut rng),
+        };
+        assert_eq!(handle_talk(&handlers(), &mut ctx, "/box ko 1"), Some(true));
+        assert_eq!(ctx.sent, vec![TalkSend::PlayerTalk("Player Hank moved into box Knocked Out.".into())]);
+        assert_eq!(game.field_model.player_state("h1").unwrap().base(), ffb_model::enums::PS_KNOCKED_OUT);
+        assert!(game.field_model.player_coordinate("h1").unwrap().is_box_coordinate());
+    }
+
+    /// TalkHandlerInjuryLive (decorating adapter, STATE_EDIT spectator): the first injury goes
+    /// to the player result's serious injury; the player is sent, then the talk.
+    #[test]
+    fn injury_live_sets_the_serious_injury() {
+        let (sm, mut game) = fixture();
+        let (handled, sent) = talk(&sm, &mut game, 3, "/injury_home ni 1");
+        assert_eq!(handled, Some(true));
+        assert_eq!(sent[0], TalkSend::AddPlayer { home: true, player_id: "h1".into() });
+        assert!(matches!(&sent[1], TalkSend::PlayerTalk(t) if t.starts_with("Player Hank suffers a injury: ")));
+        assert!(game.game_result.team_result(true).player_result("h1").unwrap().serious_injury.is_some());
     }
 
     /// TalkHandlerReRoll: clamped to 0..9, no talk; the Test form syncs nothing itself.

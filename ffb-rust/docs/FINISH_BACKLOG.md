@@ -804,9 +804,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     `GameOptionIdFactory.forName` was a stub that accepted any string; ported 1:1 (ids ignoring
     case, then the 13 old FUMBBL names, else null). `/option` stored the raw string; Java builds
     the option with `GameOptionFactory`, sets the value and goes through `addOption` (mutual
-    exclusions), then syncs once the game has started (fixed, test). **Left:** Box, Injury,
-    Card (the model's `Card` has no short name for `forShortName`), Prayer, Roll (needs the
-    dice roller's test rolls, R5.9), Redeploy, ResetState.
+    exclusions), then syncs once the game has started (fixed, test). **Fourth chunk:** Box
+    (Test / Live; the Serious Injury rolled on the engine's dice, lent through the context) and
+    Injury (Test / Live). The `todo!` in `talk_handler_injury_test.rs` is gone: Java's
+    `updatePosition(position, true, ...)` is the model's `update_position_with_stats` with the
+    team roster's position (test: a -MA injury takes MA 6 to 5); a null injury fails as Java's
+    NPE does. Tests: `/box ko`, Live `/injury_home ni`. 52 of Java's 65 handlers wired.
+    **Left:** Card (the model's `Card` has no short name for `forShortName`), Prayer, Roll
+    (the dice roller's test rolls, R5.9), Redeploy, ResetState.
 - [ ] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
   seed).
 - [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved
