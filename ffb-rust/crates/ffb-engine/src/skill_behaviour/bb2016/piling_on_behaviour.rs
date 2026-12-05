@@ -45,7 +45,7 @@ impl PilingOnBehaviour {
     /// The step modifier is a stub until `StepDropFallingPlayersHookState` is available.
     pub fn register_into(registry: &mut SkillRegistry) {
         let sb = SbContainer::new();
-        // No step modifier registered yet — full logic deferred to hook infra.
+        // Piling On runs inline in step/action/block/step_drop_falling_players.rs.
         registry.register(SkillId::PilingOn, sb);
     }
 }

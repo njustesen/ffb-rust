@@ -16,7 +16,7 @@ use super::framework::{Step, StepOutcome, StepAction, StepId, StepParameter, Seq
 
 // ── NoOpStep ─────────────────────────────────────────────────────────────────
 
-/// Fallback for StepId variants not yet wired to a concrete struct.
+/// Fallback for a StepId with no concrete struct (no variant reaches it today).
 /// Returns `next()` immediately without doing anything.
 struct NoOpStep(StepId);
 

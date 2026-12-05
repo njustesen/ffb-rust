@@ -8,7 +8,7 @@
 /// (SneakyGit's BB2025 `SneakyGitEjectPlayerModifier`, which may change the ejected
 /// player's state to BANNED/KNOCKED_OUT and set the send-to-box reason/turn/half) must
 /// land on `game` before `UtilBox.putPlayerIntoBox` runs.
-/// `UtilServerGame.updatePlayerStateDependentProperties` is deferred.
+/// `UtilServerGame.updatePlayerStateDependentProperties` runs after the box move.
 use ffb_model::events::GameEvent;
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;

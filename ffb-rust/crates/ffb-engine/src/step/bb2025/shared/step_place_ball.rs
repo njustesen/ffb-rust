@@ -21,7 +21,7 @@ fn set_turn_mode(game: &mut Game, turn_mode: ffb_model::enums::TurnMode) {
 
 /// 1:1 translation of com.fumbbl.ffb.server.step.bb2025.shared.StepPlaceBall.
 /// Places the ball at a player/coordinate; handles the Safe Pair of Hands skill dialog.
-/// The dialog (Phase::Select/Place) is not yet fully ported — skill use auto-declines.
+/// The skill-use dialog is shown and answered (UseSkill arm).
 pub struct StepPlaceBall {
     /// Java: playerId
     pub player_id: Option<String>,

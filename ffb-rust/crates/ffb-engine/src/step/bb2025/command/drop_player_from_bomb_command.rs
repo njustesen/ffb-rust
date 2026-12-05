@@ -31,7 +31,6 @@ impl DeferredCommand for DropPlayerFromBombCommand {
 
     fn execute(&self, game: &mut Game, rng: &mut ffb_model::util::rng::GameRng) -> Vec<StepParameter> {
         // Java: UtilServerInjury.dropPlayer(step, player, apothecaryMode, eligibleForSafePairOfHands)
-        // apothecary_mode deferred — dialog infra needed.
         // MUST be the rng-aware entry point: Java's dropPlayer rolls a full InjuryTypeBallAndChain
         // injury when the dropped player has placedProneCausesInjuryRoll (a goblin Fanatic caught
         // in a bomb blast). The rng-less drop_player silently skips that roll — goblin bb2016

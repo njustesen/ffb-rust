@@ -19,7 +19,7 @@ use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 ///    b. If re-roll accepted (re-rolled action == CHOMP): use re-roll or return (no further roll).
 ///    c. Roll d6; minimum_roll = 3.
 ///    d. On success: `game.fieldModel.addChomp(attacker, defender)` → keeps GOTO_LABEL.
-///    e. On failure: if not yet re-rolled, ask for re-roll (TODO). If re-roll available → `CONTINUE`.
+///    e. On failure: if not re-rolled yet, ask for a re-roll. If one is available → `CONTINUE`.
 ///
 /// `game.field_model.add_chomp` wired; re-roll wired via util_server_re_roll;
 /// `actingPlayer.standing_up` guard wired.

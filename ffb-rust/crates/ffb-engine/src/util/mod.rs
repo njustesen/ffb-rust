@@ -1,5 +1,5 @@
 // Utility helpers — partial 1:1 translations of com.fumbbl.ffb.server.util.*
-// and mechanic calculator stubs. Most are TODO placeholders; see TRANSLATION_TRACKER.md.
+// and mechanic calculators; see TRANSLATION_TRACKER.md.
 
 pub mod rng;
 pub mod agility_calc;

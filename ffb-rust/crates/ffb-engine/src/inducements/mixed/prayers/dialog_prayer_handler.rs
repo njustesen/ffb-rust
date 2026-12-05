@@ -1,6 +1,7 @@
 /// 1:1 translation of `com.fumbbl.ffb.server.inducements.mixed.prayers.DialogPrayerHandler`.
 /// Abstract handler for prayers that require a coach dialog before taking effect.
-/// client-only: dialog system not yet ported.
+/// The edition prayer handlers carry the dialogs (e.g. bb2020 knuckle_dusters_handler); nothing
+/// builds this type.
 use ffb_model::model::game::Game;
 use crate::prayer_state::PrayerState;
 

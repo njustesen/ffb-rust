@@ -17,7 +17,7 @@ use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
 ///
 /// After scatter: clears the range ruler, then publishes `CatchScatterThrowInMode` +
 /// `ThrowInCoordinate` (out-of-bounds) or `BombOutOfBounds` (bomb OOB).
-/// Reports (`ReportPassDeviate` / `ReportScatterBall`) and animations are not yet translated.
+/// Reports `ReportPassDeviate` / `ReportScatterBall`; the animation is the client's.
 pub struct StepMissedPass {
     /// Java: `passDeviates` — true when the pass rolled Deviate (d8 direction + d6 distance).
     pub pass_deviates: bool,

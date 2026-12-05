@@ -1,7 +1,7 @@
 /// 1:1 translation of com.fumbbl.ffb.server.skillbehaviour.bb2020.PilingOnBehaviour.
 ///
 /// PilingOn also exists in BB2020 (inherited from BB2016). The step modifier hooks into
-/// StepDropFallingPlayers. Full logic is deferred until StepDropFallingPlayersHookState is ported.
+/// StepDropFallingPlayers; that logic runs inline in step/action/block/step_drop_falling_players.rs.
 use crate::model::skill_behaviour::SkillBehaviour as SbContainer;
 use crate::skill_behaviour::registry::SkillRegistry;
 use ffb_model::enums::SkillId;
@@ -12,7 +12,7 @@ impl PilingOnBehaviour {
     pub fn new() -> Self { Self }
 
     /// Register PilingOn into the BB2020 skill registry.
-    /// No step modifier yet — full logic deferred until StepDropFallingPlayersHookState is ported.
+    /// No step modifier: the Piling On logic runs inline in step_drop_falling_players.rs.
     pub fn register_into(registry: &mut SkillRegistry) {
         let sb = SbContainer::new();
         registry.register(SkillId::PilingOn, sb);

@@ -46,7 +46,7 @@ impl StepModifierTrait for StandFirmStepModifier {
     /// 2. Auto NOT stand-firm if no tacklezones (out of play).
     /// 3. Auto NOT stand-firm if Blitz + cancelling skill (Juggernaut) from different team.
     /// 4. If defender has StandFirm and standing_firm map defaults to true:
-    ///    - If decision not yet made: headless → auto-decline (false).
+    ///    - If no decision yet: show the skill-use dialog and wait.
     ///    - If standing firm: cancel the push (do_push=true, clear stack).
     /// Returns true if standing firm resolved the push; false otherwise.
     fn handle_execute_step(

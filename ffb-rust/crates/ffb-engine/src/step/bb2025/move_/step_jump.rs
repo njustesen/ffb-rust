@@ -26,7 +26,6 @@ use crate::util::util_server_player_move::UtilServerPlayerMove;
 /// Init params: GOTO_LABEL_ON_FAILURE (mandatory), MOVE_START (optional).
 ///
 /// Re-roll: TRR offered via ReRollOffer prompt on first failure.
-/// (Skill re-roll for JUMP not yet in the reroll-property mapping.)
 ///
 /// canStillJump (JumpMechanic) is wired; minimum roll uses player agility (BB2025: ag + modifiers).
 /// DiceInterpreter.is_skill_roll_successful used for success check.

@@ -1,6 +1,7 @@
 /// 1:1 translation of `com.fumbbl.ffb.server.util.UtilServerReRoll`.
 ///
-/// Java delegates to `RollMechanic.useReRoll` / `askForReRollIfAvailable` (deferred — require IStep).
+/// Java delegates to `RollMechanic.useReRoll` / `askForReRollIfAvailable`; those are in
+/// step/util_server_re_roll.rs.
 /// The availability checks delegate to the edition's `RollMechanic`.
 use ffb_model::model::game::Game;
 use ffb_model::model::player::Player;

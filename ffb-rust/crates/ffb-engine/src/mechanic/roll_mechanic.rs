@@ -3,7 +3,7 @@
 /// Java abstract class → Rust trait. Concrete edition implementations:
 ///   bb2016::RollMechanic, bb2020::RollMechanic, bb2025::RollMechanic.
 ///
-/// Deferred: use_re_roll, ask_for_re_roll_if_available (require IStep / dialog infra).
+/// use_re_roll / ask_for_re_roll_if_available live in step/util_server_re_roll.rs.
 use ffb_mechanics::mechanics::InjuryOutcome;
 use ffb_model::enums::{
     PlayerState, ReRollProperty, SeriousInjuryKind, SkillId, TurnMode,

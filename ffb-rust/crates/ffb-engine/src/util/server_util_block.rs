@@ -21,8 +21,7 @@ impl ServerUtilBlock {
     ///
     /// Clears dice decorations and rebuilds them based on the acting player's action
     /// and adjacent blockable opponents. Uses ServerUtilPlayer::find_block_strength for
-    /// per-target assist counting (Guard skill not yet handled — assistsBlocksInTacklezones
-    /// branch headless).
+    /// per-target assist counting (Guard is handled in server_util_player.rs).
     ///
     /// client-only: TurnMode::force_dice_decoration_update — dice decorations are client-side display only;
     /// headless always uses the conservative path (decorations not rebuilt).

@@ -2,7 +2,7 @@
 ///
 /// Resolves the Master Chef inducement: rolls 3d6 per chef, counts successes (> 3),
 /// steals that many rerolls from the opponent, and registers leader players for
-/// both teams (stub — `setLeaders` not yet wired).
+/// both teams (Rust reads the Leader property live in the state mechanic instead).
 ///
 /// Guard: only fires when `game.half < 3 && game.firstTurnOfHalf()`.
 /// Java `Game.firstTurnOfHalf()` == `turnDataHome.getTurnNr() == 0 && turnDataAway.getTurnNr() == 0`

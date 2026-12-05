@@ -188,8 +188,7 @@ impl UtilServerGame {
     /// `grantsSingleUseTeamRerollWhenOnPitch` skill property (and an unused
     /// instance of it), then writes the count to `turn_data.single_use_rerolls`.
     ///
-    /// NOTE: the property check requires `NamedProperties` not yet in ffb-model.
-    /// The stub always yields 0; correct once NamedProperties is added.
+    /// Counts players with GRANTS_SINGLE_USE_TEAM_REROLL_WHEN_ON_PITCH.
     pub fn update_single_use_rerolls(
         turn_data: &mut TurnData,
         team: &Team,

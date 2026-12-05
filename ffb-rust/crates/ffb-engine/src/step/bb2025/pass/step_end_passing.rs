@@ -20,7 +20,7 @@ use crate::step::generator::bb2025::pass::{Pass, PassParams};
 /// to the correct continuation:
 ///
 ///  • EndPlayerAction + bomb → EndPlayerAction generator (feeding_allowed=true, end_player_action=true, end_turn).
-///  • BloodLust action       → Move generator (not yet fully wired — ActingPlayer.suffering_blood_lust not translated).
+///  • BloodLust action       → Move generator (ActingPlayer.suffering_blood_lust).
 ///  • Bomb turn              → Bomb generator.
 ///  • Animosity re-try       → Pass generator.
 ///  • Otherwise: compute SPP (completions/catches — TODO: SppMechanic), determine whether

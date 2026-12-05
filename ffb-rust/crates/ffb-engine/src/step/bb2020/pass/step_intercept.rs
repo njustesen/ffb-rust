@@ -178,8 +178,6 @@ impl StepIntercept {
     /// Java: intercept(pInterceptor, passState) — rolls agility, checks modifiers.
     ///
     /// Returns `true` on success, `false` on failure.
-    /// Note: re-roll handling (skill re-rolls / team re-rolls) is not yet translated;
-    /// this is a single-roll implementation.
     /// Returns `(successful, easy_intercept)`. BB2020 needs the second half: there a successful
     /// roll is a DEFLECTION, and only an *easy* intercept is an outright catch.
     fn intercept(

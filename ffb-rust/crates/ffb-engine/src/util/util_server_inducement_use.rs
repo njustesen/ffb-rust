@@ -14,8 +14,7 @@
 //   use_one(value, already_used) -> bool                     — convenience wrapper
 //
 // The two-arg overload that resolves the correct InducementSet from a Game + Team
-// is left as a stub because InducementSet and TurnData.inducement_set are not yet
-// modelled in this version.
+// is not here: live code uses InducementSet::use_one_of (ffb-model).
 
 pub struct UtilServerInducementUse;
 
