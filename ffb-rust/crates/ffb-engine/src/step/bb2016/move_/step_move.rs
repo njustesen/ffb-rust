@@ -90,6 +90,9 @@ impl StepMove {
             .map(|s| s.is_rooted())
             .unwrap_or(false);
 
+        // BACKLOG E7 (FINISH_BACKLOG R2.2): PlayerMoved once per square entered, as the bb2020 /
+        // bb2025 twins raise it -- bb2016 games carried no movement event at all.
+        let mut moved_event = None;
         if !is_rooted {
             let jumping = game.acting_player.jumping;
 
@@ -119,6 +122,10 @@ impl StepMove {
                     false
                 };
                 game.field_model.set_player_coordinate(player_id, coordinate_to);
+                moved_event = Some(ffb_model::events::GameEvent::PlayerMoved {
+                    player_id: player_id.clone(),
+                    coord: coordinate_to,
+                });
 
                 // Java: if (ballPositionUpdated) { playerResult.setRushing(rushing + deltaX) }
                 if ball_position_updated {
@@ -150,7 +157,10 @@ impl StepMove {
             // client-only: setSound(actingPlayer.isDodging() ? SoundId.DODGE : SoundId.STEP)
         }
 
-        StepOutcome::next()
+        match moved_event {
+            Some(ev) => StepOutcome::next().with_event(ev),
+            None => StepOutcome::next(),
+        }
     }
 }
 
@@ -196,9 +206,11 @@ mod tests {
         let mut step = StepMove::new();
         step.coordinate_from = Some(from);
         step.coordinate_to = Some(to);
-        step.start(&mut game, &mut GameRng::new(0));
+        let out = step.start(&mut game, &mut GameRng::new(0));
         let pos = game.field_model.player_coordinate("p1");
         assert_eq!(pos, Some(to));
+        // BACKLOG E7: one PlayerMoved per square entered, as the bb2020 / bb2025 twins.
+        assert_eq!(out.events, vec![ffb_model::events::GameEvent::PlayerMoved { player_id: "p1".into(), coord: to }]);
     }
 
     #[test]
