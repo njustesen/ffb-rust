@@ -227,8 +227,9 @@ mod tests {
         let before = rng.call_count;
         let out = step.start(&mut game, &mut rng);
         assert!(rng.call_count > before, "the consumed re-roll must draw a fresh negatrait d6");
-        assert!(out.events.iter().any(|e| matches!(e, GameEvent::ConfusionRoll { .. })),
-            "the fresh roll reports a ConfusionRoll");
+        let _ = out;
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::CONFUSION_ROLL),
+            "the fresh roll reports a ConfusionRoll (the driver bridges it to the event)");
     }
 
     #[test]
@@ -246,7 +247,9 @@ mod tests {
 
     /// Java `UnchannelledFuryBehaviour` reports EVERY confusion roll, pass or fail. Rust emitted
     /// only the event, which is why the matrix census counted 377,161 `confusionRoll` events
-    /// against 373,269 reports — the difference was exactly the Unchannelled Fury rolls.
+    /// against 373,269 reports — the difference was exactly the Unchannelled Fury rolls. Since
+    /// FINISH_BACKLOG R2.2b the event is bridged from the report, so every roll is reported and
+    /// the step raises no event of its own.
     #[test]
     fn every_unchannelled_fury_roll_is_reported_not_just_evented() {
         use ffb_model::report::report_id::ReportId;
@@ -256,12 +259,8 @@ mod tests {
             game.acting_player.player_action = Some(PlayerAction::Block);
             let mut step = StepUnchannelledFury::new("fail");
             let out = step.start(&mut game, &mut GameRng::new(seed));
-            let evented = out.events.iter().any(|e| matches!(e, GameEvent::ConfusionRoll { .. }));
-            let reported = game.report_list.has_report(ReportId::CONFUSION_ROLL);
-            assert_eq!(
-                evented, reported,
-                "seed {seed}: the roll must reach both streams or neither, never only the event",
-            );
+            assert!(game.report_list.has_report(ReportId::CONFUSION_ROLL), "seed {seed}");
+            assert!(!out.events.iter().any(|e| matches!(e, GameEvent::ConfusionRoll { .. })), "seed {seed}");
         }
     }
 
@@ -277,8 +276,7 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(5));
         // If roll ≥ 2 → NextStep
         if out.action == StepAction::NextStep {
-            let event_found = out.events.iter().any(|e| matches!(e, GameEvent::ConfusionRoll { .. }));
-            assert!(event_found);
+            assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::CONFUSION_ROLL));
         } else {
             // Low roll → goto failure
             assert_eq!(out.action, StepAction::GotoLabel);

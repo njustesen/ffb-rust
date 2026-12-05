@@ -30,6 +30,9 @@ pub const PAIRS: &[(&str, &str)] = &[
     ("chainsawRoll", "chainsawRoll"),
     ("cheeringFans", "cheeringFans"),
     ("coinThrow", "coinThrow"),
+    // R2.2b: bridged from every report (Take Root and Animal Savagery had no event; the no-roll
+    // re-entry after a declined re-roll invented one).
+    ("confusionRoll", "confusionRoll"),
     ("dodgySnackRoll", "dodgySnackRoll"),
     ("escapeRoll", "escapeRoll"),
     ("foul", "foul"),
@@ -83,7 +86,6 @@ pub const NOT_PAIRED: &[(&str, &str)] = &[
     // Not 1:1 by design: the event is one per block ACTION (the coverage census counts block
     // actions with it); Java writes ReportBlock on every roll, re-rolls included.
     ("block", "one event per block action; Java reports every roll"),
-    ("confusionRoll", "R2.2b"),
     ("pushback", "R2.2b"), ("regenerationRoll", "R2.2b"), ("rightStuffRoll", "R2.2b"),
     ("scatterPlayer", "R2.2b"), ("secretWeaponBan", "R2.2b"),
 ("spellEffectRoll", "R2.2b"), ("winningsRoll", "R2.2b"),

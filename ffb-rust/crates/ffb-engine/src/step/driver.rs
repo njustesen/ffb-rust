@@ -1455,6 +1455,19 @@ impl DriverGameState {
                         }
                     }
                 }
+                ReportId::CONFUSION_ROLL => {
+                    // FINISH_BACKLOG R2.2b: one ConfusionRoll event per ReportConfusionRoll (Bone
+                    // Head, Really Stupid, Wild Animal, Take Root, Unchannelled Fury, Animal
+                    // Savagery -- Java's one report id). The behaviours' hand-built events missed
+                    // Take Root and Animal Savagery and invented one on the no-roll re-entry.
+                    if let Some(r) = any.downcast_ref::<ffb_model::report::report_confusion_roll::ReportConfusionRoll>() {
+                        out.push(GameEvent::ConfusionRoll {
+                            player_id: r.base.player_id.clone().unwrap_or_default(),
+                            roll: r.base.roll,
+                            confused: !r.base.successful,
+                        });
+                    }
+                }
                 ReportId::LOOK_INTO_MY_EYES_ROLL => {
                     if let Some(r) = any.downcast_ref::<ReportLookIntoMyEyesRoll>() {
                         out.push(GameEvent::LookIntoMyEyesRoll {
@@ -2104,6 +2117,21 @@ mod tests {
         let evs = gs.apply(TeamSide::Home, Action::EndTurn).unwrap_or_default();
         let n = evs.iter().filter(|e| matches!(e, GameEvent::InterceptionRoll { .. })).count();
         assert_eq!(n, 2, "{evs:?}");
+    }
+
+    /// R2.2b: one ConfusionRoll event per ReportConfusionRoll, Take Root's included (it had none).
+    #[test]
+    fn every_confusion_report_becomes_one_event() {
+        use ffb_model::report::report_confusion_roll::ReportConfusionRoll;
+        let mut gs = new_game(1);
+        gs.reports_evented = gs.game.report_list.size();
+        gs.game.report_list.add(ReportConfusionRoll::new(Some("home_03".into()), false, 1, 2, false, Some("Take Root".into())));
+        gs.game.report_list.add(ReportConfusionRoll::new(Some("home_03".into()), true, 5, 2, true, Some("Take Root".into())));
+        let evs = gs.drain_report_events();
+        assert_eq!(evs, vec![
+            GameEvent::ConfusionRoll { player_id: "home_03".into(), roll: 1, confused: true },
+            GameEvent::ConfusionRoll { player_id: "home_03".into(), roll: 5, confused: false },
+        ]);
     }
 
     /// R2.2b: one ArgueTheCall event per argue report, whichever step wrote it (Java writes

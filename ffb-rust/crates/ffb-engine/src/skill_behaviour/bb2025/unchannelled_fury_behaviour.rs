@@ -193,10 +193,10 @@ impl StepUnchannelledFuryState {
             uf_re_rolled,
             Some(SkillId::UnchannelledFury.category_and_name_for(game.rules).1.to_string()),
         ));
-        let event = GameEvent::ConfusionRoll { player_id: player_id.clone(), roll, confused: !successful };
+        // The ConfusionRoll event is bridged from this report by the driver (FINISH_BACKLOG R2.2b).
 
         if successful {
-            return StepOutcome::next().with_event(event);
+            return StepOutcome::next();
         }
 
         // Java: failed roll — check for re-roll
@@ -204,7 +204,7 @@ impl StepUnchannelledFuryState {
             if let Some(prompt) = ask_for_reroll_if_available(game, "UNCHANNELLED_FURY", min_roll, false) {
                 self.re_rolled_action = Some("UNCHANNELLED_FURY".into());
                 self.re_roll_source = Some("TRR".into());
-                return StepOutcome::cont().with_event(event).with_prompt(prompt);
+                return StepOutcome::cont().with_prompt(prompt);
             }
         }
 
@@ -214,11 +214,11 @@ impl StepUnchannelledFuryState {
         {
             // Java: showDialog(DialogSkillUseParameter(actingPlayer, furyOfTheBloodGod, 0)).
             Self::show_fury_dialog(game, &player_id);
-            return StepOutcome::cont().with_event(event).with_prompt(Self::fury_prompt(&player_id));
+            return StepOutcome::cont().with_prompt(Self::fury_prompt(&player_id));
         }
 
         cancel_unchannelled_fury_action(game, &player_id, bb2025);
-        self.goto_failure(&player_id).with_event(event)
+        self.goto_failure(&player_id)
     }
 
     /// Java: `UtilServerDialog.showDialog(step.getGameState(), new DialogSkillUseParameter(

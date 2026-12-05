@@ -175,11 +175,9 @@ impl StepModifierTrait for WildAnimalStepModifier {
             // ReportConfusionRoll lives inside `if (doRoll)`, so a declined (or unusable) re-roll
             // writes NO report. Rust wrote a fabricated roll-1 reRolled report here (bb2016
             // norse_vs_chaos seed 1, every declined Wild Animal re-roll).
-            let confusion_event = GameEvent::ConfusionRoll { player_id: player_id.clone(), roll: 1, confused: true };
             cancel_wild_animal_bb2016(game, &player_id);
             state.outcome = Some(
                 StepOutcome::goto(&state.goto_label_on_failure)
-                    .with_event(confusion_event)
                     .publish(StepParameter::EndPlayerAction(true))
             );
             return false;
@@ -221,28 +219,25 @@ impl StepModifierTrait for WildAnimalStepModifier {
             re_rolled,
             Some(SkillId::WildAnimal.category_and_name_for(game.rules).1.to_string()),
         ));
-        let confusion_event = GameEvent::ConfusionRoll { player_id: player_id.clone(), roll, confused: !successful };
 
         if successful {
-            state.outcome = Some(StepOutcome::next().with_event(confusion_event));
+            state.outcome = Some(StepOutcome::next());
         } else if state.re_rolled_action.is_none() {
             if let Some(prompt) = ask_for_reroll_if_available(game, "WILD_ANIMAL", min_roll, false) {
                 state.updated_re_rolled_action = Some("WILD_ANIMAL".into());
                 state.updated_re_roll_source = Some("TRR".into());
-                state.outcome = Some(StepOutcome::cont().with_event(confusion_event).with_prompt(prompt));
+                state.outcome = Some(StepOutcome::cont().with_prompt(prompt));
                 return false;
             }
             cancel_wild_animal_bb2016(game, &player_id);
             state.outcome = Some(
                 StepOutcome::goto(&state.goto_label_on_failure)
-                    .with_event(confusion_event)
                     .publish(StepParameter::EndPlayerAction(true))
             );
         } else {
             cancel_wild_animal_bb2016(game, &player_id);
             state.outcome = Some(
                 StepOutcome::goto(&state.goto_label_on_failure)
-                    .with_event(confusion_event)
                     .publish(StepParameter::EndPlayerAction(true))
             );
         }

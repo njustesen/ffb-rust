@@ -117,12 +117,10 @@ impl StepModifierTrait for ReallyStupidStepModifier {
                 // rust 423, with the dice identical and parity 25/25. The Rust-only EVENT stays:
                 // all six behaviours emit it, it marks a cancelled action rather than a roll, and
                 // no Java twin constrains it.
-                let confusion_event = GameEvent::ConfusionRoll { player_id: player_id.clone(), roll: 1, confused: true };
                 cancel_negatrait_player_action(game, &player_id);
             crate::step::action::common::mark_target_selection_failed(game);
                 state.outcome = Some(
                     StepOutcome::goto(&state.goto_label_on_failure)
-                        .with_event(confusion_event)
                         .publish(StepParameter::EndPlayerAction(true))
                 );
             } else {
@@ -156,22 +154,20 @@ impl StepModifierTrait for ReallyStupidStepModifier {
             re_rolled,
             Some(SkillId::ReallyStupid.category_and_name_for(game.rules).1.to_string()),
         ));
-        let confusion_event = GameEvent::ConfusionRoll { player_id: player_id.clone(), roll, confused: !successful };
 
         if successful {
-            state.outcome = Some(StepOutcome::next().with_event(confusion_event));
+            state.outcome = Some(StepOutcome::next());
         } else if state.re_rolled_action.is_none() {
             if let Some(prompt) = ask_for_reroll_if_available(game, "REALLY_STUPID", min_roll, false) {
                 state.updated_re_rolled_action = Some("REALLY_STUPID".into());
                 state.updated_re_roll_source = Some("TRR".into());
-                state.outcome = Some(StepOutcome::cont().with_event(confusion_event).with_prompt(prompt));
+                state.outcome = Some(StepOutcome::cont().with_prompt(prompt));
                 return false;
             }
             cancel_negatrait_player_action(game, &player_id);
             crate::step::action::common::mark_target_selection_failed(game);
             state.outcome = Some(
                 StepOutcome::goto(&state.goto_label_on_failure)
-                    .with_event(confusion_event)
                     .publish(StepParameter::EndPlayerAction(true))
             );
         } else {
@@ -179,7 +175,6 @@ impl StepModifierTrait for ReallyStupidStepModifier {
             crate::step::action::common::mark_target_selection_failed(game);
             state.outcome = Some(
                 StepOutcome::goto(&state.goto_label_on_failure)
-                    .with_event(confusion_event)
                     .publish(StepParameter::EndPlayerAction(true))
             );
         }

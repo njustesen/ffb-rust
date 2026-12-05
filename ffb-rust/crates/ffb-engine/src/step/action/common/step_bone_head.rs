@@ -175,6 +175,13 @@ mod tests {
         assert!(outcome.events.is_empty());
     }
 
+    fn confusion_report(game: &Game) -> ffb_model::report::report_confusion_roll::ReportConfusionRoll {
+        game.report_list.get_reports().iter()
+            .find_map(|r| (r.as_ref() as &dyn std::any::Any)
+                .downcast_ref::<ffb_model::report::report_confusion_roll::ReportConfusionRoll>().cloned())
+            .expect("a ReportConfusionRoll")
+    }
+
     #[test]
     fn successful_roll_returns_next_step_with_event() {
         let seed = seed_for_d6(4);
@@ -184,14 +191,11 @@ mod tests {
         let mut rng = GameRng::new(seed);
         let outcome = step.start(&mut game, &mut rng);
         assert_eq!(outcome.action, StepAction::NextStep);
-        assert_eq!(outcome.events.len(), 1);
-        match &outcome.events[0] {
-            GameEvent::ConfusionRoll { confused, roll, .. } => {
-                assert!(!confused, "roll >= 2 should not confuse");
-                assert_eq!(*roll, 4);
-            }
-            _ => panic!("expected ConfusionRoll"),
-        }
+        // The ConfusionRoll event is the driver's bridge of this report (FINISH_BACKLOG R2.2b).
+        let r = confusion_report(&game);
+        assert!(r.base.successful, "roll >= 2 should not confuse");
+        assert_eq!(r.base.roll, 4);
+        assert!(!outcome.events.iter().any(|e| matches!(e, GameEvent::ConfusionRoll { .. })));
         assert!(outcome.published.is_empty());
     }
 
@@ -206,11 +210,7 @@ mod tests {
 
         assert_eq!(outcome.action, StepAction::GotoLabel);
         assert_eq!(outcome.goto_label.as_deref(), Some("FAIL_LABEL"));
-        assert_eq!(outcome.events.len(), 1);
-        match &outcome.events[0] {
-            GameEvent::ConfusionRoll { confused, .. } => assert!(confused),
-            _ => panic!("expected ConfusionRoll"),
-        }
+        assert!(!confusion_report(&game).base.successful);
         assert!(matches!(outcome.published.first(), Some(StepParameter::EndPlayerAction(true))));
 
         let state = game.field_model.player_state(&player_id).unwrap();
