@@ -523,6 +523,11 @@ pub trait Step: Send {
     /// The INJURY_RESULT this step holds, for steps whose Java twin mutates the shared object
     /// another stack step also holds (see `DriverStepStack::sync_injury_result`).
     fn shared_injury_result_mut(&mut self) -> Option<&mut crate::injury::InjuryResult> { None }
+    /// Java: the subclass part of `toJsonValue()` -- every key the step class adds after
+    /// `super.toJsonValue()` (FINISH_BACKLOG R5.4). `DriverStepEntry::to_json_value` writes
+    /// AbstractStep's own `stepId` / `label` / `stepResult` first. A step that has not been
+    /// ported yet adds nothing.
+    fn json_fields(&self, _obj: &mut serde_json::Map<String, serde_json::Value>) {}
 }
 
 /// Test helper: create a minimal team for unit tests.

@@ -788,6 +788,9 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         // next to Java's twin when FFB_CLIENT_VIEW_DIR is set (scripts/client_view_check.py).
         let pre_view = std::env::var_os("FFB_CLIENT_VIEW_DIR")
             .map(|_| engine.game.to_json_value().unwrap_or_else(|e| serde_json::json!({ "error": e })));
+        // FINISH_BACKLOG R5.4a: the server game state (GameState.toJsonValue without the log) at
+        // each activation, next to ParityRunner.dumpGameState's "act" lines.
+        let pre_gamestate = std::env::var_os("FFB_GAMESTATE_DIR").map(|_| engine.to_json_value());
         let active_str = if engine.game.home_playing { "home" } else { "away" };
         let pre_rng = engine.rng_call_count();
         let pre_state_str = if verbose || std::env::var_os("FFB_TRACE").is_some() {
@@ -929,6 +932,13 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
                 let path = std::path::Path::new(&dir).join(format!("seed_{seed}_rust_view.jsonl"));
                 if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
                     let _ = writeln!(f, "{}", serde_json::json!({ "i": step_index, "game": view }));
+                }
+            }
+            if let (Some(gs), Some(dir)) = (&pre_gamestate, std::env::var_os("FFB_GAMESTATE_DIR")) {
+                use std::io::Write;
+                let path = std::path::Path::new(&dir).join(format!("seed_{seed}_rust_gamestate.jsonl"));
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                    let _ = writeln!(f, "{}", serde_json::json!({ "i": step_index, "at": "act", "gameState": gs }));
                 }
             }
             pending_steps.push(PendingStep {

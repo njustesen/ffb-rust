@@ -1488,6 +1488,7 @@ public class ParityRunner {
     // ── Dialog handling ───────────────────────────────────────────────────────
 
     private void handleDialog(IDialogParameter dialog, Game game, GameState gameState) {
+        dumpGameState("dlg:" + dialog.getId().getName(), gameState);
         // The heuristic agent gets first refusal on every dialog. It answers only the classes in
         // its mask and returns false otherwise, so an unported class keeps the random contract --
         // which is what makes the ladder gateable one class at a time.
@@ -3025,9 +3026,30 @@ public class ParityRunner {
                 System.err.println("CLIENT_VIEW write failed: " + e.getMessage());
             }
         }
+        dumpGameState("act", gameState);
         PendingStep ps = new PendingStep(stepIndex++, turn, half, active, hash, chosen);
         ps.stack = stepStackDigest(gameState);
         pending.add(ps);
+    }
+
+    /** FINISH_BACKLOG R5.4a: the whole server game state (GameState.toJsonValue without the game
+     *  log: game, current step, step stack, pass / blitz / prayer state, active effects) at each
+     *  activation ("act") and each dialog ("dlg:<id>"), one line per point, when FFB_GAMESTATE_DIR
+     *  is set. The Rust runner writes its twin; the lines are the fixtures of the step JSON port. */
+    private void dumpGameState(String at, GameState gameState) {
+        String dir = System.getenv("FFB_GAMESTATE_DIR");
+        if (dir == null) return;
+        java.io.File file = new java.io.File(dir, "seed_" + currentSeed + "_java_gamestate.jsonl");
+        try (java.io.Writer w = new java.io.OutputStreamWriter(
+            new java.io.FileOutputStream(file, true), java.nio.charset.StandardCharsets.UTF_8)) {
+            com.eclipsesource.json.JsonObject line = new com.eclipsesource.json.JsonObject();
+            line.add("i", stepIndex);
+            line.add("at", at);
+            line.add("gameState", gameState.toJsonValue(false, 0));
+            w.write(line.toString() + "\n");
+        } catch (java.io.IOException e) {
+            System.err.println("GAMESTATE write failed: " + e.getMessage());
+        }
     }
 
     /** FINISH_BACKLOG R2.3: the current step, then the step stack top first, as `id:label` entries,

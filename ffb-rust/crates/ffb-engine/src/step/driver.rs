@@ -368,6 +368,22 @@ impl DriverStepEntry {
         DriverStepEntry { step, label: Some(label.into()) }
     }
     pub fn id(&self) -> StepId { self.step.id() }
+
+    /// Java `AbstractStep.toJsonValue` (:222-228) followed by the subclass's keys
+    /// (`Step::json_fields`): `stepId` (StepId name), `label` (IStepLabel value), `stepResult`.
+    /// The step result of a step waiting on the stack is the constructor's: CONTINUE, no
+    /// parameter, no reports, no sound, synchronize (StepResult.java).
+    pub fn to_json_value(&self) -> serde_json::Value {
+        let mut obj = serde_json::Map::new();
+        obj.insert("stepId".into(), crate::factory::step_id_factory::StepIdFactory::name_for(self.step.id()).into());
+        obj.insert("label".into(), self.label.as_deref().map(crate::step::generator::sequence::labels::to_java).into());
+        obj.insert("stepResult".into(), serde_json::json!({
+            "nextAction": "continue", "nextActionParameter": null, "reportList": { "reports": [] },
+            "sound": null, "synchronize": true,
+        }));
+        self.step.json_fields(&mut obj);
+        serde_json::Value::Object(obj)
+    }
 }
 
 fn seq_step_to_driver_entry(s: SequenceStep, rules: Rules) -> DriverStepEntry {
@@ -1207,6 +1223,21 @@ impl DriverGameState {
     /// both lowercased without `_` (Java `INIT_SELECTING` / Rust `InitSelecting` read
     /// `initselecting`; Java label `endSelecting` / Rust `END_SELECTING` read `endselecting`), label
     /// `-` when none, `;`-joined. Byte-identical with `ParityRunner.stepStackDigest`.
+    /// Java `GameState.toJsonValue(false, 0)` (:473-511), as far as R5.4 has ported it: the step
+    /// stack (top first: `StepStack.push` inserts at index 0, :36, and `toJsonValue` walks
+    /// `fStack` in order; the Rust vector keeps the top last), the current step and the game.
+    /// Pass, blitz-turn and prayer state, active effects and the rest follow (R5.4d).
+    pub fn to_json_value(&self) -> serde_json::Value {
+        let steps: Vec<serde_json::Value> = self.stack.steps.iter().rev().map(DriverStepEntry::to_json_value).collect();
+        let mut obj = serde_json::Map::new();
+        obj.insert("stepStack".into(), serde_json::json!({ "steps": steps }));
+        if let Some(current) = &self.current {
+            obj.insert("currentStep".into(), current.to_json_value());
+        }
+        obj.insert("game".into(), self.game.to_json_value().unwrap_or_else(|e| serde_json::json!({ "error": e })));
+        serde_json::Value::Object(obj)
+    }
+
     pub fn step_stack_digest(&self) -> String {
         let norm = |s: &str| s.replace('_', "").to_lowercase();
         let entry = |e: &DriverStepEntry| format!("{}:{}",
@@ -2323,6 +2354,30 @@ mod tests {
         gs.stack.push(DriverStepEntry::labelled(Box::new(NoOpStep(StepId::EndSelecting)), "END_SELECTING"));
         gs.stack.push(DriverStepEntry::new(Box::new(NoOpStep(StepId::StandUp))));
         assert_eq!(gs.step_stack_digest(), "initselecting:-;standup:-;endselecting:endselecting");
+    }
+
+    /// R5.4a: GameState.toJsonValue writes the stack top first (StepStack.push inserts at 0,
+    /// :36) and each step as AbstractStep.toJsonValue (:222-228): Java step name, IStepLabel
+    /// value, a fresh StepResult.
+    #[test]
+    fn game_state_json_lists_the_stack_top_first_with_abstract_step_keys() {
+        let mut gs = new_game(1);
+        gs.stack.clear();
+        gs.current = Some(DriverStepEntry::new(Box::new(NoOpStep(StepId::InitSelecting))));
+        gs.stack.push(DriverStepEntry::labelled(Box::new(NoOpStep(StepId::EndSelecting)), "END_SELECTING"));
+        gs.stack.push(DriverStepEntry::new(Box::new(NoOpStep(StepId::StandUp))));
+        let json = gs.to_json_value();
+        let steps = json["stepStack"]["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0]["stepId"], "standUp");
+        assert_eq!(steps[0]["label"], serde_json::Value::Null);
+        assert_eq!(steps[1]["stepId"], "endSelecting");
+        assert_eq!(steps[1]["label"], "endSelecting");
+        assert_eq!(json["currentStep"]["stepId"], "initSelecting");
+        assert_eq!(steps[1]["stepResult"], serde_json::json!({
+            "nextAction": "continue", "nextActionParameter": null, "reportList": { "reports": [] },
+            "sound": null, "synchronize": true,
+        }));
     }
 
     #[test]

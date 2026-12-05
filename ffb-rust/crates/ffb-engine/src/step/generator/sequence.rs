@@ -110,11 +110,66 @@ pub mod labels {
     pub const APOTHECARY_KICKED_PLAYER: &str = "APOTHECARY_KICKED_PLAYER";
     pub const FUMBLE_TTM_PASS: &str = "FUMBLE_TTM_PASS";
     pub const SKIP_PILE_DRIVER: &str = "SKIP_PILE_DRIVER";
+
+    /// The Java `IStepLabel` value of a Rust label: the constant's name in camel case, except
+    /// `KICK_TM_DOUBLE_ROLLED` = "kickTeamMateDoubleRolled" and `RETRY_DODGE` = "dodgeAgain"
+    /// (IStepLabel.java:44,49). Used where Java writes a label into JSON (FINISH_BACKLOG R5.4).
+    pub fn to_java(label: &str) -> String {
+        match label {
+            KICK_TM_DOUBLE_ROLLED => return "kickTeamMateDoubleRolled".into(),
+            RETRY_DODGE => return "dodgeAgain".into(),
+            _ => {}
+        }
+        let mut out = String::with_capacity(label.len());
+        let mut upper_next = false;
+        for c in label.chars() {
+            if c == '_' {
+                upper_next = true;
+            } else if upper_next {
+                out.extend(c.to_uppercase());
+                upper_next = false;
+            } else {
+                out.extend(c.to_lowercase());
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// IStepLabel.java:9-56, every constant with its value.
+    #[test]
+    fn labels_map_to_the_java_istep_label_values() {
+        use labels::*;
+        let java = [
+            (APOTHECARY_ATTACKER, "apothecaryAttacker"), (APOTHECARY_DEFENDER, "apothecaryDefender"),
+            (APOTHECARY_HIT_PLAYER, "apothecaryHitPlayer"), (APOTHECARY_THROWN_PLAYER, "apothecaryThrownPlayer"),
+            (APOTHECARY_KICKED_PLAYER, "apothecaryKickedPlayer"), (ATTACKER_DROPPED, "attackerDropped"),
+            (BLITZ_TURN, "blitzTurn"), (BOTH_DOWN, "bothDown"), (DEFENDER_DROPPED, "defenderDropped"),
+            (DODGE_BLOCK, "dodgeBlock"), (DROP_FALLING_PLAYERS, "dropFallingPlayers"),
+            (EAT_TEAM_MATE, "eatTeamMate"), (END, "end"), (END_BLITZING, "endBlitzing"),
+            (END_BLOCKING, "endBlocking"), (END_BOMB, "endBomb"), (END_FEEDING, "endFeeding"),
+            (END_FOULING, "endFouling"), (END_GAME, "endGame"), (END_KICK_TEAM_MATE, "endKickTeamMate"),
+            (END_KICKOFF, "endKickoff"), (END_MOVING, "endMoving"), (END_PASSING, "endPassing"),
+            (END_SCATTER_PLAYER, "endScatterPlayer"), (END_SELECTING, "endSelecting"),
+            (END_SPECIAL_EFFECT, "endSpecialEffect"), (END_THROW_TEAM_MATE, "endThrowTeamMate"),
+            (FALL_DOWN, "fallDown"), (FUMBLE_TTM_PASS, "fumbleTtmPass"), (HAIL_MARY_PASS, "hailMaryPass"),
+            (HAND_OVER, "handOver"), (HYPNOTIC_GAZE, "hypnoticGaze"), (INTERCEPT, "intercept"),
+            (JUGGERNAUT, "juggernaut"), (KICKOFF_ANIMATION, "kickoffAnimation"),
+            (KICK_TM_DOUBLE_ROLLED, "kickTeamMateDoubleRolled"), (MISSED_PASS, "missedPass"),
+            (NEXT, "next"), (PASS, "pass"), (PUSHBACK, "pushback"), (RETRY_DODGE, "dodgeAgain"),
+            (RESOLVE_PASS, "resolvePass"), (RIGHT_STUFF, "rightStuff"), (SCATTER_BALL, "scatterBall"),
+            (SELECT, "select"), (SHADOWING, "shadowing"), (SKIP_PILE_DRIVER, "skipPileDriver"),
+            (STEADY_FOOTING, "steadyFooting"),
+        ];
+        assert_eq!(java.len(), 48);
+        for (rust, value) in java {
+            assert_eq!(to_java(rust), value, "{rust}");
+        }
+    }
 
     #[test]
     fn add_creates_unlabelled_step() {

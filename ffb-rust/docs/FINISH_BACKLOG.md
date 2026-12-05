@@ -1470,7 +1470,32 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
 - [ ] **R5.4 Persistence and resume.** `GameCache::queue_db_update` is called only from tests and
   writes an empty blob; `query_from_db` returns undecoded gzip; `GameState::init_from` reads
   Rust's own format with no step stack; `load_game_state_by_id` reads the cache only. Port the
-  Java game-state JSON with the step stack, DB login, team setups for every team.
+  Java game-state JSON with the step stack, DB login, team setups for every team. Split 12-05:
+  - [x] **R5.4a The dump and the step base** (12-05): `FFB_GAMESTATE_DIR` in both harnesses.
+    ParityRunner writes `GameState.toJsonValue(false, 0)` at each activation ("act") and each
+    dialog ("dlg:<id>"); the runner writes `DriverGameState::to_json_value` at each activation.
+    The Rust side has the stack top first (`StepStack.push` inserts at 0), each entry as
+    `AbstractStep.toJsonValue` (Java step name, IStepLabel value via `labels::to_java`, a fresh
+    StepResult) and `Step::json_fields` for the subclass keys (none yet), plus the current step
+    and the game. `scripts/gamestate_check.py <dir>` pairs the "act" lines and lists, per step
+    id, the keys that are MISSING, EXTRA or DIFFER. First run (bb2025 human, 2 games, 303 pairs):
+    0 stack differences, 19 step ids missing their own keys. Java's "dlg" lines are the fixture
+    source (86 step ids in one game). Tests `labels_map_to_the_java_istep_label_values`,
+    `game_state_json_lists_the_stack_top_first_with_abstract_step_keys`.
+  - [ ] **R5.4b Step fields to JSON** per family (`json_fields` from the Java class's
+    `toJsonValue`). Done when `gamestate_check.py` shows no MISSING / DIFFER on a 2-game gate per
+    edition plus the "dlg" step ids (fixture test: Java's JSON of each step id). Start with
+    AbstractStepWithReRoll (reRolledAction, reRollSource, playerIdSingleUseReRoll), then the
+    select / activation family. Re-pushed steps (Java wrestle, resolvePass) carry
+    `nextAction: nextStep` in their step result.
+  - [ ] **R5.4c Step JSON back** (`initFrom`): `StepFactory.forJsonValue`, each step's fields
+    read back; round trip of every fixture.
+  - [ ] **R5.4d The rest of GameState**: gameStatus, playerIds, swarmingPlayerActual,
+    passState, blitzTurnState, prayerState, activeEffects, the game log.
+  - [ ] **R5.4e Resume**: a game saved at a decision and loaded continues as the original
+    (parity on the resumed half); `GameState::init_from` on Java's format.
+  - [ ] **R5.4f DB**: `queue_db_update` writes the gzip of the JSON, `query_from_db` decodes,
+    `load_game_state_by_id` reads the DB; DB login; team setups for every team.
 - [ ] **R5.5 Admin.** `/admin`, `/gamestate`, `/backup` servlets mounted (only `/command` and a
   file route are, `fantasy_football_server.rs:117,131`) and complete (`AdminServlet` 186 / 673,
   `GameStateServlet` 73 / 224, `AdminConnector` 78 / 222); internal commands `ClearCache`,
