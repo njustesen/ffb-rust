@@ -10,29 +10,17 @@
 ///
 /// Init param: IS_KICKED_PLAYER (optional).
 /// Consumed params: THROWN_PLAYER_ID, THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL.
-use std::collections::HashSet;
-use ffb_model::enums::{PassingDistance, PassOutcome, PlayerState, ReRollSource, Rules, SkillId};
+use ffb_model::enums::{PassOutcome, PlayerState, SkillId};
 use ffb_model::model::property::named_properties::NamedProperties;
 use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
-use ffb_model::report::mixed::report_throw_team_mate_roll::ReportThrowTeamMateRoll;
-use ffb_model::events::GameEvent;
-use ffb_mechanics::bb2025::pass_mechanic::PassMechanic as Bb2025PassMechanic;
-use ffb_mechanics::bb2025::ttm_mechanic::TtmMechanic as Bb2025TtmMechanic;
-use ffb_mechanics::modifiers::pass_modifier::PassModifier;
-use ffb_mechanics::modifiers::pass_context::PassContext;
-use ffb_mechanics::modifiers::pass_modifier_factory::PassModifierFactory;
-use ffb_mechanics::pass_mechanic::PassMechanic as PassMechanicTrait;
-use ffb_mechanics::ttm_mechanic::TtmMechanic as TtmMechanicTrait;
 use crate::action::Action;
 use crate::model::step_modifier::RerollHookState;
 use crate::skill_behaviour::dispatch;
 use crate::step::framework::{Step, StepCommandStatus, StepOutcome, StepId, StepParameter};
-use crate::step::generator::bb2025::scatter_player::{ScatterPlayer, ScatterPlayerParams};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 
 /// Java `StepThrowTeamMate.StepState` — fields promoted to struct level.
-pub struct StepThrowTeamMate {
+pub struct StepThrowTeamMateState {
     /// Java (bb2016): `state.goToLabelOnFailure` — mandatory init param GOTO_LABEL_ON_FAILURE
     /// (stored; only used by the bb2016 edition — this struct serves all editions via make_step).
     pub goto_label_on_failure: String,
@@ -53,10 +41,10 @@ pub struct StepThrowTeamMate {
     /// Java: `fReRollSource`
     pub re_roll_source: Option<String>,
     /// stored for re-roll prompt
-    minimum_roll: i32,
+    pub minimum_roll: i32,
 }
 
-impl StepThrowTeamMate {
+impl StepThrowTeamMateState {
     pub fn new() -> Self {
         Self {
             goto_label_on_failure: String::new(),
@@ -71,266 +59,43 @@ impl StepThrowTeamMate {
             minimum_roll: 0,
         }
     }
+}
 
-    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: actingPlayer.setHasPassed(true); game.setThrowerId; game.setConcessionPossible(false)
-        game.acting_player.has_passed = true;
-        game.thrower_id = game.acting_player.player_id.clone();
-        game.concession_possible = false;
+impl Default for StepThrowTeamMateState {
+    fn default() -> Self { Self::new() }
+}
 
-        let rerolled_action_key = if self.kicked { "KICK_TEAM_MATE" } else { "THROW_TEAM_MATE" };
-        // BB2020 spends the team's once-per-turn PASS on a Throw Team-Mate
-        // (`bb2020/ThrowTeamMateBehaviour` calls setPassUsed, and its `TtmMechanic.isTtmAvailable`
-        // is literally `!turnData.isPassUsed()`); BB2025 tracks TTM on its own flag and leaves the
-        // pass intact. This shared step runs for both, so under BB2020 a team could throw a
-        // team-mate AND still pass in the same turn — visible at the very next activation as
-        // java `f0001` vs rust `f0000` (ogre bb2020 seed 6).
-        // (bb2025 class since §R4.2: bb2020's is `bb2020/ttm/step_throw_team_mate.rs`.)
-        let bb2020 = false;
-        let turn_data = if game.home_playing {
-            &mut game.turn_data_home
-        } else {
-            &mut game.turn_data_away
-        };
-        if self.kicked {
-            turn_data.ktm_used = true;
-        } else if bb2020 {
-            turn_data.pass_used = true;
-        } else {
-            turn_data.ttm_used = true; // BB2025 uses ttm_used, not pass_used
-        }
-        // Java ThrowTeamMateBehaviour: UtilServerDialog.hideDialog(step.getGameState())
-        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
+/// Java `StepThrowTeamMate`: holds the state, read and written by the edition's ThrowTeamMateBehaviour.
+pub struct StepThrowTeamMate {
+    pub state: StepThrowTeamMateState,
+}
 
-        let mut do_roll = true;
-        if self.re_rolled_action.as_deref() == Some(rerolled_action_key) {
-            do_roll = false;
-            if let Some(ref source_name) = self.re_roll_source.clone() {
-                let thrower_id = game.acting_player.player_id.clone().unwrap_or_default();
-                let source = ReRollSource::new(source_name);
-                if use_reroll(game, &source, &thrower_id, rng) {
-                    do_roll = true;
-                }
-            }
-            if !do_roll {
-                return self.handle_pass_result();
-            }
-        }
+impl std::ops::Deref for StepThrowTeamMate {
+    type Target = StepThrowTeamMateState;
+    fn deref(&self) -> &StepThrowTeamMateState { &self.state }
+}
 
-        if do_roll {
-            let thrower_id = match game.acting_player.player_id.clone() {
-                Some(id) => id,
-                None => return StepOutcome::next(),
-            };
+impl std::ops::DerefMut for StepThrowTeamMate {
+    fn deref_mut(&mut self) -> &mut StepThrowTeamMateState { &mut self.state }
+}
 
-            let thrower_coord = game.field_model.player_coordinate(&thrower_id);
-            let pass_coord = game.pass_coordinate;
+/// What the hooks see: the step's state, and the outcome they decide.
+pub struct StepThrowTeamMateHookState {
+    pub state: StepThrowTeamMateState,
+    pub outcome: Option<StepOutcome>,
+}
 
-            let pass_mechanic = Bb2025PassMechanic::new();
-            let passing_distance = match pass_mechanic.find_passing_distance(game, thrower_coord, pass_coord, true) {
-                Some(d) => d,
-                None => return StepOutcome::next(),
-            };
-
-            let ttm_mechanic = Bb2025TtmMechanic::new();
-            // Java: passModifiers = PassModifierFactory.findModifiers(new PassContext(game, thrower,
-            //       passingDistance, true)); minimumRoll = ttmMechanic.minimumRoll(distance, passModifiers).
-            // Rust previously passed an EMPTY modifier set, so a thrower standing in an opposing tackle
-            // zone (e.g. a Treeman at the line of scrimmage) got NO +1 modifier — a roll of 2 evaluated
-            // as Inaccurate (throw-scatter 3×d8) instead of Java's Fumble (1×d8 bounce), desyncing the
-            // whole TTM (halfling seed 2 i=1). The empty-set minimum_roll/modifier_sum already add the
-            // distance modifier; add the factory modifiers (tackle zones, skills, cards) on top, with the
-            // PassContext ttm flag = true (so TTM-specific modifier applicability matches Java).
-            // The names go in the report (Java's `ReportThrowTeamMateRoll` carries the modifier
-            // collection); the sum is what the roll needs.
-            let mut ttm_modifier_names: Vec<String> = Vec::new();
-            let factory_total: i32 = {
-                let factory = PassModifierFactory::for_rules(game.rules);
-                if let Some(thrower) = game.player(&thrower_id) {
-                    let ctx = PassContext::new(game, thrower, passing_distance, true);
-                    let mut total = 0;
-                    for m in factory.find_modifiers(&ctx).iter() {
-                        ttm_modifier_names.push(m.get_name().to_string());
-                        total += m.get_modifier();
-                    }
-                    for m in factory.find_skill_modifiers(&ctx).iter() {
-                        ttm_modifier_names.push(m.get_name().to_string());
-                        total += m.get_modifier();
-                    }
-                    for m in factory.find_card_modifiers(&ctx).iter() {
-                        ttm_modifier_names.push(m.get_name().to_string());
-                        total += m.get_modifier();
-                    }
-                    total
-                } else { 0 }
-            };
-            let empty: HashSet<PassModifier> = HashSet::new();
-            self.minimum_roll = ttm_mechanic.minimum_roll(passing_distance, &empty) + factory_total;
-            let modifier_sum = ttm_mechanic.modifier_sum(passing_distance, &empty) + factory_total;
-
-            let roll = rng.d6();
-
-            // Java: playerCanPass = thrower.getPassing() != 0 (raw PA stat)
-            let player_can_pass = game.player(&thrower_id)
-                .map(|p| p.passing != 0)
-                .unwrap_or(false);
-            // Java: evaluatePass(..., thrower.getPassingWithModifiers(), ...) — must use the
-            // modified passing value (e.g. temporary PA penalties/bonuses), not the raw stat.
-            let passing_value = game.player(&thrower_id)
-                .map(|p| p.passing_with_modifiers())
-                .unwrap_or(0);
-
-            self.pass_result = Some(if bb2020 {
-                evaluate_ttm_pass_bb2020(player_can_pass, passing_value, roll, modifier_sum)
-            } else {
-                evaluate_ttm_pass_bb2025(player_can_pass, passing_value, roll, modifier_sum)
-            });
-            let pass_result = self.pass_result.unwrap();
-
-            // Java: successful = ACCURATE || INACCURATE
-            let successful = pass_result == PassOutcome::Complete || pass_result == PassOutcome::Inaccurate;
-
-            // Java: ThrowTeamMateBehaviour.handleExecuteStepHook → addReport(new ReportThrowTeamMateRoll(...))
-            let re_rolled = self.re_rolled_action.is_some() && self.re_roll_source.is_some();
-            // Java serialises `PassResult.name()` (the enum constant) and
-            // `PassingDistance.getName()` (the display name); Rust used the Rust variant `Debug`
-            // for both ("Inaccurate" / "QuickPass" against Java's "INACCURATE" / "Quick Pass").
-            let pass_result_name = Some(match pass_result {
-                PassOutcome::Complete => "ACCURATE",
-                PassOutcome::Inaccurate => "INACCURATE",
-                PassOutcome::Fumble => "FUMBLE",
-                PassOutcome::WildlyInaccurate => "WILDLY_INACCURATE",
-                PassOutcome::Caught => "CAUGHT",
-                PassOutcome::MissedCatch => "MISSED_CATCH",
-            }.to_string());
-            game.report_list.add(ReportThrowTeamMateRoll::new(
-                game.thrower_id.clone(),
-                successful,
-                roll,
-                self.minimum_roll,
-                re_rolled,
-                ttm_modifier_names.clone(),
-                Some(passing_distance.name().to_string()),
-                self.thrown_player_id.clone(),
-                pass_result_name,
-                self.kicked,
-            ));
-
-            // Coverage: `GameEvent::ThrowTeamMateRoll` had no construction site in the engine, so a
-            // roll behind 14,762 ThrowTeamMate activations reported nothing. Report-only.
-            let roll_event = GameEvent::ThrowTeamMateRoll {
-                thrower_id: game.thrower_id.clone().unwrap_or_default(),
-                thrown_id: self.thrown_player_id.clone().unwrap_or_default(),
-                roll,
-                result: pass_result,
-            };
-
-            // Java bb2025 ThrowTeamMateBehaviour: only an ACCURATE throw skips the re-roll
-            // offer — an INACCURATE one still scatters and Java offers to re-roll it BEFORE the
-            // scatter (chaos_pact bb2025 seeds 50/97: the goblin throw d6=4 → INACCURATE; Java's
-            // driver spends two draws on DialogReRollProperties that Rust never raised, splitting
-            // the agents' streams). bb2020's behaviour offers only when the throw was NOT
-            // successful (ACCURATE and INACCURATE both skip) — the shared step splits on edition.
-            let offer_eligible = pass_result != PassOutcome::Complete;
-            if offer_eligible && self.re_rolled_action.is_none() && player_can_pass {
-                let is_fumble = pass_result == PassOutcome::Fumble;
-                // bb2025 ThrowTeamMateBehaviour passes the thrower PLAYER (no action-keyed skill
-                // source -- Morg 'n' Thorg's The Ballista is not offered on a TTM); bb2020 passes
-                // the ACTING player (action-keyed lookup). Star tier: undead vs halfling bb2025.
-                let ask = {
-                    let thrower = game.acting_player.player_id.clone();
-                    crate::step::util_server_re_roll::ask_for_reroll_if_available_for(
-                        game, thrower.as_deref(), rerolled_action_key, self.minimum_roll, is_fumble)
-                };
-                if let Some(prompt) = ask {
-                    {
-                        // Java bb2025: askForReRollIfAvailable(gameState, thrower, rerolledAction,
-                        //   minimumRoll, false, null, null, null, null, messages) with
-                        //   superbTarget = thrower.getPassingWithModifiers() + modifierSum and
-                        //   messages = buildTtmRerollMessage(thrower, superbTarget, passResult).
-                        let messages: Vec<Option<String>> = if pass_result == PassOutcome::Inaccurate {
-                            let superb_target = passing_value + modifier_sum;
-                            let target_text = if superb_target > 6 {
-                                "a natural 6".to_string()
-                            } else {
-                                format!("{}+", superb_target)
-                            };
-                            let has_bullseye = game.player(&thrower_id)
-                                .map(|p| p.has_skill_property(NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW))
-                                .unwrap_or(false);
-                            vec![Some(if has_bullseye {
-                                format!("This is a Subpar result. Re-roll needed: {} for a Superb result and to trigger Bullseye.", target_text)
-                            } else {
-                                format!("This is a Subpar result. Re-roll for a chance at a Superb result ({}, SPP and easier landing).", target_text)
-                            })]
-                        } else {
-                            Vec::new()
-                        };
-                        crate::step::util_server_re_roll::show_re_roll_properties_dialog(
-                            game, Some(&thrower_id), rerolled_action_key, self.minimum_roll, false,
-                            None, None, messages);
-                    }
-                    self.re_rolled_action = Some(rerolled_action_key.into());
-                    self.re_roll_source = Some("TRR".into());
-                    return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);
-                }
-            }
-            if successful {
-                // Java: if ACCURATE && hasSkillProperty(canSkipTtmScatterOnSuperbThrow) && usingBullseye == null
-                //   show dialog → Continue (wait for Bullseye decision)
-                // Headless: auto-decide false (don't use Bullseye)
-                let has_bullseye = game.player(&thrower_id)
-                    .map(|p| p.has_skill_property(NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW))
-                    .unwrap_or(false);
-                if pass_result == PassOutcome::Complete && has_bullseye && self.using_bullseye.is_none() {
-                    // Java: showDialog(new DialogSkillUseParameter(thrower, Bullseye, 0)) + CONTINUE.
-                    // Rust auto-declined with no prompt, so the coach (and the heuristic's two
-                    // skill-use draws) never saw it (star tier: underworld bb2025, a Bullseye troll).
-                    let sid = game.player(&thrower_id)
-                        .and_then(|p| p.skill_id_with_property(NamedProperties::CAN_SKIP_TTM_SCATTER_ON_SUPERB_THROW))
-                        .unwrap_or(SkillId::Bullseye);
-                    // Java: showDialog(new DialogSkillUseParameter(thrower.getId(),
-                    //   thrower.getSkillWithProperty(canSkipTtmScatterOnSuperbThrow), 0), false)
-                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
-                        game,
-                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
-                            ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
-                                player_id: Some(thrower_id.clone()),
-                                skill: Some(sid),
-                                minimum_roll: 0,
-                                ..Default::default()
-                            },
-                        ),
-                        false,
-                    );
-                    return StepOutcome::cont()
-                        .with_prompt(ffb_model::prompts::AgentPrompt::SkillUse {
-                            player_id: thrower_id.clone(),
-                            skill_id: sid as u16,
-                            skill_name: format!("{:?}", sid),
-                        })
-                        .with_event(roll_event);
-                }
-
-                // Java StepThrowTeamMate only rolls the throw here and advances — the scatter itself
-                // is pushed by the following StepDispatchScatterPlayer (which reads PASS_RESULT +
-                // USING_BULLSEYE). Rust previously ALSO pushed a ScatterPlayer sequence here, so the
-                // thrown player scattered TWICE (the first from the correct dice, the second an extra
-                // that desynced the whole throw — ogre seed 1 i=2). Just publish the result params.
-                return self.handle_pass_result()
-                    .with_event(roll_event)
-                    .publish(StepParameter::UsingBullseye(self.using_bullseye.unwrap_or(false)));
-            } else {
-                return self.handle_pass_result().with_event(roll_event);
-            }
-        }
-
-        StepOutcome::next()
+impl StepThrowTeamMate {
+    pub fn new() -> Self {
+        Self { state: StepThrowTeamMateState::new() }
     }
 
-    fn handle_pass_result(&self) -> StepOutcome {
-        let result = self.pass_result.unwrap_or(PassOutcome::Fumble);
-        StepOutcome::next().publish(StepParameter::PassResultParam(result))
+    /// Java: `getGameState().executeStepHooks(this, state)`.
+    fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        let mut hs = StepThrowTeamMateHookState { state: std::mem::take(&mut self.state), outcome: None };
+        crate::skill_behaviour::dispatch::execute_step_hooks(game, rng, StepId::ThrowTeamMate, &mut hs);
+        self.state = hs.state;
+        hs.outcome.unwrap_or_else(StepOutcome::next)
     }
 }
 
@@ -341,7 +106,7 @@ impl StepThrowTeamMate {
 /// FUMBLE drops the player where it stands. Running BB2025's table under BB2020 turned a wild throw
 /// into a fumble whose landing then succeeded, leaving a player standing that Java had KO'd
 /// (ogre bb2020 seed 8 i=15: java `h08:-1,-1,Ko`, rust `h08:3,8,Standing`).
-fn evaluate_ttm_pass_bb2020(player_can_pass: bool, passing_value: i32, roll: i32, modifier_sum: i32) -> PassOutcome {
+pub(crate) fn evaluate_ttm_pass_bb2020(player_can_pass: bool, passing_value: i32, roll: i32, modifier_sum: i32) -> PassOutcome {
     if !player_can_pass || passing_value <= 0 {
         return PassOutcome::Fumble;
     }
@@ -360,7 +125,7 @@ fn evaluate_ttm_pass_bb2020(player_can_pass: bool, passing_value: i32, roll: i32
 
 /// Java: ThrowTeamMateBehaviour.evaluatePass (BB2025 version).
 /// BB2025 difference: resultAfterModifiers <= 1 → FUMBLE (not WILDLY_INACCURATE).
-fn evaluate_ttm_pass_bb2025(player_can_pass: bool, passing_value: i32, roll: i32, modifier_sum: i32) -> PassOutcome {
+pub(crate) fn evaluate_ttm_pass_bb2025(player_can_pass: bool, passing_value: i32, roll: i32, modifier_sum: i32) -> PassOutcome {
     if !player_can_pass || passing_value <= 0 {
         return PassOutcome::Fumble;
     }
