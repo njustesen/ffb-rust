@@ -319,7 +319,25 @@ cards, option switches), with the mechanic counted in both engines.
 - [ ] **R3.1 bb2016 Multiple Block** (Q6.9): the mirrored agent half (offer MULTIPLE_BLOCK on
   `canBlockMoreThanOnce` in `legal_actions/mod.rs` and ParityRunner `computeEligiblePlayers`),
   gates bb2016 amazon_sk / dwarf_sk / khemri_sk and a Horkon star job, skill ledger 411 / 411 by
-  use.
+  use. **Read 12-05 (design, no code yet):** the engine is ported (bb2016 StepEndBlocking
+  :127-143 re-pushes Block with MULTI_BLOCK_DEFENDER_ID and clears the defender; StepInitBlocking
+  refuses that defender and re-asks with `AgentPrompt::BlockTarget`). Java bb2016 flow:
+  ACTING_PLAYER(MULTIPLE_BLOCK) waits in StepInitSelecting, the first target comes as an ordinary
+  CLIENT_BLOCK there (like BLOCK), the second as CLIENT_BLOCK at the re-pushed StepInitBlocking.
+  Pieces, each mirrored: (1) the offer, client rule `LogicModule.isMultiBlockActionAvailable`
+  :302-316 (canBlockMoreThanOnce uncancelled, active, no preventRegularBlockAction, >1 adjacent
+  blockable), at the bb2020 MULTIPLE_BLOCK slot; (2) the declaration follow-up: ParityRunner's
+  `case MULTIPLE_BLOCK` sends `sendSynchronousMultiBlock` (a bb2020+ command) -- bb2016 must go
+  to `sendBlockAction` (heuristicTarget or one actionRng `pickBlockTarget` draw), and the Rust
+  random / heuristic agents must fold the same target into `ActivatePlayer(MultipleBlock,
+  Some(t))` with the same draw (the heuristic's default arm already gives MULTIPLE_BLOCK one
+  untargeted 0.40 candidate on both sides); (3) the second block: ParityRunner's INIT_BLOCKING
+  handler falls to UNHANDLED_STEP -> EndTurn, the Rust agents answer BlockTarget with
+  EndTurn / EndPlayerAction -- both need the same pick (draw-free proposal: the first
+  coordinate-sorted adjacent blockable opponent other than the first defender; the harness
+  remembers the first defender, the Rust prompt gains `multi_block_defender_id`), else the
+  same deselect. Gate the three bb2016 squads plus the Blood Lust re-block cells (vampire
+  bb2016), which share the BlockTarget prompt.
 - [ ] **R3.2 The other branch of every fixed answer** (Q2.9, Q2.6, Q4.1): apothecary use and
   choice; re-roll sources other than the team re-roll (Leader, Mascot, Pro, Consummate, single
   die, in the multi-block dialogs too); declining argue the call; punt to crowd; pick-up choice;
