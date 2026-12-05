@@ -2,11 +2,9 @@
 // NOTE: Java overrides evaluator() -> SkillValueEvaluator.MODIFIER; Skill::evaluator() has no live
 // caller in this workspace so it is not implemented here. The armour/injury modifiers themselves
 // ARE live (see ffb-mechanics::modifiers::{armor_modifier_factory, injury_modifier_factory},
-// SkillId::DirtyPlayer arms), but use a flat StaticArmourModifier(+1)/StaticInjuryModifierAttacker(+1)
-// for all editions rather than Java bb2020/bb2025's VariableArmourModifier/VariableInjuryModifierAttacker
-// (whose value is `attacker.getSkillIntValue(DirtyPlayer)`) — Player::get_skill_int_value is
-// currently stubbed to always return 0, so a literal translation would zero out the bonus entirely;
-// the flat +1 is a deliberate stand-in until that stub is implemented.
+// SkillId::DirtyPlayer arms): Java's VariableArmourModifier / VariableInjuryModifierAttacker, worth
+// the attacker's own Dirty Player value (`get_skill_value_int`, 2 for "Dirty Player (2)"); bb2016
+// keeps its StaticInjuryModifierAttacker(+1).
 use crate::model::skill::skill::Skill;
 use crate::enums::SkillCategory;
 
