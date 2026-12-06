@@ -198,6 +198,14 @@ impl Step for StepCloudBurster {
             _ => false,
         }
     }
+
+    /// Java CloudBursterBehaviour :112 `state.setDeflectionSuccessful(false)` (R5.4d2): the
+    /// published DEFLECTION_SUCCESSFUL is the PassState write.
+    fn set_parameter_in_game(&mut self, param: &StepParameter, game: &mut Game) {
+        if let StepParameter::DeflectionSuccessful(v) = param {
+            game.pass_deflection_successful = *v;
+        }
+    }
 }
 
 #[cfg(test)]

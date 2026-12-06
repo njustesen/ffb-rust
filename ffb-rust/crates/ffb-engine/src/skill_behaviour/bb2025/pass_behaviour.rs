@@ -180,9 +180,13 @@ impl StepHailMaryPassState {
         // StepPass and the bb2016 hook emit. Missing, a Hail Mary's passRoll reports had no event
         // (EVENTS red, elf_sk bb2025 seed 1000620: java reports 2, rust events 0).
         let mut roll_event: Option<GameEvent> = None;
+        // Java :88-89: the existing PassState gets the thrower square on every execution.
+        game.pass_thrower_coordinate = game.thrower_id.as_deref().and_then(|id| game.field_model.player_coordinate(id));
         if do_roll {
             use ffb_mechanics::pass_result::PassResult as PR;
             let state_result = if raw_result == PR::ACCURATE { PR::INACCURATE } else { raw_result };
+            // Java :152 `passState.setResult(state.result)` (R5.4d2).
+            game.pass_result = Some(state_result.get_name().to_string());
             let re_rolled = self.re_rolled_action.as_deref() == Some(REROLLED_ACTION_PASS)
                 && self.re_roll_source.is_some();
             roll_event = Some(GameEvent::PassRoll {
@@ -232,6 +236,7 @@ impl StepHailMaryPassState {
                     // Java: state.passSkillUsed = true; showDialog(DialogSkillUseParameter(
                     //   throwerId, passingReroll.getSkill(game), state.minimumRoll, modificationSkill))
                     self.pass_skill_used = true;
+                    game.pass_skill_used = true; // Java :168 passState.setPassSkillUsed(true)
                     self.pass_skill_source = Some(source.name.clone());
                     let skill_id = ffb_model::enums::SkillId::from_class_name(&source.name)
                         .unwrap_or(ffb_model::enums::SkillId::Pass);
@@ -314,7 +319,11 @@ impl StepHailMaryPassState {
                             skill_name: format!("{:?}", safe_pass),
                         }), roll_event);
                     }
-                    Some(false) => self.saved_fumble = false,
+                    Some(false) => {
+                        self.saved_fumble = false;
+                        // Java :260-261 `state.result = FUMBLE; passState.setResult(..)`.
+                        game.pass_result = Some(ffb_mechanics::pass_result::PassResult::FUMBLE.get_name().to_string());
+                    }
                     Some(true) => {
                         crate::step::util_server_steps::mark_skill_used(game, &thrower_id, safe_pass);
                         let is_bomb = game.thrower_action == Some(ffb_model::enums::PlayerAction::HailMaryBomb);

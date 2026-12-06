@@ -183,9 +183,13 @@ impl StepHailMaryPassState {
         // StepPass and the bb2016 hook emit (the bb2025 hook had the same gap: EVENTS red, elf_sk
         // bb2025 seed 1000620).
         let mut roll_event: Option<GameEvent> = None;
+        // Java bb2020 :80-81: the existing PassState gets the thrower square on every execution.
+        game.pass_thrower_coordinate = game.thrower_id.as_deref().and_then(|id| game.field_model.player_coordinate(id));
         if do_roll {
             use ffb_mechanics::pass_result::PassResult as PR;
             let state_result = if raw_result == PR::ACCURATE { PR::INACCURATE } else { raw_result };
+            // Java bb2020 :141 `passState.setResult(state.result)` (R5.4d2).
+            game.pass_result = Some(state_result.get_name().to_string());
             let re_rolled = self.re_rolled_action.as_deref() == Some(REROLLED_ACTION_PASS)
                 && self.re_roll_source.is_some();
             roll_event = Some(GameEvent::PassRoll {
@@ -233,6 +237,7 @@ impl StepHailMaryPassState {
                     // Java: state.passSkillUsed = true; showDialog(DialogSkillUseParameter(
                     //   throwerId, passingReroll.getSkill(game), state.minimumRoll, modificationSkill))
                     self.pass_skill_used = true;
+                    game.pass_skill_used = true; // Java bb2020 :157 passState.setPassSkillUsed(true)
                     self.pass_skill_source = Some(source.name.clone());
                     let skill_id = ffb_model::enums::SkillId::from_class_name(&source.name)
                         .unwrap_or(ffb_model::enums::SkillId::Pass);

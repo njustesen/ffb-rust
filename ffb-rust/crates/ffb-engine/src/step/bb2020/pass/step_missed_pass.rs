@@ -271,6 +271,10 @@ impl StepMissedPass {
     }
 
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // R5.4d2: Java bb2020 reads `getGameState().getPassState()`; the result is the game's.
+        if let Some(r) = game.pass_result.as_deref().and_then(crate::step::bb2025::pass::step_pass::pass_result_for_name) {
+            self.pass_result = Some(r);
+        }
         let is_bomb = matches!(
             game.thrower_action,
             Some(PlayerAction::ThrowBomb) | Some(PlayerAction::HailMaryBomb)

@@ -465,6 +465,11 @@ impl StepIntercept {
     }
 
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // R5.4d2: Java reads `getGameState().getPassState().getResult()`; the game's pass state
+        // holds it (set by StepPass), so a reloaded step sees the pass's real result.
+        if let Some(r) = game.pass_result.as_deref().and_then(crate::step::bb2025::pass::step_pass::pass_result_for_name) {
+            self.pass_result = r;
+        }
         let label = self.goto_label_on_failure.clone();
 
         // Java guard: no thrower → goto failure

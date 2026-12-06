@@ -418,6 +418,16 @@ impl Step for StepIntercept {
             _ => false,
         }
     }
+
+    /// Java bb2020 :179 `state.setDeflectionSuccessful(doIntercept)` (R5.4d2): the published
+    /// DEFLECTION_SUCCESSFUL is the PassState write; bb2016 keeps no PassState.
+    fn set_parameter_in_game(&mut self, param: &StepParameter, game: &mut Game) {
+        if let StepParameter::DeflectionSuccessful(v) = param {
+            if game.rules != ffb_model::enums::Rules::Bb2016 {
+                game.pass_deflection_successful = *v;
+            }
+        }
+    }
 }
 
 impl StepIntercept {
@@ -467,6 +477,11 @@ impl StepIntercept {
     }
 
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // R5.4d2: Java bb2020 reads `getGameState().getPassState().getResult()`; the game's pass
+        // state holds it (set by StepPass), so a reloaded step sees the pass's real result.
+        if let Some(r) = game.pass_result.as_deref().and_then(crate::step::bb2025::pass::step_pass::pass_result_for_name) {
+            self.pass_result = r;
+        }
         let label = self.goto_label_on_failure.clone();
 
         // Java guard: no thrower → goto failure

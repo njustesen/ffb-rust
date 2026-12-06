@@ -2044,6 +2044,9 @@ impl DriverGameState {
                 // R5.4d2: the rest of the fresh PassState Java's constructor builds (populate
                 // keeps only originalBombardier / throwTwoBombs / allowMoveAfterBomb).
                 self.game.pass_catcher_id = None;
+                self.game.interceptor_chosen = false;
+                self.game.pass_interceptor_id = None;
+                self.game.pass_old_turn_mode = None;
                 self.game.pass_result = None;
                 self.game.pass_skill_used = false;
                 self.game.pass_thrower_coordinate = None;
