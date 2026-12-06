@@ -87,6 +87,10 @@ pub enum AdminEffect {
     Shutdown,
     /// `/backup`: `getServer().getRequestProcessor().add(new ServerRequestSaveReplay(gameId))`.
     SaveReplay(i64),
+    /// `/forcelog`: `getServer().getDebugLog().forceLog(gameId)`.
+    ForceLog(i64),
+    /// `/loglevel`: `getServer().getDebugLog().setLogLevel(logLevel)`.
+    SetLogLevel(i32),
 }
 
 impl AdminServlet {
@@ -254,16 +258,24 @@ impl AdminServlet {
             Self::UNBLOCK => {
                 return (Self::wrap_admin_xml(true, "<unblock/>"), vec![AdminEffect::SetBlockingNewGames(false)]);
             }
+            // Java handleLogLevel (:449-457): `Integer.parseInt(value)`, 0 when missing. (A value
+            // that is not a number throws in Java and answers no XML; here it changes nothing.)
             Self::LOGLEVEL => {
                 let value = get(Self::PARAMETER_VALUE);
-                Self::wrap_admin_xml(true, &format!("<loglevel value=\"{}\"/>", value))
+                let level = if value.is_empty() { Some(0) } else { value.parse::<i32>().ok() };
+                let effects = level.map(AdminEffect::SetLogLevel).into_iter().collect();
+                return (Self::wrap_admin_xml(true, &format!("<loglevel value=\"{}\"/>", value)), effects);
             }
             // Java handleClose (:419-432): InternalServerCommandCloseGame.
             Self::CLOSE => {
                 let effects = if game_id > 0 { vec![AdminEffect::Internal(Internal::CloseGame(InternalServerCommandCloseGame::new(game_id)))] } else { vec![] };
                 return (self.game_id_command(game_id_string, "close"), effects);
             }
-            Self::FORCE_LOG => self.game_id_command(game_id_string, "forcelog"),
+            // Java handleForceLog (:434-447): DebugLog.forceLog(gameId).
+            Self::FORCE_LOG => {
+                let effects = if game_id > 0 { vec![AdminEffect::ForceLog(game_id)] } else { vec![] };
+                return (self.game_id_command(game_id_string, "forcelog"), effects);
+            }
             // Java handleDelete (:481-495): close, then delete with the games info.
             Self::DELETE => {
                 let effects = if game_id > 0 {
@@ -506,6 +518,18 @@ mod tests {
         let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::BACKUP, &params, pw, "salt", 1000, None);
         assert!(xml.contains("<backup gameId=\"42\"/>"), "{xml}");
         assert!(matches!(effects.as_slice(), [AdminEffect::SaveReplay(42)]));
+
+        // Java handleForceLog (:434-447) and handleLogLevel (:449-457).
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "42".to_string());
+        let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::FORCE_LOG, &params, pw, "salt", 1000, None);
+        assert!(xml.contains("<forcelog gameId=\"42\"/>"), "{xml}");
+        assert!(matches!(effects.as_slice(), [AdminEffect::ForceLog(42)]));
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_VALUE.to_string(), "4".to_string());
+        let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::LOGLEVEL, &params, pw, "salt", 1000, None);
+        assert!(xml.contains("<loglevel value=\"4\"/>"), "{xml}");
+        assert!(matches!(effects.as_slice(), [AdminEffect::SetLogLevel(4)]));
 
         let mut params = authorized_params(&mut servlet);
         params.insert(AdminServlet::PARAMETER_MESSAGE.to_string(), "down soon".to_string());

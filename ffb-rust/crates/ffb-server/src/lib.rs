@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod bot;
 pub mod commandline;
+pub mod debug_log;
 pub mod db;
 pub mod fantasy_football_server;
 pub mod game_cache;

@@ -27,6 +27,9 @@ pub struct FantasyFootballServer {
     db_connection_manager: Arc<Mutex<DbConnectionManager>>,
     /// Java: `fFortuna`, created in `start()` and exposed via `getFortuna()`.
     fortuna: Arc<Mutex<Fortuna>>,
+    /// Java: `fDebugLog` (`getDebugLog()`); `None` without SERVER_LOG_FILE and
+    /// SERVER_LOG_FOLDER, where Java's constructor fails on the null folder.
+    debug_log: Option<Arc<crate::debug_log::DebugLog>>,
 }
 
 impl FantasyFootballServer {
@@ -41,7 +44,33 @@ impl FantasyFootballServer {
             session_manager: Arc::new(Mutex::new(SessionManager::new())),
             db_connection_manager: Arc::new(Mutex::new(Self::build_db_connection_manager())),
             fortuna,
+            debug_log: Self::build_debug_log(),
         }
+    }
+
+    /// Java `start()` (:125-153): SERVER_LOG_FILE, SERVER_LOG_FOLDER (created; refused when it
+    /// is no writable directory), SERVER_LOG_LEVEL (ERROR when missing or not a number) and
+    /// SERVER_LOG_FILE_SPLIT, here `FFB_LOG_FILE` / `FFB_LOG_FOLDER` / `FFB_LOG_LEVEL` /
+    /// `FFB_LOG_FILE_SPLIT`.
+    fn build_debug_log() -> Option<Arc<crate::debug_log::DebugLog>> {
+        let log_file = std::env::var("FFB_LOG_FILE").ok().filter(|s| !s.is_empty())?;
+        let log_folder = std::env::var("FFB_LOG_FOLDER").ok().filter(|s| !s.is_empty())?;
+        let log_path = std::path::PathBuf::from(&log_folder);
+        if !log_path.exists() && std::fs::create_dir_all(&log_path).is_err() {
+            panic!("Can't create folder {log_folder}");
+        }
+        if !log_path.is_dir() {
+            panic!("Can't create new files in {log_folder}");
+        }
+        let log_level = std::env::var("FFB_LOG_LEVEL").ok().and_then(|s| s.parse::<i32>().ok())
+            .unwrap_or(ffb_engine::i_server_log_level::IServerLogLevel::ERROR);
+        let split_logs = std::env::var("FFB_LOG_FILE_SPLIT").is_ok_and(|v| v.eq_ignore_ascii_case("true"));
+        Some(Arc::new(crate::debug_log::DebugLog::new(log_file.into(), log_path, log_level, split_logs)))
+    }
+
+    /// Java: `getDebugLog()`.
+    pub fn debug_log(&self) -> Option<Arc<crate::debug_log::DebugLog>> {
+        self.debug_log.clone()
     }
 
     /// Java:
@@ -133,6 +162,7 @@ impl FantasyFootballServer {
             admin_salt: std::env::var("FFB_ADMIN_SALT").unwrap_or_default(),
             backup_dir: std::env::var("FFB_BACKUP_DIR").unwrap_or_default(),
             backup_extension: std::env::var("FFB_BACKUP_EXTENSION").unwrap_or_else(|_| "json".into()),
+            debug_log: self.debug_log.clone(),
         };
         let admin_router: Router = Router::new()
             .route("/admin/*command", axum::routing::get(admin_get_handler))
@@ -291,6 +321,7 @@ struct AdminRouteState {
     admin_salt: String,
     backup_dir: String,
     backup_extension: String,
+    debug_log: Option<Arc<crate::debug_log::DebugLog>>,
 }
 
 /// Java `AdminServlet.doGet` reached via `/admin/*`: the path after `/admin/` is the command, the
@@ -341,7 +372,8 @@ async fn admin_get_handler(
         servlet.handle_get_with_effects(&command, &params, &state.admin_password, &state.admin_salt, now, admin_list.as_ref())
     };
     let save_replay = |game_id| spawn_save_replay(game_id, &state.game_cache, &state.db, &state.backup_dir, &state.backup_extension);
-    if let Some(game_id) = apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx, save_replay) {
+    if let Some(game_id) = apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx,
+        save_replay, state.debug_log.as_deref()) {
         // Java handleSchedule: `latch.await()`, then `addValueElement(GAME_ID, gameIdHolder.get())`.
         let id = game_id.await.unwrap_or(0);
         xml = xml.replacen("<status>", &format!("<gameId>{id}</gameId><status>"), 1);
@@ -674,6 +706,7 @@ fn apply_admin_effects(
     session_manager: &Mutex<SessionManager>,
     dispatch_tx: &tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
     save_replay: impl Fn(i64),
+    debug_log: Option<&crate::debug_log::DebugLog>,
 ) -> Option<tokio::sync::oneshot::Receiver<i64>> {
     use crate::admin::admin_servlet::AdminEffect;
     let mut wait = None;
@@ -694,6 +727,12 @@ fn apply_admin_effects(
             AdminEffect::SetBlockingNewGames(blocking) => game_cache.lock().unwrap().set_blocking_new_games(blocking),
             AdminEffect::AwaitGameId(rx) => wait = Some(rx),
             AdminEffect::SaveReplay(game_id) => save_replay(game_id),
+            AdminEffect::ForceLog(game_id) => {
+                if let Some(log) = debug_log { log.force_log(game_id); }
+            }
+            AdminEffect::SetLogLevel(level) => {
+                if let Some(log) = debug_log { log.set_log_level(level); }
+            }
             // Java `new Thread(() -> getServer().stop(0)).start()`: the answer goes out first.
             AdminEffect::Shutdown => {
                 tokio::spawn(async {
@@ -790,13 +829,18 @@ mod tests {
         sm.lock().unwrap().add_session(1, 5, "Coach".into(), ClientMode::PLAYER, true, vec![], session_tx);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let saved = std::cell::Cell::new(0i64);
+        let log_dir = std::env::temp_dir().join(format!("ffb_admin_effects_log_{}", std::process::id()));
+        let debug_log = crate::debug_log::DebugLog::new(log_dir.join("server.log"), log_dir.clone(), 1, false);
         apply_admin_effects(vec![
             AdminEffect::SetBlockingNewGames(true),
             AdminEffect::Internal(AnyInternalServerCommand::CloseGame(InternalServerCommandCloseGame::new(42))),
             AdminEffect::AdminMessage(vec!["down soon".into()]),
             AdminEffect::SaveReplay(42),
-        ], &gc, &sm, &tx, |id| saved.set(id));
+            AdminEffect::SetLogLevel(5),
+        ], &gc, &sm, &tx, |id| saved.set(id), Some(&debug_log));
         assert_eq!(saved.get(), 42);
+        assert_eq!(debug_log.get_log_level(), 5);
+        let _ = std::fs::remove_dir_all(&log_dir);
         assert!(gc.lock().unwrap().is_blocking_new_games());
         assert!(matches!(rx.try_recv().map(|r| r.command),
             Ok(crate::model::received_command::ReceivedNetCommand::Internal(AnyInternalServerCommand::CloseGame(_)))));
@@ -1000,6 +1044,7 @@ mod tests {
             admin_salt: String::new(),
             backup_dir: String::new(),
             backup_extension: "json".into(),
+            debug_log: None,
         };
         let admin: Router = Router::new().route("/admin/*command", axum::routing::get(admin_get_handler)).with_state(admin_state);
         let files: Router<std::path::PathBuf> = Router::new().route("/*path", axum::routing::get(file_get_handler));

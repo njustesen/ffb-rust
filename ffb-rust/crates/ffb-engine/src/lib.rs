@@ -71,8 +71,6 @@ pub mod inducements;
 pub mod card_deck;
 /// 1:1 translation of com.fumbbl.ffb.server.DbUpdater.
 pub mod db_updater;
-/// 1:1 translation of com.fumbbl.ffb.server.DebugLog.
-pub mod debug_log;
 /// 1:1 translation of com.fumbbl.ffb.server.DiceRoller (server variant).
 pub mod dice_roller;
 /// 1:1 translation of com.fumbbl.ffb.server.GameLog.

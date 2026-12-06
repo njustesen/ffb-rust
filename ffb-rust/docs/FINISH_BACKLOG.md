@@ -115,9 +115,9 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    rosters + the smoke in all three editions), R5.4d2 (Java's PassState on the Game;
    `gamestate_check` OK on 12 games), R5.4f (DB / backup / team setups in Java's format).
    12-06: `/gamestate/*` and `/backup/*` mounted (R5.5b2), R5.5b3 (one game status) closed.
-   `/admin/backup` queues ServerRequestSaveReplay (12-06). **Next concrete step:** what is left
-   of R5.5b2 (`/gamestate` behaviours, ClearCache, FumbblGameCreated, forcelog / loglevel),
-   then R5.7b, R5.6.
+   `/admin/backup` queues ServerRequestSaveReplay (12-06); R5.5b4 (DebugLog, forcelog,
+   loglevel) closed. **Next concrete step:** R5.5b5 (DebugLog call sites, `/admin/logfile`),
+   `/gamestate` behaviours, then R5.7b, R5.6.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -1655,6 +1655,20 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     string; the admin list reads it back with `GameStatus::from_type_string` (Java
     GameStatusFactory.forTypeString). Tests: the status column, set_status on the game and in
     the JSON, forTypeString.
+  - [x] **R5.5b4 DebugLog** (12-06). The Rust DebugLog sat in ffb-engine with a "Phase ZU"
+    stub for its writes and nothing held it. Moved to `ffb-server/src/debug_log.rs` (Java's is
+    a server class) and ported 1:1: logInternal's header and files (main log, `replays.log`,
+    split per-game `<base>/<id/1000>/game_<id>.log`), forceLog, closeResources (zip + delete),
+    cleanLogsFromCrash, getLogFiles. The server builds it from `FFB_LOG_FILE` / `FFB_LOG_FOLDER`
+    / `FFB_LOG_LEVEL` / `FFB_LOG_FILE_SPLIT` (Java SERVER_LOG_*); `/admin/forcelog` and
+    `/admin/loglevel` act on it. ClearCache: Java never sends or handles it (only its class
+    and NetCommandId mention it), nothing to port. FumbblGameCreated is FUMBBL mode (R5.6).
+  - [ ] **R5.5b5 DebugLog call sites.** Java logs client / server / replay commands
+    (`logClientCommand`, `logServerCommand` ×3, `logReplayCommand`, `logCurrentStep`) and
+    errors through `getDebugLog()`; the Rust server writes `log::` lines at those places
+    (server_communication, the timer tasks, db_transaction, redeploy, delete_game,
+    add_loaded_team, file_servlet). Port the command loggers with the session manager and
+    route the sites. Then `/admin/logfile` (handleLogfile :252-330, getLogFiles).
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430).
