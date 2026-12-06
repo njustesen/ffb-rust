@@ -1283,8 +1283,10 @@ impl DriverGameState {
         game.collections_rng = std::mem::take(&mut self.game.collections_rng);
         game.report_list = std::mem::take(&mut self.game.report_list);
         game.command_re_roll_source = self.game.command_re_roll_source.take();
-        // ActingPlayer fields Java's `toJsonValue` (:521-549) does not write either: a Java
-        // reload keeps them only because the live object is not re-read; carry them across.
+        // ActingPlayer fields Java's `toJsonValue` (:521-549) does not write either (strength,
+        // dodging, hasJumped, wasProne, forgone, jumping), and the Rust-only bridge fields for
+        // facts Java takes from its step order (took_square, blood_lust_discards_move_stack,
+        // defender_id, has_acted, the blitz temporaries): carried across, as the dice roller is.
         let (old, new) = (&self.game.acting_player, &mut game.acting_player);
         new.strength = old.strength;
         new.dodging = old.dodging;
@@ -1292,16 +1294,61 @@ impl DriverGameState {
         new.was_prone = old.was_prone;
         new.forgone = old.forgone;
         new.jumping = old.jumping;
+        new.defender_id = old.defender_id.clone();
+        new.took_square = old.took_square;
+        new.has_acted = old.has_acted;
+        new.blitz_blocked = old.blitz_blocked;
+        new.temporary_claws = old.temporary_claws;
+        new.temporary_frenzy = old.temporary_frenzy;
+        new.ignore_tackle_zones = old.ignore_tackle_zones;
+        new.fury_of_blood_god_blocks = old.fury_of_blood_god_blocks;
+        new.blood_lust_discards_move_stack = old.blood_lust_discards_move_stack;
+        // Java keeps one RosterPlayer.fSkills list; a JSON-loaded Rust player holds it all as
+        // `extra_skills`, while an engine-built one splits off the position's `starting_skills`
+        // (read e.g. by the marker generator, Java getPosition().getSkills()). Where the loaded
+        // list is exactly what the live split writes, keep the live split.
+        for (old_team, new_team) in [(&self.game.team_home, &mut game.team_home), (&self.game.team_away, &mut game.team_away)] {
+            for p in new_team.players.iter_mut() {
+                let Some(o) = old_team.player(&p.id) else { continue };
+                let mut written: Vec<_> = o.extra_skills.iter().map(|s| s.skill_id).collect();
+                written.extend(o.starting_skills.iter().map(|s| s.skill_id).filter(|id| !o.extra_skills.iter().any(|e| e.skill_id == *id)));
+                let loaded: Vec<_> = p.extra_skills.iter().map(|s| s.skill_id).collect();
+                if p.starting_skills.is_empty() && written == loaded {
+                    p.starting_skills = o.starting_skills.clone();
+                    p.extra_skills = o.extra_skills.clone();
+                }
+            }
+        }
         Self::read_state_json(&mut game, &json);
         let steps = json["stepStack"]["steps"].as_array().cloned().unwrap_or_default();
         let mut stack = DriverStepStack::new_with_rules(rules);
         for step in steps.iter().rev() {
             stack.push(DriverStepEntry::from_json(rules, step)?);
         }
-        let current = match json.get("currentStep") {
+        let mut current = match json.get("currentStep") {
             Some(step) if !step.is_null() => Some(DriverStepEntry::from_json(rules, step)?),
             _ => None,
         };
+        // What Java's step JSON does not carry either (Step::unsaved_json), step by step.
+        // InjuryContext.fSufferedInjury is not in Java's JSON either (InjuryContext :339-384).
+        let carry = |old: &mut DriverStepEntry, new: &mut DriverStepEntry| {
+            let mut obj = serde_json::Map::new();
+            old.step.unsaved_json(&mut obj);
+            if !obj.is_empty() { new.step.init_unsaved_json(&obj); }
+            if let (Some(o), Some(n)) = (old.step.shared_injury_result_mut(), new.step.shared_injury_result_mut()) {
+                n.injury_context.suffered_injury = o.injury_context.suffered_injury;
+                if let (Some(om), Some(nm)) = (o.injury_context.modified_injury_context.as_ref(),
+                                               n.injury_context.modified_injury_context.as_mut()) {
+                    nm.suffered_injury = om.suffered_injury;
+                }
+            }
+        };
+        for (old, new) in self.stack.steps.iter_mut().zip(stack.steps.iter_mut()) {
+            carry(old, new);
+        }
+        if let (Some(old), Some(new)) = (self.current.as_mut(), current.as_mut()) {
+            carry(old, new);
+        }
         self.game = game;
         self.stack = stack;
         self.current = current;

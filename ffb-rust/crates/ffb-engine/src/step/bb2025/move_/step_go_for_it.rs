@@ -89,6 +89,17 @@ impl Step for StepGoForIt {
         self.roll = j.i32("roll");
     }
 
+    /// Java `fBallandChainGfi` (`bb2025/move/StepGoForIt.java:65`, set by setParameter :89) is
+    /// not in its `toJsonValue` (:288-295): a resumed Java game would run both GFI steps of a
+    /// move sequence. Carried across a reload (R5.4e).
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("ballAndChainGfi".into(), self.ball_and_chain_gfi.into());
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.ball_and_chain_gfi = obj.get("ballAndChainGfi").and_then(|v| v.as_bool()).unwrap_or(false);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

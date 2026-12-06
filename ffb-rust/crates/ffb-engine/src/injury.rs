@@ -299,6 +299,19 @@ impl InjuryContext {
         c.casualty_modifiers = mods("casualtyModifiers");
         c.modified_injury_context = obj.get("modifiedInjuryContext").and_then(|v| v.as_object())
             .map(|m| Box::new(InjuryContext::read_json(rules, m)));
+        // Java reads fInjuryType back (:389) and asks it isCausedByOpponent / isWorthSpps /
+        // canUseApo; the engine keeps those answers on the context (UtilServerInjury sets them
+        // from the type): derive them from the restored type the same way (R5.4e).
+        if let Some(name) = c.injury_type_name.clone() {
+            let it = make_injury_type(&name);
+            c.is_caused_by_opponent = it.is_caused_by_opponent();
+            c.is_worth_spps = it.is_worth_spps();
+            c.can_use_apo = it.can_use_apo();
+            if let Some(m) = c.modified_injury_context.as_mut() {
+                m.is_caused_by_opponent = c.is_caused_by_opponent;
+                m.is_worth_spps = c.is_worth_spps;
+            }
+        }
         c
     }
 
@@ -1742,6 +1755,32 @@ mod tests {
             "InjuryTypeChainsaw dispatch should apply the Chainsaw +3 armor modifier");
         assert!(!it.is_worth_spps());
         assert!(it.is_caused_by_opponent());
+    }
+
+    /// Java `InjuryContext.initFrom` (:389) reads `fInjuryType` back, and the type answers
+    /// isCausedByOpponent / isWorthSpps (InjuryResult.applyTo's casualty credit). Reading the
+    /// JSON back restores both answers from the type name (R5.4e).
+    #[test]
+    fn read_json_derives_the_injury_type_answers() {
+        let rules = ffb_model::enums::Rules::Bb2025;
+        let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+        ctx.injury_type_name = Some("InjuryTypeBlock".into());
+        ctx.java_type_name = Some("block".into());
+        let mut obj = serde_json::Map::new();
+        ctx.write_json(rules, &mut obj);
+        let back = InjuryContext::read_json(rules, &obj);
+        let block = make_injury_type("InjuryTypeBlock");
+        assert!(block.is_caused_by_opponent() && block.is_worth_spps(), "the fixture's premise");
+        assert!(back.is_caused_by_opponent);
+        assert!(back.is_worth_spps);
+        ctx.injury_type_name = Some("InjuryTypeCrowdPush".into());
+        ctx.java_type_name = Some("crowdpush".into());
+        let mut obj = serde_json::Map::new();
+        ctx.write_json(rules, &mut obj);
+        let back = InjuryContext::read_json(rules, &obj);
+        let push = make_injury_type("InjuryTypeCrowdPush");
+        assert_eq!(back.is_worth_spps, push.is_worth_spps());
+        assert_eq!(back.is_caused_by_opponent, push.is_caused_by_opponent());
     }
 
     #[test]

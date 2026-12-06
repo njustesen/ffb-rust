@@ -733,6 +733,8 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     let mut end_reason = "max_iterations";
     // True once `reset_current_team` ran for the setup attempt now being answered.
     let mut setup_reset_done = false;
+    // FFB_RESUME_CHECK: the Game paths already reported as changed by a reload.
+    let mut resume_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for _ in 0..max_iters {
         if engine.is_finished() { end_reason = "finished"; break; }
@@ -766,10 +768,21 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         // copy (Java GameState.initFrom), so any state the JSON loses shows up as a divergence.
         if std::env::var_os("FFB_RESUME_CHECK").is_some() {
             let before = state_string(&engine.game);
+            let before_game = serde_json::to_value(&engine.game).unwrap_or_default();
             if let Err(e) = engine.reload_from_json() {
                 eprintln!("FFB_RESUME_CHECK: reload failed: {e}");
             }
             let after = state_string(&engine.game);
+            // Every Rust Game field the reload changed (serde view), each path once per game.
+            let after_game = serde_json::to_value(&engine.game).unwrap_or_default();
+            let mut changed = Vec::new();
+            resume_diff("game", &before_game, &after_game, &mut changed);
+            for path in changed {
+                let key = path.split(": ").next().unwrap_or("").to_string();
+                if resume_seen.insert(key) {
+                    eprintln!("FFB_RESUME_CHECK: reload changed {path}");
+                }
+            }
             if before != after {
                 let (b, a): (Vec<&str>, Vec<&str>) = (before.split([' ', '|']).collect(), after.split([' ', '|']).collect());
                 let diff: Vec<String> = b.iter().zip(a.iter()).filter(|(x, y)| x != y)
@@ -3104,4 +3117,36 @@ fn tally_report_strings(game: &ffb_model::model::game::Game) {
 /// Drain the bench run's report-string tally (see `tally_report_strings`).
 pub fn take_report_strings() -> std::collections::BTreeMap<String, u64> {
     REPORT_STRINGS.with(|m| std::mem::take(&mut *m.borrow_mut()))
+}
+
+/// FINISH_BACKLOG R5.4e (`FFB_RESUME_CHECK`): the paths where two serde views of a value differ
+/// (objects by key, arrays by index, at most 200 paths).
+fn resume_diff(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
+    use serde_json::Value;
+    if out.len() >= 200 || a == b {
+        return;
+    }
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            for (k, v) in x {
+                resume_diff(&format!("{path}.{k}"), v, y.get(k).unwrap_or(&Value::Null), out);
+            }
+            for (k, v) in y {
+                if !x.contains_key(k) {
+                    resume_diff(&format!("{path}.{k}"), &Value::Null, v, out);
+                }
+            }
+        }
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
+            for (i, (v, w)) in x.iter().zip(y).enumerate() {
+                resume_diff(&format!("{path}[{i}]"), v, w, out);
+            }
+        }
+        _ => out.push(format!("{path}: {} -> {}", short(a), short(b))),
+    }
+}
+
+fn short(v: &serde_json::Value) -> String {
+    let s = v.to_string();
+    if s.chars().count() > 120 { format!("{}...", s.chars().take(120).collect::<String>()) } else { s }
 }

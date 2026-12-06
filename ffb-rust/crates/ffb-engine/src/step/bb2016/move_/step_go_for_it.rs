@@ -81,6 +81,16 @@ impl Step for StepGoForIt {
         self.goto_label_on_failure = j.label("gotoLabelOnFailure");
     }
 
+    /// Java `fBallandChainGfi` (`bb2016/move/StepGoForIt.java:52`, setParameter :73) is not in
+    /// its `toJsonValue` (:196-200). Carried across a reload (R5.4e).
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("ballAndChainGfi".into(), self.ball_and_chain_gfi.into());
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.ball_and_chain_gfi = obj.get("ballAndChainGfi").and_then(|v| v.as_bool()).unwrap_or(false);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

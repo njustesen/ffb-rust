@@ -538,6 +538,13 @@ pub trait Step: Send {
     /// `DriverStepEntry::from_json` has already read AbstractStep's own keys. A step that has not
     /// been ported yet reads nothing.
     fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, _obj: &serde_json::Map<String, serde_json::Value>) {}
+    /// R5.4e: fields the Java step holds but its `toJsonValue` does not write (a Java resume
+    /// would lose them too). Never part of the Java-format JSON: `DriverGameState::
+    /// reload_from_json` hands them from the live step to its reloaded twin, as it keeps the dice
+    /// roller, so the resume check shows only what Rust's JSON loses that Java's keeps.
+    fn unsaved_json(&self, _obj: &mut serde_json::Map<String, serde_json::Value>) {}
+    /// R5.4e: the inverse of `unsaved_json`.
+    fn init_unsaved_json(&mut self, _obj: &serde_json::Map<String, serde_json::Value>) {}
 }
 
 /// Test helper: create a minimal team for unit tests.
