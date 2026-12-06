@@ -105,6 +105,15 @@ impl Step for StepBribes {
         }
     }
 
+    /// R5.4e: the open bribe dialog (Rust bridge for Java's game.dialogParameter).
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::step_json::unsaved_put(obj, "prompt", &self.prompt);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.prompt = crate::step::step_json::unsaved_get(obj, "prompt").unwrap_or(None);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

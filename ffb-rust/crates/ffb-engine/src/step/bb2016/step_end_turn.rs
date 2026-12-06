@@ -1297,6 +1297,44 @@ impl Step for StepEndTurn {
         self.turn_nr = j.i32("turnNr");
     }
 
+    /// R5.4e: what Java's `toJsonValue` (:666-680) does not write (useStarOfTheShow,
+    /// playerIdsNaturalOnes / FailedBribes / Argued, touchdownPlayerId, isHomeTurnEnding) and the
+    /// Rust bridges for the open dialog, its asked team and the step's once-only guards and
+    /// parked events. Carried across a reload.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_put;
+        unsaved_put(obj, "useStarOfTheShow", &self.use_star_of_the_show);
+        unsaved_put(obj, "playerIdsNaturalOnes", &self.player_ids_natural_ones);
+        unsaved_put(obj, "playerIdsFailedBribes", &self.player_ids_failed_bribes);
+        unsaved_put(obj, "playerIdsArgued", &self.player_ids_argued);
+        unsaved_put(obj, "touchdownPlayerId", &self.touchdown_player_id);
+        unsaved_put(obj, "isHomeTurnEnding", &self.is_home_turn_ending);
+        unsaved_put(obj, "koRecoveryDone", &self.ko_recovery_done);
+        unsaved_put(obj, "halfStartedEarly", &self.half_started_early);
+        unsaved_put(obj, "earlyHalfEvents", &self.early_half_events);
+        unsaved_put(obj, "dialogTeamHome", &self.dialog_team_home);
+        unsaved_put(obj, "prompt", &self.prompt);
+        unsaved_put(obj, "secretWeaponsReported", &self.secret_weapons_reported);
+        unsaved_put(obj, "pendingTurnEnd", &self.pending_turn_end);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_get;
+        self.use_star_of_the_show = unsaved_get(obj, "useStarOfTheShow").unwrap_or(None);
+        self.player_ids_natural_ones = unsaved_get(obj, "playerIdsNaturalOnes").unwrap_or_default();
+        self.player_ids_failed_bribes = unsaved_get(obj, "playerIdsFailedBribes").unwrap_or_default();
+        self.player_ids_argued = unsaved_get(obj, "playerIdsArgued").unwrap_or_default();
+        self.touchdown_player_id = unsaved_get(obj, "touchdownPlayerId").unwrap_or(None);
+        self.is_home_turn_ending = unsaved_get(obj, "isHomeTurnEnding").unwrap_or(None);
+        self.ko_recovery_done = unsaved_get(obj, "koRecoveryDone").unwrap_or(false);
+        self.half_started_early = unsaved_get(obj, "halfStartedEarly").unwrap_or(false);
+        self.early_half_events = unsaved_get(obj, "earlyHalfEvents").unwrap_or_default();
+        self.dialog_team_home = unsaved_get(obj, "dialogTeamHome").unwrap_or(None);
+        self.prompt = unsaved_get(obj, "prompt").unwrap_or(None);
+        self.secret_weapons_reported = unsaved_get(obj, "secretWeaponsReported").unwrap_or(false);
+        self.pending_turn_end = unsaved_get(obj, "pendingTurnEnd").unwrap_or(None);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let out = self.execute_step(game, rng);
         match self.pending_turn_end.take() {

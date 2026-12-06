@@ -131,6 +131,23 @@ impl Step for StepPass {
         self.pass_skill_used = j.bool("passSkillUsed");
     }
 
+    /// R5.4e: roll / minimumRoll are not in bb2016's `toJsonValue` (:288-296) (a resumed Java
+    /// game would re-roll), and the offered pass-skill source is the Rust bridge for the open
+    /// offer. Carried across a reload.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_put;
+        unsaved_put(obj, "roll", &self.roll);
+        unsaved_put(obj, "minimumRoll", &self.minimum_roll);
+        unsaved_put(obj, "passSkillSource", &self.pass_skill_source);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_get;
+        self.roll = unsaved_get(obj, "roll").unwrap_or(0);
+        self.minimum_roll = unsaved_get(obj, "minimumRoll").unwrap_or(0);
+        self.pass_skill_source = unsaved_get(obj, "passSkillSource").unwrap_or(None);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: `StepPass`'s CONSTRUCTOR does `pGameState.setPassState(new PassState())`
         // (`bb2020/pass/StepPass.java:75`, same in bb2025), and `PassState.populate` carries over
