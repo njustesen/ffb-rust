@@ -127,6 +127,45 @@ impl Default for StepRightStuff {
 impl Step for StepRightStuff {
     fn id(&self) -> StepId { StepId::RightStuff }
 
+    /// Java bb2025 `StepRightStuff.toJsonValue` (:265-276) after AbstractStepWithReRoll's keys:
+    /// THROWN_PLAYER_HAS_BALL (Boolean, absent while null), THROWN_PLAYER_ID, DROP_THROWN_PLAYER,
+    /// PASS_RESULT (`PassResult.name()`), GOTO_LABEL_ON_SUCCESS, IS_KICKED_PLAYER,
+    /// OLD_DEFENDER_STATE, USING_SWOOP. `roll` is a Rust-only cache and is not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        if let Some(v) = self.thrown_player_has_ball {
+            obj.insert("thrownPlayerHasBall".into(), v.into());
+        }
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("dropThrownPlayer".into(), self.drop_thrown_player.into());
+        obj.insert("passResult".into(), step_json::pass_result(self.pass_result, false));
+        obj.insert("gotoLabelOnSuccess".into(), step_json::label(&self.goto_on_success));
+        obj.insert("isKickedPlayer".into(), self.kicked_player.into());
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
+        obj.insert("usingSwoop".into(), self.using_swoop.into());
+    }
+
+    /// Java bb2025 `StepRightStuff.initFrom` (:279-291).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.re_roll_state.init_json(obj);
+        let j = crate::step::step_json::JsonIn(obj);
+        self.thrown_player_has_ball = j.opt_bool("thrownPlayerHasBall");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.pass_result = j.opt_str("passResult").and_then(|r| match r.as_str() {
+            "FUMBLE" | "SAVED_FUMBLE" => Some(ModelPassResult::Fumble),
+            "WILDLY_INACCURATE" => Some(ModelPassResult::WildlyInaccurate),
+            "INACCURATE" => Some(ModelPassResult::Inaccurate),
+            "ACCURATE" => Some(ModelPassResult::Complete),
+            other => ModelPassResult::from_name(other),
+        });
+        self.goto_on_success = j.label("gotoLabelOnSuccess");
+        self.kicked_player = j.bool("isKickedPlayer");
+        self.drop_thrown_player = j.bool("dropThrownPlayer");
+        self.old_player_state = j.player_state("oldDefenderState");
+        self.using_swoop = j.bool("usingSwoop");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -797,5 +836,42 @@ mod tests {
         assert_eq!(out.action, StepAction::GotoLabel,
             "roll of 5 must succeed against the agility-with-modifiers threshold of 4, \
              not fail against the raw-agility threshold of 6");
+    }
+
+    /// Java bb2025 StepRightStuff.toJsonValue (:265-276) / initFrom (:279-291).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        use ffb_model::enums::PS_PRONE;
+        let mut step = StepRightStuff::new("END_SELECTING".into());
+        step.thrown_player_has_ball = Some(true);
+        step.thrown_player_id = Some("t1".into());
+        step.drop_thrown_player = true;
+        step.pass_result = Some(ModelPassResult::Complete);
+        step.kicked_player = true;
+        step.old_player_state = Some(PlayerState::new(PS_PRONE));
+        step.using_swoop = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj["reRolledAction"].is_null());
+        assert_eq!(obj["thrownPlayerHasBall"], true);
+        assert_eq!(obj["thrownPlayerId"], "t1");
+        assert_eq!(obj["dropThrownPlayer"], true);
+        assert_eq!(obj["passResult"], "ACCURATE");
+        assert_eq!(obj["gotoLabelOnSuccess"], "endSelecting");
+        assert_eq!(obj["isKickedPlayer"], true);
+        assert_eq!(obj["oldDefenderState"], PlayerState::new(PS_PRONE).0);
+        assert_eq!(obj["usingSwoop"], true);
+        let mut back = StepRightStuff::new(String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.thrown_player_has_ball, Some(true));
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t1"));
+        assert!(back.drop_thrown_player && back.kicked_player && back.using_swoop);
+        assert_eq!(back.pass_result, Some(ModelPassResult::Complete));
+        assert_eq!(back.goto_on_success, "END_SELECTING");
+        assert_eq!(back.old_player_state, Some(PlayerState::new(PS_PRONE)));
+        // THROWN_PLAYER_HAS_BALL is a Boolean: absent while null
+        let mut obj = serde_json::Map::new();
+        StepRightStuff::new("END_SELECTING".into()).json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("thrownPlayerHasBall"));
     }
 }

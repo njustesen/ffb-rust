@@ -83,6 +83,30 @@ impl Default for StepEndThrowTeamMate {
 impl Step for StepEndThrowTeamMate {
     fn id(&self) -> StepId { StepId::EndThrowTeamMate }
 
+    /// Java `bb2016.ttm.StepEndThrowTeamMate.toJsonValue` (:142-151): END_TURN,
+    /// END_PLAYER_ACTION, THROWN_PLAYER_ID, THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL,
+    /// THROWN_PLAYER_COORDINATE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), self.thrown_player_has_ball.into());
+        obj.insert("thrownPlayerCoordinate".into(), step_json::coordinate(self.thrown_player_coordinate));
+    }
+
+    /// Java `initFrom` (:154-164), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.thrown_player_state = j.player_state("thrownPlayerState");
+        self.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+        self.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -135,6 +159,32 @@ mod tests {
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::Rules;
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2016 StepEndThrowTeamMate.toJsonValue :142-151, initFrom :154-164.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepEndThrowTeamMate::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.thrown_player_id = Some("t".into());
+        step.thrown_player_state = Some(PlayerState::new(ffb_model::enums::PS_STANDING));
+        step.thrown_player_has_ball = true;
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(6, 7));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(true));
+        assert_eq!(obj["thrownPlayerId"], serde_json::json!("t"));
+        assert_eq!(obj["thrownPlayerState"], serde_json::json!(ffb_model::enums::PS_STANDING));
+        assert_eq!(obj["thrownPlayerHasBall"], serde_json::json!(true));
+        assert_eq!(obj["thrownPlayerCoordinate"], serde_json::json!([6, 7]));
+        let mut back = StepEndThrowTeamMate::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert!(back.end_turn && back.end_player_action && back.thrown_player_has_ball);
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t"));
+        assert_eq!(back.thrown_player_state, step.thrown_player_state);
+        assert_eq!(back.thrown_player_coordinate, Some(FieldCoordinate::new(6, 7)));
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

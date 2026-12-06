@@ -213,6 +213,29 @@ impl Default for StepBuyCards {
 impl Step for StepBuyCards {
     fn id(&self) -> StepId { StepId::BuyCards }
 
+    /// Java `bb2016.start.StepBuyCards.toJsonValue` (:232-241): INDUCEMENT_GOLD_AWAY,
+    /// INDUCEMENT_GOLD_HOME, CARDS_SELECTED_AWAY, CARDS_SELECTED_HOME, REPORTED_AWAY, REPORTED_HOME
+    /// (the transient deck / buy-card / price fields are not written).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("inducementGoldAway".into(), self.inducement_gold_away.into());
+        obj.insert("inducementGoldHome".into(), self.inducement_gold_home.into());
+        obj.insert("cardsSelectedAway".into(), self.cards_selected_away.into());
+        obj.insert("cardsSelectedHome".into(), self.cards_selected_home.into());
+        obj.insert("reportedAway".into(), self.reported_away.into());
+        obj.insert("reportedHome".into(), self.reported_home.into());
+    }
+
+    /// Java `initFrom` (:244-254), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.inducement_gold_away = j.i32("inducementGoldAway");
+        self.inducement_gold_home = j.i32("inducementGoldHome");
+        self.cards_selected_away = j.bool("cardsSelectedAway");
+        self.cards_selected_home = j.bool("cardsSelectedHome");
+        self.reported_away = j.bool("reportedAway");
+        self.reported_home = j.bool("reportedHome");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -246,6 +269,31 @@ mod tests {
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::prompts::AgentPrompt;
     use ffb_model::enums::Rules;
+
+    /// Java bb2016 StepBuyCards.toJsonValue :232-241, initFrom :244-254.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepBuyCards::new();
+        step.inducement_gold_away = 30000;
+        step.inducement_gold_home = 50000;
+        step.cards_selected_away = true;
+        step.cards_selected_home = true;
+        step.reported_away = true;
+        step.reported_home = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["inducementGoldAway"], serde_json::json!(30000));
+        assert_eq!(obj["inducementGoldHome"], serde_json::json!(50000));
+        assert_eq!(obj["cardsSelectedAway"], serde_json::json!(true));
+        assert_eq!(obj["cardsSelectedHome"], serde_json::json!(true));
+        assert_eq!(obj["reportedAway"], serde_json::json!(true));
+        assert_eq!(obj["reportedHome"], serde_json::json!(true));
+        let mut back = StepBuyCards::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!((back.inducement_gold_away, back.inducement_gold_home), (30000, 50000));
+        assert!(back.cards_selected_away && back.cards_selected_home);
+        assert!(back.reported_away && back.reported_home);
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

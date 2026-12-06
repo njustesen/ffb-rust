@@ -49,6 +49,41 @@ impl StepInitBlocking {
 impl Step for StepInitBlocking {
     fn id(&self) -> StepId { StepId::InitBlocking }
 
+    /// Java bb2020 `StepInitBlocking.toJsonValue` (:242-256): GOTO_LABEL_ON_END,
+    /// BLOCK_DEFENDER_ID, USING_STAB, USING_CHAINSAW, MULTI_BLOCK_DEFENDER_ID, END_TURN,
+    /// END_PLAYER_ACTION, USING_VOMIT, ASK_FOR_BLOCK_KIND, PUBLISH_DEFENDER, USING_BREATHE_FIRE
+    /// (all primitive booleans, :53-57). `using_chomp` is bb2025-only and not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("blockDefenderId".into(), self.block_defender_id.as_deref().into());
+        obj.insert("usingStab".into(), self.using_stab.into());
+        obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
+        obj.insert("multiBlockDefenderId".into(), self.multi_block_defender_id.as_deref().into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("usingVomit".into(), self.using_vomit.into());
+        obj.insert("askForBlockKind".into(), self.ask_for_block_kind.into());
+        obj.insert("publishDefender".into(), self.publish_defender.into());
+        obj.insert("usingBreatheFire".into(), self.using_breathe_fire.into());
+    }
+
+    /// Java bb2020 `StepInitBlocking.initFrom` (:259-273): the same keys back.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.block_defender_id = j.opt_str("blockDefenderId");
+        self.using_stab = j.bool("usingStab");
+        self.using_chainsaw = j.bool("usingChainsaw");
+        self.multi_block_defender_id = j.opt_str("multiBlockDefenderId");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.using_vomit = j.bool("usingVomit");
+        self.ask_for_block_kind = j.bool("askForBlockKind");
+        self.publish_defender = j.bool("publishDefender");
+        self.using_breathe_fire = j.bool("usingBreatheFire");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -299,6 +334,40 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2020)
+    }
+
+    /// Java bb2020 `StepInitBlocking.toJsonValue` (:242-256) and `initFrom` (:259-273).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepInitBlocking::new("END_BLOCKING".into());
+        step.block_defender_id = Some("d1".into());
+        step.using_stab = true;
+        step.using_chainsaw = true;
+        step.multi_block_defender_id = Some("d2".into());
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.using_vomit = true;
+        step.ask_for_block_kind = true;
+        step.publish_defender = true;
+        step.using_breathe_fire = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], "endBlocking");
+        assert_eq!(obj["blockDefenderId"], "d1");
+        assert_eq!(obj["multiBlockDefenderId"], "d2");
+        for k in ["usingStab", "usingChainsaw", "endTurn", "endPlayerAction", "usingVomit",
+            "askForBlockKind", "publishDefender", "usingBreatheFire"] {
+            assert_eq!(obj[k], true, "{k}");
+        }
+        assert_eq!(obj.len(), 11);
+
+        let mut back = StepInitBlocking::new(String::new());
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.goto_label_on_end, "END_BLOCKING");
+        assert_eq!(back.block_defender_id.as_deref(), Some("d1"));
+        assert_eq!(back.multi_block_defender_id.as_deref(), Some("d2"));
+        assert!(back.using_stab && back.using_chainsaw && back.end_turn && back.end_player_action
+            && back.using_vomit && back.ask_for_block_kind && back.publish_defender && back.using_breathe_fire);
     }
 
     #[test]

@@ -31,6 +31,21 @@ impl Step for StepResolveBomb {
     /// Java constructor `super(gameState, StepAction.NEXT_STEP)` (:42).
     fn default_next_action(&self) -> &'static str { "nextStep" }
 
+    /// Java bb2025 `StepResolveBomb.toJsonValue` (:122-127): BOMB_COORDINATE, CATCHER_ID. Java's
+    /// `fBombCoordinate` is only assigned inside `executeStep` (:85, from the field model) and the
+    /// step never waits after that, so a step on the stack holds null; Rust keeps no such field
+    /// (it reads the field model's bomb coordinate at execution) and writes Java's null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("bombCoordinate".into(), serde_json::Value::Null);
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+    }
+
+    /// Java bb2025 `StepResolveBomb.initFrom` (:130-136). BOMB_COORDINATE has no Rust state (it is
+    /// re-read from the field model when the step executes, as Java does at :85).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.catcher_id = crate::step::step_json::JsonIn(obj).opt_str("catcherId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -253,5 +268,19 @@ mod tests {
         let mut step = StepResolveBomb::default();
         assert!(step.set_parameter(&StepParameter::CatcherId(Some("p1".into()))));
         assert_eq!(step.catcher_id.as_deref(), Some("p1"));
+    }
+
+    /// Java bb2025 StepResolveBomb.toJsonValue (:122-127) / initFrom (:130-136).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepResolveBomb::new();
+        step.catcher_id = Some("c1".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj["bombCoordinate"].is_null());
+        assert_eq!(obj["catcherId"], "c1");
+        let mut back = StepResolveBomb::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.catcher_id.as_deref(), Some("c1"));
     }
 }

@@ -91,6 +91,29 @@ impl Default for StepInitThrowTeamMate {
 impl Step for StepInitThrowTeamMate {
     fn id(&self) -> StepId { StepId::InitThrowTeamMate }
 
+    /// Java bb2025 `StepInitThrowTeamMate.toJsonValue` (:181-190): END_TURN, END_PLAYER_ACTION,
+    /// THROWN_PLAYER_ID, TARGET_COORDINATE, GOTO_LABEL_ON_END, IS_KICKED_PLAYER.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("targetCoordinate".into(), step_json::coordinate(self.target_coordinate));
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("isKickedPlayer".into(), self.kicked.into());
+    }
+
+    /// Java bb2025 `StepInitThrowTeamMate.initFrom` (:193-203).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.target_coordinate = j.coordinate("targetCoordinate");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.kicked = j.bool("isKickedPlayer");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -371,5 +394,30 @@ mod tests {
         step.target_coordinate = Some(FieldCoordinate { x: 7, y: 5 });
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java bb2025 StepInitThrowTeamMate.toJsonValue (:181-190) / initFrom (:193-203).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepInitThrowTeamMate::new("END_SELECTING".into());
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.thrown_player_id = Some("t1".into());
+        step.target_coordinate = Some(FieldCoordinate::new(11, 6));
+        step.kicked = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["thrownPlayerId"], "t1");
+        assert_eq!(obj["targetCoordinate"], serde_json::json!([11, 6]));
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        assert_eq!(obj["isKickedPlayer"], true);
+        let mut back = StepInitThrowTeamMate::new(String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_turn && back.end_player_action && back.kicked);
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t1"));
+        assert_eq!(back.target_coordinate, Some(FieldCoordinate::new(11, 6)));
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
     }
 }

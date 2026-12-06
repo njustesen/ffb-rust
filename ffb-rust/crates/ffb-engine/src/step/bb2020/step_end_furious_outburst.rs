@@ -37,6 +37,17 @@ impl Default for StepEndFuriousOutburst {
 impl Step for StepEndFuriousOutburst {
     fn id(&self) -> StepId { StepId::EndFuriousOutburst }
 
+    /// Java bb2020 `StepEndFuriousOutburst.toJsonValue` (:91-96): END_TURN. The bb2020 class has
+    /// no checkForgo, so `check_forgo` is not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+    }
+
+    /// Java bb2020 `StepEndFuriousOutburst.initFrom` (:99-104): END_TURN.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.end_turn = crate::step::step_json::JsonIn(obj).bool("endTurn");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -126,6 +137,21 @@ mod tests {
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepId};
     use ffb_model::enums::Rules;
+
+    /// Java bb2020 `StepEndFuriousOutburst.toJsonValue` (:91-96) and `initFrom` (:99-104).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepEndFuriousOutburst::new();
+        step.end_turn = true;
+        step.check_forgo = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj.len(), 1);
+        let mut back = StepEndFuriousOutburst::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert!(back.end_turn);
+    }
 
     /// Every path that reaches the end step in Java WITHOUT crashing carries a target selection
     /// (the target branch's `new TargetSelectionState(id)` or the end-action branch's `.cancel()`).

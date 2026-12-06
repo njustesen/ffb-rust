@@ -64,6 +64,25 @@ impl Default for StepSpecialEffect {
 impl Step for StepSpecialEffect {
     fn id(&self) -> StepId { StepId::SpecialEffect }
 
+    /// Java bb2020 `StepSpecialEffect.toJsonValue` (:202-209): GOTO_LABEL_ON_FAILURE, PLAYER_ID,
+    /// ROLL_FOR_EFFECT, SPECIAL_EFFECT (`getName()`). `original_bombardier` has no Java field here
+    /// and is not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("rollForEffect".into(), self.roll_for_effect.into());
+        obj.insert("specialEffect".into(), self.special_effect.map(|e| e.get_name()).into());
+    }
+
+    /// Java bb2020 `StepSpecialEffect.initFrom` (:212-220): the same keys back.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.player_id = j.opt_str("playerId");
+        self.roll_for_effect = j.bool("rollForEffect");
+        self.special_effect = j.opt_str("specialEffect").and_then(|e| SpecialEffect::for_name(&e));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -313,6 +332,27 @@ mod tests {
     use ffb_model::enums::{PlayerType, PlayerGender, PlayerState, PS_STANDING};
     use ffb_model::types::FieldCoordinate;
     use std::collections::HashSet;
+
+    /// Java bb2020 `StepSpecialEffect.toJsonValue` (:202-209) and `initFrom` (:212-220).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepSpecialEffect::new("END_SPECIAL_EFFECT".into());
+        step.player_id = Some("s1".into());
+        step.roll_for_effect = true;
+        step.special_effect = Some(SpecialEffect::FIREBALL);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["gotoLabelOnFailure"], "endSpecialEffect");
+        assert_eq!(obj["playerId"], "s1");
+        assert_eq!(obj["rollForEffect"], true);
+        assert_eq!(obj["specialEffect"], "fireball");
+        let mut back = StepSpecialEffect::new(String::new());
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.goto_label_on_failure, "END_SPECIAL_EFFECT");
+        assert_eq!(back.player_id.as_deref(), Some("s1"));
+        assert!(back.roll_for_effect);
+        assert_eq!(back.special_effect, Some(SpecialEffect::FIREBALL));
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)

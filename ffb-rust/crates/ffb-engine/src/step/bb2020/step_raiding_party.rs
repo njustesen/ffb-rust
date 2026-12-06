@@ -58,6 +58,39 @@ impl Default for StepRaidingParty {
 impl Step for StepRaidingParty {
     fn id(&self) -> StepId { StepId::RaidingParty }
 
+    /// Java bb2020 `StepRaidingParty.toJsonValue` (:310-324): END_TURN, END_PLAYER_ACTION,
+    /// GOTO_LABEL_ON_FAILURE, GOTO_LABEL_ON_SUCCESS, PLAYER_ID, FIELD_COORDINATE (only when set),
+    /// MOVE_SQUARE_ARRAY (Java always writes a fresh empty array), OLD_TURN_MODE (savedTurnMode).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("gotoLabelOnSuccess".into(), step_json::label(&self.goto_label_on_success));
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        if self.coordinate.is_some() {
+            obj.insert("fieldCoordinate".into(), step_json::coordinate(self.coordinate));
+        }
+        obj.insert("moveSquareArray".into(), serde_json::Value::Array(Vec::new()));
+        obj.insert("oldTurnMode".into(), self.saved_turn_mode.map(|m| m.name()).into());
+    }
+
+    /// Java bb2020 `StepRaidingParty.initFrom` (:327-340): END_PLAYER_ACTION, END_TURN,
+    /// GOTO_LABEL_ON_FAILURE, GOTO_LABEL_ON_SUCCESS, PLAYER_ID, FIELD_COORDINATE (when defined),
+    /// OLD_TURN_MODE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        self.player_id = j.opt_str("playerId");
+        if j.has("fieldCoordinate") {
+            self.coordinate = j.coordinate("fieldCoordinate");
+        }
+        self.saved_turn_mode = j.opt_str("oldTurnMode").and_then(|m| ffb_model::enums::TurnMode::from_name(&m));
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -323,6 +356,43 @@ mod tests {
     use ffb_model::model::player::Player;
     use ffb_model::model::skill_def::SkillWithValue;
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2020 `StepRaidingParty.toJsonValue` (:310-324) and `initFrom` (:327-340).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        use ffb_model::enums::TurnMode;
+        let mut step = StepRaidingParty::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.goto_label_on_failure = "END_RAIDING_PARTY".into();
+        step.goto_label_on_success = "END_SELECTING".into();
+        step.player_id = Some("r1".into());
+        step.coordinate = Some(FieldCoordinate::new(3, 4));
+        step.saved_turn_mode = Some(TurnMode::Regular);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["gotoLabelOnFailure"], "endRaidingParty");
+        assert_eq!(obj["gotoLabelOnSuccess"], "endSelecting");
+        assert_eq!(obj["playerId"], "r1");
+        assert_eq!(obj["fieldCoordinate"], serde_json::json!([3, 4]));
+        assert_eq!(obj["moveSquareArray"], serde_json::json!([]));
+        assert_eq!(obj["oldTurnMode"], "regular");
+        let mut back = StepRaidingParty::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.goto_label_on_failure, "END_RAIDING_PARTY");
+        assert_eq!(back.goto_label_on_success, "END_SELECTING");
+        assert_eq!(back.player_id.as_deref(), Some("r1"));
+        assert_eq!(back.coordinate, Some(FieldCoordinate::new(3, 4)));
+        assert_eq!(back.saved_turn_mode, Some(TurnMode::Regular));
+
+        // :317 the coordinate is written only when set
+        let mut obj = serde_json::Map::new();
+        StepRaidingParty::new().json_fields(Rules::Bb2020, &mut obj);
+        assert!(!obj.contains_key("fieldCoordinate"));
+    }
 
     fn make_player(id: &str, skill: Option<SkillId>) -> Player {
         Player {

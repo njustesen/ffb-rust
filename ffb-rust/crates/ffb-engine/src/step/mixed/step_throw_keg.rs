@@ -203,6 +203,23 @@ impl Default for StepThrowKeg {
 impl Step for StepThrowKeg {
     fn id(&self) -> StepId { StepId::ThrowKeg }
 
+    /// Java `toJsonValue` (StepThrowKeg.java:148-153): AbstractStepWithReRoll's keys, then
+    /// TARGET_PLAYER_ID (playerId), ROLL.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll.json_fields(obj);
+        obj.insert("targetPlayerId".into(), self.player_id.as_deref().into());
+        obj.insert("roll".into(), self.roll.into());
+    }
+
+    /// Java `initFrom` (StepThrowKeg.java:156-162): AbstractStepWithReRoll's keys,
+    /// TARGET_PLAYER_ID, ROLL.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.re_roll.init_json(obj);
+        let j = crate::step::step_json::JsonIn(obj);
+        self.player_id = j.opt_str("targetPlayerId");
+        self.roll = j.i32("roll");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -246,6 +263,27 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    #[test]
+    fn json_round_trip_fields() {
+        // Java StepThrowKeg.toJsonValue :149-151 (AbstractStepWithReRoll keys first).
+        let mut step = StepThrowKeg::new();
+        step.player_id = Some("t".into());
+        step.roll = 1;
+        step.re_roll.re_roll_source = Some(ffb_model::enums::ReRollSource::new("TRR"));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["targetPlayerId"], serde_json::json!("t"));
+        assert_eq!(obj["roll"], serde_json::json!(1));
+        assert_eq!(obj["reRollSource"], serde_json::json!("Team ReRoll"));
+        assert!(obj["reRolledAction"].is_null());
+        // Java initFrom :159-160.
+        let mut back = StepThrowKeg::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.player_id.as_deref(), Some("t"));
+        assert_eq!(back.roll, 1);
+        assert_eq!(back.re_roll.re_roll_source.as_ref().map(|s| s.name.as_str()), Some("TRR"));
     }
 
     fn add_player(game: &mut Game, id: &str, skills: Vec<SkillId>) {

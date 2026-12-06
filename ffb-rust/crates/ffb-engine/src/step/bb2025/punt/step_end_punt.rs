@@ -29,6 +29,22 @@ impl Default for StepEndPunt {
 impl Step for StepEndPunt {
     fn id(&self) -> StepId { StepId::EndPunt }
 
+    /// Java `toJsonValue` (bb2025/punt/StepEndPunt.java:82-88): CATCHER_ID, END_TURN (primitive),
+    /// PLAYER_ID = ballSnatcherId.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("playerId".into(), self.ball_snatcher_id.as_deref().into());
+    }
+
+    /// Java `initFrom` (bb2025/punt/StepEndPunt.java:91-98).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.catcher_id = j.opt_str("catcherId");
+        self.end_turn = j.bool("endTurn");
+        self.ball_snatcher_id = j.opt_str("playerId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -135,5 +151,24 @@ mod tests {
         let mut step = StepEndPunt::new();
         let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java StepEndPunt.toJsonValue (:82-88) / initFrom (:91-98).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepEndPunt::new();
+        step.catcher_id = Some("c1".into());
+        step.ball_snatcher_id = Some("s1".into());
+        step.end_turn = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["catcherId"], "c1");
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["playerId"], "s1");
+        let mut back = StepEndPunt::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.catcher_id.as_deref(), Some("c1"));
+        assert_eq!(back.ball_snatcher_id.as_deref(), Some("s1"));
+        assert!(back.end_turn);
     }
 }

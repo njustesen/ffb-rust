@@ -127,6 +127,20 @@ impl Default for StepPenaltyShootout {
 impl Step for StepPenaltyShootout {
     fn id(&self) -> StepId { StepId::PenaltyShootout }
 
+    /// Java `toJsonValue` (StepPenaltyShootout.java:139-144): CONFIRMED (homeConfirmed),
+    /// CONFIRMED_SECONDED (awayConfirmed).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("confirmed".into(), self.home_confirmed.into());
+        obj.insert("confirmedSeconded".into(), self.away_confirmed.into());
+    }
+
+    /// Java `initFrom` (StepPenaltyShootout.java:147-153): CONFIRMED, CONFIRMED_SECONDED.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.home_confirmed = j.bool("confirmed");
+        self.away_confirmed = j.bool("confirmedSeconded");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -237,5 +251,22 @@ mod tests {
     fn set_parameter_always_false() {
         let mut step = StepPenaltyShootout::new();
         assert!(!step.set_parameter(&StepParameter::EndPlayerAction(true)));
+    }
+
+    #[test]
+    fn json_round_trip_confirmed_flags() {
+        // Java StepPenaltyShootout.toJsonValue :141-142.
+        let mut step = StepPenaltyShootout::new();
+        step.home_confirmed = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["confirmed"], serde_json::Value::from(true));
+        assert_eq!(obj["confirmedSeconded"], serde_json::Value::from(false));
+        // Java initFrom :150-151.
+        let mut back = StepPenaltyShootout::new();
+        back.away_confirmed = true;
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.home_confirmed);
+        assert!(!back.away_confirmed);
     }
 }

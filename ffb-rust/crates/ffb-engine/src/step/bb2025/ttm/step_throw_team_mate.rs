@@ -149,6 +149,46 @@ impl Default for StepThrowTeamMate {
 impl Step for StepThrowTeamMate {
     fn id(&self) -> StepId { StepId::ThrowTeamMate }
 
+    /// Java bb2025 `StepThrowTeamMate.toJsonValue` (:118-127) after AbstractStepWithReRoll's keys:
+    /// THROWN_PLAYER_ID, THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL, PASS_RESULT
+    /// (`PassResult.name()`), IS_KICKED_PLAYER, USING_BULLSEYE (Boolean, absent while null).
+    /// `minimum_roll` and `goto_label_on_failure` are not in the bb2025 StepState.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        let s = &self.state;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, s.re_rolled_action.as_deref(),
+            s.re_roll_source.as_deref(), None);
+        obj.insert("thrownPlayerId".into(), s.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(s.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), s.thrown_player_has_ball.into());
+        obj.insert("passResult".into(), step_json::pass_result(s.pass_result, false));
+        obj.insert("isKickedPlayer".into(), s.kicked.into());
+        if let Some(v) = s.using_bullseye {
+            obj.insert("usingBullseye".into(), v.into());
+        }
+    }
+
+    /// Java bb2025 `StepThrowTeamMate.initFrom` (:130-140).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        let s = &mut self.state;
+        s.re_rolled_action = action;
+        s.re_roll_source = source;
+        s.thrown_player_id = j.opt_str("thrownPlayerId");
+        s.thrown_player_state = j.player_state("thrownPlayerState");
+        s.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+        s.pass_result = j.opt_str("passResult").and_then(|r| match r.as_str() {
+            "FUMBLE" | "SAVED_FUMBLE" => Some(PassOutcome::Fumble),
+            "WILDLY_INACCURATE" => Some(PassOutcome::WildlyInaccurate),
+            "INACCURATE" => Some(PassOutcome::Inaccurate),
+            "ACCURATE" => Some(PassOutcome::Complete),
+            other => PassOutcome::from_name(other),
+        });
+        s.kicked = j.bool("isKickedPlayer");
+        s.using_bullseye = j.opt_bool("usingBullseye");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -650,5 +690,37 @@ mod tests {
         step.thrown_player_id = Some("tp1".into());
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.report_list.has_report(ReportId::THROW_TEAM_MATE_ROLL));
+    }
+
+    /// Java bb2025 StepThrowTeamMate.toJsonValue (:118-127) / initFrom (:130-140).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepThrowTeamMate::new();
+        step.thrown_player_id = Some("t1".into());
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.thrown_player_has_ball = true;
+        step.pass_result = Some(PassOutcome::WildlyInaccurate);
+        step.kicked = true;
+        step.using_bullseye = Some(false);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj["reRolledAction"].is_null() && obj["reRollSource"].is_null());
+        assert_eq!(obj["thrownPlayerId"], "t1");
+        assert_eq!(obj["thrownPlayerState"], PlayerState::new(PS_STANDING).0);
+        assert_eq!(obj["thrownPlayerHasBall"], true);
+        assert_eq!(obj["passResult"], "WILDLY_INACCURATE");
+        assert_eq!(obj["isKickedPlayer"], true);
+        assert_eq!(obj["usingBullseye"], false);
+        let mut back = StepThrowTeamMate::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t1"));
+        assert_eq!(back.thrown_player_state, Some(PlayerState::new(PS_STANDING)));
+        assert!(back.thrown_player_has_ball && back.kicked);
+        assert_eq!(back.pass_result, Some(PassOutcome::WildlyInaccurate));
+        assert_eq!(back.using_bullseye, Some(false));
+        // USING_BULLSEYE is a Boolean: absent while null
+        let mut obj = serde_json::Map::new();
+        StepThrowTeamMate::new().json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("usingBullseye"));
     }
 }

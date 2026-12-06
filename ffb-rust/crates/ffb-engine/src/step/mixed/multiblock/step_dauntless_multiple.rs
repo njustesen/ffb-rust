@@ -81,12 +81,82 @@ impl StepDauntlessMultiple {
     }
 }
 
+/// Java `StepStateMultipleRolls.toJsonValue` (bb2020/StepStateMultipleRolls.java:32-48), key
+/// order as Java. `teamReRollAvailable`, `proReRollAvailable`, `consummateAvailable` and
+/// `singleUseReRollSource` have no Rust state (Rust computes them locally in
+/// `build_reroll_prompt` when it shows the dialog), so Java's defaults false / null are written.
+#[allow(clippy::too_many_arguments)]
+fn step_state_json(
+    goto_label_on_failure: &str,
+    block_targets: &[String],
+    re_roll_target: Option<&str>,
+    first_run: bool,
+    re_roll_available_against: &[String],
+    re_roll_source: Option<&ReRollSource>,
+    minimum_rolls: &HashMap<String, i32>,
+    initial_count: usize,
+    player_id_single_use_re_roll: Option<&str>,
+) -> serde_json::Value {
+    use crate::step::step_json;
+    let mut s = serde_json::Map::new();
+    s.insert("gotoLabelOnFailure".into(), step_json::label(goto_label_on_failure));
+    s.insert("playerIds".into(), step_json::strings(Some(block_targets)));
+    s.insert("playerId".into(), re_roll_target.into());
+    s.insert("firstRun".into(), first_run.into());
+    s.insert("proReRollOption".into(), false.into());
+    s.insert("teamReRollOption".into(), false.into());
+    s.insert("consummateOption".into(), false.into());
+    s.insert("reRollAvailableFor".into(), step_json::strings(Some(re_roll_available_against)));
+    s.insert("reRollSource".into(), re_roll_source
+        .map(|r| ffb_model::model::re_roll_sources::java_name(&r.name).unwrap_or(r.name.as_str()).to_string()).into());
+    s.insert("minimumRolls".into(), serde_json::Value::Object(
+        minimum_rolls.iter().map(|(k, v)| (k.clone(), serde_json::Value::from(*v))).collect()));
+    s.insert("number".into(), (initial_count as i32).into());
+    s.insert("reRollSourceSingleUse".into(), serde_json::Value::Null);
+    s.insert("playerIdSingleUseReRoll".into(), player_id_single_use_re_roll.into());
+    serde_json::Value::Object(s)
+}
+
+/// Java `JsonIntegerMapOption.getFrom` for MINIMUM_ROLLS (an object of player id -> int).
+fn minimum_rolls_from(s: &serde_json::Map<String, serde_json::Value>) -> HashMap<String, i32> {
+    s.get("minimumRolls").and_then(|v| v.as_object())
+        .map(|m| m.iter().filter_map(|(k, v)| v.as_i64().map(|i| (k.clone(), i as i32))).collect())
+        .unwrap_or_default()
+}
+
 impl Default for StepDauntlessMultiple {
     fn default() -> Self { Self::new() }
 }
 
 impl Step for StepDauntlessMultiple {
     fn id(&self) -> StepId { StepId::DauntlessMultiple }
+
+    /// Java `toJsonValue` (StepDauntlessMultiple.java:101-105): STEP_STATE, the
+    /// `StepStateMultipleRolls.toJsonValue` object (bb2020/StepStateMultipleRolls.java:32-48).
+    /// Dauntless has no failure label (Java's `state.goToLabelOnFailure` stays null).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("stepState".into(), step_state_json(
+            "", &self.block_targets, self.re_roll_target.as_deref(), self.first_run,
+            &self.re_roll_available_against, self.re_roll_source.as_ref(), &self.minimum_rolls,
+            self.initial_count, self.base.state.id.as_deref()));
+    }
+
+    /// Java `initFrom` (StepDauntlessMultiple.java:108-113): STEP_STATE read by
+    /// `StepStateMultipleRolls.initFrom` (:51-67).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let empty = serde_json::Map::new();
+        let s = obj.get("stepState").and_then(|v| v.as_object()).unwrap_or(&empty);
+        let j = crate::step::step_json::JsonIn(s);
+        self.block_targets = j.strings("playerIds").unwrap_or_default();
+        self.re_roll_target = j.opt_str("playerId");
+        self.first_run = j.bool("firstRun");
+        self.re_roll_available_against = j.strings("reRollAvailableFor").unwrap_or_default();
+        self.re_roll_source = j.opt_str("reRollSource")
+            .map(|n| ReRollSource::new(ffb_model::model::re_roll_sources::engine_name(&n)));
+        self.minimum_rolls = minimum_rolls_from(s);
+        self.initial_count = j.i32("number").max(0) as usize;
+        self.base.state.id = j.opt_str("playerIdSingleUseReRoll");
+    }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
@@ -457,5 +527,46 @@ mod tests {
         assert_eq!(out2.action, StepAction::NextStep);
         assert!(out2.published.iter().any(|p| matches!(p, StepParameter::PlayerIdDauntlessSuccess(id) if id == "defender")));
         assert_eq!(game.turn_data_home.rerolls, 0, "TRR token consumed");
+    }
+
+    #[test]
+    fn json_round_trip_step_state() {
+        // Java StepDauntlessMultiple.toJsonValue :103 -> StepStateMultipleRolls.toJsonValue :34-46.
+        let mut step = StepDauntlessMultiple::new();
+        step.block_targets = vec!["d1".into(), "d2".into()];
+        step.re_roll_target = Some("d1".into());
+        step.first_run = false;
+        step.re_roll_available_against = vec!["d2".into()];
+        step.re_roll_source = Some(ReRollSource::new("TRR"));
+        step.minimum_rolls.insert("d1".into(), 4);
+        step.initial_count = 2;
+        step.base.state.id = Some("lord".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let s = obj["stepState"].as_object().unwrap();
+        assert!(s["gotoLabelOnFailure"].is_null());
+        assert_eq!(s["playerIds"], serde_json::json!(["d1", "d2"]));
+        assert_eq!(s["playerId"], serde_json::json!("d1"));
+        assert_eq!(s["firstRun"], serde_json::json!(false));
+        assert_eq!(s["proReRollOption"], serde_json::json!(false));
+        assert_eq!(s["teamReRollOption"], serde_json::json!(false));
+        assert_eq!(s["consummateOption"], serde_json::json!(false));
+        assert_eq!(s["reRollAvailableFor"], serde_json::json!(["d2"]));
+        assert_eq!(s["reRollSource"], serde_json::json!("Team ReRoll"));
+        assert_eq!(s["minimumRolls"], serde_json::json!({"d1": 4}));
+        assert_eq!(s["number"], serde_json::json!(2));
+        assert!(s["reRollSourceSingleUse"].is_null());
+        assert_eq!(s["playerIdSingleUseReRoll"], serde_json::json!("lord"));
+        // Java StepDauntlessMultiple.initFrom :111 -> StepStateMultipleRolls.initFrom :53-65.
+        let mut back = StepDauntlessMultiple::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.block_targets, vec!["d1", "d2"]);
+        assert_eq!(back.re_roll_target.as_deref(), Some("d1"));
+        assert!(!back.first_run);
+        assert_eq!(back.re_roll_available_against, vec!["d2"]);
+        assert_eq!(back.re_roll_source.as_ref().map(|r| r.name.as_str()), Some("TRR"));
+        assert_eq!(back.minimum_rolls.get("d1"), Some(&4));
+        assert_eq!(back.initial_count, 2);
+        assert_eq!(back.base.state.id.as_deref(), Some("lord"));
     }
 }

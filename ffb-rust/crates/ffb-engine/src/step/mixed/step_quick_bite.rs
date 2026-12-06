@@ -236,6 +236,27 @@ impl Default for StepQuickBite {
 impl Step for StepQuickBite {
     fn id(&self) -> StepId { StepId::QuickBite }
 
+    /// Java `toJsonValue` (StepQuickBite.java:191-198): PLAYER_IDS, PLAYER_ID, CATCHER_ID,
+    /// SKILL_USED (`useSkill`, a `Boolean` that JsonBooleanOption skips while null).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("playerIds".into(), crate::step::step_json::strings(Some(&self.player_ids)));
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        if let Some(v) = self.use_skill {
+            obj.insert("skillUsed".into(), v.into());
+        }
+    }
+
+    /// Java `initFrom` (StepQuickBite.java:201-209): PLAYER_IDS (appended), CATCHER_ID,
+    /// PLAYER_ID, SKILL_USED.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.player_ids.extend(j.strings("playerIds").unwrap_or_default());
+        self.catcher_id = j.opt_str("catcherId");
+        self.player_id = j.opt_str("playerId");
+        self.use_skill = j.opt_bool("skillUsed");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -323,6 +344,32 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    #[test]
+    fn json_round_trip_fields() {
+        // Java StepQuickBite.toJsonValue :193-196; SKILL_USED skipped while null.
+        let mut fresh = serde_json::Map::new();
+        StepQuickBite::new().json_fields(Rules::Bb2025, &mut fresh);
+        assert!(!fresh.contains_key("skillUsed"));
+        let mut step = StepQuickBite::new();
+        step.player_ids = vec!["o1".into(), "o2".into()];
+        step.player_id = Some("o1".into());
+        step.catcher_id = Some("c".into());
+        step.use_skill = Some(true);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["playerIds"], serde_json::json!(["o1", "o2"]));
+        assert_eq!(obj["playerId"], serde_json::json!("o1"));
+        assert_eq!(obj["catcherId"], serde_json::json!("c"));
+        assert_eq!(obj["skillUsed"], serde_json::json!(true));
+        // Java initFrom :204-207.
+        let mut back = StepQuickBite::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.player_ids, vec!["o1", "o2"]);
+        assert_eq!(back.player_id.as_deref(), Some("o1"));
+        assert_eq!(back.catcher_id.as_deref(), Some("c"));
+        assert_eq!(back.use_skill, Some(true));
     }
 
     #[test]

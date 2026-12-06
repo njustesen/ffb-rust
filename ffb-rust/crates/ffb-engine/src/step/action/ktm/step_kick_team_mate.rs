@@ -65,6 +65,28 @@ impl StepKickTeamMate {
 impl Step for StepKickTeamMate {
     fn id(&self) -> StepId { StepId::KickTeamMate }
 
+    /// Java `StepKickTeamMate.toJsonValue` (:215-222): AbstractStepWithReRoll's keys, then
+    /// GOTO_LABEL_ON_FAILURE, KICKED_PLAYER_ID, KICKED_PLAYER_STATE, KICKED_PLAYER_HAS_BALL
+    /// (fNumDice, fDistance, fRolls are not written).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("kickedPlayerId".into(), self.kicked_player_id.as_deref().into());
+        obj.insert("kickedPlayerState".into(), step_json::player_state(self.kicked_player_state));
+        obj.insert("kickedPlayerHasBall".into(), self.kicked_player_has_ball.into());
+    }
+
+    /// Java `StepKickTeamMate.initFrom` (:225-233), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.kicked_player_id = j.opt_str("kickedPlayerId");
+        self.kicked_player_state = j.player_state("kickedPlayerState");
+        self.kicked_player_has_ball = j.bool("kickedPlayerHasBall");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -223,6 +245,31 @@ mod tests {
     use ffb_model::enums::{PlayerState, Rules, PS_STANDING};
     use ffb_model::report::report_id::ReportId;
     use ffb_model::types::FieldCoordinate;
+
+    /// Java StepKickTeamMate.toJsonValue :215-222 (after AbstractStepWithReRoll's keys),
+    /// initFrom :225-233.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepKickTeamMate::new("END_KICK_TEAM_MATE");
+        step.re_roll_state.re_rolled_action = Some(ReRolledAction::new(KICK_TEAM_MATE));
+        step.kicked_player_id = Some("k1".into());
+        step.kicked_player_state = Some(PlayerState::new(PS_STANDING));
+        step.kicked_player_has_ball = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert!(obj.contains_key("reRolledAction"));
+        assert_eq!(obj["gotoLabelOnFailure"], serde_json::json!("endKickTeamMate"));
+        assert_eq!(obj["kickedPlayerId"], serde_json::json!("k1"));
+        assert_eq!(obj["kickedPlayerState"], serde_json::json!(PS_STANDING));
+        assert_eq!(obj["kickedPlayerHasBall"], serde_json::json!(true));
+        let mut back = StepKickTeamMate::new("");
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.re_roll_state.re_rolled_action.as_ref().map(|a| a.name.as_str()), Some(KICK_TEAM_MATE));
+        assert_eq!(back.goto_label_on_failure, "END_KICK_TEAM_MATE");
+        assert_eq!(back.kicked_player_id.as_deref(), Some("k1"));
+        assert_eq!(back.kicked_player_state, Some(PlayerState::new(PS_STANDING)));
+        assert!(back.kicked_player_has_ball);
+    }
 
     fn make_game_with_players() -> (Game, String, String) {
         let kicker_id = "kicker".to_string();

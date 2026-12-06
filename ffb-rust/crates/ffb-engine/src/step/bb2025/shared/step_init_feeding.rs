@@ -51,6 +51,30 @@ impl Default for StepInitFeeding {
 impl Step for StepInitFeeding {
     fn id(&self) -> StepId { StepId::InitFeeding }
 
+    /// Java `toJsonValue` (bb2025/shared/StepInitFeeding.java:218-225). FEED_ON_PLAYER_CHOICE and
+    /// FEEDING_ALLOWED are Booleans, absent while null; END_TURN is a primitive. Java writes no
+    /// END_PLAYER_ACTION key, so `end_player_action` is not serialized.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::opt_label(self.goto_label_on_end.as_deref()));
+        if let Some(v) = self.feed_on_player_choice {
+            obj.insert("feedOnPlayerChoice".into(), v.into());
+        }
+        if let Some(v) = self.feeding_allowed {
+            obj.insert("feedingAllowed".into(), v.into());
+        }
+        obj.insert("endTurn".into(), self.end_turn.into());
+    }
+
+    /// Java `initFrom` (bb2025/shared/StepInitFeeding.java:228-236).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.opt_label("gotoLabelOnEnd");
+        self.feed_on_player_choice = j.opt_bool("feedOnPlayerChoice");
+        self.feeding_allowed = j.opt_bool("feedingAllowed");
+        self.end_turn = j.bool("endTurn");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -484,5 +508,32 @@ mod tests {
         let (base25, confused25) = run(Rules::Bb2025);
         assert_ne!(base25, PS_RESERVE, "bb2025 leaves the vampire on the pitch");
         assert!(confused25, "bb2025 confuses it instead");
+    }
+
+    /// Java StepInitFeeding.toJsonValue (:218-225) / initFrom (:228-236).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepInitFeeding::new();
+        step.goto_label_on_end = Some("END_SELECTING".into());
+        step.feed_on_player_choice = Some(false);
+        step.feeding_allowed = Some(true);
+        step.end_turn = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        assert_eq!(obj["feedOnPlayerChoice"], false);
+        assert_eq!(obj["feedingAllowed"], true);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj.len(), 4);
+        let mut back = StepInitFeeding::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.goto_label_on_end.as_deref(), Some("END_SELECTING"));
+        assert_eq!(back.feed_on_player_choice, Some(false));
+        assert_eq!(back.feeding_allowed, Some(true));
+        assert!(back.end_turn);
+        // null Booleans are absent
+        let mut obj = serde_json::Map::new();
+        StepInitFeeding::new().json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("feedOnPlayerChoice") && !obj.contains_key("feedingAllowed"));
     }
 }

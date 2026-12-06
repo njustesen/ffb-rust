@@ -48,6 +48,29 @@ impl Default for StepBlackInk {
 impl Step for StepBlackInk {
     fn id(&self) -> StepId { StepId::BlackInk }
 
+    /// Java `toJsonValue` (bb2025/StepBlackInk.java:197-207): END_TURN, END_PLAYER_ACTION,
+    /// GOTO_LABEL_ON_FAILURE, PLAYER_ID, MOVE_SQUARE_ARRAY (always Java's fresh empty array),
+    /// PLAYER_STATE_OLD (the int id, null when unset).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("moveSquareArray".into(), serde_json::Value::Array(Vec::new()));
+        obj.insert("playerStateOld".into(), step_json::player_state(self.old_player_state));
+    }
+
+    /// Java `initFrom` (bb2025/StepBlackInk.java:210-219). MOVE_SQUARE_ARRAY is not read.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.player_id = j.opt_str("playerId");
+        self.old_player_state = j.player_state("playerStateOld");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -415,5 +438,30 @@ mod tests {
             !game.field_model.move_squares.is_empty(),
             "update_move_squares should populate FieldModel.move_squares after confusing the target"
         );
+    }
+
+    /// Java StepBlackInk.toJsonValue (:197-207) / initFrom (:210-219).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepBlackInk::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.goto_label_on_failure = "END_SELECTING".into();
+        step.player_id = Some("p1".into());
+        step.old_player_state = Some(PlayerState::new(PS_STANDING));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["gotoLabelOnFailure"], "endSelecting");
+        assert_eq!(obj["playerId"], "p1");
+        assert_eq!(obj["moveSquareArray"], serde_json::json!([]));
+        assert_eq!(obj["playerStateOld"], PlayerState::new(PS_STANDING).0);
+        let mut back = StepBlackInk::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.goto_label_on_failure, "END_SELECTING");
+        assert_eq!(back.player_id.as_deref(), Some("p1"));
+        assert_eq!(back.old_player_state, Some(PlayerState::new(PS_STANDING)));
     }
 }

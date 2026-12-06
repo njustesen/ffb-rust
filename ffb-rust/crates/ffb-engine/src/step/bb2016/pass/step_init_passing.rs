@@ -216,6 +216,25 @@ impl Default for StepInitPassing {
 impl Step for StepInitPassing {
     fn id(&self) -> StepId { StepId::InitPassing }
 
+    /// Java `bb2016.pass.StepInitPassing.toJsonValue` (:257-264): GOTO_LABEL_ON_END, CATCHER_ID,
+    /// END_TURN, END_PLAYER_ACTION. `pending_target_coordinate` is Rust-only (Java applies
+    /// TARGET_COORDINATE to the game at once) and is not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+    }
+
+    /// Java `initFrom` (:267-275), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.catcher_id = j.opt_str("catcherId");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         // Java init(): if TARGET_COORDINATE set, resolve pass coordinate + catcher + thrower
         if let Some(coord) = self.pending_target_coordinate.take() {
@@ -306,6 +325,27 @@ mod tests {
     use super::*;
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::Rules;
+
+    /// Java bb2016 StepInitPassing.toJsonValue :257-264, initFrom :267-275.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepInitPassing::new();
+        step.goto_label_on_end = "END_PASSING".into();
+        step.catcher_id = Some("c".into());
+        step.end_turn = true;
+        step.end_player_action = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], serde_json::json!("endPassing"));
+        assert_eq!(obj["catcherId"], serde_json::json!("c"));
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(true));
+        let mut back = StepInitPassing::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.goto_label_on_end, "END_PASSING");
+        assert_eq!(back.catcher_id.as_deref(), Some("c"));
+        assert!(back.end_turn && back.end_player_action);
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

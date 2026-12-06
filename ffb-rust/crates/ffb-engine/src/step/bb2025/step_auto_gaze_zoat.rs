@@ -59,6 +59,29 @@ impl Default for StepAutoGazeZoat {
 impl Step for StepAutoGazeZoat {
     fn id(&self) -> StepId { StepId::AutoGazeZoat }
 
+    /// Java `toJsonValue` (bb2025/StepAutoGazeZoat.java:196-206): END_TURN, END_PLAYER_ACTION,
+    /// GOTO_LABEL_ON_FAILURE, PLAYER_ID, MOVE_SQUARE_ARRAY (always Java's fresh empty array),
+    /// PLAYER_STATE_OLD (the int id, null when unset).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("moveSquareArray".into(), serde_json::Value::Array(Vec::new()));
+        obj.insert("playerStateOld".into(), step_json::player_state(self.old_player_state));
+    }
+
+    /// Java `initFrom` (bb2025/StepAutoGazeZoat.java:209-218). MOVE_SQUARE_ARRAY is not read.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.player_id = j.opt_str("playerId");
+        self.old_player_state = j.player_state("playerStateOld");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -387,5 +410,31 @@ mod tests {
         step.handle_command(&Action::SelectPlayer { player_id: String::new() }, &mut game, &mut GameRng::new(0));
 
         assert_eq!(game.field_model.player_state("zoat").unwrap().base(), ffb_model::enums::PS_STANDING);
+    }
+
+    /// Java StepAutoGazeZoat.toJsonValue (:196-206) / initFrom (:209-218).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        use ffb_model::enums::{PlayerState, PS_PRONE};
+        let mut step = StepAutoGazeZoat::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.goto_label_on_failure = "END_SELECTING".into();
+        step.player_id = Some("p1".into());
+        step.old_player_state = Some(PlayerState::new(PS_PRONE));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["gotoLabelOnFailure"], "endSelecting");
+        assert_eq!(obj["playerId"], "p1");
+        assert_eq!(obj["moveSquareArray"], serde_json::json!([]));
+        assert_eq!(obj["playerStateOld"], PlayerState::new(PS_PRONE).0);
+        let mut back = StepAutoGazeZoat::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.goto_label_on_failure, "END_SELECTING");
+        assert_eq!(back.player_id.as_deref(), Some("p1"));
+        assert_eq!(back.old_player_state, Some(PlayerState::new(PS_PRONE)));
     }
 }

@@ -32,6 +32,16 @@ impl StepThrowARock {
 impl Step for StepThrowARock {
     fn id(&self) -> StepId { StepId::ThrowARock }
 
+    /// Java `toJsonValue` (bb2025/inducements/StepThrowARock.java:134-138): HOME_TEAM, a primitive.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("homeTeam".into(), self.home_team.into());
+    }
+
+    /// Java `initFrom` (bb2025/inducements/StepThrowARock.java:141-146).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.home_team = crate::step::step_json::JsonIn(obj).bool("homeTeam");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -307,5 +317,16 @@ mod tests {
         let mut step = StepThrowARock::new(true);
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::THROW_AT_PLAYER));
+    }
+
+    /// Java StepThrowARock.toJsonValue (:134-138) / initFrom (:141-146).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut obj = serde_json::Map::new();
+        StepThrowARock::new(true).json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["homeTeam"], true);
+        let mut back = StepThrowARock::new(false);
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.home_team);
     }
 }

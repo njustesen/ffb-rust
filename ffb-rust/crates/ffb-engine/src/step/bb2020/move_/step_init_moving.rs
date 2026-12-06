@@ -59,6 +59,31 @@ impl StepInitMoving {
 impl Step for StepInitMoving {
     fn id(&self) -> StepId { StepId::InitMoving }
 
+    /// Java bb2020 `StepInitMoving.toJsonValue` (:379-388): GOTO_LABEL_ON_END, MOVE_STACK (a
+    /// FieldCoordinate[] null until the parameter arrives; Rust's empty vector is written as
+    /// null), GAZE_VICTIM_ID, END_TURN, END_PLAYER_ACTION, BALL_AND_CHAIN_RE_ROLL_SETTING.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("moveStack".into(), if self.move_stack.is_empty() { serde_json::Value::Null }
+            else { step_json::coordinates(&self.move_stack) });
+        obj.insert("gazeVictimId".into(), self.gaze_victim_id.as_deref().into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("ballAndChainReRollSetting".into(), self.ball_and_chain_rr_setting.as_deref().into());
+    }
+
+    /// Java bb2020 `StepInitMoving.initFrom` (:391-401): the same keys back.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.move_stack = j.coordinates("moveStack");
+        self.gaze_victim_id = j.opt_str("gazeVictimId");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.ball_and_chain_rr_setting = j.opt_str("ballAndChainReRollSetting");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -552,6 +577,38 @@ mod tests {
     use crate::step::framework::StepParameter;
     use ffb_model::enums::Rules;
     use ffb_model::util::rng::GameRng;
+
+    /// Java bb2020 `StepInitMoving.toJsonValue` (:379-388) and `initFrom` (:391-401).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepInitMoving::new("END_SELECTING".into());
+        step.move_stack = vec![FieldCoordinate::new(5, 3), FieldCoordinate::new(6, 4)];
+        step.gaze_victim_id = Some("a1".into());
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.ball_and_chain_rr_setting = Some("ALWAYS".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        assert_eq!(obj["moveStack"], serde_json::json!([[5, 3], [6, 4]]));
+        assert_eq!(obj["gazeVictimId"], "a1");
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["ballAndChainReRollSetting"], "ALWAYS");
+
+        let mut back = StepInitMoving::new(String::new());
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
+        assert_eq!(back.move_stack, step.move_stack);
+        assert_eq!(back.gaze_victim_id.as_deref(), Some("a1"));
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.ball_and_chain_rr_setting.as_deref(), Some("ALWAYS"));
+
+        // an empty move stack is Java's null array
+        let mut obj = serde_json::Map::new();
+        StepInitMoving::new("END_SELECTING".into()).json_fields(Rules::Bb2020, &mut obj);
+        assert!(obj["moveStack"].is_null() && obj["gazeVictimId"].is_null());
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

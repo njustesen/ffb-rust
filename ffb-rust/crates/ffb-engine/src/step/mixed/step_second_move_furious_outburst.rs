@@ -151,6 +151,36 @@ impl Default for StepSecondMoveFuriousOutburst {
 impl Step for StepSecondMoveFuriousOutburst {
     fn id(&self) -> StepId { StepId::SecondMoveFuriousOutburst }
 
+    /// Java `toJsonValue` (StepSecondMoveFuriousOutburst.java:183-194): END_TURN,
+    /// END_PLAYER_ACTION, GOTO_LABEL_ON_END, FIELD_COORDINATES (eligibleSquares), COORDINATE,
+    /// WITH_BALL. Java's eligibleSquares is a hash set; Rust writes it sorted by (x, y).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        let mut squares: Vec<FieldCoordinate> = self.eligible_squares.iter().copied().collect();
+        squares.sort_by_key(|c| (c.x, c.y));
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("fieldCoordinates".into(), step_json::coordinates(&squares));
+        obj.insert("coordinate".into(), step_json::coordinate(self.coordinate));
+        obj.insert("withBall".into(), self.with_ball.into());
+    }
+
+    /// Java `initFrom` (StepSecondMoveFuriousOutburst.java:197-211): END_PLAYER_ACTION, END_TURN,
+    /// GOTO_LABEL_ON_END, FIELD_COORDINATES (replaces eligibleSquares when present), COORDINATE,
+    /// WITH_BALL.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        if j.has("fieldCoordinates") {
+            self.eligible_squares = j.coordinates("fieldCoordinates").into_iter().collect();
+        }
+        self.coordinate = j.coordinate("coordinate");
+        self.with_ball = j.bool("withBall");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -196,6 +226,34 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    #[test]
+    fn json_round_trip_fields() {
+        // Java StepSecondMoveFuriousOutburst.toJsonValue :185-192.
+        let mut step = StepSecondMoveFuriousOutburst::new("END_SELECTING");
+        step.end_turn = true;
+        step.eligible_squares.insert(FieldCoordinate::new(9, 1));
+        step.eligible_squares.insert(FieldCoordinate::new(2, 5));
+        step.coordinate = Some(FieldCoordinate::new(9, 1));
+        step.with_ball = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(false));
+        assert_eq!(obj["gotoLabelOnEnd"], serde_json::json!("endSelecting"));
+        assert_eq!(obj["fieldCoordinates"], serde_json::json!([[2, 5], [9, 1]]));
+        assert_eq!(obj["coordinate"], serde_json::json!([9, 1]));
+        assert_eq!(obj["withBall"], serde_json::json!(true));
+        // Java initFrom :200-209.
+        let mut back = StepSecondMoveFuriousOutburst::new("");
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_turn);
+        assert!(!back.end_player_action);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
+        assert_eq!(back.eligible_squares, step.eligible_squares);
+        assert_eq!(back.coordinate, Some(FieldCoordinate::new(9, 1)));
+        assert!(back.with_ball);
     }
 
     fn add_player(game: &mut Game, id: &str, state: u32) {

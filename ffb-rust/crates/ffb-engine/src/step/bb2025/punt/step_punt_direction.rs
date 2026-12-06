@@ -44,6 +44,33 @@ impl StepPuntDirection {
 impl Step for StepPuntDirection {
     fn id(&self) -> StepId { StepId::PuntDirection }
 
+    /// Java `toJsonValue` (bb2025/punt/StepPuntDirection.java:187-195) after
+    /// AbstractStepWithReRoll's keys: DIRECTION (name), COORDINATE_TO, COORDINATE_FROM,
+    /// OUT_OF_BOUNDS, GOTO_LABEL_ON_END. Rust keeps no single-use re-roll player (null).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("direction".into(), self.direction.map(|d| d.name()).into());
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.coordinate_to));
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_from));
+        obj.insert("outOfBounds".into(), self.out_of_bounds.into());
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+    }
+
+    /// Java `initFrom` (bb2025/punt/StepPuntDirection.java:198-207).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.direction = j.opt_str("direction").and_then(|d| Direction::from_name(&d));
+        self.coordinate_from = j.coordinate("coordinateFrom");
+        self.coordinate_to = j.coordinate("coordinateTo");
+        self.out_of_bounds = j.bool("outOfBounds");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -323,5 +350,31 @@ mod tests {
             game.acting_player.used_skills.contains(&SkillId::Punt),
             "expected Punt marked used on the ACTING player (hasActed term)"
         );
+    }
+
+    /// Java StepPuntDirection.toJsonValue (:187-195) / initFrom (:198-207).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepPuntDirection::new("END_SELECTING".into());
+        step.direction = Some(Direction::East);
+        step.coordinate_to = Some(FieldCoordinate::new(9, 9));
+        step.coordinate_from = Some(FieldCoordinate::new(5, 9));
+        step.out_of_bounds = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj["reRolledAction"].is_null() && obj["reRollSource"].is_null());
+        assert!(obj["playerIdSingleUseReRoll"].is_null());
+        assert_eq!(obj["direction"], "East");
+        assert_eq!(obj["coordinateTo"], serde_json::json!([9, 9]));
+        assert_eq!(obj["coordinateFrom"], serde_json::json!([5, 9]));
+        assert_eq!(obj["outOfBounds"], true);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        let mut back = StepPuntDirection::new(String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.direction, Some(Direction::East));
+        assert_eq!(back.coordinate_to, step.coordinate_to);
+        assert_eq!(back.coordinate_from, step.coordinate_from);
+        assert!(back.out_of_bounds);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
     }
 }

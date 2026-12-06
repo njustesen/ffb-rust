@@ -97,6 +97,31 @@ impl Default for StepThrowTeamMate {
 impl Step for StepThrowTeamMate {
     fn id(&self) -> StepId { StepId::ThrowTeamMate }
 
+    /// Java `bb2016.ttm.StepThrowTeamMate.toJsonValue` (:117-124): AbstractStepWithReRoll's keys,
+    /// then GOTO_LABEL_ON_FAILURE, THROWN_PLAYER_ID, THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL
+    /// (`state`). `minimum_roll` is Rust-only and not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.state.re_rolled_action.as_deref(),
+            self.state.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.state.goto_label_on_failure));
+        obj.insert("thrownPlayerId".into(), self.state.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.state.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), self.state.thrown_player_has_ball.into());
+    }
+
+    /// Java `initFrom` (:127-135), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.state.re_rolled_action = action;
+        self.state.re_roll_source = source;
+        self.state.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.state.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.state.thrown_player_state = j.player_state("thrownPlayerState");
+        self.state.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -159,6 +184,32 @@ mod tests {
     use ffb_model::types::FieldCoordinate;
     use ffb_model::model::player::Player;
     use ffb_model::enums::{PlayerType, PlayerGender};
+
+    /// Java bb2016 StepThrowTeamMate.toJsonValue :117-124 (after AbstractStepWithReRoll's keys),
+    /// initFrom :127-135.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepThrowTeamMate::new();
+        step.state.re_rolled_action = Some("THROW_TEAM_MATE".into());
+        step.state.goto_label_on_failure = "END_THROW_TEAM_MATE".into();
+        step.state.thrown_player_id = Some("t".into());
+        step.state.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.state.thrown_player_has_ball = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert!(obj.contains_key("reRolledAction"));
+        assert_eq!(obj["gotoLabelOnFailure"], serde_json::json!("endThrowTeamMate"));
+        assert_eq!(obj["thrownPlayerId"], serde_json::json!("t"));
+        assert_eq!(obj["thrownPlayerState"], serde_json::json!(PS_STANDING));
+        assert_eq!(obj["thrownPlayerHasBall"], serde_json::json!(true));
+        let mut back = StepThrowTeamMate::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.state.re_rolled_action.as_deref(), Some("THROW_TEAM_MATE"));
+        assert_eq!(back.state.goto_label_on_failure, "END_THROW_TEAM_MATE");
+        assert_eq!(back.state.thrown_player_id.as_deref(), Some("t"));
+        assert_eq!(back.state.thrown_player_state, Some(PlayerState::new(PS_STANDING)));
+        assert!(back.state.thrown_player_has_ball);
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

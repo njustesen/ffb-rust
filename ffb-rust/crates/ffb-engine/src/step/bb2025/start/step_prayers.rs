@@ -182,6 +182,24 @@ impl Default for StepPrayers {
 impl Step for StepPrayers {
     fn id(&self) -> StepId { StepId::Prayers }
 
+    /// Java bb2025 `StepPrayers.toJsonValue` (:128-135): TEAM_VALUE = tvHome, OPPONENT_TEAM_VALUE
+    /// = tvAway, PRAYERS_BOUGHT_HOME, PRAYERS_BOUGHT_AWAY (primitive ints).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("teamValue".into(), self.tv_home.into());
+        obj.insert("opponentTeamValue".into(), self.tv_away.into());
+        obj.insert("prayersBoughtHome".into(), self.prayers_bought_home.into());
+        obj.insert("prayersBoughtAway".into(), self.prayers_bought_away.into());
+    }
+
+    /// Java bb2025 `StepPrayers.initFrom` (:138-146).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.tv_home = j.i32("teamValue");
+        self.tv_away = j.i32("opponentTeamValue");
+        self.prayers_bought_home = j.i32("prayersBoughtHome");
+        self.prayers_bought_away = j.i32("prayersBoughtAway");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -373,5 +391,21 @@ mod tests {
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::PRAYER_AMOUNT),
             "PRAYER_AMOUNT must NOT be added when TV is equal");
+    }
+
+    /// Java bb2025 StepPrayers.toJsonValue (:128-135) / initFrom (:138-146).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let step = StepPrayers { tv_home: 1_100_000, tv_away: 1_250_000, prayers_bought_home: 1, prayers_bought_away: 2 };
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["teamValue"], 1_100_000);
+        assert_eq!(obj["opponentTeamValue"], 1_250_000);
+        assert_eq!(obj["prayersBoughtHome"], 1);
+        assert_eq!(obj["prayersBoughtAway"], 2);
+        let mut back = StepPrayers::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!((back.tv_home, back.tv_away, back.prayers_bought_home, back.prayers_bought_away),
+            (1_100_000, 1_250_000, 1, 2));
     }
 }

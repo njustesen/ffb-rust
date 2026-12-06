@@ -64,6 +64,25 @@ impl Default for StepThenIStartedBlastin {
 impl Step for StepThenIStartedBlastin {
     fn id(&self) -> StepId { StepId::ThenIStartedBlastin }
 
+    /// Java bb2020 `StepThenIStartedBlastin.toJsonValue` (:213-219) after AbstractStepWithReRoll's
+    /// keys: ROLL, GOTO_LABEL_ON_END, OLD_TURN_MODE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll_state.json_fields(obj);
+        obj.insert("roll".into(), self.roll.into());
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        obj.insert("oldTurnMode".into(), self.old_turn_mode.map(|m| m.name()).into());
+    }
+
+    /// Java bb2020 `StepThenIStartedBlastin.initFrom` (:222-229): AbstractStepWithReRoll's keys,
+    /// ROLL, GOTO_LABEL_ON_END, OLD_TURN_MODE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.re_roll_state.init_json(obj);
+        let j = crate::step::step_json::JsonIn(obj);
+        self.roll = j.i32("roll");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -376,6 +395,32 @@ mod tests {
     use ffb_model::model::player::Player;
     use ffb_model::model::skill_def::SkillWithValue;
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2020 `StepThenIStartedBlastin.toJsonValue` (:213-219) and `initFrom` (:222-229),
+    /// after AbstractStepWithReRoll's keys (:135-141 / :144-152).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepThenIStartedBlastin::new();
+        step.roll = 5;
+        step.goto_label_on_end = "END_SELECTING".into();
+        step.old_turn_mode = Some(TurnMode::Blitz);
+        step.re_roll_state.set_re_roll_source(ffb_model::enums::ReRollSource::new("TRR"));
+        step.re_roll_state.player_id_single_use_re_roll = Some("p3".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["reRollSource"], "Team ReRoll");
+        assert_eq!(obj["playerIdSingleUseReRoll"], "p3");
+        assert_eq!(obj["roll"], 5);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        assert_eq!(obj["oldTurnMode"], "blitz");
+        let mut back = StepThenIStartedBlastin::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.roll, 5);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
+        assert_eq!(back.old_turn_mode, Some(TurnMode::Blitz));
+        assert_eq!(back.re_roll_state.re_roll_source.as_ref().map(|s| s.name.as_str()), Some("TRR"));
+        assert_eq!(back.re_roll_state.player_id_single_use_re_roll.as_deref(), Some("p3"));
+    }
 
     fn make_player_with_skill(id: &str, skill: SkillId) -> Player {
         Player {

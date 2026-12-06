@@ -22,6 +22,20 @@ impl StepInitEndGame {
 impl Step for StepInitEndGame {
     fn id(&self) -> StepId { StepId::InitEndGame }
 
+    /// Java `toJsonValue` (bb2025/end/StepInitEndGame.java:100-105): ADMIN_MODE (primitive), then
+    /// GOTO_LABEL_ON_END.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("adminMode".into(), self.admin_mode.into());
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+    }
+
+    /// Java `initFrom` (bb2025/end/StepInitEndGame.java:108-115): a missing ADMIN_MODE reads false.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.admin_mode = j.bool("adminMode");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -165,5 +179,21 @@ mod tests {
         step.admin_mode = true;
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.admin_mode);
+    }
+
+    /// Java StepInitEndGame.toJsonValue (:100-105) / initFrom (:108-115).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepInitEndGame::new("END_SELECTING".into());
+        step.admin_mode = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj.keys().map(String::as_str).collect::<Vec<_>>(), ["adminMode", "gotoLabelOnEnd"]);
+        assert_eq!(obj["adminMode"], true);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        let mut back = StepInitEndGame::new(String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.admin_mode);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
     }
 }

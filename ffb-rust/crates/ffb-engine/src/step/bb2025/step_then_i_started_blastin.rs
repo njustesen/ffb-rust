@@ -64,6 +64,24 @@ impl Default for StepThenIStartedBlastin {
 impl Step for StepThenIStartedBlastin {
     fn id(&self) -> StepId { StepId::ThenIStartedBlastin }
 
+    /// Java bb2025 `StepThenIStartedBlastin.toJsonValue` (:191-197) after AbstractStepWithReRoll's
+    /// keys: ROLL, GOTO_LABEL_ON_END, OLD_TURN_MODE (name, null when unset).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll_state.json_fields(obj);
+        obj.insert("roll".into(), self.roll.into());
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        obj.insert("oldTurnMode".into(), self.old_turn_mode.map(|m| m.name()).into());
+    }
+
+    /// Java bb2025 `StepThenIStartedBlastin.initFrom` (:200-207).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.re_roll_state.init_json(obj);
+        let j = crate::step::step_json::JsonIn(obj);
+        self.roll = j.i32("roll");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -521,5 +539,28 @@ mod tests {
         step.restore_turn_modes(&mut game);
         assert_eq!(game.turn_mode, TurnMode::Regular);
         assert_eq!(game.last_turn_mode, Some(TurnMode::Kickoff));
+    }
+
+    /// Java bb2025 StepThenIStartedBlastin.toJsonValue (:191-197) / initFrom (:200-207).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepThenIStartedBlastin::new();
+        step.roll = 5;
+        step.goto_label_on_end = "END_SELECTING".into();
+        step.old_turn_mode = Some(TurnMode::Blitz);
+        step.re_roll_state.player_id_single_use_re_roll = Some("h1".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj["reRolledAction"].is_null());
+        assert_eq!(obj["playerIdSingleUseReRoll"], "h1");
+        assert_eq!(obj["roll"], 5);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        assert_eq!(obj["oldTurnMode"], "blitz");
+        let mut back = StepThenIStartedBlastin::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.roll, 5);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
+        assert_eq!(back.old_turn_mode, Some(TurnMode::Blitz));
+        assert_eq!(back.re_roll_state.player_id_single_use_re_roll.as_deref(), Some("h1"));
     }
 }

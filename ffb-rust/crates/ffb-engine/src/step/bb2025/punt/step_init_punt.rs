@@ -34,6 +34,25 @@ impl StepInitPunt {
 impl Step for StepInitPunt {
     fn id(&self) -> StepId { StepId::InitPunt }
 
+    /// Java `toJsonValue` (bb2025/punt/StepInitPunt.java:192-199): END_TURN, END_PLAYER_ACTION,
+    /// GOTO_LABEL_ON_END, COORDINATE_TO. Java does not write `puntToCrowd`.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.coordinate_to));
+    }
+
+    /// Java `initFrom` (bb2025/punt/StepInitPunt.java:202-210).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.coordinate_to = j.coordinate("coordinateTo");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -428,5 +447,25 @@ mod tests {
                 assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::PuntTarget { .. })));
             }
         }
+    }
+
+    /// Java StepInitPunt.toJsonValue (:192-199) / initFrom (:202-210).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepInitPunt::new("END_SELECTING".into());
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.coordinate_to = Some(FieldCoordinate::new(3, 4));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        assert_eq!(obj["coordinateTo"], serde_json::json!([3, 4]));
+        let mut back = StepInitPunt::new(String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
+        assert_eq!(back.coordinate_to, Some(FieldCoordinate::new(3, 4)));
     }
 }

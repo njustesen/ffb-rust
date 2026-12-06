@@ -55,6 +55,32 @@ impl Default for StepBalefulHex {
 impl Step for StepBalefulHex {
     fn id(&self) -> StepId { StepId::BalefulHex }
 
+    /// Java `toJsonValue` (bb2025/StepBalefulHex.java:245-253) after AbstractStepWithReRoll's
+    /// keys: END_TURN, END_PLAYER_ACTION, GOTO_LABEL_ON_FAILURE, PLAYER_ID, ROLL. Rust keeps no
+    /// single-use re-roll player (null).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("roll".into(), self.roll.into());
+    }
+
+    /// Java `initFrom` (bb2025/StepBalefulHex.java:256-265).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.player_id = j.opt_str("playerId");
+        self.roll = j.i32("roll");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -606,5 +632,30 @@ mod tests {
 
         assert_eq!(out.action, StepAction::NextStep);
         assert!(game.team_home.player(&actor_id).unwrap().used_skills.contains(&SkillId::BalefulHex));
+    }
+
+    /// Java StepBalefulHex.toJsonValue (:245-253) / initFrom (:256-265).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepBalefulHex::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.goto_label_on_failure = "END_SELECTING".into();
+        step.player_id = Some("p1".into());
+        step.roll = 4;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj["reRolledAction"].is_null() && obj["reRollSource"].is_null());
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["gotoLabelOnFailure"], "endSelecting");
+        assert_eq!(obj["playerId"], "p1");
+        assert_eq!(obj["roll"], 4);
+        let mut back = StepBalefulHex::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.goto_label_on_failure, "END_SELECTING");
+        assert_eq!(back.player_id.as_deref(), Some("p1"));
+        assert_eq!(back.roll, 4);
     }
 }

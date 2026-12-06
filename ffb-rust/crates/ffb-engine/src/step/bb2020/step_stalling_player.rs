@@ -49,6 +49,16 @@ impl Default for StepStallingPlayer {
 impl Step for StepStallingPlayer {
     fn id(&self) -> StepId { StepId::StallingPlayer }
 
+    /// Java bb2020 `StepStallingPlayer.toJsonValue` (:87-91): PLAYER_ID.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+    }
+
+    /// Java bb2020 `StepStallingPlayer.initFrom` (:94-98): PLAYER_ID.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.player_id = crate::step::step_json::JsonIn(obj).opt_str("playerId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -164,6 +174,19 @@ mod tests {
     use ffb_model::enums::{Rules, PS_STANDING, PlayerType, PlayerGender};
     use ffb_model::model::player::Player;
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2020 `StepStallingPlayer.toJsonValue` (:87-91) and `initFrom` (:94-98).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepStallingPlayer::new();
+        step.player_id = Some("st1".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["playerId"], "st1");
+        let mut back = StepStallingPlayer::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.player_id.as_deref(), Some("st1"));
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

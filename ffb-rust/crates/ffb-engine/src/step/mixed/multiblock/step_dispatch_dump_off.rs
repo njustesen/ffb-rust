@@ -52,6 +52,16 @@ impl Default for StepDispatchDumpOff {
 impl Step for StepDispatchDumpOff {
     fn id(&self) -> StepId { StepId::DispatchDumpOff }
 
+    /// Java `toJsonValue` (StepDispatchDumpOff.java:94-98): PLAYER_IDS (targets).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("playerIds".into(), crate::step::step_json::strings(Some(&self.targets)));
+    }
+
+    /// Java `initFrom` (StepDispatchDumpOff.java:101-107): PLAYER_IDS.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.targets = crate::step::step_json::JsonIn(obj).strings("playerIds").unwrap_or_default();
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -88,6 +98,20 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    #[test]
+    fn json_round_trip_targets() {
+        // Java StepDispatchDumpOff.toJsonValue :96.
+        let mut step = StepDispatchDumpOff::new();
+        step.targets = vec!["a".into(), "b".into()];
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["playerIds"], serde_json::json!(["a", "b"]));
+        // Java initFrom :104.
+        let mut back = StepDispatchDumpOff::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.targets, vec!["a", "b"]);
     }
 
     fn add_player(game: &mut Game, id: &str) -> FieldCoordinate {

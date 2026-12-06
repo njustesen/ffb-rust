@@ -46,6 +46,25 @@ impl StepAnimosity {
 impl Step for StepAnimosity {
     fn id(&self) -> StepId { StepId::Animosity }
 
+    /// Java `StepAnimosity.toJsonValue` (:114-119): AbstractStepWithReRoll's keys, then
+    /// GOTO_LABEL_ON_FAILURE and CATCHER_ID (`state`).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+    }
+
+    /// Java `StepAnimosity.initFrom` (:122-128), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.catcher_id = j.opt_str("catcherId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -93,6 +112,25 @@ mod tests {
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepParameter};
     use ffb_model::enums::{PlayerAction, Rules, TurnMode};
+
+    /// Java StepAnimosity.toJsonValue :114-119 (after AbstractStepWithReRoll's keys),
+    /// initFrom :122-128.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepAnimosity::new("END_PASSING");
+        step.catcher_id = Some("c1".into());
+        step.re_rolled_action = Some("ANIMOSITY".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj.contains_key("reRolledAction"));
+        assert_eq!(obj["gotoLabelOnFailure"], serde_json::json!("endPassing"));
+        assert_eq!(obj["catcherId"], serde_json::json!("c1"));
+        let mut back = StepAnimosity::new("");
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.re_rolled_action.as_deref(), Some("ANIMOSITY"));
+        assert_eq!(back.goto_label_on_failure, "END_PASSING");
+        assert_eq!(back.catcher_id.as_deref(), Some("c1"));
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

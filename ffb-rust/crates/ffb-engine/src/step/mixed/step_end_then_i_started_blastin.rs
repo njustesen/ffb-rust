@@ -84,6 +84,19 @@ impl Default for StepEndThenIStartedBlastin {
 impl Step for StepEndThenIStartedBlastin {
     fn id(&self) -> StepId { StepId::EndThenIStartedBlastin }
 
+    /// Java `toJsonValue` (StepEndThenIStartedBlastin.java:88-93): END_PLAYER_ACTION, END_TURN.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+    }
+
+    /// Java `initFrom` (StepEndThenIStartedBlastin.java:96-102): END_PLAYER_ACTION, END_TURN.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -231,5 +244,22 @@ mod tests {
         assert!(step.set_parameter(&StepParameter::EndPlayerAction(true)));
         assert!(step.set_parameter(&StepParameter::EndTurn(true)));
         assert!(!step.set_parameter(&StepParameter::HomeTeam(true)));
+    }
+
+    #[test]
+    fn json_round_trip_fields() {
+        // Java StepEndThenIStartedBlastin.toJsonValue :90-91.
+        let mut step = StepEndThenIStartedBlastin::new();
+        step.end_player_action = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(true));
+        assert_eq!(obj["endTurn"], serde_json::json!(false));
+        // Java initFrom :99-100.
+        let mut back = StepEndThenIStartedBlastin::new();
+        back.end_turn = true;
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_player_action);
+        assert!(!back.end_turn);
     }
 }

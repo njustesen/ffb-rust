@@ -50,6 +50,29 @@ impl Default for StepInitFeeding {
 impl Step for StepInitFeeding {
     fn id(&self) -> StepId { StepId::InitFeeding }
 
+    /// Java `bb2016.StepInitFeeding.toJsonValue` (:197-204): GOTO_LABEL_ON_END,
+    /// FEED_ON_PLAYER_CHOICE and FEEDING_ALLOWED (`Boolean`s, absent while null), END_TURN.
+    /// fEndPlayerAction is not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::opt_label(self.goto_label_on_end.as_deref()));
+        if let Some(v) = self.feed_on_player_choice {
+            obj.insert("feedOnPlayerChoice".into(), v.into());
+        }
+        if let Some(v) = self.feeding_allowed {
+            obj.insert("feedingAllowed".into(), v.into());
+        }
+        obj.insert("endTurn".into(), self.end_turn.into());
+    }
+
+    /// Java `initFrom` (:207-215), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.opt_label("gotoLabelOnEnd");
+        self.feed_on_player_choice = j.opt_bool("feedOnPlayerChoice");
+        self.feeding_allowed = j.opt_bool("feedingAllowed");
+        self.end_turn = j.bool("endTurn");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -275,6 +298,32 @@ mod tests {
     use ffb_model::model::player::Player;
     use ffb_model::report::report_id::ReportId;
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2016 StepInitFeeding.toJsonValue :197-204 (Booleans absent while null),
+    /// initFrom :207-215.
+    #[test]
+    fn json_round_trip() {
+        let mut obj = serde_json::Map::new();
+        StepInitFeeding::new().json_fields(Rules::Bb2016, &mut obj);
+        assert!(!obj.contains_key("feedOnPlayerChoice") && !obj.contains_key("feedingAllowed"));
+        let mut step = StepInitFeeding::new();
+        step.goto_label_on_end = Some("END_FEEDING".into());
+        step.feed_on_player_choice = Some(true);
+        step.feeding_allowed = Some(false);
+        step.end_turn = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], serde_json::json!("endFeeding"));
+        assert_eq!(obj["feedOnPlayerChoice"], serde_json::json!(true));
+        assert_eq!(obj["feedingAllowed"], serde_json::json!(false));
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        let mut back = StepInitFeeding::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.goto_label_on_end.as_deref(), Some("END_FEEDING"));
+        assert_eq!(back.feed_on_player_choice, Some(true));
+        assert_eq!(back.feeding_allowed, Some(false));
+        assert!(back.end_turn);
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)

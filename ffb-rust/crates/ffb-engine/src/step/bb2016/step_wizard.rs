@@ -204,6 +204,26 @@ impl Default for StepWizard {
 impl Step for StepWizard {
     fn id(&self) -> StepId { StepId::Wizard }
 
+    /// Java `bb2016.StepWizard.toJsonValue` (:195-203): WIZARD_SPELL (its `getName()`),
+    /// TARGET_COORDINATE, END_INDUCEMENT, OLD_TURN_MODE, HOME_TEAM.
+    fn json_fields(&self, _rules: Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("wizardSpell".into(), self.wizard_spell.map(|s| s.get_name()).into());
+        obj.insert("targetCoordinate".into(), crate::step::step_json::coordinate(self.target_coordinate));
+        obj.insert("endInducement".into(), self.end_inducement.into());
+        obj.insert("oldTurnMode".into(), self.old_turn_mode.map(|m| m.name()).into());
+        obj.insert("homeTeam".into(), self.home_team.into());
+    }
+
+    /// Java `initFrom` (:206-216): a null HOME_TEAM reads as false.
+    fn init_json_fields(&mut self, _rules: Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.wizard_spell = j.opt_str("wizardSpell").and_then(|s| SpecialEffect::for_name(&s));
+        self.target_coordinate = j.coordinate("targetCoordinate");
+        self.end_inducement = j.bool("endInducement");
+        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+        self.home_team = j.bool("homeTeam");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -250,6 +270,30 @@ mod tests {
     use ffb_model::model::player::Player;
     use ffb_model::util::rng::GameRng;
     use ffb_model::enums::{PS_STANDING, PS_PRONE, PS_STUNNED};
+
+    /// Java bb2016 StepWizard.toJsonValue :195-203, initFrom :206-216.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepWizard::new();
+        step.wizard_spell = Some(SpecialEffect::ZAP);
+        step.target_coordinate = Some(FieldCoordinate::new(8, 9));
+        step.end_inducement = true;
+        step.old_turn_mode = Some(TurnMode::Regular);
+        step.home_team = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["wizardSpell"], serde_json::json!("zap"));
+        assert_eq!(obj["targetCoordinate"], serde_json::json!([8, 9]));
+        assert_eq!(obj["endInducement"], serde_json::json!(true));
+        assert_eq!(obj["oldTurnMode"], serde_json::json!(TurnMode::Regular.name()));
+        assert_eq!(obj["homeTeam"], serde_json::json!(true));
+        let mut back = StepWizard::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.wizard_spell, Some(SpecialEffect::ZAP));
+        assert_eq!(back.target_coordinate, Some(FieldCoordinate::new(8, 9)));
+        assert!(back.end_inducement && back.home_team);
+        assert_eq!(back.old_turn_mode, Some(TurnMode::Regular));
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

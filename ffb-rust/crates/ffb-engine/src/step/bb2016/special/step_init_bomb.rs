@@ -128,6 +128,25 @@ impl Default for StepInitBomb {
 impl Step for StepInitBomb {
     fn id(&self) -> StepId { StepId::InitBomb }
 
+    /// Java `bb2016.special.StepInitBomb.toJsonValue` (:186-193): GOTO_LABEL_ON_END, CATCHER_ID,
+    /// PASS_FUMBLE, BOMB_COORDINATE (fBombOutOfBounds is not written).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        obj.insert("passFumble".into(), self.pass_fumble.into());
+        obj.insert("bombCoordinate".into(), step_json::coordinate(self.bomb_coordinate));
+    }
+
+    /// Java `initFrom` (:196-204), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.catcher_id = j.opt_str("catcherId");
+        self.pass_fumble = j.bool("passFumble");
+        self.bomb_coordinate = j.coordinate("bombCoordinate");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -155,6 +174,28 @@ mod tests {
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::Rules;
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2016 StepInitBomb.toJsonValue :186-193, initFrom :196-204.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepInitBomb::new();
+        step.goto_label_on_end = "END_BOMB".into();
+        step.catcher_id = Some("c".into());
+        step.pass_fumble = true;
+        step.bomb_coordinate = Some(FieldCoordinate::new(4, 5));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], serde_json::json!("endBomb"));
+        assert_eq!(obj["catcherId"], serde_json::json!("c"));
+        assert_eq!(obj["passFumble"], serde_json::json!(true));
+        assert_eq!(obj["bombCoordinate"], serde_json::json!([4, 5]));
+        let mut back = StepInitBomb::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.goto_label_on_end, "END_BOMB");
+        assert_eq!(back.catcher_id.as_deref(), Some("c"));
+        assert!(back.pass_fumble);
+        assert_eq!(back.bomb_coordinate, Some(FieldCoordinate::new(4, 5)));
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

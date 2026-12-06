@@ -44,6 +44,18 @@ impl Default for StepInitStartGame {
 impl Step for StepInitStartGame {
     fn id(&self) -> StepId { StepId::InitStartGame }
 
+    /// Java `toJsonValue` (StepInitStartGame.java:141-145): FUMBBL_GAME_CREATED only
+    /// (`fStartedHome` / `fStartedAway` are not saved).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("fumbblGameCreated".into(), self.fumbbl_game_created.into());
+    }
+
+    /// Java `initFrom` (StepInitStartGame.java:148-153): FUMBBL_GAME_CREATED.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.fumbbl_game_created = j.bool("fumbblGameCreated");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -198,4 +210,18 @@ mod tests {
         assert_eq!(outcome.action, StepAction::Continue);
     }
 
+    #[test]
+    fn json_round_trip_writes_and_reads_fumbbl_game_created() {
+        // Java StepInitStartGame.toJsonValue :143 writes FUMBBL_GAME_CREATED.
+        let mut step = StepInitStartGame::new();
+        step.fumbbl_game_created = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj.len(), 1);
+        assert_eq!(obj["fumbblGameCreated"], serde_json::Value::from(true));
+        // Java initFrom :151 reads it back.
+        let mut back = StepInitStartGame::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.fumbbl_game_created);
+    }
 }

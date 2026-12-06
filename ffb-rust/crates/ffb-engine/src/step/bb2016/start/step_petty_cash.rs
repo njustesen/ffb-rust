@@ -155,6 +155,24 @@ impl Default for StepPettyCash {
 impl Step for StepPettyCash {
     fn id(&self) -> StepId { StepId::PettyCash }
 
+    /// Java `bb2016.start.StepPettyCash.toJsonValue` (:166-173): PETTY_CASH_SELECTED_HOME,
+    /// PETTY_CASH_SELECTED_AWAY, REPORTED_HOME, REPORTED_AWAY.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("pettyCashSelectedHome".into(), self.petty_cash_selected_home.into());
+        obj.insert("pettyCashSelectedAway".into(), self.petty_cash_selected_away.into());
+        obj.insert("reportedHome".into(), self.reported_home.into());
+        obj.insert("reportedAway".into(), self.reported_away.into());
+    }
+
+    /// Java `initFrom` (:176-184), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.petty_cash_selected_home = j.bool("pettyCashSelectedHome");
+        self.petty_cash_selected_away = j.bool("pettyCashSelectedAway");
+        self.reported_home = j.bool("reportedHome");
+        self.reported_away = j.bool("reportedAway");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -185,6 +203,24 @@ mod tests {
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::Rules;
     use ffb_model::option::game_option_id::{PETTY_CASH, FORCE_TREASURY_TO_PETTY_CASH, PETTY_CASH_AFFECTS_TV};
+
+    /// Java bb2016 StepPettyCash.toJsonValue :166-173, initFrom :176-184.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepPettyCash::new();
+        step.petty_cash_selected_home = true;
+        step.reported_away = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["pettyCashSelectedHome"], serde_json::json!(true));
+        assert_eq!(obj["pettyCashSelectedAway"], serde_json::json!(false));
+        assert_eq!(obj["reportedHome"], serde_json::json!(false));
+        assert_eq!(obj["reportedAway"], serde_json::json!(true));
+        let mut back = StepPettyCash::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert!(back.petty_cash_selected_home && !back.petty_cash_selected_away);
+        assert!(!back.reported_home && back.reported_away);
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

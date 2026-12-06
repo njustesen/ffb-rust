@@ -28,6 +28,20 @@ impl Default for StepCoinChoice {
 impl Step for StepCoinChoice {
     fn id(&self) -> StepId { StepId::CoinChoice }
 
+    /// Java `toJsonValue` (StepCoinChoice.java:94-98): COIN_CHOICE_HEADS, a `Boolean` that
+    /// JsonBooleanOption skips while null.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        if let Some(v) = self.coin_choice_heads {
+            obj.insert("coinChoiceHeads".into(), v.into());
+        }
+    }
+
+    /// Java `initFrom` (StepCoinChoice.java:101-106): COIN_CHOICE_HEADS.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.coin_choice_heads = j.opt_bool("coinChoiceHeads");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -154,5 +168,21 @@ mod tests {
         let mut step = StepCoinChoice::new();
         step.handle_command(&Action::CoinChoice { heads: false }, &mut game, &mut GameRng::new(42));
         assert!(game.report_list.has_report(ReportId::COIN_THROW));
+    }
+
+    #[test]
+    fn json_round_trip_coin_choice_heads() {
+        // Java StepCoinChoice.toJsonValue :96: COIN_CHOICE_HEADS, skipped while null.
+        let mut obj = serde_json::Map::new();
+        StepCoinChoice::new().json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj.is_empty());
+        let mut step = StepCoinChoice::new();
+        step.coin_choice_heads = Some(false);
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["coinChoiceHeads"], serde_json::Value::from(false));
+        // Java initFrom :104.
+        let mut back = StepCoinChoice::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.coin_choice_heads, Some(false));
     }
 }

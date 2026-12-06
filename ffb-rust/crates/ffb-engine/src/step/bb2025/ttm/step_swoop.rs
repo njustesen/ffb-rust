@@ -120,6 +120,48 @@ impl Default for StepSwoop {
 impl Step for StepSwoop {
     fn id(&self) -> StepId { StepId::Swoop }
 
+    /// Java bb2025 `StepSwoop.toJsonValue` (:258-272): the StepState fields THROWN_PLAYER_ID,
+    /// THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL, THROWN_PLAYER_COORDINATE, THROW_SCATTER,
+    /// COORDINATE_FROM, COORDINATE_TO, USING_SWOOP (Boolean, absent while null), DIRECTION
+    /// (swoopDirection name), RE_ROLLED_ACTION, RE_ROLL_SOURCE (Java names). Java writes neither
+    /// `status` nor `goToLabelOnFallDown`.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        use ffb_model::model::{re_roll_sources, re_rolled_actions};
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), self.thrown_player_has_ball.into());
+        obj.insert("thrownPlayerCoordinate".into(), step_json::coordinate(self.thrown_player_coordinate));
+        obj.insert("throwScatter".into(), self.throw_scatter.into());
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_from));
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.coordinate_to));
+        if let Some(v) = self.using_swoop {
+            obj.insert("usingSwoop".into(), v.into());
+        }
+        obj.insert("direction".into(), self.swoop_direction.map(|d| d.name()).into());
+        obj.insert("reRolledAction".into(), self.re_rolled_action.as_deref()
+            .map(|a| re_rolled_actions::java_name(a).unwrap_or(a)).into());
+        obj.insert("reRollSource".into(), self.re_roll_source.as_deref()
+            .map(|s| re_roll_sources::java_name(s).unwrap_or(s)).into());
+    }
+
+    /// Java bb2025 `StepSwoop.initFrom` (:275-290).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.thrown_player_state = j.player_state("thrownPlayerState");
+        self.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+        self.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
+        self.throw_scatter = j.bool("throwScatter");
+        self.coordinate_from = j.coordinate("coordinateFrom");
+        self.coordinate_to = j.coordinate("coordinateTo");
+        self.using_swoop = j.opt_bool("usingSwoop");
+        self.swoop_direction = j.opt_str("direction").and_then(|d| Direction::from_name(&d));
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -629,5 +671,47 @@ mod tests {
         // coordinate_to is None -> should publish UsingSwoop(true) and wait
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingSwoop(true))));
+    }
+
+    /// Java bb2025 StepSwoop.toJsonValue (:258-272) / initFrom (:275-290).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        use ffb_model::enums::PS_STANDING;
+        let mut step = StepSwoop::new(String::new());
+        step.thrown_player_id = Some("t1".into());
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.thrown_player_has_ball = true;
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(5, 5));
+        step.throw_scatter = true;
+        step.coordinate_from = Some(FieldCoordinate::new(4, 5));
+        step.coordinate_to = Some(FieldCoordinate::new(7, 5));
+        step.using_swoop = Some(true);
+        step.swoop_direction = Some(Direction::East);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["thrownPlayerId"], "t1");
+        assert_eq!(obj["thrownPlayerState"], PlayerState::new(PS_STANDING).0);
+        assert_eq!(obj["thrownPlayerHasBall"], true);
+        assert_eq!(obj["thrownPlayerCoordinate"], serde_json::json!([5, 5]));
+        assert_eq!(obj["throwScatter"], true);
+        assert_eq!(obj["coordinateFrom"], serde_json::json!([4, 5]));
+        assert_eq!(obj["coordinateTo"], serde_json::json!([7, 5]));
+        assert_eq!(obj["usingSwoop"], true);
+        assert_eq!(obj["direction"], "East");
+        assert!(obj["reRolledAction"].is_null() && obj["reRollSource"].is_null());
+        let mut back = StepSwoop::new(String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t1"));
+        assert_eq!(back.thrown_player_state, Some(PlayerState::new(PS_STANDING)));
+        assert!(back.thrown_player_has_ball && back.throw_scatter);
+        assert_eq!(back.thrown_player_coordinate, Some(FieldCoordinate::new(5, 5)));
+        assert_eq!(back.coordinate_from, Some(FieldCoordinate::new(4, 5)));
+        assert_eq!(back.coordinate_to, Some(FieldCoordinate::new(7, 5)));
+        assert_eq!(back.using_swoop, Some(true));
+        assert_eq!(back.swoop_direction, Some(Direction::East));
+        // USING_SWOOP is a Boolean: absent while null
+        let mut obj = serde_json::Map::new();
+        StepSwoop::new(String::new()).json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("usingSwoop"));
     }
 }

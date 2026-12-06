@@ -55,6 +55,21 @@ impl Default for StepMultipleBlockFork {
 impl Step for StepMultipleBlockFork {
     fn id(&self) -> StepId { StepId::MultipleBlockFork }
 
+    /// Java bb2020 `StepMultipleBlockFork.toJsonValue` (:134-140): SELECTED_BLOCK_TARGETS, each
+    /// `BlockTarget.toJsonValue`. `parameterToConsume` is a constant set and not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("selectedBlockTargets".into(),
+            serde_json::Value::Array(self.targets.iter().map(BlockTarget::to_json_value).collect()));
+    }
+
+    /// Java bb2020 `StepMultipleBlockFork.initFrom` (:143-151): each SELECTED_BLOCK_TARGETS
+    /// element added to `targets`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        if let Some(a) = obj.get("selectedBlockTargets").and_then(serde_json::Value::as_array) {
+            self.targets.extend(a.iter().map(BlockTarget::from_json));
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -169,6 +184,23 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+    }
+
+    /// Java bb2020 `StepMultipleBlockFork.toJsonValue` (:134-140) and `initFrom` (:143-151).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let targets = vec![BlockTarget::block("d1"), BlockTarget::new("d2", BlockKind::STAB, None)];
+        let step = StepMultipleBlockFork::new(targets.clone());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["selectedBlockTargets"],
+            serde_json::json!([targets[0].to_json_value(), targets[1].to_json_value()]));
+        assert_eq!(obj["selectedBlockTargets"][1]["playerId"], "d2");
+        let mut back = StepMultipleBlockFork::default();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.targets.len(), 2);
+        assert_eq!(back.targets[1].get_player_id().map(|p| p.as_str()), Some("d2"));
+        assert_eq!(back.targets[1].get_kind(), Some(BlockKind::STAB));
     }
 
     /// Java StepFactory: a BB2020 game builds `bb2020.multiblock.StepMultipleBlockFork`.

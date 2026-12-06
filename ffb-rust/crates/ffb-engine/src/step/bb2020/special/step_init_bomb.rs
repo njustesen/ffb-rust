@@ -108,6 +108,32 @@ impl Default for StepInitBomb {
 impl Step for StepInitBomb {
     fn id(&self) -> StepId { StepId::InitBomb }
 
+    /// Java bb2020 `StepInitBomb.toJsonValue` (:244-253): GOTO_LABEL_ON_END, CATCHER_ID,
+    /// PASS_FUMBLE, BOMB_COORDINATE, DONT_DROP_FUMBLE, SKILL_USED (explodeSkillUsed, a `Boolean`
+    /// absent while null). Java does not write fBombOutOfBounds.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        obj.insert("passFumble".into(), self.pass_fumble.into());
+        obj.insert("bombCoordinate".into(), step_json::coordinate(self.bomb_coordinate));
+        obj.insert("dontDropFumble".into(), self.dont_drop_fumble.into());
+        if let Some(v) = self.explode_skill_used {
+            obj.insert("skillUsed".into(), v.into());
+        }
+    }
+
+    /// Java bb2020 `StepInitBomb.initFrom` (:256-266): the same keys back.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.catcher_id = j.opt_str("catcherId");
+        self.pass_fumble = j.bool("passFumble");
+        self.bomb_coordinate = j.coordinate("bombCoordinate");
+        self.dont_drop_fumble = j.bool("dontDropFumble");
+        self.explode_skill_used = j.opt_bool("skillUsed");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -331,6 +357,37 @@ mod tests {
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::Rules;
+
+    /// Java bb2020 `StepInitBomb.toJsonValue` (:244-253) and `initFrom` (:256-266).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepInitBomb::new("END_BOMB".into());
+        step.catcher_id = Some("c1".into());
+        step.pass_fumble = true;
+        step.bomb_coordinate = Some(FieldCoordinate::new(8, 9));
+        step.dont_drop_fumble = true;
+        step.explode_skill_used = Some(false);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], "endBomb");
+        assert_eq!(obj["catcherId"], "c1");
+        assert_eq!(obj["passFumble"], true);
+        assert_eq!(obj["bombCoordinate"], serde_json::json!([8, 9]));
+        assert_eq!(obj["dontDropFumble"], true);
+        assert_eq!(obj["skillUsed"], false);
+        let mut back = StepInitBomb::default();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.goto_label_on_end, "END_BOMB");
+        assert_eq!(back.catcher_id.as_deref(), Some("c1"));
+        assert!(back.pass_fumble && back.dont_drop_fumble);
+        assert_eq!(back.bomb_coordinate, Some(FieldCoordinate::new(8, 9)));
+        assert_eq!(back.explode_skill_used, Some(false));
+
+        // :251 SKILL_USED is a Boolean, absent while null
+        let mut obj = serde_json::Map::new();
+        StepInitBomb::default().json_fields(Rules::Bb2020, &mut obj);
+        assert!(!obj.contains_key("skillUsed"));
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)

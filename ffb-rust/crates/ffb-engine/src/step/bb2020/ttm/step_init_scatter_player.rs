@@ -243,6 +243,37 @@ impl Default for StepInitScatterPlayer {
 impl Step for StepInitScatterPlayer {
     fn id(&self) -> StepId { StepId::InitScatterPlayer }
 
+    /// Java bb2020 `StepInitScatterPlayer.toJsonValue` (:305-317): THROWN_PLAYER_ID,
+    /// THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL, THROWN_PLAYER_COORDINATE, THROW_SCATTER,
+    /// IS_KICKED_PLAYER, PASS_DEVIATES (deviate), CRASH_LANDING, SCATTER_DIRECTION
+    /// (swoopDirection, `getName()`).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), self.thrown_player_has_ball.into());
+        obj.insert("thrownPlayerCoordinate".into(), step_json::coordinate(self.thrown_player_coordinate));
+        obj.insert("throwScatter".into(), self.throw_scatter.into());
+        obj.insert("isKickedPlayer".into(), self.is_kicked_player.into());
+        obj.insert("passDeviates".into(), self.deviate.into());
+        obj.insert("crashLanding".into(), self.crash_landing.into());
+        obj.insert("scatterDirection".into(), self.swoop_direction.map(|d| d.name()).into());
+    }
+
+    /// Java bb2020 `StepInitScatterPlayer.initFrom` (:320-333): the same keys back.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.thrown_player_state = j.player_state("thrownPlayerState");
+        self.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+        self.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
+        self.throw_scatter = j.bool("throwScatter");
+        self.is_kicked_player = j.bool("isKickedPlayer");
+        self.deviate = j.bool("passDeviates");
+        self.crash_landing = j.bool("crashLanding");
+        self.swoop_direction = j.opt_str("scatterDirection").and_then(|d| Direction::from_name(&d));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -280,6 +311,40 @@ mod tests {
     use ffb_model::enums::{Rules, PS_STANDING};
     use ffb_model::model::player::Player;
     use ffb_model::report::report_id::ReportId;
+
+    /// Java bb2020 `StepInitScatterPlayer.toJsonValue` (:305-317) and `initFrom` (:320-333).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepInitScatterPlayer::new();
+        step.thrown_player_id = Some("t2".into());
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(12, 3));
+        step.thrown_player_has_ball = true;
+        step.throw_scatter = true;
+        step.deviate = true;
+        step.is_kicked_player = true;
+        step.crash_landing = true;
+        step.swoop_direction = Some(Direction::Northeast);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["thrownPlayerId"], "t2");
+        assert_eq!(obj["thrownPlayerState"], PlayerState::new(PS_STANDING).0);
+        assert_eq!(obj["thrownPlayerHasBall"], true);
+        assert_eq!(obj["thrownPlayerCoordinate"], serde_json::json!([12, 3]));
+        assert_eq!(obj["throwScatter"], true);
+        assert_eq!(obj["isKickedPlayer"], true);
+        assert_eq!(obj["passDeviates"], true);
+        assert_eq!(obj["crashLanding"], true);
+        assert_eq!(obj["scatterDirection"], "Northeast");
+        let mut back = StepInitScatterPlayer::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t2"));
+        assert_eq!(back.thrown_player_state, Some(PlayerState::new(PS_STANDING)));
+        assert_eq!(back.thrown_player_coordinate, Some(FieldCoordinate::new(12, 3)));
+        assert!(back.thrown_player_has_ball && back.throw_scatter && back.deviate
+            && back.is_kicked_player && back.crash_landing);
+        assert_eq!(back.swoop_direction, Some(Direction::Northeast));
+    }
 
     fn make_game() -> Game {
         let mut game = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020);

@@ -252,6 +252,20 @@ impl Default for StepEndBomb {
 impl Step for StepEndBomb {
     fn id(&self) -> StepId { StepId::EndBomb }
 
+    /// Java `toJsonValue` (mixed/special/StepEndBomb.java:168-173): CATCHER_ID, END_TURN
+    /// (`fBombExploded` is not saved).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+    }
+
+    /// Java `initFrom` (mixed/special/StepEndBomb.java:176-182): CATCHER_ID, END_TURN.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.catcher_id = j.opt_str("catcherId");
+        self.end_turn = j.bool("endTurn");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -289,6 +303,26 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    #[test]
+    fn json_round_trip_fields() {
+        // Java mixed/special/StepEndBomb.toJsonValue :170-171.
+        let mut step = StepEndBomb::new();
+        step.catcher_id = Some("c".into());
+        step.end_turn = true;
+        step.bomb_exploded = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj.len(), 2);
+        assert_eq!(obj["catcherId"], serde_json::json!("c"));
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        // Java initFrom :179-180.
+        let mut back = StepEndBomb::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.catcher_id.as_deref(), Some("c"));
+        assert!(back.end_turn);
+        assert!(!back.bomb_exploded);
     }
 
     fn add_player(game: &mut Game, team: &str, id: &str) {

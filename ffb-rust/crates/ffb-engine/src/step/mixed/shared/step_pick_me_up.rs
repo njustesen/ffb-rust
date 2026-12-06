@@ -166,6 +166,24 @@ impl Default for StepPickMeUp {
 impl Step for StepPickMeUp {
     fn id(&self) -> StepId { StepId::PickMeUp }
 
+    /// Java `toJsonValue` (StepPickMeUp.java:132-138): PLAYER_IDS, PLAYER_IDS_SELECTED,
+    /// FIRST_RUN.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("playerIds".into(), step_json::strings(Some(&self.player_ids)));
+        obj.insert("playerIdsSelected".into(), step_json::strings(Some(&self.player_ids_selected)));
+        obj.insert("firstRun".into(), self.first_run.into());
+    }
+
+    /// Java `initFrom` (StepPickMeUp.java:141-148): PLAYER_IDS and PLAYER_IDS_SELECTED appended
+    /// (`addAll`), FIRST_RUN.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.player_ids.extend(j.strings("playerIds").unwrap_or_default());
+        self.player_ids_selected.extend(j.strings("playerIdsSelected").unwrap_or_default());
+        self.first_run = j.bool("firstRun");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -203,6 +221,26 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    #[test]
+    fn json_round_trip_fields() {
+        // Java StepPickMeUp.toJsonValue :134-136.
+        let mut step = StepPickMeUp::new();
+        step.player_ids = vec!["a".into()];
+        step.player_ids_selected = vec!["b".into(), "c".into()];
+        step.first_run = false;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["playerIds"], serde_json::json!(["a"]));
+        assert_eq!(obj["playerIdsSelected"], serde_json::json!(["b", "c"]));
+        assert_eq!(obj["firstRun"], serde_json::json!(false));
+        // Java initFrom :144-146.
+        let mut back = StepPickMeUp::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.player_ids, vec!["a"]);
+        assert_eq!(back.player_ids_selected, vec!["b", "c"]);
+        assert!(!back.first_run);
     }
 
     #[test]

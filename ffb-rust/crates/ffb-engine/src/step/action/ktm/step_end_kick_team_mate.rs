@@ -50,6 +50,30 @@ impl Default for StepEndKickTeamMate {
 impl Step for StepEndKickTeamMate {
     fn id(&self) -> StepId { StepId::EndKickTeamMate }
 
+    /// Java `StepEndKickTeamMate.toJsonValue` (:144-153): END_TURN, END_PLAYER_ACTION,
+    /// KICKED_PLAYER_ID, KICKED_PLAYER_STATE (the int), KICKED_PLAYER_HAS_BALL,
+    /// KICKED_PLAYER_COORDINATE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("kickedPlayerId".into(), self.kicked_player_id.as_deref().into());
+        obj.insert("kickedPlayerState".into(), step_json::player_state(self.kicked_player_state));
+        obj.insert("kickedPlayerHasBall".into(), self.kicked_player_has_ball.into());
+        obj.insert("kickedPlayerCoordinate".into(), step_json::coordinate(self.kicked_player_coordinate));
+    }
+
+    /// Java `StepEndKickTeamMate.initFrom` (:156-166), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.kicked_player_id = j.opt_str("kickedPlayerId");
+        self.kicked_player_state = j.player_state("kickedPlayerState");
+        self.kicked_player_has_ball = j.bool("kickedPlayerHasBall");
+        self.kicked_player_coordinate = j.coordinate("kickedPlayerCoordinate");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -243,6 +267,32 @@ mod tests {
         }, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStepAndRepeat);
         assert!(out.pushes.iter().flatten().any(|s| s.step_id == StepId::InitSelecting));
+    }
+
+    /// Java StepEndKickTeamMate.toJsonValue :144-153, initFrom :156-166.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepEndKickTeamMate::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.kicked_player_id = Some("k1".into());
+        step.kicked_player_state = Some(PlayerState::new(PS_STANDING));
+        step.kicked_player_has_ball = true;
+        step.kicked_player_coordinate = Some(FieldCoordinate::new(3, 4));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(true));
+        assert_eq!(obj["kickedPlayerId"], serde_json::json!("k1"));
+        assert_eq!(obj["kickedPlayerState"], serde_json::json!(PS_STANDING));
+        assert_eq!(obj["kickedPlayerHasBall"], serde_json::json!(true));
+        assert_eq!(obj["kickedPlayerCoordinate"], serde_json::json!([3, 4]));
+        let mut back = StepEndKickTeamMate::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert!(back.end_turn && back.end_player_action && back.kicked_player_has_ball);
+        assert_eq!(back.kicked_player_id.as_deref(), Some("k1"));
+        assert_eq!(back.kicked_player_state, Some(PlayerState::new(PS_STANDING)));
+        assert_eq!(back.kicked_player_coordinate, Some(FieldCoordinate::new(3, 4)));
     }
 
     #[test]

@@ -150,6 +150,28 @@ impl Default for StepInitBlocking {
 impl Step for StepInitBlocking {
     fn id(&self) -> StepId { StepId::InitBlocking }
 
+    /// Java `bb2016.StepInitBlocking.toJsonValue` (:174-183): GOTO_LABEL_ON_END,
+    /// BLOCK_DEFENDER_ID, USING_STAB, MULTI_BLOCK_DEFENDER_ID, END_TURN, END_PLAYER_ACTION.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        obj.insert("blockDefenderId".into(), self.block_defender_id.as_deref().into());
+        obj.insert("usingStab".into(), self.using_stab.into());
+        obj.insert("multiBlockDefenderId".into(), self.multi_block_defender_id.as_deref().into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+    }
+
+    /// Java `initFrom` (:186-196), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.block_defender_id = j.opt_str("blockDefenderId");
+        self.using_stab = j.bool("usingStab");
+        self.multi_block_defender_id = j.opt_str("multiBlockDefenderId");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -213,6 +235,33 @@ mod tests {
     use ffb_model::enums::{Rules, PS_STANDING, PlayerType, PlayerGender};
     use ffb_model::model::player::Player;
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2016 StepInitBlocking.toJsonValue :174-183, initFrom :186-196.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepInitBlocking::new();
+        step.goto_label_on_end = "END_BLOCKING".into();
+        step.block_defender_id = Some("d".into());
+        step.using_stab = true;
+        step.multi_block_defender_id = Some("m".into());
+        step.end_turn = true;
+        step.end_player_action = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], serde_json::json!("endBlocking"));
+        assert_eq!(obj["blockDefenderId"], serde_json::json!("d"));
+        assert_eq!(obj["usingStab"], serde_json::json!(true));
+        assert_eq!(obj["multiBlockDefenderId"], serde_json::json!("m"));
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(true));
+        let mut back = StepInitBlocking::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.goto_label_on_end, "END_BLOCKING");
+        assert_eq!(back.block_defender_id.as_deref(), Some("d"));
+        assert!(back.using_stab);
+        assert_eq!(back.multi_block_defender_id.as_deref(), Some("m"));
+        assert!(back.end_turn && back.end_player_action);
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

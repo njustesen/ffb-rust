@@ -36,6 +36,19 @@ impl Default for StepEndFeeding {
 impl Step for StepEndFeeding {
     fn id(&self) -> StepId { StepId::EndFeeding }
 
+    /// Java bb2020 `StepEndFeeding.toJsonValue` (:122-127): END_PLAYER_ACTION, END_TURN.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+    }
+
+    /// Java bb2020 `StepEndFeeding.initFrom` (:130-136): END_PLAYER_ACTION, END_TURN.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -154,6 +167,21 @@ mod tests {
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepId};
     use ffb_model::enums::{Rules, TurnMode};
+
+    /// Java bb2020 `StepEndFeeding.toJsonValue` (:122-127) and `initFrom` (:130-136).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepEndFeeding::new();
+        step.end_player_action = true;
+        step.end_turn = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["endTurn"], true);
+        let mut back = StepEndFeeding::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert!(back.end_player_action && back.end_turn);
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

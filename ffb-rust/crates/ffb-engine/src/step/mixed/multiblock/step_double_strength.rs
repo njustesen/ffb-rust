@@ -89,6 +89,16 @@ impl Default for StepDoubleStrength {
 impl Step for StepDoubleStrength {
     fn id(&self) -> StepId { StepId::DoubleStrength }
 
+    /// Java `toJsonValue` (StepDoubleStrength.java:127-131): PLAYER_IDS.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("playerIds".into(), crate::step::step_json::strings(Some(&self.player_ids)));
+    }
+
+    /// Java `initFrom` (StepDoubleStrength.java:134-139): PLAYER_IDS, appended (`addAll`).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.player_ids.extend(crate::step::step_json::JsonIn(obj).strings("playerIds").unwrap_or_default());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -165,6 +175,20 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    #[test]
+    fn json_round_trip_player_ids() {
+        // Java StepDoubleStrength.toJsonValue :129.
+        let mut step = StepDoubleStrength::new();
+        step.player_ids = vec!["a".into(), "b".into()];
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["playerIds"], serde_json::json!(["a", "b"]));
+        // Java initFrom :137.
+        let mut back = StepDoubleStrength::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.player_ids, vec!["a", "b"]);
     }
 
     fn add_player_with_skill(game: &mut Game, id: &str, skill: SkillId) {

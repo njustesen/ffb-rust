@@ -33,6 +33,20 @@ impl Default for StepPrayers {
 impl Step for StepPrayers {
     fn id(&self) -> StepId { StepId::Prayers }
 
+    /// Java bb2020 `StepPrayers.toJsonValue` (:102-107): TEAM_VALUE (tvHome), OPPONENT_TEAM_VALUE
+    /// (tvAway).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("teamValue".into(), self.tv_home.into());
+        obj.insert("opponentTeamValue".into(), self.tv_away.into());
+    }
+
+    /// Java bb2020 `StepPrayers.initFrom` (:110-116): TEAM_VALUE, OPPONENT_TEAM_VALUE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.tv_home = j.i32("teamValue");
+        self.tv_away = j.i32("opponentTeamValue");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -132,6 +146,21 @@ mod tests {
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::Rules;
+
+    /// Java bb2020 `StepPrayers.toJsonValue` (:102-107) and `initFrom` (:110-116).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepPrayers::new();
+        step.tv_home = 1_100_000;
+        step.tv_away = 1_250_000;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["teamValue"], 1_100_000);
+        assert_eq!(obj["opponentTeamValue"], 1_250_000);
+        let mut back = StepPrayers::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!((back.tv_home, back.tv_away), (1_100_000, 1_250_000));
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

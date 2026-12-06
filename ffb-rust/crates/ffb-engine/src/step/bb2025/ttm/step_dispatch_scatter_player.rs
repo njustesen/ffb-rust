@@ -68,8 +68,49 @@ impl Default for StepDispatchScatterPlayer {
     fn default() -> Self { Self::new() }
 }
 
+/// Java `mechanics.PassResult.name()` back to Rust's PassOutcome (inverse of
+/// `step_json::pass_result`; Rust keeps no saved-fumble flag here, so SAVED_FUMBLE reads as Fumble).
+fn pass_outcome_from_java(name: &str) -> Option<PassOutcome> {
+    match name {
+        "FUMBLE" | "SAVED_FUMBLE" => Some(PassOutcome::Fumble),
+        "WILDLY_INACCURATE" => Some(PassOutcome::WildlyInaccurate),
+        "INACCURATE" => Some(PassOutcome::Inaccurate),
+        "ACCURATE" => Some(PassOutcome::Complete),
+        other => PassOutcome::from_name(other),
+    }
+}
+
 impl Step for StepDispatchScatterPlayer {
     fn id(&self) -> StepId { StepId::DispatchScatterPlayer }
+
+    /// Java bb2025 `StepDispatchScatterPlayer.toJsonValue` (:136-146): THROWN_PLAYER_ID,
+    /// THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL, PASS_RESULT (`PassResult.name()`),
+    /// IS_KICKED_PLAYER, OLD_DEFENDER_STATE, USING_BULLSEYE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), self.thrown_player_has_ball.into());
+        obj.insert("passResult".into(), step_json::pass_result(Some(self.pass_result), false));
+        obj.insert("isKickedPlayer".into(), self.is_kicked_player.into());
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
+        obj.insert("usingBullseye".into(), self.using_bullseye.into());
+    }
+
+    /// Java bb2025 `StepDispatchScatterPlayer.initFrom` (:149-160). A null PASS_RESULT keeps the
+    /// field's FUMBLE default (Rust's field is not optional).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.thrown_player_state = j.player_state("thrownPlayerState");
+        self.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+        if let Some(r) = j.opt_str("passResult").as_deref().and_then(pass_outcome_from_java) {
+            self.pass_result = r;
+        }
+        self.is_kicked_player = j.bool("isKickedPlayer");
+        self.old_player_state = j.player_state("oldDefenderState");
+        self.using_bullseye = j.bool("usingBullseye");
+    }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
@@ -347,5 +388,35 @@ mod tests {
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::KICK_TEAM_MATE_FUMBLE),
             "KICK_TEAM_MATE_FUMBLE report must NOT be added for non-kicked fumble");
+    }
+
+    /// Java bb2025 StepDispatchScatterPlayer.toJsonValue (:136-146) / initFrom (:149-160).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        use ffb_model::enums::{PS_STANDING, PS_PRONE};
+        let mut step = StepDispatchScatterPlayer::new();
+        step.thrown_player_id = Some("t1".into());
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.old_player_state = Some(PlayerState::new(PS_PRONE));
+        step.thrown_player_has_ball = true;
+        step.is_kicked_player = true;
+        step.using_bullseye = true;
+        step.pass_result = PassOutcome::Inaccurate;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["thrownPlayerId"], "t1");
+        assert_eq!(obj["thrownPlayerState"], PlayerState::new(PS_STANDING).0);
+        assert_eq!(obj["thrownPlayerHasBall"], true);
+        assert_eq!(obj["passResult"], "INACCURATE");
+        assert_eq!(obj["isKickedPlayer"], true);
+        assert_eq!(obj["oldDefenderState"], PlayerState::new(PS_PRONE).0);
+        assert_eq!(obj["usingBullseye"], true);
+        let mut back = StepDispatchScatterPlayer::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t1"));
+        assert_eq!(back.thrown_player_state, Some(PlayerState::new(PS_STANDING)));
+        assert_eq!(back.old_player_state, Some(PlayerState::new(PS_PRONE)));
+        assert!(back.thrown_player_has_ball && back.is_kicked_player && back.using_bullseye);
+        assert_eq!(back.pass_result, PassOutcome::Inaccurate);
     }
 }

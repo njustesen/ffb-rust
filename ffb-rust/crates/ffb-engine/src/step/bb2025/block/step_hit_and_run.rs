@@ -38,6 +38,28 @@ impl Default for StepHitAndRun {
 impl Step for StepHitAndRun {
     fn id(&self) -> StepId { StepId::HitAndRun }
 
+    /// Java `toJsonValue` (bb2025/block/StepHitAndRun.java:204-215). FIELD_COORDINATE (`[x, y]`)
+    /// only when a square is chosen; MOVE_SQUARE_ARRAY is always Java's freshly built EMPTY array;
+    /// OLD_TURN_MODE is the TurnMode name, null when unset.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        if let Some(c) = self.coordinate {
+            obj.insert("fieldCoordinate".into(), crate::step::step_json::coordinate(Some(c)));
+        }
+        obj.insert("moveSquareArray".into(), serde_json::Value::Array(Vec::new()));
+        obj.insert("oldTurnMode".into(), self.saved_turn_mode.map(|m| m.name()).into());
+    }
+
+    /// Java `initFrom` (bb2025/block/StepHitAndRun.java:218-228). MOVE_SQUARE_ARRAY is not read.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.coordinate = j.coordinate("fieldCoordinate");
+        self.saved_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -490,5 +512,32 @@ mod tests {
         assert_ne!(game.turn_mode, TurnMode::HitAndRun);
         // Step advances
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java StepHitAndRun.toJsonValue (:204-215) / initFrom (:218-228).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepHitAndRun::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.coordinate = Some(FieldCoordinate::new(7, 8));
+        step.saved_turn_mode = Some(TurnMode::Blitz);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["fieldCoordinate"], serde_json::json!([7, 8]));
+        assert_eq!(obj["moveSquareArray"], serde_json::json!([]));
+        assert_eq!(obj["oldTurnMode"], "blitz");
+        let mut back = StepHitAndRun::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.coordinate, Some(FieldCoordinate::new(7, 8)));
+        assert_eq!(back.saved_turn_mode, Some(TurnMode::Blitz));
+        // no coordinate: FIELD_COORDINATE is absent (Java :208-210)
+        let mut obj = serde_json::Map::new();
+        StepHitAndRun::new().json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("fieldCoordinate"));
+        assert!(obj["oldTurnMode"].is_null());
     }
 }

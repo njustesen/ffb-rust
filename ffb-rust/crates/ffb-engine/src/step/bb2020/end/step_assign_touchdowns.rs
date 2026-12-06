@@ -178,6 +178,22 @@ impl Default for StepAssignTouchdowns {
 impl Step for StepAssignTouchdowns {
     fn id(&self) -> StepId { StepId::AssignTouchdowns }
 
+    /// Java bb2020 `StepAssignTouchdowns.toJsonValue` (:153-159): TOUCHDOWNS, TEAM_ID
+    /// (winningTeamId), PLAYER_ID.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("touchdowns".into(), self.touchdowns.into());
+        obj.insert("teamId".into(), self.winning_team_id.as_deref().into());
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+    }
+
+    /// Java bb2020 `StepAssignTouchdowns.initFrom` (:162-169): the same keys back.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.touchdowns = j.i32("touchdowns");
+        self.winning_team_id = j.opt_str("teamId");
+        self.player_id = j.opt_str("playerId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -210,6 +226,25 @@ mod tests {
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::{Rules, PlayerGender, PlayerType};
     use ffb_model::model::player::Player;
+
+    /// Java bb2020 `StepAssignTouchdowns.toJsonValue` (:153-159) and `initFrom` (:162-169).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepAssignTouchdowns::new();
+        step.touchdowns = 2;
+        step.winning_team_id = Some("home".into());
+        step.player_id = Some("p7".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["touchdowns"], 2);
+        assert_eq!(obj["teamId"], "home");
+        assert_eq!(obj["playerId"], "p7");
+        let mut back = StepAssignTouchdowns::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.touchdowns, 2);
+        assert_eq!(back.winning_team_id.as_deref(), Some("home"));
+        assert_eq!(back.player_id.as_deref(), Some("p7"));
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)

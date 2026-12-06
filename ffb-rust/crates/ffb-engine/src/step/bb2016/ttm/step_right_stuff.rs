@@ -283,6 +283,35 @@ impl Default for StepRightStuff {
 impl Step for StepRightStuff {
     fn id(&self) -> StepId { StepId::RightStuff }
 
+    /// Java `bb2016.ttm.StepRightStuff.toJsonValue` (:185-194): AbstractStepWithReRoll's keys,
+    /// THROWN_PLAYER_HAS_BALL (a `Boolean`, absent while null), THROWN_PLAYER_ID,
+    /// DROP_THROWN_PLAYER, and KICK_TEAM_MATE_RANGE ("kickTeamMateOption", the enum's `name()`)
+    /// only when set. The cached `roll` is Rust-only and not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll_state.json_fields(obj);
+        if let Some(v) = self.thrown_player_has_ball {
+            obj.insert("thrownPlayerHasBall".into(), v.into());
+        }
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("dropThrownPlayer".into(), self.drop_thrown_player.into());
+        if let Some(range) = self.ktm_range {
+            obj.insert("kickTeamMateOption".into(), ktm_range_name(range).into());
+        }
+    }
+
+    /// Java `initFrom` (:197-207): AbstractStepWithReRoll's keys, THROWN_PLAYER_HAS_BALL,
+    /// THROWN_PLAYER_ID, KICK_TEAM_MATE_RANGE (`valueOf`, kept when absent). Java does not read
+    /// DROP_THROWN_PLAYER back, so `drop_thrown_player` is left as it is.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.thrown_player_has_ball = j.opt_bool("thrownPlayerHasBall");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        if let Some(range) = j.opt_str("kickTeamMateOption").and_then(|s| ktm_range_value_of(&s)) {
+            self.ktm_range = Some(range);
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -314,6 +343,22 @@ impl Step for StepRightStuff {
     }
 }
 
+/// Java `KickTeamMateRange.name()` (the constant's name, as StepRightStuff.toJsonValue :191
+/// writes it).
+fn ktm_range_name(range: KickTeamMateRange) -> &'static str {
+    match range {
+        KickTeamMateRange::LONG => "LONG",
+        KickTeamMateRange::MEDIUM => "MEDIUM",
+        KickTeamMateRange::SHORT => "SHORT",
+    }
+}
+
+/// Java `KickTeamMateRange.valueOf` (StepRightStuff.initFrom :204); None for an unknown name.
+fn ktm_range_value_of(name: &str) -> Option<KickTeamMateRange> {
+    [KickTeamMateRange::LONG, KickTeamMateRange::MEDIUM, KickTeamMateRange::SHORT]
+        .into_iter().find(|r| ktm_range_name(*r) == name)
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -321,6 +366,35 @@ mod tests {
     use super::*;
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::Rules;
+
+    /// Java bb2016 StepRightStuff.toJsonValue :185-194 (Boolean absent while null, range only
+    /// when set), initFrom :197-207 (DROP_THROWN_PLAYER not read back).
+    #[test]
+    fn json_round_trip() {
+        let mut obj = serde_json::Map::new();
+        StepRightStuff::new().json_fields(Rules::Bb2016, &mut obj);
+        assert!(!obj.contains_key("thrownPlayerHasBall") && !obj.contains_key("kickTeamMateOption"));
+        let mut step = StepRightStuff::new();
+        step.thrown_player_has_ball = Some(true);
+        step.thrown_player_id = Some("t".into());
+        step.drop_thrown_player = true;
+        step.ktm_range = Some(KickTeamMateRange::MEDIUM);
+        step.re_roll_state.re_rolled_action = Some(ffb_model::model::re_rolled_action::ReRolledAction::new("RIGHT_STUFF"));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert!(obj.contains_key("reRolledAction"));
+        assert_eq!(obj["thrownPlayerHasBall"], serde_json::json!(true));
+        assert_eq!(obj["thrownPlayerId"], serde_json::json!("t"));
+        assert_eq!(obj["dropThrownPlayer"], serde_json::json!(true));
+        assert_eq!(obj["kickTeamMateOption"], serde_json::json!("MEDIUM"));
+        let mut back = StepRightStuff::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.re_roll_state.re_rolled_action.as_ref().map(|a| a.name.as_str()), Some("RIGHT_STUFF"));
+        assert_eq!(back.thrown_player_has_ball, Some(true));
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t"));
+        assert!(!back.drop_thrown_player);
+        assert_eq!(back.ktm_range, Some(KickTeamMateRange::MEDIUM));
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

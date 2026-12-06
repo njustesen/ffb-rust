@@ -33,10 +33,13 @@ pub struct StepHornsHookState {
 pub struct StepHorns {
     /// Persisted after hook execution — readable by tests and callers.
     pub using_horns: bool,
+    /// Java `state.usingHorns` as the hook left it (a `Boolean`, null until the step has run):
+    /// kept only for the step JSON (USING_HORNS).
+    pub state_using_horns: Option<bool>,
 }
 
 impl StepHorns {
-    pub fn new() -> Self { Self { using_horns: false } }
+    pub fn new() -> Self { Self { using_horns: false, state_using_horns: None } }
 }
 
 impl Default for StepHorns {
@@ -45,6 +48,21 @@ impl Default for StepHorns {
 
 impl Step for StepHorns {
     fn id(&self) -> StepId { StepId::Horns }
+
+    /// Java `StepHorns.toJsonValue` (:51-55): USING_HORNS, a `Boolean` that `addTo` leaves out
+    /// while null (before the hook has run).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        if let Some(v) = self.state_using_horns {
+            obj.insert("usingHorns".into(), v.into());
+        }
+    }
+
+    /// Java `StepHorns.initFrom` (:58-63): USING_HORNS.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.state_using_horns = j.opt_bool("usingHorns");
+        self.using_horns = self.state_using_horns.unwrap_or(false);
+    }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
@@ -63,6 +81,7 @@ impl StepHorns {
         // Java: getGameState().executeStepHooks(this, state)
         let mut hook_state = StepHornsHookState::default();
         dispatch::execute_step_hooks(game, rng, StepId::Horns, &mut hook_state);
+        self.state_using_horns = hook_state.using_horns;
         self.using_horns = hook_state.using_horns.unwrap_or(false);
 
         // Java: step.getResult().setNextAction(StepAction.NEXT_STEP) (set inside modifier)
@@ -191,6 +210,24 @@ mod tests {
             !game.report_list.has_report(ffb_model::report::report_id::ReportId::SKILL_USE),
             "Horns without Blitz should not add any report"
         );
+    }
+
+    /// Java StepHorns.toJsonValue :51-55 (USING_HORNS absent while null) and initFrom :58-63.
+    #[test]
+    fn json_round_trip() {
+        let mut obj = serde_json::Map::new();
+        StepHorns::new().json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("usingHorns"));
+        let mut step = StepHorns::new();
+        step.state_using_horns = Some(true);
+        step.using_horns = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj.get("usingHorns"), Some(&serde_json::Value::Bool(true)));
+        let mut back = StepHorns::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.state_using_horns, Some(true));
+        assert!(back.using_horns);
     }
 
     #[test]

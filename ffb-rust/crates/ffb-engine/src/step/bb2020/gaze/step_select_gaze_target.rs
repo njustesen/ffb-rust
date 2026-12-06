@@ -64,6 +64,30 @@ impl Default for StepSelectGazeTarget {
 impl Step for StepSelectGazeTarget {
     fn id(&self) -> StepId { StepId::SelectGazeTarget }
 
+    /// Java bb2020 `StepSelectGazeTarget.toJsonValue` (:249-258): GOTO_LABEL_ON_END, PLAYER_ID
+    /// (selectedPlayerId), END_PLAYER_ACTION, END_TURN, SKILL (usedSkill, the edition's name),
+    /// CONFIRMED.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("playerId".into(), self.selected_player_id.as_deref().into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("skill".into(), step_json::skill(rules, self.used_skill));
+        obj.insert("confirmed".into(), self.confirmed.into());
+    }
+
+    /// Java bb2020 `StepSelectGazeTarget.initFrom` (:261-271): the same keys back.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.selected_player_id = j.opt_str("playerId");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.used_skill = j.skill(rules, "skill");
+        self.confirmed = j.bool("confirmed");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -317,6 +341,32 @@ mod tests {
     use crate::step::framework::StepAction;
     use ffb_model::enums::{Rules, PS_STANDING};
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2020 `StepSelectGazeTarget.toJsonValue` (:249-258) and `initFrom` (:261-271).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepSelectGazeTarget::new();
+        step.goto_label_on_end = "END_SELECTING".into();
+        step.selected_player_id = Some("p3".into());
+        step.end_player_action = true;
+        step.end_turn = true;
+        step.used_skill = Some(ffb_model::enums::SkillId::Treacherous);
+        step.confirmed = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        assert_eq!(obj["playerId"], "p3");
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["skill"], "Treacherous");
+        assert_eq!(obj["confirmed"], true);
+        let mut back = StepSelectGazeTarget::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
+        assert_eq!(back.selected_player_id.as_deref(), Some("p3"));
+        assert!(back.end_player_action && back.end_turn && back.confirmed);
+        assert_eq!(back.used_skill, Some(ffb_model::enums::SkillId::Treacherous));
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

@@ -70,6 +70,41 @@ impl Default for StepKickoffScatterRollAskAfter {
 impl Step for StepKickoffScatterRollAskAfter {
     fn id(&self) -> StepId { StepId::KickoffScatterRollAskAfter }
 
+    /// Java `toJsonValue` (bb2025/kickoff/StepKickoffScatterRollAskAfter.java:216-228):
+    /// KICKOFF_START_COORDINATE, USE_KICK_CHOICE (Boolean, absent while null), SCATTER_DIRECTION
+    /// (Direction name), SCATTER_DISTANCE (primitive int), KICKING_PLAYER_COORDINATE,
+    /// KICKOFF_BOUNDS only when set, TOUCHBACK. `kicking_player_id` and `scatter_direction_roll`
+    /// are Rust-only and not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("kickoffStartCoordinate".into(), step_json::coordinate(self.kickoff_start_coordinate));
+        if let Some(v) = self.use_kick_choice {
+            obj.insert("useKickChoice".into(), v.into());
+        }
+        obj.insert("scatterDirection".into(), self.scatter_direction.map(|d| d.name()).into());
+        obj.insert("scatterDistance".into(), self.scatter_distance.into());
+        obj.insert("kickingPlayerCoordinate".into(), step_json::coordinate(self.kicking_player_coordinate));
+        if let Some(b) = &self.kickoff_bounds {
+            obj.insert("kickoffBounds".into(), step_json::bounds(b));
+        }
+        obj.insert("touchback".into(), self.touchback.into());
+    }
+
+    /// Java `initFrom` (bb2025/kickoff/StepKickoffScatterRollAskAfter.java:231-245).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.kickoff_start_coordinate = j.coordinate("kickoffStartCoordinate");
+        self.use_kick_choice = j.opt_bool("useKickChoice");
+        self.scatter_direction = j.opt_str("scatterDirection").and_then(|d| Direction::from_name(&d));
+        self.scatter_distance = j.i32("scatterDistance");
+        self.kicking_player_coordinate = j.coordinate("kickingPlayerCoordinate");
+        self.kickoff_bounds = obj.get("kickoffBounds").and_then(|b| {
+            let b = crate::step::step_json::JsonIn(b.as_object()?);
+            Some(FieldCoordinateBounds { top_left: b.coordinate("topLeft")?, bottom_right: b.coordinate("bottomRight")? })
+        });
+        self.touchback = j.bool("touchback");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -422,5 +457,39 @@ mod tests {
         let mut step = StepKickoffScatterRollAskAfter::new();
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::KICKOFF_SCATTER));
+    }
+
+    /// Java StepKickoffScatterRollAskAfter.toJsonValue (:216-228) / initFrom (:231-245).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepKickoffScatterRollAskAfter::new();
+        step.kickoff_start_coordinate = Some(FieldCoordinate::new(18, 7));
+        step.use_kick_choice = Some(true);
+        step.scatter_direction = Some(Direction::Northeast);
+        step.scatter_distance = 4;
+        step.kicking_player_coordinate = Some(FieldCoordinate::new(10, 7));
+        step.kickoff_bounds = Some(FieldCoordinateBounds::HALF_HOME);
+        step.touchback = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["kickoffStartCoordinate"], serde_json::json!([18, 7]));
+        assert_eq!(obj["useKickChoice"], true);
+        assert_eq!(obj["scatterDirection"], "Northeast");
+        assert_eq!(obj["scatterDistance"], 4);
+        assert_eq!(obj["kickingPlayerCoordinate"], serde_json::json!([10, 7]));
+        assert_eq!(obj["kickoffBounds"], serde_json::json!({"topLeft": [0, 0], "bottomRight": [12, 14]}));
+        assert_eq!(obj["touchback"], true);
+        let mut back = StepKickoffScatterRollAskAfter::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.kickoff_start_coordinate, step.kickoff_start_coordinate);
+        assert_eq!(back.use_kick_choice, Some(true));
+        assert_eq!(back.scatter_direction, Some(Direction::Northeast));
+        assert_eq!(back.scatter_distance, 4);
+        assert_eq!(back.kicking_player_coordinate, step.kicking_player_coordinate);
+        assert_eq!(back.kickoff_bounds, Some(FieldCoordinateBounds::HALF_HOME));
+        assert!(back.touchback);
+        let mut obj = serde_json::Map::new();
+        StepKickoffScatterRollAskAfter::new().json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("useKickChoice") && !obj.contains_key("kickoffBounds"));
     }
 }

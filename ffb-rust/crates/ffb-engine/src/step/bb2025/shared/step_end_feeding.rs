@@ -33,6 +33,21 @@ impl Default for StepEndFeeding {
 impl Step for StepEndFeeding {
     fn id(&self) -> StepId { StepId::EndFeeding }
 
+    /// Java `toJsonValue` (bb2025/shared/StepEndFeeding.java:135-141): three primitive booleans.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("checkForgo".into(), self.check_forgo.into());
+    }
+
+    /// Java `initFrom` (bb2025/shared/StepEndFeeding.java:144-151).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.check_forgo = j.bool("checkForgo");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -259,5 +274,22 @@ mod tests {
         let mut step = StepEndFeeding::new();
         step.start(&mut game, &mut GameRng::new(0));
         assert!(game.defender_id.is_none());
+    }
+
+    /// Java StepEndFeeding.toJsonValue (:135-141) / initFrom (:144-151).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepEndFeeding::new();
+        step.end_player_action = true;
+        step.end_turn = true;
+        step.check_forgo = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["checkForgo"], true);
+        let mut back = StepEndFeeding::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_player_action && back.end_turn && back.check_forgo);
     }
 }

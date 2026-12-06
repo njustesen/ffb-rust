@@ -415,6 +415,42 @@ impl Default for StepApothecaryMultiple {
 impl Step for StepApothecaryMultiple {
     fn id(&self) -> StepId { StepId::ApothecaryMultiple }
 
+    /// Java bb2020 `StepApothecaryMultiple.toJsonValue` (:456-467): APOTHECARY_MODE,
+    /// INJURY_RESULTS_REGENERATION_FAILED, INJURY_RESULTS. Java's `apothecaryMode` field (:73) is
+    /// never assigned, so it is always written as null; Rust has no such field. The
+    /// regeneration-failed list is Rust's indexes into `injury_results`, written as those results.
+    /// Java does not write `teamId`.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("apothecaryMode".into(), serde_json::Value::Null);
+        obj.insert("injuryResultsRegenerationFailed".into(), serde_json::Value::Array(
+            self.regeneration_failed.iter().filter_map(|&i| self.injury_results.get(i))
+                .map(|r| r.to_json_value(rules)).collect()));
+        obj.insert("injuryResults".into(), serde_json::Value::Array(
+            self.injury_results.iter().map(|r| r.to_json_value(rules)).collect()));
+    }
+
+    /// Java bb2020 `StepApothecaryMultiple.initFrom` (:470-483): APOTHECARY_MODE (no Rust state),
+    /// INJURY_RESULTS_REGENERATION_FAILED and INJURY_RESULTS when present. Java reads the failed
+    /// list as its own InjuryResult objects; Rust keeps indexes, so each failed result is mapped to
+    /// the first not yet taken entry of `injury_results` that encodes the same.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        if let Some(a) = obj.get("injuryResults").and_then(serde_json::Value::as_array) {
+            self.injury_results = a.iter().filter_map(|v| InjuryResult::from_json(rules, v)).map(Box::new).collect();
+        }
+        if let Some(a) = obj.get("injuryResultsRegenerationFailed").and_then(serde_json::Value::as_array) {
+            let encoded: Vec<serde_json::Value> = self.injury_results.iter().map(|r| r.to_json_value(rules)).collect();
+            let mut failed: Vec<usize> = Vec::new();
+            for v in a {
+                let normalized = InjuryResult::from_json(rules, v).map(|r| r.to_json_value(rules));
+                if let Some(i) = (0..encoded.len())
+                    .find(|i| !failed.contains(i) && (Some(&encoded[*i]) == normalized.as_ref() || &encoded[*i] == v)) {
+                    failed.push(i);
+                }
+            }
+            self.regeneration_failed = failed;
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -542,6 +578,33 @@ mod tests {
         ir.injury_context_mut().defender_id = Some(defender_id.to_string());
         ir.injury_context_mut().apothecary_status = status;
         ir
+    }
+
+    /// Java bb2020 `StepApothecaryMultiple.toJsonValue` (:456-467) and `initFrom` (:470-483).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepApothecaryMultiple::default();
+        step.injury_results = vec![
+            make_injury("d1", ApothecaryMode::Defender, ApothecaryStatus::DoRequest),
+            make_injury("d2", ApothecaryMode::Attacker, ApothecaryStatus::NoApothecary),
+        ];
+        step.regeneration_failed = vec![1];
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        // :458 apothecaryMode is never assigned in Java
+        assert_eq!(obj["apothecaryMode"], serde_json::Value::Null);
+        let results = obj["injuryResults"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0], step.injury_results[0].to_json_value(Rules::Bb2020));
+        assert_eq!(obj["injuryResultsRegenerationFailed"],
+            serde_json::json!([step.injury_results[1].to_json_value(Rules::Bb2020)]));
+
+        let mut back = StepApothecaryMultiple::default();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.injury_results.len(), 2);
+        assert_eq!(back.injury_results[0].injury_context().defender_id.as_deref(), Some("d1"));
+        assert_eq!(back.injury_results[1].injury_context().defender_id.as_deref(), Some("d2"));
+        assert_eq!(back.regeneration_failed, vec![1]);
     }
 
     #[test]

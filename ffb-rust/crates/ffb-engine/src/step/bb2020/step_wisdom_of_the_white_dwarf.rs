@@ -201,6 +201,21 @@ impl Default for StepWisdomOfTheWhiteDwarf {
 impl Step for StepWisdomOfTheWhiteDwarf {
     fn id(&self) -> StepId { StepId::WisdomOfTheWhiteDwarf }
 
+    /// Java bb2020 `StepWisdomOfTheWhiteDwarf.toJsonValue` (:156-161): PLAYER_ID, SKILL (the
+    /// granted skill under the edition's name). `granting_skill` caches a Java local variable and
+    /// has no Java field, so it is not written.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("skill".into(), crate::step::step_json::skill(rules, self.granted_skill));
+    }
+
+    /// Java bb2020 `StepWisdomOfTheWhiteDwarf.initFrom` (:164-170): PLAYER_ID, SKILL.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.player_id = j.opt_str("playerId");
+        self.granted_skill = j.skill(rules, "skill");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -232,6 +247,23 @@ mod tests {
     use ffb_model::model::player::Player;
     use ffb_model::model::skill_def::SkillWithValue;
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2020 `StepWisdomOfTheWhiteDwarf.toJsonValue` (:156-161) and `initFrom` (:164-170).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepWisdomOfTheWhiteDwarf::new();
+        step.player_id = Some("w1".into());
+        step.granted_skill = Some(SkillId::MightyBlow);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["playerId"], "w1");
+        assert_eq!(obj["skill"], "Mighty Blow");
+        assert_eq!(obj.len(), 2);
+        let mut back = StepWisdomOfTheWhiteDwarf::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.player_id.as_deref(), Some("w1"));
+        assert_eq!(back.granted_skill, Some(SkillId::MightyBlow));
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

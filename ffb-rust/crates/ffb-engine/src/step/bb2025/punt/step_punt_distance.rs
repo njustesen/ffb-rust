@@ -35,6 +35,27 @@ impl Default for StepPuntDistance {
 impl Step for StepPuntDistance {
     fn id(&self) -> StepId { StepId::PuntDistance }
 
+    /// Java `toJsonValue` (bb2025/punt/StepPuntDistance.java:164-170) after
+    /// AbstractStepWithReRoll's keys: DIRECTION (name), DISTANCE (primitive int), COORDINATE_FROM.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("direction".into(), self.direction.map(|d| d.name()).into());
+        obj.insert("distance".into(), self.distance.into());
+        obj.insert("coordinateFrom".into(), crate::step::step_json::coordinate(self.coordinate_from));
+    }
+
+    /// Java `initFrom` (bb2025/punt/StepPuntDistance.java:173-180).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.direction = j.opt_str("direction").and_then(|d| Direction::from_name(&d));
+        self.coordinate_from = j.coordinate("coordinateFrom");
+        self.distance = j.i32("distance");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -257,4 +278,23 @@ mod tests {
         include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/java_defects/jd001_punt_distance.rs"));
     }
 
+    /// Java StepPuntDistance.toJsonValue (:164-170) / initFrom (:173-180).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepPuntDistance::new();
+        step.direction = Some(Direction::South);
+        step.distance = 5;
+        step.coordinate_from = Some(FieldCoordinate::new(5, 7));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj["reRolledAction"].is_null());
+        assert_eq!(obj["direction"], "South");
+        assert_eq!(obj["distance"], 5);
+        assert_eq!(obj["coordinateFrom"], serde_json::json!([5, 7]));
+        let mut back = StepPuntDistance::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.direction, Some(Direction::South));
+        assert_eq!(back.distance, 5);
+        assert_eq!(back.coordinate_from, Some(FieldCoordinate::new(5, 7)));
+    }
 }

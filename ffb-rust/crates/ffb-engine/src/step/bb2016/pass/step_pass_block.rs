@@ -47,6 +47,10 @@ pub struct StepPassBlock {
     /// Java: `fOldTurnMode`/`fOldPlayerStates`/`currentMove`/`isGoingForIt` — present on the
     /// re-pushed continuation instance only (`Some` ⇔ Java `fOldTurnMode != null`).
     pub resume: Option<PassBlockResumeState>,
+    /// Java `fOldPlayerStates` as its JSON writes it (:304-314): one id per opposing-team player
+    /// in roster order, 0 where none was saved; `None` until the window opens (as in the mixed
+    /// step). Kept only for the step JSON.
+    pub old_player_state_ids: Option<Vec<u32>>,
 }
 
 impl StepPassBlock {
@@ -258,12 +262,14 @@ impl StepPassBlock {
             game.acting_player.clear_player_id();
 
             // Java: save every on-pitch defender's state, then activate exactly the available blockers.
-            for player in &opposing_team.players {
+            let mut state_ids = vec![0u32; opposing_team.players.len()];
+            for (i, player) in opposing_team.players.iter().enumerate() {
                 let on_pitch = game.field_model.player_coordinate(&player.id)
                     .map(|c| !c.is_box_coordinate())
                     .unwrap_or(false);
                 if on_pitch {
                     if let Some(state) = game.field_model.player_state(&player.id) {
+                        state_ids[i] = state.0;
                         old_player_states.push((player.id.clone(), state));
                         game.field_model.set_player_state(
                             &player.id,
@@ -273,6 +279,7 @@ impl StepPassBlock {
                 }
             }
             let resume = PassBlockResumeState { old_player_states, ..resume };
+            self.old_player_state_ids = Some(state_ids);
 
             // Java: Hail Mary marks the pass coordinate with a faded ball / bomb.
             if game.thrower_action == Some(PlayerAction::HailMaryPass) {
@@ -329,6 +336,48 @@ impl StepPassBlock {
 impl Step for StepPassBlock {
     fn id(&self) -> StepId { StepId::PassBlock }
 
+    /// Java `bb2016.pass.StepPassBlock.toJsonValue` (:298-316): GOTO_LABEL_ON_END,
+    /// OLD_TURN_MODE (null before the window opens), END_TURN, END_PLAYER_ACTION, and
+    /// OLD_PLAYER_STATES only when `fOldPlayerStates != null`. Unlike the mixed step, bb2016
+    /// writes no CURRENT_MOVE / GOING_FOR_IT.
+    /// Gap (shared with the mixed step): Rust re-pushes a fresh continuation instance that gets
+    /// the resume state by parameter, so only the instance that opened the window holds the
+    /// positional `old_player_state_ids`.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        obj.insert("oldTurnMode".into(), self.resume.as_ref().map(|r| r.old_turn_mode.name()).into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        if let Some(ids) = &self.old_player_state_ids {
+            obj.insert("oldPlayerStates".into(), ids.clone().into());
+        }
+    }
+
+    /// Java `initFrom` (:319-339): GOTO_LABEL_ON_END, OLD_TURN_MODE, END_TURN, END_PLAYER_ACTION,
+    /// OLD_PLAYER_STATES. `resume` is present iff OLD_TURN_MODE is (Java `fOldTurnMode != null`);
+    /// bb2016 keeps no currentMove / isGoingForIt (0 / false). Rust's id-keyed
+    /// `resume.old_player_states` needs the roster and is left empty; the positional array is kept
+    /// in `old_player_state_ids`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        let (end_turn, end_player_action) = (self.end_turn, self.end_player_action);
+        self.resume = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m)).map(|old_turn_mode| {
+            PassBlockResumeState {
+                old_turn_mode,
+                old_player_states: Vec::new(),
+                current_move: 0,
+                going_for_it: false,
+                end_turn,
+                end_player_action,
+            }
+        });
+        self.old_player_state_ids = obj.get("oldPlayerStates").and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_u64().map(|i| i as u32)).collect());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -373,6 +422,40 @@ mod tests {
     use ffb_model::enums::{Rules, PlayerAction, TurnMode};
     use ffb_model::model::game::Game;
     use ffb_model::util::rng::GameRng;
+
+    /// Java bb2016 StepPassBlock.toJsonValue :298-316 (OLD_PLAYER_STATES only when set),
+    /// initFrom :319-339.
+    #[test]
+    fn json_round_trip() {
+        let mut obj = serde_json::Map::new();
+        StepPassBlock::new().json_fields(Rules::Bb2016, &mut obj);
+        assert!(obj["oldTurnMode"].is_null());
+        assert!(!obj.contains_key("oldPlayerStates"));
+        assert!(!obj.contains_key("currentMove"));
+
+        let mut step = StepPassBlock::new();
+        step.goto_label_on_end = "END_PASSING".into();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.resume = Some(PassBlockResumeState {
+            old_turn_mode: TurnMode::Regular, old_player_states: Vec::new(),
+            current_move: 0, going_for_it: false, end_turn: true, end_player_action: true,
+        });
+        step.old_player_state_ids = Some(vec![1, 0, 2]);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], serde_json::json!("endPassing"));
+        assert_eq!(obj["oldTurnMode"], serde_json::json!(TurnMode::Regular.name()));
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(true));
+        assert_eq!(obj["oldPlayerStates"], serde_json::json!([1, 0, 2]));
+        let mut back = StepPassBlock::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.goto_label_on_end, "END_PASSING");
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.resume.as_ref().map(|r| r.old_turn_mode), Some(TurnMode::Regular));
+        assert_eq!(back.old_player_state_ids, Some(vec![1, 0, 2]));
+    }
 
     use ffb_model::report::report_id::ReportId;
 

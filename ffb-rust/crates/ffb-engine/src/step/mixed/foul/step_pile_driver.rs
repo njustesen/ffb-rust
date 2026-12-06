@@ -91,6 +91,25 @@ impl Default for StepPileDriver {
 impl Step for StepPileDriver {
     fn id(&self) -> StepId { StepId::PileDriver }
 
+    /// Java `toJsonValue` (StepPileDriver.java:128-134): PLAYER_ID (targetPlayerId),
+    /// STEP_PHASE (`phase.name()`: SELECT_CHAINSAW / DONE), USING_CHAINSAW. `gotoLabelEnd` is
+    /// not saved.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("playerId".into(), self.target_player_id.as_deref().into());
+        let phase = match self.phase { Phase::SelectChainsaw => "SELECT_CHAINSAW", Phase::Done => "DONE" };
+        obj.insert("stepPhase".into(), phase.into());
+        obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
+    }
+
+    /// Java `initFrom` (StepPileDriver.java:137-144): PLAYER_ID, STEP_PHASE (`Phase.valueOf`),
+    /// USING_CHAINSAW.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.target_player_id = j.opt_str("playerId");
+        self.phase = if j.opt_str("stepPhase").as_deref() == Some("DONE") { Phase::Done } else { Phase::SelectChainsaw };
+        self.using_chainsaw = j.bool("usingChainsaw");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -239,5 +258,29 @@ mod tests {
         assert_eq!(game.defender_id, Some("def".into()));
         let has_chainsaw = outcome.published.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true)));
         assert!(has_chainsaw);
+    }
+
+    #[test]
+    fn json_round_trip_player_phase_chainsaw() {
+        // Java StepPileDriver.toJsonValue :130-132.
+        let mut step = StepPileDriver::new();
+        step.target_player_id = Some("def".into());
+        step.phase = Phase::Done;
+        step.using_chainsaw = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["playerId"], serde_json::Value::from("def"));
+        assert_eq!(obj["stepPhase"], serde_json::Value::from("DONE"));
+        assert_eq!(obj["usingChainsaw"], serde_json::Value::from(true));
+        // Java initFrom :140-142.
+        let mut back = StepPileDriver::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.target_player_id.as_deref(), Some("def"));
+        assert!(back.phase == Phase::Done);
+        assert!(back.using_chainsaw);
+        let mut fresh = serde_json::Map::new();
+        StepPileDriver::new().json_fields(Rules::Bb2025, &mut fresh);
+        assert_eq!(fresh["stepPhase"], serde_json::Value::from("SELECT_CHAINSAW"));
+        assert!(fresh["playerId"].is_null());
     }
 }

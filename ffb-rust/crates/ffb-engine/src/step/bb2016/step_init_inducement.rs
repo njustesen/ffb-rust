@@ -56,6 +56,26 @@ impl Default for StepInitInducement {
 impl Step for StepInitInducement {
     fn id(&self) -> StepId { StepId::InitInducement }
 
+    /// Java `bb2016.StepInitInducement.toJsonValue` (:192-199): INDUCEMENT_PHASE, HOME_TEAM,
+    /// INDUCEMENT_TYPE and CARD (both `JsonEnumWithNameOption`: the name). The transient
+    /// fEndInducementPhase / fTouchdownOrEndOfHalf are not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("inducementPhase".into(), self.inducement_phase.map(|p| p.name()).into());
+        obj.insert("homeTeam".into(), self.home_team.into());
+        obj.insert("inducementType".into(), self.inducement_type.as_deref().into());
+        obj.insert("card".into(), self.card.as_ref().map(|c| c.get_name()).into());
+    }
+
+    /// Java `initFrom` (:202-210), the same keys; CARD resolves through the edition's CardFactory.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.inducement_phase = j.opt_str("inducementPhase").and_then(|p| InducementPhase::from_name(&p));
+        self.home_team = j.bool("homeTeam");
+        self.inducement_type = j.opt_str("inducementType");
+        self.card = j.opt_str("card")
+            .and_then(|name| ffb_model::factory::card_factory::card_in(rules, &name).ok().flatten());
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -223,6 +243,27 @@ mod tests {
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::{Rules, InducementPhase};
+
+    /// Java bb2016 StepInitInducement.toJsonValue :192-199, initFrom :202-210.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepInitInducement::new(InducementPhase::StartOfOwnTurn, true);
+        step.inducement_type = Some("wizard".into());
+        step.card = ffb_model::factory::card_factory::card_in(Rules::Bb2016, "Beguiling Bracers").unwrap();
+        assert!(step.card.is_some());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["inducementPhase"], serde_json::json!(InducementPhase::StartOfOwnTurn.name()));
+        assert_eq!(obj["homeTeam"], serde_json::json!(true));
+        assert_eq!(obj["inducementType"], serde_json::json!("wizard"));
+        assert_eq!(obj["card"], serde_json::json!("Beguiling Bracers"));
+        let mut back = StepInitInducement::default();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.inducement_phase, Some(InducementPhase::StartOfOwnTurn));
+        assert!(back.home_team);
+        assert_eq!(back.inducement_type.as_deref(), Some("wizard"));
+        assert_eq!(back.card.as_ref().map(|c| c.get_name()), Some("Beguiling Bracers"));
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

@@ -193,6 +193,30 @@ impl StepPlayCard {
 impl Step for StepPlayCard {
     fn id(&self) -> StepId { StepId::PlayCard }
 
+    /// Java `toJsonValue` (StepPlayCard.java:221-229): HOME_TEAM, CARD (`getName()`),
+    /// ILLEGAL_SUBSTITUTION, SETUP_PLAYER_ID, SETUP_PLAYER_COORDINATE. The transient fields
+    /// (`fPlayerId`, `fOpponentId`, `fEndCardPlaying`) are not saved.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("homeTeam".into(), self.home_team.into());
+        obj.insert("card".into(), self.card.as_ref().map(|c| c.get_name()).into());
+        obj.insert("illegalSubstitution".into(), self.illegal_substitution.into());
+        obj.insert("setupPlayerId".into(), self.setup_player_id.as_deref().into());
+        obj.insert("setupPlayerCoordinate".into(), step_json::coordinate(self.setup_player_coordinate));
+    }
+
+    /// Java `initFrom` (StepPlayCard.java:232-241): HOME_TEAM, CARD (the edition's
+    /// `CardFactory.forName`), ILLEGAL_SUBSTITUTION, SETUP_PLAYER_ID, SETUP_PLAYER_COORDINATE.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.home_team = j.bool("homeTeam");
+        self.card = j.opt_str("card")
+            .and_then(|name| ffb_model::factory::card_factory::card_in(rules, &name).ok().flatten());
+        self.illegal_substitution = j.bool("illegalSubstitution");
+        self.setup_player_id = j.opt_str("setupPlayerId");
+        self.setup_player_coordinate = j.coordinate("setupPlayerCoordinate");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -548,5 +572,35 @@ mod tests {
         // drop_player with an empty/unknown player id is a no-op (no such player), so no params —
         // this test only asserts the plumbing doesn't panic and the card still activates.
         assert!(game.turn_data_home.inducement_set.is_active("Pit Trap"));
+    }
+
+    #[test]
+    fn json_round_trip_card_and_setup_player() {
+        // Java StepPlayCard.toJsonValue :223-227.
+        let card = ffb_model::factory::card_factory::card_in(Rules::Bb2016, "Illegal Substitution").unwrap().unwrap();
+        let mut step = StepPlayCard::new();
+        step.home_team = true;
+        step.card = Some(card);
+        step.illegal_substitution = true;
+        step.setup_player_id = Some("sub".into());
+        step.setup_player_coordinate = Some(FieldCoordinate::new(0, 3));
+        step.player_id = Some("transient".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj.len(), 5);
+        assert_eq!(obj["homeTeam"], serde_json::Value::from(true));
+        assert_eq!(obj["card"], serde_json::Value::from("Illegal Substitution"));
+        assert_eq!(obj["illegalSubstitution"], serde_json::Value::from(true));
+        assert_eq!(obj["setupPlayerId"], serde_json::Value::from("sub"));
+        assert_eq!(obj["setupPlayerCoordinate"], serde_json::json!([0, 3]));
+        // Java initFrom :235-239.
+        let mut back = StepPlayCard::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert!(back.home_team);
+        assert_eq!(back.card.as_ref().map(|c| c.get_name()), Some("Illegal Substitution"));
+        assert!(back.illegal_substitution);
+        assert_eq!(back.setup_player_id.as_deref(), Some("sub"));
+        assert_eq!(back.setup_player_coordinate, Some(FieldCoordinate::new(0, 3)));
+        assert_eq!(back.player_id, None);
     }
 }

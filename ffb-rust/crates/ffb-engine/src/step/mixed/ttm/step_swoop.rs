@@ -144,6 +144,32 @@ impl Default for StepSwoop {
 impl Step for StepSwoop {
     fn id(&self) -> StepId { StepId::Swoop }
 
+    /// Java `toJsonValue` (mixed/ttm/StepSwoop.java:220-230): THROWN_PLAYER_ID,
+    /// THROWN_PLAYER_STATE (the int id), THROWN_PLAYER_HAS_BALL, THROWN_PLAYER_COORDINATE,
+    /// THROW_SCATTER, COORDINATE_FROM, COORDINATE_TO. The rest of the state is not saved.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("thrownPlayerId".into(), self.state.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.state.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), self.state.thrown_player_has_ball.into());
+        obj.insert("thrownPlayerCoordinate".into(), step_json::coordinate(self.state.thrown_player_coordinate));
+        obj.insert("throwScatter".into(), self.state.throw_scatter.into());
+        obj.insert("coordinateFrom".into(), step_json::coordinate(self.state.coordinate_from));
+        obj.insert("coordinateTo".into(), step_json::coordinate(self.state.coordinate_to));
+    }
+
+    /// Java `initFrom` (mixed/ttm/StepSwoop.java:233-244): the same seven keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.state.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.state.thrown_player_state = j.player_state("thrownPlayerState");
+        self.state.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+        self.state.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
+        self.state.throw_scatter = j.bool("throwScatter");
+        self.state.coordinate_from = j.coordinate("coordinateFrom");
+        self.state.coordinate_to = j.coordinate("coordinateTo");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -321,6 +347,39 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+    }
+
+    #[test]
+    fn json_round_trip_fields() {
+        // Java mixed/ttm/StepSwoop.toJsonValue :222-228.
+        let mut step = StepSwoop::new(String::new());
+        step.state.thrown_player_id = Some("t".into());
+        step.state.thrown_player_state = Some(PlayerState::new(ffb_model::enums::PS_STANDING));
+        step.state.thrown_player_has_ball = true;
+        step.state.thrown_player_coordinate = Some(FieldCoordinate::new(5, 5));
+        step.state.throw_scatter = true;
+        step.state.coordinate_from = Some(FieldCoordinate::new(5, 5));
+        step.state.coordinate_to = Some(FieldCoordinate::new(7, 6));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj.len(), 7);
+        assert_eq!(obj["thrownPlayerId"], serde_json::json!("t"));
+        assert_eq!(obj["thrownPlayerState"], serde_json::json!(ffb_model::enums::PS_STANDING));
+        assert_eq!(obj["thrownPlayerHasBall"], serde_json::json!(true));
+        assert_eq!(obj["thrownPlayerCoordinate"], serde_json::json!([5, 5]));
+        assert_eq!(obj["throwScatter"], serde_json::json!(true));
+        assert_eq!(obj["coordinateFrom"], serde_json::json!([5, 5]));
+        assert_eq!(obj["coordinateTo"], serde_json::json!([7, 6]));
+        // Java initFrom :236-242.
+        let mut back = StepSwoop::new(String::new());
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.state.thrown_player_id.as_deref(), Some("t"));
+        assert_eq!(back.state.thrown_player_state, Some(PlayerState::new(ffb_model::enums::PS_STANDING)));
+        assert!(back.state.thrown_player_has_ball);
+        assert_eq!(back.state.thrown_player_coordinate, Some(FieldCoordinate::new(5, 5)));
+        assert!(back.state.throw_scatter);
+        assert_eq!(back.state.coordinate_from, Some(FieldCoordinate::new(5, 5)));
+        assert_eq!(back.state.coordinate_to, Some(FieldCoordinate::new(7, 6)));
     }
 
     #[test]

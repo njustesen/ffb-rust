@@ -684,6 +684,71 @@ impl Default for StepApothecaryMultiple {
 impl Step for StepApothecaryMultiple {
     fn id(&self) -> StepId { StepId::ApothecaryMultiple }
 
+    /// Java bb2025 `StepApothecaryMultiple.toJsonValue` (:742-755): INJURY_RESULTS_REGENERATION_FAILED
+    /// only once the regeneration phase has run (Java's list is null before), INJURY_RESULTS,
+    /// INJURY_RESULTS_DEAD, INJURY_RESULTS_GETTING_EVEN (arrays of InjuryResult JSON) and
+    /// AVAILABLE_KEYWORDS_MAP (`{"<index in injuryResults>": [keyword names]}`).
+    ///
+    /// Rust holds the state differently: a regenerated result is moved to `regenerated_results`
+    /// (Java keeps it in `injuryResults`), so it is written after `injury_results`; the dead and
+    /// getting-even lists are defender ids, written as the `injury_results` entry of that defender;
+    /// the keyword map is keyed by defender id, written under that entry's index.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use serde_json::Value;
+        let index_of = |id: &str| self.injury_results.iter()
+            .position(|r| r.injury_context().defender_id.as_deref() == Some(id));
+        let by_ids = |ids: &[String]| Value::Array(ids.iter()
+            .filter_map(|id| index_of(id).map(|i| self.injury_results[i].to_json_value(rules))).collect());
+        if self.regeneration_done {
+            obj.insert("injuryResultsRegenerationFailed".into(), Value::Array(
+                self.regeneration_failed_results.iter().map(|r| r.to_json_value(rules)).collect()));
+        }
+        obj.insert("injuryResults".into(), Value::Array(self.injury_results.iter()
+            .chain(self.regenerated_results.iter()).map(|r| r.to_json_value(rules)).collect()));
+        obj.insert("injuryResultsDead".into(), by_ids(&self.dead_results));
+        obj.insert("injuryResultsGettingEven".into(), by_ids(&self.getting_even_results));
+        let mut keywords = serde_json::Map::new();
+        for (id, kws) in &self.available_keywords_map {
+            let key = index_of(id).map(|i| i.to_string()).unwrap_or_else(|| "-1".to_string());
+            keywords.insert(key, Value::Array(kws.iter().map(|k| Value::from(k.get_name())).collect()));
+        }
+        obj.insert("availableKeywordsMap".into(), Value::Object(keywords));
+    }
+
+    /// Java bb2025 `StepApothecaryMultiple.initFrom` (:765-781): the inverse of `json_fields`. All
+    /// results are read into `injury_results` (a regenerated one cannot be told apart, as in
+    /// Java's single list); dead / getting-even results become their defender ids; keyword map
+    /// keys (indexes into `injuryResults`) become that result's defender id.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let read = |key: &str| -> Vec<Box<InjuryResult>> {
+            obj.get(key).and_then(serde_json::Value::as_array)
+                .map(|a| a.iter().filter_map(|v| InjuryResult::from_json(rules, v)).map(Box::new).collect())
+                .unwrap_or_default()
+        };
+        let ids = |results: Vec<Box<InjuryResult>>| -> Vec<String> {
+            results.iter().filter_map(|r| r.injury_context().defender_id.clone()).collect()
+        };
+        self.regeneration_done = obj.get("injuryResultsRegenerationFailed").map(|v| !v.is_null()).unwrap_or(false);
+        self.regeneration_failed_results = read("injuryResultsRegenerationFailed");
+        self.injury_results = read("injuryResults");
+        self.regenerated_results = Vec::new();
+        self.dead_results = ids(read("injuryResultsDead"));
+        self.getting_even_results = ids(read("injuryResultsGettingEven"));
+        self.available_keywords_map = HashMap::new();
+        if let Some(m) = obj.get("availableKeywordsMap").and_then(serde_json::Value::as_object) {
+            for (k, v) in m {
+                let id = k.parse::<usize>().ok()
+                    .and_then(|i| self.injury_results.get(i))
+                    .and_then(|r| r.injury_context().defender_id.clone());
+                if let Some(id) = id {
+                    let kws = v.as_array().map(|a| a.iter().filter_map(|s| s.as_str())
+                        .map(Keyword::for_name).collect()).unwrap_or_default();
+                    self.available_keywords_map.insert(id, kws);
+                }
+            }
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -1296,5 +1361,41 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.pushes.iter().flatten().any(|s| s.step_id == StepId::GettingEven));
         assert!(game.dialog_parameter.is_none());
+    }
+
+    /// Java bb2025 StepApothecaryMultiple.toJsonValue (:742-755) / initFrom (:765-781).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepApothecaryMultiple::default();
+        step.injury_results.push(make_injury("home_01", ApothecaryMode::Defender, ApothecaryStatus::NoApothecary));
+        step.injury_results.push(make_injury("home_02", ApothecaryMode::Defender, ApothecaryStatus::NoApothecary));
+        step.dead_results = vec!["home_01".into()];
+        step.getting_even_results = vec!["home_02".into()];
+        step.available_keywords_map.insert("home_02".into(), vec![Keyword::TROLL, Keyword::GOBLIN]);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        // the regeneration phase has not run: Java's regenerationFailedResults is null (:744)
+        assert!(!obj.contains_key("injuryResultsRegenerationFailed"));
+        assert_eq!(obj["injuryResults"].as_array().unwrap().len(), 2);
+        assert_eq!(obj["injuryResultsDead"].as_array().unwrap().len(), 1);
+        assert_eq!(obj["injuryResultsGettingEven"].as_array().unwrap().len(), 1);
+        assert_eq!(obj["availableKeywordsMap"], serde_json::json!({"1": ["Troll", "Goblin"]}));
+
+        let mut back = StepApothecaryMultiple::default();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.injury_results.len(), 2);
+        assert_eq!(back.injury_results[1].injury_context().defender_id.as_deref(), Some("home_02"));
+        assert_eq!(back.dead_results, vec!["home_01".to_string()]);
+        assert_eq!(back.getting_even_results, vec!["home_02".to_string()]);
+        assert_eq!(back.available_keywords_map.get("home_02"), Some(&vec![Keyword::TROLL, Keyword::GOBLIN]));
+        assert!(!back.regeneration_done);
+
+        step.regeneration_done = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["injuryResultsRegenerationFailed"], serde_json::json!([]));
+        let mut back = StepApothecaryMultiple::default();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.regeneration_done);
     }
 }

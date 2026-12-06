@@ -35,6 +35,20 @@ impl Default for StepEndFuriousOutburst {
 impl Step for StepEndFuriousOutburst {
     fn id(&self) -> StepId { StepId::EndFuriousOutburst }
 
+    /// Java `toJsonValue` (bb2025/StepEndFuriousOutburst.java:95-101): END_TURN, CHECK_FORGO
+    /// (primitives).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("checkForgo".into(), self.check_forgo.into());
+    }
+
+    /// Java `initFrom` (bb2025/StepEndFuriousOutburst.java:104-110).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.check_forgo = j.bool("checkForgo");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -239,5 +253,20 @@ mod tests {
         let mut step = StepEndFuriousOutburst::new();
         assert!(step.set_parameter(&StepParameter::CheckForgo(true)));
         assert!(step.check_forgo);
+    }
+
+    /// Java StepEndFuriousOutburst.toJsonValue (:95-101) / initFrom (:104-110).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepEndFuriousOutburst::new();
+        step.end_turn = true;
+        step.check_forgo = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["checkForgo"], true);
+        let mut back = StepEndFuriousOutburst::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_turn && back.check_forgo);
     }
 }

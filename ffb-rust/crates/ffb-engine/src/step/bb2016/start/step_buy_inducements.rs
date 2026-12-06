@@ -329,6 +329,33 @@ impl Default for StepBuyInducements {
 impl Step for StepBuyInducements {
     fn id(&self) -> StepId { StepId::BuyInducements }
 
+    /// Java `bb2016.start.StepBuyInducements.toJsonValue` (:388-399): INDUCEMENT_GOLD_AWAY,
+    /// INDUCEMENT_GOLD_HOME, INDUCEMENTS_SELECTED_AWAY, INDUCEMENTS_SELECTED_HOME, GOLD_USED_AWAY,
+    /// GOLD_USED_HOME, REPORTED_AWAY, REPORTED_HOME.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("inducementGoldAway".into(), self.inducement_gold_away.into());
+        obj.insert("inducementGoldHome".into(), self.inducement_gold_home.into());
+        obj.insert("inducementsSelectedAway".into(), self.inducements_selected_away.into());
+        obj.insert("inducementsSelectedHome".into(), self.inducements_selected_home.into());
+        obj.insert("goldUsedAway".into(), self.gold_used_away.into());
+        obj.insert("goldUsedHome".into(), self.gold_used_home.into());
+        obj.insert("reportedAway".into(), self.reported_away.into());
+        obj.insert("reportedHome".into(), self.reported_home.into());
+    }
+
+    /// Java `initFrom` (:402-414), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.inducement_gold_away = j.i32("inducementGoldAway");
+        self.inducement_gold_home = j.i32("inducementGoldHome");
+        self.inducements_selected_away = j.bool("inducementsSelectedAway");
+        self.inducements_selected_home = j.bool("inducementsSelectedHome");
+        self.gold_used_away = j.i32("goldUsedAway");
+        self.gold_used_home = j.i32("goldUsedHome");
+        self.reported_away = j.bool("reportedAway");
+        self.reported_home = j.bool("reportedHome");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -420,6 +447,36 @@ mod tests {
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::Rules;
     use ffb_model::inducement::inducement::Inducement as InducementModel;
+
+    /// Java bb2016 StepBuyInducements.toJsonValue :388-399, initFrom :402-414.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepBuyInducements::new();
+        step.inducement_gold_away = 10000;
+        step.inducement_gold_home = 20000;
+        step.inducements_selected_away = true;
+        step.inducements_selected_home = true;
+        step.gold_used_away = 3000;
+        step.gold_used_home = 4000;
+        step.reported_away = true;
+        step.reported_home = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["inducementGoldAway"], serde_json::json!(10000));
+        assert_eq!(obj["inducementGoldHome"], serde_json::json!(20000));
+        assert_eq!(obj["inducementsSelectedAway"], serde_json::json!(true));
+        assert_eq!(obj["inducementsSelectedHome"], serde_json::json!(true));
+        assert_eq!(obj["goldUsedAway"], serde_json::json!(3000));
+        assert_eq!(obj["goldUsedHome"], serde_json::json!(4000));
+        assert_eq!(obj["reportedAway"], serde_json::json!(true));
+        assert_eq!(obj["reportedHome"], serde_json::json!(true));
+        let mut back = StepBuyInducements::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!((back.inducement_gold_away, back.inducement_gold_home), (10000, 20000));
+        assert!(back.inducements_selected_away && back.inducements_selected_home);
+        assert_eq!((back.gold_used_away, back.gold_used_home), (3000, 4000));
+        assert!(back.reported_away && back.reported_home);
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

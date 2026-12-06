@@ -28,6 +28,20 @@ impl StepInitEndGame {
 impl Step for StepInitEndGame {
     fn id(&self) -> StepId { StepId::InitEndGame }
 
+    /// Java bb2020 `StepInitEndGame.toJsonValue` (:104-109): ADMIN_MODE, GOTO_LABEL_ON_END.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("adminMode".into(), self.admin_mode.into());
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+    }
+
+    /// Java bb2020 `StepInitEndGame.initFrom` (:112-119): ADMIN_MODE (null reads false),
+    /// GOTO_LABEL_ON_END.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.admin_mode = j.bool("adminMode");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -91,6 +105,21 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+    }
+
+    /// Java bb2020 `StepInitEndGame.toJsonValue` (:104-109) and `initFrom` (:112-119).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepInitEndGame::new("END_GAME".into());
+        step.admin_mode = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["adminMode"], true);
+        assert_eq!(obj["gotoLabelOnEnd"], "endGame");
+        let mut back = StepInitEndGame::new(String::new());
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert!(back.admin_mode);
+        assert_eq!(back.goto_label_on_end, "END_GAME");
     }
 
     #[test]

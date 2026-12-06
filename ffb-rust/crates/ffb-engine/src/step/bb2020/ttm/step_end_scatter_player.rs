@@ -69,6 +69,30 @@ impl Default for StepEndScatterPlayer {
 impl Step for StepEndScatterPlayer {
     fn id(&self) -> StepId { StepId::EndScatterPlayer }
 
+    /// Java bb2020 `StepEndScatterPlayer.toJsonValue` (:125-134): THROWN_PLAYER_ID,
+    /// THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL, THROWN_PLAYER_COORDINATE, IS_KICKED_PLAYER,
+    /// CRASH_LANDING. The bb2020 class has no oldPlayerState, so `old_player_state` is not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), self.thrown_player_has_ball.into());
+        obj.insert("thrownPlayerCoordinate".into(), step_json::coordinate(self.thrown_player_coordinate));
+        obj.insert("isKickedPlayer".into(), self.is_kicked_player.into());
+        obj.insert("crashLanding".into(), self.crash_landing.into());
+    }
+
+    /// Java bb2020 `StepEndScatterPlayer.initFrom` (:137-147): the same keys back.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.thrown_player_state = j.player_state("thrownPlayerState");
+        self.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+        self.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
+        self.is_kicked_player = j.bool("isKickedPlayer");
+        self.crash_landing = j.bool("crashLanding");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -150,6 +174,33 @@ mod tests {
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::{PlayerState, Rules};
+
+    /// Java bb2020 `StepEndScatterPlayer.toJsonValue` (:125-134) and `initFrom` (:137-147).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepEndScatterPlayer::new();
+        step.thrown_player_id = Some("t1".into());
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.thrown_player_has_ball = true;
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(10, 7));
+        step.is_kicked_player = true;
+        step.crash_landing = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["thrownPlayerId"], "t1");
+        assert_eq!(obj["thrownPlayerState"], PlayerState::new(PS_STANDING).0);
+        assert_eq!(obj["thrownPlayerHasBall"], true);
+        assert_eq!(obj["thrownPlayerCoordinate"], serde_json::json!([10, 7]));
+        assert_eq!(obj["isKickedPlayer"], true);
+        assert_eq!(obj["crashLanding"], true);
+        assert_eq!(obj.len(), 6);
+        let mut back = StepEndScatterPlayer::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t1"));
+        assert_eq!(back.thrown_player_state, Some(PlayerState::new(PS_STANDING)));
+        assert!(back.thrown_player_has_ball && back.is_kicked_player && back.crash_landing);
+        assert_eq!(back.thrown_player_coordinate, Some(FieldCoordinate::new(10, 7)));
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)

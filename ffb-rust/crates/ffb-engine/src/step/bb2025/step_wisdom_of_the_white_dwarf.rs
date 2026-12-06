@@ -217,6 +217,20 @@ impl Default for StepWisdomOfTheWhiteDwarf {
 impl Step for StepWisdomOfTheWhiteDwarf {
     fn id(&self) -> StepId { StepId::WisdomOfTheWhiteDwarf }
 
+    /// Java `toJsonValue` (bb2025/StepWisdomOfTheWhiteDwarf.java:164-169): PLAYER_ID, SKILL (the
+    /// edition's skill name). `granting_skill` is a Java local (not serialized).
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("skill".into(), crate::step::step_json::skill(rules, self.granted_skill));
+    }
+
+    /// Java `initFrom` (bb2025/StepWisdomOfTheWhiteDwarf.java:172-178).
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.player_id = j.opt_str("playerId");
+        self.granted_skill = j.skill(rules, "skill");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -497,5 +511,21 @@ mod tests {
         let out = StepWisdomOfTheWhiteDwarf::new().start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(game.player("mate").unwrap().has_skill(SkillId::MightyBlow));
+    }
+
+    /// Java StepWisdomOfTheWhiteDwarf.toJsonValue (:164-169) / initFrom (:172-178).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepWisdomOfTheWhiteDwarf::new();
+        step.player_id = Some("mate".into());
+        step.granted_skill = Some(SkillId::Block);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["playerId"], "mate");
+        assert_eq!(obj["skill"], "Block");
+        let mut back = StepWisdomOfTheWhiteDwarf::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.player_id.as_deref(), Some("mate"));
+        assert_eq!(back.granted_skill, Some(SkillId::Block));
     }
 }

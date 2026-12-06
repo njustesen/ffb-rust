@@ -52,6 +52,30 @@ impl Default for StepAlwaysHungry {
 impl Step for StepAlwaysHungry {
     fn id(&self) -> StepId { StepId::AlwaysHungry }
 
+    /// Java bb2025 `StepAlwaysHungry.toJsonValue` (:192-199) after AbstractStepWithReRoll's keys:
+    /// GOTO_LABEL_ON_FAILURE, GOTO_LABEL_ON_SUCCESS, THROWN_PLAYER_ID, IS_KICKED_PLAYER.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("gotoLabelOnSuccess".into(), step_json::label(&self.goto_label_on_success));
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("isKickedPlayer".into(), self.is_kicked.into());
+    }
+
+    /// Java bb2025 `StepAlwaysHungry.initFrom` (:202-211): a null IS_KICKED_PLAYER reads false.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.is_kicked = j.bool("isKickedPlayer");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -551,5 +575,26 @@ mod tests {
                 "ttm_used under {rules:?}");
             assert!(!game.turn_data_home.ktm_used, "a thrown (not kicked) mate never sets ktm_used");
         }
+    }
+
+    /// Java bb2025 StepAlwaysHungry.toJsonValue (:192-199) / initFrom (:202-211).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepAlwaysHungry::new("END_SELECTING".into(), "END_SELECTING".into());
+        step.thrown_player_id = Some("t1".into());
+        step.is_kicked = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj["reRolledAction"].is_null());
+        assert_eq!(obj["gotoLabelOnFailure"], "endSelecting");
+        assert_eq!(obj["gotoLabelOnSuccess"], "endSelecting");
+        assert_eq!(obj["thrownPlayerId"], "t1");
+        assert_eq!(obj["isKickedPlayer"], true);
+        let mut back = StepAlwaysHungry::default();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.goto_label_on_failure, "END_SELECTING");
+        assert_eq!(back.goto_label_on_success, "END_SELECTING");
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t1"));
+        assert!(back.is_kicked);
     }
 }

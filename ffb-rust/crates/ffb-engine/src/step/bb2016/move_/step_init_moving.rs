@@ -63,6 +63,29 @@ impl Default for StepInitMoving {
 impl Step for StepInitMoving {
     fn id(&self) -> StepId { StepId::InitMoving }
 
+    /// Java `bb2016.move.StepInitMoving.toJsonValue` (:318-326): GOTO_LABEL_ON_END, MOVE_STACK
+    /// (null until set; Rust keeps an empty vector), GAZE_VICTIM_ID, END_TURN, END_PLAYER_ACTION.
+    /// fKickedPlayerId and fNumDice are not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("moveStack".into(), if self.move_stack.is_empty() { serde_json::Value::Null }
+            else { step_json::coordinates(&self.move_stack) });
+        obj.insert("gazeVictimId".into(), self.gaze_victim_id.as_deref().into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+    }
+
+    /// Java `initFrom` (:329-338), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.move_stack = j.coordinates("moveStack");
+        self.gaze_victim_id = j.opt_str("gazeVictimId");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -379,6 +402,32 @@ mod tests {
     use crate::step::framework::{StepAction, StepParameter};
     use ffb_model::enums::Rules;
     use ffb_model::util::rng::GameRng;
+
+    /// Java bb2016 StepInitMoving.toJsonValue :318-326, initFrom :329-338.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepInitMoving::new("END_MOVING".into());
+        step.move_stack = vec![FieldCoordinate::new(1, 2), FieldCoordinate::new(3, 4)];
+        step.gaze_victim_id = Some("v".into());
+        step.end_turn = true;
+        step.end_player_action = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], serde_json::json!("endMoving"));
+        assert_eq!(obj["moveStack"], serde_json::json!([[1, 2], [3, 4]]));
+        assert_eq!(obj["gazeVictimId"], serde_json::json!("v"));
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(true));
+        let mut back = StepInitMoving::new(String::new());
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.goto_label_on_end, "END_MOVING");
+        assert_eq!(back.move_stack, step.move_stack);
+        assert_eq!(back.gaze_victim_id.as_deref(), Some("v"));
+        assert!(back.end_turn && back.end_player_action);
+        let mut obj = serde_json::Map::new();
+        StepInitMoving::new(String::new()).json_fields(Rules::Bb2016, &mut obj);
+        assert!(obj["moveStack"].is_null());
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

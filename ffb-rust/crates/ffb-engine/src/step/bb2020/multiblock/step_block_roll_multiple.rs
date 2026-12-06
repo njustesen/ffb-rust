@@ -499,8 +499,77 @@ impl Default for StepBlockRollMultiple {
     fn default() -> Self { Self::new() }
 }
 
+/// The Java `StepParameterKey` name of each StepParameter variant a multiple-block fork asks this
+/// step to consume (bb2020 `StepMultipleBlockFork` PARAMETERS_TO_CONSUME), in StepParameterKey
+/// declaration order. Rust keeps the keys as variant discriminants, so the name is found by a
+/// sample value of the variant.
+fn consumable_keys() -> Vec<(std::mem::Discriminant<StepParameter>, &'static str)> {
+    use std::mem::discriminant;
+    use ffb_model::enums::PlayerState;
+    vec![
+        (discriminant(&StepParameter::BlockResult(BlockResult::Pushback)), "BLOCK_RESULT"),
+        (discriminant(&StepParameter::BlockRoll(vec![])), "BLOCK_ROLL"),
+        (discriminant(&StepParameter::DefenderPushed(false)), "DEFENDER_PUSHED"),
+        (discriminant(&StepParameter::DiceIndex(0)), "DICE_INDEX"),
+        (discriminant(&StepParameter::FollowupChoice(false)), "FOLLOWUP_CHOICE"),
+        (discriminant(&StepParameter::NrOfDice(0)), "NR_OF_DICE"),
+        (discriminant(&StepParameter::OldDefenderState(PlayerState::new(0))), "OLD_DEFENDER_STATE"),
+        (discriminant(&StepParameter::StartingPushbackSquare(None)), "STARTING_PUSHBACK_SQUARE"),
+        (discriminant(&StepParameter::UsingStab(false)), "USING_STAB"),
+    ]
+}
+
 impl Step for StepBlockRollMultiple {
     fn id(&self) -> StepId { StepId::BlockRollMultiple }
+
+    /// Java bb2020 `StepBlockRollMultiple.toJsonValue` (:418-424): STEP_STATE (`State.toJsonValue`
+    /// :443-454: BLOCK_ROLLS, PLAYER_ID = selectedTarget, FIRST_RUN, RE_ROLL_SOURCE,
+    /// ATTACKER_SELECTS, PLAYER_ID_SINGLE_USE_RE_ROLL), then STEP_PARAMETER_KEYS (the
+    /// `StepParameterKey.name()` of each key to consume; Java's HashSet order is not reproducible,
+    /// Rust writes StepParameterKey declaration order).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use ffb_model::model::re_roll_sources;
+        let mut state = serde_json::Map::new();
+        state.insert("blockRolls".into(),
+            serde_json::Value::Array(self.block_rolls.iter().map(BlockRoll::to_json_value).collect()));
+        state.insert("playerId".into(), self.selected_target.as_deref().into());
+        state.insert("firstRun".into(), self.first_run.into());
+        state.insert("reRollSource".into(), self.re_roll_source.as_deref()
+            .map(|s| re_roll_sources::java_name(s).unwrap_or(s)).into());
+        state.insert("attackerSelects".into(), self.attacker_team_selects.into());
+        state.insert("playerIdSingleUseReRoll".into(), self.player_id_for_single_use_re_roll.as_deref().into());
+        obj.insert("stepState".into(), serde_json::Value::Object(state));
+        let keys: Vec<String> = consumable_keys().into_iter()
+            .filter(|(d, _)| self.parameter_to_consume.contains(d))
+            .map(|(_, name)| name.to_string()).collect();
+        obj.insert("stepParameterKeys".into(), crate::step::step_json::strings(Some(&keys)));
+    }
+
+    /// Java bb2020 `StepBlockRollMultiple.initFrom` (:427-434) and `State.initFrom` (:457-467):
+    /// the state's keys back, STEP_PARAMETER_KEYS added to the set (`StepParameterKey.valueOf`).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        use ffb_model::model::re_roll_sources;
+        if let Some(state) = obj.get("stepState").and_then(serde_json::Value::as_object) {
+            let j = crate::step::step_json::JsonIn(state);
+            self.block_rolls = state.get("blockRolls").and_then(serde_json::Value::as_array)
+                .map(|a| a.iter().filter_map(|v| {
+                    let mut roll = BlockRoll::default();
+                    roll.init_from(v).ok().map(|_| roll)
+                }).collect())
+                .unwrap_or_default();
+            self.selected_target = j.opt_str("playerId");
+            self.first_run = j.bool("firstRun");
+            self.re_roll_source = j.opt_str("reRollSource").map(|s| re_roll_sources::engine_name(&s));
+            self.attacker_team_selects = j.bool("attackerSelects");
+            self.player_id_for_single_use_re_roll = j.opt_str("playerIdSingleUseReRoll");
+        }
+        let names = crate::step::step_json::JsonIn(obj).strings("stepParameterKeys").unwrap_or_default();
+        for (d, name) in consumable_keys() {
+            if names.iter().any(|n| n == name) && !self.parameter_to_consume.contains(&d) {
+                self.parameter_to_consume.push(d);
+            }
+        }
+    }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
@@ -601,6 +670,53 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+    }
+
+    /// Java bb2020 `StepBlockRollMultiple.toJsonValue` (:418-424, State :443-454) and `initFrom`
+    /// (:427-434, State :457-467).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepBlockRollMultiple::new();
+        let mut roll = BlockRoll::new_with("d1", None, 0);
+        roll.set_nr_of_dice(2);
+        roll.set_block_roll(vec![3, 6]);
+        roll.set_selected_index(1);
+        step.block_rolls = vec![roll, BlockRoll::new_with("d2", None, 1)];
+        step.first_run = false;
+        step.attacker_team_selects = false;
+        step.re_roll_source = Some("TRR".into());
+        step.selected_target = Some("d1".into());
+        step.player_id_for_single_use_re_roll = Some("p9".into());
+        step.parameter_to_consume = vec![
+            std::mem::discriminant(&StepParameter::UsingStab(true)),
+            std::mem::discriminant(&StepParameter::BlockRoll(vec![])),
+        ];
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        let state = obj["stepState"].as_object().unwrap();
+        assert_eq!(state["blockRolls"].as_array().unwrap().len(), 2);
+        assert_eq!(state["blockRolls"][0]["playerId"], "d1");
+        assert_eq!(state["blockRolls"][0]["blockRoll"], serde_json::json!([3, 6]));
+        assert_eq!(state["playerId"], "d1");
+        assert_eq!(state["firstRun"], false);
+        assert_eq!(state["reRollSource"], "Team ReRoll");
+        assert_eq!(state["attackerSelects"], false);
+        assert_eq!(state["playerIdSingleUseReRoll"], "p9");
+        assert_eq!(obj["stepParameterKeys"], serde_json::json!(["BLOCK_ROLL", "USING_STAB"]));
+
+        let mut back = StepBlockRollMultiple::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.block_rolls.len(), 2);
+        assert_eq!(back.block_rolls[0].target_id.as_deref(), Some("d1"));
+        assert_eq!(back.block_rolls[0].get_block_roll(), &[3, 6]);
+        assert_eq!(back.block_rolls[0].get_selected_index(), 1);
+        assert_eq!(back.block_rolls[1].get_id(), 1);
+        assert!(!back.first_run && !back.attacker_team_selects);
+        assert_eq!(back.re_roll_source.as_deref(), Some("TRR"));
+        assert_eq!(back.selected_target.as_deref(), Some("d1"));
+        assert_eq!(back.player_id_for_single_use_re_roll.as_deref(), Some("p9"));
+        assert_eq!(back.parameter_to_consume.len(), 2);
+        assert!(back.parameter_to_consume.contains(&std::mem::discriminant(&StepParameter::UsingStab(false))));
     }
 
     /// Java StepFactory: a BB2020 game builds `bb2020.multiblock.StepBlockRollMultiple`.

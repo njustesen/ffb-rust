@@ -51,6 +51,16 @@ impl Default for StepEndThrowKeg {
 impl Step for StepEndThrowKeg {
     fn id(&self) -> StepId { StepId::EndThrowKeg }
 
+    /// Java `toJsonValue` (StepEndThrowKeg.java:66-70): END_TURN.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+    }
+
+    /// Java `initFrom` (StepEndThrowKeg.java:73-78): END_TURN.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.end_turn = crate::step::step_json::JsonIn(obj).bool("endTurn");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -133,5 +143,20 @@ mod tests {
     fn set_parameter_rejects_unknown() {
         let mut step = StepEndThrowKeg::new();
         assert!(!step.set_parameter(&StepParameter::EndPlayerAction(true)));
+    }
+
+    #[test]
+    fn json_round_trip_end_turn() {
+        // Java StepEndThrowKeg.toJsonValue :68.
+        let mut step = StepEndThrowKeg::new();
+        step.end_turn = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj.len(), 1);
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        // Java initFrom :76.
+        let mut back = StepEndThrowKeg::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_turn);
     }
 }

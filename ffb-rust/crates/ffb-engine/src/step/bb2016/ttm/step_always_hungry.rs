@@ -234,6 +234,26 @@ impl Default for StepAlwaysHungry {
 impl Step for StepAlwaysHungry {
     fn id(&self) -> StepId { StepId::AlwaysHungry }
 
+    /// Java `bb2016.ttm.StepAlwaysHungry.toJsonValue` (:184-190): AbstractStepWithReRoll's keys,
+    /// then GOTO_LABEL_ON_FAILURE, GOTO_LABEL_ON_SUCCESS, THROWN_PLAYER_ID. The cached rolls
+    /// (`roll_ah`, `roll_escape`) are Rust-only and not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        self.re_roll_state.json_fields(obj);
+        obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
+        obj.insert("gotoLabelOnSuccess".into(), step_json::label(&self.goto_label_on_success));
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+    }
+
+    /// Java `initFrom` (:193-200), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -269,6 +289,29 @@ mod tests {
     use ffb_model::model::player::Player;
     use ffb_model::model::skill_def::SkillWithValue;
     use std::collections::HashSet;
+
+    /// Java bb2016 StepAlwaysHungry.toJsonValue :184-190 (after AbstractStepWithReRoll's keys),
+    /// initFrom :193-200.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepAlwaysHungry::new();
+        step.goto_label_on_failure = "END_THROW_TEAM_MATE".into();
+        step.goto_label_on_success = "END_SCATTER_PLAYER".into();
+        step.thrown_player_id = Some("t".into());
+        step.re_roll_state.re_rolled_action = Some(ffb_model::model::re_rolled_action::ReRolledAction::new("ALWAYS_HUNGRY"));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert!(obj.contains_key("reRolledAction"));
+        assert_eq!(obj["gotoLabelOnFailure"], serde_json::json!("endThrowTeamMate"));
+        assert_eq!(obj["gotoLabelOnSuccess"], serde_json::json!("endScatterPlayer"));
+        assert_eq!(obj["thrownPlayerId"], serde_json::json!("t"));
+        let mut back = StepAlwaysHungry::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.re_roll_state.re_rolled_action.as_ref().map(|a| a.name.as_str()), Some("ALWAYS_HUNGRY"));
+        assert_eq!(back.goto_label_on_failure, "END_THROW_TEAM_MATE");
+        assert_eq!(back.goto_label_on_success, "END_SCATTER_PLAYER");
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t"));
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

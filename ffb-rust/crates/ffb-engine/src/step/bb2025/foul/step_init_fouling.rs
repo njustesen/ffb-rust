@@ -37,6 +37,27 @@ impl StepInitFouling {
 impl Step for StepInitFouling {
     fn id(&self) -> StepId { StepId::InitFouling }
 
+    /// Java `toJsonValue` (bb2025/foul/StepInitFouling.java:160-168): the flags are primitive
+    /// booleans, FOUL_DEFENDER_ID a String (null when unset).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("foulDefenderId".into(), self.foul_defender_id.as_deref().into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
+    }
+
+    /// Java `initFrom` (bb2025/foul/StepInitFouling.java:171-180).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.foul_defender_id = j.opt_str("foulDefenderId");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.using_chainsaw = j.bool("usingChainsaw");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -272,5 +293,26 @@ mod tests {
         let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(id) if id == "defender3")));
+    }
+
+    /// Java StepInitFouling.toJsonValue (:160-168) / initFrom (:171-180).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepInitFouling::new("END_SELECTING".into()).with_defender("d1".into());
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.using_chainsaw = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        assert_eq!(obj["foulDefenderId"], "d1");
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["usingChainsaw"], true);
+        let mut back = StepInitFouling::new(String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
+        assert_eq!(back.foul_defender_id.as_deref(), Some("d1"));
+        assert!(back.end_turn && back.end_player_action && back.using_chainsaw);
     }
 }

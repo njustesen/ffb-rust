@@ -48,6 +48,26 @@ impl Default for StepPrayer {
 impl Step for StepPrayer {
     fn id(&self) -> StepId { StepId::Prayer }
 
+    /// Java bb2025 `StepPrayer.toJsonValue` (:127-135): ROLL, FIRST_RUN, TEAM_ID, PLAYER_ID, SKILL
+    /// (the edition's skill name, null when unset). `pending_prayer_event` is Rust-only.
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("roll".into(), self.roll.into());
+        obj.insert("firstRun".into(), self.first_run.into());
+        obj.insert("teamId".into(), self.team_id.as_deref().into());
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("skill".into(), crate::step::step_json::skill(rules, self.selected_skill));
+    }
+
+    /// Java bb2025 `StepPrayer.initFrom` (:138-147).
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.roll = j.i32("roll");
+        self.first_run = j.bool("firstRun");
+        self.team_id = j.opt_str("teamId");
+        self.player_id = j.opt_str("playerId");
+        self.selected_skill = j.skill(rules, "skill");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let out = self.execute_step(game, rng);
         match self.pending_prayer_event.take() {
@@ -258,5 +278,29 @@ mod tests {
         use crate::step::driver::make_step_for;
         assert!(make_step_for(StepId::Prayer, Rules::Bb2025).type_name().contains("::bb2025::step_prayer::"));
         assert!(make_step_for(StepId::Prayer, Rules::Bb2020).type_name().contains("::bb2020::step_prayer::"));
+    }
+
+    /// Java bb2025 StepPrayer.toJsonValue (:127-135) / initFrom (:138-147).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        use ffb_model::enums::SkillId;
+        let mut step = StepPrayer::new(7, "home");
+        step.player_id = Some("p1".into());
+        step.selected_skill = Some(SkillId::Block);
+        step.first_run = false;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["roll"], 7);
+        assert_eq!(obj["firstRun"], false);
+        assert_eq!(obj["teamId"], "home");
+        assert_eq!(obj["playerId"], "p1");
+        assert_eq!(obj["skill"], "Block");
+        let mut back = StepPrayer::default();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.roll, 7);
+        assert!(!back.first_run);
+        assert_eq!(back.team_id.as_deref(), Some("home"));
+        assert_eq!(back.player_id.as_deref(), Some("p1"));
+        assert_eq!(back.selected_skill, Some(SkillId::Block));
     }
 }

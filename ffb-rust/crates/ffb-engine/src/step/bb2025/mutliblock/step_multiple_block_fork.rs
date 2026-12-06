@@ -68,6 +68,20 @@ impl Default for StepMultipleBlockFork {
 impl Step for StepMultipleBlockFork {
     fn id(&self) -> StepId { StepId::MultipleBlockFork }
 
+    /// Java bb2025 `StepMultipleBlockFork.toJsonValue` (:107-113): SELECTED_BLOCK_TARGETS, the
+    /// BlockTarget JSON of each target. The fixed `parameterToConsume` set is not written.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("selectedBlockTargets".into(),
+            serde_json::Value::Array(self.targets.iter().map(|t| t.to_json_value()).collect()));
+    }
+
+    /// Java bb2025 `StepMultipleBlockFork.initFrom` (:116-124): each target added to the list.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        if let Some(a) = obj.get("selectedBlockTargets").and_then(serde_json::Value::as_array) {
+            self.targets.extend(a.iter().map(ffb_model::model::block_target::BlockTarget::from_json));
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -200,5 +214,21 @@ mod tests {
         let mut step = StepMultipleBlockFork::new(vec!["p1".into()]);
         let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java bb2025 StepMultipleBlockFork.toJsonValue (:107-113) / initFrom (:116-124).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        use ffb_model::model::block_target::BlockTarget;
+        let step = StepMultipleBlockFork::new(vec![BlockTarget::block("a1"), BlockTarget::block("a2")]);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let arr = obj["selectedBlockTargets"].as_array().unwrap();
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0], BlockTarget::block("a1").to_json_value());
+        let mut back = StepMultipleBlockFork::default();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.targets.len(), 2);
+        assert_eq!(back.targets[1].get_player_id().map(|p| p.as_str()), Some("a2"));
     }
 }

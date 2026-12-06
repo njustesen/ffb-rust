@@ -142,6 +142,16 @@ impl Default for StepCheckStalling {
 impl Step for StepCheckStalling {
     fn id(&self) -> StepId { StepId::CheckStalling }
 
+    /// Java bb2020 `StepCheckStalling.toJsonValue` (:122-126): IGNORE_ACTED_FLAG.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("ignoreActedFlag".into(), self.ignore_acted_flag.into());
+    }
+
+    /// Java bb2020 `StepCheckStalling.initFrom` (:129-133): IGNORE_ACTED_FLAG.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.ignore_acted_flag = crate::step::step_json::JsonIn(obj).bool("ignoreActedFlag");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         // Java: if (performCheck()) { stallingPlayer = findStallingPlayer(); if (stallingPlayer != null) {
         //           addReport(new ReportStallerDetected(stallingPlayer.getId()));
@@ -174,6 +184,22 @@ mod tests {
     use crate::step::framework::StepAction;
     use ffb_model::enums::Rules;
     use ffb_model::report::report_id::ReportId;
+
+    /// Java bb2020 `StepCheckStalling.toJsonValue` (:122-126) and `initFrom` (:129-133).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepCheckStalling::new();
+        step.ignore_acted_flag = false;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["ignoreActedFlag"], false);
+        let mut back = StepCheckStalling::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert!(!back.ignore_acted_flag);
+        obj.insert("ignoreActedFlag".into(), true.into());
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert!(back.ignore_acted_flag);
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

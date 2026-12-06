@@ -40,6 +40,27 @@ impl StepInitKickTeamMate {
 impl Step for StepInitKickTeamMate {
     fn id(&self) -> StepId { StepId::InitKickTeamMate }
 
+    /// Java `StepInitKickTeamMate.toJsonValue` (:169-177): END_TURN, END_PLAYER_ACTION,
+    /// THROWN_PLAYER_ID (fKickedPlayerId), NR_OF_DICE, GOTO_LABEL_ON_END.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("thrownPlayerId".into(), self.kicked_player_id.as_deref().into());
+        obj.insert("nrOfDice".into(), self.num_dice.into());
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+    }
+
+    /// Java `StepInitKickTeamMate.initFrom` (:180-189), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.kicked_player_id = j.opt_str("thrownPlayerId");
+        self.num_dice = j.i32("nrOfDice");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -130,6 +151,29 @@ mod tests {
     use crate::step::framework::{StepAction, StepParameter};
     use ffb_model::enums::{PlayerState, Rules, PS_STANDING};
     use ffb_model::types::FieldCoordinate;
+
+    /// Java StepInitKickTeamMate.toJsonValue :169-177, initFrom :180-189.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepInitKickTeamMate::new("END_KICK_TEAM_MATE");
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.kicked_player_id = Some("k1".into());
+        step.num_dice = 2;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(true));
+        assert_eq!(obj["thrownPlayerId"], serde_json::json!("k1"));
+        assert_eq!(obj["nrOfDice"], serde_json::json!(2));
+        assert_eq!(obj["gotoLabelOnEnd"], serde_json::json!("endKickTeamMate"));
+        let mut back = StepInitKickTeamMate::new("");
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.kicked_player_id.as_deref(), Some("k1"));
+        assert_eq!(back.num_dice, 2);
+        assert_eq!(back.goto_label_on_end, "END_KICK_TEAM_MATE");
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

@@ -96,6 +96,24 @@ impl Default for StepInitFouling {
 impl Step for StepInitFouling {
     fn id(&self) -> StepId { StepId::InitFouling }
 
+    /// Java `bb2016.foul.StepInitFouling.toJsonValue` (:152-159): GOTO_LABEL_ON_END,
+    /// FOUL_DEFENDER_ID, END_TURN, END_PLAYER_ACTION.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
+        obj.insert("foulDefenderId".into(), self.foul_defender_id.as_deref().into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+    }
+
+    /// Java `initFrom` (:162-170), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.foul_defender_id = j.opt_str("foulDefenderId");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -137,6 +155,27 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)
+    }
+
+    /// Java bb2016 StepInitFouling.toJsonValue :152-159, initFrom :162-170.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepInitFouling::new();
+        step.goto_label_on_end = "END_FOULING".into();
+        step.foul_defender_id = Some("def".into());
+        step.end_turn = true;
+        step.end_player_action = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["gotoLabelOnEnd"], serde_json::json!("endFouling"));
+        assert_eq!(obj["foulDefenderId"], serde_json::json!("def"));
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(true));
+        let mut back = StepInitFouling::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.goto_label_on_end, "END_FOULING");
+        assert_eq!(back.foul_defender_id.as_deref(), Some("def"));
+        assert!(back.end_turn && back.end_player_action);
     }
 
     fn add_player(game: &mut Game, id: &str) {

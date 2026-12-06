@@ -47,6 +47,41 @@ impl StepInitBlocking {
 impl Step for StepInitBlocking {
     fn id(&self) -> StepId { StepId::InitBlocking }
 
+    /// Java `toJsonValue` (bb2025/block/StepInitBlocking.java:249-264). Every flag is a primitive
+    /// boolean, so all twelve keys are always written; the ids are Strings (null when unset).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("blockDefenderId".into(), self.block_defender_id.as_deref().into());
+        obj.insert("usingStab".into(), self.using_stab.into());
+        obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
+        obj.insert("multiBlockDefenderId".into(), self.multi_block_defender_id.as_deref().into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("usingVomit".into(), self.using_vomit.into());
+        obj.insert("askForBlockKind".into(), self.ask_for_block_kind.into());
+        obj.insert("publishDefender".into(), self.publish_defender.into());
+        obj.insert("usingBreatheFire".into(), self.using_breathe_fire.into());
+        obj.insert("usingChomp".into(), self.using_chomp.into());
+    }
+
+    /// Java `initFrom` (bb2025/block/StepInitBlocking.java:267-283).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.block_defender_id = j.opt_str("blockDefenderId");
+        self.using_stab = j.bool("usingStab");
+        self.using_chainsaw = j.bool("usingChainsaw");
+        self.multi_block_defender_id = j.opt_str("multiBlockDefenderId");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.using_vomit = j.bool("usingVomit");
+        self.ask_for_block_kind = j.bool("askForBlockKind");
+        self.publish_defender = j.bool("publishDefender");
+        self.using_breathe_fire = j.bool("usingBreatheFire");
+        self.using_chomp = j.bool("usingChomp");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -713,5 +748,41 @@ mod tests {
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingVomit(true))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingBreatheFire(true))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingChomp(true))));
+    }
+
+    /// Java StepInitBlocking.toJsonValue (:249-264) / initFrom (:267-283).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepInitBlocking::new("END_SELECTING".into());
+        step.block_defender_id = Some("a1".into());
+        step.using_stab = true;
+        step.using_chainsaw = true;
+        step.using_vomit = true;
+        step.using_breathe_fire = true;
+        step.using_chomp = true;
+        step.multi_block_defender_id = Some("a2".into());
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.ask_for_block_kind = true;
+        step.publish_defender = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        assert_eq!(keys.len(), 12);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        assert_eq!(obj["blockDefenderId"], "a1");
+        assert_eq!(obj["multiBlockDefenderId"], "a2");
+        for k in ["usingStab", "usingChainsaw", "endTurn", "endPlayerAction", "usingVomit",
+                  "askForBlockKind", "publishDefender", "usingBreatheFire", "usingChomp"] {
+            assert_eq!(obj[k], true, "{k}");
+        }
+        let mut back = StepInitBlocking::new(String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
+        assert_eq!(back.block_defender_id.as_deref(), Some("a1"));
+        assert_eq!(back.multi_block_defender_id.as_deref(), Some("a2"));
+        assert!(back.using_stab && back.using_chainsaw && back.using_vomit && back.using_breathe_fire
+            && back.using_chomp && back.end_turn && back.end_player_action && back.ask_for_block_kind
+            && back.publish_defender);
     }
 }

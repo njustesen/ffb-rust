@@ -110,8 +110,9 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    `FFB_GAMESTATE_DIR` + `scripts/gamestate_check.py` compare the engines' server game state at
    each activation (jar `D:/ffb_star/bin/ffb-ai-r67.jar` has the dump). R5.4d closed (top-level
    GameState keys) but R5.4d2 (PassState kept between passes). R5.4c closed (every step reads
-   Java's JSON back, 507/507 samples). **Next concrete step:** R5.4e (resume: GameState from
-   JSON, a game saved at each decision and loaded continues identically), R5.4d2.
+   Java's JSON back, 507/507 samples). R5.4e started (`0eac3d284`: reload in place +
+   `FFB_RESUME_CHECK=1`). **Next concrete step:** R5.4e1 (step JSON of 127 mid-action steps,
+   four batches), then the resume smoke R5.4e2, then R5.4d2.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -1536,8 +1537,20 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     write sites (StepPass, StepHailMaryPass, StepIntercept, StepDispatchPassing, PassBehaviour,
     the bomb steps) into a Game-level PassState. Seen: bb2020 human seeds 1006517-1006518,
     bb2025 undead v amazon 1006539.
-  - [ ] **R5.4e Resume**: a game saved at a decision and loaded continues as the original
-    (parity on the resumed half); `GameState::init_from` on Java's format.
+  - [~] **R5.4e Resume**: a game saved at a decision and loaded continues as the original
+    (parity on the resumed half); `GameState::init_from` on Java's format. 12-06 (`0eac3d284`):
+    `DriverGameState::reload_from_json` (Java `GameState.initFrom` :515-575) and the runner switch
+    `FFB_RESUME_CHECK=1`, which reloads the state from its JSON before every decision; the runner
+    prints a state-string diff when a reload moves the hash. First finds: the Rust game had no
+    `rulesVersion` option (fixed in `Game::new`); ActingPlayer strength/dodging/... are not in
+    Java's JSON either (carried, as Java's live object keeps them). Open:
+    - [ ] **R5.4e1 Step JSON of mid-action steps**: 127 Java step classes write keys their Rust
+      struct does not (`scripts/step_json_gap.py`: Java `toJsonValue` keys vs `fn json_fields`);
+      they were never on the stack at a dumped activation, so R5.4b's fixture missed them
+      (StepInitMoving's gotoLabelOnEnd lost -> drained stack on the first resumed move). Being
+      ported in four disjoint batches (action+bb2016, bb2020, bb2025, mixed+game+phase), each
+      with a round-trip test from the Java lines.
+    - [ ] **R5.4e2** bb2025 / bb2020 / bb2016 smoke green under `FFB_RESUME_CHECK=1`.
   - [ ] **R5.4f DB**: `queue_db_update` writes the gzip of the JSON, `query_from_db` decodes,
     `load_game_state_by_id` reads the DB; DB login; team setups for every team.
 - [ ] **R5.5 Admin.** `/admin`, `/gamestate`, `/backup` servlets mounted (only `/command` and a

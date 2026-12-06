@@ -57,6 +57,23 @@ impl Default for StepFumbleTtmPass {
 impl Step for StepFumbleTtmPass {
     fn id(&self) -> StepId { StepId::FumbleTtmPass }
 
+    /// Java `bb2016.ttm.StepFumbleTtmPass.toJsonValue` (:97-103): THROWN_PLAYER_COORDINATE,
+    /// THROWN_PLAYER_ID, THROWN_PLAYER_STATE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("thrownPlayerCoordinate".into(), step_json::coordinate(self.thrown_player_coordinate));
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.thrown_player_state));
+    }
+
+    /// Java `initFrom` (:106-113), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.thrown_player_state = j.player_state("thrownPlayerState");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -85,6 +102,25 @@ mod tests {
     use ffb_model::model::player::Player;
     use ffb_model::enums::{PlayerType, PlayerGender};
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2016 StepFumbleTtmPass.toJsonValue :97-103, initFrom :106-113.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepFumbleTtmPass::new();
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(1, 1));
+        step.thrown_player_id = Some("t".into());
+        step.thrown_player_state = Some(PlayerState::new(PS_PRONE));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["thrownPlayerCoordinate"], serde_json::json!([1, 1]));
+        assert_eq!(obj["thrownPlayerId"], serde_json::json!("t"));
+        assert_eq!(obj["thrownPlayerState"], serde_json::json!(PS_PRONE));
+        let mut back = StepFumbleTtmPass::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.thrown_player_coordinate, Some(FieldCoordinate::new(1, 1)));
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t"));
+        assert_eq!(back.thrown_player_state, Some(PlayerState::new(PS_PRONE)));
+    }
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)

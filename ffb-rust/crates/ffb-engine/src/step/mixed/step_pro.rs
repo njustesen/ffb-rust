@@ -125,6 +125,18 @@ impl Default for StepPro {
 impl Step for StepPro {
     fn id(&self) -> StepId { StepId::Pro }
 
+    /// Java `toJsonValue` (StepPro.java:107-111): AbstractStepWithReRoll's keys, then PLAYER_ID.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        self.re_roll.json_fields(obj);
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+    }
+
+    /// Java `initFrom` (StepPro.java:114-118): AbstractStepWithReRoll's keys, PLAYER_ID.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.re_roll.init_json(obj);
+        self.player_id = crate::step::step_json::JsonIn(obj).opt_str("playerId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -277,5 +289,26 @@ mod tests {
         add_player(&mut game, "p1");
         step.handle_command(&Action::UseReRoll { use_reroll: false }, &mut game, &mut GameRng::new(0));
         assert!(step.re_roll.re_roll_source.is_none());
+    }
+
+    #[test]
+    fn json_round_trip_re_roll_and_player_id() {
+        // Java StepPro.toJsonValue :108-109 (AbstractStepWithReRoll keys, then PLAYER_ID).
+        let mut step = StepPro::new();
+        step.player_id = Some("p1".into());
+        step.re_roll.re_rolled_action = Some(ffb_model::model::re_rolled_action::ReRolledAction::new(OLD_PRO));
+        step.re_roll.re_roll_source = Some(ReRollSource::new("TRR"));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["reRolledAction"], serde_json::json!("Old Pro"));
+        assert_eq!(obj["reRollSource"], serde_json::json!("Team ReRoll"));
+        assert!(obj["playerIdSingleUseReRoll"].is_null());
+        assert_eq!(obj["playerId"], serde_json::json!("p1"));
+        // Java initFrom :115-116.
+        let mut back = StepPro::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.player_id.as_deref(), Some("p1"));
+        assert_eq!(back.re_roll.re_rolled_action.as_ref().map(|a| a.name.as_str()), Some(OLD_PRO));
+        assert_eq!(back.re_roll.re_roll_source.as_ref().map(|s| s.name.as_str()), Some("TRR"));
     }
 }

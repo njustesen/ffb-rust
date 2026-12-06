@@ -45,6 +45,24 @@ impl Default for StepReportStabInjury {
 impl Step for StepReportStabInjury {
     fn id(&self) -> StepId { StepId::ReportStabInjury }
 
+    /// Java bb2020 `StepReportStabInjury.toJsonValue` (:60-67): INJURY_RESULT (only when set),
+    /// PLAYER_ID (target).
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        if let Some(result) = &self.injury_result {
+            obj.insert("injuryResult".into(), result.to_json_value(rules));
+        }
+        obj.insert("playerId".into(), self.target.as_deref().into());
+    }
+
+    /// Java bb2020 `StepReportStabInjury.initFrom` (:70-82): INJURY_RESULT when present, PLAYER_ID.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        if let Some(result) = obj.get("injuryResult").filter(|v| !v.is_null())
+            .and_then(|v| InjuryResult::from_json(rules, v)) {
+            self.injury_result = Some(Box::new(result));
+        }
+        self.target = crate::step::step_json::JsonIn(obj).opt_str("playerId");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         let mut out = StepOutcome::next();
         if let Some(ref mut ir) = self.injury_result {
@@ -87,6 +105,33 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+    }
+
+    /// Java bb2020 `StepReportStabInjury.toJsonValue` (:60-67) and `initFrom` (:70-82).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepReportStabInjury::new();
+        step.target = Some("p2".into());
+        let mut ir = InjuryResult::new(ApothecaryMode::Defender);
+        ir.injury_context_mut().defender_id = Some("p2".into());
+        ir.set_already_reported(true);
+        step.injury_result = Some(Box::new(ir));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["playerId"], "p2");
+        assert_eq!(obj["injuryResult"], step.injury_result.as_ref().unwrap().to_json_value(Rules::Bb2020));
+        assert_eq!(obj["injuryResult"]["alreadyReported"], true);
+        let mut back = StepReportStabInjury::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.target.as_deref(), Some("p2"));
+        let r = back.injury_result.unwrap();
+        assert!(r.is_already_reported());
+        assert_eq!(r.injury_context().defender_id.as_deref(), Some("p2"));
+
+        // :62 no INJURY_RESULT key while unset
+        let mut obj = serde_json::Map::new();
+        StepReportStabInjury::new().json_fields(Rules::Bb2020, &mut obj);
+        assert!(!obj.contains_key("injuryResult"));
     }
 
     #[test]

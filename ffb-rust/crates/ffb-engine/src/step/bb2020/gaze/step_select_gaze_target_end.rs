@@ -42,6 +42,21 @@ impl Default for StepSelectGazeTargetEnd {
 impl Step for StepSelectGazeTargetEnd {
     fn id(&self) -> StepId { StepId::SelectGazeTargetEnd }
 
+    /// Java bb2020 `StepSelectGazeTargetEnd.toJsonValue` (:108-113): END_TURN, PLAYER_ACTION
+    /// (bloodlustAction, the enum name).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("playerAction".into(), self.bloodlust_action.map(|a| a.name()).into());
+    }
+
+    /// Java bb2020 `StepSelectGazeTargetEnd.initFrom` (:116-122): END_TURN (null reads false),
+    /// PLAYER_ACTION.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::from_name(&a));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -169,6 +184,22 @@ mod tests {
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::Rules;
+
+    /// Java bb2020 `StepSelectGazeTargetEnd.toJsonValue` (:108-113) and `initFrom` (:116-122).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepSelectGazeTargetEnd::new();
+        step.end_turn = true;
+        step.bloodlust_action = Some(PlayerAction::Move);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["playerAction"], PlayerAction::Move.name());
+        let mut back = StepSelectGazeTargetEnd::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert!(back.end_turn);
+        assert_eq!(back.bloodlust_action, Some(PlayerAction::Move));
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

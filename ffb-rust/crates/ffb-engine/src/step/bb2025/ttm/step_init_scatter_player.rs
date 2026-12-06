@@ -477,6 +477,58 @@ impl Default for StepInitScatterPlayer {
 impl Step for StepInitScatterPlayer {
     fn id(&self) -> StepId { StepId::InitScatterPlayer }
 
+    /// Java bb2025 `StepInitScatterPlayer.toJsonValue` (:368-384) after AbstractStepWithReRoll's
+    /// keys: THROWN_PLAYER_ID, THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL,
+    /// THROWN_PLAYER_COORDINATE, THROW_SCATTER, IS_KICKED_PLAYER, SCATTER_DIRECTION (swoopDirection
+    /// name), USING_BULLSEYE, USING_SWOOP, OLD_DEFENDER_STATE, and SCATTER_RESULT only when set
+    /// (ScatterResult.toJsonValue, UtilThrowTeamMateSequence.java:61-68: FIELD_COORDINATE,
+    /// OUT_OF_BOUNDS = !inBounds).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
+        obj.insert("thrownPlayerState".into(), step_json::player_state(self.thrown_player_state));
+        obj.insert("thrownPlayerHasBall".into(), self.thrown_player_has_ball.into());
+        obj.insert("thrownPlayerCoordinate".into(), step_json::coordinate(self.thrown_player_coordinate));
+        obj.insert("throwScatter".into(), self.throw_scatter.into());
+        obj.insert("isKickedPlayer".into(), self.is_kicked_player.into());
+        obj.insert("scatterDirection".into(), self.swoop_direction.map(|d| d.name()).into());
+        obj.insert("usingBullseye".into(), self.using_bullseye.into());
+        obj.insert("usingSwoop".into(), self.using_swoop.into());
+        obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
+        if let Some(r) = &self.swoop_result {
+            let mut sr = serde_json::Map::new();
+            sr.insert("fieldCoordinate".into(), step_json::coordinate(Some(r.last_valid_coordinate)));
+            sr.insert("outOfBounds".into(), (!r.in_bounds).into());
+            obj.insert("scatterResult".into(), serde_json::Value::Object(sr));
+        }
+    }
+
+    /// Java bb2025 `StepInitScatterPlayer.initFrom` (:387-405). The Rust-only `reported` flag of
+    /// a restored ScatterResult is false (its report was written before the save).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::JsonIn;
+        let j = JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.thrown_player_state = j.player_state("thrownPlayerState");
+        self.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+        self.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
+        self.throw_scatter = j.bool("throwScatter");
+        self.is_kicked_player = j.bool("isKickedPlayer");
+        self.swoop_direction = j.opt_str("scatterDirection").and_then(|d| Direction::from_name(&d));
+        self.using_bullseye = j.bool("usingBullseye");
+        self.using_swoop = j.bool("usingSwoop");
+        self.old_player_state = j.player_state("oldDefenderState");
+        self.swoop_result = obj.get("scatterResult").and_then(serde_json::Value::as_object).and_then(|sr| {
+            let sr = JsonIn(sr);
+            sr.coordinate("fieldCoordinate").map(|c| ScatterResult::new(c, !sr.bool("outOfBounds")))
+        });
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -1101,5 +1153,53 @@ mod tests {
         step.swoop_scatter(&mut game, &mut rng, start);
         assert!(game.report_list.has_report(ReportId::SWOOP_PLAYER),
             "SWOOP_PLAYER report must be added by swoop_scatter");
+    }
+
+    /// Java bb2025 StepInitScatterPlayer.toJsonValue (:368-384) / initFrom (:387-405).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        use ffb_model::enums::PS_PRONE;
+        let mut step = StepInitScatterPlayer::new();
+        step.thrown_player_id = Some("t1".into());
+        step.thrown_player_state = Some(PlayerState::new(PS_STANDING));
+        step.old_player_state = Some(PlayerState::new(PS_PRONE));
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(10, 5));
+        step.thrown_player_has_ball = true;
+        step.throw_scatter = true;
+        step.is_kicked_player = true;
+        step.using_bullseye = true;
+        step.using_swoop = true;
+        step.swoop_direction = Some(Direction::West);
+        step.swoop_result = Some(ScatterResult::new(FieldCoordinate::new(12, 5), false));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj["reRolledAction"].is_null());
+        assert_eq!(obj["thrownPlayerId"], "t1");
+        assert_eq!(obj["thrownPlayerState"], PlayerState::new(PS_STANDING).0);
+        assert_eq!(obj["thrownPlayerHasBall"], true);
+        assert_eq!(obj["thrownPlayerCoordinate"], serde_json::json!([10, 5]));
+        assert_eq!(obj["throwScatter"], true);
+        assert_eq!(obj["isKickedPlayer"], true);
+        assert_eq!(obj["scatterDirection"], "West");
+        assert_eq!(obj["usingBullseye"], true);
+        assert_eq!(obj["usingSwoop"], true);
+        assert_eq!(obj["oldDefenderState"], PlayerState::new(PS_PRONE).0);
+        assert_eq!(obj["scatterResult"], serde_json::json!({"fieldCoordinate": [12, 5], "outOfBounds": true}));
+        let mut back = StepInitScatterPlayer::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t1"));
+        assert_eq!(back.thrown_player_state, Some(PlayerState::new(PS_STANDING)));
+        assert_eq!(back.old_player_state, Some(PlayerState::new(PS_PRONE)));
+        assert_eq!(back.thrown_player_coordinate, Some(FieldCoordinate::new(10, 5)));
+        assert!(back.thrown_player_has_ball && back.throw_scatter && back.is_kicked_player
+            && back.using_bullseye && back.using_swoop);
+        assert_eq!(back.swoop_direction, Some(Direction::West));
+        let r = back.swoop_result.expect("scatter result restored");
+        assert_eq!(r.last_valid_coordinate, FieldCoordinate::new(12, 5));
+        assert!(!r.in_bounds);
+        // no scatter result: the key is absent (Java :380-382)
+        let mut obj = serde_json::Map::new();
+        StepInitScatterPlayer::new().json_fields(Rules::Bb2025, &mut obj);
+        assert!(!obj.contains_key("scatterResult"));
     }
 }

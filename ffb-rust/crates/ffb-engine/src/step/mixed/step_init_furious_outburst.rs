@@ -165,6 +165,31 @@ impl Default for StepInitFuriousOutburst {
 impl Step for StepInitFuriousOutburst {
     fn id(&self) -> StepId { StepId::InitFuriousOutburst }
 
+    /// Java `toJsonValue` (StepInitFuriousOutburst.java:155-163): END_TURN, END_PLAYER_ACTION,
+    /// GOTO_LABEL_ON_END, PLAYER_IDS (eligiblePlayers), TARGET_PLAYER_ID. Java's eligiblePlayers
+    /// is a hash set; Rust writes it sorted so the output is stable.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        let mut players: Vec<String> = self.eligible_players.iter().cloned().collect();
+        players.sort();
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("gotoLabelOnEnd".into(), step_json::label(&self.goto_label_on_end));
+        obj.insert("playerIds".into(), step_json::strings(Some(&players)));
+        obj.insert("targetPlayerId".into(), self.target_id.as_deref().into());
+    }
+
+    /// Java `initFrom` (StepInitFuriousOutburst.java:166-177): END_PLAYER_ACTION, END_TURN,
+    /// GOTO_LABEL_ON_END, PLAYER_IDS (added to eligiblePlayers), TARGET_PLAYER_ID.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.eligible_players.extend(j.strings("playerIds").unwrap_or_default());
+        self.target_id = j.opt_str("targetPlayerId");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -222,6 +247,31 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    #[test]
+    fn json_round_trip_fields() {
+        // Java StepInitFuriousOutburst.toJsonValue :157-161.
+        let mut step = StepInitFuriousOutburst::new("END_SELECTING");
+        step.end_player_action = true;
+        step.eligible_players.insert("b".into());
+        step.eligible_players.insert("a".into());
+        step.target_id = Some("a".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endTurn"], serde_json::json!(false));
+        assert_eq!(obj["endPlayerAction"], serde_json::json!(true));
+        assert_eq!(obj["gotoLabelOnEnd"], serde_json::json!("endSelecting"));
+        assert_eq!(obj["playerIds"], serde_json::json!(["a", "b"]));
+        assert_eq!(obj["targetPlayerId"], serde_json::json!("a"));
+        // Java initFrom :169-175.
+        let mut back = StepInitFuriousOutburst::new("");
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_player_action);
+        assert!(!back.end_turn);
+        assert_eq!(back.goto_label_on_end, "END_SELECTING");
+        assert_eq!(back.eligible_players, step.eligible_players);
+        assert_eq!(back.target_id.as_deref(), Some("a"));
     }
 
     fn add_player(game: &mut Game, id: &str, state: u32) {

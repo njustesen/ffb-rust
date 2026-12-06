@@ -73,6 +73,29 @@ impl Default for StepLookIntoMyEyes {
 impl Step for StepLookIntoMyEyes {
     fn id(&self) -> StepId { StepId::LookIntoMyEyes }
 
+    /// Java bb2020 `StepLookIntoMyEyes.toJsonValue` (:210-216) after AbstractStepWithReRoll's keys
+    /// (Rust keeps no single-use re-roll player: written null): END_TURN, END_PLAYER_ACTION,
+    /// GOTO_LABEL_ON_END (gotoOnEnd). Java does not write pushSelect.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
+            self.re_roll_source.as_deref(), None);
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_on_end));
+    }
+
+    /// Java bb2020 `StepLookIntoMyEyes.initFrom` (:219-226): AbstractStepWithReRoll's keys,
+    /// END_PLAYER_ACTION, END_TURN, GOTO_LABEL_ON_END.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.goto_on_end = j.label("gotoLabelOnEnd");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -304,6 +327,30 @@ mod tests {
     use ffb_model::model::player::Player;
     use ffb_model::model::skill_def::SkillWithValue;
     use ffb_model::types::FieldCoordinate;
+
+    /// Java bb2020 `StepLookIntoMyEyes.toJsonValue` (:210-216) and `initFrom` (:219-226), after
+    /// AbstractStepWithReRoll's keys (:135-141 / :144-152).
+    #[test]
+    fn json_round_trip_uses_the_java_keys() {
+        let mut step = StepLookIntoMyEyes::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.goto_on_end = "END_SELECTING".into();
+        step.push_select = true;
+        step.re_roll_source = Some("TRR".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["reRollSource"], "Team ReRoll");
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["gotoLabelOnEnd"], "endSelecting");
+        assert!(!obj.contains_key("pushSelect"));
+        let mut back = StepLookIntoMyEyes::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.goto_on_end, "END_SELECTING");
+        assert_eq!(back.re_roll_source.as_deref(), Some("TRR"));
+    }
 
     fn make_player(id: &str, skill: Option<SkillId>) -> Player {
         Player {

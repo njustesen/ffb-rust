@@ -47,6 +47,22 @@ impl Default for StepTreacherous {
 impl Step for StepTreacherous {
     fn id(&self) -> StepId { StepId::Treacherous }
 
+    /// Java `toJsonValue` (bb2025/StepTreacherous.java:172-178): END_TURN, END_PLAYER_ACTION,
+    /// GOTO_LABEL_ON_FAILURE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endPlayerAction".into(), self.end_player_action.into());
+        obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
+    }
+
+    /// Java `initFrom` (bb2025/StepTreacherous.java:181-188).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -434,5 +450,23 @@ mod tests {
         game.acting_player.current_move = 3;
         let out = StepTreacherous::new().start(&mut game, &mut GameRng::new(0));
         assert!(stabbed(&out));
+    }
+
+    /// Java StepTreacherous.toJsonValue (:172-178) / initFrom (:181-188).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepTreacherous::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.goto_label_on_failure = "END_SELECTING".into();
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["endTurn"], true);
+        assert_eq!(obj["endPlayerAction"], true);
+        assert_eq!(obj["gotoLabelOnFailure"], "endSelecting");
+        let mut back = StepTreacherous::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.goto_label_on_failure, "END_SELECTING");
     }
 }

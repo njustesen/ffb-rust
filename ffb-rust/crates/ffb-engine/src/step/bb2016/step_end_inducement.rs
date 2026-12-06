@@ -46,6 +46,25 @@ impl Default for StepEndInducement {
 impl Step for StepEndInducement {
     fn id(&self) -> StepId { StepId::EndInducement }
 
+    /// Java `bb2016.StepEndInducement.toJsonValue` (:116-123): INDUCEMENT_PHASE (its name),
+    /// HOME_TEAM, END_TURN, END_INDUCEMENT_PHASE. bb2016 has no CHECK_FORGO key (`check_forgo`
+    /// is not written).
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("inducementPhase".into(), self.inducement_phase.map(|p| p.name()).into());
+        obj.insert("homeTeam".into(), self.home_team.into());
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("endInducementPhase".into(), self.end_inducement_phase.into());
+    }
+
+    /// Java `initFrom` (:126-134), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.inducement_phase = j.opt_str("inducementPhase").and_then(|p| InducementPhase::from_name(&p));
+        self.home_team = j.bool("homeTeam");
+        self.end_turn = j.bool("endTurn");
+        self.end_inducement_phase = j.bool("endInducementPhase");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -142,6 +161,27 @@ mod tests {
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepId};
     use ffb_model::enums::{Rules, InducementPhase, TurnMode};
+
+    /// Java bb2016 StepEndInducement.toJsonValue :116-123, initFrom :126-134.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepEndInducement::new(false);
+        step.inducement_phase = Some(InducementPhase::EndOfOwnTurn);
+        step.home_team = true;
+        step.end_turn = true;
+        step.end_inducement_phase = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["inducementPhase"], serde_json::json!(InducementPhase::EndOfOwnTurn.name()));
+        assert_eq!(obj["homeTeam"], serde_json::json!(true));
+        assert_eq!(obj["endTurn"], serde_json::json!(true));
+        assert_eq!(obj["endInducementPhase"], serde_json::json!(true));
+        assert!(!obj.contains_key("checkForgo"));
+        let mut back = StepEndInducement::new(false);
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.inducement_phase, Some(InducementPhase::EndOfOwnTurn));
+        assert!(back.home_team && back.end_turn && back.end_inducement_phase);
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

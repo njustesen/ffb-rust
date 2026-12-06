@@ -39,6 +39,23 @@ impl Default for StepKickTeamMateDoubleRolled {
 impl Step for StepKickTeamMateDoubleRolled {
     fn id(&self) -> StepId { StepId::KickTeamMateDoubleRolled }
 
+    /// Java `StepKickTeamMateDoubleRolled.toJsonValue` (:103-109): KICKED_PLAYER_ID,
+    /// KICKED_PLAYER_STATE, KICKED_PLAYER_COORDINATE.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("kickedPlayerId".into(), self.kicked_player_id.as_deref().into());
+        obj.insert("kickedPlayerState".into(), step_json::player_state(self.kicked_player_state));
+        obj.insert("kickedPlayerCoordinate".into(), step_json::coordinate(self.kicked_player_coordinate));
+    }
+
+    /// Java `StepKickTeamMateDoubleRolled.initFrom` (:112-119), the same keys.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.kicked_player_id = j.opt_str("kickedPlayerId");
+        self.kicked_player_state = j.player_state("kickedPlayerState");
+        self.kicked_player_coordinate = j.coordinate("kickedPlayerCoordinate");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -112,6 +129,25 @@ mod tests {
     use crate::step::framework::{StepAction, StepParameter};
     use ffb_model::enums::{Rules, PS_STANDING};
     use ffb_model::types::FieldCoordinate;
+
+    /// Java StepKickTeamMateDoubleRolled.toJsonValue :103-109, initFrom :112-119.
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepKickTeamMateDoubleRolled::new();
+        step.kicked_player_id = Some("k1".into());
+        step.kicked_player_state = Some(PlayerState::new(PS_STANDING));
+        step.kicked_player_coordinate = Some(FieldCoordinate::new(7, 2));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2016, &mut obj);
+        assert_eq!(obj["kickedPlayerId"], serde_json::json!("k1"));
+        assert_eq!(obj["kickedPlayerState"], serde_json::json!(PS_STANDING));
+        assert_eq!(obj["kickedPlayerCoordinate"], serde_json::json!([7, 2]));
+        let mut back = StepKickTeamMateDoubleRolled::new();
+        back.init_json_fields(Rules::Bb2016, &obj);
+        assert_eq!(back.kicked_player_id.as_deref(), Some("k1"));
+        assert_eq!(back.kicked_player_state, Some(PlayerState::new(PS_STANDING)));
+        assert_eq!(back.kicked_player_coordinate, Some(FieldCoordinate::new(7, 2)));
+    }
 
     fn make_game() -> Game {
         let home = test_team("home", 0);

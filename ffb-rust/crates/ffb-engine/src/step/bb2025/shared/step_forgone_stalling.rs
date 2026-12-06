@@ -43,6 +43,16 @@ impl Default for StepForgoneStalling {
 impl Step for StepForgoneStalling {
     fn id(&self) -> StepId { StepId::ForgoneStalling }
 
+    /// Java `toJsonValue` (bb2025/shared/StepForgoneStalling.java:73-79): CHECK_FORGO, a primitive.
+    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        obj.insert("checkForgo".into(), self.check_forgo.into());
+    }
+
+    /// Java `initFrom` (bb2025/shared/StepForgoneStalling.java:82-88).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.check_forgo = crate::step::step_json::JsonIn(obj).bool("checkForgo");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -201,5 +211,18 @@ mod tests {
         // enableStallingCheck not set -> skips without report
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::PLAYER_EVENT));
+    }
+
+    /// Java StepForgoneStalling.toJsonValue (:73-79) / initFrom (:82-88).
+    #[test]
+    fn json_round_trip_matches_java_keys() {
+        let mut step = StepForgoneStalling::new();
+        step.check_forgo = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["checkForgo"], true);
+        let mut back = StepForgoneStalling::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        assert!(back.check_forgo);
     }
 }

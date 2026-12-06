@@ -212,6 +212,28 @@ impl Default for StepWizard {
 impl Step for StepWizard {
     fn id(&self) -> StepId { StepId::Wizard }
 
+    /// Java `toJsonValue` (mixed/StepWizard.java:203-211): WIZARD_SPELL (`getName()`),
+    /// TARGET_COORDINATE, END_INDUCEMENT, OLD_TURN_MODE (`getName()`), HOME_TEAM.
+    fn json_fields(&self, _rules: Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json;
+        obj.insert("wizardSpell".into(), self.wizard_spell.map(|s| s.get_name()).into());
+        obj.insert("targetCoordinate".into(), step_json::coordinate(self.target_coordinate));
+        obj.insert("endInducement".into(), self.end_inducement.into());
+        obj.insert("oldTurnMode".into(), self.old_turn_mode.map(|m| m.name()).into());
+        obj.insert("homeTeam".into(), self.home_team.into());
+    }
+
+    /// Java `initFrom` (mixed/StepWizard.java:214-224): the same five keys; a null HOME_TEAM
+    /// reads as false.
+    fn init_json_fields(&mut self, _rules: Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.wizard_spell = j.opt_str("wizardSpell").and_then(|n| SpecialEffect::for_name(&n));
+        self.target_coordinate = j.coordinate("targetCoordinate");
+        self.end_inducement = j.bool("endInducement");
+        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+        self.home_team = j.bool("homeTeam");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -260,6 +282,32 @@ mod tests {
 
     fn make_bb2020_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+    }
+
+    #[test]
+    fn json_round_trip_fields() {
+        // Java mixed/StepWizard.toJsonValue :205-209.
+        let mut step = StepWizard::new();
+        step.wizard_spell = Some(SpecialEffect::FIREBALL);
+        step.target_coordinate = Some(FieldCoordinate::new(10, 4));
+        step.end_inducement = true;
+        step.old_turn_mode = Some(TurnMode::Regular);
+        step.home_team = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        assert_eq!(obj["wizardSpell"], serde_json::json!("fireball"));
+        assert_eq!(obj["targetCoordinate"], serde_json::json!([10, 4]));
+        assert_eq!(obj["endInducement"], serde_json::json!(true));
+        assert_eq!(obj["oldTurnMode"], serde_json::json!(TurnMode::Regular.name()));
+        assert_eq!(obj["homeTeam"], serde_json::json!(true));
+        // Java initFrom :217-222.
+        let mut back = StepWizard::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        assert_eq!(back.wizard_spell, Some(SpecialEffect::FIREBALL));
+        assert_eq!(back.target_coordinate, Some(FieldCoordinate::new(10, 4)));
+        assert!(back.end_inducement);
+        assert_eq!(back.old_turn_mode, Some(TurnMode::Regular));
+        assert!(back.home_team);
     }
 
     #[test]
