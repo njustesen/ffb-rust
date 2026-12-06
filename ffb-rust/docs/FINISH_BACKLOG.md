@@ -110,9 +110,12 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    `FFB_GAMESTATE_DIR` + `scripts/gamestate_check.py` compare the engines' server game state at
    each activation (jar `D:/ffb_star/bin/ffb-ai-r67.jar` has the dump). R5.4d closed (top-level
    GameState keys) but R5.4d2 (PassState kept between passes). R5.4c closed (every step reads
-   Java's JSON back, 507/507 samples). R5.4e started (`0eac3d284`: reload in place +
-   `FFB_RESUME_CHECK=1`). **Next concrete step:** R5.4e1 (step JSON of 127 mid-action steps,
-   four batches), then the resume smoke R5.4e2, then R5.4d2.
+   Java's JSON back, 507/507 samples). **R5.4 closed 12-06:** R5.4e (a game reloaded from
+   Java's JSON at every decision, `FFB_RESUME_CHECK=1`, plays on as the original: 24/24 on six
+   rosters + the smoke in all three editions), R5.4d2 (Java's PassState on the Game;
+   `gamestate_check` OK on 12 games), R5.4f (DB / backup / team setups in Java's format).
+   **Next concrete step:** R5.5b2 (`/gamestate/*`, `/backup/*` mounted now that the game-state
+   JSON exists), then R5.7b, R5.6.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -1473,7 +1476,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     it passes is not sent: the server's model sync sends no sounds at all (R5.2). Tests: the
     enforced timeout ends the turn (bb2025 with, bb2020 without CHECK_FORGO), the task syncs
     after a flip. Smoke 15 games, three editions: parity, reports, events, stacks 15/15.
-- [ ] **R5.4 Persistence and resume.** `GameCache::queue_db_update` is called only from tests and
+- [x] **R5.4 Persistence and resume** (closed 12-06: a..f). `GameCache::queue_db_update` is called only from tests and
   writes an empty blob; `query_from_db` returns undecoded gzip; `GameState::init_from` reads
   Rust's own format with no step stack; `load_game_state_by_id` reads the cache only. Port the
   Java game-state JSON with the step stack, DB login, team setups for every team. Split 12-05:
@@ -1575,7 +1578,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       bb2016 0/4 (reaches steps 58-68). Remaining bb2025 differences are the extra passRoll event
       = R5.4d2. Next: bb2016 (scratchpad resume_ab.py: one seed with/without the reload under
       FFB_DRIVE_TRACE + FFB_DICE_TRACE, first differing line).
-  - [~] **R5.4f DB**: `queue_db_update` writes the gzip of the JSON, `query_from_db` decodes,
+  - [x] **R5.4f DB** (closed 12-06): `queue_db_update` writes the gzip of the JSON, `query_from_db` decodes,
     `load_game_state_by_id` reads the DB; DB login; team setups for every team.
     - [x] **R5.4f1** (12-06): the server GameState writes Java's `toJsonValue()` (the engine's
       game state + fStatus + the game log, `GameLog::to_json_value` / `init_from` ported) and
@@ -1586,8 +1589,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       `JoinApproved.loadGameStateById` loads, caches and re-queues it (Java :226-248). Tests:
       gzip round trip, blob -> GameState, GameState JSON round trip, GameLog round trip,
       `DriverGameState::from_json`.
-    - [ ] **R5.4f2** the file backup (`UtilBackup` load / save in Java's format), DB login, team
-      setups for every team.
+    - [x] **R5.4f2** (12-06): `UtilBackup` save / load in Java's format (gzip of
+      `toJsonValue()`, gunzip + `initFrom`, DB fallback; S3 needs an AWS client, not ported);
+      team setups saved and deleted for any team (Java `UtilServerSetup.saveTeamSetup` /
+      `deleteTeamSetup`: the cache that stands in for the table takes them, the DB statements run
+      when a pool is configured; they were ignored). DB login was already ported (the join's
+      `DbPasswordForCoachQuery` with a DB, BACKLOG §P deviation without one).
 - [ ] **R5.5 Admin.** `/admin`, `/gamestate`, `/backup` servlets mounted (only `/command` and a
   file route are, `fantasy_football_server.rs:117,131`) and complete (`AdminServlet` 186 / 673,
   `GameStateServlet` 73 / 224, `AdminConnector` 78 / 222); internal commands `ClearCache`,

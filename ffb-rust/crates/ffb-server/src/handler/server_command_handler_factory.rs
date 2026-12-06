@@ -796,13 +796,18 @@ impl ServerCommandHandlerFactory {
             return;
         }
 
-        // Java StepSetup: CLIENT_TEAM_SETUP_LOAD -> UtilServerSetup.loadTeamSetup (a server-side
-        // lookup the engine step cannot do; save/delete need the DB and are ignored).
+        // Java StepSetup: CLIENT_TEAM_SETUP_LOAD / SAVE / DELETE -> UtilServerSetup.loadTeamSetup /
+        // saveTeamSetup / deleteTeamSetup (server-side work the engine step cannot do).
         if let AnyClientCommand::ClientTeamSetupLoad(cmd) = &client_command {
             self.load_team_setup(game_id, session_id, cmd.setup_name.as_deref());
             return;
         }
-        if matches!(client_command, AnyClientCommand::ClientTeamSetupSave(_) | AnyClientCommand::ClientTeamSetupDelete(_)) {
+        if let AnyClientCommand::ClientTeamSetupSave(cmd) = &client_command {
+            self.save_team_setup(game_id, cmd).await;
+            return;
+        }
+        if let AnyClientCommand::ClientTeamSetupDelete(cmd) = &client_command {
+            self.delete_team_setup(game_id, session_id, cmd.setup_name.as_deref()).await;
             return;
         }
 
@@ -1026,6 +1031,65 @@ impl ServerCommandHandlerFactory {
         }
     }
 
+    /// The acting team's id while the setup step waits (Java's StepSetup takes the team-setup
+    /// commands); `None` otherwise.
+    fn setup_team_id(&self, game_id: i64) -> Option<String> {
+        let gc = self.game_cache.lock().unwrap();
+        let gs = gc.get_game_state_by_id(game_id)?;
+        let waiting = matches!(
+            gs.driver.as_ref().and_then(|d| d.current_prompt()),
+            Some(ffb_model::prompts::AgentPrompt::TeamSetup { .. })
+        );
+        let game = gs.get_game()?;
+        waiting.then(|| if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() })
+    }
+
+    /// Java: `UtilServerSetup.saveTeamSetup(gameState, name, playerNumbers, playerCoordinates)`
+    /// (:59-88): the setup (name cut to LENGTH_NAME) replaces the team's setup of that name --
+    /// a delete + insert transaction on the table (R5.4f2).
+    async fn save_team_setup(&self, game_id: i64, cmd: &ffb_protocol::commands::client_command_team_setup_save::ClientCommandTeamSetupSave) {
+        let Some(name) = cmd.setup_name.as_deref().filter(|n| !n.is_empty()) else { return };
+        let Some(team_id) = self.setup_team_id(game_id) else { return };
+        let setup = crate::team_setup_cache::TeamSetupCache::build_setup(&team_id, name, &cmd.player_numbers, &cmd.player_coordinates);
+        self.team_setup_cache.add(setup.clone());
+        let db = self.db_connection_manager.lock().unwrap().clone();
+        if db.pool_ready() {
+            if let Ok(mut conn) = db.open_db_connection().await {
+                let numbers: Vec<u8> = setup.get_player_numbers().iter().map(|n| *n as u8).collect();
+                let coords = setup.get_coordinates();
+                let xs: Vec<u8> = coords.iter().map(|c| c.x as u8).collect();
+                let ys: Vec<u8> = coords.iter().map(|c| c.y as u8).collect();
+                let _ = crate::db::delete::db_team_setups_delete::DbTeamSetupsDelete::new()
+                    .execute(&mut conn, &setup.team_id, &setup.name).await;
+                let _ = crate::db::insert::db_team_setups_insert::DbTeamSetupsInsert::new()
+                    .execute(&mut conn, &setup.team_id, &setup.name, &numbers, &xs, &ys).await;
+                let _ = db.close_db_connection(conn).await;
+            }
+        }
+    }
+
+    /// Java: `UtilServerSetup.deleteTeamSetup(gameState, name)` (:90-113): the setup is deleted
+    /// (when a name is given) and the coach gets the team's setup list.
+    async fn delete_team_setup(&self, game_id: i64, session_id: crate::model::received_command::SessionId, setup_name: Option<&str>) {
+        let Some(team_id) = self.setup_team_id(game_id) else { return };
+        if let Some(name) = setup_name.filter(|n| !n.is_empty()) {
+            self.team_setup_cache.remove(&team_id, name);
+            let db = self.db_connection_manager.lock().unwrap().clone();
+            if db.pool_ready() {
+                if let Ok(mut conn) = db.open_db_connection().await {
+                    let _ = crate::db::delete::db_team_setups_delete::DbTeamSetupsDelete::new()
+                        .execute(&mut conn, &team_id, name).await;
+                    let _ = db.close_db_connection(conn).await;
+                }
+            }
+        }
+        let names = self.team_setup_cache.names_for_team(&team_id);
+        let json = ffb_protocol::commands::server_command_team_setup_list::ServerCommandTeamSetupList::new(names)
+            .to_json_value()
+            .to_string();
+        self.session_manager.lock().unwrap().send_to(session_id, &json);
+    }
+
     /// Java: `UtilServerSetup.loadTeamSetup(gameState, setupName)` while the setup step waits.
     fn load_team_setup(&self, game_id: i64, session_id: crate::model::received_command::SessionId, setup_name: Option<&str>) {
         let mut gc = self.game_cache.lock().unwrap();
@@ -1041,7 +1105,7 @@ impl ServerCommandHandlerFactory {
         let team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
         match setup_name.filter(|n| !n.is_empty()) {
             Some(name) => {
-                if let Some(setup) = self.team_setup_cache.get(&team_id, name) {
+                if let Some(setup) = self.team_setup_cache.get(&team_id, name).as_ref() {
                     setup.apply_to(game);
                     ffb_model::util::util_box::UtilBox::refresh_boxes(game);
                 }
