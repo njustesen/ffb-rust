@@ -35,7 +35,18 @@ impl DbPlayerMarkersInsertParameterList {
             Some(gs) => gs,
             None => return,
         };
-        let game = match game_state.get_game() {
+        self.init_from_game(game_state.get_game(), load_auto_home, load_auto_away);
+    }
+
+    /// `initFrom` on the state's game (all Java reads of the GameState are `getGame()`), so a
+    /// caller that only holds the Game across an await can use it.
+    pub fn init_from_game(
+        &mut self,
+        game: Option<&ffb_model::model::game::Game>,
+        load_auto_home: bool,
+        load_auto_away: bool,
+    ) {
+        let game = match game {
             Some(g) => g,
             None => return,
         };

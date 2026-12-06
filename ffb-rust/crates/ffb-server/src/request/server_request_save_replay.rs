@@ -35,6 +35,76 @@ impl ServerRequestSaveReplay {
     ) -> Result<bool, String> {
         crate::admin::util_backup::UtilBackup::save(game_state, backup_dir, backup_extension)
     }
+
+    /// Java `process` (:27-48) on the server: the game state from the cache, else from the DB
+    /// (`queryFromDb`); none means "game already backed up". `UtilBackup.save`; on success the
+    /// status BACKUPED, `queueDbUpdate(gameState, false)` and `queueDbPlayerMarkersUpdate`.
+    /// Returns whether the backup was written. Java's follow-up
+    /// `ServerRequestLoadReplay(DELETE_GAME)` fetches BACKUP_URL_LOAD through the request
+    /// processor, which is not started yet (R5.6).
+    pub async fn process_on_server(
+        &self,
+        game_cache: &std::sync::Mutex<crate::game_cache::GameCache>,
+        db: &crate::db::db_connection_manager::DbConnectionManager,
+        backup_dir: &str,
+        backup_extension: &str,
+    ) -> bool {
+        // Under the cache lock: save and mark; the DB work runs after it is released, on the
+        // backed-up JSON read back into a GameState (the cache's state cannot cross an await).
+        let cached = {
+            let mut gc = game_cache.lock().unwrap();
+            gc.get_game_state_by_id_mut(self.game_id)
+                .map(|gs| self.save_and_mark(gs, backup_dir, backup_extension))
+        };
+        let game_state = match cached {
+            Some(None) => return false,
+            Some(Some(json)) => {
+                let mut gs = crate::game_state::GameState::new(self.game_id);
+                if gs.init_from(&json.to_string()).is_err() {
+                    return true;
+                }
+                gs.set_status(ffb_model::enums::GameStatus::Backuped);
+                if let Some(game) = gs.get_game_mut() {
+                    game.status = ffb_model::enums::GameStatus::Backuped;
+                }
+                gs
+            }
+            None => {
+                let Ok(Some(mut gs)) = crate::game_cache::GameCache::query_from_db(db, self.game_id).await else {
+                    // Java :34-37: game already backed up - nothing to be done.
+                    return false;
+                };
+                if self.save_and_mark(&mut gs, backup_dir, backup_extension).is_none() {
+                    return false;
+                }
+                gs
+            }
+        };
+        // Only the Game crosses the awaits (a GameState is not Sync).
+        let Some(game) = game_state.get_game().cloned() else { return true };
+        drop(game_state);
+        let _ = crate::game_cache::GameCache::queue_db_update(db, &game, false, None).await;
+        let _ = crate::game_cache::GameCache::queue_db_player_markers_update_for_game(db, &game).await;
+        true
+    }
+
+    /// `UtilBackup.save(gameState)` and, when it wrote the backup, `setStatus(BACKUPED)`
+    /// (Java :38-40). Returns the saved JSON on success.
+    fn save_and_mark(
+        &self,
+        game_state: &mut crate::game_state::GameState,
+        backup_dir: &str,
+        backup_extension: &str,
+    ) -> Option<serde_json::Value> {
+        if !matches!(self.process(game_state, backup_dir, backup_extension), Ok(true)) {
+            return None;
+        }
+        game_state.set_status(ffb_model::enums::GameStatus::Backuped);
+        if let Some(game) = game_state.get_game_mut() {
+            game.status = ffb_model::enums::GameStatus::Backuped;
+        }
+        game_state.to_json_value()
+    }
 }
 
 #[cfg(test)]
@@ -56,6 +126,23 @@ mod tests {
         let r = ServerRequestSaveReplay::new(42);
         let backed_up = r.process(&started_game_state(42), &dir_str, "json").unwrap();
         assert!(backed_up);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Java ServerRequestSaveReplay.process (:30-40): the cached game is backed up and marked
+    /// BACKUPED; a game in neither cache nor DB is "already backed up" and nothing happens.
+    #[tokio::test]
+    async fn process_on_server_backs_up_the_cached_game_and_marks_it_backuped() {
+        let dir = std::env::temp_dir().join(format!("ffb_save_replay_server_{}", std::process::id()));
+        let dir_str = dir.to_string_lossy().to_string();
+        let cache = std::sync::Mutex::new(crate::game_cache::GameCache::new());
+        cache.lock().unwrap().add_game(started_game_state(42));
+        let db = crate::db::db_connection_manager::DbConnectionManager::new();
+        assert!(ServerRequestSaveReplay::new(42).process_on_server(&cache, &db, &dir_str, "json").await);
+        assert_eq!(cache.lock().unwrap().get_game_state_by_id(42).unwrap().get_status(),
+            Some(ffb_model::enums::GameStatus::Backuped));
+        assert!(crate::admin::util_backup::UtilBackup::load(&dir_str, "json", 42).is_some());
+        assert!(!ServerRequestSaveReplay::new(7).process_on_server(&cache, &db, &dir_str, "json").await);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

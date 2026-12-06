@@ -156,6 +156,23 @@ impl FantasyFootballServer {
             .with_state(game_state_route);
         app = app.merge(game_state_router);
 
+        // Java: `context.addServlet(new ServletHolder(new BackupServlet(this)), "/backup/*")`
+        // (R5.5b2): challenge, load (gzip when accepted) and save; the challenge salt is Java's
+        // BACKUP_SALT property, here `FFB_BACKUP_SALT`.
+        let backup_route = BackupRouteState {
+            servlet: Arc::new(Mutex::new(crate::admin::backup_servlet::BackupServlet::new())),
+            game_cache: Arc::clone(&self.game_cache),
+            db: Arc::clone(&self.db_connection_manager),
+            admin_password: std::env::var("FFB_ADMIN_PASSWORD").unwrap_or_default(),
+            backup_salt: std::env::var("FFB_BACKUP_SALT").unwrap_or_default(),
+            backup_dir: std::env::var("FFB_BACKUP_DIR").unwrap_or_default(),
+            backup_extension: std::env::var("FFB_BACKUP_EXTENSION").unwrap_or_else(|_| "json".into()),
+        };
+        let backup_router: Router = Router::new()
+            .route("/backup/*command", axum::routing::get(backup_get_handler))
+            .with_state(backup_route);
+        app = app.merge(backup_router);
+
         // Java:
         // ```java
         // ServletHolder fileServletHolder = new ServletHolder(new FileServlet(this));
@@ -325,6 +342,74 @@ async fn admin_get_handler(
         xml = xml.replacen("<status>", &format!("<gameId>{id}</gameId><status>"), 1);
     }
     ([(axum::http::header::CONTENT_TYPE, "text/xml; charset=UTF-8")], xml).into_response()
+}
+
+/// What the `/backup/*` route needs of the server (Java's `BackupServlet` holds it).
+#[derive(Clone)]
+struct BackupRouteState {
+    servlet: Arc<Mutex<crate::admin::backup_servlet::BackupServlet>>,
+    game_cache: Arc<Mutex<GameCache>>,
+    db: Arc<Mutex<DbConnectionManager>>,
+    admin_password: String,
+    backup_salt: String,
+    backup_dir: String,
+    backup_extension: String,
+}
+
+/// Java `BackupServlet.doGet` via `/backup/*` (:63-83): `challenge` (:85-122) answers the XML
+/// challenge; `save` (:139-180) checks the response and queues `ServerRequestSaveReplay`;
+/// `load` (:182-230, no response check in Java) answers the game state JSON from
+/// `UtilBackup.loadGameState`, gzipped when the request accepts gzip, nothing when there is no
+/// game; any other command answers nothing.
+async fn backup_get_handler(
+    axum::extract::State(state): axum::extract::State<BackupRouteState>,
+    axum::extract::Path(command): axum::extract::Path<String>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    use crate::admin::backup_servlet::BackupServlet;
+    let xml_type = (axum::http::header::CONTENT_TYPE, "text/xml;charset=UTF-8");
+    let json_type = (axum::http::header::CONTENT_TYPE, "application/json;charset=UTF-8");
+    let param = |name: &str| params.get(name).cloned().unwrap_or_default();
+    match command.as_str() {
+        BackupServlet::CHALLENGE => {
+            let now = ffb_engine::util::util_server_timer::now_millis();
+            let xml = state.servlet.lock().unwrap().execute_challenge(&state.backup_salt, now);
+            ([xml_type], xml).into_response()
+        }
+        BackupServlet::SAVE => {
+            let (xml, game_id) = state.servlet.lock().unwrap()
+                .execute_save(&param("gameId"), &param("response"), &state.admin_password);
+            if let Some(game_id) = game_id {
+                // Java: `getRequestProcessor().add(new ServerRequestSaveReplay(gameId))`.
+                let (game_cache, db) = (Arc::clone(&state.game_cache), state.db.lock().unwrap().clone());
+                let (dir, ext) = (state.backup_dir.clone(), state.backup_extension.clone());
+                tokio::spawn(async move {
+                    crate::request::server_request_save_replay::ServerRequestSaveReplay::new(game_id)
+                        .process_on_server(&game_cache, &db, &dir, &ext).await;
+                });
+            }
+            ([xml_type], xml).into_response()
+        }
+        BackupServlet::LOAD => {
+            let game_id = state.servlet.lock().unwrap().parse_game_id(&param("gameId"));
+            let do_gzip = headers.get(axum::http::header::ACCEPT_ENCODING)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.contains("gzip"));
+            let db = state.db.lock().unwrap().clone();
+            let json = crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db)
+                .await.and_then(|gs| gs.to_json_value());
+            let Some(json) = json else { return ([json_type], Vec::<u8>::new()).into_response() };
+            if do_gzip {
+                let gzipped = crate::util::util_json_gzip::gzip(Some(&json)).unwrap_or_default();
+                ([json_type, (axum::http::header::CONTENT_ENCODING, "gzip")], gzipped).into_response()
+            } else {
+                ([json_type], json.to_string()).into_response()
+            }
+        }
+        _ => String::new().into_response(),
+    }
 }
 
 /// What the `/gamestate/*` route needs of the server (Java's `GameStateServlet` holds it).
@@ -780,6 +865,76 @@ mod tests {
             Query(params), posted).await).await;
         assert_eq!((status, body.as_str()), (200, "{\"status\":\"ok\"}"));
         assert!(gc.lock().unwrap().get_game_state_by_id(9).is_some());
+    }
+
+    /// Java BackupServlet: `save` (:139-180) with a good response backs the game up through
+    /// ServerRequestSaveReplay (here awaited by polling the file), a bad one fails; `load`
+    /// (:182-230) answers the backed-up JSON, gzipped when accepted, and nothing for no game.
+    #[tokio::test]
+    async fn the_backup_route_saves_and_loads_java_game_state_json() {
+        use axum::extract::{Path, Query, State};
+        let dir = std::env::temp_dir().join(format!("ffb_backup_route_{}", std::process::id()));
+        let gc = Arc::new(Mutex::new(GameCache::new()));
+        let mut gs = crate::game_state::GameState::new(5);
+        gs.start_game(ffb_model::model::team::Team { id: "home".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "away".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        gc.lock().unwrap().add_game(gs);
+        let state = BackupRouteState {
+            servlet: Arc::new(Mutex::new(crate::admin::backup_servlet::BackupServlet::new())),
+            game_cache: Arc::clone(&gc),
+            db: Arc::new(Mutex::new(DbConnectionManager::new())),
+            admin_password: "5ebe2294ecd0e0f08eab7690d2a6ee69".into(),
+            backup_salt: "salt".into(),
+            backup_dir: dir.to_string_lossy().to_string(),
+            backup_extension: "json".into(),
+        };
+        let no_headers = axum::http::HeaderMap::new;
+        let save = |response: String| {
+            let mut params = std::collections::HashMap::new();
+            params.insert("gameId".to_string(), "5".to_string());
+            params.insert("response".to_string(), response);
+            params
+        };
+        let (_, body) = body_text(backup_get_handler(State(state.clone()), Path("save".into()),
+            Query(save("nope".into())), no_headers()).await).await;
+        assert!(body.contains("<status>fail</status>"), "{body}");
+
+        let (_, xml) = body_text(backup_get_handler(State(state.clone()), Path("challenge".into()),
+            Query(Default::default()), no_headers()).await).await;
+        let challenge = xml.split("<challenge>").nth(1).unwrap().split("</challenge>").next().unwrap().to_string();
+        let response = crate::admin::admin_response(&challenge, &state.admin_password).unwrap();
+        let (_, body) = body_text(backup_get_handler(State(state.clone()), Path("save".into()),
+            Query(save(response)), no_headers()).await).await;
+        assert!(body.contains("<save gameId=\"5\"/>") && body.contains("<status>ok</status>"), "{body}");
+        for _ in 0..200 {
+            if gc.lock().unwrap().get_game_state_by_id(5).unwrap().get_status() == Some(ffb_model::enums::GameStatus::Backuped) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(gc.lock().unwrap().get_game_state_by_id(5).unwrap().get_status(), Some(ffb_model::enums::GameStatus::Backuped));
+
+        let mut load = std::collections::HashMap::new();
+        load.insert("gameId".to_string(), "5".to_string());
+        let (status, body) = body_text(backup_get_handler(State(state.clone()), Path("load".into()),
+            Query(load.clone()), no_headers()).await).await;
+        assert_eq!(status, 200);
+        assert!(serde_json::from_str::<serde_json::Value>(&body).unwrap().get("stepStack").is_some(), "{body}");
+
+        let mut gzip = axum::http::HeaderMap::new();
+        gzip.insert(axum::http::header::ACCEPT_ENCODING, "gzip, deflate".parse().unwrap());
+        let response = backup_get_handler(State(state.clone()), Path("load".into()), Query(load), gzip).await;
+        assert_eq!(response.headers().get(axum::http::header::CONTENT_ENCODING).unwrap(), "gzip");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(crate::util::util_json_gzip::gunzip(&bytes).unwrap().unwrap().get("stepStack").is_some());
+
+        let mut none = std::collections::HashMap::new();
+        none.insert("gameId".to_string(), "77".to_string());
+        let (_, body) = body_text(backup_get_handler(State(state.clone()), Path("load".into()),
+            Query(none), no_headers()).await).await;
+        assert!(body.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

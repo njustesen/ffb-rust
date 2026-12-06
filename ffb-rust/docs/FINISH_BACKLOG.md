@@ -114,8 +114,8 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    Java's JSON at every decision, `FFB_RESUME_CHECK=1`, plays on as the original: 24/24 on six
    rosters + the smoke in all three editions), R5.4d2 (Java's PassState on the Game;
    `gamestate_check` OK on 12 games), R5.4f (DB / backup / team setups in Java's format).
-   **Next concrete step:** R5.5b2 (`/gamestate/*`, `/backup/*` mounted now that the game-state
-   JSON exists), then R5.7b, R5.6.
+   12-06: `/gamestate/*` and `/backup/*` mounted (R5.5b2). **Next concrete step:** R5.5b3 (the
+   games-info status column as Java), `/admin/backup`, then R5.7b, R5.6.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -1635,7 +1635,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     reset is the full `GameStateService.resetStepStack` (stack cleared, the edition's Select
     pushed and started, new PassState), set reads posted Java JSON into the cache after closing
     the game's sessions and queues the DB update. Left of `/gamestate`: `result` (FumbblResult,
-    R5.6) and `behaviours` (Java's skill / behaviour class names). `/backup/*` next.
+    R5.6) and `behaviours` (Java's skill / behaviour class names).
+    12-06: `/backup/*` mounted (challenge, save, load): save checks the response and runs
+    `ServerRequestSaveReplay` (cache, else DB; UtilBackup.save; BACKUPED; queueDbUpdate and the
+    player markers) on a task; load answers `UtilBackup.loadGameState`'s JSON, gzipped when
+    the request accepts gzip, without a response check as Java. Left: the save's follow-up
+    `ServerRequestLoadReplay(DELETE_GAME)` (fetches BACKUP_URL_LOAD, R5.6) and `/admin/backup`
+    (the same request, via the admin effects). Found on the way (own item R5.5b3):
+    `queue_db_update` writes `game.status.name()` where Java's DbGamesInfoUpdateParameter:51
+    writes `gameState.getStatus().getTypeString()` (" " when null).
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430).

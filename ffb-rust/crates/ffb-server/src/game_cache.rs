@@ -435,10 +435,18 @@ impl GameCache {
         db_connection_manager: &DbConnectionManager,
         game_state: &GameState,
     ) -> Result<(), DbError> {
-        let game = match game_state.get_game() {
-            Some(g) => g,
-            None => return Ok(()),
-        };
+        match game_state.get_game() {
+            Some(game) => Self::queue_db_player_markers_update_for_game(db_connection_manager, game).await,
+            None => Ok(()),
+        }
+    }
+
+    /// `queueDbPlayerMarkersUpdate` on the state's game (Java reads nothing else of it), for a
+    /// caller that cannot hold the GameState across an await.
+    pub async fn queue_db_player_markers_update_for_game(
+        db_connection_manager: &DbConnectionManager,
+        game: &Game,
+    ) -> Result<(), DbError> {
         if !db_connection_manager.pool_ready() {
             return Ok(());
         }
@@ -469,7 +477,7 @@ impl GameCache {
         }
 
         let mut insert_list = DbPlayerMarkersInsertParameterList::new();
-        insert_list.init_from(Some(game_state), load_auto_home, load_auto_away);
+        insert_list.init_from_game(Some(game), load_auto_home, load_auto_away);
         let mut parameters: Vec<_> = insert_list.get_parameters().to_vec();
         for parameter in parameters.iter_mut() {
             parameter.execute(&mut conn).await?;
