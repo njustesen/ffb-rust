@@ -98,6 +98,12 @@ impl ReplaySessionManager {
         self.senders.remove(&session);
     }
 
+    /// Jetty `Session.close()` for a replay session: the connection ends, the bookkeeping
+    /// stays until `InternalServerCommandSocketClosed` is handled.
+    pub fn close_socket(&mut self, session: u64) {
+        self.senders.remove(&session);
+    }
+
     fn get_shared_replay_name(&self, session: u64) -> String {
         self.replay_client_for_session
             .get(&session)

@@ -268,6 +268,11 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&team_cache),
             Arc::clone(&roster_cache),
             Arc::clone(&client_properties),
+            ServerCommunication::from_parts(
+                dispatch_tx.clone(),
+                Arc::clone(&session_manager),
+                Arc::clone(&replay_session_manager),
+            ),
         );
         let talk_handler = ServerCommandHandlerTalk::new(
             Arc::clone(&game_cache),
@@ -3187,14 +3192,16 @@ mod tests {
         let gc = Arc::new(Mutex::new(crate::game_cache::GameCache::new()));
         let sm_arc = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
         let game_id = gc.lock().unwrap().create_game_state();
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::unbounded_channel();
         sm_arc.lock().unwrap().add_session(1, game_id, "Coach".into(), ClientMode::PLAYER, true, vec![], tx);
 
         let factory = ServerCommandHandlerFactory::new(Arc::clone(&gc), Arc::clone(&sm_arc), db());
         let cmd = InternalServerCommandCloseGame::new(game_id);
         factory.handle_command(ReceivedCommand::new_internal(AnyInternalServerCommand::CloseGame(cmd), 1)).await;
 
-        assert!(sm_arc.lock().unwrap().get_sessions_for_game_id(game_id).is_empty());
+        // Java GameCache.closeGame: every session's socket closed (its SocketClosed queued for
+        // the dispatch loop, which this test does not run), the game removed.
+        assert!(rx.is_closed());
         assert!(gc.lock().unwrap().get_game_state_by_id(game_id).is_none());
     }
 

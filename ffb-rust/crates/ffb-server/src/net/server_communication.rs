@@ -110,22 +110,25 @@ impl ServerCommunication {
     ///     handleCommand(new ReceivedCommand(new InternalServerCommandSocketClosed(), pSession));
     /// }
     /// ```
-    /// `pSession.close()` (the actual network close) is modeled by dropping the
-    /// session's sender via `remove_session` — see `command_socket.rs`'s
-    /// `out_rx.recv() -> None` branch, which is exactly what a dropped sender
-    /// triggers. The fuller `InternalServerCommandSocketClosed` side effects
-    /// (leave broadcast, sketch cleanup, replay-control handoff) already exist
-    /// as `ServerCommandHandlerSocketClosed`, but that handler needs
-    /// `GameCache`/`ServerSketchManager` this struct doesn't hold and isn't
-    /// wired into command dispatch yet (see `ServerCommandHandlerFactory`'s
-    /// documented "Known gap" comment) — a further follow-up.
+    /// `pSession.close()` drops the session's sender (`close_socket`; the socket task's
+    /// `out_rx.recv() -> None` ends the connection) and leaves the session registered, so
+    /// `ServerCommandHandlerSocketClosed` finds its coach and game when the queued command is
+    /// handled: the leave broadcast, an ACTIVE game paused, the last session closing the game.
+    /// (The socket task's own close queues a second SocketClosed, as Jetty's `onClose` does in
+    /// Java; by then the session is gone and it changes nothing.)
     pub fn close(&self, session_id: SessionId) {
         let is_replay = self.replay_session_manager.lock().unwrap().has(session_id);
         if is_replay {
-            self.replay_session_manager.lock().unwrap().remove_session(session_id);
+            self.replay_session_manager.lock().unwrap().close_socket(session_id);
         } else {
-            self.session_manager.lock().unwrap().remove_session(session_id);
+            self.session_manager.lock().unwrap().close_socket(session_id);
         }
+        self.receive_internal(
+            AnyInternalServerCommand::SocketClosed(
+                crate::net::commands::internal_server_command_socket_closed::InternalServerCommandSocketClosed,
+            ),
+            session_id,
+        );
     }
 
     /// Java: `sendToReplaySession(Session session, NetCommand command)`.
@@ -220,18 +223,39 @@ mod tests {
         assert!(sm.lock().unwrap().get_coach_for_session(1).is_none(), "SocketClosed should have removed the session");
     }
 
+    async fn drain_dispatch() {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// Java ServerCommunication.close (:292-298): `pSession.close()` then
+    /// `handleCommand(SocketClosed)`. The session is still registered when the handler runs,
+    /// so the other coach gets the leave; the closed session's socket ends at once.
     #[tokio::test]
-    async fn close_removes_regular_session() {
+    async fn close_ends_the_socket_and_the_socket_closed_handler_removes_the_session() {
         use ffb_model::model::ClientMode;
         let gc = Arc::new(Mutex::new(GameCache::new()));
+        let game_id = gc.lock().unwrap().create_game_state();
+        gc.lock().unwrap().get_game_state_by_id_mut(game_id).unwrap().set_status(ffb_model::enums::GameStatus::Active);
         let sm = Arc::new(Mutex::new(SessionManager::new()));
-        let (tx, _rx) = mpsc::unbounded_channel();
-        sm.lock().unwrap().add_session(1, 100, "Coach".into(), ClientMode::PLAYER, true, vec![], tx);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Coach".into(), ClientMode::PLAYER, true, vec![], tx);
+        sm.lock().unwrap().add_session(2, game_id, "Other".into(), ClientMode::PLAYER, false, vec![], tx2);
         let sc = ServerCommunication::new(Arc::clone(&gc), Arc::clone(&sm), db());
 
         sc.close(1);
 
+        assert!(rx.try_recv().is_err() && rx.is_closed(), "the closed session's socket ends");
+        assert_eq!(sm.lock().unwrap().get_game_id_for_session(1), game_id, "still registered until SocketClosed");
+        drain_dispatch().await;
         assert_eq!(sm.lock().unwrap().get_game_id_for_session(1), 0);
+        let leave = rx2.try_recv().expect("the other coach hears the leave");
+        assert!(leave.contains("serverLeave") && leave.contains("Coach"), "{leave}");
+        // ServerCommandHandlerSocketClosed: an ACTIVE game missing a coach is PAUSED.
+        assert_eq!(gc.lock().unwrap().get_game_state_by_id(game_id).unwrap().get_status(),
+            Some(ffb_model::enums::GameStatus::Paused));
     }
 
     #[tokio::test]
@@ -242,6 +266,7 @@ mod tests {
         sc.replay_session_manager().lock().unwrap().add_session(7, "replay".into(), "Coach".into());
 
         sc.close(7);
+        drain_dispatch().await;
 
         assert!(!sc.replay_session_manager().lock().unwrap().has(7));
     }

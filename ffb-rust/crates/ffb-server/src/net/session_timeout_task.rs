@@ -148,9 +148,8 @@ mod tests {
     /// Java: `run` — one active + one timed-out session in each manager; only the
     /// timed-out ones are closed (`verify(communication).close(timeoutSession)` /
     /// `close(timeoutReplaySession)` / `verifyNoMoreInteractions(communication)`).
-    /// Closing is observed through the managers, since `ServerCommunication::close`
-    /// removes the session from the owning manager (the Rust stand-in for Jetty's
-    /// `Session.close()`). Java pins the active sessions exactly at the boundary
+    /// Closing is observed through the managers: `ServerCommunication::close` queues
+    /// SocketClosed, whose handler removes the session. Java pins the active sessions exactly at the boundary
     /// (`lastPing + timeout == now`) via Mockito Answers that recompute
     /// `currentTimeMillis()` per call; with static pings a clock tick before
     /// `run()` would flakily expire them, so they get 1s of headroom here — the
@@ -182,6 +181,10 @@ mod tests {
         let task = SessionTimeoutTask::new(Arc::clone(&sm), Arc::clone(&rsm), comm, TIMEOUT);
 
         task.run();
+        // The closes' SocketClosed commands are handled by the dispatch task.
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
 
         // verify(communication).close(timeoutSession)
         assert_eq!(sm.lock().unwrap().get_game_id_for_session(2), 0);
@@ -206,6 +209,9 @@ mod tests {
         let task = SessionTimeoutTask::new(Arc::clone(&sm), rsm, comm, 5_000);
 
         task.run();
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
 
         assert_eq!(sm.lock().unwrap().get_game_id_for_session(1), 0);
     }

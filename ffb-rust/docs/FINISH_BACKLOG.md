@@ -1723,9 +1723,23 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     spectator's game command (move, end turn, concession, illegal procedure...) was applied as
     the away team's. Now neither-coach sessions are dropped before the game path. Test: a
     spectator's illegal procedure changes nothing, the away coach's enforces the timeout.
-  - [ ] **R5.7b** the rest:
-    UtilServerReplay, spectator join and sync checks, ClientReplayer; replays of finished
-    games need persistence (R5.4).
+  - [x] **R5.7b5 close() as Java** (12-06). `ServerCommunication.close` (:292-298) is
+    `session.close()` + `handleCommand(SocketClosed)` with the session still registered; Rust
+    removed the session at once and queued nothing, so the SocketClosed that the socket task
+    sent afterwards found no coach and no game: no leave for the others, an ACTIVE game never
+    PAUSED, the game never closed by its last session (timeout task, admin close, set game
+    state, a coach joining twice). Now `close` drops only the sender
+    (`SessionManager::close_socket`, the replay twin) and queues SocketClosed; `GameCache::
+    close_game` takes the session list itself (game cache before session manager, no guard
+    held over the closes); JoinApproved's closeOtherSessionWithThisCoach goes through
+    `communication.close` as Java (it removed the session directly). Tests: close then the
+    leave to the other coach and the game PAUSED; the timeout, close-game and join tests on
+    the queued close.
+  - [ ] **R5.7b** the rest: UtilServerReplay is ported (`util/server_replay.rs`, checked
+    12-06 against Java :14-23) and the spectator join matches Java's :116-131;
+    ClientReplayer is Java client logic (the Java GUI is kept), not server work. Left:
+    spectator sync checks (verify what was meant), replays of finished games from the DB
+    (R5.4 done; ServerRequestLoadReplay's BACKUP_URL_LOAD fetch is R5.6).
 - [~] **R5.8 Talk commands.** The 70 `handler/talk/*` sub-handlers dispatched from
   `server_command_handler_talk.rs`; the `todo!` in `talk_handler_injury_test.rs:56`. Java has
   65 concrete `TalkHandler` classes (the `*Live` / `*Test` twins differ in requirements).

@@ -201,10 +201,13 @@ impl GameCache {
     /// the real, portable half: closing every session tracking the game and removing it
     /// from the cache (returning whether a DB delete should be queued, mirroring
     /// `remove_game`).
+    ///
+    /// Lock order: the caller holds this cache; the session manager is locked briefly for the
+    /// session list and again by each `communication.close` (game cache before session manager,
+    /// as everywhere else).
     pub fn close_game(
         &mut self,
         game_id: i64,
-        session_manager: &SessionManager,
         communication: &ServerCommunication,
     ) -> Option<bool> {
         if game_id <= 0 {
@@ -213,7 +216,8 @@ impl GameCache {
         if self.game_state_by_id.get(&game_id).is_none() {
             return None;
         }
-        for session_id in session_manager.get_sessions_for_game_id(game_id) {
+        let sessions = communication.session_manager().lock().unwrap().get_sessions_for_game_id(game_id);
+        for session_id in sessions {
             communication.close(session_id);
         }
         self.remove_game(game_id)
@@ -685,14 +689,13 @@ mod tests {
     async fn close_game_removes_from_cache_and_reports_should_delete() {
         let mut cache = GameCache::new();
         let id = cache.create_game_state();
-        let session_manager = SessionManager::new();
         let communication = ServerCommunication::new(
             std::sync::Arc::new(std::sync::Mutex::new(GameCache::new())),
             std::sync::Arc::new(std::sync::Mutex::new(SessionManager::new())),
             std::sync::Arc::new(std::sync::Mutex::new(DbConnectionManager::new())),
         );
 
-        let result = cache.close_game(id, &session_manager, &communication);
+        let result = cache.close_game(id, &communication);
         assert_eq!(result, Some(true));
         assert!(cache.get_game_state_by_id(id).is_none());
     }
@@ -700,14 +703,13 @@ mod tests {
     #[tokio::test]
     async fn close_game_with_invalid_id_is_a_noop() {
         let mut cache = GameCache::new();
-        let session_manager = SessionManager::new();
         let communication = ServerCommunication::new(
             std::sync::Arc::new(std::sync::Mutex::new(GameCache::new())),
             std::sync::Arc::new(std::sync::Mutex::new(SessionManager::new())),
             std::sync::Arc::new(std::sync::Mutex::new(DbConnectionManager::new())),
         );
-        assert_eq!(cache.close_game(0, &session_manager, &communication), None);
-        assert_eq!(cache.close_game(42, &session_manager, &communication), None);
+        assert_eq!(cache.close_game(0, &communication), None);
+        assert_eq!(cache.close_game(42, &communication), None);
     }
 
     /// Java DbGamesInfoUpdateParameter:51: the status column holds the status's type string

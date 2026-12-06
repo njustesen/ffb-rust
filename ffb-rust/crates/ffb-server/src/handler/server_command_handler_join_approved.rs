@@ -35,6 +35,8 @@ pub struct ServerCommandHandlerJoinApproved {
     /// explicitly (this crate's convention — see `util/server_start_game.rs`'s module doc
     /// comment) rather than reached via a `getServer()` singleton.
     client_properties: Arc<Vec<(String, String)>>,
+    /// Java: `getServer().getCommunication()` (closeOtherSessionWithThisCoach's `close`).
+    communication: crate::net::server_communication::ServerCommunication,
 }
 
 impl ServerCommandHandlerJoinApproved {
@@ -46,8 +48,9 @@ impl ServerCommandHandlerJoinApproved {
         team_cache: Arc<TeamCache>,
         roster_cache: Arc<RosterCache>,
         client_properties: Arc<Vec<(String, String)>>,
+        communication: crate::net::server_communication::ServerCommunication,
     ) -> Self {
-        Self { game_cache, session_manager, db_connection_manager, team_cache, roster_cache, client_properties }
+        Self { game_cache, session_manager, db_connection_manager, team_cache, roster_cache, client_properties, communication }
     }
 
     /// Java: `getId()` — returns `NetCommandId.INTERNAL_SERVER_JOIN_APPROVED`.
@@ -169,12 +172,7 @@ impl ServerCommandHandlerJoinApproved {
         game_id: i64,
     ) {
         let coach = join_approved_command.get_coach().to_string();
-        {
-            let mut sm = self.session_manager.lock().unwrap();
-            if let Some(other) = sm.find_other_session_for_coach(game_id, &coach, session_id) {
-                sm.remove_session(other);
-            }
-        }
+        self.close_other_session_with_this_coach(game_id, &coach, session_id);
 
         let db = self.db_connection_manager.lock().unwrap().clone();
         let _ = send_server_join(
@@ -281,13 +279,12 @@ impl ServerCommandHandlerJoinApproved {
 
     /// Java: `private void closeOtherSessionWithThisCoach(GameState, String, Session)`.
     ///
-    /// Ported against `SessionManager` directly (the same substitution the SPECTATOR
-    /// branch already made for `Java`'s `getServer().getCommunication().close(...)`),
-    /// rather than threading a `ServerCommunication` reference through this handler too.
+    /// (:215-224): the first other session of this coach in the game is closed through
+    /// `getServer().getCommunication().close(..)` (socket closed, SocketClosed queued).
     fn close_other_session_with_this_coach(&self, game_id: i64, coach: &str, session_id: SessionId) {
-        let mut sm = self.session_manager.lock().unwrap();
-        if let Some(other) = sm.find_other_session_for_coach(game_id, coach, session_id) {
-            sm.remove_session(other);
+        let other = self.session_manager.lock().unwrap().find_other_session_for_coach(game_id, coach, session_id);
+        if let Some(other) = other {
+            self.communication.close(other);
         }
     }
 
@@ -558,7 +555,12 @@ mod tests {
         rc: Arc<RosterCache>,
         cp: Arc<Vec<(String, String)>>,
     ) -> ServerCommandHandlerJoinApproved {
-        ServerCommandHandlerJoinApproved::new(gc, sm, db, tc, rc, cp)
+        // The SocketClosed commands a close queues are not dispatched in these tests.
+        let (tx, rx) = mpsc::unbounded_channel();
+        std::mem::forget(rx);
+        let communication = crate::net::server_communication::ServerCommunication::from_parts(
+            tx, Arc::clone(&sm), Arc::new(Mutex::new(crate::net::replay_session_manager::ReplaySessionManager::new())));
+        ServerCommandHandlerJoinApproved::new(gc, sm, db, tc, rc, cp, communication)
     }
 
     fn team(id: &str, coach: &str) -> Team {
@@ -613,19 +615,18 @@ mod tests {
         let (gc, sm, db, tc, rc, cp) = setup();
         let game_id = gc.lock().unwrap().create_game_state();
         gc.lock().unwrap().map_game_name_to_id("ExistingGame".to_string(), game_id);
-        {
-            let (tx, _rx) = mpsc::unbounded_channel();
-            sm.lock().unwrap().add_session(1, game_id, "Watcher".into(), ClientMode::SPECTATOR, false, vec![], tx);
-        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Watcher".into(), ClientMode::SPECTATOR, false, vec![], tx);
         let h = handler(Arc::clone(&gc), Arc::clone(&sm), db, tc, rc, cp);
         let cmd = InternalServerCommandJoinApproved::new(
             0, "ExistingGame".to_string(), "Watcher".to_string(), String::new(), "SPECTATOR".to_string(), vec![],
         );
         let (tx2, _rx2) = mpsc::unbounded_channel();
         assert!(h.handle_command(&cmd, 2, tx2).await);
-        let sm = sm.lock().unwrap();
-        assert_eq!(sm.get_game_id_for_session(1), 0, "old session should have been closed");
-        assert_eq!(sm.get_coach_for_session(2), Some("Watcher"));
+        // Java closeOtherSessionWithThisCoach (:215-224): `communication.close(old)` -- the old
+        // socket ends; its SocketClosed (not dispatched here) removes it afterwards.
+        assert!(rx.is_closed(), "old session should have been closed");
+        assert_eq!(sm.lock().unwrap().get_coach_for_session(2), Some("Watcher"));
     }
 
     #[tokio::test]

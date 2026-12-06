@@ -52,25 +52,11 @@ impl ServerCommandHandlerCloseGame {
     ) -> bool {
         let game_id = close_game_command.get_game_id();
 
-        // `communication.close(session_id)` re-locks `SessionManager` internally (see
-        // `net/server_communication.rs`); in real wiring `communication`'s session manager
-        // and `self.session_manager` are the *same* shared `Arc<Mutex<_>>`, so every
-        // session is closed here first, with no `SessionManager` guard of ours held across
-        // the call. By the time `GameCache::close_game` runs below, its own internal
-        // `communication.close(...)` loop finds zero sessions left for this game and never
-        // re-enters `communication`'s lock — avoiding a self-deadlock on the shared mutex.
-        let session_ids = {
-            let sm = self.session_manager.lock().unwrap();
-            sm.get_sessions_for_game_id(game_id)
-        };
-        for session_id in session_ids {
-            communication.close(session_id);
-        }
-
+        // GameCache.closeGame closes every session of the game (each queues its
+        // SocketClosed) and removes the game; no session-manager guard is held here.
         let should_queue_db_delete = {
             let mut gc = self.game_cache.lock().unwrap();
-            let sm = self.session_manager.lock().unwrap();
-            gc.close_game(game_id, &sm, communication)
+            gc.close_game(game_id, communication)
         };
 
         if let Some(true) = should_queue_db_delete {
@@ -124,9 +110,13 @@ mod tests {
         let handler = ServerCommandHandlerCloseGame::new(Arc::clone(&gc), Arc::clone(&sm));
         let cmd = InternalServerCommandCloseGame::new(game_id);
         assert!(handler.handle_command(&cmd, &comm, &db).await);
-
-        assert!(sm.lock().unwrap().get_sessions_for_game_id(game_id).is_empty());
+        // Java closeGame (:353-360): the game leaves the cache at once; each closed session
+        // goes when its SocketClosed is handled.
         assert!(gc.lock().unwrap().get_game_state_by_id(game_id).is_none());
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(sm.lock().unwrap().get_sessions_for_game_id(game_id).is_empty());
     }
 
     #[tokio::test]

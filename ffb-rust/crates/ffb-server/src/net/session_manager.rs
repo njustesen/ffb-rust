@@ -176,6 +176,13 @@ impl SessionManager {
     }
 
     /// Send a JSON string to a single session.
+    /// Jetty `Session.close()`: the connection ends (its sender dropped, so the socket task
+    /// stops) while the client stays registered until `InternalServerCommandSocketClosed` is
+    /// handled.
+    pub fn close_socket(&mut self, session_id: SessionId) {
+        self.senders.remove(&session_id);
+    }
+
     pub fn send_to(&self, session_id: SessionId, msg: &str) {
         if let Some(sender) = self.senders.get(&session_id) {
             let _ = sender.send(msg.to_string());
