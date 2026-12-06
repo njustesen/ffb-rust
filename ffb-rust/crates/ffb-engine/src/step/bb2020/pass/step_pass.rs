@@ -234,6 +234,14 @@ impl Step for StepPass {
         }
     }
 
+    /// Java bb2020 `setParameter` CATCHER_ID: `getGameState().getPassState().setCatcherId(..)`
+    /// (:121-123) -- also for a pass sequence whose StepPass never runs (a hand-off).
+    fn set_parameter_in_game(&mut self, param: &StepParameter, game: &mut Game) {
+        if let StepParameter::CatcherId(v) = param {
+            game.pass_catcher_id = v.clone();
+        }
+    }
+
 }
 
 impl StepPass {
@@ -459,7 +467,25 @@ impl StepPass {
         None
     }
 
+    /// R5.4d2: Java bb2020 `executeStep` reads and writes `getGameState().getPassState()`: the
+    /// result and the pass-skill flag are loaded from the game's pass state on entry and stored
+    /// back on exit, the thrower square is stored when the fresh roll is made (:209-210).
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        use crate::step::bb2025::pass::step_pass::pass_result_for_name;
+        self.pass_result = game.pass_result.as_deref().and_then(pass_result_for_name);
+        self.pass_skill_used = game.pass_skill_used;
+        let fresh_roll = self.roll == 0;
+        let out = self.execute_step_inner(game, rng);
+        game.pass_result = self.pass_result.map(|r| r.get_name().to_string());
+        game.pass_skill_used = self.pass_skill_used;
+        if fresh_roll && self.using_modifying_skill != Some(true) && game.thrower_id.is_some() {
+            game.pass_thrower_coordinate = game.thrower_id.as_deref()
+                .and_then(|id| game.field_model.player_coordinate(id));
+        }
+        out
+    }
+
+    fn execute_step_inner(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java guard: if thrower or throwerAction is null → return (no-op).
         // Java's `return;` here leaves StepResult's default nextAction (CONTINUE) untouched —
         // it does NOT jump to goToLabelOnEnd. Match that exactly: stay put / wait.
@@ -989,11 +1015,11 @@ mod tests {
             step.re_rolled_action = Some("PASS".into());
             step.re_roll_source = None;
             step.roll = 3;
-            step.pass_result = Some(PassResult::SAVED_FUMBLE);
+            game.pass_result = Some(PassResult::SAVED_FUMBLE.get_name().to_string());
             // bb2025 alone asks the Safe Pass dialog; answer it so both editions reach the routing.
             step.using_safe_pass = Some(true);
 
-            let out = step.start(&mut game, &mut GameRng::new(0));
+            let out = step.execute_step(&mut game, &mut GameRng::new(0));
             assert_eq!(out.action, StepAction::GotoLabel, "{rules:?}");
             assert_eq!(out.goto_label.as_deref(), Some(expected),
                 "{rules:?}: saved-fumble routing");
@@ -1275,8 +1301,8 @@ mod tests {
         game.set_turn_mode(TurnMode::Regular);
         let mut step = make_step();
         step.roll = 1;
-        step.pass_skill_used = true;
-        let out = step.start(&mut game, &mut GameRng::new(0));
+        game.pass_skill_used = true;
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
         assert!(!matches!(out.prompt, Some(AgentPrompt::SkillUse { .. })));
     }
 
@@ -1319,9 +1345,9 @@ mod tests {
         step.roll = 4; // legacy path: roll >= 4 used to be accurate stub
         // With real mechanics and no thrower player → fumble (pa=0)
         // But if we set pass_result directly, we can test the routing
-        step.pass_result = Some(PassResult::ACCURATE);
+        game.pass_result = Some(PassResult::ACCURATE.get_name().to_string());
         step.minimum_roll = 4; // skip re-roll
-        let out = step.start(&mut game, &mut GameRng::new(0));
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::GotoLabel);
         assert_eq!(out.goto_label.as_deref(), Some("end"));
     }
@@ -1332,8 +1358,8 @@ mod tests {
         game.thrower_id = Some("t1".into());
         game.thrower_action = Some(PlayerAction::Pass);
         let mut step = make_step();
-        step.pass_result = Some(PassResult::FUMBLE);
-        let out = step.start(&mut game, &mut GameRng::new(0));
+        game.pass_result = Some(PassResult::FUMBLE.get_name().to_string());
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         let fumble = out.published.iter().find(|p| matches!(p, StepParameter::PassFumble(true)));
         assert!(fumble.is_some(), "expected PassFumble(true) published");
@@ -1355,10 +1381,10 @@ mod tests {
         let mut game = make_game_with_thrower(3);
         game.pass_coordinate = Some(FieldCoordinate::new(4, 7));
         let mut step = make_step();
-        step.pass_result = Some(PassResult::ACCURATE);
+        game.pass_result = Some(PassResult::ACCURATE.get_name().to_string());
         step.minimum_roll = 3;
         step.roll = 6;
-        step.start(&mut game, &mut GameRng::new(0));
+        step.execute_step(&mut game, &mut GameRng::new(0));
         assert_eq!(game.field_model.ball_coordinate, Some(FieldCoordinate::new(4, 7)));
     }
 
@@ -1367,8 +1393,8 @@ mod tests {
         let mut game = make_game_with_thrower(3);
         game.field_model.set_player_coordinate("t1", FieldCoordinate::new(1, 7));
         let mut step = make_step();
-        step.pass_result = Some(PassResult::FUMBLE);
-        step.start(&mut game, &mut GameRng::new(0));
+        game.pass_result = Some(PassResult::FUMBLE.get_name().to_string());
+        step.execute_step(&mut game, &mut GameRng::new(0));
         assert_eq!(game.field_model.ball_coordinate, Some(FieldCoordinate::new(1, 7)));
     }
 
@@ -1380,8 +1406,8 @@ mod tests {
         let mut game = make_game_with_thrower(3);
         game.thrower_action = Some(ffb_model::enums::PlayerAction::ThrowBomb);
         let mut step = make_step();
-        step.pass_result = Some(PassResult::FUMBLE);
-        let out = step.start(&mut game, &mut GameRng::new(0));
+        game.pass_result = Some(PassResult::FUMBLE.get_name().to_string());
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
         assert!(
             !out.published.iter().any(|p| matches!(
                 p,
@@ -1396,8 +1422,8 @@ mod tests {
     fn fumbled_pass_still_publishes_scatter_ball() {
         let mut game = make_game_with_thrower(3);
         let mut step = make_step();
-        step.pass_result = Some(PassResult::FUMBLE);
-        let out = step.start(&mut game, &mut GameRng::new(0));
+        game.pass_result = Some(PassResult::FUMBLE.get_name().to_string());
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
         assert!(
             out.published.iter().any(|p| matches!(
                 p,
@@ -1502,7 +1528,7 @@ mod tests {
         game.home_playing = true;
         let mut step = make_step();
         step.roll = 2; // force INACCURATE result
-        step.pass_result = Some(PassResult::INACCURATE);
+        game.pass_result = Some(PassResult::INACCURATE.get_name().to_string());
         step.re_rolled_action = Some("PASS".into());
         step.re_roll_source = Some("TRR".into());
         // Decline

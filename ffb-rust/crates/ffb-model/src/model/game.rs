@@ -107,6 +107,20 @@ pub struct Game {
     /// Cleared with the rest of the bomb state (Java PassState.reset at end of turn).
     #[serde(default)]
     pub allow_move_after_bomb: bool,
+    /// Java: PassState.catcherId / result (`PassResult.name()`) / passSkillUsed /
+    /// throwerCoordinate / deflectionSuccessful (bb2020/bb2025; R5.4d2). Java keeps them on the
+    /// one PassState the pass steps share and the game state saves; StepPass resets them as
+    /// Java's `new PassState()` does and keeps them here between its executions.
+    #[serde(default)]
+    pub pass_catcher_id: Option<PlayerId>,
+    #[serde(default)]
+    pub pass_result: Option<String>,
+    #[serde(default)]
+    pub pass_skill_used: bool,
+    #[serde(default)]
+    pub pass_thrower_coordinate: Option<FieldCoordinate>,
+    #[serde(default)]
+    pub pass_deflection_successful: bool,
     pub waiting_for_opponent: bool,
     pub timeout_possible: bool,
     pub timeout_enforced: bool,
@@ -259,6 +273,11 @@ impl Game {
             throw_two_bombs: None,
             using_blast_it: None,
             allow_move_after_bomb: false,
+            pass_catcher_id: None,
+            pass_result: None,
+            pass_skill_used: false,
+            pass_thrower_coordinate: None,
+            pass_deflection_successful: false,
             waiting_for_opponent: false,
             timeout_possible: false,
             timeout_enforced: false,

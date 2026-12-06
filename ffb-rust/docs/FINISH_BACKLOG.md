@@ -1530,7 +1530,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     as `GameState.<key>` (team ids paired too): equal in bb2025 / bb2020 / bb2016 games except the
     PassState below. The game log is left out (Java's dump omits it: `toJsonValue(false, 0)`;
     R5.4f writes it).
-  - [ ] **R5.4d2 PassState as a shared object**: Java's PassState keeps the last pass's
+  - [x] **R5.4d2 PassState as a shared object** (12-06): `Game` holds the rest of Java's
+    PassState (pass_catcher_id, pass_result = PassResult.name(), pass_skill_used,
+    pass_thrower_coordinate, pass_deflection_successful), reset where Java's StepPass constructor
+    builds `new PassState()` (the driver's pass-sequence push); bb2020/bb2025 StepPass load and
+    store result / skill flag around `execute_step`, CATCHER_ID reaches the game through the new
+    `Step::set_parameter_in_game` (also for a hand-off, whose StepPass never runs). The GameState
+    JSON writes the game's pass state (thrower square as the FieldCoordinate object). Measured:
+    `gamestate_check.py` OK on 8 games / 1075 dumps (bb2025 human, undead v amazon, bb2020 human,
+    bb2016 dwarf v elf). Was: Java's PassState keeps the last pass's
     catcherId, result, passSkillUsed, throwerCoordinate (and interceptor / deflection /
     bombardier) until the next StepPass builds a new one; Rust carries them as step parameters
     inside the pass sequence, so the saved passState shows Java's fresh values. Mirror Java's

@@ -520,6 +520,10 @@ pub trait Step: Send {
     /// End*/Roll steps consume specific keys. Implementations must mirror exactly the keys
     /// their Java counterpart's setParameter consumes.
     fn consumes_parameter(&self, _param: &StepParameter) -> bool { false }
+    /// The part of a Java `setParameter` that writes game state (Rust's `set_parameter` has no
+    /// game), e.g. bb2025 StepPass's CATCHER_ID into the PassState (:121-123, R5.4d2). Called by
+    /// the driver right after `set_parameter` for every step a parameter reaches.
+    fn set_parameter_in_game(&mut self, _param: &StepParameter, _game: &mut ffb_model::model::game::Game) {}
     /// The INJURY_RESULT this step holds, for steps whose Java twin mutates the shared object
     /// another stack step also holds (see `DriverStepStack::sync_injury_result`).
     fn shared_injury_result_mut(&mut self) -> Option<&mut crate::injury::InjuryResult> { None }

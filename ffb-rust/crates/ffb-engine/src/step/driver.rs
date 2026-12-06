@@ -989,10 +989,11 @@ impl DriverStepStack {
     /// window's steps (Java's StepEndInducement consumes those keys precisely to prevent that).
     /// `already_consumed` mirrors self-delivery having consumed the parameter (Java delivers
     /// to one more stack step before its post-delivery isConsumed() check breaks the loop).
-    pub fn publish(&mut self, param: &StepParameter, already_consumed: bool) {
+    pub fn publish(&mut self, param: &StepParameter, already_consumed: bool, game: &mut Game) {
         let mut consumed = already_consumed;
         for entry in self.steps.iter_mut().rev() {
             entry.step.set_parameter(param);
+            entry.step.set_parameter_in_game(param, game);
             consumed = consumed || entry.step.consumes_parameter(param);
             if consumed { return; }
         }
@@ -1363,6 +1364,17 @@ impl DriverGameState {
         }
         game.kicking_swarmers = json["swarmingPlayerActual"].as_i64().unwrap_or(0) as i32;
         let pass = &json["passState"];
+        // Java PassState.initFrom (:164-184).
+        game.pass_catcher_id = get_str(&pass["catcherId"]);
+        game.pass_result = get_str(&pass["passResult"]);
+        game.pass_skill_used = pass["passSkillUsed"].as_bool().unwrap_or(false);
+        game.pass_thrower_coordinate = pass.get("fieldCoordinateThrower").and_then(|c| {
+            Some(ffb_model::types::FieldCoordinate::new(c.get("x")?.as_i64()? as i32, c.get("y")?.as_i64()? as i32))
+        });
+        game.pass_interceptor_id = get_str(&pass["interceptorId"]);
+        game.interceptor_chosen = pass["interceptorChosen"].as_bool().unwrap_or(false);
+        game.pass_deflection_successful = pass["interceptionSuccessfull"].as_bool().unwrap_or(false);
+        game.original_bombardier = get_str(&pass["originalBomber"]);
         game.pass_old_turn_mode = pass["oldTurnMode"].as_str().and_then(ffb_model::enums::TurnMode::from_name);
         game.using_blast_it = pass["usingBlastIt"].as_bool();
         game.throw_two_bombs = pass["throwTwoBombs"].as_bool();
@@ -1404,15 +1416,22 @@ impl DriverGameState {
         let zapped: Vec<String> = g.zapped_players.iter().map(|z| z.original_player.id.clone()).collect();
         obj.insert("playerIds".into(), zapped.into());
         obj.insert("swarmingPlayerActual".into(), g.kicking_swarmers.into());
+        // Java PassState.toJsonValue (:144-161), R5.4d2: the game's pass state.
         let mut pass = serde_json::Map::new();
-        pass.insert("catcherId".into(), Value::Null);
-        pass.insert("passResult".into(), Value::Null);
-        pass.insert("passSkillUsed".into(), false.into());
-        pass.insert("interceptorId".into(), Value::Null);
-        pass.insert("interceptorChosen".into(), false.into());
+        pass.insert("catcherId".into(), g.pass_catcher_id.as_deref().into());
+        pass.insert("passResult".into(), g.pass_result.as_deref().into());
+        pass.insert("passSkillUsed".into(), g.pass_skill_used.into());
+        // FIELD_COORDINATE_THROWER is a JsonObjectOption holding FieldCoordinate.toJsonValue()
+        // (FieldCoordinate.java:271): the {"x", "y"} object, not the coordinate array.
+        if let Some(c) = g.pass_thrower_coordinate {
+            pass.insert("fieldCoordinateThrower".into(), serde_json::json!({ "x": c.x, "y": c.y }));
+        }
+        pass.insert("interceptorId".into(), g.pass_interceptor_id.as_deref().into());
+        pass.insert("interceptorChosen".into(), g.interceptor_chosen.into());
         pass.insert("oldTurnMode".into(), g.pass_old_turn_mode.map(|m| m.name()).into());
-        pass.insert("interceptionSuccessfull".into(), false.into());
-        pass.insert("originalBomber".into(), Value::Null);
+        // Java writes deflectionSuccessful under INTERCEPTION_SUCCESSFUL (:155).
+        pass.insert("interceptionSuccessfull".into(), g.pass_deflection_successful.into());
+        pass.insert("originalBomber".into(), g.original_bombardier.as_deref().into());
         if let Some(v) = g.using_blast_it {
             pass.insert("usingBlastIt".into(), v.into());
         }
@@ -2022,6 +2041,13 @@ impl DriverGameState {
             // -- building a pass sequence forgets PassState.usingBlastIt.
             if self.game.rules != Rules::Bb2016 && seq.iter().any(|s| s.step_id == StepId::Pass) {
                 self.game.using_blast_it = None;
+                // R5.4d2: the rest of the fresh PassState Java's constructor builds (populate
+                // keeps only originalBombardier / throwTwoBombs / allowMoveAfterBomb).
+                self.game.pass_catcher_id = None;
+                self.game.pass_result = None;
+                self.game.pass_skill_used = false;
+                self.game.pass_thrower_coordinate = None;
+                self.game.pass_deflection_successful = false;
             }
             self.stack.push_sequence(seq);
         }
@@ -2030,8 +2056,9 @@ impl DriverGameState {
         // (delivery stops at, but includes, the first consuming step — see stack.publish).
         for param in outcome.published.drain(..) {
             entry.step.set_parameter(&param);
+            entry.step.set_parameter_in_game(&param, &mut self.game);
             let self_consumed = entry.step.consumes_parameter(&param);
-            self.stack.publish(&param, self_consumed);
+            self.stack.publish(&param, self_consumed, &mut self.game);
         }
     }
 
@@ -2722,6 +2749,52 @@ mod tests {
         assert_eq!(gs.state_hash_str(), hash, "{}", ffb_model::util::state_hash::state_string(&gs.game));
         assert_eq!(gs.step_stack_digest(), digest);
         assert_eq!(format!("{:?}", gs.current_prompt()), prompt);
+    }
+
+    /// R5.4d2: Java `PassState.toJsonValue` (:144-161) / `initFrom` (:164-184) over the game's
+    /// pass state: catcher, result name, pass-skill flag, the thrower square as a FieldCoordinate
+    /// object (FIELD_COORDINATE_THROWER is a JsonObjectOption), interceptor, deflection under
+    /// INTERCEPTION_SUCCESSFUL, original bomber; a reload restores them.
+    #[test]
+    fn game_state_json_writes_and_reads_the_pass_state() {
+        let mut gs = new_game(1);
+        gs.game.pass_catcher_id = Some("c1".into());
+        gs.game.pass_result = Some("INACCURATE".into());
+        gs.game.pass_skill_used = true;
+        gs.game.pass_thrower_coordinate = Some(ffb_model::types::FieldCoordinate::new(20, 5));
+        gs.game.pass_interceptor_id = Some("i1".into());
+        gs.game.interceptor_chosen = true;
+        gs.game.pass_deflection_successful = true;
+        gs.game.original_bombardier = Some("b1".into());
+        let json = gs.to_json_value();
+        let pass = &json["passState"];
+        assert_eq!(pass["catcherId"], "c1");
+        assert_eq!(pass["passResult"], "INACCURATE");
+        assert_eq!(pass["passSkillUsed"], true);
+        assert_eq!(pass["fieldCoordinateThrower"], serde_json::json!({ "x": 20, "y": 5 }));
+        assert_eq!(pass["interceptorId"], "i1");
+        assert_eq!(pass["interceptorChosen"], true);
+        assert_eq!(pass["interceptionSuccessfull"], true);
+        assert_eq!(pass["originalBomber"], "b1");
+        gs.reload_from_json().expect("reload");
+        assert_eq!(gs.game.pass_catcher_id.as_deref(), Some("c1"));
+        assert_eq!(gs.game.pass_result.as_deref(), Some("INACCURATE"));
+        assert!(gs.game.pass_skill_used && gs.game.interceptor_chosen && gs.game.pass_deflection_successful);
+        assert_eq!(gs.game.pass_thrower_coordinate, Some(ffb_model::types::FieldCoordinate::new(20, 5)));
+        assert_eq!(gs.game.pass_interceptor_id.as_deref(), Some("i1"));
+        assert_eq!(gs.game.original_bombardier.as_deref(), Some("b1"));
+    }
+
+    /// R5.4d2: Java bb2025 StepPass.setParameter CATCHER_ID writes the PassState (:121-123); the
+    /// driver hands every published parameter to `set_parameter_in_game` as well.
+    #[test]
+    fn step_pass_catcher_id_reaches_the_game_pass_state() {
+        let mut gs = new_game(1);
+        gs.stack.clear();
+        gs.stack.push(DriverStepEntry::new(Box::new(crate::step::bb2025::pass::step_pass::StepPass::new(
+            "end".into(), "missed".into(), "saved".into()))));
+        gs.stack.publish(&StepParameter::CatcherId(Some("c9".into())), false, &mut gs.game);
+        assert_eq!(gs.game.pass_catcher_id.as_deref(), Some("c9"));
     }
 
     #[test]
