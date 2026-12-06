@@ -25,6 +25,20 @@ impl GameOptions {
         Self::default()
     }
 
+    /// Options holding only `rulesVersion` = `rules` (Java `Rules.name()`); none for `Common`.
+    pub fn with_rules_version(rules: crate::enums::Rules) -> Self {
+        use crate::enums::Rules;
+        let mut options = Self::default();
+        let name = match rules {
+            Rules::Bb2016 => "BB2016",
+            Rules::Bb2020 => "BB2020",
+            Rules::Bb2025 => "BB2025",
+            Rules::Common => return options,
+        };
+        options.set(GameOptionEnum::RULESVERSION.get_name(), name);
+        options
+    }
+
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<String>) {
         self.options.insert(key.into(), value.into());
     }

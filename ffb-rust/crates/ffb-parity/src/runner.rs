@@ -762,6 +762,22 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
             }
         }
 
+        // FINISH_BACKLOG R5.4e: save the game state as Java's JSON and continue from the reloaded
+        // copy (Java GameState.initFrom), so any state the JSON loses shows up as a divergence.
+        if std::env::var_os("FFB_RESUME_CHECK").is_some() {
+            let before = state_string(&engine.game);
+            if let Err(e) = engine.reload_from_json() {
+                eprintln!("FFB_RESUME_CHECK: reload failed: {e}");
+            }
+            let after = state_string(&engine.game);
+            if before != after {
+                let (b, a): (Vec<&str>, Vec<&str>) = (before.split([' ', '|']).collect(), after.split([' ', '|']).collect());
+                let diff: Vec<String> = b.iter().zip(a.iter()).filter(|(x, y)| x != y)
+                    .map(|(x, y)| format!("{x} -> {y}")).take(6).collect();
+                eprintln!("FFB_RESUME_CHECK: state changed by the reload: {}", diff.join(" ; "));
+            }
+        }
+
         // Capture state BEFORE the agent acts.
         // Tier 2 logs one step per genuine Phase-1 turn boundary: first ActivatePlayer of a
         // new turn (eligible≠[] AND no player currently active). This excludes Blitz block

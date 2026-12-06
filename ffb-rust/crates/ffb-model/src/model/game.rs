@@ -242,7 +242,10 @@ impl Game {
                 home: crate::model::game_result::TeamResult { penalty_score: -1, ..Default::default() },
                 away: crate::model::game_result::TeamResult { penalty_score: -1, ..Default::default() },
             },
-            options: GameOptions::new(),
+            // Java `Game.initializeRules()` reads the ruleset from the `rulesVersion` option, so
+            // every Java game carries it in its options (and in its JSON, which a reload reads
+            // the rules back from, R5.4e).
+            options: GameOptions::with_rules_version(rules),
             defender_id: None,
             defender_action: None,
             thrower_id: None,

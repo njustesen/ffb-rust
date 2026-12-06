@@ -1267,6 +1267,79 @@ impl DriverGameState {
         serde_json::Value::Object(obj)
     }
 
+    /// FINISH_BACKLOG R5.4e: save this game state as Java's JSON (`to_json_value`) and load it
+    /// back in place (Java `GameState.initFrom` :515-575): the Game from its JSON
+    /// (`Game::from_java_json`), the GameState keys, the step stack and the current step from
+    /// their JSON. What Java does not save either stays: the dice roller (`rng`), the shuffle
+    /// stream, the report list (already sent), the open prompt (Java re-sends the dialog from the
+    /// game's dialog parameter). A state the JSON does not carry is lost, which is the point:
+    /// the runner's `FFB_RESUME_CHECK` reloads at every decision and the game must still match
+    /// Java.
+    pub fn reload_from_json(&mut self) -> Result<(), String> {
+        let json = self.to_json_value();
+        let rules = self.game.rules;
+        let mut game = Game::from_java_json(&json["game"])?;
+        // Not game state in Java either (static shuffle Random, sent reports, transient fields).
+        game.collections_rng = std::mem::take(&mut self.game.collections_rng);
+        game.report_list = std::mem::take(&mut self.game.report_list);
+        game.command_re_roll_source = self.game.command_re_roll_source.take();
+        // ActingPlayer fields Java's `toJsonValue` (:521-549) does not write either: a Java
+        // reload keeps them only because the live object is not re-read; carry them across.
+        let (old, new) = (&self.game.acting_player, &mut game.acting_player);
+        new.strength = old.strength;
+        new.dodging = old.dodging;
+        new.has_jumped = old.has_jumped;
+        new.was_prone = old.was_prone;
+        new.forgone = old.forgone;
+        new.jumping = old.jumping;
+        Self::read_state_json(&mut game, &json);
+        let steps = json["stepStack"]["steps"].as_array().cloned().unwrap_or_default();
+        let mut stack = DriverStepStack::new_with_rules(rules);
+        for step in steps.iter().rev() {
+            stack.push(DriverStepEntry::from_json(rules, step)?);
+        }
+        let current = match json.get("currentStep") {
+            Some(step) if !step.is_null() => Some(DriverStepEntry::from_json(rules, step)?),
+            _ => None,
+        };
+        self.game = game;
+        self.stack = stack;
+        self.current = current;
+        Ok(())
+    }
+
+    /// The inverse of `write_state_json` (Java `GameState.initFrom` :515-575, R5.4e).
+    fn read_state_json(game: &mut Game, json: &serde_json::Value) {
+        let get_str = |v: &serde_json::Value| v.as_str().map(str::to_string);
+        if let Some(status) = json["gameStatus"].as_str().and_then(ffb_model::enums::GameStatus::from_name) {
+            game.status = status;
+        }
+        game.kicking_swarmers = json["swarmingPlayerActual"].as_i64().unwrap_or(0) as i32;
+        let pass = &json["passState"];
+        game.pass_old_turn_mode = pass["oldTurnMode"].as_str().and_then(ffb_model::enums::TurnMode::from_name);
+        game.using_blast_it = pass["usingBlastIt"].as_bool();
+        game.throw_two_bombs = pass["throwTwoBombs"].as_bool();
+        game.allow_move_after_bomb = pass["allowMoveAfterBomb"].as_bool().unwrap_or(false);
+        game.blitz_turn_state = json.get("blitzTurnState").filter(|v| !v.is_null()).map(|b| {
+            let mut s = ffb_model::model::blitz_turn_state::BlitzTurnState::new(
+                b["nrOfPlayersAllowed"].as_i64().unwrap_or(0) as i32, b["number"].as_i64().unwrap_or(0) as i32);
+            s.amount = b["nrOfPlayers"].as_i64().unwrap_or(0) as i32;
+            s.acting_player_was_changed = b["actingPlayerWasChanged"].as_bool().unwrap_or(false);
+            s
+        });
+        game.prayer_state = ffb_model::model::prayer_state::PrayerState::from_json(&json["prayerState"]);
+        let effects = &json["activeEffects"];
+        game.old_weather = effects["weather"].as_str().and_then(ffb_model::enums::Weather::from_name);
+        game.skip_restore_weather = effects["skipRestoreWeather"].as_bool().unwrap_or(false);
+        let assists: Vec<String> = effects["teamIdsAdditionalAssist"].as_array()
+            .map(|a| a.iter().filter_map(get_str).collect()).unwrap_or_default();
+        game.home_additional_assists = assists.iter().filter(|t| **t == game.team_home.id).count() as i32;
+        game.away_additional_assists = assists.iter().filter(|t| **t == game.team_away.id).count() as i32;
+        game.stalling = effects["stalling"].as_bool().unwrap_or(false);
+        game.active_shadowers = effects["playerIds"].as_array()
+            .map(|a| a.iter().filter_map(get_str).collect()).unwrap_or_default();
+    }
+
     /// The rest of Java `GameState.toJsonValue` (:475, :496-510): GAME_STATUS, PLAYER_IDS (the
     /// zapped players), SWARMING_PLAYER_ACTUAL, PASS_STATE, BLITZ_TURN_STATE when set,
     /// PRAYER_STATE, ACTIVE_EFFECTS. Rust keeps these on the Game.
@@ -2205,12 +2278,12 @@ impl DriverGameState {
             }
             StepAction::GotoLabel => {
                 let label = outcome.goto_label.as_deref().unwrap_or("");
-                let _ = self.stack.goto_label(label);
+                if self.stack.goto_label(label).is_err() { eprintln!("FFB DRIVER ERROR: the goto came from {:?}", entry.step.id()); }
             }
             StepAction::NextStepAndRepeat => { self.forwarded = Some(action); }
             StepAction::GotoLabelAndRepeat => {
                 let label = outcome.goto_label.as_deref().unwrap_or("");
-                let _ = self.stack.goto_label(label);
+                if self.stack.goto_label(label).is_err() { eprintln!("FFB DRIVER ERROR: the goto came from {:?}", entry.step.id()); }
                 self.forwarded = Some(action);
             }
         }
@@ -2228,7 +2301,7 @@ impl DriverGameState {
             }
             StepAction::GotoLabel | StepAction::GotoLabelAndRepeat => {
                 let label = outcome.goto_label.as_deref().unwrap_or("");
-                let _ = self.stack.goto_label(label);
+                if self.stack.goto_label(label).is_err() { eprintln!("FFB DRIVER ERROR: the goto came from {:?}", entry.step.id()); }
             }
             // NextStepAndRepeat from start() has no command to forward — treat as NextStep.
             StepAction::NextStepAndRepeat => {}
@@ -2576,6 +2649,32 @@ mod tests {
         let json = gs.to_json_value();
         assert_eq!(json["stepStack"]["steps"][0]["stepResult"]["nextAction"], "nextStep");
         assert_eq!(json["currentStep"]["stepResult"]["nextAction"], "continue");
+    }
+
+    /// R5.4e: Java `GameState.initFrom` (:515-575) restores what `toJsonValue` (:473-511) wrote:
+    /// saving and reloading a game in place leaves its JSON, its state hash, its step stack and
+    /// its open prompt unchanged.
+    #[test]
+    fn reload_from_json_restores_the_saved_game_state() {
+        let mut gs = new_game(1);
+        let before = gs.to_json_value();
+        let hash = gs.state_hash_str();
+        let digest = gs.step_stack_digest();
+        let prompt = format!("{:?}", gs.current_prompt());
+        gs.reload_from_json().expect("reload");
+        let after = gs.to_json_value();
+        if before != after {
+            for (k, v) in before["game"].as_object().unwrap() {
+                if after["game"][k] != *v { eprintln!("game.{k}: {v} -> {}", after["game"][k]); }
+            }
+            for (k, v) in before.as_object().unwrap() {
+                if k != "game" && after[k] != *v { eprintln!("{k}: {v} -> {}", after[k]); }
+            }
+        }
+        assert_eq!(before, after);
+        assert_eq!(gs.state_hash_str(), hash, "{}", ffb_model::util::state_hash::state_string(&gs.game));
+        assert_eq!(gs.step_stack_digest(), digest);
+        assert_eq!(format!("{:?}", gs.current_prompt()), prompt);
     }
 
     #[test]

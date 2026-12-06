@@ -24,6 +24,27 @@ impl PrayerState {
         Self::default()
     }
 
+    /// Java `PrayerState.initFrom` (:185-...): the inverse of `to_json_value` (R5.4e).
+    pub fn from_json(value: &serde_json::Value) -> PrayerState {
+        let set = |key: &str| -> HashSet<String> {
+            value.get(key).and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
+                .unwrap_or_default()
+        };
+        PrayerState {
+            friends_with_ref: set("friendsWithRef"),
+            get_additional_catches_spp: set("getAdditionalCatchesSpp"),
+            get_additional_completion_spp: set("getAdditionalCompletionSpp"),
+            get_additional_cas_spp: set("getAdditionalCasualtySpp"),
+            under_scrutiny: set("underScrutiny"),
+            fouling_frenzy: set("foulingFrenzy"),
+            fan_interaction: set("fanInteraction"),
+            moles_under_the_pitch: set("molesUnderThePitch"),
+            should_not_stall: set("shouldNotStall"),
+            stallers: set("stallers"),
+        }
+    }
+
     /// Java `PrayerState.toJsonValue` (:170-183): each set as a string array (sorted here; Java's
     /// HashSet order is not reproduced).
     pub fn to_json_value(&self) -> serde_json::Value {
