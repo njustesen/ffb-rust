@@ -76,6 +76,25 @@ impl Step for StepResolvePass {
             _ => false,
         }
     }
+
+    /// R5.4e: the PassState facts this step receives as parameters (Java reads them from the
+    /// shared PassState; interceptionSuccessful is not in Java's JSON either). Carried across a
+    /// reload.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_put;
+        unsaved_put(obj, "passAccurate", &self.pass_accurate);
+        unsaved_put(obj, "interceptorId", &self.interceptor_id);
+        unsaved_put(obj, "interceptionSuccessful", &self.interception_successful);
+        unsaved_put(obj, "catcherId", &self.catcher_id);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_get;
+        self.pass_accurate = unsaved_get(obj, "passAccurate").unwrap_or(false);
+        self.interceptor_id = unsaved_get(obj, "interceptorId").unwrap_or(None);
+        self.interception_successful = unsaved_get(obj, "interceptionSuccessful").unwrap_or(false);
+        self.catcher_id = unsaved_get(obj, "catcherId").unwrap_or(None);
+    }
 }
 
 impl StepResolvePass {
@@ -133,8 +152,10 @@ impl StepResolvePass {
             return StepOutcome::next();
         }
 
-        // Java: else if (state.getResult() == PassResult.ACCURATE)
-        if self.pass_accurate {
+        // Java: else if (state.getResult() == PassResult.ACCURATE) -- the game's pass state
+        // (R5.4d2); the published PASS_ACCURATE stands in where no pass state was set.
+        let pass_accurate = game.pass_result.as_deref().map(|r| r == "ACCURATE").unwrap_or(self.pass_accurate);
+        if pass_accurate {
             let pass_coord = game.pass_coordinate;
             // Java shares one PassState across every pass step, so StepResolvePass reads the
             // catcherId set back in StepInitPassing. Rust delivers CatcherId as a step parameter, but
