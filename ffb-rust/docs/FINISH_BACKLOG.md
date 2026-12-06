@@ -109,9 +109,9 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    **R5.4 (12-06):** a (dump + step base) and b (every step id's JSON, three editions) closed;
    `FFB_GAMESTATE_DIR` + `scripts/gamestate_check.py` compare the engines' server game state at
    each activation (jar `D:/ffb_star/bin/ffb-ai-r67.jar` has the dump). R5.4d closed (top-level
-   GameState keys) but R5.4d2 (PassState kept between passes). **Next concrete step:** R5.4c
-   (initFrom: read a step's JSON back, round trip every fixture), R5.4d2, R5.4b2 (contexts),
-   R5.4e (resume).
+   GameState keys) but R5.4d2 (PassState kept between passes). R5.4c closed (every step reads
+   Java's JSON back, 507/507 samples). **Next concrete step:** R5.4e (resume: GameState from
+   JSON, a game saved at each decision and loaded continues identically), R5.4d2.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -1509,8 +1509,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   - [ ] **R5.4b2 The context objects**: `DropPlayerContext` (StepHandleDropPlayerContext) and
     `SteadyFootingContext` (StepSteadyFooting) `toJsonValue`; written by Java only when set, so
     they show only in games where a dropped player is being handled at a decision.
-  - [ ] **R5.4c Step JSON back** (`initFrom`): `StepFactory.forJsonValue`, each step's fields
-    read back; round trip of every fixture.
+  - [x] **R5.4c Step JSON back** (closed 2026-12-06, `c7434db37`, `4227c81d3`):
+    `Step::init_json_fields` (Java initFrom) for every step id of the samples fixture
+    (`java_step_json_samples.json`, `scripts/gen_step_json_samples.py`: 507 Java samples, bb2025
+    88 ids, bb2020 96, bb2016 76), `DriverStepEntry::from_json` (StepFactory.forJsonValue +
+    AbstractStep.initFrom), `step_json::JsonIn` readers, engine spellings for re-roll names
+    (`engine_name`), `InjuryResult::from_json`, SteadyFootingContext / DropPlayerContext JSON.
+    Test `step_json_reads_back_the_java_json`: every sample decodes and encodes back to itself,
+    NOT_PORTED empty. Three agents in disjoint directories; review: no removed logic. The round
+    trip exposed write-side gaps, fixed: scatterBounds, moveDodge rollModifiers (Java HashSet
+    order), animalSavagery playerIds order, steadyFootingContext. Known gaps in doc comments:
+    playerIdSingleUseReRoll on 8 bb2016 steps without the field, passBlock oldPlayerStates read
+    back as the raw array, StepJump status, catchScatterThrowIn reportList, modifiers back with
+    value 0, deferred commands back by id only.
   - [x] **R5.4d The rest of GameState** (closed 2026-12-06 but d2): `DriverGameState::
     write_state_json` writes gameStatus, playerIds (zapped), swarmingPlayerActual, passState,
     blitzTurnState, prayerState, activeEffects from the Game (`PrayerState::to_json_value`,
