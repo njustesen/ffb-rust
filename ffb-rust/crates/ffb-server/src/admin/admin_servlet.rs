@@ -85,6 +85,8 @@ pub enum AdminEffect {
     AwaitGameId(tokio::sync::oneshot::Receiver<i64>),
     /// `/shutdown`: `new Thread(() -> getServer().stop(0)).start()`.
     Shutdown,
+    /// `/backup`: `getServer().getRequestProcessor().add(new ServerRequestSaveReplay(gameId))`.
+    SaveReplay(i64),
 }
 
 impl AdminServlet {
@@ -279,9 +281,11 @@ impl AdminServlet {
                 let effects = if game_id > 0 { vec![AdminEffect::Internal(Internal::UploadGame(InternalServerCommandUploadGame::new(game_id)))] } else { vec![] };
                 return (self.game_id_command(game_id_string, "upload"), effects);
             }
-            // Java handleBackup adds a ServerRequestSaveReplay to the request processor, which
-            // is not running yet (R5.6).
-            Self::BACKUP => self.game_id_command(game_id_string, "backup"),
+            // Java handleBackup (:524-536): ServerRequestSaveReplay(gameId).
+            Self::BACKUP => {
+                let effects = if game_id > 0 { vec![AdminEffect::SaveReplay(game_id)] } else { vec![] };
+                return (self.game_id_command(game_id_string, "backup"), effects);
+            }
             // Java handleConcede (:539-558): InternalServerCommandUploadGame(gameId, teamId).
             Self::CONCEDE => {
                 let team_id = get(Self::PARAMETER_TEAM_ID);
@@ -495,6 +499,13 @@ mod tests {
         params.insert(AdminServlet::PARAMETER_TEAM_ID.to_string(), "t1".to_string());
         let (_, effects) = servlet.handle_get_with_effects(AdminServlet::CONCEDE, &params, pw, "salt", 1000, None);
         assert!(matches!(effects.as_slice(), [AdminEffect::Internal(Internal::UploadGame(_))]));
+
+        // Java handleBackup (:524-536): `<backup gameId>` and ServerRequestSaveReplay(gameId).
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "42".to_string());
+        let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::BACKUP, &params, pw, "salt", 1000, None);
+        assert!(xml.contains("<backup gameId=\"42\"/>"), "{xml}");
+        assert!(matches!(effects.as_slice(), [AdminEffect::SaveReplay(42)]));
 
         let mut params = authorized_params(&mut servlet);
         params.insert(AdminServlet::PARAMETER_MESSAGE.to_string(), "down soon".to_string());

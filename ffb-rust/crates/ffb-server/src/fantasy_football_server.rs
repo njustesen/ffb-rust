@@ -131,6 +131,8 @@ impl FantasyFootballServer {
             dispatch_tx: server_comms.sender(),
             admin_password: std::env::var("FFB_ADMIN_PASSWORD").unwrap_or_default(),
             admin_salt: std::env::var("FFB_ADMIN_SALT").unwrap_or_default(),
+            backup_dir: std::env::var("FFB_BACKUP_DIR").unwrap_or_default(),
+            backup_extension: std::env::var("FFB_BACKUP_EXTENSION").unwrap_or_else(|_| "json".into()),
         };
         let admin_router: Router = Router::new()
             .route("/admin/*command", axum::routing::get(admin_get_handler))
@@ -287,6 +289,8 @@ struct AdminRouteState {
     dispatch_tx: tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
     admin_password: String,
     admin_salt: String,
+    backup_dir: String,
+    backup_extension: String,
 }
 
 /// Java `AdminServlet.doGet` reached via `/admin/*`: the path after `/admin/` is the command, the
@@ -336,12 +340,30 @@ async fn admin_get_handler(
         servlet.stats_view = stats_view;
         servlet.handle_get_with_effects(&command, &params, &state.admin_password, &state.admin_salt, now, admin_list.as_ref())
     };
-    if let Some(game_id) = apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx) {
+    let save_replay = |game_id| spawn_save_replay(game_id, &state.game_cache, &state.db, &state.backup_dir, &state.backup_extension);
+    if let Some(game_id) = apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx, save_replay) {
         // Java handleSchedule: `latch.await()`, then `addValueElement(GAME_ID, gameIdHolder.get())`.
         let id = game_id.await.unwrap_or(0);
         xml = xml.replacen("<status>", &format!("<gameId>{id}</gameId><status>"), 1);
     }
     ([(axum::http::header::CONTENT_TYPE, "text/xml; charset=UTF-8")], xml).into_response()
+}
+
+/// Java `getRequestProcessor().add(new ServerRequestSaveReplay(gameId))` (BackupServlet save,
+/// AdminServlet backup): the request runs on its own task.
+fn spawn_save_replay(
+    game_id: i64,
+    game_cache: &Arc<Mutex<GameCache>>,
+    db: &Mutex<DbConnectionManager>,
+    backup_dir: &str,
+    backup_extension: &str,
+) {
+    let (game_cache, db) = (Arc::clone(game_cache), db.lock().unwrap().clone());
+    let (dir, ext) = (backup_dir.to_string(), backup_extension.to_string());
+    tokio::spawn(async move {
+        crate::request::server_request_save_replay::ServerRequestSaveReplay::new(game_id)
+            .process_on_server(&game_cache, &db, &dir, &ext).await;
+    });
 }
 
 /// What the `/backup/*` route needs of the server (Java's `BackupServlet` holds it).
@@ -382,13 +404,7 @@ async fn backup_get_handler(
             let (xml, game_id) = state.servlet.lock().unwrap()
                 .execute_save(&param("gameId"), &param("response"), &state.admin_password);
             if let Some(game_id) = game_id {
-                // Java: `getRequestProcessor().add(new ServerRequestSaveReplay(gameId))`.
-                let (game_cache, db) = (Arc::clone(&state.game_cache), state.db.lock().unwrap().clone());
-                let (dir, ext) = (state.backup_dir.clone(), state.backup_extension.clone());
-                tokio::spawn(async move {
-                    crate::request::server_request_save_replay::ServerRequestSaveReplay::new(game_id)
-                        .process_on_server(&game_cache, &db, &dir, &ext).await;
-                });
+                spawn_save_replay(game_id, &state.game_cache, &state.db, &state.backup_dir, &state.backup_extension);
             }
             ([xml_type], xml).into_response()
         }
@@ -657,6 +673,7 @@ fn apply_admin_effects(
     game_cache: &Mutex<GameCache>,
     session_manager: &Mutex<SessionManager>,
     dispatch_tx: &tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
+    save_replay: impl Fn(i64),
 ) -> Option<tokio::sync::oneshot::Receiver<i64>> {
     use crate::admin::admin_servlet::AdminEffect;
     let mut wait = None;
@@ -676,6 +693,7 @@ fn apply_admin_effects(
             }
             AdminEffect::SetBlockingNewGames(blocking) => game_cache.lock().unwrap().set_blocking_new_games(blocking),
             AdminEffect::AwaitGameId(rx) => wait = Some(rx),
+            AdminEffect::SaveReplay(game_id) => save_replay(game_id),
             // Java `new Thread(() -> getServer().stop(0)).start()`: the answer goes out first.
             AdminEffect::Shutdown => {
                 tokio::spawn(async {
@@ -771,11 +789,14 @@ mod tests {
         let (session_tx, mut session_rx) = tokio::sync::mpsc::unbounded_channel();
         sm.lock().unwrap().add_session(1, 5, "Coach".into(), ClientMode::PLAYER, true, vec![], session_tx);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let saved = std::cell::Cell::new(0i64);
         apply_admin_effects(vec![
             AdminEffect::SetBlockingNewGames(true),
             AdminEffect::Internal(AnyInternalServerCommand::CloseGame(InternalServerCommandCloseGame::new(42))),
             AdminEffect::AdminMessage(vec!["down soon".into()]),
-        ], &gc, &sm, &tx);
+            AdminEffect::SaveReplay(42),
+        ], &gc, &sm, &tx, |id| saved.set(id));
+        assert_eq!(saved.get(), 42);
         assert!(gc.lock().unwrap().is_blocking_new_games());
         assert!(matches!(rx.try_recv().map(|r| r.command),
             Ok(crate::model::received_command::ReceivedNetCommand::Internal(AnyInternalServerCommand::CloseGame(_)))));
@@ -977,6 +998,8 @@ mod tests {
             dispatch_tx: tx,
             admin_password: String::new(),
             admin_salt: String::new(),
+            backup_dir: String::new(),
+            backup_extension: "json".into(),
         };
         let admin: Router = Router::new().route("/admin/*command", axum::routing::get(admin_get_handler)).with_state(admin_state);
         let files: Router<std::path::PathBuf> = Router::new().route("/*path", axum::routing::get(file_get_handler));

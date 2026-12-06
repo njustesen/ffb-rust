@@ -115,7 +115,8 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    rosters + the smoke in all three editions), R5.4d2 (Java's PassState on the Game;
    `gamestate_check` OK on 12 games), R5.4f (DB / backup / team setups in Java's format).
    12-06: `/gamestate/*` and `/backup/*` mounted (R5.5b2), R5.5b3 (one game status) closed.
-   **Next concrete step:** `/admin/backup` (ServerRequestSaveReplay via the admin effects),
+   `/admin/backup` queues ServerRequestSaveReplay (12-06). **Next concrete step:** what is left
+   of R5.5b2 (`/gamestate` behaviours, ClearCache, FumbblGameCreated, forcelog / loglevel),
    then R5.7b, R5.6.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
@@ -1641,8 +1642,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     `ServerRequestSaveReplay` (cache, else DB; UtilBackup.save; BACKUPED; queueDbUpdate and the
     player markers) on a task; load answers `UtilBackup.loadGameState`'s JSON, gzipped when
     the request accepts gzip, without a response check as Java. Left: the save's follow-up
-    `ServerRequestLoadReplay(DELETE_GAME)` (fetches BACKUP_URL_LOAD, R5.6) and `/admin/backup`
-    (the same request, via the admin effects). Found on the way (own item R5.5b3):
+    `ServerRequestLoadReplay(DELETE_GAME)` (fetches BACKUP_URL_LOAD, R5.6). `/admin/backup`
+    done 12-06 (AdminEffect::SaveReplay, the same request). Found on the way (own item R5.5b3):
     `queue_db_update` writes `game.status.name()` where Java's DbGamesInfoUpdateParameter:51
     writes `gameState.getStatus().getTypeString()` (" " when null).
   - [x] **R5.5b3 One game status, as Java's GameState.fStatus** (12-06). Rust held two:
