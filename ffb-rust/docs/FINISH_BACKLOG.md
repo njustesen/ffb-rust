@@ -116,8 +116,10 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    `gamestate_check` OK on 12 games), R5.4f (DB / backup / team setups in Java's format).
    12-06: `/gamestate/*` and `/backup/*` mounted (R5.5b2), R5.5b3 (one game status) closed.
    `/admin/backup` queues ServerRequestSaveReplay (12-06); R5.5b4 (DebugLog, forcelog,
-   loglevel) closed. **Next concrete step:** R5.5b5 (DebugLog call sites, `/admin/logfile`),
-   `/gamestate` behaviours, then R5.7b, R5.6.
+   loglevel) closed; `/admin/logfile`; R5.7b5 (close as Java); R5.6a (request processor
+   runs). **Next concrete step:** R5.6b (update player markings dispatch, session auto
+   marking), then the rest of R5.6; R5.5b5 command logging waits on a lock-safe "game
+   started" view (send sites hold the game cache).
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -1672,7 +1674,25 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     zipped bytes then the plain lines gzipped, the attachment name, 404 / 400 as setError).
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
-  `ServerCommunication` (75 / 430).
+  `ServerCommunication` (75 / 430). Split 12-06:
+  - [x] **R5.6a The request processor runs** (12-06). Java starts one processor with the
+    server (:247-248), a thread taking requests off its queue and retrying a failed one every
+    second (`handleRequestInternal(request, true)`). Rust built two (the markings / replay one
+    and a private one for uploads) and never ran either, so a queued markings load, replay
+    load or upload did nothing in a live server. Now `ServerRequestProcessor::start` runs
+    Java's loop on its own thread (parked while empty, `add` unparks), the factory starts one
+    and every handler shares it. With the retry live, the markings requests return Java's
+    result: `loadAutomarkingConfig` catches everything (:27-35) and hands back the empty
+    config on a failed fetch, a null, empty or malformed body (Rust returned `Err` or `None`
+    and skipped the dispatch); FumbblRequestLoadTeam catches a failed load as an invalid team
+    (:66-71) instead of retrying. Tests: the started processor takes later requests and
+    retries a failure once a second; the empty config on every failure; the team load error.
+  - [ ] **R5.6b Update player markings as Java.** FumbblRequestLoadPlayerMarkings.process
+    (:25-37) adds the session's auto marking, sets the sort mode and dispatches
+    InternalServerCommandApplyAutomatedPlayerMarkings; the Rust adapter
+    (`server_command_handler_update_player_markings.rs`) fetches and drops the config, and the
+    game SessionManager keeps no auto marking (`removeAutoMarking` in the handler is skipped
+    too). Then handleInvalidTeam, ServerMode, the FUMBBL requests, result upload.
 - [ ] **R5.7 Replays and spectators.** `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:
   - [x] **R5.7a The game log and the in-game replay** (12-05). Nothing was ever added to a

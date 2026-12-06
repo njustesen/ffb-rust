@@ -77,9 +77,9 @@ impl ServerRequest for QueuedLoadPlayerMarkingsRequest {
     fn process(&self) -> Result<(), String> {
         let config = {
             let mut request = self.request.lock().unwrap();
-            request.process(self.client.as_ref(), &self.markings_url_template, &self.coach)?
+            request.process(self.client.as_ref(), &self.markings_url_template, &self.coach)
         };
-        if let (Some(config), Some(dispatch)) = (config, &self.dispatch) {
+        if let Some(dispatch) = &self.dispatch {
             let cmd = InternalServerCommandApplyAutomatedPlayerMarkings::new(config, dispatch.game_id);
             let _ = dispatch.dispatch_tx.send(ReceivedCommand::new_internal(
                 AnyInternalServerCommand::ApplyAutomatedPlayerMarkings(cmd),

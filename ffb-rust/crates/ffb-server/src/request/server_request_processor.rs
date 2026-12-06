@@ -1,10 +1,10 @@
 /// 1:1 translation of com.fumbbl.ffb.server.request.ServerRequestProcessor.
 /// Processes ServerRequests from a queue.
 ///
-/// Java runs this as a `Thread` blocking on a `LinkedBlockingQueue.take()`. This crate has no
-/// threading/websocket layer yet, so `run()` here is a synchronous drain of whatever is
-/// currently queued rather than a blocking loop that waits for new work forever; `add`/
-/// `shutdown` preserve the same queue/stop semantics as the Java version.
+/// Java runs this as a `Thread` blocking on a `LinkedBlockingQueue.take()`; here
+/// [`ServerRequestProcessor::start`] runs the same loop on its own thread, parked while the
+/// queue is empty and woken by `add`. `run()` drains what is queued now, without the retry
+/// (tests).
 ///
 /// `+ Send + Sync` on the trait object (added Phase ZZ) is not a Java concept — Java's
 /// queue is read by a dedicated `Thread`, with no cross-thread `Send` requirement to
@@ -19,6 +19,8 @@
 pub struct ServerRequestProcessor {
     stopped: bool,
     queue: std::collections::VecDeque<Box<dyn super::server_request::ServerRequest + Send + Sync>>,
+    /// The thread `start` runs the loop on (`take()` blocks there; `add` unparks it).
+    worker: Option<std::thread::Thread>,
 }
 
 impl ServerRequestProcessor {
@@ -26,7 +28,41 @@ impl ServerRequestProcessor {
         Self {
             stopped: false,
             queue: std::collections::VecDeque::new(),
+            worker: None,
         }
+    }
+
+    /// Java `FantasyFootballServer.start` (:247-248) `new ServerRequestProcessor(this).start()`
+    /// and `run()` (:41-53): until stopped, take the next request (waiting while there is
+    /// none) and process it, retrying every second on error (`handleRequestInternal(request,
+    /// true)`). The processor's lock is not held while a request runs.
+    pub fn start(processor: &std::sync::Arc<std::sync::Mutex<Self>>) -> std::thread::JoinHandle<()> {
+        let processor = std::sync::Arc::clone(processor);
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::Builder::new()
+            .name("ServerRequestProcessor".into())
+            .spawn(move || {
+                processor.lock().unwrap().worker = Some(std::thread::current());
+                let _ = ready_tx.send(());
+                log::info!("Request Processor Started.");
+                loop {
+                    let request = {
+                        let mut p = processor.lock().unwrap();
+                        if p.stopped {
+                            break;
+                        }
+                        p.queue.pop_front()
+                    };
+                    match request {
+                        Some(request) => Self::handle_request_internal(request, true, &processor),
+                        None => std::thread::park(),
+                    }
+                }
+                log::info!("Request Processor Stopped.");
+            })
+            .expect("spawn the request processor thread");
+        let _ = ready_rx.recv();
+        handle
     }
 
     pub fn is_stopped(&self) -> bool {
@@ -43,35 +79,63 @@ impl ServerRequestProcessor {
             return false;
         }
         self.queue.push_back(request);
+        if let Some(worker) = &self.worker {
+            worker.unpark();
+        }
         true
     }
 
-    /// Drains and processes every currently-queued request, retrying (like Java's
-    /// `handleRequestInternal` do/while loop) on error rather than dropping the request.
+    /// Processes every request queued now, once each (no retry; `start` runs Java's loop).
     pub fn run(&mut self) -> Result<(), String> {
         while !self.stopped {
             match self.queue.pop_front() {
-                Some(request) => self.handle_request_internal(request),
+                Some(request) => {
+                    Self::process_once(request.as_ref());
+                }
                 None => break,
             }
         }
         Ok(())
     }
 
-    fn handle_request_internal(&self, request: Box<dyn super::server_request::ServerRequest + Send + Sync>) {
-        // Unlike Java's infinite retry loop (which sleeps 1s and retries the SAME request
-        // forever on error), this logs the error once and moves on — there is no debug log /
-        // sleep infra wired into this simplified crate yet.
-        if let Err(err) = request.process() {
-            let _ = err; // caller-visible via a future logging layer; swallowed here for now
+    /// One attempt (Java :67-72 / :74-76): the error is logged.
+    fn process_once(request: &(dyn super::server_request::ServerRequest + Send + Sync)) -> bool {
+        match request.process() {
+            Ok(()) => true,
+            Err(err) => {
+                log::error!("{}", request.get_request_url());
+                log::error!("{err}");
+                false
+            }
         }
     }
 
-    /// Drains the queue and stops accepting new requests.
+    /// Java `handleRequestInternal(request, loopOnError)` (:64-84): with `loop_on_error`, a
+    /// failed request is retried after a second until it goes through or the processor stops.
+    fn handle_request_internal(
+        request: Box<dyn super::server_request::ServerRequest + Send + Sync>,
+        loop_on_error: bool,
+        processor: &std::sync::Mutex<Self>,
+    ) {
+        loop {
+            if Self::process_once(request.as_ref()) || !loop_on_error {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1000));
+            if processor.lock().unwrap().stopped {
+                return;
+            }
+        }
+    }
+
+    /// Java `shutdown` (:55-62): stop, then process what was queued once each.
     pub fn shutdown(&mut self) {
         self.stopped = true;
         while let Some(request) = self.queue.pop_front() {
-            self.handle_request_internal(request);
+            Self::process_once(request.as_ref());
+        }
+        if let Some(worker) = &self.worker {
+            worker.unpark();
         }
     }
 }
@@ -125,6 +189,53 @@ mod tests {
         processor.run().unwrap();
         assert_eq!(processor.queue_len(), 0);
         assert_eq!(counter.load(Ordering::SeqCst), 2);
+    }
+
+    /// Fails the first `fail_times` attempts, then succeeds.
+    struct FlakyRequest {
+        attempts: Arc<AtomicUsize>,
+        fail_times: usize,
+    }
+
+    impl ServerRequest for FlakyRequest {
+        fn process(&self) -> Result<(), String> {
+            let n = self.attempts.fetch_add(1, Ordering::SeqCst);
+            if n < self.fail_times { Err("down".into()) } else { Ok(()) }
+        }
+        fn get_request_url(&self) -> &str {
+            ""
+        }
+        fn set_request_url(&mut self, _url: String) {}
+    }
+
+    fn wait_for(counter: &AtomicUsize, value: usize) {
+        for _ in 0..300 {
+            if counter.load(Ordering::SeqCst) >= value {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Java ServerRequestProcessor.run (:41-53): the started processor takes each request
+    /// added later and processes it; handleRequestInternal(request, true) (:64-84) retries a
+    /// failed request after a second until it goes through.
+    #[test]
+    fn the_started_processor_processes_added_requests_and_retries_failures() {
+        let processor = Arc::new(std::sync::Mutex::new(ServerRequestProcessor::new()));
+        let handle = ServerRequestProcessor::start(&processor);
+        let counter = Arc::new(AtomicUsize::new(0));
+        processor.lock().unwrap().add(Box::new(CountingRequest { request_url: String::new(), counter: counter.clone() }));
+        wait_for(&counter, 1);
+        assert_eq!(counter.load(Ordering::SeqCst), 1);
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        processor.lock().unwrap().add(Box::new(FlakyRequest { attempts: attempts.clone(), fail_times: 1 }));
+        wait_for(&attempts, 2);
+        assert_eq!(attempts.load(Ordering::SeqCst), 2, "retried once after the failure");
+
+        processor.lock().unwrap().shutdown();
+        handle.join().unwrap();
     }
 
     #[test]

@@ -44,14 +44,13 @@ impl FumbblRequestLoadPlayerMarkingsForGameVersion {
         client: &dyn super::util_fumbbl_request::HttpClient,
         markings_url_template: &str,
         existing_config: Option<ffb_engine::marking::auto_marking_config::AutoMarkingConfig>,
-    ) -> Result<Option<ffb_engine::marking::auto_marking_config::AutoMarkingConfig>, String> {
+    ) -> ffb_engine::marking::auto_marking_config::AutoMarkingConfig {
         if let Some(config) = existing_config {
-            return Ok(Some(config));
+            return config;
         }
         let url = super::util_fumbbl_request::UtilFumbblRequest::bind(markings_url_template, &[self.coach.as_str()]);
         self.set_request_url(url);
-        let response = client.fetch_page(self.get_request_url())?;
-        Ok(super::abstract_fumbbl_request_load_player_markings::parse_markings_response(&response))
+        super::abstract_fumbbl_request_load_player_markings::fetch_markings_config(client, self.get_request_url())
     }
 }
 
@@ -66,7 +65,7 @@ mod tests {
             response: Ok(r#"{"autoMarkingSeparator":"/","autoMarkingRecords":[{"skillArray":["Tackle"],"marking":"T"}]}"#.to_string()),
         };
         let mut r = FumbblRequestLoadPlayerMarkingsForGameVersion::new(3, "coach".to_string());
-        let config = r.process(&client, "http://fumbbl/markings/$1", None).unwrap().expect("config should parse");
+        let config = r.process(&client, "http://fumbbl/markings/$1", None);
         assert_eq!(r.get_request_url(), "http://fumbbl/markings/coach");
         assert_eq!(config.get_separator(), "/");
         assert_eq!(config.get_markings().len(), 1);
@@ -79,10 +78,7 @@ mod tests {
         let mut r = FumbblRequestLoadPlayerMarkingsForGameVersion::new(3, "coach".to_string());
         let mut cached = ffb_engine::marking::auto_marking_config::AutoMarkingConfig::new();
         cached.set_separator("cached-sep");
-        let config = r
-            .process(&client, "http://fumbbl/markings/$1", Some(cached))
-            .unwrap()
-            .expect("cached config is returned");
+        let config = r.process(&client, "http://fumbbl/markings/$1", Some(cached));
         assert_eq!(config.get_separator(), "cached-sep");
         assert_eq!(r.get_request_url(), "");
     }

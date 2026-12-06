@@ -33,7 +33,7 @@ struct QueuedLoadPlayerMarkingsRequest {
 impl ServerRequest for QueuedLoadPlayerMarkingsRequest {
     fn process(&self) -> Result<(), String> {
         let mut request = FumbblRequestLoadPlayerMarkings::new();
-        request.process(self.client.as_ref(), &self.markings_url_template, &self.coach)?;
+        request.process(self.client.as_ref(), &self.markings_url_template, &self.coach);
         Ok(())
     }
 

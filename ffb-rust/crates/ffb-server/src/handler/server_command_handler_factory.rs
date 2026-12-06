@@ -343,8 +343,10 @@ impl ServerCommandHandlerFactory {
         // above), so it defaults to empty — real HTTP calls built from it will simply fail
         // to fetch anything until that config is threaded through.
         let markings_url_template = String::new();
+        // Java's one `getServer().getRequestProcessor()`, started with the server (:247-248).
         let markings_request_processor: Arc<Mutex<ServerRequestProcessor>> =
             Arc::new(Mutex::new(ServerRequestProcessor::new()));
+        ServerRequestProcessor::start(&markings_request_processor);
         let markings_http_client: Arc<dyn HttpClient + Send + Sync> = Arc::new(LazyReqwestHttpClient);
         let update_player_markings_handler = ServerCommandHandlerUpdatePlayerMarkings::new(
             Arc::clone(&db_connection_manager),
@@ -413,7 +415,7 @@ impl ServerCommandHandlerFactory {
         );
         let upload_game_handler = ServerCommandHandlerUploadGame::new(
             Arc::clone(&game_cache),
-            Arc::new(Mutex::new(ServerRequestProcessor::new())),
+            Arc::clone(&markings_request_processor),
             Arc::clone(&markings_http_client),
             backup_url_load_template.clone(),
             dispatch_tx.clone(),

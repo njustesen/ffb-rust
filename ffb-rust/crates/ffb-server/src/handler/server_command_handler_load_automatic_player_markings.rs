@@ -46,8 +46,8 @@ impl ServerRequest for QueuedLoadAutomaticPlayerMarkingsRequest {
             self.request.get_index(),
             self.request.get_coach().to_string(),
         );
-        let config = request.process(self.client.as_ref(), &self.markings_url_template, None)?;
-        if let (Some(config), Some(game)) = (config, self.game.clone()) {
+        let config = request.process(self.client.as_ref(), &self.markings_url_template, None);
+        if let Some(game) = self.game.clone() {
             let cmd = InternalServerCommandCalculateAutomaticPlayerMarkings::new(config, request.get_index(), game);
             let _ = self.dispatch_tx.send(ReceivedCommand::new_internal(
                 AnyInternalServerCommand::CalculateAutomaticPlayerMarkings(cmd),

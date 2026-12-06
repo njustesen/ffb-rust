@@ -34,11 +34,10 @@ impl FumbblRequestLoadPlayerMarkings {
         client: &dyn super::util_fumbbl_request::HttpClient,
         markings_url_template: &str,
         coach: &str,
-    ) -> Result<Option<ffb_engine::marking::auto_marking_config::AutoMarkingConfig>, String> {
+    ) -> ffb_engine::marking::auto_marking_config::AutoMarkingConfig {
         let url = super::util_fumbbl_request::UtilFumbblRequest::bind(markings_url_template, &[coach]);
         self.set_request_url(url);
-        let response = client.fetch_page(self.get_request_url())?;
-        Ok(super::abstract_fumbbl_request_load_player_markings::parse_markings_response(&response))
+        super::abstract_fumbbl_request_load_player_markings::fetch_markings_config(client, self.get_request_url())
     }
 }
 
@@ -59,7 +58,7 @@ mod tests {
             response: Ok(r#"{"autoMarkingSeparator":"-","autoMarkingRecords":[{"skillArray":["Block"],"marking":"B","gainedOnly":true}]}"#.to_string()),
         };
         let mut r = FumbblRequestLoadPlayerMarkings::new();
-        let config = r.process(&client, "http://fumbbl/markings/$1", "coach").unwrap().expect("config should parse");
+        let config = r.process(&client, "http://fumbbl/markings/$1", "coach");
         assert_eq!(r.get_request_url(), "http://fumbbl/markings/coach");
         assert_eq!(config.get_separator(), "-");
         assert_eq!(config.get_markings().len(), 1);
@@ -67,10 +66,11 @@ mod tests {
         assert!(config.get_markings()[0].is_gained_only());
     }
 
+    /// Java AbstractFumbblRequestLoadPlayerMarkings :23-36: a null body is the empty config.
     #[test]
-    fn process_null_response_returns_none() {
+    fn process_null_response_is_the_empty_config() {
         let client = MockHttpClient { response: Ok("null".to_string()) };
         let mut r = FumbblRequestLoadPlayerMarkings::new();
-        assert!(r.process(&client, "http://fumbbl/markings/$1", "coach").unwrap().is_none());
+        assert!(r.process(&client, "http://fumbbl/markings/$1", "coach").get_markings().is_empty());
     }
 }

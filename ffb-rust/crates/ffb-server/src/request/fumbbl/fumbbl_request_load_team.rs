@@ -139,7 +139,8 @@ impl crate::request::server_request::ServerRequest for QueuedFumbblRequestLoadTe
     fn process(&self) -> Result<(), String> {
         let (game_id, coach, home_team, account_properties, team) = {
             let mut request = self.request.lock().unwrap();
-            let team = request.process(self.client.as_ref(), &self.team_url_template)?;
+            // Java :66-71: a failed load is caught -> handleInvalidTeam, no retry.
+            let team = request.process(self.client.as_ref(), &self.team_url_template).ok().flatten();
             (request.game_id, request.coach.clone(), request.home_team, request.account_properties.clone(), team)
         };
         if let Some(team) = team {
@@ -242,15 +243,17 @@ mod tests {
         assert!(dispatch_rx.try_recv().is_err());
     }
 
+    /// Java FumbblRequestLoadTeam.process (:66-71): a failed load is caught and handled as an
+    /// invalid team -- the request completes (no retry by the processor), nothing is added.
     #[test]
-    fn queued_http_error_propagates() {
+    fn queued_http_error_is_an_invalid_team_not_a_retry() {
         let client: Arc<dyn super::super::util_fumbbl_request::HttpClient + Send + Sync> =
             Arc::new(MockHttpClient { response: Err("network down".to_string()) });
         let (dispatch_tx, mut dispatch_rx) = tokio::sync::mpsc::unbounded_channel();
         let request = FumbblRequestLoadTeam::new(1, "coach".to_string(), "team1".to_string(), Some(true), vec![]);
         let queued = QueuedFumbblRequestLoadTeam::new(request, client, "http://fumbbl/team/$1", dispatch_tx, 1);
 
-        assert!(queued.process().is_err());
+        assert!(queued.process().is_ok());
         assert!(dispatch_rx.try_recv().is_err());
     }
 }
