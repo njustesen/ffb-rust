@@ -119,6 +119,19 @@ impl Step for StepSwarming {
         obj.insert("teamId".into(), s.team_id.as_deref().into());
     }
 
+    /// Java `mixed.kickoff.StepSwarming.initFrom`: END_TURN, HANDLE_RECEIVING_TEAM,
+    /// SWARMING_PLAYER_AMOUNT / _LIMIT / _ROLL, TEAM_ID — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let s = &mut self.state;
+        s.end_turn = j.bool("endTurn");
+        s.handle_receiving_team = j.bool("handleReceivingTeam");
+        s.allowed_amount = j.i32("swarmingPlayerAmount") as _;
+        s.limiting_amount = j.i32("swarmingPlayerLimit") as _;
+        s.rolled_amount = j.i32("swarmingPlayerRoll") as _;
+        s.team_id = j.opt_str("teamId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

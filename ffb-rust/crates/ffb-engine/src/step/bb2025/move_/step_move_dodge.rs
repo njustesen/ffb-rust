@@ -72,6 +72,9 @@ pub struct StepMoveDodge {
     /// Java `dodge()`: `publishParameter(USING_MODIFYING_SKILL, true)` once Incorporeal's
     /// strength is applied — published by the `execute_step` wrapper.
     publish_using_modifying_skill: bool,
+    /// Java `dodgeModifiers` (a HashSet, :103) as the names the last `dodge()` pass ended with --
+    /// the set the ReportDodgeRoll carries. Only the step JSON reads it (ROLL_MODIFIERS).
+    pub roll_modifier_names: Vec<String>,
 }
 
 impl StepMoveDodge {
@@ -94,6 +97,7 @@ impl StepMoveDodge {
             dodge_roll_to_publish: None,
             last_minimum_roll: 0,
             publish_using_modifying_skill: false,
+            roll_modifier_names: Vec::new(),
         }
     }
 }
@@ -103,9 +107,8 @@ impl Step for StepMoveDodge {
 
     /// Java `toJsonValue` (:587-605) after AbstractStepWithReRoll's keys. USING_DIVING_TACKLE,
     /// USING_MODIFYING_SKILL and USING_MODIFIER_IGNORING_SKILL are Booleans, absent while null.
-    /// ROLL_MODIFIERS is Java's `dodgeModifiers` field (the last dodge pass's modifier names); Rust
-    /// keeps only that pass's minimum roll, so the array is written empty (R5.4b gap: a step
-    /// waiting on a re-roll after a modified dodge differs here).
+    /// ROLL_MODIFIERS is Java's `dodgeModifiers` field (the last dodge pass's modifier names), in
+    /// Java's HashSet iteration order (`RollModifier.hashCode` is its name's).
     fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
         use crate::step::step_json;
         self.re_roll_state.json_fields(obj);
@@ -124,10 +127,37 @@ impl Step for StepMoveDodge {
         if let Some(v) = self.using_modifier_ignoring_skill {
             obj.insert("usingModifierIgnoringSkill".into(), v.into());
         }
-        obj.insert("rollModifiers".into(), serde_json::Value::Array(Vec::new()));
+        obj.insert("rollModifiers".into(), serde_json::Value::Array(
+            ffb_model::util::java_hash_map::java_hash_map_order(self.roll_modifier_names.clone(), |s| s.as_str())
+                .into_iter().map(serde_json::Value::from).collect()));
         obj.insert("armBarPlayerId".into(), self.arm_bar_player_id.as_deref().into());
         obj.insert("armBarChoice".into(), self.arm_bar_choice.into());
         obj.insert("dtRerollAsked".into(), self.dt_reroll_asked.into());
+    }
+
+    /// Java `bb2025.move.StepMoveDodge.initFrom` (:605-630): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_FAILURE, COORDINATE_FROM, COORDINATE_TO, DODGE_ROLL, USING_DIVING_TACKLE,
+    /// USING_BREAK_TACKLE, RE_ROLL_USED, USING_MODIFYING_SKILL, USING_MODIFIER_IGNORING_SKILL,
+    /// ARM_BAR_PLAYER_ID, ARM_BAR_CHOICE, DT_REROLL_ASKED.
+    /// ROLL_MODIFIERS back into `roll_modifier_names`.
+    /// R5.4c gap: `last_minimum_roll` (Rust's stand-in for re-evaluating Java's `dodgeModifiers`
+    /// on re-entry) needs the player's agility and is not rebuilt here.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.roll_modifier_names = j.strings("rollModifiers").unwrap_or_default();
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.coordinate_from = j.coordinate("coordinateFrom");
+        self.coordinate_to = j.coordinate("coordinateTo");
+        self.dodge_roll = j.i32("dodgeRoll");
+        self.using_diving_tackle = j.opt_bool("usingDivingTackle");
+        self.using_break_tackle = j.bool("usingBreakTackle");
+        self.re_roll_used = j.bool("reRollUsed");
+        self.using_modifying_skill = j.opt_bool("usingModifyingSkill");
+        self.using_modifier_ignoring_skill = j.opt_bool("usingModifierIgnoringSkill");
+        self.arm_bar_player_id = j.opt_str("armBarPlayerId");
+        self.arm_bar_choice = j.bool("armBarChoice");
+        self.dt_reroll_asked = j.bool("dtRerollAsked");
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -537,6 +567,7 @@ impl StepMoveDodge {
         // returns before that, so the skill is still unused when the re-rolled die is judged.)
         let successful = DiceInterpreter::is_skill_roll_successful(self.dodge_roll, minimum_roll);
         self.last_minimum_roll = minimum_roll;
+        self.roll_modifier_names = mod_names.clone();
         if std::env::var_os("FFB_TRACE").is_some() {
             eprintln!("RDODGEMIN pid={} roll={} min={} from={:?} to={:?} mods={:?} ok={}",
                 player_id.as_deref().unwrap_or("-"), self.dodge_roll, minimum_roll,

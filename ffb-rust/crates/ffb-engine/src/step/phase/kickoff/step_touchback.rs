@@ -44,6 +44,13 @@ impl Step for StepTouchback {
         obj.insert("touchbackCoordinate".into(), crate::step::step_json::coordinate(self.touchback_coordinate));
     }
 
+    /// Java `initFrom` (:144-150): TOUCHBACK, TOUCHBACK_COORDINATE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.touchback = j.bool("touchback");
+        self.touchback_coordinate = j.coordinate("touchbackCoordinate");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

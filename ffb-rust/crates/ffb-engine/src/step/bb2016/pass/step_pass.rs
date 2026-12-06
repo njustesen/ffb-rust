@@ -113,6 +113,24 @@ impl Step for StepPass {
         obj.insert("passSkillUsed".into(), self.pass_skill_used.into());
     }
 
+    /// Java bb2016 `StepPass.initFrom` (:299-...): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_END, GOTO_LABEL_ON_MISSED_PASS, CATCHER_ID, PASS_RESULT, PASS_SKILL_USED.
+    /// R5.4c gap: the step keeps no playerIdSingleUseReRoll (written as null).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.goto_label_on_missed_pass = j.label("gotoLabelOnMissedPass");
+        self.catcher_id = j.opt_str("catcherId");
+        self.pass_result = j.opt_str("passResult").and_then(|r| [
+            PassResult::FUMBLE, PassResult::SAVED_FUMBLE, PassResult::WILDLY_INACCURATE,
+            PassResult::INACCURATE, PassResult::ACCURATE,
+        ].into_iter().find(|p| p.get_name() == r));
+        self.pass_skill_used = j.bool("passSkillUsed");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: `StepPass`'s CONSTRUCTOR does `pGameState.setPassState(new PassState())`
         // (`bb2020/pass/StepPass.java:75`, same in bb2025), and `PassState.populate` carries over

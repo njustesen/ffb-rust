@@ -74,6 +74,16 @@ impl Step for StepTentacles {
         }
     }
 
+    /// Java `initFrom`: AbstractStepWithReRoll's keys, GOTO_LABEL_ON_SUCCESS, COORDINATE_FROM,
+    /// USING_TENTACLES.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.state.go_to_label_on_success = j.label("gotoLabelOnSuccess");
+        self.state.coordinate_from = j.coordinate("coordinateFrom");
+        self.state.using_tentacles = j.opt_bool("usingTentacles");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

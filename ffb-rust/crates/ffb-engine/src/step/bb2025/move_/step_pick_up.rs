@@ -81,6 +81,21 @@ impl Step for StepPickUp {
         obj.insert("playerOnBallId".into(), self.override_player_id.as_deref().into());
     }
 
+    /// Java `bb2025.move.StepPickUp.initFrom`: AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_FAILURE, THROWN_PLAYER_ID, IGNORE, SECURE_THE_BALL_USED, PICK_UP_OPTIONAL,
+    /// ATTEMPT_PICKUP, PLAYER_ON_BALL_ID.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.ignore = j.bool("ignore");
+        self.secure_the_ball = j.bool("secureTheBallUsed");
+        self.optional_pick_up = j.bool("pickUpOptional");
+        self.attempt_pick_up = j.bool("attemptPickup");
+        self.override_player_id = j.opt_str("playerOnBallId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

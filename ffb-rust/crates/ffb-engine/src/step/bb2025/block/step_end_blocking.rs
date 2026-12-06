@@ -123,6 +123,30 @@ impl Step for StepEndBlocking {
         obj.insert("checkForgo".into(), self.check_forgo.into());
     }
 
+    /// Java `bb2025.block.StepEndBlocking.initFrom` — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.defender_pushed = j.bool("defenderPushed");
+        self.using_stab = j.bool("usingStab");
+        self.knocked_down_players = j.strings("playerIds").unwrap_or_default();
+        self.target_player_id = j.opt_str("playerId");
+        self.using_chainsaw = j.bool("usingChainsaw");
+        self.allow_second_block_action = j.bool("allowSecondBlockAction");
+        self.use_pile_driver = j.opt_bool("usingPileDriver");
+        self.use_hit_and_run = j.opt_bool("usingHitAndRun");
+        self.using_vomit = j.bool("usingVomit");
+        self.use_putrid_regurgitation = j.opt_bool("usingPutridRegurgitation");
+        self.add_block_die_handled = j.bool("addBlockDieHandled");
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::from_name(&a));
+        self.using_breathe_fire = j.bool("usingBreatheFire");
+        self.using_chomp = j.bool("usingChomp");
+        self.old_defender_state = j.player_state("oldDefenderState");
+        self.targets_regular_multi_block = j.strings("playerIdsHit").unwrap_or_default();
+        self.check_forgo = j.bool("checkForgo");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

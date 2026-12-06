@@ -99,6 +99,14 @@ impl Step for StepJuggernaut {
         obj.insert("gotoLabelOnSuccess".into(), crate::step::step_json::label(&s.goto_label_on_success));
     }
 
+    /// Java `initFrom` (:114-121): USING_JUGGERNAUT, OLD_DEFENDER_STATE, GOTO_LABEL_ON_SUCCESS.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.state.using_juggernaut = j.opt_bool("usingJuggernaut");
+        self.state.old_defender_state = j.player_state("oldDefenderState");
+        self.state.goto_label_on_success = j.label("gotoLabelOnSuccess");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

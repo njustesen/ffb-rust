@@ -768,6 +768,26 @@ impl Step for StepBuyCardsAndInducements {
         obj.insert("inducementsSelectedParallel".into(), self.parallel.into());
     }
 
+    /// Java bb2020.start.StepBuyCardsAndInducements `initFrom` (:790-822): INDUCEMENT_GOLD_AWAY /
+    /// _HOME, CARD_CHOICES and CARDS_USED (no Rust fields: no card exists in a bb2020 game, see
+    /// `json_fields`; R5.4c gap if a sample ever carries cards), CARD_SELECTION,
+    /// INDUCEMENT_COMMANDS (kept as their JSON text, as `json_fields` writes them back), STEP_PHASE,
+    /// INDUCEMENTS_SELECTED_PARALLEL.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.available_inducement_gold_away = j.opt_i32("inducementGoldAway");
+        self.available_inducement_gold_home = j.opt_i32("inducementGoldHome");
+        self.current_selection = j.opt_str("cardSelection");
+        if let Some(commands) = obj.get("inducementCommands").and_then(serde_json::Value::as_array) {
+            self.buy_inducement_commands.extend(commands.iter().map(|c| match c {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            }));
+        }
+        self.phase = Phase::from_name(&j.opt_str("stepPhase").unwrap_or_default());
+        self.parallel = j.bool("inducementsSelectedParallel");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: super.start(); executeStep()
         self.execute_step(game, rng)

@@ -112,6 +112,24 @@ impl Step for StepJump {
         }
     }
 
+    /// Java bb2020.move.StepJump `initFrom` (:373-388): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_FAILURE, MOVE_START, ROLL, USING_DIVING_TACKLE, ALREADY_REPORTED,
+    /// USING_MODIFIER_IGNORING_SKILL into `useIgnoreModifierAfterRollSkill` and
+    /// USING_MODIFIER_IGNORING_SKILL_BEFORE_ROLL into `useIgnoreModifierSkill` (toPrimitive).
+    /// R5.4c gap: STATUS has no Rust field; a present STATUS marks the leap as run (`leapt`).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.move_start = j.coordinate("moveStart");
+        self.roll = j.i32("roll");
+        self.using_diving_tackle = j.opt_bool("usingDivingTackle");
+        self.already_reported = j.bool("alreadyReported");
+        self.use_ignore_modifier_after_roll_skill = j.opt_bool("usingModifierIgnoringSkill");
+        self.use_ignore_modifier_skill = j.bool("usingModifierIgnoringSkillBeforeRoll");
+        self.leapt = j.opt_str("status").map(|s| !s.is_empty()).unwrap_or(false);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

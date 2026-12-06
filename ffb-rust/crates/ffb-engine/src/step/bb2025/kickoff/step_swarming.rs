@@ -77,6 +77,16 @@ impl Step for StepSwarming {
         obj.insert("teamId".into(), self.team_id.as_deref().into());
     }
 
+    /// Java `bb2025.kickoff.StepSwarming.initFrom`: END_TURN, HANDLE_RECEIVING_TEAM,
+    /// SWARMING_PLAYER_ROLL, TEAM_ID.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.handle_receiving_team = j.bool("handleReceivingTeam");
+        self.rolled_amount = j.i32("swarmingPlayerRoll");
+        self.team_id = j.opt_str("teamId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

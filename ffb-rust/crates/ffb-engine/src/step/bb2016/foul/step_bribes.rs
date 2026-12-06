@@ -68,6 +68,15 @@ impl Step for StepBribes {
         }
     }
 
+    /// Java bb2016 `StepBribes.initFrom` (:204-...): GOTO_LABEL_ON_END, BRIBES_CHOICE (Boolean),
+    /// BRIBE_SUCCESSFUL (Boolean).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.bribes_choice = j.opt_bool("bribesChoice");
+        self.bribe_successful = j.opt_bool("bribeSuccessful");
+    }
+
     // Java: init(StepParameterSet) reads GOTO_LABEL_ON_END (mandatory init param). Without
     // accepting it the label stayed empty and the success path did goto(""), silently
     // draining the whole step stack and ending the game mid-foul.

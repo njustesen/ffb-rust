@@ -335,6 +335,17 @@ impl Step for StepIntercept {
         obj.insert("skill".into(), crate::step::step_json::skill(rules, self.interception_skill));
     }
 
+    /// Java `bb2025.pass.StepIntercept.initFrom`: AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_FAILURE, SKILL.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.interception_skill = j.skill(rules, "skill");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

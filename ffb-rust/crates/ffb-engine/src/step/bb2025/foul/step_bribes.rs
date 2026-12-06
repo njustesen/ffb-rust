@@ -79,6 +79,19 @@ impl Step for StepBribes {
         }
     }
 
+    /// Java `bb2025.foul.StepBribes.initFrom`: AbstractStepWithReRoll's keys (Rust keeps them as
+    /// the two flags ARGUE_THE_CALL / BRIBERY_AND_CORRUPTION), GOTO_LABEL_ON_END, BRIBES_CHOICE,
+    /// BRIBE_SUCCESSFUL.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_argue = action.as_deref() == Some("ARGUE_THE_CALL");
+        self.re_roll_source_bribery = source.as_deref() == Some("BRIBERY_AND_CORRUPTION");
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.bribes_choice = j.opt_bool("bribesChoice");
+        self.bribe_successful = j.opt_bool("bribeSuccessful");
+    }
+
     // Java: init(StepParameterSet) reads GOTO_LABEL_ON_END (mandatory init param). Without
     // accepting it the label stayed empty and the success path did goto(""), silently
     // draining the whole step stack and ending the game mid-foul.

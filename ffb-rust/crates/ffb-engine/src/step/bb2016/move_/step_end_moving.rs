@@ -81,6 +81,18 @@ impl Step for StepEndMoving {
         obj.insert("blockDefenderId".into(), self.block_defender_id.as_deref().into());
     }
 
+    /// Java bb2016 `StepEndMoving.initFrom` (:263-...): END_TURN, END_PLAYER_ACTION,
+    /// FEEDING_ALLOWED (Boolean), MOVE_STACK, DISPATCH_PLAYER_ACTION, BLOCK_DEFENDER_ID.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.feeding_allowed = j.opt_bool("feedingAllowed");
+        self.move_stack = j.coordinates("moveStack");
+        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::for_name_java(&a));
+        self.block_defender_id = j.opt_str("blockDefenderId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

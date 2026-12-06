@@ -57,6 +57,14 @@ impl Step for StepDumpOff {
         obj.insert("oldTurnMode".into(), self.old_turn_mode.map(|m| m.name()).into());
     }
 
+    /// Java `initFrom` (:94-101): USING_DUMP_OFF, DEFENDER_POSITION, OLD_TURN_MODE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.using_dump_off = j.opt_bool("usingDumpOff");
+        self.defender_position = j.coordinate("defenderPosition");
+        self.old_turn_mode = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

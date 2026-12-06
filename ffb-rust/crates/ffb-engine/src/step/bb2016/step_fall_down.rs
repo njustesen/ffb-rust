@@ -44,6 +44,13 @@ impl Step for StepFallDown {
         obj.insert("coordinateFrom".into(), step_json::coordinate(self.coordinate_from));
     }
 
+    /// Java bb2016 `StepFallDown.initFrom` (:115-...): INJURY_TYPE, COORDINATE_FROM.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.injury_type_name = j.injury_type("injuryType");
+        self.coordinate_from = j.coordinate("coordinateFrom");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

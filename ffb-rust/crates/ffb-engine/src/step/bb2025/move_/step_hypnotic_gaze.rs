@@ -40,6 +40,16 @@ impl Step for StepHypnoticGaze {
         obj.insert("gotoLabelOnEnd".into(), crate::step::step_json::label(&self.goto_label_on_end));
     }
 
+    /// Java `bb2025.move.StepHypnoticGaze.initFrom`: AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_END.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

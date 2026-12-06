@@ -94,6 +94,16 @@ impl Step for StepEjectPlayer {
         obj.insert("officiousRef".into(), self.officious_ref.into());
     }
 
+    /// Java `initFrom`: GOTO_LABEL_ON_END, FOULER_HAS_BALL, ARGUE_THE_CALL_SUCCESSFUL,
+    /// OFFICIOUS_REF — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.fouler_has_ball = j.opt_bool("foulerHasBall");
+        self.argue_the_call_successful = j.opt_bool("argueTheCallSuccessful");
+        self.officious_ref = j.bool("officiousRef");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -294,6 +294,17 @@ impl Step for StepEndBlocking {
         obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.old_defender_state));
     }
 
+    /// Java bb2016 `StepEndBlocking.initFrom` (:200-...): END_TURN, END_PLAYER_ACTION,
+    /// DEFENDER_PUSHED, USING_STAB, OLD_DEFENDER_STATE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.defender_pushed = j.bool("defenderPushed");
+        self.using_stab = j.bool("usingStab");
+        self.old_defender_state = j.player_state("oldDefenderState");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

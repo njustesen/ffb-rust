@@ -99,6 +99,15 @@ impl Step for StepEjectPlayer {
         }
     }
 
+    /// Java bb2016 `StepEjectPlayer.initFrom` (:143-...): GOTO_LABEL_ON_END, FOULER_HAS_BALL
+    /// (Boolean), ARGUE_THE_CALL_SUCCESSFUL (Boolean).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.fouler_has_ball = j.opt_bool("foulerHasBall");
+        self.argue_the_call_successful = j.opt_bool("argueTheCallSuccessful");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

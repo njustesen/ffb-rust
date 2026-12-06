@@ -75,6 +75,18 @@ impl Step for StepInitSelecting {
         obj.insert("forceGotoOnDispatch".into(), self.force_goto_on_dispatch.into());
     }
 
+    /// Java `bb2025.shared.StepInitSelecting.initFrom`: GOTO_LABEL_ON_END,
+    /// DISPATCH_PLAYER_ACTION, END_TURN, END_PLAYER_ACTION, FORCE_GOTO_ON_DISPATCH.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.dispatch_player_action = j.opt_str("dispatchPlayerAction")
+            .and_then(|a| ffb_model::enums::PlayerAction::from_name(&a));
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.force_goto_on_dispatch = j.bool("forceGotoOnDispatch");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         // Post-special continuation (Treacherous bridging): the acting player still carries
         // PASS_MOVE and must now throw the declared pass — Java's select-sequence InitSelecting

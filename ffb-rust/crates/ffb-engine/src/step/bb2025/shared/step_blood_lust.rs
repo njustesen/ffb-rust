@@ -128,6 +128,25 @@ impl Step for StepBloodLust {
             obj.insert("playerAction".into(), action.name().into());
         }
     }
+
+    /// Java `initFrom`: AbstractStepWithReRoll's keys, GOTO_LABEL_ON_FAILURE, STATUS,
+    /// PLAYER_ACTION — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_failure = j.opt_label("gotoLabelOnFailure");
+        self.status = match j.opt_str("status").as_deref() {
+            Some("WAITING_FOR_RE_ROLL") => BloodLustStatus::WaitingForReRoll,
+            Some("WAIT_FOR_ACTION_CHANGE") => BloodLustStatus::WaitForActionChange,
+            Some("SUCCESS") => BloodLustStatus::Success,
+            Some("FAILURE") => BloodLustStatus::Failure,
+            _ => BloodLustStatus::None,
+        };
+        self.bloodlust_action = j.opt_str("playerAction")
+            .and_then(|a| ffb_model::enums::PlayerAction::from_name(&a));
+    }
 }
 
 impl StepBloodLust {

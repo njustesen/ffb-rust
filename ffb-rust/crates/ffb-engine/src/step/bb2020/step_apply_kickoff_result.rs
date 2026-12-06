@@ -143,6 +143,33 @@ impl Step for StepApplyKickoffResult {
         obj.insert("nrOfPlayers".into(), self.nr_of_moved_players.into());
     }
 
+    /// Java bb2020.StepApplyKickoffResult `initFrom` (:800-...): the keys `json_fields` writes;
+    /// KICKOFF_BOUNDS (`FieldCoordinateBounds.initFrom`) stays null when absent.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.goto_label_on_blitz = j.label("gotoLabelOnBlitz");
+        self.kickoff_result = j.opt_str("kickoffResult").and_then(|r| KickoffResult::from_name(&r));
+        self.touchback = j.bool("touchback");
+        self.kickoff_bounds = obj.get("kickoffBounds").and_then(|b| {
+            let corner = |key: &str| b.get(key).and_then(serde_json::Value::as_array).and_then(|a| {
+                Some(FieldCoordinate::new(a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))
+            });
+            Some(FieldCoordinateBounds { top_left: corner("topLeft")?, bottom_right: corner("bottomRight")? })
+        });
+        self.end_kickoff = j.bool("endKickoff");
+        self.players_at_coordinates = obj.get("playersAtCoordinates").and_then(serde_json::Value::as_object)
+            .map(|m| m.iter().filter_map(|(k, v)| {
+                let a = v.as_array()?;
+                Some((k.clone(), FieldCoordinate::new(a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32)))
+            }).collect())
+            .unwrap_or_default();
+        self.nr_of_players_allowed = j.i32("nrOfPlayersAllowed");
+        self.moved_player = j.opt_str("playerId");
+        self.to_coordinate = j.coordinate("coordinateTo");
+        self.nr_of_moved_players = j.i32("nrOfPlayers");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let outcome = self.execute_step(game, rng);
         Self::with_placement_prompt(outcome, game)

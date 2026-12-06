@@ -288,6 +288,16 @@ impl Step for StepTrapDoor {
         obj.insert("playerWasPushed".into(), self.player_was_pushed.into());
     }
 
+    /// Java `initFrom`: AbstractStepWithReRoll's keys, PLAYER_ID, THROWN_PLAYER_HAS_BALL,
+    /// PLAYER_WAS_PUSHED.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.player_id = j.opt_str("playerId");
+        self.thrown_player_has_ball = j.opt_bool("thrownPlayerHasBall");
+        self.player_was_pushed = j.bool("playerWasPushed");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

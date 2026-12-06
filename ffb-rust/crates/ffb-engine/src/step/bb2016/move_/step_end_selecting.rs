@@ -113,6 +113,24 @@ impl Step for StepEndSelecting {
         obj.insert("nrOfDice".into(), self.num_dice.into());
     }
 
+    /// Java bb2016 `StepEndSelecting.initFrom` (:320-...): every key `toJsonValue` writes.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::for_name_java(&a));
+        self.move_stack = j.coordinates("moveStack");
+        self.gaze_victim_id = j.opt_str("gazeVictimId");
+        self.block_defender_id = j.opt_str("blockDefenderId");
+        self.using_stab = j.opt_bool("usingStab");
+        self.foul_defender_id = j.opt_str("foulDefenderId");
+        self.target_coordinate = j.coordinate("targetCoordinate");
+        self.hail_mary_pass = j.bool("hailMaryPass");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.kicked_player_id = j.opt_str("kickedPlayerId");
+        self.num_dice = j.i32("nrOfDice");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

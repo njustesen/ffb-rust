@@ -91,6 +91,20 @@ impl Step for StepDivingTackle {
         }
     }
 
+    /// Java `initFrom`: the inverse of `json_fields` (GOTO_LABEL_ON_SUCCESS, COORDINATE_FROM,
+    /// COORDINATE_TO, DODGE_ROLL, USING_DIVING_TACKLE, USING_BREAK_TACKLE, USING_MODIFYING_SKILL).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let s = &mut self.state;
+        s.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        s.coordinate_from = j.coordinate("coordinateFrom");
+        s.coordinate_to = j.coordinate("coordinateTo");
+        s.dodge_roll = j.i32("dodgeRoll");
+        s.using_diving_tackle = j.opt_bool("usingDivingTackle");
+        s.using_break_tackle = j.bool("usingBreakTackle");
+        s.using_modifying_skill = j.opt_bool("usingModifyingSkill");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

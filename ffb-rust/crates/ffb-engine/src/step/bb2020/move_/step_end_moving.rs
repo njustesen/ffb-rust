@@ -106,6 +106,19 @@ impl Step for StepEndMoving {
         obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
     }
 
+    /// Java bb2020.move.StepEndMoving `initFrom` (:303-315): the keys `json_fields` writes.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.feeding_allowed = j.opt_bool("feedingAllowed");
+        self.move_stack = j.coordinates("moveStack");
+        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::from_name(&a));
+        self.block_defender_id = j.opt_str("blockDefenderId");
+        self.using_chainsaw = j.bool("usingChainsaw");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // A DISPATCH_PLAYER_ACTION published by an EARLIER step must be honoured here. The
         // blitz path arrives this way: StepInitMoving answers CLIENT_BLOCK by publishing

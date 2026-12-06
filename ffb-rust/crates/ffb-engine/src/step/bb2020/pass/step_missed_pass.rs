@@ -131,6 +131,22 @@ impl Step for StepMissedPass {
             serde_json::Value::Array(self.direction_list.iter().map(|d| d.name().into()).collect()));
     }
 
+    /// Java bb2020.pass.StepMissedPass `initFrom` (:236-...): ROLLS, COORDINATE_FROM,
+    /// COORDINATE_TO, COORDINATE, DIRECTION, ROLL, DO_ROLL, RE_ROLLING, DIRECTION_ARRAY.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.roll_list = j.ints("rolls");
+        self.coordinate_start = j.coordinate("coordinateFrom");
+        self.coordinate_end = j.coordinate("coordinateTo");
+        self.last_valid_coordinate = j.coordinate("coordinate");
+        self.direction = j.opt_str("direction").and_then(|d| Direction::from_name(&d));
+        self.roll = j.i32("roll");
+        self.do_roll = j.bool("doRoll");
+        self.re_rolling = j.bool("reRolling");
+        self.direction_list = j.strings("directionArray").unwrap_or_default().iter()
+            .filter_map(|d| Direction::from_name(d)).collect();
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -67,6 +67,18 @@ impl Step for StepFollowup {
         }
     }
 
+    /// Java `bb2025.block.StepFollowup.initFrom`: COORDINATE_FROM, DEFENDER_POSITION,
+    /// USING_FEND, FOLLOWUP_CHOICE, OLD_DEFENDER_STATE, USING_TAUNT.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.coordinate_from = j.coordinate("coordinateFrom");
+        self.defender_position = j.coordinate("defenderPosition");
+        self.using_skill_preventing_follow_up = j.opt_bool("usingFend");
+        self.followup_choice = j.opt_bool("followupChoice");
+        self.old_defender_state = j.player_state("oldDefenderState");
+        self.using_skill_forcing_follow_up = j.opt_bool("usingTaunt");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -50,6 +50,16 @@ impl Step for StepDispatchPassing {
         obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
     }
 
+    /// Java `initFrom` (:149-157): GOTO_LABEL_ON_END, GOTO_LABEL_ON_HAIL_MARY_PASS,
+    /// GOTO_LABEL_ON_HAND_OVER, CATCHER_ID.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.goto_label_on_hail_mary_pass = j.label("gotoLabelOnHailMaryPass");
+        self.goto_label_on_hand_over = j.label("gotoLabelOnHandOver");
+        self.catcher_id = j.opt_str("catcherId");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

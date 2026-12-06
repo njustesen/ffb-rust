@@ -64,6 +64,13 @@ impl Step for StepBlockDodge {
         obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.state.old_defender_state));
     }
 
+    /// Java bb2016 `StepBlockDodge.initFrom` (:93-...): USING_DODGE (Boolean), OLD_DEFENDER_STATE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.state.using_dodge = j.opt_bool("usingDodge");
+        self.state.old_defender_state = j.player_state("oldDefenderState");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

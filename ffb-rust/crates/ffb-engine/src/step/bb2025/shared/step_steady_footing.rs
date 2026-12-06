@@ -167,10 +167,14 @@ impl Step for StepSteadyFooting {
     /// set (R5.4b: the context's own JSON is not ported yet), OLD_DEFENDER_STATE, SKILL_USED (a
     /// Boolean: absent while null), APOTHECARY_MODE, GOTO_LABEL_ON_FAILURE / _SUCCESS, PLAYER_ID,
     /// SKIP, REMOVE_CATCH_MODE.
-    fn json_fields(&self, _rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
+    fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
         use crate::step::step_json;
         crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
             self.re_roll_source.as_deref(), None);
+        // Java :282-284: STEADY_FOOTING_CONTEXT when set.
+        if let Some(context) = &self.context {
+            obj.insert("steadyFootingContext".into(), context.to_json_value(rules));
+        }
         obj.insert("oldDefenderState".into(), step_json::player_state(self.old_defender_state));
         if let Some(used) = self.use_skill {
             obj.insert("skillUsed".into(), used.into());
@@ -181,6 +185,29 @@ impl Step for StepSteadyFooting {
         obj.insert("playerId".into(), self.player_id.as_deref().into());
         obj.insert("skip".into(), self.skip.into());
         obj.insert("removeCatchMode".into(), self.remove_catch_mode.into());
+    }
+
+    /// Java `bb2025.shared.StepSteadyFooting.initFrom` (:298-313): AbstractStepWithReRoll's keys,
+    /// SKILL_USED, OLD_DEFENDER_STATE, APOTHECARY_MODE, GOTO_LABEL_ON_SUCCESS / _FAILURE,
+    /// PLAYER_ID, SKIP, REMOVE_CATCH_MODE, STEADY_FOOTING_CONTEXT
+    /// (`SteadyFootingContext::from_json`; see its R5.4c gap on stateful deferred commands).
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.use_skill = j.opt_bool("skillUsed");
+        self.old_defender_state = j.player_state("oldDefenderState");
+        self.apothecary_mode = j.opt_str("apothecaryMode")
+            .and_then(|m| ffb_model::enums::ApothecaryMode::from_name(&m));
+        self.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.player_id = j.opt_str("playerId");
+        self.skip = j.bool("skip");
+        self.remove_catch_mode = j.bool("removeCatchMode");
+        if let Some(context) = obj.get("steadyFootingContext") {
+            self.context = SteadyFootingContext::from_json(rules, context).map(Box::new);
+        }
     }
 }
 

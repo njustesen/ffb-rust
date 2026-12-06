@@ -113,6 +113,16 @@ impl Step for StepDropFallingPlayers {
         obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.old_defender_state));
     }
 
+    /// Java `action/block/StepDropFallingPlayers.initFrom` (:100-108): INJURY_RESULT_DEFENDER,
+    /// USING_PILING_ON, OLD_DEFENDER_STATE.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.injury_result_defender = obj.get("injuryResultDefender")
+            .and_then(|v| crate::injury::InjuryResult::from_json(rules, v)).map(Box::new);
+        self.using_piling_on = j.opt_bool("usingPilingOn");
+        self.old_defender_state = j.player_state("oldDefenderState");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

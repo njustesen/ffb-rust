@@ -58,3 +58,31 @@ pub use step_stand_up::StepStandUp;
 pub use step_take_root::StepTakeRoot;
 pub use step_wild_animal::StepWildAnimal;
 pub use step_wizard::StepWizard;
+
+/// R5.4c: a FieldCoordinateBounds read back (FieldCoordinateBounds.initFrom :164-170, the inverse
+/// of `step_json::bounds`); None when the key is absent or null.
+pub(crate) fn json_bounds(obj: &serde_json::Map<String, serde_json::Value>, key: &str)
+    -> Option<ffb_model::types::FieldCoordinateBounds> {
+    let b = obj.get(key)?.as_object()?;
+    let c = |k: &str| -> Option<ffb_model::types::FieldCoordinate> {
+        let a = b.get(k)?.as_array()?;
+        Some(ffb_model::types::FieldCoordinate::new(a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))
+    };
+    Some(ffb_model::types::FieldCoordinateBounds { top_left: c("topLeft")?, bottom_right: c("bottomRight")? })
+}
+
+/// R5.4c: a Java `PassResult` name read back (the inverse of `step_json::pass_result`): the
+/// outcome and whether it was a saved fumble.
+pub(crate) fn json_pass_result(obj: &serde_json::Map<String, serde_json::Value>, key: &str)
+    -> (Option<ffb_model::enums::PassOutcome>, bool) {
+    use ffb_model::enums::PassOutcome;
+    match obj.get(key).and_then(|v| v.as_str()) {
+        None => (None, false),
+        Some("SAVED_FUMBLE") => (Some(PassOutcome::Fumble), true),
+        Some("FUMBLE") => (Some(PassOutcome::Fumble), false),
+        Some("WILDLY_INACCURATE") => (Some(PassOutcome::WildlyInaccurate), false),
+        Some("INACCURATE") => (Some(PassOutcome::Inaccurate), false),
+        Some("ACCURATE") => (Some(PassOutcome::Complete), false),
+        Some(other) => (PassOutcome::from_name(other), false),
+    }
+}

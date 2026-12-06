@@ -90,6 +90,15 @@ impl Step for StepJumpUp {
             self.re_roll_source.as_deref(), None);
         obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
     }
+
+    /// Java `initFrom` (:97-103): AbstractStepWithReRoll's keys, GOTO_LABEL_ON_FAILURE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+    }
 }
 
 #[cfg(test)]

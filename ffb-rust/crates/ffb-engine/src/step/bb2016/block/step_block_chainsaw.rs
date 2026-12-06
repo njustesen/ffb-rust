@@ -231,6 +231,15 @@ impl Step for StepBlockChainsaw {
         obj.insert("gotoLabelOnFailure".into(), step_json::label(&self.goto_label_on_failure));
     }
 
+    /// Java bb2016 `StepBlockChainsaw.initFrom` (:152-...): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_SUCCESS, GOTO_LABEL_ON_FAILURE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll.init_json(obj);
+        self.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

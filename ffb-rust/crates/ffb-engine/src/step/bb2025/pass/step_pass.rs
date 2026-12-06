@@ -144,6 +144,23 @@ impl Step for StepPass {
         }
     }
 
+    /// Java `bb2025.pass.StepPass.initFrom`: AbstractStepWithReRoll's keys, GOTO_LABEL_ON_END,
+    /// GOTO_LABEL_ON_MISSED_PASS, GOTO_LABEL_ON_SAVED_FUMBLE, USING_MODIFYING_SKILL, ROLL,
+    /// MINIMUM_ROLL, USING_SAFE_PASS.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.goto_label_on_missed_pass = j.label("gotoLabelOnMissedPass");
+        self.goto_label_on_saved_fumble = j.label("gotoLabelOnSavedFumble");
+        self.using_modifying_skill = j.opt_bool("usingModifyingSkill");
+        self.roll = j.i32("roll");
+        self.minimum_roll = j.i32("minimumRoll");
+        self.using_safe_pass = j.opt_bool("usingSafePass");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: `StepPass`'s CONSTRUCTOR does `pGameState.setPassState(new PassState())`
         // (`bb2020/pass/StepPass.java:75`, same in bb2025), and `PassState.populate` carries over

@@ -714,6 +714,25 @@ impl Step for StepBuyInducements {
         obj.insert("inducementsSelectedParallel".into(), self.parallel.into());
     }
 
+    /// Java `bb2025.start.StepBuyInducements.initFrom`: INDUCEMENT_GOLD_AWAY / _HOME,
+    /// INDUCEMENT_COMMANDS (each kept as its JSON text, as `json_fields` writes it back),
+    /// STEP_PHASE, INDUCEMENTS_SELECTED_PARALLEL.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.available_inducement_gold_away = j.opt_i32("inducementGoldAway");
+        self.available_inducement_gold_home = j.opt_i32("inducementGoldHome");
+        self.buy_inducement_commands = obj.get("inducementCommands").and_then(|v| v.as_array())
+            .map(|a| a.iter().map(|c| match c {
+                serde_json::Value::String(s) if serde_json::from_str::<serde_json::Value>(s).is_err() => s.clone(),
+                other => other.to_string(),
+            }).collect())
+            .unwrap_or_default();
+        if let Some(phase) = j.opt_str("stepPhase") {
+            self.phase_name = phase;
+        }
+        self.parallel = j.bool("inducementsSelectedParallel");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

@@ -98,6 +98,25 @@ impl Step for StepBlockRoll {
         obj.insert("blockDieIndex".into(), die_index.into());
     }
 
+    /// Java bb2020.block.StepBlockRoll `initFrom` (:390-...): AbstractStepWithReRoll's keys and
+    /// the keys `json_fields` writes; `die_index` from PRO_INDEX when the re-roll source is Pro /
+    /// Consummate Professional, else from BLOCK_DIE_INDEX (the inverse of the split there).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.nr_of_dice = j.i32("nrOfDice");
+        self.block_roll = j.ints("blockRoll");
+        self.dice_index = j.i32("diceIndex").max(0) as usize;
+        self.block_result = j.opt_str("blockResult").and_then(|r| BlockResult::from_name(&r));
+        self.successful_dauntless = j.bool("successfulDauntless");
+        self.re_rolled_dice_indexes = j.ints("reRolledDice");
+        let pro_source = matches!(self.re_roll_source.as_deref(), Some("Pro") | Some("ConsummateProfessional"));
+        self.die_index = if pro_source { j.i32("proIndex") } else { j.opt_i32("blockDieIndex").unwrap_or(-1) };
+        self.brawler_index = j.opt_i32("brawlerIndex").unwrap_or(-1);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

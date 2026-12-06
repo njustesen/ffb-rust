@@ -79,6 +79,21 @@ impl Step for StepPlaceBall {
         obj.insert("prevent".into(), self.revert_end_turn.into());
     }
 
+    /// Java `bb2025.shared.StepPlaceBall.initFrom`: PLAYER_ID, CATCH_SCATTER_THROW_IN_MODE,
+    /// STEP_PHASE, FIELD_COORDINATE, FIELD_COORDINATES, PREVENT — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.player_id = j.opt_str("playerId");
+        self.catch_scatter_throw_in_mode = j.opt_str("catchScatterThrowInMode")
+            .and_then(|m| ffb_model::model::catch_scatter_throw_in_mode::CatchScatterThrowInMode::for_name(&m));
+        if let Some(phase) = j.opt_str("stepPhase") {
+            self.phase_name = phase;
+        }
+        self.selected_coordinate = j.coordinate("fieldCoordinate");
+        self.adjacent_squares = j.coordinates("fieldCoordinates");
+        self.revert_end_turn = j.bool("prevent");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

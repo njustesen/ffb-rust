@@ -82,6 +82,16 @@ impl Step for StepInitSelecting {
         obj.insert("endPlayerAction".into(), self.end_player_action.into());
     }
 
+    /// Java bb2016 `StepInitSelecting.initFrom` (:332-...): GOTO_LABEL_ON_END,
+    /// DISPATCH_PLAYER_ACTION, END_TURN, END_PLAYER_ACTION.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::for_name_java(&a));
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         // Java: if (fUpdatePersistence) { fUpdatePersistence=false; gameCache.queueDbUpdate(...); }
         // no-op: headless engine has no DB layer; gameCache.queueDbUpdate is skipped

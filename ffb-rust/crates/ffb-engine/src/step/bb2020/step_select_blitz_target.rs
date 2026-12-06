@@ -79,6 +79,18 @@ impl Step for StepSelectBlitzTarget {
         obj.insert("confirmed".into(), self.confirmed.into());
     }
 
+    /// Java bb2020.StepSelectBlitzTarget `initFrom` (:291-...): GOTO_LABEL_ON_END, PLAYER_ID,
+    /// END_PLAYER_ACTION, END_TURN, SKILL, CONFIRMED.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.selected_player_id = j.opt_str("playerId");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+        self.used_skill = j.skill(rules, "skill");
+        self.confirmed = j.bool("confirmed");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

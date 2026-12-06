@@ -80,6 +80,21 @@ impl Step for StepBribes {
         }
     }
 
+    /// Java bb2020.foul.StepBribes `initFrom` (:285-...): AbstractStepWithReRoll's keys (into the
+    /// two flags: the action is ARGUE_THE_CALL, the source BRIBERY_AND_CORRUPTION, compared under
+    /// the Java names `json_fields` writes), GOTO_LABEL_ON_END, BRIBES_CHOICE, BRIBE_SUCCESSFUL.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        use ffb_model::model::{re_roll_sources, re_rolled_actions};
+        let j = crate::step::step_json::JsonIn(obj);
+        let argue = re_rolled_actions::java_name("ARGUE_THE_CALL").unwrap_or("ARGUE_THE_CALL");
+        let bribery = re_roll_sources::java_name("BRIBERY_AND_CORRUPTION").unwrap_or("BRIBERY_AND_CORRUPTION");
+        self.re_rolled_argue = j.opt_str("reRolledAction").as_deref() == Some(argue);
+        self.re_roll_source_bribery = j.opt_str("reRollSource").as_deref() == Some(bribery);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.bribes_choice = j.opt_bool("bribesChoice");
+        self.bribe_successful = j.opt_bool("bribeSuccessful");
+    }
+
     // Java: init(StepParameterSet) reads GOTO_LABEL_ON_END (mandatory init param). Without
     // accepting it the label stayed empty and the success path did goto(""), silently
     // draining the whole step stack and ending the game mid-foul.

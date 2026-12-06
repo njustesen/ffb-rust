@@ -60,6 +60,14 @@ impl Step for StepFoulChainsaw {
         obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
     }
 
+    /// Java `initFrom`: AbstractStepWithReRoll's keys, GOTO_LABEL_ON_FAILURE, USING_CHAINSAW.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.using_chainsaw = j.bool("usingChainsaw");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

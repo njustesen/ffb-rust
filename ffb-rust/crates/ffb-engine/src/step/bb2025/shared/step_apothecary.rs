@@ -790,6 +790,19 @@ impl Step for StepApothecary {
         }
     }
 
+    /// Java `bb2025.shared.StepApothecary.initFrom`: APOTHECARY_MODE, INJURY_RESULT,
+    /// SHOW_REPORT, APOTHECARY_TYPE — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.apothecary_mode = j.opt_str("apothecaryMode")
+            .and_then(|m| ffb_model::enums::ApothecaryMode::from_name(&m));
+        self.injury_result = obj.get("injuryResult")
+            .and_then(|v| crate::injury::InjuryResult::from_json(rules, v)).map(Into::into);
+        self.show_report = j.bool("showReport");
+        self.apothecary_type = j.opt_str("apothecaryType")
+            .and_then(|t| ffb_model::enums::ApothecaryType::from_name(&t));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let mut out = self.execute_step(game, rng);
         for ev in std::mem::take(&mut self.pending_regeneration) {

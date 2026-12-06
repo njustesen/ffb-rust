@@ -115,6 +115,21 @@ impl Step for StepShadowing {
         obj.insert("usingShadowing".into(), self.state.using_diving_tackle.into());
     }
 
+    /// Java bb2016 `StepShadowing.initFrom` (:123-131): AbstractStepWithReRoll's keys,
+    /// DEFENDER_POSITION, COORDINATE_FROM, then `usingDivingTackle` from USING_DIVING_TACKLE and
+    /// again from USING_SHADOWING (:128-129; the second read wins, as in Java). R5.4c gap: the
+    /// step keeps no playerIdSingleUseReRoll (written as null).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.state.re_rolled_action = action;
+        self.state.re_roll_source = source;
+        self.state.defender_position = j.coordinate("defenderPosition");
+        self.state.coordinate_from = j.coordinate("coordinateFrom");
+        self.state.using_diving_tackle = j.bool("usingDivingTackle");
+        self.state.using_diving_tackle = j.bool("usingShadowing");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

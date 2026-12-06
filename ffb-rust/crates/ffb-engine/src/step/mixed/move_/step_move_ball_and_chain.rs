@@ -290,6 +290,21 @@ impl Step for StepMoveBallAndChain {
         obj.insert("ballAndChainReRollSetting".into(), self.re_roll_setting.as_deref().into());
     }
 
+    /// Java `initFrom`: AbstractStepWithReRoll's keys, GOTO_LABEL_ON_END,
+    /// GOTO_LABEL_ON_FALL_DOWN, COORDINATE_FROM, COORDINATE_TO, DIRECTION, COORDINATE,
+    /// BALL_AND_CHAIN_RE_ROLL_SETTING — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.goto_label_on_fall_down = j.label("gotoLabelOnFallDown");
+        self.coordinate_from = j.coordinate("coordinateFrom");
+        self.coordinate_to = j.coordinate("coordinateTo");
+        self.player_scatter = j.opt_str("direction").and_then(|d| ffb_model::enums::Direction::from_name(&d));
+        self.original_coordinate_to = j.coordinate("coordinate");
+        self.re_roll_setting = j.opt_str("ballAndChainReRollSetting");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

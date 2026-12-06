@@ -109,6 +109,14 @@ impl Step for StepResetFumblerooskie {
         obj.insert("inSelect".into(), self.in_select.into());
     }
 
+    /// Java `initFrom`: RESET_FOR_FAILED_BLOCK, END_PLAYER_ACTION, IN_SELECT.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.reset_for_failed_block = j.bool("resetForFailedBlock");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.in_select = j.bool("inSelect");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

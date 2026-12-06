@@ -77,6 +77,18 @@ impl Step for StepGoForIt {
         obj.insert("roll".into(), self.roll.into());
     }
 
+    /// Java `bb2025.move.StepGoForIt.initFrom`: AbstractStepWithReRoll's keys, SECOND_GO_FOR_IT,
+    /// GOTO_LABEL_ON_FAILURE, MOVE_START, USING_MODIFIER_IGNORING_SKILL, ROLL.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.second_go_for_it = j.bool("secondGoForIt");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.move_start = j.coordinate("moveStart");
+        self.using_modifier_ignoring_skill = j.opt_bool("usingModifierIgnoringSkill");
+        self.roll = j.i32("roll");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

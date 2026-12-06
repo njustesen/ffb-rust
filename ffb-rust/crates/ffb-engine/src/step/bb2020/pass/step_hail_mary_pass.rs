@@ -124,6 +124,33 @@ impl Step for StepHailMaryPass {
         obj.insert("roll".into(), s.roll.into());
     }
 
+    /// Java bb2020.pass.StepHailMaryPass `initFrom` (:105-116): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_FAILURE, PASS_RESULT (inverse of `step_json::pass_result`), PASS_SKILL_USED,
+    /// USING_MODIFYING_SKILL, MINIMUM_ROLL, ROLL.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        let s = &mut self.state;
+        s.re_rolled_action = action;
+        s.re_roll_source = source;
+        s.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        let (result, saved) = match j.opt_str("passResult").as_deref() {
+            Some("SAVED_FUMBLE") => (Some(PassOutcome::Fumble), true),
+            Some("FUMBLE") => (Some(PassOutcome::Fumble), false),
+            Some("WILDLY_INACCURATE") => (Some(PassOutcome::WildlyInaccurate), false),
+            Some("INACCURATE") => (Some(PassOutcome::Inaccurate), false),
+            Some("ACCURATE") => (Some(PassOutcome::Complete), false),
+            Some(other) => (PassOutcome::from_name(other), false),
+            None => (None, false),
+        };
+        s.result = result;
+        s.saved_fumble = saved;
+        s.pass_skill_used = j.bool("passSkillUsed");
+        s.using_modifying_skill = j.opt_bool("usingModifyingSkill");
+        s.minimum_roll = j.i32("minimumRoll");
+        s.roll = j.i32("roll");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

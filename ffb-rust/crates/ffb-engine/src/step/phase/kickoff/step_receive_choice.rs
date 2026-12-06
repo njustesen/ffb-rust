@@ -40,6 +40,13 @@ impl Step for StepReceiveChoice {
         }
     }
 
+    /// Java `initFrom` (:109-115): CHOOSING_TEAM_ID, RECEIVE_CHOICE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.choosing_team_id = j.opt_str("choosingTeamId");
+        self.receive_choice = j.opt_bool("receiveChoice");
+    }
+
     fn set_parameter(&mut self, param: &StepParameter) -> bool {
         if let StepParameter::ChoosingTeamId(id) = param {
             self.choosing_team_id = id.clone();  // id is Option<String>

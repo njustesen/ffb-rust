@@ -116,6 +116,16 @@ impl Step for StepMoveBallAndChain {
         obj.insert("coordinateTo".into(), step_json::coordinate(self.coordinate_to));
     }
 
+    /// Java bb2016 `StepMoveBallAndChain.initFrom` (:179-...): GOTO_LABEL_ON_END,
+    /// GOTO_LABEL_ON_FALL_DOWN, COORDINATE_FROM, COORDINATE_TO.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.goto_label_on_fall_down = j.label("gotoLabelOnFallDown");
+        self.coordinate_from = j.coordinate("coordinateFrom");
+        self.coordinate_to = j.coordinate("coordinateTo");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -68,6 +68,13 @@ impl Step for StepDropDivingTackler {
         obj.insert("coordinateFrom".into(), crate::step::step_json::coordinate(self.coordinate_from));
     }
 
+    /// Java `initFrom`: USING_DIVING_TACKLE, COORDINATE_FROM.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.using_diving_tackle = j.bool("usingDivingTackle");
+        self.coordinate_from = j.coordinate("coordinateFrom");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

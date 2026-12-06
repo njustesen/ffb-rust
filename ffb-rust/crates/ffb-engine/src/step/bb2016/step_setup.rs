@@ -56,6 +56,13 @@ impl Step for StepSetup {
         obj.insert("endKickoff".into(), self.end_setup.into());
     }
 
+    /// Java bb2016 `StepSetup.initFrom` (:203-...): GOTO_LABEL_ON_END, END_KICKOFF (fEndSetup).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.opt_label("gotoLabelOnEnd");
+        self.end_setup = j.bool("endKickoff");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

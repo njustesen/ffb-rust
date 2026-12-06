@@ -102,6 +102,24 @@ impl Step for StepPushback {
         obj.insert("usingStandFirm".into(), map(&self.standing_firm));
     }
 
+    /// Java bb2016 `StepPushback.initFrom` (:252-...): OLD_DEFENDER_STATE,
+    /// STARTING_PUSHBACK_SQUARE (when present), USING_GRAB (Boolean), USING_SIDE_STEP,
+    /// USING_STAND_FIRM.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.old_defender_state = j.player_state("oldDefenderState");
+        self.starting_pushback_square = obj.get("startingPushbackSquare").filter(|v| !v.is_null())
+            .and_then(|v| PushbackSquare::init_from(v).ok());
+        self.grabbing = j.opt_bool("usingGrab");
+        let map = |key: &str| -> HashMap<String, bool> {
+            obj.get(key).and_then(|v| v.as_object())
+                .map(|m| m.iter().filter_map(|(k, v)| v.as_bool().map(|b| (k.clone(), b))).collect())
+                .unwrap_or_default()
+        };
+        self.side_stepping = map("usingSideStep");
+        self.standing_firm = map("usingStandFirm");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

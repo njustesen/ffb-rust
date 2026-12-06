@@ -122,6 +122,20 @@ impl Step for StepUnchannelledFury {
             }.into());
         }
     }
+
+    /// Java `initFrom`: AbstractStepWithReRoll's keys, GOTO_LABEL_ON_FAILURE, STATUS.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.status = match j.opt_str("status").as_deref() {
+            Some("SKILL_CHOICE_YES") => Some(SkillChoiceStatus::Yes),
+            Some("SKILL_CHOICE_NO") => Some(SkillChoiceStatus::No),
+            _ => None,
+        };
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

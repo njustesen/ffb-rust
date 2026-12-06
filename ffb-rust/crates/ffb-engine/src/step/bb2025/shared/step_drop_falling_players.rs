@@ -130,6 +130,20 @@ impl Step for StepDropFallingPlayers {
         }
     }
 
+    /// Java `bb2025.shared.StepDropFallingPlayers.initFrom`: INJURY_RESULT_DEFENDER,
+    /// OLD_DEFENDER_STATE, SABOTEUR_TRIGGERED_DEFENDER, USING_SABOTEUR_DEFENDER,
+    /// SABOTEUR_TRIGGERED_ATTACKER, USING_SABOTEUR_ATTACKER — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.injury_result_defender = obj.get("injuryResultDefender")
+            .and_then(|v| crate::injury::InjuryResult::from_json(rules, v)).map(Into::into);
+        self.old_defender_state = j.player_state("oldDefenderState");
+        self.saboteur_triggered_defender = j.bool("saboteurTriggeredDefender");
+        self.using_saboteur_defender = j.opt_bool("usingSaboteurDefender");
+        self.saboteur_triggered_attacker = j.bool("saboteurTriggeredAttacker");
+        self.using_saboteur_attacker = j.opt_bool("usingSaboteurAttacker");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

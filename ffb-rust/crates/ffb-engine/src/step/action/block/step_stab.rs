@@ -50,6 +50,13 @@ impl Step for StepStab {
         }
     }
 
+    /// Java `initFrom` (:107-113): GOTO_LABEL_ON_SUCCESS, USING_STAB.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        self.using_stab = j.opt_bool("usingStab");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

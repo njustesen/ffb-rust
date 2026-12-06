@@ -234,6 +234,24 @@ impl Step for StepBlockChoice {
         obj.insert("blockRollId".into(), self.block_roll_id.into());
     }
 
+    /// Java bb2016 `StepBlockChoice.initFrom` (:229-...): the three goto labels, NR_OF_DICE,
+    /// BLOCK_ROLL, DICE_INDEX, BLOCK_RESULT, OLD_DEFENDER_STATE, SUPPRESS_EXTRA_EFFECT_HANDLING,
+    /// SHOW_NAME_IN_REPORT, BLOCK_ROLL_ID.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_dodge = j.label("gotoLabelOnDodge");
+        self.goto_label_on_juggernaut = j.label("gotoLabelOnJuggernaut");
+        self.goto_label_on_pushback = j.label("gotoLabelOnPushback");
+        self.nr_of_dice = j.i32("nrOfDice");
+        self.block_roll = j.ints("blockRoll");
+        self.dice_index = j.i32("diceIndex").max(0) as usize;
+        self.block_result = j.opt_str("blockResult").and_then(|r| BlockResult::from_name(&r));
+        self.old_defender_state = j.player_state("oldDefenderState");
+        self.suppress_extra_effect_handling = j.bool("suppressExtraEffectHandling");
+        self.show_name_in_report = j.bool("showNameInReport");
+        self.block_roll_id = j.i32("blockRollId");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

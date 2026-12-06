@@ -1391,6 +1391,28 @@ impl Step for StepEndTurn {
         obj.insert("playerIdTouchdown".into(), self.touchdown_player_id.as_deref().into());
     }
 
+    /// Java bb2020.StepEndTurn `initFrom` (:1038-...): the keys `json_fields` writes.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.touchdown = j.opt_bool("touchdown");
+        self.argue_the_call_choice_home = j.opt_bool("argueTheCallChoiceHome");
+        self.argue_the_call_choice_away = j.opt_bool("argueTheCallChoiceAway");
+        self.bribes_choice_home = j.opt_bool("bribesChoiceHome");
+        self.bribes_choice_away = j.opt_bool("bribesChoiceAway");
+        self.next_sequence_pushed = j.bool("nextSequencePushed");
+        self.remove_used_secret_weapons = j.bool("removeUsedSecretWeapons");
+        self.new_half = j.bool("newHalf");
+        self.end_game = j.bool("endGame");
+        self.within_secret_weapon_handling = j.bool("withinSecretWeaponHandling");
+        self.half = j.i32("half");
+        self.turn_nr = j.i32("turnNr");
+        self.player_ids_natural_ones = j.strings("playerIdsNaturalOnes").unwrap_or_default();
+        self.player_ids_failed_bribes = j.strings("playerIdsFailedBribe").unwrap_or_default().into_iter().collect();
+        self.player_ids_argued = j.strings("playerIdsArgued").unwrap_or_default().into_iter().collect();
+        self.use_star_of_the_show = j.opt_bool("useStarOfTheShow");
+        self.touchdown_player_id = j.opt_str("playerIdTouchdown");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let out = self.execute_step(game, rng);
         match self.pending_turn_end.take() {

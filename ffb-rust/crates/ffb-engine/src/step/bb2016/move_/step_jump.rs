@@ -99,6 +99,13 @@ impl Step for StepJump {
         obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.state.goto_label_on_failure));
     }
 
+    /// Java bb2016 `StepJump.initFrom` (:95-...): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_FAILURE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.state.re_roll_state.init_json(obj);
+        self.state.goto_label_on_failure = crate::step::step_json::JsonIn(obj).label("gotoLabelOnFailure");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -68,6 +68,9 @@ pub struct StepCatchScatterThrowIn {
     pub catcher_id: Option<String>,
     /// Java: fScatterBounds
     pub scatter_bounds: FieldCoordinateBounds,
+    /// Whether Java's `fScatterBounds` is non-null (set by `executeStep` :164-172 or read by
+    /// `initFrom`); Rust keeps FIELD in `scatter_bounds` from construction. Only the JSON uses it.
+    pub scatter_bounds_set: bool,
     /// Java: fCatchScatterThrowInMode
     pub catch_scatter_throw_in_mode: Option<CatchScatterThrowInMode>,
     /// Java: fThrowInCoordinate
@@ -92,6 +95,7 @@ impl StepCatchScatterThrowIn {
         Self {
             catcher_id: None,
             scatter_bounds: FieldCoordinateBounds::FIELD,
+            scatter_bounds_set: false,
             catch_scatter_throw_in_mode: None,
             throw_in_coordinate: None,
             bomb_mode: false,
@@ -114,19 +118,39 @@ impl Step for StepCatchScatterThrowIn {
     fn id(&self) -> StepId { StepId::CatchScatterThrowIn }
 
     /// Java bb2016 `StepCatchScatterThrowIn.toJsonValue` (:528-539) after AbstractStepWithReRoll's
-    /// keys. `divingCatchChoice` is a Java `Boolean` (absent while null). R5.4b gap:
-    /// `scatterBounds` is left out: Java's field is null until `executeStep` sets it (:166-171),
-    /// while Rust keeps FIELD from construction, so "set" cannot be told apart.
+    /// keys. `divingCatchChoice` is a Java `Boolean` (absent while null); `scatterBounds` only
+    /// once Java's field is non-null (:531-533; `scatter_bounds_set`).
     fn json_fields(&self, _rules: Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
         use crate::step::step_json;
         self.re_roll_state.json_fields(obj);
         obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        if self.scatter_bounds_set {
+            obj.insert("scatterBounds".into(), step_json::bounds(&self.scatter_bounds));
+        }
         obj.insert("catchScatterThrowInMode".into(), self.catch_scatter_throw_in_mode.map(|m| m.get_name()).into());
         obj.insert("throwInCoordinate".into(), step_json::coordinate(self.throw_in_coordinate));
         if let Some(v) = self.diving_catch_choice {
             obj.insert("divingCatchChoice".into(), v.into());
         }
         obj.insert("bombMode".into(), self.bomb_mode.into());
+    }
+
+    /// Java bb2016 `StepCatchScatterThrowIn.initFrom` (:542-557): AbstractStepWithReRoll's keys,
+    /// CATCHER_ID, SCATTER_BOUNDS (null unless present), CATCH_SCATTER_THROW_IN_MODE,
+    /// THROW_IN_COORDINATE, DIVING_CATCH_CHOICE (Boolean), BOMB_MODE.
+    fn init_json_fields(&mut self, _rules: Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.catcher_id = j.opt_str("catcherId");
+        match crate::step::bb2016::json_bounds(obj, "scatterBounds") {
+            Some(b) => { self.scatter_bounds = b; self.scatter_bounds_set = true; }
+            None => { self.scatter_bounds = FieldCoordinateBounds::FIELD; self.scatter_bounds_set = false; }
+        }
+        self.catch_scatter_throw_in_mode = j.opt_str("catchScatterThrowInMode")
+            .and_then(|m| CatchScatterThrowInMode::for_name(&m));
+        self.throw_in_coordinate = j.coordinate("throwInCoordinate");
+        self.diving_catch_choice = j.opt_bool("divingCatchChoice");
+        self.bomb_mode = j.bool("bombMode");
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -184,6 +208,7 @@ impl StepCatchScatterThrowIn {
         }
 
         // Java: fScatterBounds = TurnMode.KICKOFF → receiving half bounds, else FIELD.
+        self.scatter_bounds_set = true;
         self.scatter_bounds = if game.turn_mode == TurnMode::Kickoff {
             if game.home_playing { FieldCoordinateBounds::HALF_AWAY } else { FieldCoordinateBounds::HALF_HOME }
         } else {

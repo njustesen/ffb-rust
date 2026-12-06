@@ -52,6 +52,15 @@ impl Step for StepReferee {
         }
     }
 
+    /// Java `action/foul/StepReferee.initFrom` (:114-123): GOTO_LABEL_ON_END,
+    /// INJURY_RESULT_DEFENDER.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.injury_result_defender = obj.get("injuryResultDefender")
+            .and_then(|v| crate::injury::InjuryResult::from_json(rules, v)).map(Into::into);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

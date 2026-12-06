@@ -65,6 +65,15 @@ impl Step for StepMove {
         obj.insert("moveStackSize".into(), (self.move_stack_size as i64).into());
     }
 
+    /// Java bb2016 `StepMove.initFrom` (:129-...): COORDINATE_FROM, COORDINATE_TO,
+    /// MOVE_STACK_SIZE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.coordinate_from = j.coordinate("coordinateFrom");
+        self.coordinate_to = j.coordinate("coordinateTo");
+        self.move_stack_size = j.i32("moveStackSize").max(0) as usize;
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

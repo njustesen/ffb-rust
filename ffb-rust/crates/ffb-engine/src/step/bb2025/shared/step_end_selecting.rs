@@ -161,6 +161,35 @@ impl Step for StepEndSelecting {
         obj.insert("usingChomp".into(), self.using_chomp.into());
     }
 
+    /// Java `bb2025.shared.StepEndSelecting.initFrom` — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        use ffb_model::enums::PlayerAction;
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::from_name(&a));
+        self.move_stack = j.coordinates("moveStack");
+        self.gaze_victim_id = j.opt_str("gazeVictimId");
+        self.block_defender_id = j.opt_str("blockDefenderId");
+        self.using_stab = j.opt_bool("usingStab");
+        self.using_chainsaw = j.bool("usingChainsaw");
+        self.using_vomit = j.bool("usingVomit");
+        self.using_breathe_fire = j.bool("usingBreatheFire");
+        self.foul_defender_id = j.opt_str("foulDefenderId");
+        self.target_coordinate = j.coordinate("targetCoordinate");
+        self.hail_mary_pass = j.bool("hailMaryPass");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.kicked_player_id = j.opt_str("kickedPlayerId");
+        self.num_dice = j.i32("nrOfDice");
+        self.block_targets = obj.get("selectedBlockTargets").and_then(|v| v.as_array())
+            .map(|a| a.iter().map(ffb_model::model::block_target::BlockTarget::from_json).collect())
+            .unwrap_or_default();
+        self.target_player_id = j.opt_str("targetPlayerId");
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::from_name(&a));
+        self.check_forgo = j.bool("checkForgo");
+        self.using_chomp = j.bool("usingChomp");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

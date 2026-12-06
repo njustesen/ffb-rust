@@ -57,6 +57,15 @@ impl Step for StepInitInducement {
         obj.insert("inducementType".into(), self.inducement_type.as_deref().into());
     }
 
+    /// Java `bb2025.inducements.StepInitInducement.initFrom`: INDUCEMENT_PHASE, HOME_TEAM,
+    /// INDUCEMENT_TYPE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.inducement_phase = j.opt_str("inducementPhase").and_then(|p| InducementPhase::from_name(&p));
+        self.home_team = j.bool("homeTeam");
+        self.inducement_type = j.opt_str("inducementType");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

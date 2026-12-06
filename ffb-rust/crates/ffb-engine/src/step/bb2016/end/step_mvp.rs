@@ -71,6 +71,20 @@ impl Step for StepMvp {
         obj.insert("homePlayersNominated".into(), step_json::strings(self.home_players_nominated.as_deref()));
     }
 
+    /// Java bb2016 `StepMvp.initFrom` (:246-...): the four counters, the two MVP lists and the
+    /// two nomination arrays.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.nr_of_away_choices = j.i32("nrOfAwayChoices");
+        self.nr_of_away_mvps = j.i32("nrOfAwayMvps");
+        self.nr_of_home_choices = j.i32("nrOfHomeChoices");
+        self.nr_of_home_mvps = j.i32("nrOfHomeMvps");
+        self.away_players_mvp = j.strings("awayPlayersMvp").unwrap_or_default();
+        self.away_players_nominated = j.strings("awayPlayersNominated");
+        self.home_players_mvp = j.strings("homePlayersMvp").unwrap_or_default();
+        self.home_players_nominated = j.strings("homePlayersNominated");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

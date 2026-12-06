@@ -376,6 +376,18 @@ impl Step for StepBlockRoll {
         obj.insert("successfulDauntless".into(), self.successful_dauntless.into());
     }
 
+    /// Java bb2016 `StepBlockRoll.initFrom` (:153-...): AbstractStepWithReRoll's keys,
+    /// NR_OF_DICE, BLOCK_ROLL, DICE_INDEX, BLOCK_RESULT, SUCCESSFUL_DAUNTLESS.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll.init_json(obj);
+        self.nr_of_dice = j.i32("nrOfDice");
+        self.block_roll = j.ints("blockRoll");
+        self.dice_index = j.i32("diceIndex").max(0) as usize;
+        self.block_result = j.opt_str("blockResult").and_then(|r| BlockResult::from_name(&r));
+        self.successful_dauntless = j.bool("successfulDauntless");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

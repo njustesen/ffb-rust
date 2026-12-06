@@ -64,6 +64,11 @@ impl Step for StepRemoveTargetSelectionState {
         obj.insert("retainModelData".into(), self.retain_model_data.into());
     }
 
+    /// Java `initFrom`: RETAIN_MODEL_DATA.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.retain_model_data = crate::step::step_json::JsonIn(obj).bool("retainModelData");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

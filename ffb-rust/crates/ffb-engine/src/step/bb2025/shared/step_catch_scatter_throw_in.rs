@@ -80,6 +80,9 @@ pub struct StepCatchScatterThrowIn {
     pub catcher_id: Option<String>,
     /// Java: fScatterBounds — computed at start of execute_step from TurnMode
     pub scatter_bounds: FieldCoordinateBounds,
+    /// Java `fScatterBounds != null` (it is null until the first execution); only the step JSON
+    /// reads it (`toJsonValue` writes SCATTER_BOUNDS only when set).
+    pub scatter_bounds_set: bool,
     /// Java: fCatchScatterThrowInMode
     pub catch_scatter_throw_in_mode: Option<CatchScatterThrowInMode>,
     /// Java: fThrowInCoordinate
@@ -122,6 +125,7 @@ impl StepCatchScatterThrowIn {
         Self {
             catcher_id: None,
             scatter_bounds: FieldCoordinateBounds::FIELD,
+            scatter_bounds_set: false,
             catch_scatter_throw_in_mode: None,
             throw_in_coordinate: None,
             bomb_mode: false,
@@ -158,6 +162,10 @@ impl Step for StepCatchScatterThrowIn {
         use crate::step::step_json;
         self.re_roll_state.json_fields(obj);
         obj.insert("catcherId".into(), self.catcher_id.as_deref().into());
+        // Java :831-833: SCATTER_BOUNDS only once `fScatterBounds` is set (first execution).
+        if self.scatter_bounds_set {
+            obj.insert("scatterBounds".into(), step_json::bounds(&self.scatter_bounds));
+        }
         obj.insert("catchScatterThrowInMode".into(), self.catch_scatter_throw_in_mode.map(|m| m.get_name()).into());
         obj.insert("throwInCoordinate".into(), step_json::coordinate(self.throw_in_coordinate));
         obj.insert("bombMode".into(), self.bomb_mode.into());
@@ -174,6 +182,41 @@ impl Step for StepCatchScatterThrowIn {
         }
         obj.insert("evaluate".into(), self.evaluate.into());
         obj.insert("reportList".into(), serde_json::json!({ "reports": [] }));
+    }
+
+    /// Java `bb2025.shared.StepCatchScatterThrowIn.initFrom` (:848-876): AbstractStepWithReRoll's
+    /// keys, CATCHER_ID, SCATTER_BOUNDS (null when absent), CATCH_SCATTER_THROW_IN_MODE,
+    /// THROW_IN_COORDINATE, BOMB_MODE, STEP_PHASE, TEAM_ID, PLAYER_IDS, ROLL (only when defined),
+    /// USING_MODIFYING_SKILL, EVALUATE. R5.4c gap: REPORT_LIST has no Rust field (Rust adds
+    /// reports to the game directly), so a non-empty list is not read back.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.catcher_id = j.opt_str("catcherId");
+        let bounds = obj.get("scatterBounds").and_then(|b| {
+            let corner = |key: &str| b.get(key).and_then(serde_json::Value::as_array).and_then(|a| {
+                Some(FieldCoordinate::new(a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))
+            });
+            Some(FieldCoordinateBounds { top_left: corner("topLeft")?, bottom_right: corner("bottomRight")? })
+        });
+        self.scatter_bounds_set = bounds.is_some();
+        self.scatter_bounds = bounds.unwrap_or(FieldCoordinateBounds::FIELD);
+        self.catch_scatter_throw_in_mode = j.opt_str("catchScatterThrowInMode")
+            .and_then(|m| CatchScatterThrowInMode::for_name(&m));
+        self.throw_in_coordinate = j.coordinate("throwInCoordinate");
+        self.bomb_mode = j.bool("bombMode");
+        self.phase = match j.opt_str("stepPhase").as_deref() {
+            Some("ASK_AWAY") => DivingCatchPhase::AskAway,
+            Some("PROCESS") => DivingCatchPhase::Process,
+            _ => DivingCatchPhase::AskHome,
+        };
+        self.diving_catch_control_team = j.opt_str("teamId");
+        self.diving_catchers.extend(j.strings("playerIds").unwrap_or_default());
+        if let Some(roll) = j.opt_i32("roll") {
+            self.roll = roll;
+        }
+        self.using_modifying_skill = j.opt_bool("usingModifyingSkill");
+        self.evaluate = j.bool("evaluate");
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
@@ -272,6 +315,7 @@ impl StepCatchScatterThrowIn {
         } else {
             FieldCoordinateBounds::FIELD
         };
+        self.scatter_bounds_set = true;
 
         // Player under the regular ball (not bomb)
         let player_under_ball = game.field_model.ball_coordinate

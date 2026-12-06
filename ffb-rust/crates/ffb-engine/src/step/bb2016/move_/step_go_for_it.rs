@@ -71,6 +71,16 @@ impl Step for StepGoForIt {
         obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::label(&self.goto_label_on_failure));
     }
 
+    /// Java bb2016 `StepGoForIt.initFrom` (:204-...): AbstractStepWithReRoll's keys ("Go For It"
+    /// reads back as the engine's "GFI", which `json_fields` writes as "Go For It" again),
+    /// SECOND_GO_FOR_IT, GOTO_LABEL_ON_FAILURE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.second_go_for_it = j.bool("secondGoForIt");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

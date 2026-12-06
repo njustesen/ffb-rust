@@ -226,6 +226,8 @@ impl Step for StepAnimalSavagery {
         obj.insert("playerId".into(), s.player_id.as_deref().into());
         let mut ids: Vec<String> = s.player_ids.iter().cloned().collect();
         ids.sort();
+        // Java `state.playerIds` is a HashSet (`Collectors.toSet()`): written in its iteration order.
+        let ids = ffb_model::util::java_hash_map::java_hash_map_order(ids, |s| s.as_str());
         obj.insert("playerIds".into(), step_json::strings(if ids.is_empty() { None } else { Some(&ids) }));
         obj.insert("thrownPlayerId".into(), s.thrown_player_id.as_deref().into());
         obj.insert("endTurn".into(), s.end_turn.into());
@@ -234,6 +236,25 @@ impl Step for StepAnimalSavagery {
             obj.insert("attackOpponent".into(), attack.into());
         }
         obj.insert("blockDefenderId".into(), s.block_defender_id.as_deref().into());
+    }
+
+    /// Java `initFrom`: AbstractStepWithReRoll's keys, GOTO_LABEL_ON_FAILURE, PLAYER_ID,
+    /// PLAYER_IDS, THROWN_PLAYER_ID, END_TURN, CATCHER_ID, ATTACK_OPPONENT (bb2020),
+    /// BLOCK_DEFENDER_ID — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        let s = &mut self.state;
+        s.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        s.player_id = j.opt_str("playerId");
+        s.player_ids = j.strings("playerIds").unwrap_or_default().into_iter().collect();
+        s.thrown_player_id = j.opt_str("thrownPlayerId");
+        s.end_turn = j.bool("endTurn");
+        s.catcher_id = j.opt_str("catcherId");
+        s.attack_opponent = j.opt_bool("attackOpponent");
+        s.block_defender_id = j.opt_str("blockDefenderId");
     }
 }
 

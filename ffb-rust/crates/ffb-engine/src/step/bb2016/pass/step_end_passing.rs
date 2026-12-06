@@ -102,6 +102,19 @@ impl Step for StepEndPassing {
         obj.insert("dontDropFumble".into(), self.dont_drop_fumble.into());
     }
 
+    /// Java bb2016 `StepEndPassing.initFrom` (:219-...): INTERCEPTOR_ID, CATCHER_ID,
+    /// PASS_ACCURATE, PASS_FUMBLE, END_TURN, END_PLAYER_ACTION, DONT_DROP_FUMBLE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.interceptor_id = j.opt_str("interceptorId");
+        self.catcher_id = j.opt_str("catcherId");
+        self.pass_accurate = j.bool("passAccurate");
+        self.pass_fumble = j.bool("passFumble");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.dont_drop_fumble = j.bool("dontDropFumble");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

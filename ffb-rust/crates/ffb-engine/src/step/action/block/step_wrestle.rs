@@ -63,6 +63,14 @@ impl Step for StepWrestle {
         obj.insert("playerStateOld".into(), crate::step::step_json::player_state(self.old_defender_state));
     }
 
+    /// Java `initFrom` (:77-84): USING_WRESTLE_ATTACKER / _DEFENDER, PLAYER_STATE_OLD.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.using_wrestle_attacker = j.opt_bool("usingWrestleAttacker");
+        self.using_wrestle_defender = j.opt_bool("usingWrestleDefender");
+        self.old_defender_state = j.player_state("playerStateOld");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -95,6 +95,18 @@ impl Step for StepApplyKickoffResult {
         obj.insert("endKickoff".into(), self.end_kickoff.into());
     }
 
+    /// Java bb2016 `StepApplyKickoffResult.initFrom` (:622-...): GOTO_LABEL_ON_END,
+    /// GOTO_LABEL_ON_BLITZ, KICKOFF_RESULT, TOUCHBACK, KICKOFF_BOUNDS (when present), END_KICKOFF.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.goto_label_on_blitz = j.label("gotoLabelOnBlitz");
+        self.kickoff_result = j.opt_str("kickoffResult").and_then(|r| KickoffResult::from_name(&r));
+        self.touchback = j.bool("touchback");
+        self.kickoff_bounds = crate::step::bb2016::json_bounds(obj, "kickoffBounds");
+        self.end_kickoff = j.bool("endKickoff");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -37,6 +37,17 @@ impl Step for StepBloodLust {
         obj.insert("gotoLabelOnFailure".into(), crate::step::step_json::opt_label(self.0.goto_label_on_failure.as_deref()));
     }
 
+    /// Java bb2016 `StepBloodLust.initFrom` (:93-...): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_FAILURE. R5.4c gap: the step keeps no playerIdSingleUseReRoll (written as
+    /// null).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.0.re_rolled_action = action;
+        self.0.re_roll_source = source;
+        self.0.goto_label_on_failure = j.opt_label("gotoLabelOnFailure");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.0.start(game, rng)
     }

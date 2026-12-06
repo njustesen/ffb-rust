@@ -82,6 +82,18 @@ impl Step for StepBlockChainsaw {
         obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
     }
 
+    /// Java `bb2020/block/StepBlockChainsaw.initFrom` (:222-229): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_SUCCESS, GOTO_LABEL_ON_FAILURE, USING_CHAINSAW.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.using_chainsaw = j.bool("usingChainsaw");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -103,6 +103,20 @@ impl Step for StepHailMaryPass {
         obj.insert("passSkillUsed".into(), s.pass_skill_used.into());
     }
 
+    /// Java bb2016 `StepHailMaryPass.initFrom` (:101-...): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_FAILURE, PASS_RESULT, PASS_SKILL_USED. R5.4c gap: the step keeps no
+    /// playerIdSingleUseReRoll (written as null).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        let s = &mut self.state;
+        s.re_rolled_action = action;
+        s.re_roll_source = source;
+        s.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        s.result = crate::step::bb2016::json_pass_result(obj, "passResult").0;
+        s.pass_skill_used = j.bool("passSkillUsed");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

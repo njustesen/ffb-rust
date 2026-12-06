@@ -103,6 +103,23 @@ impl Step for StepEndPassing {
         obj.insert("playerId".into(), self.ball_snatcher_id.as_deref().into());
     }
 
+    /// Java `bb2025.pass.StepEndPassing.initFrom` — the inverse of `json_fields`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.interceptor_id = j.opt_str("interceptorId");
+        self.catcher_id = j.opt_str("catcherId");
+        self.pass_accurate = j.bool("passAccurate");
+        self.pass_fumble = j.bool("passFumble");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.dont_drop_fumble = j.bool("dontDropFumble");
+        self.passing_distance = j.opt_str("passingDistance")
+            .and_then(|d| ffb_model::enums::PassingDistance::from_name(&d));
+        self.bloodlust_action = j.opt_str("playerAction")
+            .and_then(|a| ffb_model::enums::PlayerAction::from_name(&a));
+        self.ball_snatcher_id = j.opt_str("playerId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

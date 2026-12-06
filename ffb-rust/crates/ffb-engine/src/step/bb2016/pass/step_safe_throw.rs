@@ -185,6 +185,18 @@ impl Step for StepSafeThrow {
         obj.insert("interceptorId".into(), self.interceptor_id.as_deref().into());
     }
 
+    /// Java bb2016 `StepSafeThrow.initFrom` (:179-...): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_FAILURE, INTERCEPTOR_ID. R5.4c gap: the step keeps no
+    /// playerIdSingleUseReRoll (written as null).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source.map(ReRollSource::new);
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.interceptor_id = j.opt_str("interceptorId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

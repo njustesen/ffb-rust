@@ -301,6 +301,15 @@ impl Step for StepBlockDodge {
         }
     }
 
+    /// Java `initFrom`: USING_DODGE, OLD_DEFENDER_STATE, ASK_FOR_SKILL (bb2020) — the inverse
+    /// of `json_fields`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.using_dodge = j.opt_bool("usingDodge");
+        self.old_defender_state = j.player_state("oldDefenderState");
+        self.ask_for_skill = j.opt_bool("askForSkill");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

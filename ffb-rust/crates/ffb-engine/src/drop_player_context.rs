@@ -212,6 +212,158 @@ impl SteadyFootingContext {
     }
 }
 
+// ── JSON (FINISH_BACKLOG R5.4: StepSteadyFooting's STEADY_FOOTING_CONTEXT) ──────────────────────
+
+impl VictimStateKey {
+    /// Java `StepParameterKey.name()`.
+    pub fn java_name(self) -> &'static str {
+        match self {
+            VictimStateKey::OldDefenderState => "OLD_DEFENDER_STATE",
+            VictimStateKey::ThrownPlayerState => "THROWN_PLAYER_STATE",
+            VictimStateKey::OldPlayerState => "OLD_PLAYER_STATE",
+            VictimStateKey::KickedPlayerState => "KICKED_PLAYER_STATE",
+        }
+    }
+
+    /// Java `StepParameterKey.valueOf(name)` restricted to the keys Rust models.
+    pub fn from_java_name(name: &str) -> Option<Self> {
+        [VictimStateKey::OldDefenderState, VictimStateKey::ThrownPlayerState,
+         VictimStateKey::OldPlayerState, VictimStateKey::KickedPlayerState]
+            .into_iter().find(|k| k.java_name() == name)
+    }
+}
+
+impl DropPlayerContext {
+    /// Java `DropPlayerContext.toJsonValue` (:179-200).
+    pub fn to_json_value(&self, rules: ffb_model::enums::Rules) -> serde_json::Value {
+        let mut obj = serde_json::Map::new();
+        obj.insert("playerId".into(), self.player_id.as_deref().into());
+        obj.insert("injuryResult".into(),
+            self.injury_result.as_ref().map(|r| r.to_json_value(rules)).unwrap_or(serde_json::Value::Null));
+        obj.insert("endTurn".into(), self.end_turn.into());
+        obj.insert("apothecaryMode".into(), self.apothecary_mode.map(|m| m.name()).into());
+        obj.insert("label".into(), crate::step::step_json::opt_label(self.label.as_deref()));
+        obj.insert("eligibleForSafePairOfHands".into(), self.eligible_for_safe_pair_of_hands.into());
+        obj.insert("requiresArmourBreak".into(), self.requires_armour_break.into());
+        obj.insert("alreadyDropped".into(), self.already_dropped.into());
+        if let Some(key) = self.victim_state_key {
+            obj.insert("stepParameterKey".into(), key.java_name().into());
+        }
+        obj.insert("modifiedInjuryEndsTurn".into(), self.modified_injury_ends_turn.into());
+        obj.insert("endTurnWithoutKnockdown".into(), self.end_turn_without_knockdown.into());
+        if !self.additional_victim_state_keys.is_empty() {
+            obj.insert("stepParameterKeys".into(), serde_json::Value::Array(
+                self.additional_victim_state_keys.iter().map(|k| k.java_name().into()).collect()));
+        }
+        serde_json::Value::Object(obj)
+    }
+
+    /// Java `DropPlayerContext.initFrom` (:149-176).
+    pub fn from_json(rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) -> Self {
+        let j = crate::step::step_json::JsonIn(obj);
+        DropPlayerContext {
+            injury_result: obj.get("injuryResult").and_then(|v| InjuryResult::from_json(rules, v)).map(Box::new),
+            end_turn: j.bool("endTurn"),
+            eligible_for_safe_pair_of_hands: j.bool("eligibleForSafePairOfHands"),
+            requires_armour_break: j.bool("requiresArmourBreak"),
+            already_dropped: j.bool("alreadyDropped"),
+            modified_injury_ends_turn: j.bool("modifiedInjuryEndsTurn"),
+            end_turn_without_knockdown: j.bool("endTurnWithoutKnockdown"),
+            label: j.opt_label("label"),
+            player_id: j.opt_str("playerId"),
+            apothecary_mode: j.opt_str("apothecaryMode").and_then(|m| ApothecaryMode::from_name(&m)),
+            victim_state_key: j.opt_str("stepParameterKey").and_then(|k| VictimStateKey::from_java_name(&k)),
+            additional_victim_state_keys: j.strings("stepParameterKeys").unwrap_or_default().iter()
+                .filter_map(|k| VictimStateKey::from_java_name(k)).collect(),
+        }
+    }
+}
+
+/// Java `DeferredCommandId.getName()` (the enum constant name).
+pub fn deferred_command_java_name(id: crate::step::framework::DeferredCommandId) -> &'static str {
+    use crate::step::framework::DeferredCommandId as D;
+    match id {
+        D::AnimalSavageryCancelAction => "ANIMAL_SAVAGERY_CANCEL_ACTION",
+        D::AnimalSavageryControl => "ANIMAL_SAVAGERY_CONTROL",
+        D::DropPlayer => "DROP_PLAYER",
+        D::DropPlayerFromBomb => "DROP_PLAYER_FROM_BOMB",
+        D::HitPlayerTurnOver | D::HitPlayer => "HIT_PLAYER",
+        D::RightStuff => "RIGHT_STUFF",
+        D::StandUp => "STAND_UP",
+    }
+}
+
+/// A deferred command read back from Java's step JSON whose state the JSON does not carry.
+/// Java's `DeferredCommandFactory.forId` builds such a command with its no-arg constructor
+/// (all fields null/false); the Rust commands with state (DropPlayer, DropPlayerFromBomb,
+/// RightStuff) have no such empty form, so the id is kept and executing it does nothing.
+/// R5.4c gap: Java would run the command on its null fields.
+pub struct DeferredCommandFromJson(pub crate::step::framework::DeferredCommandId);
+
+impl DeferredCommand for DeferredCommandFromJson {
+    fn id(&self) -> crate::step::framework::DeferredCommandId { self.0 }
+    fn execute(&self, _game: &mut Game, _rng: &mut ffb_model::util::rng::GameRng) -> Vec<StepParameter> {
+        Vec::new()
+    }
+}
+
+/// Java `DeferredCommandFactory.forName` (`forId` over the no-arg constructors).
+fn deferred_command_for_java_name(name: &str) -> Option<Arc<dyn DeferredCommand>> {
+    use crate::step::bb2025::command::*;
+    use crate::step::framework::DeferredCommandId as D;
+    Some(match name {
+        "ANIMAL_SAVAGERY_CANCEL_ACTION" => Arc::new(AnimalSavageryCancelActionCommand),
+        "ANIMAL_SAVAGERY_CONTROL" => Arc::new(AnimalSavageryControlCommand),
+        "HIT_PLAYER" => Arc::new(HitPlayerTurnOverCommand),
+        "STAND_UP" => Arc::new(StandingUpCommand),
+        "DROP_PLAYER" => Arc::new(DeferredCommandFromJson(D::DropPlayer)),
+        "DROP_PLAYER_FROM_BOMB" => Arc::new(DeferredCommandFromJson(D::DropPlayerFromBomb)),
+        "RIGHT_STUFF" => Arc::new(DeferredCommandFromJson(D::RightStuff)),
+        _ => return None,
+    })
+}
+
+impl SteadyFootingContext {
+    /// Java `SteadyFootingContext.toJsonValue` (:113-128): DEFERRED_COMMANDS (each command's id
+    /// name), DROP_PLAYER_CONTEXT / INJURY_RESULT / INJURY_TYPE_SERVER ("injuryType") for
+    /// whichever is set.
+    pub fn to_json_value(&self, rules: ffb_model::enums::Rules) -> serde_json::Value {
+        let mut obj = serde_json::Map::new();
+        obj.insert("deferredCommands".into(), serde_json::Value::Array(
+            self.deferred_commands.iter().map(|c| deferred_command_java_name(c.id()).into()).collect()));
+        match &self.inner {
+            SteadyFootingInner::DropPlayer(ctx) => {
+                obj.insert("dropPlayerContext".into(), ctx.to_json_value(rules));
+            }
+            SteadyFootingInner::InjuryResult(r) => {
+                obj.insert("injuryResult".into(), r.to_json_value(rules));
+            }
+            SteadyFootingInner::InjuryTypeName(n) => {
+                obj.insert("injuryType".into(), crate::step::step_json::injury_type(Some(n)));
+            }
+        }
+        serde_json::Value::Object(obj)
+    }
+
+    /// Java `SteadyFootingContext.initFrom` (:90-110). None when the JSON names none of the
+    /// three payloads (Rust's context always holds one).
+    pub fn from_json(rules: ffb_model::enums::Rules, value: &serde_json::Value) -> Option<Self> {
+        let obj = value.as_object()?;
+        let deferred_commands = obj.get("deferredCommands").and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|c| c.as_str().and_then(deferred_command_for_java_name)).collect())
+            .unwrap_or_default();
+        let j = crate::step::step_json::JsonIn(obj);
+        let inner = if let Some(ctx) = obj.get("dropPlayerContext").and_then(|v| v.as_object()) {
+            SteadyFootingInner::DropPlayer(Box::new(DropPlayerContext::from_json(rules, ctx)))
+        } else if let Some(r) = obj.get("injuryResult").and_then(|v| InjuryResult::from_json(rules, v)) {
+            SteadyFootingInner::InjuryResult(Box::new(r))
+        } else {
+            SteadyFootingInner::InjuryTypeName(j.injury_type("injuryType")?)
+        };
+        Some(SteadyFootingContext { inner, deferred_commands })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

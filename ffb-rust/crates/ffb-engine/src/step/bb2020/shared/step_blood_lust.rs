@@ -36,6 +36,12 @@ impl Step for StepBloodLust {
         self.0.json_fields(rules, obj)
     }
 
+    /// Java bb2020.shared.StepBloodLust `initFrom` (:127-...) is textually the bb2025 one: the
+    /// wrapped struct reads the same keys.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.0.init_json_fields(rules, obj)
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.0.start(game, rng)
     }

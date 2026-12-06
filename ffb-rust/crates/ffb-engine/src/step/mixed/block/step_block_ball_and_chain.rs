@@ -98,6 +98,13 @@ impl Step for StepBlockBallAndChain {
         obj.insert("oldDefenderState".into(), crate::step::step_json::player_state(self.old_defender_state));
     }
 
+    /// Java `initFrom`: GOTO_LABEL_ON_PUSHBACK, OLD_DEFENDER_STATE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_pushback = j.label("gotoLabelOnPushback");
+        self.old_defender_state = j.player_state("oldDefenderState");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

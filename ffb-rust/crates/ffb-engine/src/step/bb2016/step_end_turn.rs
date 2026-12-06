@@ -1279,6 +1279,24 @@ impl Step for StepEndTurn {
         obj.insert("turnNr".into(), self.turn_nr.into());
     }
 
+    /// Java bb2016 `StepEndTurn.initFrom` (:684-...): every key `toJsonValue` writes, the five
+    /// Booleans as Java `Boolean`s.
+    fn init_json_fields(&mut self, _rules: Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.touchdown = j.opt_bool("touchdown");
+        self.argue_the_call_choice_home = j.opt_bool("argueTheCallChoiceHome");
+        self.argue_the_call_choice_away = j.opt_bool("argueTheCallChoiceAway");
+        self.bribes_choice_home = j.opt_bool("bribesChoiceHome");
+        self.bribes_choice_away = j.opt_bool("bribesChoiceAway");
+        self.next_sequence_pushed = j.bool("nextSequencePushed");
+        self.remove_used_secret_weapons = j.bool("removeUsedSecretWeapons");
+        self.new_half = j.bool("newHalf");
+        self.end_game = j.bool("endGame");
+        self.within_secret_weapon_handling = j.bool("withinSecretWeaponHandling");
+        self.half = j.i32("half");
+        self.turn_nr = j.i32("turnNr");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let out = self.execute_step(game, rng);
         match self.pending_turn_end.take() {

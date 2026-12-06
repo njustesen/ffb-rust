@@ -42,6 +42,13 @@ impl Step for StepSetDefender {
         obj.insert("ignoreNullValue".into(), self.ignore_null_value.into());
     }
 
+    /// Java `initFrom`: DEFENDER_ID, IGNORE_NULL_VALUE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.defender_id = j.opt_str("defenderId");
+        self.ignore_null_value = j.bool("ignoreNullValue");
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

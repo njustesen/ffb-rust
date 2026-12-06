@@ -301,6 +301,31 @@ impl Step for StepPassBlock {
         }
     }
 
+    /// Java `initFrom` (:313-335): CURRENT_MOVE, GOING_FOR_IT, GOTO_LABEL_ON_END, OLD_TURN_MODE,
+    /// END_TURN, END_PLAYER_ACTION, OLD_PLAYER_STATES. `resume` is present iff OLD_TURN_MODE is
+    /// (Java `fOldTurnMode != null`).
+    /// R5.4c gap: Java's `fOldPlayerStates` is positional (roster order of the opposing team);
+    /// Rust's `resume.old_player_states` is keyed by player id, which needs the game's roster and
+    /// is left empty here (the JSON array itself is kept in `old_player_state_ids`).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.goto_label_on_end = j.label("gotoLabelOnEnd");
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.resume = j.opt_str("oldTurnMode").and_then(|m| TurnMode::from_name(&m)).map(|old_turn_mode| {
+            PassBlockResumeState {
+                old_turn_mode,
+                old_player_states: Vec::new(),
+                current_move: j.i32("currentMove"),
+                going_for_it: j.bool("goingForIt"),
+                end_turn: self.end_turn,
+                end_player_action: self.end_player_action,
+            }
+        });
+        self.old_player_state_ids = obj.get("oldPlayerStates").and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_u64().map(|i| i as u32)).collect());
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }

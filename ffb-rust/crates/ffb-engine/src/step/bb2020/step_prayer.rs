@@ -53,6 +53,16 @@ impl Step for StepPrayer {
         obj.insert("skill".into(), crate::step::step_json::skill(rules, self.selected_skill));
     }
 
+    /// Java bb2020.StepPrayer `initFrom` (:135-...): ROLL, FIRST_RUN, TEAM_ID, PLAYER_ID, SKILL.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.roll = j.i32("roll");
+        self.first_run = j.bool("firstRun");
+        self.team_id = j.opt_str("teamId");
+        self.player_id = j.opt_str("playerId");
+        self.selected_skill = j.skill(rules, "skill");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let out = self.execute_step(game, rng);
         match self.pending_prayer_event.take() {
