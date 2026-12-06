@@ -216,6 +216,21 @@ impl GameState {
         Some(json)
     }
 
+    /// Java: `GameState.toJsonValue(includeLog, logLimit)` (:473-489): without the log when
+    /// `include_log` is false, with only the last `log_limit` logged commands when it is > 0.
+    pub fn to_json_value_with(&self, include_log: bool, log_limit: i32) -> Option<serde_json::Value> {
+        let mut json = self.to_json_value()?;
+        if !include_log {
+            if let Some(o) = json.as_object_mut() { o.remove("gameLog"); }
+        } else if log_limit > 0 {
+            if let Some(array) = json["gameLog"]["commandArray"].as_array_mut() {
+                let start = array.len().saturating_sub(log_limit as usize);
+                array.drain(..start);
+            }
+        }
+        Some(json)
+    }
+
     /// Java: `GameState.initFrom(IFactorySource emptySource, JsonValue jsonValue)` (:515-578) --
     /// the DB load (`DbGamesSerializedQuery`) and the backup load (`ServerRequestLoadReplay`):
     /// the game, its step stack and current step, the pass / blitz / prayer state and active

@@ -361,6 +361,23 @@ impl Game {
     /// Java `Game.setTurnMode(turnMode)`: a no-op for the current mode; otherwise the old
     /// (non-null) mode moves into `lastTurnMode`, which the client shows and several steps
     /// restore from (`setTurnMode(getLastTurnMode())`).
+    /// Java `gameState.setPassState(new PassState())`: every PassState field back to its
+    /// default (GameStateService.resetStepStack; R5.4d2 keeps the PassState on the Game).
+    pub fn reset_pass_state(&mut self) {
+        self.pass_catcher_id = None;
+        self.pass_interceptor_id = None;
+        self.original_bombardier = None;
+        self.pass_skill_used = false;
+        self.interceptor_chosen = false;
+        self.pass_deflection_successful = false;
+        self.allow_move_after_bomb = false;
+        self.pass_result = None;
+        self.pass_thrower_coordinate = None;
+        self.pass_old_turn_mode = None;
+        self.using_blast_it = None;
+        self.throw_two_bombs = None;
+    }
+
     pub fn set_turn_mode(&mut self, turn_mode: TurnMode) {
         let old = if self.turn_mode_null { None } else { Some(self.turn_mode) };
         if old == Some(turn_mode) {

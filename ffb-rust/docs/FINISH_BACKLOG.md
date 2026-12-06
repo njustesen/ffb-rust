@@ -1630,6 +1630,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     validates, refuses while blocked, dispatches, awaits the id and writes `<gameId>`), backup / forcelog /
     loglevel the request processor (R5.6) and a debug log, redeploy and shutdown the process;
     `/gamestate/*` and `/backup/*` mounted; `ClearCache`, `FumbblGameCreated`.
+    12-06: `/gamestate/*` mounted (GET challenge / get / reset, POST set): get answers the game
+    state JSON (cache, else UtilBackup file / DB) with Java's includeLog (bool or log limit),
+    reset is the full `GameStateService.resetStepStack` (stack cleared, the edition's Select
+    pushed and started, new PassState), set reads posted Java JSON into the cache after closing
+    the game's sessions and queues the DB update. Left of `/gamestate`: `result` (FumbblResult,
+    R5.6) and `behaviours` (Java's skill / behaviour class names). `/backup/*` next.
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430).

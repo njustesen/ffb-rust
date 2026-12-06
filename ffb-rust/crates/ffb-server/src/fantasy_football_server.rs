@@ -137,6 +137,25 @@ impl FantasyFootballServer {
             .with_state(admin_state);
         app = app.merge(admin_router);
 
+        // Java: `context.addServlet(new ServletHolder(new GameStateServlet(this)), "/gamestate/*")`
+        // (R5.5b2): challenge / get / reset (GET) and set (POST) over the game cache, the backup
+        // (`FFB_BACKUP_DIR` / `FFB_BACKUP_EXTENSION`, Java BACKUP_DIR / BACKUP_EXTENSION) and the DB.
+        let game_state_route = GameStateRouteState {
+            servlet: Arc::new(Mutex::new(crate::admin::game_state_servlet::GameStateServlet::new())),
+            game_cache: Arc::clone(&self.game_cache),
+            session_manager: Arc::clone(&self.session_manager),
+            db: Arc::clone(&self.db_connection_manager),
+            communication: Arc::clone(&server_comms),
+            admin_password: std::env::var("FFB_ADMIN_PASSWORD").unwrap_or_default(),
+            admin_salt: std::env::var("FFB_ADMIN_SALT").unwrap_or_default(),
+            backup_dir: std::env::var("FFB_BACKUP_DIR").unwrap_or_default(),
+            backup_extension: std::env::var("FFB_BACKUP_EXTENSION").unwrap_or_else(|_| "json".into()),
+        };
+        let game_state_router: Router = Router::new()
+            .route("/gamestate/*command", axum::routing::get(game_state_get_handler).post(game_state_post_handler))
+            .with_state(game_state_route);
+        app = app.merge(game_state_router);
+
         // Java:
         // ```java
         // ServletHolder fileServletHolder = new ServletHolder(new FileServlet(this));
@@ -306,6 +325,128 @@ async fn admin_get_handler(
         xml = xml.replacen("<status>", &format!("<gameId>{id}</gameId><status>"), 1);
     }
     ([(axum::http::header::CONTENT_TYPE, "text/xml; charset=UTF-8")], xml).into_response()
+}
+
+/// What the `/gamestate/*` route needs of the server (Java's `GameStateServlet` holds it).
+#[derive(Clone)]
+struct GameStateRouteState {
+    servlet: Arc<Mutex<crate::admin::game_state_servlet::GameStateServlet>>,
+    game_cache: Arc<Mutex<GameCache>>,
+    session_manager: Arc<Mutex<SessionManager>>,
+    db: Arc<Mutex<DbConnectionManager>>,
+    communication: Arc<ServerCommunication>,
+    admin_password: String,
+    admin_salt: String,
+    backup_dir: String,
+    backup_extension: String,
+}
+
+/// Java `GameStateServlet.doGet` via `/gamestate/*` (:96-135): `challenge` answers the XML
+/// challenge; every other command needs the response to it, then `get` (the game state JSON,
+/// `includeLog` true / false / a log limit), `reset` (GameStateService.resetStepStack), and a
+/// 404 JSON for an unknown method. `result` (FumbblResult, R5.6) and `behaviours` (Java class
+/// names) are not ported and answer 404 as unknown methods.
+async fn game_state_get_handler(
+    axum::extract::State(state): axum::extract::State<GameStateRouteState>,
+    axum::extract::Path(command): axum::extract::Path<String>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    use crate::admin::game_state_servlet::GameStateServlet;
+    if command == GameStateServlet::CHALLENGE {
+        let now = ffb_engine::util::util_server_timer::now_millis();
+        let xml = state.servlet.lock().unwrap().handle_challenge(&state.admin_salt, now);
+        return ([(axum::http::header::CONTENT_TYPE, "text/xml; charset=UTF-8")], xml).into_response();
+    }
+    let response = params.get("response").cloned().unwrap_or_default();
+    if !state.servlet.lock().unwrap().check_response(&response, &state.admin_password) {
+        return ([(axum::http::header::CONTENT_TYPE, "application/json; charset=UTF-8")], String::new()).into_response();
+    }
+    let game_id_string = params.get("gameId").cloned().unwrap_or_default();
+    let game_id = state.servlet.lock().unwrap().parse_game_id(&game_id_string);
+    let not_found = || (axum::http::StatusCode::NOT_FOUND,
+        serde_json::json!({ "message": format!("Game '{game_id}' not found") }).to_string());
+    let (status, body) = match command.as_str() {
+        GameStateServlet::GET => {
+            // Java :174-181: a number is the log limit, anything else Boolean.parseBoolean.
+            let include_string = params.get("includeLog").cloned();
+            let (include, log_limit) = match include_string.as_deref().map(|s| (s, s.parse::<i32>())) {
+                Some((_, Ok(limit))) => (true, limit),
+                Some((s, Err(_))) => (s.eq_ignore_ascii_case("true"), 0),
+                None => (false, 0),
+            };
+            let cached = state.game_cache.lock().unwrap().get_game_state_by_id(game_id)
+                .and_then(|gs| gs.to_json_value_with(include, log_limit));
+            let json = match cached {
+                Some(json) => Some(json),
+                None => {
+                    let db = state.db.lock().unwrap().clone();
+                    crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db)
+                        .await.and_then(|gs| gs.to_json_value_with(include, log_limit))
+                }
+            };
+            match json {
+                Some(json) => (axum::http::StatusCode::OK, json.to_string()),
+                None => not_found(),
+            }
+        }
+        GameStateServlet::RESET => {
+            let mut gc = state.game_cache.lock().unwrap();
+            match gc.get_game_state_by_id_mut(game_id) {
+                Some(gs) => {
+                    let _ = crate::admin::game_state_service::GameStateService::new().reset_step_stack(gs);
+                    (axum::http::StatusCode::OK, serde_json::json!({ "message": format!("Game '{game_id}' reset") }).to_string())
+                }
+                None => (axum::http::StatusCode::NOT_FOUND,
+                    serde_json::json!({ "message": format!("Game '{game_id_string}' not found") }).to_string()),
+            }
+        }
+        _ => (axum::http::StatusCode::NOT_FOUND,
+            serde_json::json!({ "message": format!("method '{command}' not found") }).to_string()),
+    };
+    (status, [(axum::http::header::CONTENT_TYPE, "application/json; charset=UTF-8")], body).into_response()
+}
+
+/// Java `GameStateServlet.doPost` via `/gamestate/*` (:67-93) -> `handleSet` (:193-207): the
+/// posted game state JSON read into a new GameState, its game's sessions closed, the DB update
+/// queued, the game added to the cache; `{"status":"ok"}`.
+async fn game_state_post_handler(
+    axum::extract::State(state): axum::extract::State<GameStateRouteState>,
+    axum::extract::Path(command): axum::extract::Path<String>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    body: String,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    use crate::admin::game_state_servlet::GameStateServlet;
+    let response = params.get("response").cloned().unwrap_or_default();
+    if !state.servlet.lock().unwrap().check_response(&response, &state.admin_password) {
+        return String::new().into_response();
+    }
+    if command != GameStateServlet::SET {
+        return (axum::http::StatusCode::NOT_FOUND,
+            serde_json::json!({ "message": format!("method '{command}' not found") }).to_string()).into_response();
+    }
+    let value: serde_json::Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(e) => return (axum::http::StatusCode::BAD_REQUEST, serde_json::json!({ "message": e.to_string() }).to_string()).into_response(),
+    };
+    let game_id = value["game"]["gameId"].as_i64().unwrap_or(0);
+    let mut game_state = crate::game_state::GameState::new(game_id);
+    if let Err(e) = game_state.init_from(&body) {
+        return (axum::http::StatusCode::BAD_REQUEST, serde_json::json!({ "message": e }).to_string()).into_response();
+    }
+    let sessions = state.session_manager.lock().unwrap().get_sessions_for_game_id(game_id);
+    for session in sessions {
+        state.communication.close(session);
+    }
+    let game = game_state.get_game().cloned();
+    let game_state_json = game_state.to_json_value();
+    if let Some(game) = game {
+        let db = state.db.lock().unwrap().clone();
+        let _ = GameCache::queue_db_update(&db, &game, true, game_state_json).await;
+    }
+    state.game_cache.lock().unwrap().add_game(game_state);
+    serde_json::json!({ "status": "ok" }).to_string().into_response()
 }
 
 /// Java `AdminServlet.handleList` (:578-588): the games of the given status
@@ -557,6 +698,90 @@ mod tests {
     }
 
     /// handleList without a database (or without a status / id to ask for) lists nothing.
+    fn game_state_route(gc: Arc<Mutex<GameCache>>) -> GameStateRouteState {
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        let db = Arc::new(Mutex::new(DbConnectionManager::new()));
+        GameStateRouteState {
+            servlet: Arc::new(Mutex::new(crate::admin::game_state_servlet::GameStateServlet::new())),
+            communication: Arc::new(ServerCommunication::new(Arc::clone(&gc), Arc::clone(&sm), Arc::clone(&db))),
+            game_cache: gc,
+            session_manager: sm,
+            db,
+            admin_password: "5ebe2294ecd0e0f08eab7690d2a6ee69".into(),
+            admin_salt: "salt".into(),
+            backup_dir: String::new(),
+            backup_extension: "json".into(),
+        }
+    }
+
+    async fn body_text(response: axum::response::Response) -> (u16, String) {
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    /// A fresh challenge's response (Java GameStateServlet.checkResponse :301-314).
+    async fn answer(state: &GameStateRouteState) -> std::collections::HashMap<String, String> {
+        use axum::extract::{Path, Query, State};
+        let (_, xml) = body_text(game_state_get_handler(State(state.clone()), Path("challenge".into()),
+            Query(Default::default())).await).await;
+        let challenge = xml.split("<challenge>").nth(1).unwrap().split("</challenge>").next().unwrap().to_string();
+        let mut params = std::collections::HashMap::new();
+        params.insert("response".to_string(), crate::admin::admin_response(&challenge, &state.admin_password).unwrap());
+        params
+    }
+
+    /// Java GameStateServlet `get` (:168-191): the game state JSON, without the log unless
+    /// `includeLog` asks; `set` (:193-207) reads a posted game state into the cache; an unknown
+    /// game is a 404; a wrong response answers nothing.
+    #[tokio::test]
+    async fn the_game_state_route_gets_and_sets_java_game_state_json() {
+        use axum::extract::{Path, Query, State};
+        let gc = Arc::new(Mutex::new(GameCache::new()));
+        let mut gs = crate::game_state::GameState::new(5);
+        gs.start_game(ffb_model::model::team::Team { id: "home".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "away".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        gc.lock().unwrap().add_game(gs);
+        let state = game_state_route(Arc::clone(&gc));
+
+        let mut params = answer(&state).await;
+        params.insert("gameId".into(), "5".into());
+        let (status, body) = body_text(game_state_get_handler(State(state.clone()), Path("get".into()), Query(params)).await).await;
+        assert_eq!(status, 200);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert!(json.get("stepStack").is_some() && json.get("gameLog").is_none(), "{body}");
+
+        let mut params = answer(&state).await;
+        params.insert("gameId".into(), "5".into());
+        params.insert("includeLog".into(), "true".into());
+        let (_, body) = body_text(game_state_get_handler(State(state.clone()), Path("get".into()), Query(params)).await).await;
+        assert!(serde_json::from_str::<serde_json::Value>(&body).unwrap().get("gameLog").is_some());
+
+        let mut params = answer(&state).await;
+        params.insert("gameId".into(), "77".into());
+        let (status, _) = body_text(game_state_get_handler(State(state.clone()), Path("get".into()), Query(params)).await).await;
+        assert_eq!(status, 404);
+
+        let mut wrong = std::collections::HashMap::new();
+        wrong.insert("response".to_string(), "nope".to_string());
+        let (_, body) = body_text(game_state_get_handler(State(state.clone()), Path("get".into()), Query(wrong)).await).await;
+        assert!(body.is_empty());
+
+        // set: a posted game state (game id 9) lands in the cache.
+        let mut other = crate::game_state::GameState::new(9);
+        other.start_game(ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 4);
+        other.get_game_mut().unwrap().id = 9;
+        let posted = other.to_json_value().unwrap().to_string();
+        let params = answer(&state).await;
+        let (status, body) = body_text(game_state_post_handler(State(state.clone()), Path("set".into()),
+            Query(params), posted).await).await;
+        assert_eq!((status, body.as_str()), (200, "{\"status\":\"ok\"}"));
+        assert!(gc.lock().unwrap().get_game_state_by_id(9).is_some());
+    }
+
     #[tokio::test]
     async fn the_admin_list_is_empty_without_a_database() {
         let db = DbConnectionManager::new();

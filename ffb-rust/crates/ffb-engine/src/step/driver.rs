@@ -2034,6 +2034,22 @@ impl DriverGameState {
 
     /// Java: `((EndGame) factory.forName("EndGame")).pushSequence(new EndGame.SequenceParams(gameState, adminMode))`.
     /// Reuses the same `end_game_sequence` helper the in-engine `StepEndTurn` variants push.
+    /// Java `generator.pushSequence(new Select.SequenceParams(gameState, updatePersistence))`
+    /// with the game's edition's Select generator (GameStateService.resetStepStack).
+    pub fn push_select_sequence(&mut self, update_persistence: bool) {
+        let seq = match self.game.rules {
+            Rules::Bb2016 => crate::step::generator::bb2016::select::Select::build_sequence(
+                &crate::step::generator::bb2016::select::SelectParams { update_persistence }),
+            Rules::Bb2020 => crate::step::generator::bb2020::select::Select::build_sequence(
+                &crate::step::generator::bb2020::select::SelectParams {
+                    update_persistence, is_blitz_move: false, block_targets: Vec::new() }),
+            Rules::Bb2025 | Rules::Common => crate::step::generator::bb2025::select::Select::build_sequence(
+                &crate::step::generator::bb2025::select::SelectParams {
+                    update_persistence, is_blitz_move: false, block_targets: Vec::new(), rules: Rules::Bb2025 }),
+        };
+        self.push_sequence(seq);
+    }
+
     pub fn push_end_game_sequence(&mut self, admin_mode: bool) {
         use crate::step::sequences::end_game_sequence_for;
         let rules = self.game.rules;
