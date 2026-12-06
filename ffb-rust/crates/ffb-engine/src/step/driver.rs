@@ -1321,15 +1321,7 @@ impl DriverGameState {
             }
         }
         Self::read_state_json(&mut game, &json);
-        let steps = json["stepStack"]["steps"].as_array().cloned().unwrap_or_default();
-        let mut stack = DriverStepStack::new_with_rules(rules);
-        for step in steps.iter().rev() {
-            stack.push(DriverStepEntry::from_json(rules, step)?);
-        }
-        let mut current = match json.get("currentStep") {
-            Some(step) if !step.is_null() => Some(DriverStepEntry::from_json(rules, step)?),
-            _ => None,
-        };
+        let (mut stack, mut current) = Self::read_steps_json(rules, &json)?;
         // What Java's step JSON does not carry either (Step::unsaved_json), step by step.
         // InjuryContext.fSufferedInjury is not in Java's JSON either (InjuryContext :339-384).
         let carry = |old: &mut DriverStepEntry, new: &mut DriverStepEntry| {
@@ -1354,6 +1346,37 @@ impl DriverGameState {
         self.stack = stack;
         self.current = current;
         Ok(())
+    }
+
+    /// Java `GameState.initFrom` (:515-575) on a fresh GameState (R5.4f, the DB load and the
+    /// backup load): the Game, the GameState keys, the step stack and the current step from
+    /// Java's JSON; the dice from `seed`. No prompt is open: Java re-sends the game state with its
+    /// dialog parameter when a coach rejoins, and the current step takes the answer.
+    pub fn from_json(json: &serde_json::Value, seed: u64) -> Result<Self, String> {
+        let mut game = Game::from_java_json(&json["game"])?;
+        let rules = game.rules;
+        Self::read_state_json(&mut game, json);
+        let (stack, current) = Self::read_steps_json(rules, json)?;
+        let mut gs = DriverGameState::from_game(game, seed);
+        gs.waiting_for_command = current.is_some();
+        gs.stack = stack;
+        gs.current = current;
+        Ok(gs)
+    }
+
+    /// Java `StepStack.initFrom` (top first in `steps`) and `stepFactory.forJsonValue` for the
+    /// current step.
+    fn read_steps_json(rules: Rules, json: &serde_json::Value) -> Result<(DriverStepStack, Option<DriverStepEntry>), String> {
+        let steps = json["stepStack"]["steps"].as_array().cloned().unwrap_or_default();
+        let mut stack = DriverStepStack::new_with_rules(rules);
+        for step in steps.iter().rev() {
+            stack.push(DriverStepEntry::from_json(rules, step)?);
+        }
+        let current = match json.get("currentStep") {
+            Some(step) if !step.is_null() => Some(DriverStepEntry::from_json(rules, step)?),
+            _ => None,
+        };
+        Ok((stack, current))
     }
 
     /// The inverse of `write_state_json` (Java `GameState.initFrom` :515-575, R5.4e).
@@ -2752,6 +2775,19 @@ mod tests {
         assert_eq!(gs.state_hash_str(), hash, "{}", ffb_model::util::state_hash::state_string(&gs.game));
         assert_eq!(gs.step_stack_digest(), digest);
         assert_eq!(format!("{:?}", gs.current_prompt()), prompt);
+    }
+
+    /// R5.4f: Java `GameState.initFrom` (:515-575) on a fresh GameState reads back what
+    /// `toJsonValue` (:473-511) wrote: the same JSON, the same step stack, the same state hash.
+    #[test]
+    fn from_json_builds_the_saved_game_state() {
+        let gs = new_game(3);
+        let json = gs.to_json_value();
+        let loaded = DriverGameState::from_json(&json, 3).expect("load");
+        assert_eq!(loaded.to_json_value(), json);
+        assert_eq!(loaded.step_stack_digest(), gs.step_stack_digest());
+        assert_eq!(loaded.state_hash_str(), gs.state_hash_str());
+        assert!(loaded.current_prompt().is_none(), "a loaded game waits for the coach's command");
     }
 
     /// R5.4d2: Java `PassState.toJsonValue` (:144-161) / `initFrom` (:164-184) over the game's

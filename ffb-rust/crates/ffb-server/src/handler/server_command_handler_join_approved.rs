@@ -55,14 +55,24 @@ impl ServerCommandHandlerJoinApproved {
         NetCommandId::InternalServerJoinApproved
     }
 
-    /// Java: `loadGameStateById(InternalServerCommandJoinApproved)`.
-    ///
-    /// Java falls back to `GameCache.queryFromDb(gameId)` when the game isn't
-    /// cached in memory; the Rust `GameCache` has no persistence layer, so a
-    /// cache miss here simply reports "not found" (there is nothing further
-    /// to query).
-    fn load_game_state_by_id(&self, game_id: i64) -> bool {
-        self.game_cache.lock().unwrap().get_game_state_by_id(game_id).is_some()
+    /// Java: `loadGameStateById(InternalServerCommandJoinApproved)` (:226-248): the cached game,
+    /// else `gameCache.queryFromDb(gameId)`; a game found in the DB is added to the cache and
+    /// `queueDbUpdate(gameState, true)` persists its status (R5.4f).
+    async fn load_game_state_by_id(&self, game_id: i64) -> bool {
+        if self.game_cache.lock().unwrap().get_game_state_by_id(game_id).is_some() {
+            return true;
+        }
+        let db = self.db_connection_manager.lock().unwrap().clone();
+        let Some(loaded) = GameCache::query_from_db(&db, game_id).await.ok().flatten() else {
+            return false;
+        };
+        let game = loaded.get_game().cloned();
+        let game_state_json = loaded.to_json_value();
+        self.game_cache.lock().unwrap().add_game(loaded);
+        if let Some(game) = game {
+            let _ = GameCache::queue_db_update(&db, &game, true, game_state_json).await;
+        }
+        true
     }
 
     /// Java: `handleCommand(ReceivedCommand)`.
@@ -82,7 +92,7 @@ impl ServerCommandHandlerJoinApproved {
 
         if join_approved_command.get_game_id() > 0 {
             game_id = join_approved_command.get_game_id();
-            game_found = self.load_game_state_by_id(game_id);
+            game_found = self.load_game_state_by_id(game_id).await;
         } else if !join_approved_command.get_game_name().is_empty() {
             let game_name = join_approved_command.get_game_name();
             let existing_id = {

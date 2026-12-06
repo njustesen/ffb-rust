@@ -193,8 +193,9 @@ mod tests {
             vampire_lord: false, roster: None, base_icon_path: None, logo_url: None,
             necromancer: false,
         };
-        let backup_game = ffb_model::model::game::Game::new(team("home"), team("away"), ffb_model::enums::Rules::Bb2025);
-        let backup_json = serde_json::to_string(&backup_game).unwrap();
+        // A backup in Java's GameState format (`GameState.toJsonValue`, R5.4f).
+        let backup_json = ffb_engine::step::driver::DriverGameState::new(
+            team("home"), team("away"), ffb_model::enums::Rules::Bb2025, 1).to_json_value().to_string();
 
         let (h, mut rx) = handler_with(Arc::clone(&gc), Ok(backup_json));
         let cmd = InternalServerCommandUploadGame::new_with_conceding(99, Some("teamA".to_string()));

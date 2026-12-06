@@ -321,8 +321,9 @@ pub async fn start_game(
         if let Some(game) = game_state.get_game_mut() {
             game.status = GameStatus::Active;
         }
+        let game_state_json = game_state.to_json_value();
         if let Some(game) = game_state.get_game() {
-            let _ = GameCache::queue_db_update(db, game, true).await;
+            let _ = GameCache::queue_db_update(db, game, true, game_state_json).await;
         }
     }
 

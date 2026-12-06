@@ -337,15 +337,15 @@ impl GameCache {
     ///
     /// `Game` has no `scheduled`/`started`/`finished` date fields (see
     /// `add_team_to_game`'s doc comment), so `DbGamesInfoUpdateParameter`'s corresponding
-    /// fields are left `None`. Serialization (`DbGamesSerializedUpdateParameter`'s gzip
-    /// blob) has no GameState-to-JSON pipeline wired up yet in this crate (see
-    /// `db_games_serialized_update_parameter.rs`'s own doc comment), so an empty blob is
-    /// written when `with_serialization` is true — narrower than Java, but faithfully
-    /// invoking the same two update statements in the same order.
+    /// fields are left `None`. With serialization, the blob is Java's
+    /// `DbGamesSerializedUpdateParameter.gzip()`: `UtilJson.gzip(gameState.toJsonValue())`
+    /// (R5.4f). The caller passes `GameState::to_json_value()` (taken under the cache lock,
+    /// as the update runs after it is released).
     pub async fn queue_db_update(
         db_connection_manager: &DbConnectionManager,
         game: &Game,
         with_serialization: bool,
+        game_state_json: Option<serde_json::Value>,
     ) -> Result<(), DbError> {
         if !db_connection_manager.pool_ready() {
             return Ok(());
@@ -368,7 +368,9 @@ impl GameCache {
         DbGamesInfoUpdate::new().execute(&mut conn, &info_param).await?;
 
         if with_serialization {
-            let ser_param = DbGamesSerializedUpdateParameter::new(game.id as i64);
+            let mut ser_param = DbGamesSerializedUpdateParameter::new(game.id as i64);
+            ser_param.json_length = game_state_json.as_ref().map(|j| j.to_string().chars().count()).unwrap_or(0);
+            ser_param.data = crate::util::util_json_gzip::gzip(game_state_json.as_ref()).unwrap_or_default();
             DbGamesSerializedUpdate::new().execute(&mut conn, &ser_param).await?;
         }
 
@@ -400,15 +402,13 @@ impl GameCache {
         Ok(())
     }
 
-    /// Java: `queryFromDb(long gameId)`.
-    ///
-    /// Java deserializes the gunzipped blob into a full `GameState`; per
-    /// `DbGamesSerializedQuery`'s own documented gap, there is no gunzip-to-GameState
-    /// pipeline in this crate yet, so this returns the raw gzipped blob bytes instead.
+    /// Java: `queryFromDb(long gameId)` -> `DbGamesSerializedQuery.execute`: the blob gunzipped
+    /// (`UtilJson.gunzip`) and read into a new `GameState` (`initFrom`, R5.4f); `None` for no
+    /// row, an empty blob or a blob that does not read back (Java logs and returns null).
     pub async fn query_from_db(
         db_connection_manager: &DbConnectionManager,
         game_id: i64,
-    ) -> Result<Option<Vec<u8>>, DbError> {
+    ) -> Result<Option<GameState>, DbError> {
         if game_id <= 0 {
             return Ok(None);
         }
@@ -418,7 +418,16 @@ impl GameCache {
         let mut conn = db_connection_manager.open_db_connection().await?;
         let result = DbGamesSerializedQuery::new().execute(&mut conn, game_id).await;
         db_connection_manager.close_db_connection(conn).await?;
-        result
+        Ok(result?.and_then(|blob| Self::game_state_from_blob(game_id, &blob)))
+    }
+
+    /// The decode half of `DbGamesSerializedQuery.execute`: gunzip the blob and read the
+    /// GameState from its JSON (Java `new GameState(server).initFrom(source, json)`).
+    pub fn game_state_from_blob(game_id: i64, blob: &[u8]) -> Option<GameState> {
+        let json = crate::util::util_json_gzip::gunzip(blob).ok()??;
+        let mut game_state = GameState::new(game_id);
+        game_state.init_from(&json.to_string()).ok()?;
+        Some(game_state)
     }
 
     /// Java: `queueDbPlayerMarkersUpdate(GameState)`.
@@ -691,7 +700,22 @@ mod tests {
     async fn queue_db_update_without_pool_is_a_noop() {
         let db = DbConnectionManager::new();
         let game = game_with_teams(&[], &[]);
-        assert!(GameCache::queue_db_update(&db, &game, true).await.is_ok());
+        assert!(GameCache::queue_db_update(&db, &game, true, None).await.is_ok());
+    }
+
+    /// Java `DbGamesSerializedUpdateParameter.gzip()` (UtilJson.gzip of toJsonValue) and
+    /// `DbGamesSerializedQuery.execute` (gunzip + GameState.initFrom): a started game's blob
+    /// reads back to the same game state (R5.4f).
+    #[test]
+    fn a_game_state_blob_reads_back_to_the_same_game_state() {
+        let mut gs = GameState::new(7);
+        gs.start_game(game_with_teams(&["h1"], &[]).team_home, game_with_teams(&[], &["a1"]).team_away,
+            ffb_model::enums::Rules::Bb2025, 5);
+        let json = gs.to_json_value().expect("started");
+        let blob = crate::util::util_json_gzip::gzip(Some(&json)).unwrap();
+        let loaded = GameCache::game_state_from_blob(7, &blob).expect("reads back");
+        assert_eq!(loaded.to_json_value().unwrap(), json);
+        assert!(GameCache::game_state_from_blob(7, &[]).is_none());
     }
 
     #[tokio::test]
@@ -709,7 +733,7 @@ mod tests {
     #[tokio::test]
     async fn query_from_db_without_pool_returns_none() {
         let db = DbConnectionManager::new();
-        assert_eq!(GameCache::query_from_db(&db, 42).await.unwrap(), None);
+        assert!(GameCache::query_from_db(&db, 42).await.unwrap().is_none());
     }
 
     #[tokio::test]

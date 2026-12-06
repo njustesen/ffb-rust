@@ -716,6 +716,7 @@ dependencies = [
  "ffb-model",
  "ffb-parity",
  "ffb-protocol",
+ "flate2",
  "log",
  "mysql_async",
  "reqwest",

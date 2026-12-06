@@ -75,12 +75,9 @@ impl ServerCommandHandlerReplay {
     /// }
     /// ```
     ///
-    /// The found-in-cache branch is fully real (Phase AAB): it starts the replay via
-    /// `start_server_replay`. The not-found branch's `GameCache::query_from_db` call is also
-    /// real (Phase AAA/AAB), but per that method's own doc comment it can only return the raw
-    /// gzipped blob bytes (no gunzip-to-`GameState` pipeline exists in this crate), so there is
-    /// no reconstructed `GameState` to `addGame` even when the query succeeds — the game
-    /// remains "not found" from this handler's point of view. The final fallback enqueues a
+    /// The found-in-cache branch starts the replay via `start_server_replay`. Not in the cache,
+    /// `GameCache::query_from_db` reads the game state from its DB blob (R5.4f); found, it is
+    /// added to the cache and replayed as Java does. The final fallback enqueues a
     /// `ServerRequestLoadReplay` (mode `LOAD_GAME`) on the `ServerRequestProcessor` via the
     /// `QueuedServerRequestLoadReplay` adapter Phase AAC built — once the backup service
     /// answers, that adapter re-adds the rehydrated `GameState` to the cache and redispatches
@@ -118,11 +115,27 @@ impl ServerCommandHandlerReplay {
                 );
             }
             None => {
-                // Java: `GameCache.queryFromDb(gameId)` — real call, documented gap on
-                // reconstructing a `GameState` from its result (see doc comment above).
+                // Java :45-51: `gameState = gameCache.queryFromDb(gameId); gameCache.addGame(..)`,
+                // then the replay starts from it (R5.4f).
                 let db = self.db_connection_manager.lock().unwrap().clone();
-                let _blob = GameCache::query_from_db(&db, game_id).await;
-                // Java: `getServer().getRequestProcessor().add(new ServerRequestLoadReplay(...))`.
+                if let Some(loaded) = GameCache::query_from_db(&db, game_id).await.ok().flatten() {
+                    let message = ServerCommandGameState::new(loaded.get_game().cloned()).to_json_value().to_string();
+                    let mut gc = self.game_cache.lock().unwrap();
+                    gc.add_game(loaded);
+                    if let Some(game_state) = gc.get_game_state_by_id(game_id) {
+                        let sm = self.session_manager.lock().unwrap();
+                        start_server_replay(
+                            Some((game_id, message.as_str(), &game_state.game_log)),
+                            cmd.get_replay_to_command_nr(),
+                            Some(session_id),
+                            &sm,
+                            &self.replayer,
+                        );
+                    }
+                    return true;
+                }
+                // Java :53-56: moved out of the db -- `getServer().getRequestProcessor().add(new
+                // ServerRequestLoadReplay(...))`.
                 let request = ServerRequestLoadReplay::new(
                     game_id,
                     cmd.get_replay_to_command_nr(),

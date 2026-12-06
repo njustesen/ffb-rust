@@ -1062,10 +1062,11 @@ impl ServerCommandHandlerFactory {
     /// `gameCache.closeGame(gameId)` once the game's last session is gone.
     async fn apply_socket_closed_effects(&self, effects: crate::handler::server_command_handler_socket_closed::SocketClosedEffects) {
         if let Some(game_id) = effects.queue_db_update {
-            let game = self.game_cache.lock().unwrap().get_game_state_by_id(game_id).and_then(|gs| gs.get_game().cloned());
-            if let Some(game) = game {
+            let game = self.game_cache.lock().unwrap().get_game_state_by_id(game_id)
+                .and_then(|gs| gs.get_game().cloned().map(|g| (g, gs.to_json_value())));
+            if let Some((game, game_state_json)) = game {
                 let db = self.db_connection_manager.lock().unwrap().clone();
-                if let Err(e) = GameCache::queue_db_update(&db, &game, true).await {
+                if let Err(e) = GameCache::queue_db_update(&db, &game, true, game_state_json).await {
                     log::warn!("game {game_id}: queueDbUpdate after a dropped coach failed: {e:?}");
                 }
             }

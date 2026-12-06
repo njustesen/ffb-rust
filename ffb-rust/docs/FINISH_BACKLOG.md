@@ -1575,8 +1575,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       bb2016 0/4 (reaches steps 58-68). Remaining bb2025 differences are the extra passRoll event
       = R5.4d2. Next: bb2016 (scratchpad resume_ab.py: one seed with/without the reload under
       FFB_DRIVE_TRACE + FFB_DICE_TRACE, first differing line).
-  - [ ] **R5.4f DB**: `queue_db_update` writes the gzip of the JSON, `query_from_db` decodes,
+  - [~] **R5.4f DB**: `queue_db_update` writes the gzip of the JSON, `query_from_db` decodes,
     `load_game_state_by_id` reads the DB; DB login; team setups for every team.
+    - [x] **R5.4f1** (12-06): the server GameState writes Java's `toJsonValue()` (the engine's
+      game state + fStatus + the game log, `GameLog::to_json_value` / `init_from` ported) and
+      `init_from` reads Java's format (`DriverGameState::from_json`; it read Rust's serde Game
+      before); `util_json_gzip::gzip` / `gunzip` = Java UtilJson :115-158 (flate2);
+      `queue_db_update` writes the real blob (was empty), `query_from_db` returns the GameState
+      (gunzip + initFrom); `ServerCommandHandlerReplay` replays a DB game (Java :45-51) and
+      `JoinApproved.loadGameStateById` loads, caches and re-queues it (Java :226-248). Tests:
+      gzip round trip, blob -> GameState, GameState JSON round trip, GameLog round trip,
+      `DriverGameState::from_json`.
+    - [ ] **R5.4f2** the file backup (`UtilBackup` load / save in Java's format), DB login, team
+      setups for every team.
 - [ ] **R5.5 Admin.** `/admin`, `/gamestate`, `/backup` servlets mounted (only `/command` and a
   file route are, `fantasy_football_server.rs:117,131`) and complete (`AdminServlet` 186 / 673,
   `GameStateServlet` 73 / 224, `AdminConnector` 78 / 222); internal commands `ClearCache`,

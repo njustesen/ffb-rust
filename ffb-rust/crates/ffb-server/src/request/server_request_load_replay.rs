@@ -278,9 +278,10 @@ mod tests {
         }
     }
 
+    /// A backup in Java's GameState format (`GameState.toJsonValue`, R5.4f).
     fn backup_game_json() -> String {
-        let game = ffb_model::model::game::Game::new(team("home"), team("away"), ffb_model::enums::Rules::Bb2025);
-        serde_json::to_string(&game).unwrap()
+        ffb_engine::step::driver::DriverGameState::new(team("home"), team("away"), ffb_model::enums::Rules::Bb2025, 1)
+            .to_json_value().to_string()
     }
 
     #[test]

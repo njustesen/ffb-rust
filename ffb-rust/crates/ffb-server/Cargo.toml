@@ -21,4 +21,6 @@ thiserror = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
 mysql_async = { workspace = true }
+# Java UtilJson.gzip / gunzip (the serialized game state in the DB, R5.4f)
+flate2 = { version = "1", default-features = false, features = ["zlib"] }
 reqwest = { workspace = true }

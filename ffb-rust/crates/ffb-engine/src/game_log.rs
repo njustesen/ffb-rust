@@ -77,6 +77,28 @@ impl GameLog {
     pub fn size(&self) -> usize {
         self.server_commands.lock().unwrap().len()
     }
+
+    /// Java `GameLog.toJsonValue()` (:102-110): `{"commandArray": [command.toJsonValue(), ...]}`.
+    pub fn to_json_value(&self) -> serde_json::Value {
+        let cmds = self.server_commands.lock().unwrap();
+        let array: Vec<serde_json::Value> = cmds.iter().map(|c| c.to_json_value()).collect();
+        serde_json::json!({ "commandArray": array })
+    }
+
+    /// Java `GameLog.initFrom(source, json)` (:112-121): every command decoded by its
+    /// `netCommandId` (NetCommandFactory.forJsonValue) and `add`ed (replayable ones are kept);
+    /// `rules` is the game's edition (the factory source a model sync's reports need).
+    pub fn init_from(&self, rules: Option<ffb_model::enums::Rules>, json: &serde_json::Value) {
+        self.clear();
+        let Some(array) = json.get("commandArray").and_then(|a| a.as_array()) else { return };
+        for value in array {
+            let id = value.get("netCommandId").and_then(|s| s.as_str())
+                .and_then(ffb_model::enums::NetCommandId::from_name);
+            if let Some(cmd) = id.and_then(|id| AnyServerCommand::from_json_in(rules, id, value)) {
+                self.add(cmd);
+            }
+        }
+    }
 }
 
 impl Default for GameLog {
@@ -177,6 +199,21 @@ mod tests {
         assert_eq!(log.get_last_committed_command_nr(), 0);
         log.set_last_committed_command_nr(9);
         assert_eq!(log.get_last_committed_command_nr(), 9);
+    }
+
+    /// Java `GameLog.toJsonValue` / `initFrom` (:102-121): the command array round-trips.
+    #[test]
+    fn json_round_trip_keeps_the_replayable_commands() {
+        let log = GameLog::new();
+        log.add(replayable_cmd(4));
+        log.add(replayable_cmd(5));
+        let json = log.to_json_value();
+        assert_eq!(json["commandArray"].as_array().map(|a| a.len()), Some(2));
+        let back = GameLog::new();
+        back.init_from(None, &json);
+        let nrs: Vec<i32> = back.get_server_commands().iter().map(|c| c.get_command_nr()).collect();
+        assert_eq!(nrs, vec![4, 5]);
+        assert_eq!(back.to_json_value(), json);
     }
 
     #[test]

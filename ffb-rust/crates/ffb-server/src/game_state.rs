@@ -202,30 +202,35 @@ impl GameState {
         }
     }
 
-    /// Java: `GameState.initFrom(IFactorySource emptySource, JsonValue jsonValue)` — rehydrates
-    /// this `GameState` from a JSON backup blob (used by `ServerRequestLoadReplay.process()`
-    /// when the backup/replay service returns a saved game).
-    ///
-    /// Java's real `initFrom` reconstructs `fCurrentStep`, `fStepStack`, `fGameLog`,
-    /// `passState`, `blitzTurnState`, `prayerState`, and `activeEffects` from a custom
-    /// `IServerJsonOption`-keyed wire format (minimal-json `JsonObject`s), on top of
-    /// `Game.initFrom` for the nested game model. This crate has no `IServerJsonOption`
-    /// equivalent decoder (no step-stack/game-log/pass-state/blitz-turn-state/prayer-state/
-    /// active-effects JSON schema has been ported), so this instead deserializes `json`
-    /// directly into the already-`Serialize`/`Deserialize`-derived `Game` struct (this
-    /// crate's own serde shape, not Java's wire format) via `DriverGameState::from_game`,
-    /// and resets the command counter / game log exactly like Java resets `fCurrentStep`/
-    /// `fStepStack`/`fGameLog` before repopulating them. This closes the same *control-flow*
-    /// shape Java's method has (deserialize -> rehydrate -> reset transient step/log state)
-    /// without claiming wire-format parity with real FUMBBL backup JSON -- matching this
-    /// backup JSON to Java's exact `IServerJsonOption` schema is a separate, much larger
-    /// follow-up (a full step-stack/game-log/pass-state/blitz-turn-state/prayer-state/
-    /// active-effects JSON decoder).
+    /// Java: `GameState.toJsonValue()` (:469-513) = `toJsonValue(includeLog = true, 0)`: the
+    /// engine's game state in Java's JSON (game, step stack, current step, pass / blitz / prayer
+    /// state, active effects), this GameState's `fStatus` and its game log (R5.4f). `None`
+    /// before the game started (Java's would hold the blank pre-join game).
+    pub fn to_json_value(&self) -> Option<serde_json::Value> {
+        let driver = self.driver.as_ref()?;
+        let mut json = driver.to_json_value();
+        if let Some(status) = self.status {
+            json["gameStatus"] = status.name().into();
+        }
+        json["gameLog"] = self.game_log.to_json_value();
+        Some(json)
+    }
+
+    /// Java: `GameState.initFrom(IFactorySource emptySource, JsonValue jsonValue)` (:515-578) --
+    /// the DB load (`DbGamesSerializedQuery`) and the backup load (`ServerRequestLoadReplay`):
+    /// the game, its step stack and current step, the pass / blitz / prayer state and active
+    /// effects (`DriverGameState::from_json`), `fStatus`, and the game log (R5.4f). The command
+    /// counter starts again (Java's generator is the GameState's own, fresh).
     pub fn init_from(&mut self, json: &str) -> Result<(), String> {
-        let game: Game = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        self.driver = Some(DriverGameState::from_game(game, 0));
-        self.command_nr = 0;
+        let value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let driver = DriverGameState::from_json(&value, 0)?;
+        self.status = value.get("gameStatus").and_then(|s| s.as_str()).and_then(GameStatus::from_name);
         self.game_log = GameLog::new();
+        if let Some(log) = value.get("gameLog") {
+            self.game_log.init_from(Some(driver.game.rules), log);
+        }
+        self.driver = Some(driver);
+        self.command_nr = 0;
         Ok(())
     }
 }
@@ -293,16 +298,19 @@ mod tests {
         assert!(!gs.is_started());
     }
 
+    /// Java `GameState.toJsonValue` (:469-513) / `initFrom` (:515-578): a started game saved
+    /// and loaded keeps its game, step stack and JSON.
     #[test]
     fn init_from_round_trips_a_serialized_game() {
         let started = started_game_state();
-        let json = serde_json::to_string(started.get_game().unwrap()).unwrap();
+        let json = started.to_json_value().unwrap();
 
         let mut restored = GameState::new(1);
-        restored.init_from(&json).unwrap();
+        restored.init_from(&json.to_string()).unwrap();
 
         assert!(restored.is_started());
         assert_eq!(restored.get_game().unwrap().team_home.id, started.get_game().unwrap().team_home.id);
+        assert_eq!(restored.to_json_value().unwrap(), json);
     }
 
     #[test]
@@ -310,7 +318,7 @@ mod tests {
         let mut gs = started_game_state();
         gs.generate_command_nr();
         gs.generate_command_nr();
-        let json = serde_json::to_string(gs.get_game().unwrap()).unwrap();
+        let json = gs.to_json_value().unwrap().to_string();
 
         gs.init_from(&json).unwrap();
 
