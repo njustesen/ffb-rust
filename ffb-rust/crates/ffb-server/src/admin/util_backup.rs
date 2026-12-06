@@ -1,13 +1,13 @@
 /// 1:1 translation of com.fumbbl.ffb.server.admin.UtilBackup.
 /// Static utility for saving and loading game state backups (file, DB, S3).
 ///
-/// Java gzips the JSON payload (`UtilJson.gzip`/`UtilJson.gunzip`) and additionally falls back
-/// to a DB query and an S3 bucket if the file-system backup is missing. No gzip crate, DB layer,
-/// or S3 client is wired into this workspace yet, so this ports the pure path-calculation logic
-/// exactly and does file-system-only save/load with plain (uncompressed) JSON.
-use ffb_model::model::game::Game;
-use serde::de::DeserializeOwned;
-use serde::Serialize;
+/// The file holds `UtilJson.gzip(gameState.toJsonValue())` and is read back by gunzip +
+/// `GameState.initFrom` (R5.4f2). `loadGameState` falls back to the DB (`queryFromDb`); the
+/// S3 bucket fallback (`loadFromS3`) needs an AWS client this workspace does not have.
+use crate::db::db_connection_manager::DbConnectionManager;
+use crate::game_cache::GameCache;
+use crate::game_state::GameState;
+use crate::util::util_json_gzip;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -44,29 +44,25 @@ impl UtilBackup {
         Some(Path::new(backup_dir).join(relative))
     }
 
-    /// Serializes `game_state` to JSON and writes it to the backup file under `backup_dir`.
-    /// Generic over the serialized payload so callers can pass either a full `Game` or (in
-    /// tests) a lightweight stand-in without needing to construct a complete `Team`/`Game`.
-    pub fn save<T: Serialize>(
-        game_state: &T,
-        backup_dir: &str,
-        backup_extension: &str,
-        game_id: i64,
-    ) -> Result<bool, String> {
-        let backup_file = match Self::find_backup_file(backup_dir, game_id, backup_extension) {
+    /// Java `save(GameState)` (:54-69): `mkdirs` the folder and write
+    /// `UtilJson.gzip(gameState.toJsonValue())`; false for no game state or a failed write.
+    pub fn save(game_state: &GameState, backup_dir: &str, backup_extension: &str) -> Result<bool, String> {
+        let backup_file = match Self::find_backup_file(backup_dir, game_state.get_id(), backup_extension) {
             Some(path) => path,
             None => return Ok(false),
         };
+        let Some(json) = game_state.to_json_value() else { return Ok(false) };
         if let Some(parent) = backup_file.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let json = serde_json::to_vec(game_state).map_err(|e| e.to_string())?;
+        let gzipped = util_json_gzip::gzip(Some(&json))?;
         let mut file = std::fs::File::create(&backup_file).map_err(|e| e.to_string())?;
-        file.write_all(&json).map_err(|e| e.to_string())?;
+        file.write_all(&gzipped).map_err(|e| e.to_string())?;
         Ok(true)
     }
 
-    /// Reads the raw backup bytes from the backup file (plain JSON, not gzip — see module docs).
+    /// Java `loadAsGzip(server, gameId)` (:71-88): the backup file's bytes, `None` when there
+    /// is none.
     pub fn load_as_gzip(backup_dir: &str, backup_extension: &str, game_id: i64) -> Result<Option<Vec<u8>>, String> {
         let backup_file = match Self::find_backup_file(backup_dir, game_id, backup_extension) {
             Some(path) => path,
@@ -78,37 +74,42 @@ impl UtilBackup {
         std::fs::read(&backup_file).map(Some).map_err(|e| e.to_string())
     }
 
-    /// Loads a `Game` from the file-system backup. Java additionally falls back to a DB query
-    /// and an S3 bucket lookup when the file is missing; neither exists in this crate yet.
-    pub fn load_game_state(backup_dir: &str, backup_extension: &str, game_id: i64) -> Result<Option<Game>, String> {
-        Self::load_as::<Game>(backup_dir, backup_extension, game_id)
+    /// Java `load(server, gameId)` (:90-108): gunzip the file and read a new GameState from it.
+    pub fn load(backup_dir: &str, backup_extension: &str, game_id: i64) -> Option<GameState> {
+        let gzipped = Self::load_as_gzip(backup_dir, backup_extension, game_id).ok()??;
+        GameCache::game_state_from_blob(game_id, &gzipped)
     }
 
-    /// Generic counterpart to [`Self::load_game_state`] used by tests.
-    pub fn load_as<T: DeserializeOwned>(
+    /// Java `loadGameState(gameId, server)` (:110-129): the file system, else the DB
+    /// (`queryFromDb`); the S3 fallback is not ported (no AWS client).
+    pub async fn load_game_state(
         backup_dir: &str,
         backup_extension: &str,
         game_id: i64,
-    ) -> Result<Option<T>, String> {
-        match Self::load_as_gzip(backup_dir, backup_extension, game_id)? {
-            Some(bytes) => {
-                let value: T = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                Ok(Some(value))
-            }
-            None => Ok(None),
+        db_connection_manager: &DbConnectionManager,
+    ) -> Option<GameState> {
+        if let Some(game_state) = Self::load(backup_dir, backup_extension, game_id) {
+            log::warn!("game {game_id}: Replay loaded from file system.");
+            return Some(game_state);
         }
+        let game_state = GameCache::query_from_db(db_connection_manager, game_id).await.ok().flatten();
+        if game_state.is_some() {
+            log::warn!("game {game_id}: Replay loaded from database.");
+        }
+        game_state
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde::{Deserialize, Serialize};
 
-    #[derive(Serialize, Deserialize, PartialEq, Debug)]
-    struct FakeGameState {
-        id: i64,
-        half: i32,
+    pub(crate) fn started_game_state(id: i64) -> GameState {
+        let mut gs = GameState::new(id);
+        gs.start_game(ffb_model::model::team::Team { id: "home".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "away".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        gs
     }
 
     #[test]
@@ -123,25 +124,26 @@ mod tests {
         assert_eq!(path, "0/0/0/0/42.json");
     }
 
+    /// Java `save` (:54-69) writes the gzip of `toJsonValue()`; `load` (:90-108) reads the same
+    /// game state back.
     #[test]
     fn save_and_load_round_trip() {
         let dir = std::env::temp_dir().join(format!("ffb_backup_test_{}", std::process::id()));
         let dir_str = dir.to_string_lossy().to_string();
-        let state = FakeGameState { id: 999, half: 2 };
+        let state = started_game_state(999);
 
-        let saved = UtilBackup::save(&state, &dir_str, "json", 999).unwrap();
-        assert!(saved);
-
-        let loaded: FakeGameState = UtilBackup::load_as(&dir_str, "json", 999).unwrap().unwrap();
-        assert_eq!(loaded, state);
+        assert!(UtilBackup::save(&state, &dir_str, "json").unwrap());
+        let bytes = UtilBackup::load_as_gzip(&dir_str, "json", 999).unwrap().unwrap();
+        assert_eq!(&bytes[..2], &[0x1f, 0x8b], "the file is a GZIP stream");
+        let loaded = UtilBackup::load(&dir_str, "json", 999).expect("reads back");
+        assert_eq!(loaded.to_json_value(), state.to_json_value());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn load_game_state_missing_file_returns_none() {
+    fn load_missing_file_returns_none() {
         let dir = std::env::temp_dir().join("ffb_backup_test_missing");
-        let result = UtilBackup::load_game_state(&dir.to_string_lossy(), "json", 123456).unwrap();
-        assert!(result.is_none());
+        assert!(UtilBackup::load(&dir.to_string_lossy(), "json", 123456).is_none());
     }
 }

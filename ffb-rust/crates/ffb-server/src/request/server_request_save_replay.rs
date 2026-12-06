@@ -22,18 +22,18 @@ impl ServerRequestSaveReplay {
         self.request_url = url;
     }
 
-    /// Backs up `game_state_payload` (serialized to JSON, see
-    /// `crate::admin::util_backup::UtilBackup::save`) under `backup_dir`. On success, Java also
-    /// flips the game's status to `BACKUPED`, queues DB updates, and enqueues a
-    /// `ServerRequestLoadReplay(DELETE_GAME)` follow-up request; that cache/DB/queue plumbing
-    /// does not exist here, so the caller is expected to do that with the returned `bool`.
-    pub fn process<T: serde::Serialize>(
+    /// Backs up `game_state` (`UtilBackup.save`: the gzip of its `toJsonValue()`) under
+    /// `backup_dir`. On success, Java also flips the game's status to `BACKUPED`, queues DB
+    /// updates, and enqueues a `ServerRequestLoadReplay(DELETE_GAME)` follow-up request; that
+    /// cache/DB/queue plumbing does not exist here, so the caller is expected to do that with
+    /// the returned `bool`.
+    pub fn process(
         &self,
-        game_state_payload: &T,
+        game_state: &crate::game_state::GameState,
         backup_dir: &str,
         backup_extension: &str,
     ) -> Result<bool, String> {
-        crate::admin::util_backup::UtilBackup::save(game_state_payload, backup_dir, backup_extension, self.game_id)
+        crate::admin::util_backup::UtilBackup::save(game_state, backup_dir, backup_extension)
     }
 }
 
@@ -41,9 +41,12 @@ impl ServerRequestSaveReplay {
 mod tests {
     use super::*;
 
-    #[derive(serde::Serialize)]
-    struct FakeGameState {
-        half: i32,
+    fn started_game_state(id: i64) -> crate::game_state::GameState {
+        let mut gs = crate::game_state::GameState::new(id);
+        gs.start_game(ffb_model::model::team::Team { id: "home".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "away".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        gs
     }
 
     #[test]
@@ -51,7 +54,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ffb_save_replay_test_{}", std::process::id()));
         let dir_str = dir.to_string_lossy().to_string();
         let r = ServerRequestSaveReplay::new(42);
-        let backed_up = r.process(&FakeGameState { half: 1 }, &dir_str, "json").unwrap();
+        let backed_up = r.process(&started_game_state(42), &dir_str, "json").unwrap();
         assert!(backed_up);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -59,7 +62,7 @@ mod tests {
     #[test]
     fn process_with_empty_backup_dir_does_nothing() {
         let r = ServerRequestSaveReplay::new(42);
-        let backed_up = r.process(&FakeGameState { half: 1 }, "", "json").unwrap();
+        let backed_up = r.process(&started_game_state(42), "", "json").unwrap();
         assert!(!backed_up);
     }
 }
