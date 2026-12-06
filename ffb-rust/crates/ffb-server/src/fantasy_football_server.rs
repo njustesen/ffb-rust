@@ -333,6 +333,15 @@ async fn admin_get_handler(
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
+    if command == crate::admin::admin_servlet::AdminServlet::LOGFILE {
+        // Java doGet (:156, :176, :212): a plain response; a wrong response writes nothing.
+        let response = params.get(crate::admin::admin_servlet::AdminServlet::PARAMETER_RESPONSE).cloned().unwrap_or_default();
+        if !state.servlet.lock().unwrap().check_response(&response, &state.admin_password) {
+            return String::new().into_response();
+        }
+        let game_id_string = params.get(crate::admin::admin_servlet::AdminServlet::PARAMETER_GAME_ID).cloned().unwrap_or_default();
+        return admin_logfile_response(state.debug_log.as_deref(), &game_id_string);
+    }
     let now = ffb_engine::util::util_server_timer::now_millis();
     let blocking = state.game_cache.lock().unwrap().is_blocking_new_games();
     let cache_view = if command == crate::admin::admin_servlet::AdminServlet::CACHE {
@@ -379,6 +388,62 @@ async fn admin_get_handler(
         xml = xml.replacen("<status>", &format!("<gameId>{id}</gameId><status>"), 1);
     }
     ([(axum::http::header::CONTENT_TYPE, "text/xml; charset=UTF-8")], xml).into_response()
+}
+
+/// Java `AdminServlet.handleLogfile` (:252-338): the game's log files (DebugLog.getLogFiles),
+/// each list in folder-number order (FolderComparator); none is a 404, a bad game id a 400
+/// (`setError`, plain text). Otherwise an attachment named after the first zipped file (else
+/// the first plain one): the zipped files' bytes one after another, then the plain files'
+/// lines in one gzip stream. (Java's `getLogFiles` map is empty without log folders and its
+/// `files.get(...)` then null; here that is "no files". Without a DebugLog at all, Java's
+/// server would not have started.)
+fn admin_logfile_response(debug_log: Option<&crate::debug_log::DebugLog>, game_id_string: &str) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    use crate::debug_log::DebugLog;
+    let plain_error = |code: axum::http::StatusCode, text: String| {
+        (code, [(axum::http::header::CONTENT_TYPE, "text/plain")], text).into_response()
+    };
+    let game_id = game_id_string.parse::<i64>().unwrap_or(0);
+    if game_id <= 0 {
+        return plain_error(axum::http::StatusCode::BAD_REQUEST, format!("Invalid game id: {game_id_string}"));
+    }
+    let mut files = debug_log.map(|log| log.get_log_files(game_id)).unwrap_or_default();
+    let folder_number = |p: &std::path::PathBuf| p.parent().and_then(|d| d.file_name())
+        .and_then(|n| n.to_str()).and_then(|n| n.parse::<i32>().ok()).unwrap_or(0);
+    let mut plain_files = files.remove(DebugLog::GAME_LOG_SUFFIX).unwrap_or_default();
+    let mut zipped_files = files.remove(DebugLog::GZ_SUFFIX).unwrap_or_default();
+    if plain_files.is_empty() && zipped_files.is_empty() {
+        return plain_error(axum::http::StatusCode::NOT_FOUND, format!("Logfiles do not exist for game id{game_id}"));
+    }
+    zipped_files.sort_by_key(folder_number);
+    plain_files.sort_by_key(folder_number);
+    let first = zipped_files.first().or(plain_files.first()).unwrap();
+    let filename = first.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let mut body: Vec<u8> = Vec::new();
+    for zipped_file in &zipped_files {
+        match std::fs::read(zipped_file) {
+            Ok(bytes) => body.extend_from_slice(&bytes),
+            Err(_) => return plain_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Error reading {}", zipped_file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())),
+        }
+    }
+    if !plain_files.is_empty() {
+        use std::io::{BufRead, Write};
+        let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        for plain_file in &plain_files {
+            let Ok(file) = std::fs::File::open(plain_file) else {
+                return plain_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Error reading {}", plain_file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+            };
+            for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+                let _ = writeln!(out, "{line}");
+            }
+        }
+        body.extend_from_slice(&out.finish().unwrap_or_default());
+    }
+    (axum::http::StatusCode::OK,
+        [(axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename={filename}"))],
+        body).into_response()
 }
 
 /// Java `getRequestProcessor().add(new ServerRequestSaveReplay(gameId))` (BackupServlet save,
@@ -999,6 +1064,30 @@ mod tests {
         let (_, body) = body_text(backup_get_handler(State(state.clone()), Path("load".into()),
             Query(none), no_headers()).await).await;
         assert!(body.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Java AdminServlet.handleLogfile (:252-338): a zipped and a plain log of the game come
+    /// back as one gzip body named after the zipped file; no logs is a 404, a bad id a 400.
+    #[tokio::test]
+    async fn the_admin_logfile_answers_the_games_logs() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("ffb_admin_logfile_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = crate::debug_log::DebugLog::new(dir.join("server.log"), dir.clone(), 3, true);
+        log.log(3, 1234, "first");
+        log.close_resources(1234);
+        log.log(3, 1234, "second");
+        let response = admin_logfile_response(Some(&log), "1234");
+        assert_eq!(response.status().as_u16(), 200);
+        assert_eq!(response.headers().get(axum::http::header::CONTENT_DISPOSITION).unwrap(),
+            "attachment; filename=game_1234.log.gz");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let mut text = String::new();
+        flate2::read::MultiGzDecoder::new(&bytes[..]).read_to_string(&mut text).unwrap();
+        assert!(text.contains(" 00001234 ---- first") && text.contains(" 00001234 ---- second"), "{text}");
+        assert_eq!(admin_logfile_response(Some(&log), "99").status().as_u16(), 404);
+        assert_eq!(admin_logfile_response(Some(&log), "x").status().as_u16(), 400);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
