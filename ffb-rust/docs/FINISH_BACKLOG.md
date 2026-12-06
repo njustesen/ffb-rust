@@ -114,8 +114,9 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    Java's JSON at every decision, `FFB_RESUME_CHECK=1`, plays on as the original: 24/24 on six
    rosters + the smoke in all three editions), R5.4d2 (Java's PassState on the Game;
    `gamestate_check` OK on 12 games), R5.4f (DB / backup / team setups in Java's format).
-   12-06: `/gamestate/*` and `/backup/*` mounted (R5.5b2). **Next concrete step:** R5.5b3 (the
-   games-info status column as Java), `/admin/backup`, then R5.7b, R5.6.
+   12-06: `/gamestate/*` and `/backup/*` mounted (R5.5b2), R5.5b3 (one game status) closed.
+   **Next concrete step:** `/admin/backup` (ServerRequestSaveReplay via the admin effects),
+   then R5.7b, R5.6.
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
 ## Decisions (user)
@@ -1644,6 +1645,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     (the same request, via the admin effects). Found on the way (own item R5.5b3):
     `queue_db_update` writes `game.status.name()` where Java's DbGamesInfoUpdateParameter:51
     writes `gameState.getStatus().getTypeString()` (" " when null).
+  - [x] **R5.5b3 One game status, as Java's GameState.fStatus** (12-06). Rust held two:
+    `GameState.status` (socket closed PAUSED, replay REPLAYING) and `Game.status` (the engine's
+    start / end, UtilServerStartGame's PAUSED check), so a game paused by a closed socket never
+    resumed as paused, and the games-info row wrote `name()` where Java writes the type string
+    that DbAdminListByStatusQuery asks for (no game was ever found by status). Now
+    `GameState::get_status / set_status` are the game's status; the info row writes the type
+    string; the admin list reads it back with `GameStatus::from_type_string` (Java
+    GameStatusFactory.forTypeString). Tests: the status column, set_status on the game and in
+    the JSON, forTypeString.
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430).

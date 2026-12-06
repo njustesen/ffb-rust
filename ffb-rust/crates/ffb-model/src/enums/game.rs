@@ -60,6 +60,18 @@ impl GameStatus {
             _ => None,
         }
     }
+
+    /// Java `GameStatusFactory.forTypeString`: the status whose type string (the DB column) is
+    /// `type_string`.
+    pub fn from_type_string(type_string: &str) -> Option<GameStatus> {
+        [
+            GameStatus::Scheduled, GameStatus::Starting, GameStatus::Active, GameStatus::Paused,
+            GameStatus::Finished, GameStatus::Uploaded, GameStatus::Backuped, GameStatus::Loading,
+            GameStatus::Replaying,
+        ]
+        .into_iter()
+        .find(|s| s.type_string() == type_string)
+    }
 }
 
 #[cfg(test)]
@@ -77,6 +89,16 @@ mod tests {
         for s in ALL {
             assert_eq!(GameStatus::from_name(s.name()), Some(s));
         }
+    }
+
+    /// Java GameStatusFactory.forTypeString: each status found by its type string, nothing for
+    /// an unknown one.
+    #[test]
+    fn game_status_all_values_found_by_type_string() {
+        for s in ALL {
+            assert_eq!(GameStatus::from_type_string(s.type_string()), Some(s));
+        }
+        assert_eq!(GameStatus::from_type_string("X"), None);
     }
 
     #[test]

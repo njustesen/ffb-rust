@@ -63,10 +63,6 @@ impl ServerRequestSaveReplay {
                 if gs.init_from(&json.to_string()).is_err() {
                     return true;
                 }
-                gs.set_status(ffb_model::enums::GameStatus::Backuped);
-                if let Some(game) = gs.get_game_mut() {
-                    game.status = ffb_model::enums::GameStatus::Backuped;
-                }
                 gs
             }
             None => {
@@ -100,9 +96,6 @@ impl ServerRequestSaveReplay {
             return None;
         }
         game_state.set_status(ffb_model::enums::GameStatus::Backuped);
-        if let Some(game) = game_state.get_game_mut() {
-            game.status = ffb_model::enums::GameStatus::Backuped;
-        }
         game_state.to_json_value()
     }
 }

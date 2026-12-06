@@ -101,7 +101,9 @@ impl DbAdminListByIdQuery {
             entry.team_away_name = team_away_name;
             entry.half = half;
             entry.turn = turn;
-            entry.status = status;
+            // Java: `GameStatusFactory.forTypeString`; the entry writes the status's name.
+            entry.status = ffb_model::enums::GameStatus::from_type_string(&status)
+                .map(|s| s.name().to_string()).unwrap_or_default();
             entry.test_mode = test_mode;
             entry
         })

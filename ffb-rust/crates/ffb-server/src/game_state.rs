@@ -38,11 +38,6 @@ pub struct GameState {
     command_nr: i64,
     /// Java: `fGameLog` — the replayable server command log for this game.
     pub game_log: GameLog,
-    /// Java: `fStatus` — the server-side `GameState`'s own lifecycle status
-    /// (distinct from `Game.status`; Java's field has no explicit
-    /// constructor initializer, so it defaults to `null` — modeled here as
-    /// `None`).
-    status: Option<GameStatus>,
     /// Java: `fGame` before the game starts -- `new GameState(server)` always holds a blank
     /// `Game` that `GameCache.addTeamToGame` fills at join. Moved into the engine driver by
     /// `start_joined_game`; `get_game` reads the driver's game from then on.
@@ -66,7 +61,6 @@ impl GameState {
             game_id,
             command_nr: 0,
             game_log: GameLog::new(),
-            status: None,
             pending_game: new_server_game(),
             synced: None,
             reports_sent: 0,
@@ -98,11 +92,17 @@ impl GameState {
     /// Java: `getId()`
     pub fn get_id(&self) -> i64 { self.game_id }
 
-    /// Java: `getStatus()`.
-    pub fn get_status(&self) -> Option<GameStatus> { self.status }
+    /// Java: `getStatus()`. The status lives on the game (`Game::status`), which the engine's
+    /// StepInitStartGame / StepEndGame set as Java's set this GameState's `fStatus`; Java's
+    /// GameCache sets it at creation (:225-228), so it is never null.
+    pub fn get_status(&self) -> Option<GameStatus> { self.get_game().map(|g| g.status) }
 
     /// Java: `setStatus(GameStatus)`.
-    pub fn set_status(&mut self, status: GameStatus) { self.status = Some(status); }
+    pub fn set_status(&mut self, status: GameStatus) {
+        if let Some(game) = self.get_game_mut() {
+            game.status = status;
+        }
+    }
 
     /// Java: `getGame()`
     pub fn get_game(&self) -> Option<&Game> {
@@ -209,9 +209,6 @@ impl GameState {
     pub fn to_json_value(&self) -> Option<serde_json::Value> {
         let driver = self.driver.as_ref()?;
         let mut json = driver.to_json_value();
-        if let Some(status) = self.status {
-            json["gameStatus"] = status.name().into();
-        }
         json["gameLog"] = self.game_log.to_json_value();
         Some(json)
     }
@@ -238,8 +235,8 @@ impl GameState {
     /// counter starts again (Java's generator is the GameState's own, fresh).
     pub fn init_from(&mut self, json: &str) -> Result<(), String> {
         let value: serde_json::Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        // `gameStatus` is read onto the game by the driver (read_state_json).
         let driver = DriverGameState::from_json(&value, 0)?;
-        self.status = value.get("gameStatus").and_then(|s| s.as_str()).and_then(GameStatus::from_name);
         self.game_log = GameLog::new();
         if let Some(log) = value.get("gameLog") {
             self.game_log.init_from(Some(driver.game.rules), log);
@@ -253,6 +250,20 @@ impl GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java GameState has one `fStatus`: ServerCommandHandlerSocketClosed:85 sets PAUSED and
+    /// UtilServerStartGame:153 reads it back to resume, so set_status is what the game shows.
+    #[test]
+    fn set_status_is_the_games_status() {
+        let mut gs = GameState::new(1);
+        gs.set_status(GameStatus::Scheduled);
+        assert_eq!(gs.get_game().unwrap().status, GameStatus::Scheduled);
+        gs.start_game(empty_team("h"), empty_team("a"), Rules::Bb2025, 3);
+        gs.set_status(GameStatus::Paused);
+        assert_eq!(gs.get_game().unwrap().status, GameStatus::Paused);
+        assert_eq!(gs.get_status(), Some(GameStatus::Paused));
+        assert_eq!(gs.to_json_value().unwrap()["gameStatus"], "paused");
+    }
 
     #[test]
     fn generate_command_nr_increments() {

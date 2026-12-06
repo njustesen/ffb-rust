@@ -351,20 +351,7 @@ impl GameCache {
             return Ok(());
         }
         let mut conn = db_connection_manager.open_db_connection().await?;
-
-        let mut info_param = DbGamesInfoUpdateParameter::new(game.id as i64);
-        info_param.coach_home = game.team_home.coach.clone();
-        info_param.team_home_id = game.team_home.id.clone();
-        info_param.team_home_name = game.team_home.name.clone();
-        info_param.coach_away = game.team_away.coach.clone();
-        info_param.team_away_id = game.team_away.id.clone();
-        info_param.team_away_name = game.team_away.name.clone();
-        info_param.half = game.half as i8;
-        info_param.turn = game.turn_data_home.turn_nr as i8;
-        info_param.home_playing = game.home_playing;
-        info_param.status = game.status.name().to_string();
-        info_param.testing = game.testing;
-        info_param.admin_mode = game.admin_mode;
+        let info_param = Self::games_info_update_parameter(game);
         DbGamesInfoUpdate::new().execute(&mut conn, &info_param).await?;
 
         if with_serialization {
@@ -376,6 +363,25 @@ impl GameCache {
 
         db_connection_manager.close_db_connection(conn).await?;
         Ok(())
+    }
+
+    /// Java `new DbGamesInfoUpdateParameter(gameState)` (:38-60).
+    pub fn games_info_update_parameter(game: &Game) -> DbGamesInfoUpdateParameter {
+        let mut info_param = DbGamesInfoUpdateParameter::new(game.id as i64);
+        info_param.coach_home = game.team_home.coach.clone();
+        info_param.team_home_id = game.team_home.id.clone();
+        info_param.team_home_name = game.team_home.name.clone();
+        info_param.coach_away = game.team_away.coach.clone();
+        info_param.team_away_id = game.team_away.id.clone();
+        info_param.team_away_name = game.team_away.name.clone();
+        info_param.half = game.half as i8;
+        info_param.turn = game.turn_data_home.turn_nr as i8;
+        info_param.home_playing = game.home_playing;
+        // Java DbGamesInfoUpdateParameter:51: the GameState's status by its type string.
+        info_param.status = game.status.type_string().to_string();
+        info_param.testing = game.testing;
+        info_param.admin_mode = game.admin_mode;
+        info_param
     }
 
     /// Java: `queueDbDelete(long gameStateId, boolean withGamesInfo)`.
@@ -702,6 +708,15 @@ mod tests {
         );
         assert_eq!(cache.close_game(0, &session_manager, &communication), None);
         assert_eq!(cache.close_game(42, &session_manager, &communication), None);
+    }
+
+    /// Java DbGamesInfoUpdateParameter:51: the status column holds the status's type string
+    /// ("B" for BACKUPED, Java GameStatus), which DbAdminListByStatusQuery:63 asks for.
+    #[test]
+    fn the_games_info_status_is_the_type_string() {
+        let mut game = game_with_teams(&[], &[]);
+        game.status = ffb_model::enums::GameStatus::Backuped;
+        assert_eq!(GameCache::games_info_update_parameter(&game).status, "B");
     }
 
     #[tokio::test]
