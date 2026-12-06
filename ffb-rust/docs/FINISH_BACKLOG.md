@@ -1545,7 +1545,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     write sites (StepPass, StepHailMaryPass, StepIntercept, StepDispatchPassing, PassBehaviour,
     the bomb steps) into a Game-level PassState. Seen: bb2020 human seeds 1006517-1006518,
     bb2025 undead v amazon 1006539.
-  - [~] **R5.4e Resume**: a game saved at a decision and loaded continues as the original
+  - [x] **R5.4e Resume** (closed 12-06): with `FFB_RESUME_CHECK=1` (the state saved as
+    Java's JSON and reloaded at EVERY decision) the smoke cells are 5/5 in all three editions and
+    bb2025 elf / bb2020 elf / bb2025 undead v amazon / bb2020 dwarf v chaos / bb2016 human v orc
+    / bb2025 skaven v lizardman are 4/4 each (24/24, fresh seeds). Was: a game saved at a decision and loaded continues as the original
     (parity on the resumed half); `GameState::init_from` on Java's format. 12-06 (`0eac3d284`):
     `DriverGameState::reload_from_json` (Java `GameState.initFrom` :515-575) and the runner switch
     `FFB_RESUME_CHECK=1`, which reloads the state from its JSON before every decision; the runner
@@ -1561,7 +1564,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       abstract_step_with_re_roll.rs); R5.4c's read-back test passed only because its Java samples
       held default values (StepKickoffAnimation lost `touchback` -> a touchback ball was caught).
       Each reader in Java initFrom order with a round-trip test.
-    - [~] **R5.4e2** smoke green under `FFB_RESUME_CHECK=1`. Carried across a reload, as Java's
+    - [x] **R5.4e2** smoke green under `FFB_RESUME_CHECK=1` (12-06, see R5.4e). Carried across a reload, as Java's
       live objects would keep them: `Step::unsaved_json` (fields Java's toJsonValue omits:
       StepGoForIt ballAndChainGfi, StepPushback stack/chain defender/mode, the open-dialog bridges
       of pushback / intercept / drop-player-context / ball-and-chain / catch), InjuryContext

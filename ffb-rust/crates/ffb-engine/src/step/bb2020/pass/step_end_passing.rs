@@ -122,6 +122,22 @@ impl Step for StepEndPassing {
         self.ball_snatcher_id = j.opt_str("playerId");
     }
 
+    /// R5.4e: parameter-fed facts Java holds without writing them (PassState.interceptionSuccessful,
+    /// the bomb-out-of-bounds flag, the revert-end-turn signal). Carried across a reload.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_put;
+        unsaved_put(obj, "interceptionSuccessful", &self.interception_successful);
+        unsaved_put(obj, "bombOutOfBounds", &self.bomb_out_of_bounds);
+        unsaved_put(obj, "revertEndTurn", &self.revert_end_turn);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_get;
+        self.interception_successful = unsaved_get(obj, "interceptionSuccessful").unwrap_or(false);
+        self.bomb_out_of_bounds = unsaved_get(obj, "bombOutOfBounds").unwrap_or(false);
+        self.revert_end_turn = unsaved_get(obj, "revertEndTurn").unwrap_or(false);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -171,6 +187,10 @@ impl Step for StepEndPassing {
 
 impl StepEndPassing {
     fn execute_step(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // R5.4d2: Java bb2020 reads `state.isDeflectionSuccessful()` from the shared PassState.
+        if game.rules == ffb_model::enums::Rules::Bb2020 {
+            self.deflection_successful = game.pass_deflection_successful;
+        }
         // Java: UtilServerDialog.hideDialog(gameState)
         crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         // Java: fieldModel.setRangeRuler(null)
@@ -964,7 +984,7 @@ mod tests {
         step.interceptor_id = Some(interceptor_id.clone());
         // Java bb2020 counts an interception only inside `if (state.isDeflectionSuccessful())`
         // and when `PassState.isInterceptionSuccessful()`.
-        step.deflection_successful = true;
+        game.pass_deflection_successful = true; // Java: PassState.deflectionSuccessful
         step.interception_successful = true;
         step.start(&mut game, &mut GameRng::new(0));
         let pr = game.game_result.away.player_results.get(&interceptor_id).unwrap();
@@ -978,7 +998,7 @@ mod tests {
         game.field_model.set_player_coordinate(&interceptor_id, FieldCoordinate::new(9, 9));
         let mut step = StepEndPassing::new();
         step.interceptor_id = Some(interceptor_id.clone());
-        step.deflection_successful = true;
+        game.pass_deflection_successful = true; // Java: PassState.deflectionSuccessful
         step.interception_successful = true;
         step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.game_result.away.player_results.get(&interceptor_id).map(|r| r.interceptions), Some(1));
@@ -1002,7 +1022,7 @@ mod tests {
         game.field_model.ball_moving = true;
         let mut step = StepEndPassing::new();
         step.interceptor_id = Some("interceptor".into());
-        step.deflection_successful = true;
+        game.pass_deflection_successful = true; // Java: PassState.deflectionSuccessful
         step.interception_successful = false;
         step.start(&mut game, &mut GameRng::new(0));
         let pr = game.game_result.away.player_results.get("interceptor").unwrap();

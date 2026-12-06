@@ -49,7 +49,7 @@ pub struct StepApothecary {
     apothecary_choice_pending: Option<ApothecaryChoicePending>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct ApothecaryChoicePending {
     old: (Option<PlayerState>, Option<SeriousInjuryKind>),
     new: (Option<PlayerState>, Option<SeriousInjuryKind>),
@@ -801,6 +801,27 @@ impl Step for StepApothecary {
         self.show_report = j.bool("showReport");
         self.apothecary_type = j.opt_str("apothecaryType")
             .and_then(|t| ffb_model::enums::ApothecaryType::from_name(&t));
+    }
+
+    /// R5.4e: fDefenderPoisoned / fAttackerPoisoned are not in Java's `toJsonValue`, and the open
+    /// Regeneration re-roll offer / apothecary choice are the Rust bridges for Java's dialogs;
+    /// carried across a reload with the parked regeneration events.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_put;
+        unsaved_put(obj, "defenderPoisoned", &self.defender_poisoned);
+        unsaved_put(obj, "attackerPoisoned", &self.attacker_poisoned);
+        unsaved_put(obj, "regenRerollPending", &self.regen_reroll_pending);
+        unsaved_put(obj, "apothecaryChoicePending", &self.apothecary_choice_pending);
+        unsaved_put(obj, "pendingRegeneration", &self.pending_regeneration);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_get;
+        self.defender_poisoned = unsaved_get(obj, "defenderPoisoned").unwrap_or(false);
+        self.attacker_poisoned = unsaved_get(obj, "attackerPoisoned").unwrap_or(false);
+        self.regen_reroll_pending = unsaved_get(obj, "regenRerollPending").unwrap_or(None);
+        self.apothecary_choice_pending = unsaved_get(obj, "apothecaryChoicePending").unwrap_or(None);
+        self.pending_regeneration = unsaved_get(obj, "pendingRegeneration").unwrap_or_default();
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {

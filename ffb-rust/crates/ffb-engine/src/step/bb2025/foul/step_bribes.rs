@@ -102,13 +102,24 @@ impl Step for StepBribes {
         }
     }
 
-    /// R5.4e: the open bribe dialog (Rust bridge for Java's game.dialogParameter).
+    /// R5.4e: the open bribe dialog (Rust bridge for Java's game.dialogParameter), the argue
+    /// state and FOULER_HAS_BALL Java keeps on the step without writing them, the parked events.
     fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
-        crate::step::step_json::unsaved_put(obj, "prompt", &self.prompt);
+        use crate::step::step_json::unsaved_put;
+        unsaved_put(obj, "prompt", &self.prompt);
+        unsaved_put(obj, "argueTheCallChoice", &self.argue_the_call_choice);
+        unsaved_put(obj, "argueTheCallSuccessful", &self.argue_the_call_successful);
+        unsaved_put(obj, "foulerHasBall", &self.fouler_has_ball);
+        unsaved_put(obj, "events", &self.events);
     }
 
     fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
-        self.prompt = crate::step::step_json::unsaved_get(obj, "prompt").unwrap_or(None);
+        use crate::step::step_json::unsaved_get;
+        self.prompt = unsaved_get(obj, "prompt").unwrap_or(None);
+        self.argue_the_call_choice = unsaved_get(obj, "argueTheCallChoice").unwrap_or(None);
+        self.argue_the_call_successful = unsaved_get(obj, "argueTheCallSuccessful").unwrap_or(None);
+        self.fouler_has_ball = unsaved_get(obj, "foulerHasBall").unwrap_or(None);
+        self.events = unsaved_get(obj, "events").unwrap_or_default();
     }
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
