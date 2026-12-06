@@ -3,6 +3,18 @@
 
 use serde_json::Value;
 
+/// R5.4e `Step::unsaved_json`: a Rust field (any serde value) under `key`.
+pub fn unsaved_put<T: serde::Serialize>(obj: &mut serde_json::Map<String, Value>, key: &str, v: &T) {
+    if let Ok(value) = serde_json::to_value(v) {
+        obj.insert(key.into(), value);
+    }
+}
+
+/// R5.4e `Step::init_unsaved_json`: the field `unsaved_put` wrote, if it reads back.
+pub fn unsaved_get<T: serde::de::DeserializeOwned>(obj: &serde_json::Map<String, Value>, key: &str) -> Option<T> {
+    obj.get(key).and_then(|v| serde_json::from_value(v.clone()).ok())
+}
+
 /// A goto label as Java writes it: the IStepLabel value, `null` when unset (Rust keeps an unset
 /// mandatory label as the empty string).
 pub fn label(label: &str) -> Value {

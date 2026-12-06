@@ -70,6 +70,21 @@ impl Step for StepEndThrowTeamMate {
         obj.insert("playerAction".into(), self.bloodlust_action.map(|a| a.name()).into());
     }
 
+    /// Java bb2020.ttm.StepEndThrowTeamMate `initFrom` (:186-198): END_TURN, END_PLAYER_ACTION,
+    /// THROWN_PLAYER_ID, THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL, THROWN_PLAYER_COORDINATE,
+    /// OLD_DEFENDER_STATE, PLAYER_ACTION.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.thrown_player_state = j.player_state("thrownPlayerState");
+        self.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+        self.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
+        self.old_player_state = j.player_state("oldDefenderState");
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::for_name_java(&a));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -173,6 +188,32 @@ impl StepEndThrowTeamMate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2020 StepEndThrowTeamMate.initFrom (:186-198) reads back what toJsonValue
+    /// (:172-183) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let rules = ffb_model::enums::Rules::Bb2020;
+        let mut step = StepEndThrowTeamMate::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.thrown_player_id = Some("t1".into());
+        step.thrown_player_state = Some(PlayerState::new(ffb_model::enums::PS_STANDING));
+        step.thrown_player_has_ball = true;
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(10, 3));
+        step.old_player_state = Some(PlayerState::new(ffb_model::enums::PS_PRONE));
+        step.bloodlust_action = Some(PlayerAction::Move);
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepEndThrowTeamMate::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert!(back.end_turn && back.end_player_action && back.thrown_player_has_ball);
+        assert_eq!(back.thrown_player_coordinate, Some(FieldCoordinate::new(10, 3)));
+        assert_eq!(back.bloodlust_action, Some(PlayerAction::Move));
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepId};
     use ffb_model::enums::Rules;

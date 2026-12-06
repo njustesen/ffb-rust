@@ -216,6 +216,14 @@ impl Step for StepSelectBlitzTargetEnd {
         obj.insert("playerAction".into(), self.bloodlust_action.map(|a| a.name()).into());
     }
 
+    /// Java `initFrom` (:135-142): END_TURN (`endTurnObject != null && endTurnObject`),
+    /// PLAYER_ACTION.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::from_name(&a));
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -245,6 +253,23 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:135-142) is the inverse of `toJsonValue` (:127-132).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepSelectBlitzTargetEnd::new();
+        step.end_turn = true;
+        step.bloodlust_action = Some(PlayerAction::Move);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepSelectBlitzTargetEnd::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert!(back.end_turn);
+        assert_eq!(back.bloodlust_action, Some(PlayerAction::Move));
     }
 
     #[test]

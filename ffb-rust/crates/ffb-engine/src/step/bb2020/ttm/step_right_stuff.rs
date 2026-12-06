@@ -145,6 +145,28 @@ impl Step for StepRightStuff {
         obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
     }
 
+    /// Java bb2020.ttm.StepRightStuff `initFrom` (:247-258): AbstractStepWithReRoll's keys,
+    /// THROWN_PLAYER_HAS_BALL (a Boolean), THROWN_PLAYER_ID, PASS_RESULT, GOTO_LABEL_ON_SUCCESS,
+    /// IS_KICKED_PLAYER, DROP_THROWN_PLAYER, OLD_DEFENDER_STATE. usingSwoop and the cached roll
+    /// are not in Java's JSON.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.re_roll_state.init_json(obj);
+        self.thrown_player_has_ball = j.opt_bool("thrownPlayerHasBall");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.pass_result = match j.opt_str("passResult").as_deref() {
+            Some("FUMBLE") | Some("SAVED_FUMBLE") => Some(ModelPassResult::Fumble),
+            Some("WILDLY_INACCURATE") => Some(ModelPassResult::WildlyInaccurate),
+            Some("INACCURATE") => Some(ModelPassResult::Inaccurate),
+            Some("ACCURATE") => Some(ModelPassResult::Complete),
+            _ => None,
+        };
+        self.goto_on_success = j.label("gotoLabelOnSuccess");
+        self.kicked_player = j.bool("isKickedPlayer");
+        self.drop_thrown_player = j.bool("dropThrownPlayer");
+        self.old_player_state = j.player_state("oldDefenderState");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -512,6 +534,33 @@ impl StepRightStuff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2020 StepRightStuff.initFrom (:247-258) reads back what toJsonValue (:234-244) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let rules = Rules::Bb2020;
+        let mut step = StepRightStuff::new("END_THROW_TEAM_MATE".into());
+        step.re_roll_state.set_re_rolled_action(ReRolledAction::new("RIGHT_STUFF"));
+        step.re_roll_state.set_re_roll_source(ReRollSource::new("TRR"));
+        step.thrown_player_has_ball = Some(true);
+        step.thrown_player_id = Some("t1".into());
+        step.drop_thrown_player = true;
+        step.pass_result = Some(ModelPassResult::WildlyInaccurate);
+        step.kicked_player = true;
+        step.old_player_state = Some(PlayerState::new(ffb_model::enums::PS_STANDING));
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepRightStuff::default();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.thrown_player_has_ball, Some(true));
+        assert_eq!(back.pass_result, Some(ModelPassResult::WildlyInaccurate));
+        assert_eq!(back.goto_on_success, "END_THROW_TEAM_MATE");
+        assert!(back.kicked_player && back.drop_thrown_player);
+        assert_eq!(back.re_roll_state.re_rolled_action.as_ref().map(|a| a.name.as_str()), Some("RIGHT_STUFF"));
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::Rules;

@@ -39,6 +39,11 @@ impl Step for StepBlitzTurn {
         obj.insert("endTurn".into(), self.end_turn.into());
     }
 
+    /// Java bb2016 `StepBlitzTurn.initFrom` (:129-134): END_TURN.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.end_turn = crate::step::step_json::JsonIn(obj).bool("endTurn");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -114,6 +119,22 @@ impl StepBlitzTurn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2016 StepBlitzTurn.initFrom (:129-134) reads back what toJsonValue (:122-126) writes.
+    #[test]
+    fn json_round_trip_restores_end_turn() {
+        let rules = ffb_model::enums::Rules::Bb2016;
+        let mut step = StepBlitzTurn::new();
+        step.end_turn = true;
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepBlitzTurn::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert!(back.end_turn);
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::Rules;

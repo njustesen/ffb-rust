@@ -36,6 +36,13 @@ impl Step for StepKickoffAnimation {
         obj.insert("touchback".into(), self.touchback.into());
     }
 
+    /// Java `initFrom` (:109-114): KICKING_PLAYER_COORDINATE, TOUCHBACK.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.kicking_player_coordinate = j.coordinate("kickingPlayerCoordinate");
+        self.touchback = j.bool("touchback");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

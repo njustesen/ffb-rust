@@ -40,6 +40,12 @@ impl Step for StepKickoff {
         obj.insert("kickoffStartCoordinate".into(), crate::step::step_json::coordinate(self.kickoff_start_coordinate));
     }
 
+    /// Java `mixed/kickoff/StepKickoff.initFrom` (:103-108): KICKOFF_START_COORDINATE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.kickoff_start_coordinate = j.coordinate("kickoffStartCoordinate");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -89,6 +95,21 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2020)
+    }
+
+    /// Java `initFrom` (:103-108) is the inverse of `toJsonValue` (:96-100).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepKickoff::new();
+        step.kickoff_start_coordinate = Some(FieldCoordinate::new(17, 3));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2020, &mut obj);
+        let mut back = StepKickoff::new();
+        back.init_json_fields(Rules::Bb2020, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2020, &mut again);
+        assert_eq!(obj, again);
+        assert_eq!(back.kickoff_start_coordinate, Some(FieldCoordinate::new(17, 3)));
     }
 
     /// Java StepFactory: BB2016 and BB2020 games build `mixed.kickoff.StepKickoff`.

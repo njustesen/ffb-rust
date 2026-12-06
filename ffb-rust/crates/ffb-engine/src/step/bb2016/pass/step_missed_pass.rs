@@ -44,6 +44,11 @@ impl Step for StepMissedPass {
         obj.insert("passDeviates".into(), self.pass_deviates.into());
     }
 
+    /// Java bb2016 `StepMissedPass.initFrom` (:177-182): PASS_DEVIATES.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.pass_deviates = crate::step::step_json::JsonIn(obj).bool("passDeviates");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -170,6 +175,22 @@ impl StepMissedPass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2016 StepMissedPass.initFrom (:177-182) reads back what toJsonValue (:170-174) writes.
+    #[test]
+    fn json_round_trip_restores_pass_deviates() {
+        let rules = ffb_model::enums::Rules::Bb2016;
+        let mut step = StepMissedPass::new();
+        step.pass_deviates = true;
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepMissedPass::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert!(back.pass_deviates);
+    }
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::Rules;
 

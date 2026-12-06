@@ -80,6 +80,27 @@ impl Step for StepPlaceBall {
         obj.insert("fieldCoordinates".into(), step_json::coordinates(&self.adjacent_squares));
     }
 
+    /// Java bb2020.shared.StepPlaceBall `initFrom` (:226-246): PLAYER_ID,
+    /// CATCH_SCATTER_THROW_IN_MODE, STEP_PHASE (`Phase.valueOf`), FIELD_COORDINATE (assigned only
+    /// when present, :235), FIELD_COORDINATES (cleared and refilled only when present, :240).
+    /// Java reads FIELD_COORDINATE through a JsonObject option although it writes a coordinate
+    /// array; Rust reads the array it wrote.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.player_id = j.opt_str("playerId");
+        self.catch_scatter_throw_in_mode = j.opt_str("catchScatterThrowInMode")
+            .and_then(|m| CatchScatterThrowInMode::for_name(&m));
+        if let Some(phase) = j.opt_str("stepPhase") {
+            self.phase_name = phase;
+        }
+        if let Some(c) = j.coordinate("fieldCoordinate") {
+            self.selected_coordinate = Some(c);
+        }
+        if j.has("fieldCoordinates") {
+            self.adjacent_squares = j.coordinates("fieldCoordinates");
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -282,6 +303,30 @@ impl StepPlaceBall {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2020 StepPlaceBall.initFrom (:226-246) reads back what toJsonValue (:211-223) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let rules = ffb_model::enums::Rules::Bb2020;
+        let mut step = StepPlaceBall::new();
+        step.player_id = Some("p1".into());
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::ScatterBall);
+        step.phase_name = "SELECT".into();
+        step.selected_coordinate = Some(FieldCoordinate::new(8, 8));
+        step.adjacent_squares = vec![FieldCoordinate::new(7, 7), FieldCoordinate::new(8, 8)];
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepPlaceBall::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.player_id.as_deref(), Some("p1"));
+        assert_eq!(back.catch_scatter_throw_in_mode, Some(CatchScatterThrowInMode::ScatterBall));
+        assert_eq!(back.phase_name, "SELECT");
+        assert_eq!(back.selected_coordinate, Some(FieldCoordinate::new(8, 8)));
+        assert_eq!(back.adjacent_squares.len(), 2);
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, CatchScatterThrowInMode};
     use ffb_model::enums::Rules;

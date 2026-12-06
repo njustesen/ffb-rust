@@ -83,6 +83,32 @@ impl Step for StepTrickster {
         obj.insert("withBall".into(), self.with_ball.into());
     }
 
+    /// Java `bb2020/block/StepTrickster.initFrom` (:236-258): USING_STAB, USING_CHAINSAW,
+    /// USING_VOMIT, LAST_TURN_MODE (only when defined, :242), FIELD_COORDINATES (only when not
+    /// null, :247), USING_TRICKSTER (a Boolean), COORDINATE_TO, STATUS (`ActionStatus.valueOf`),
+    /// WITH_BALL, USING_BREATHE_FIRE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.using_stab = j.bool("usingStab");
+        self.using_chainsaw = j.bool("usingChainsaw");
+        self.using_vomit = j.bool("usingVomit");
+        if j.has("lastTurnMode") {
+            self.last_turn_mode = j.opt_str("lastTurnMode").and_then(|m| TurnMode::from_name(&m));
+        }
+        if j.has("fieldCoordinates") {
+            self.eligible_squares = j.coordinates("fieldCoordinates");
+        }
+        self.using_trickster = j.opt_bool("usingTrickster");
+        self.to_coordinate = j.coordinate("coordinateTo");
+        match j.opt_str("status").as_deref() {
+            Some("WAITING_FOR_SKILL_USE") => self.action_status = TricksterPhase::WaitingForSkillUse,
+            Some("SKILL_CHOICE_YES") => self.action_status = TricksterPhase::SkillChoiceYes,
+            _ => {}
+        }
+        self.with_ball = j.bool("withBall");
+        self.using_breathe_fire = j.bool("usingBreatheFire");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -277,6 +303,33 @@ impl StepTrickster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2020 StepTrickster.initFrom (:236-258) reads back what toJsonValue (:217-233) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let rules = ffb_model::enums::Rules::Bb2020;
+        let mut step = StepTrickster::new();
+        step.using_stab = true;
+        step.using_breathe_fire = true;
+        step.last_turn_mode = Some(TurnMode::Blitz);
+        step.eligible_squares = vec![FieldCoordinate::new(3, 4), FieldCoordinate::new(4, 4)];
+        step.using_trickster = Some(true);
+        step.to_coordinate = Some(FieldCoordinate::new(4, 4));
+        step.action_status = TricksterPhase::SkillChoiceYes;
+        step.with_ball = true;
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepTrickster::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.last_turn_mode, Some(TurnMode::Blitz));
+        assert_eq!(back.eligible_squares.len(), 2);
+        assert_eq!(back.using_trickster, Some(true));
+        assert_eq!(back.action_status, TricksterPhase::SkillChoiceYes);
+        assert!(back.with_ball && back.using_stab && back.using_breathe_fire);
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::{Rules, PS_STANDING, SkillId};

@@ -80,6 +80,18 @@ impl Step for StepBlockChainsaw {
         obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
     }
 
+    /// Java `initFrom` (:226-233): AbstractStepWithReRoll's keys, GOTO_LABEL_ON_SUCCESS,
+    /// GOTO_LABEL_ON_FAILURE, USING_CHAINSAW.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.using_chainsaw = j.bool("usingChainsaw");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -349,6 +361,27 @@ mod tests {
         game.field_model.set_player_coordinate(id, pos);
         game.field_model.set_player_state(id, ffb_model::enums::PlayerState::new(PS_STANDING));
         pos
+    }
+
+    /// Java `initFrom` (:226-233) is the inverse of `toJsonValue` (:217-223).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepBlockChainsaw::new("END_BLOCKING".into(), "FALL_DOWN".into());
+        step.using_chainsaw = true;
+        step.re_rolled_action = Some("CHAINSAW".into());
+        step.re_roll_source = Some("TRR".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepBlockChainsaw::new(String::new(), String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert!(back.using_chainsaw);
+        assert_eq!(back.goto_label_on_success, "END_BLOCKING");
+        assert_eq!(back.goto_label_on_failure, "FALL_DOWN");
+        assert_eq!(back.re_rolled_action.as_deref(), Some("CHAINSAW"));
+        assert_eq!(back.re_roll_source.as_deref(), Some("TRR"));
     }
 
     #[test]

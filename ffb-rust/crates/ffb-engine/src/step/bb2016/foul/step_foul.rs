@@ -33,6 +33,11 @@ impl Step for StepFoul {
         obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
     }
 
+    /// Java `bb2016/foul/StepFoul.initFrom` (:108-112): USING_CHAINSAW.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.using_chainsaw = crate::step::step_json::JsonIn(obj).bool("usingChainsaw");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -98,6 +103,22 @@ impl StepFoul {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2016 StepFoul.initFrom (:108-112) reads back what toJsonValue (:101-105) writes.
+    #[test]
+    fn json_round_trip_restores_using_chainsaw() {
+        let rules = ffb_model::enums::Rules::Bb2016;
+        let mut step = StepFoul::new();
+        step.using_chainsaw = true;
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepFoul::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert!(back.using_chainsaw);
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepParameter};
     use ffb_model::enums::{Rules, PS_STANDING};

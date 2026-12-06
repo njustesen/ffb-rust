@@ -100,6 +100,15 @@ impl Step for StepTakeRoot {
         crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
             self.re_roll_source.as_deref(), None);
     }
+
+    /// Java StepTakeRoot has no `initFrom`: AbstractStepWithReRoll's keys only
+    /// (`AbstractStepWithReRoll.initFrom`).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+    }
 }
 
 impl StepTakeRoot {
@@ -340,6 +349,24 @@ mod tests {
         let _ = StepTakeRoot::new().start(&mut game, &mut rng);
         assert_eq!(rng.call_count - before, 1, "the step rolled");
         assert!(game.field_model.target_selection_state.as_ref().is_some_and(|t| t.is_committed()));
+    }
+
+    /// Java StepTakeRoot inherits `AbstractStepWithReRoll.initFrom`, the inverse of its
+    /// `toJsonValue` (re-rolled action and source).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepTakeRoot::new();
+        step.re_rolled_action = Some("TAKE_ROOT".into());
+        step.re_roll_source = Some("TRR".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepTakeRoot::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert_eq!(back.re_rolled_action.as_deref(), Some("TAKE_ROOT"));
+        assert_eq!(back.re_roll_source.as_deref(), Some("TRR"));
     }
 
     #[test]

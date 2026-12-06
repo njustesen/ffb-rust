@@ -56,6 +56,13 @@ impl Step for StepSetup {
         obj.insert("endKickoff".into(), self.end_setup.into());
     }
 
+    /// Java `initFrom` (:124-129): END_KICKOFF (fEndSetup). `goto_label_on_end` is not in the
+    /// bb2025 class's JSON (it has no such field) and keeps its init value.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_setup = j.bool("endKickoff");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -161,6 +168,25 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:124-129) is the inverse of `toJsonValue` (:117-121).
+    #[test]
+    fn json_round_trip() {
+        for end_setup in [true, false] {
+            let mut step = StepSetup::new();
+            step.end_setup = end_setup;
+            let mut obj = serde_json::Map::new();
+            step.json_fields(Rules::Bb2025, &mut obj);
+            assert_eq!(obj["endKickoff"], serde_json::json!(end_setup));
+            let mut back = StepSetup::new();
+            back.end_setup = !end_setup;
+            back.init_json_fields(Rules::Bb2025, &obj);
+            let mut again = serde_json::Map::new();
+            back.json_fields(Rules::Bb2025, &mut again);
+            assert_eq!(obj, again);
+            assert_eq!(back.end_setup, end_setup);
+        }
     }
 
     #[test]

@@ -36,6 +36,12 @@ impl Step for StepKickoff {
         obj.insert("kickoffStartCoordinate".into(), crate::step::step_json::coordinate(self.kickoff_start_coordinate));
     }
 
+    /// Java `initFrom` (:102-107): KICKOFF_START_COORDINATE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.kickoff_start_coordinate = j.coordinate("kickoffStartCoordinate");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -105,6 +111,21 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:102-107) is the inverse of `toJsonValue` (:95-99).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepKickoff::new();
+        step.kickoff_start_coordinate = Some(FieldCoordinate::new(18, 7));
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepKickoff::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert_eq!(back.kickoff_start_coordinate, Some(FieldCoordinate::new(18, 7)));
     }
 
     #[test]

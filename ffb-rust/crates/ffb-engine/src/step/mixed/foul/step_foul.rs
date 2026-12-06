@@ -41,6 +41,12 @@ impl Step for StepFoul {
         obj.insert("usingChainsaw".into(), self.using_chainsaw.into());
     }
 
+    /// Java `mixed/foul/StepFoul.initFrom` (:117-121): USING_CHAINSAW.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.using_chainsaw = j.bool("usingChainsaw");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -165,6 +171,21 @@ mod tests {
         }
         game.field_model.set_player_coordinate(id, FieldCoordinate::new(5, 5));
         game.field_model.set_player_state(id, ffb_model::enums::PlayerState::new(PS_STANDING));
+    }
+
+    /// Java `initFrom` (:117-121) is the inverse of `toJsonValue` (:110-114).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepFoul::new();
+        step.using_chainsaw = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepFoul::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert!(back.using_chainsaw);
     }
 
     #[test]

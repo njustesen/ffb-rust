@@ -346,6 +346,15 @@ impl Step for StepIntercept {
         self.interception_skill = j.skill(rules, "skill");
     }
 
+    /// R5.4e: the open re-roll offer (Java re-sends the dialog from the game's dialog parameter).
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::step_json::unsaved_put(obj, "pendingPrompt", &self.pending_prompt);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.pending_prompt = crate::step::step_json::unsaved_get(obj, "pendingPrompt").unwrap_or(None);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

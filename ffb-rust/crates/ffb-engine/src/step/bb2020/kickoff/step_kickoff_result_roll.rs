@@ -56,6 +56,13 @@ impl Step for StepKickoffResultRoll {
         obj.insert("kickoffResult".into(), self.kickoff_result.map(|r| r.name()).into());
     }
 
+    /// Java bb2020.kickoff.StepKickoffResultRoll `initFrom` (:116-121): KICKOFF_RESULT (by
+    /// name). `rollKickoff` is not in Java's JSON.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.kickoff_result = crate::step::step_json::JsonIn(obj).opt_str("kickoffResult")
+            .and_then(|r| KickoffResult::from_name(&r));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -170,6 +177,23 @@ fn kickoff_result_for_roll(roll: i32) -> KickoffResult {
 
 #[cfg(test)]
 mod tests {
+    /// Java bb2020 StepKickoffResultRoll.initFrom (:116-121) reads back what toJsonValue
+    /// (:109-113) writes.
+    #[test]
+    fn json_round_trip_restores_the_kickoff_result() {
+        let rules = ffb_model::enums::Rules::Bb2020;
+        let mut step = super::StepKickoffResultRoll::new();
+        step.kickoff_result = Some(super::KickoffResult::OficiousRef);
+        let mut a = serde_json::Map::new();
+        super::Step::json_fields(&step, rules, &mut a);
+        let mut back = super::StepKickoffResultRoll::new();
+        super::Step::init_json_fields(&mut back, rules, &a);
+        let mut b = serde_json::Map::new();
+        super::Step::json_fields(&back, rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.kickoff_result, Some(super::KickoffResult::OficiousRef));
+    }
+
     /// Java has one `KickoffResultMapping` per edition. BB2020's rolls 10/11 are BLITZ and
     /// OFFICIOUS_REF where BB2025's are CHARGE and DODGY_SNACK; every other roll is shared.
     /// Using the BB2025 table for a BB2020 game applied the wrong kickoff event outright, and

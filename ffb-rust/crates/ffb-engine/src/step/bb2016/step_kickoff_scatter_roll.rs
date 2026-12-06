@@ -91,6 +91,22 @@ impl Step for StepKickoffScatterRoll {
         obj.insert("touchback".into(), self.touchback.into());
     }
 
+    /// Java bb2016 `StepKickoffScatterRoll.initFrom` (:243-257): KICKOFF_START_COORDINATE,
+    /// USE_KICK_CHOICE (a Boolean), SCATTER_DIRECTION, SCATTER_DISTANCE,
+    /// KICKING_PLAYER_COORDINATE, KICKOFF_BOUNDS (assigned only when present, :252), TOUCHBACK.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.kickoff_start_coordinate = j.coordinate("kickoffStartCoordinate");
+        self.use_kick_choice = j.opt_bool("useKickChoice");
+        self.scatter_direction = j.opt_str("scatterDirection").and_then(|d| Direction::from_name(&d));
+        self.scatter_distance = j.i32("scatterDistance");
+        self.kicking_player_coordinate = j.coordinate("kickingPlayerCoordinate");
+        if let Some(b) = crate::step::bb2016::json_bounds(obj, "kickoffBounds") {
+            self.kickoff_bounds = Some(b);
+        }
+        self.touchback = j.bool("touchback");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -308,6 +324,33 @@ impl StepKickoffScatterRoll {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2016 StepKickoffScatterRoll.initFrom (:243-257) reads back what toJsonValue
+    /// (:228-240) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let rules = ffb_model::enums::Rules::Bb2016;
+        let mut step = StepKickoffScatterRoll::new();
+        step.kickoff_start_coordinate = Some(FieldCoordinate::new(6, 7));
+        step.use_kick_choice = Some(true);
+        step.scatter_direction = Some(Direction::Northeast);
+        step.scatter_distance = 4;
+        step.kicking_player_coordinate = Some(FieldCoordinate::new(12, 7));
+        step.kickoff_bounds = Some(FieldCoordinateBounds::HALF_HOME);
+        step.touchback = true;
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepKickoffScatterRoll::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.use_kick_choice, Some(true));
+        assert_eq!(back.scatter_direction, Some(Direction::Northeast));
+        assert_eq!(back.scatter_distance, 4);
+        assert_eq!(back.kickoff_bounds, Some(FieldCoordinateBounds::HALF_HOME));
+        assert!(back.touchback);
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::Rules;

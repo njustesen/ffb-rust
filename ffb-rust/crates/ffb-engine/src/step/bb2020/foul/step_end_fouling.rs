@@ -50,6 +50,15 @@ impl Step for StepEndFouling {
         obj.insert("playerAction".into(), self.bloodlust_action.map(|a| a.name()).into());
     }
 
+    /// Java bb2020.foul.StepEndFouling `initFrom` (:121-128): END_TURN, END_PLAYER_ACTION,
+    /// PLAYER_ACTION (`PlayerActionFactory.forName`).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::for_name_java(&a));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -146,6 +155,25 @@ impl StepEndFouling {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2020 StepEndFouling.initFrom (:121-128) reads back what toJsonValue (:112-118) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let rules = ffb_model::enums::Rules::Bb2020;
+        let mut step = StepEndFouling::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.bloodlust_action = Some(PlayerAction::FoulMove);
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepEndFouling::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert!(back.end_turn && back.end_player_action);
+        assert_eq!(back.bloodlust_action, Some(PlayerAction::FoulMove));
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepId};
     use ffb_model::enums::{Rules, PlayerAction, SkillId};

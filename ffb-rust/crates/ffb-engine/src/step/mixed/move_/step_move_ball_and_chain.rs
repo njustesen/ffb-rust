@@ -305,6 +305,15 @@ impl Step for StepMoveBallAndChain {
         self.re_roll_setting = j.opt_str("ballAndChainReRollSetting");
     }
 
+    /// R5.4e: the skill re-roll source the open skill-use offer would commit.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::step_json::unsaved_put(obj, "pendingSkillSource", &self.pending_skill_source);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.pending_skill_source = crate::step::step_json::unsaved_get(obj, "pendingSkillSource").unwrap_or(None);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

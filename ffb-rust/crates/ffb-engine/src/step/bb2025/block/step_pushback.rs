@@ -178,6 +178,25 @@ impl Step for StepPushback {
         self.standing_firm = map("usingStandFirm");
     }
 
+    /// R5.4e: Java's `toJsonValue` (:241-251) does not write state.pushbackStack, state.defender
+    /// (the chain-push occupant) or state.pushbackMode; the open skill offer is the Rust bridge
+    /// for the id Java's CLIENT_USE_SKILL carries. Carried across a reload.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_put;
+        unsaved_put(obj, "pendingSkillUse", &self.pending_skill_use);
+        unsaved_put(obj, "pushbackStack", &self.pushback_stack);
+        unsaved_put(obj, "chainPushedPlayer", &self.chain_pushed_player);
+        unsaved_put(obj, "pushbackMode", &self.pushback_mode);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_get;
+        self.pending_skill_use = unsaved_get(obj, "pendingSkillUse").unwrap_or(None);
+        self.pushback_stack = unsaved_get(obj, "pushbackStack").unwrap_or_default();
+        self.chain_pushed_player = unsaved_get(obj, "chainPushedPlayer").unwrap_or(None);
+        if let Some(m) = unsaved_get(obj, "pushbackMode") { self.pushback_mode = m; }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

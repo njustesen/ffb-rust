@@ -219,6 +219,27 @@ impl Step for StepCatchScatterThrowIn {
         self.evaluate = j.bool("evaluate");
     }
 
+    /// R5.4e: what Java's `toJsonValue` (:823-845) does not write: state.rerollCatch, the
+    /// transient repeat flag, PassState.deflectionSuccessful (R5.4d2), and the Rust bridges for
+    /// the open dialog and a pending Spiked Ball. Carried across a reload.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_put;
+        unsaved_put(obj, "pendingPrompt", &self.pending_prompt);
+        unsaved_put(obj, "rerollCatch", &self.reroll_catch);
+        unsaved_put(obj, "repeat", &self.repeat);
+        unsaved_put(obj, "deflectionSuccessful", &self.deflection_successful);
+        unsaved_put(obj, "pendingSpikedBall", &self.pending_spiked_ball);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        use crate::step::step_json::unsaved_get;
+        self.pending_prompt = unsaved_get(obj, "pendingPrompt").unwrap_or(None);
+        self.reroll_catch = unsaved_get(obj, "rerollCatch").unwrap_or(false);
+        self.repeat = unsaved_get(obj, "repeat").unwrap_or(false);
+        self.deflection_successful = unsaved_get(obj, "deflectionSuccessful").unwrap_or(false);
+        self.pending_spiked_ball = unsaved_get(obj, "pendingSpikedBall").unwrap_or(false);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }

@@ -56,6 +56,15 @@ impl Default for StepHandleDropPlayerContext {
 impl Step for StepHandleDropPlayerContext {
     fn id(&self) -> StepId { StepId::HandleDropPlayerContext }
 
+    /// R5.4e: the PRO verdict Java applies inside setParameter, held until the next execute.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::step_json::unsaved_put(obj, "pendingPro", &self.pending_pro);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.pending_pro = crate::step::step_json::unsaved_get(obj, "pendingPro").unwrap_or(None);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -130,12 +139,29 @@ impl Step for StepHandleDropPlayerContext {
     }
 
     /// Java `toJsonValue` (:168-176): AbstractStepWithReRoll's keys, DROP_PLAYER_CONTEXT when
-    /// set (R5.4b: the context's own JSON is not ported yet), PLAYER_ID, SKILL.
+    /// set (`DropPlayerContext.toJsonValue`), PLAYER_ID, SKILL.
     fn json_fields(&self, rules: ffb_model::enums::Rules, obj: &mut serde_json::Map<String, serde_json::Value>) {
         crate::step::abstract_step_with_re_roll::re_roll_json(obj, self.re_rolled_action.as_deref(),
             self.re_roll_source.as_deref(), None);
+        if let Some(ctx) = &self.drop_player_context {
+            obj.insert("dropPlayerContext".into(), ctx.to_json_value(rules));
+        }
         obj.insert("playerId".into(), self.player_id.as_deref().into());
         obj.insert("skill".into(), crate::step::step_json::skill(rules, self.skill));
+    }
+
+    /// Java `initFrom` (:179-188): AbstractStepWithReRoll's keys, DROP_PLAYER_CONTEXT only when
+    /// `isDefinedIn` (`new DropPlayerContext().initFrom`, :182-184), PLAYER_ID, SKILL.
+    fn init_json_fields(&mut self, rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        if let Some(ctx) = obj.get("dropPlayerContext").and_then(|v| v.as_object()) {
+            self.drop_player_context = Some(Box::new(DropPlayerContext::from_json(rules, ctx)));
+        }
+        self.player_id = j.opt_str("playerId");
+        self.skill = j.skill(rules, "skill");
     }
 }
 
@@ -442,6 +468,42 @@ mod tests {
             eligible_for_safe_pair_of_hands: true,
             ..DropPlayerContext::new()
         })
+    }
+
+    /// Java `initFrom` (:179-188) is the inverse of `toJsonValue` (:168-176); the drop-player
+    /// context is read back through `DropPlayerContext.initFrom` when defined (:182-184).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepHandleDropPlayerContext::new();
+        step.drop_player_context = Some(make_dpc("h1"));
+        step.player_id = Some("h1".into());
+        step.skill = Some(SkillId::OldPro);
+        step.re_rolled_action = Some("PRO".into());
+        step.re_roll_source = Some("TRR".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert!(obj.contains_key("dropPlayerContext"));
+        let mut back = StepHandleDropPlayerContext::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        let ctx = back.drop_player_context.as_ref().expect("context restored");
+        assert_eq!(ctx.player_id.as_deref(), Some("h1"));
+        assert!(ctx.eligible_for_safe_pair_of_hands);
+        assert_eq!(ctx.apothecary_mode, Some(ApothecaryMode::Defender));
+        assert!(ctx.injury_result.as_ref().is_some_and(|r| r.injury_context.armor_broken));
+        assert_eq!(back.player_id.as_deref(), Some("h1"));
+        assert_eq!(back.skill, Some(SkillId::OldPro));
+        assert_eq!(back.re_roll_source.as_deref(), Some("TRR"));
+
+        // No context in the JSON (Java writes none while null): none read back.
+        let mut empty = serde_json::Map::new();
+        StepHandleDropPlayerContext::new().json_fields(Rules::Bb2025, &mut empty);
+        assert!(!empty.contains_key("dropPlayerContext"));
+        let mut back = StepHandleDropPlayerContext::new();
+        back.init_json_fields(Rules::Bb2025, &empty);
+        assert!(back.drop_player_context.is_none());
     }
 
     #[test]

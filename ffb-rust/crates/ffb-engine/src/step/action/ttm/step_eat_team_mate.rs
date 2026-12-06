@@ -47,6 +47,13 @@ impl Step for StepEatTeamMate {
         obj.insert("thrownPlayerId".into(), self.thrown_player_id.as_deref().into());
     }
 
+    /// Java `initFrom` (:116-122): THROWN_PLAYER_COORDINATE, THROWN_PLAYER_ID.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.thrown_player_coordinate = j.coordinate("thrownPlayerCoordinate");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -207,6 +214,23 @@ mod tests {
         assert!(!has_end_turn);
         let has_scatter = out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(_)));
         assert!(!has_scatter);
+    }
+
+    /// Java StepEatTeamMate.initFrom (:116-122) reads back what toJsonValue (:108-113) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let mut step = StepEatTeamMate::new();
+        step.thrown_player_coordinate = Some(FieldCoordinate::new(7, 3));
+        step.thrown_player_id = Some("eaten".into());
+        let mut a = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut a);
+        let mut back = StepEatTeamMate::new();
+        back.init_json_fields(Rules::Bb2025, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.thrown_player_coordinate, Some(FieldCoordinate::new(7, 3)));
+        assert_eq!(back.thrown_player_id.as_deref(), Some("eaten"));
     }
 
     #[test]

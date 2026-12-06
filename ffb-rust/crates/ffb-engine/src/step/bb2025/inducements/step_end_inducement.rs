@@ -53,6 +53,17 @@ impl Step for StepEndInducement {
         obj.insert("checkForgo".into(), self.check_forgo.into());
     }
 
+    /// Java `initFrom` (:150-159): INDUCEMENT_PHASE, HOME_TEAM, END_TURN, END_INDUCEMENT_PHASE,
+    /// CHECK_FORGO.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.inducement_phase = j.opt_str("inducementPhase").and_then(|p| InducementPhase::from_name(&p));
+        self.home_team = j.bool("homeTeam");
+        self.end_turn = j.bool("endTurn");
+        self.end_inducement_phase = j.bool("endInducementPhase");
+        self.check_forgo = j.bool("checkForgo");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -155,6 +166,25 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:150-159) is the inverse of `toJsonValue` (:139-147).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepEndInducement::new(true);
+        step.end_inducement_phase = true;
+        step.end_turn = true;
+        step.home_team = true;
+        step.inducement_phase = Some(InducementPhase::EndOfOwnTurn);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepEndInducement::new(false);
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert!(back.end_inducement_phase && back.end_turn && back.home_team && back.check_forgo);
+        assert_eq!(back.inducement_phase, Some(InducementPhase::EndOfOwnTurn));
     }
 
     #[test]

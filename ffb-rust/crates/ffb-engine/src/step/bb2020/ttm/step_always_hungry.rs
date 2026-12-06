@@ -66,6 +66,20 @@ impl Step for StepAlwaysHungry {
         obj.insert("isKickedPlayer".into(), self.is_kicked.into());
     }
 
+    /// Java bb2020.ttm.StepAlwaysHungry `initFrom` (:202-211): AbstractStepWithReRoll's keys,
+    /// GOTO_LABEL_ON_FAILURE, GOTO_LABEL_ON_SUCCESS, THROWN_PLAYER_ID, IS_KICKED_PLAYER (null
+    /// reads as false, :209).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.is_kicked = j.bool("isKickedPlayer");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -278,6 +292,29 @@ impl StepAlwaysHungry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2020 StepAlwaysHungry.initFrom (:202-211) reads back what toJsonValue (:192-199) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let rules = ffb_model::enums::Rules::Bb2020;
+        let mut step = StepAlwaysHungry::new("END_THROW_TEAM_MATE".into(), "RIGHT_STUFF".into());
+        step.re_rolled_action = Some("ALWAYS_HUNGRY".into());
+        step.re_roll_source = Some("TRR".into());
+        step.thrown_player_id = Some("t1".into());
+        step.is_kicked = true;
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepAlwaysHungry::default();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.goto_label_on_failure, "END_THROW_TEAM_MATE");
+        assert_eq!(back.goto_label_on_success, "RIGHT_STUFF");
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t1"));
+        assert!(back.is_kicked);
+        assert_eq!(back.re_rolled_action.as_deref(), Some("ALWAYS_HUNGRY"));
+    }
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::{Rules, SkillId};
     use ffb_model::model::player::Player;

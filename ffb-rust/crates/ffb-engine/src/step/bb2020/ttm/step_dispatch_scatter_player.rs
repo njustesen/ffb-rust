@@ -91,6 +91,22 @@ impl Step for StepDispatchScatterPlayer {
         obj.insert("oldDefenderState".into(), step_json::player_state(self.old_player_state));
     }
 
+    /// Java bb2020.ttm.StepDispatchScatterPlayer `initFrom` (:143-153): THROWN_PLAYER_ID,
+    /// THROWN_PLAYER_STATE, THROWN_PLAYER_HAS_BALL, PASS_RESULT, IS_KICKED_PLAYER,
+    /// OLD_DEFENDER_STATE. Rust's pass result has no null: an absent one keeps the value it has.
+    /// usingBullseye is not in Java's JSON.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.thrown_player_state = j.player_state("thrownPlayerState");
+        self.thrown_player_has_ball = j.bool("thrownPlayerHasBall");
+        if let Some(r) = pass_outcome_from_java(j.opt_str("passResult").as_deref()) {
+            self.pass_result = r;
+        }
+        self.is_kicked_player = j.bool("isKickedPlayer");
+        self.old_player_state = j.player_state("oldDefenderState");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -110,6 +126,18 @@ impl Step for StepDispatchScatterPlayer {
             StepParameter::UsingBullseye(v) => { self.using_bullseye = *v; true }
             _ => false,
         }
+    }
+}
+
+/// The inverse of `step_json::pass_result` (`mechanics.PassResult.name()`); SAVED_FUMBLE reads
+/// as Rust's Fumble.
+fn pass_outcome_from_java(name: Option<&str>) -> Option<PassOutcome> {
+    match name? {
+        "FUMBLE" | "SAVED_FUMBLE" => Some(PassOutcome::Fumble),
+        "WILDLY_INACCURATE" => Some(PassOutcome::WildlyInaccurate),
+        "INACCURATE" => Some(PassOutcome::Inaccurate),
+        "ACCURATE" => Some(PassOutcome::Complete),
+        _ => None,
     }
 }
 
@@ -200,6 +228,31 @@ impl StepDispatchScatterPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2020 StepDispatchScatterPlayer.initFrom (:143-153) reads back what toJsonValue
+    /// (:131-140) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let rules = Rules::Bb2020;
+        let mut step = StepDispatchScatterPlayer::new();
+        step.thrown_player_id = Some("t1".into());
+        step.thrown_player_state = Some(PlayerState::new(ffb_model::enums::PS_STANDING));
+        step.thrown_player_has_ball = true;
+        step.pass_result = PassOutcome::Inaccurate;
+        step.is_kicked_player = true;
+        step.old_player_state = Some(PlayerState::new(ffb_model::enums::PS_PRONE));
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepDispatchScatterPlayer::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.thrown_player_id.as_deref(), Some("t1"));
+        assert_eq!(back.pass_result, PassOutcome::Inaccurate);
+        assert!(back.thrown_player_has_ball && back.is_kicked_player);
+        assert_eq!(back.old_player_state, Some(PlayerState::new(ffb_model::enums::PS_PRONE)));
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
     use ffb_model::enums::Rules;

@@ -85,6 +85,14 @@ impl Step for StepTakeRoot {
             self.re_roll_source.as_deref(), None);
     }
 
+    /// Java `AbstractStepWithReRoll.initFrom` (:144-152), bb2020 `StepTakeRoot` having none of
+    /// its own: the re-rolled action and the re-roll source.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let (action, source, _single) = crate::step::step_json::JsonIn(obj).re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -219,6 +227,25 @@ pub fn cancel_take_root_player_action(game: &mut Game, player_id: &str) -> StepO
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java AbstractStepWithReRoll.initFrom (:144-152) reads back the keys its toJsonValue
+    /// (:135-141) writes; bb2020 StepTakeRoot adds none.
+    #[test]
+    fn json_round_trip_restores_the_re_roll_fields() {
+        let rules = ffb_model::enums::Rules::Bb2020;
+        let mut step = StepTakeRoot::new();
+        step.re_rolled_action = Some("TAKE_ROOT".into());
+        step.re_roll_source = Some("TRR".into());
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepTakeRoot::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.re_rolled_action.as_deref(), Some("TAKE_ROOT"));
+        assert_eq!(back.re_roll_source.as_deref(), Some("TRR"));
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepParameter};
     use ffb_model::enums::{Rules, SkillId, TurnMode, PS_STANDING, PS_PRONE,

@@ -87,6 +87,35 @@ impl Step for StepKickoffScatterRoll {
         obj.insert("touchback".into(), self.touchback.into());
     }
 
+    /// Java `initFrom` (:221-235): KICKOFF_START_COORDINATE, USE_KICK_CHOICE, SCATTER_DIRECTION,
+    /// SCATTER_DISTANCE (an Integer, null while unset), KICKING_PLAYER_COORDINATE, KICKOFF_BOUNDS
+    /// only when non-null (:229-232), TOUCHBACK. `kicking_player_id` is Rust-only (Java has no
+    /// such field) and is not in the JSON.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.kickoff_start_coordinate = j.coordinate("kickoffStartCoordinate");
+        self.use_kick_choice = j.opt_bool("useKickChoice");
+        self.scatter_direction = j.opt_str("scatterDirection").and_then(|d| Direction::from_name(&d));
+        self.scatter_distance = j.opt_i32("scatterDistance");
+        self.kicking_player_coordinate = j.coordinate("kickingPlayerCoordinate");
+        if let Some(b) = obj.get("kickoffBounds").and_then(|b| b.as_object()) {
+            let b = crate::step::step_json::JsonIn(b);
+            if let (Some(top_left), Some(bottom_right)) = (b.coordinate("topLeft"), b.coordinate("bottomRight")) {
+                self.kickoff_bounds = Some(FieldCoordinateBounds { top_left, bottom_right });
+            }
+        }
+        self.touchback = j.bool("touchback");
+    }
+
+    /// R5.4e: the Rust-only kicker id of the open Kick-skill dialog; carried across a reload.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::step_json::unsaved_put(obj, "kickingPlayerId", &self.kicking_player_id);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.kicking_player_id = crate::step::step_json::unsaved_get(obj, "kickingPlayerId").unwrap_or(None);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -308,6 +337,35 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:221-235) is the inverse of `toJsonValue` (:204-218).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepKickoffScatterRoll::new();
+        step.kickoff_start_coordinate = Some(FieldCoordinate::new(18, 7));
+        step.use_kick_choice = Some(true);
+        step.scatter_direction = Some(Direction::Southeast);
+        step.scatter_distance = Some(3);
+        step.kicking_player_coordinate = Some(FieldCoordinate::new(5, 7));
+        step.kickoff_bounds = Some(FieldCoordinateBounds {
+            top_left: FieldCoordinate::new(13, 0), bottom_right: FieldCoordinate::new(25, 14) });
+        step.touchback = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepKickoffScatterRoll::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert_eq!(back.kickoff_start_coordinate, Some(FieldCoordinate::new(18, 7)));
+        assert_eq!(back.use_kick_choice, Some(true));
+        assert_eq!(back.scatter_direction, Some(Direction::Southeast));
+        assert_eq!(back.scatter_distance, Some(3));
+        assert_eq!(back.kicking_player_coordinate, Some(FieldCoordinate::new(5, 7)));
+        let b = back.kickoff_bounds.as_ref().expect("bounds restored");
+        assert_eq!((b.top_left, b.bottom_right), (FieldCoordinate::new(13, 0), FieldCoordinate::new(25, 14)));
+        assert!(back.touchback);
     }
 
     #[test]

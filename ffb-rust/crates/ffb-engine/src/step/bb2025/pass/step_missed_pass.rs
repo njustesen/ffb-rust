@@ -129,6 +129,25 @@ impl Step for StepMissedPass {
             serde_json::Value::Array(self.direction_list.iter().map(|d| d.name().into()).collect()));
     }
 
+    /// Java `initFrom` (:219-239): ROLLS appended to rollList when provided, COORDINATE_FROM,
+    /// COORDINATE_TO, COORDINATE, DIRECTION, ROLL, DO_ROLL, RE_ROLLING, then DIRECTION_ARRAY
+    /// appended to directionList when `isDefinedIn` (:233).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.roll_list.extend(j.ints("rolls"));
+        self.coordinate_start = j.coordinate("coordinateFrom");
+        self.coordinate_end = j.coordinate("coordinateTo");
+        self.last_valid_coordinate = j.coordinate("coordinate");
+        self.direction = j.opt_str("direction").and_then(|d| Direction::from_name(&d));
+        self.roll = j.i32("roll");
+        self.do_roll = j.bool("doRoll");
+        self.re_rolling = j.bool("reRolling");
+        if j.has("directionArray") {
+            self.direction_list.extend(j.strings("directionArray").unwrap_or_default()
+                .iter().filter_map(|d| Direction::from_name(d)));
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -385,6 +404,34 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:219-239) is the inverse of `toJsonValue` (:202-216).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepMissedPass::new();
+        step.roll_list = vec![3, 7];
+        step.direction_list = vec![Direction::Northeast, Direction::Southwest];
+        step.coordinate_start = Some(FieldCoordinate::new(10, 5));
+        step.coordinate_end = Some(FieldCoordinate::new(11, 4));
+        step.last_valid_coordinate = Some(FieldCoordinate::new(11, 4));
+        step.direction = Some(Direction::Southwest);
+        step.roll = 7;
+        step.do_roll = true;
+        step.re_rolling = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepMissedPass::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert_eq!(back.roll_list, vec![3, 7]);
+        assert_eq!(back.direction_list, vec![Direction::Northeast, Direction::Southwest]);
+        assert_eq!(back.coordinate_start, Some(FieldCoordinate::new(10, 5)));
+        assert_eq!(back.direction, Some(Direction::Southwest));
+        assert_eq!(back.roll, 7);
+        assert!(back.do_roll && back.re_rolling);
     }
 
     // ── BB2020 wildly-inaccurate deviate ───────────────────────────────────────

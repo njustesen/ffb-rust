@@ -119,6 +119,28 @@ impl Step for StepDauntless {
         }
     }
 
+    /// Java `initFrom` (:109-122): AbstractStepWithReRoll's keys, USING_STAB, STATUS when
+    /// provided (`ActionStatus.valueOf`), USING_CHAINSAW, USING_VOMIT, USING_BREATHE_FIRE,
+    /// USING_CHOMP. Java's null Booleans read back as Rust's `false`.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        let s = &mut self.state;
+        s.re_rolled_action = action;
+        s.re_roll_source = source;
+        s.using_stab = j.bool("usingStab");
+        match j.opt_str("status").as_deref() {
+            Some("WAITING_FOR_SKILL_USE") => s.status = Some(DauntlessStatus::WaitingForSkillUse),
+            Some("SKILL_CHOICE_YES") => s.status = Some(DauntlessStatus::SkillChoiceYes),
+            Some("SKILL_CHOICE_NO") => s.status = Some(DauntlessStatus::SkillChoiceNo),
+            _ => {}
+        }
+        s.using_chainsaw = j.bool("usingChainsaw");
+        s.using_vomit = j.bool("usingVomit");
+        s.using_breathe_fire = j.bool("usingBreatheFire");
+        s.using_chomp = j.bool("usingChomp");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -347,6 +369,28 @@ mod tests {
         assert!(step.using_vomit);
         assert!(step.using_breathe_fire);
         assert!(step.using_chomp);
+    }
+
+    /// Java StepDauntless.initFrom (:109-122) reads back what toJsonValue (:89-100) writes.
+    #[test]
+    fn json_round_trip_restores_the_state() {
+        let mut step = StepDauntless::new();
+        step.re_rolled_action = Some("DAUNTLESS".into());
+        step.re_roll_source = Some("TRR".into());
+        step.status = Some(DauntlessStatus::SkillChoiceYes);
+        step.using_stab = true;
+        step.using_vomit = true;
+        step.using_chomp = true;
+        let mut a = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut a);
+        let mut back = StepDauntless::new();
+        back.init_json_fields(Rules::Bb2025, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.status, Some(DauntlessStatus::SkillChoiceYes));
+        assert!(back.using_stab && back.using_vomit && back.using_chomp && !back.using_chainsaw);
+        assert_eq!(back.re_rolled_action.as_deref(), Some("DAUNTLESS"));
     }
 
     #[test]

@@ -145,6 +145,15 @@ impl Step for StepWinnings {
             self.re_rolled.then_some("WINNINGS"), self.re_roll_source.then_some("WINNINGS"), None);
     }
 
+    /// Java `AbstractStepWithReRoll.initFrom` (:144-152), bb2016 `StepWinnings` having none of
+    /// its own: a re-rolled action (only ever WINNINGS) sets the flag, a re-roll source (only
+    /// ever WINNINGS) sets the other. The single-use re-roll player id is never set here.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let (action, source, _single) = crate::step::step_json::JsonIn(obj).re_roll();
+        self.re_rolled = action.is_some();
+        self.re_roll_source = source.is_some();
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -170,6 +179,24 @@ impl Step for StepWinnings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java AbstractStepWithReRoll.initFrom (:144-152) reads back the three keys its
+    /// toJsonValue (:135-141) writes; bb2016 StepWinnings adds none.
+    #[test]
+    fn json_round_trip_restores_the_re_roll_flags() {
+        let rules = ffb_model::enums::Rules::Bb2016;
+        let mut step = StepWinnings::new();
+        step.re_rolled = true;
+        step.re_roll_source = true;
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepWinnings::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert!(back.re_rolled && back.re_roll_source);
+    }
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::prompts::AgentPrompt;
     use ffb_model::dialog::dialog_parameter_factory::DialogParameter;

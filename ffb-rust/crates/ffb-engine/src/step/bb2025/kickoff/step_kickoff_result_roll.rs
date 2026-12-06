@@ -53,6 +53,12 @@ impl Step for StepKickoffResultRoll {
         obj.insert("kickoffResult".into(), self.kickoff_result.map(|r| r.name()).into());
     }
 
+    /// Java `initFrom` (:116-121): KICKOFF_RESULT.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.kickoff_result = j.opt_str("kickoffResult").and_then(|r| KickoffResult::from_name(&r));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -205,6 +211,21 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:116-121) is the inverse of `toJsonValue` (:109-113).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepKickoffResultRoll::new();
+        step.kickoff_result = Some(KickoffResult::DodgySnack);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepKickoffResultRoll::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert_eq!(back.kickoff_result, Some(KickoffResult::DodgySnack));
     }
 
     #[test]

@@ -33,6 +33,13 @@ impl Step for StepBlockStatistics {
         obj.insert("number".into(), self.increment.into());
     }
 
+    /// Java `initFrom` (:106-110): `increment = NUMBER.getFrom(source, toJsonValue())` reads
+    /// NUMBER from the step's OWN JSON, not from `jsonValue`, so the increment keeps the value
+    /// it has (1 on a freshly built step); the key in the given JSON is never read.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, _obj: &serde_json::Map<String, serde_json::Value>) {
+        // Java :108 -- `increment` re-read from itself: unchanged.
+    }
+
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game)
     }
@@ -163,6 +170,26 @@ mod tests {
         step.set_parameter(&StepParameter::Increment(3));
         step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.game_result.home.player_results[&pid].blocks, 3);
+    }
+
+    /// Java StepBlockStatistics.initFrom (:106-110) reads NUMBER from its own toJsonValue, so a
+    /// fresh step keeps increment 1 whatever the JSON says; JSON written by a fresh step round-trips.
+    #[test]
+    fn json_reader_keeps_its_own_increment() {
+        let mut step = StepBlockStatistics::new();
+        step.increment = 3;
+        let mut a = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut a);
+        assert_eq!(a["number"], 3);
+        let mut back = StepBlockStatistics::new();
+        back.init_json_fields(Rules::Bb2025, &a);
+        assert_eq!(back.increment, 1, "Java :108 reads its own value, not the JSON's");
+        let fresh = StepBlockStatistics::new();
+        let mut c = serde_json::Map::new();
+        fresh.json_fields(Rules::Bb2025, &mut c);
+        let mut d = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut d);
+        assert_eq!(c, d);
     }
 
     #[test]

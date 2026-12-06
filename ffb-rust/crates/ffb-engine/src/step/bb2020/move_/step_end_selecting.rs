@@ -154,6 +154,38 @@ impl Step for StepEndSelecting {
         obj.insert("playerAction".into(), self.bloodlust_action.map(|a| a.name()).into());
     }
 
+    /// Java bb2020.move.StepEndSelecting `initFrom` (:448-475), in its order: END_TURN,
+    /// END_PLAYER_ACTION, DISPATCH_PLAYER_ACTION, MOVE_STACK (null reads as the empty vector),
+    /// GAZE_VICTIM_ID, BLOCK_DEFENDER_ID, USING_CHAINSAW, USING_VOMIT, USING_STAB (a Boolean),
+    /// FOUL_DEFENDER_ID, TARGET_COORDINATE, HAIL_MARY_PASS, THROWN_PLAYER_ID, KICKED_PLAYER_ID,
+    /// NR_OF_DICE, SELECTED_BLOCK_TARGETS (cleared, then each `BlockTarget.initFrom`),
+    /// TARGET_PLAYER_ID, PLAYER_ACTION, USING_BREATHE_FIRE. moveStart, kicked and
+    /// ballAndChainRrSetting are not in Java's JSON.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.dispatch_player_action = j.opt_str("dispatchPlayerAction").and_then(|a| PlayerAction::for_name_java(&a));
+        self.move_stack = j.coordinates("moveStack");
+        self.gaze_victim_id = j.opt_str("gazeVictimId");
+        self.block_defender_id = j.opt_str("blockDefenderId");
+        self.using_chainsaw = j.bool("usingChainsaw");
+        self.using_vomit = j.bool("usingVomit");
+        self.using_stab = j.opt_bool("usingStab");
+        self.foul_defender_id = j.opt_str("foulDefenderId");
+        self.target_coordinate = j.coordinate("targetCoordinate");
+        self.hail_mary_pass = j.bool("hailMaryPass");
+        self.thrown_player_id = j.opt_str("thrownPlayerId");
+        self.kicked_player_id = j.opt_str("kickedPlayerId");
+        self.num_dice = j.i32("nrOfDice");
+        self.block_targets = obj.get("selectedBlockTargets").and_then(|v| v.as_array())
+            .map(|a| a.iter().map(ffb_model::model::block_target::BlockTarget::from_json).collect())
+            .unwrap_or_default();
+        self.target_player_id = j.opt_str("targetPlayerId");
+        self.bloodlust_action = j.opt_str("playerAction").and_then(|a| PlayerAction::for_name_java(&a));
+        self.using_breathe_fire = j.bool("usingBreatheFire");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -671,6 +703,45 @@ impl StepEndSelecting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2020 StepEndSelecting.initFrom (:448-475) reads back what toJsonValue (:421-445) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let rules = ffb_model::enums::Rules::Bb2020;
+        let mut step = StepEndSelecting::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        step.dispatch_player_action = Some(PlayerAction::BlitzMove);
+        step.move_stack = vec![FieldCoordinate::new(4, 5), FieldCoordinate::new(5, 5)];
+        step.gaze_victim_id = Some("g".into());
+        step.block_defender_id = Some("d".into());
+        step.using_stab = Some(false);
+        step.using_chainsaw = true;
+        step.using_vomit = true;
+        step.using_breathe_fire = true;
+        step.foul_defender_id = Some("f".into());
+        step.target_coordinate = Some(FieldCoordinate::new(9, 9));
+        step.hail_mary_pass = true;
+        step.thrown_player_id = Some("t".into());
+        step.kicked_player_id = Some("k".into());
+        step.num_dice = 2;
+        step.block_targets = vec![ffb_model::model::block_target::BlockTarget::block("d1")];
+        step.target_player_id = Some("tp".into());
+        step.bloodlust_action = Some(PlayerAction::Move);
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepEndSelecting::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.dispatch_player_action, Some(PlayerAction::BlitzMove));
+        assert_eq!(back.move_stack.len(), 2);
+        assert_eq!(back.using_stab, Some(false));
+        assert_eq!(back.num_dice, 2);
+        assert_eq!(back.block_targets.len(), 1);
+        assert_eq!(back.bloodlust_action, Some(PlayerAction::Move));
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepParameter};
     use ffb_model::enums::{PlayerAction, Rules};

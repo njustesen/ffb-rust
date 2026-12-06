@@ -778,6 +778,12 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
             let mut changed = Vec::new();
             resume_diff("game", &before_game, &after_game, &mut changed);
             for path in changed {
+                // Not state: a player result Rust creates lazily (Java writes every one), and the
+                // wall-clock turn timer.
+                if (path.contains(".player_results.") && path.contains(": null -> "))
+                    || path.starts_with("game.turn_time_started") {
+                    continue;
+                }
                 let key = path.split(": ").next().unwrap_or("").to_string();
                 if resume_seen.insert(key) {
                     eprintln!("FFB_RESUME_CHECK: reload changed {path}");

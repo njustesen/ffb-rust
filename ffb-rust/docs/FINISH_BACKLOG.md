@@ -1544,13 +1544,26 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     prints a state-string diff when a reload moves the hash. First finds: the Rust game had no
     `rulesVersion` option (fixed in `Game::new`); ActingPlayer strength/dodging/... are not in
     Java's JSON either (carried, as Java's live object keeps them). Open:
-    - [ ] **R5.4e1 Step JSON of mid-action steps**: 127 Java step classes write keys their Rust
-      struct does not (`scripts/step_json_gap.py`: Java `toJsonValue` keys vs `fn json_fields`);
-      they were never on the stack at a dumped activation, so R5.4b's fixture missed them
-      (StepInitMoving's gotoLabelOnEnd lost -> drained stack on the first resumed move). Being
-      ported in four disjoint batches (action+bb2016, bb2020, bb2025, mixed+game+phase), each
-      with a round-trip test from the Java lines.
-    - [ ] **R5.4e2** bb2025 / bb2020 / bb2016 smoke green under `FFB_RESUME_CHECK=1`.
+    - [x] **R5.4e1 Step JSON of mid-action steps** (`e37d221af`, 12-06): 127 Java step
+      classes wrote keys their Rust struct did not (`scripts/step_json_gap.py`: Java `toJsonValue`
+      keys vs `fn json_fields`); they were never on the stack at a dumped activation, so R5.4b's
+      fixture missed them. Ported in four batches, each with a round-trip test.
+    - [x] **R5.4e1b Step JSON readers** (12-06): 44 step files wrote JSON but had no
+      `init_json_fields` (`scripts/step_json_reader_gap.py`, now only the false hit
+      abstract_step_with_re_roll.rs); R5.4c's read-back test passed only because its Java samples
+      held default values (StepKickoffAnimation lost `touchback` -> a touchback ball was caught).
+      Each reader in Java initFrom order with a round-trip test.
+    - [~] **R5.4e2** smoke green under `FFB_RESUME_CHECK=1`. Carried across a reload, as Java's
+      live objects would keep them: `Step::unsaved_json` (fields Java's toJsonValue omits:
+      StepGoForIt ballAndChainGfi, StepPushback stack/chain defender/mode, the open-dialog bridges
+      of pushback / intercept / drop-player-context / ball-and-chain / catch), InjuryContext
+      sufferedInjury, ActingPlayer fields Java does not write and the Rust-only bridges. Read back
+      as Java does: injury-type answers (is_caused_by_opponent, is_worth_spps) from the type
+      (`378e968dc`).
+      Measured 12-06 after R5.4e1b (n=4 each): bb2025 4/4 parity + reports, bb2020 4/4 parity,
+      bb2016 0/4 (reaches steps 58-68). Remaining bb2025 differences are the extra passRoll event
+      = R5.4d2. Next: bb2016 (scratchpad resume_ab.py: one seed with/without the reload under
+      FFB_DRIVE_TRACE + FFB_DICE_TRACE, first differing line).
   - [ ] **R5.4f DB**: `queue_db_update` writes the gzip of the JSON, `query_from_db` decodes,
     `load_game_state_by_id` reads the DB; DB login; team setups for every team.
 - [ ] **R5.5 Admin.** `/admin`, `/gamestate`, `/backup` servlets mounted (only `/command` and a

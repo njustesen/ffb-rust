@@ -90,6 +90,29 @@ impl Step for StepBreatheFire {
         }
     }
 
+    /// Java `initFrom` (:228-239): AbstractStepWithReRoll's keys, GOTO_LABEL_ON_SUCCESS,
+    /// GOTO_LABEL_ON_FAILURE, GOTO_LABEL_ON_END, USING_BREATHE_FIRE, then STATUS only when
+    /// `isDefinedIn` (`BreatheFireResult.valueOf`, :235-237).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action;
+        self.re_roll_source = source;
+        self.goto_label_on_success = j.label("gotoLabelOnSuccess");
+        self.goto_label_on_failure = j.label("gotoLabelOnFailure");
+        self.goto_on_end = j.label("gotoLabelOnEnd");
+        self.using_breathe_fire = j.bool("usingBreatheFire");
+        if j.has("status") {
+            self.result = match j.opt_str("status").as_deref() {
+                Some("FAILURE") => Some(BreatheFireResult::FAILURE),
+                Some("NO_EFFECT") => Some(BreatheFireResult::NO_EFFECT),
+                Some("PRONE") => Some(BreatheFireResult::PRONE),
+                Some("KNOCK_DOWN") => Some(BreatheFireResult::KNOCK_DOWN),
+                _ => None,
+            };
+        }
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -286,6 +309,31 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:228-239) is the inverse of `toJsonValue` (:215-225); STATUS is read
+    /// back only when defined (:235).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepBreatheFire::new("END_BLOCKING".into(), "FALL_DOWN".into());
+        step.goto_on_end = "END_SELECTING".into();
+        step.using_breathe_fire = true;
+        step.result = Some(BreatheFireResult::PRONE);
+        step.re_rolled_action = Some("BREATHE_FIRE".into());
+        step.re_roll_source = Some("TRR".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        assert_eq!(obj["status"], serde_json::json!("PRONE"));
+        let mut back = StepBreatheFire::new(String::new(), String::new());
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert!(back.using_breathe_fire);
+        assert_eq!(back.result, Some(BreatheFireResult::PRONE));
+        assert_eq!(back.goto_on_end, "END_SELECTING");
+        assert_eq!(back.goto_label_on_failure, "FALL_DOWN");
+        assert_eq!(back.re_roll_source.as_deref(), Some("TRR"));
     }
 
     #[test]

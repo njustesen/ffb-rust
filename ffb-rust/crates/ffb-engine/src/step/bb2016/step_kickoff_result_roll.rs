@@ -77,6 +77,12 @@ impl Step for StepKickoffResultRoll {
         obj.insert("kickoffResult".into(), self.kickoff_result.map(|r| r.name()).into());
     }
 
+    /// Java bb2016 `StepKickoffResultRoll.initFrom` (:80-85): KICKOFF_RESULT (by name).
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.kickoff_result = crate::step::step_json::JsonIn(obj).opt_str("kickoffResult")
+            .and_then(|r| KickoffResult::from_name(&r));
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -93,6 +99,22 @@ impl Step for StepKickoffResultRoll {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2016 StepKickoffResultRoll.initFrom (:80-85) reads back what toJsonValue (:73-77) writes.
+    #[test]
+    fn json_round_trip_restores_the_kickoff_result() {
+        let rules = ffb_model::enums::Rules::Bb2016;
+        let mut step = StepKickoffResultRoll::new();
+        step.kickoff_result = Some(KickoffResult::ThrowARock);
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepKickoffResultRoll::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.kickoff_result, Some(KickoffResult::ThrowARock));
+    }
     use crate::step::framework::{StepAction, test_team};
     use ffb_model::enums::Rules;
     use ffb_model::report::report_id::ReportId;

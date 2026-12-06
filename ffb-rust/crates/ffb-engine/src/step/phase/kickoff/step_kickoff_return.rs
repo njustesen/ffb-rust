@@ -89,6 +89,25 @@ impl Step for StepKickoffReturn {
         obj.insert("endTurn".into(), self.end_turn.into());
     }
 
+    /// Java `initFrom` (:192-199): TOUCHBACK, END_PLAYER_ACTION, END_TURN. `window_open` is
+    /// Rust-only (Java reads `game.getTurnMode()` instead) and is not in the JSON.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.touchback = j.bool("touchback");
+        self.end_player_action = j.bool("endPlayerAction");
+        self.end_turn = j.bool("endTurn");
+    }
+
+    /// R5.4e: `window_open` stands in for Java's `game.getTurnMode() == KICKOFF_RETURN` check;
+    /// carried across a reload.
+    fn unsaved_json(&self, obj: &mut serde_json::Map<String, serde_json::Value>) {
+        crate::step::step_json::unsaved_put(obj, "windowOpen", &self.window_open);
+    }
+
+    fn init_unsaved_json(&mut self, obj: &serde_json::Map<String, serde_json::Value>) {
+        self.window_open = crate::step::step_json::unsaved_get(obj, "windowOpen").unwrap_or(false);
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -278,6 +297,23 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:192-199) is the inverse of `toJsonValue` (:183-189).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepKickoffReturn::new();
+        step.touchback = true;
+        step.end_player_action = true;
+        step.end_turn = true;
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepKickoffReturn::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert!(back.touchback && back.end_player_action && back.end_turn);
     }
 
     #[test]

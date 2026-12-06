@@ -52,6 +52,16 @@ impl Step for StepEndInducement {
         obj.insert("endInducementPhase".into(), self.end_inducement_phase.into());
     }
 
+    /// Java bb2020.inducements.StepEndInducement `initFrom` (:139-147): INDUCEMENT_PHASE,
+    /// HOME_TEAM, END_TURN, END_INDUCEMENT_PHASE.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.inducement_phase = j.opt_str("inducementPhase").and_then(|p| InducementPhase::from_name(&p));
+        self.home_team = j.bool("homeTeam");
+        self.end_turn = j.bool("endTurn");
+        self.end_inducement_phase = j.bool("endInducementPhase");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -145,6 +155,26 @@ impl StepEndInducement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2020 StepEndInducement.initFrom (:139-147) reads back what toJsonValue (:129-136) writes.
+    #[test]
+    fn json_round_trip_restores_the_fields() {
+        let rules = ffb_model::enums::Rules::Bb2020;
+        let mut step = StepEndInducement::new();
+        step.inducement_phase = Some(InducementPhase::EndOfOwnTurn);
+        step.home_team = true;
+        step.end_turn = true;
+        step.end_inducement_phase = true;
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepEndInducement::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert_eq!(back.inducement_phase, Some(InducementPhase::EndOfOwnTurn));
+        assert!(back.home_team && back.end_turn && back.end_inducement_phase);
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepId};
     use ffb_model::enums::{Rules, InducementPhase, TurnMode};

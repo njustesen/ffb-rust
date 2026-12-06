@@ -35,6 +35,13 @@ impl Step for StepEndFouling {
         obj.insert("endPlayerAction".into(), self.end_player_action.into());
     }
 
+    /// Java bb2016 `StepEndFouling.initFrom` (:84-90): END_TURN, END_PLAYER_ACTION.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.end_turn = j.bool("endTurn");
+        self.end_player_action = j.bool("endPlayerAction");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -73,6 +80,23 @@ impl StepEndFouling {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2016 StepEndFouling.initFrom (:84-90) reads back what toJsonValue (:76-81) writes.
+    #[test]
+    fn json_round_trip_restores_the_flags() {
+        let rules = ffb_model::enums::Rules::Bb2016;
+        let mut step = StepEndFouling::new();
+        step.end_turn = true;
+        step.end_player_action = true;
+        let mut a = serde_json::Map::new();
+        step.json_fields(rules, &mut a);
+        let mut back = StepEndFouling::new();
+        back.init_json_fields(rules, &a);
+        let mut b = serde_json::Map::new();
+        back.json_fields(rules, &mut b);
+        assert_eq!(a, b);
+        assert!(back.end_turn && back.end_player_action);
+    }
     use crate::step::framework::test_team;
     use crate::step::framework::{StepAction, StepId};
     use ffb_model::enums::Rules;

@@ -89,6 +89,33 @@ impl Step for StepTrickster {
         }
     }
 
+    /// Java `initFrom` (:263-287): USING_STAB, USING_CHAINSAW, USING_VOMIT; LAST_TURN_MODE only
+    /// when `isDefinedIn` (:269); FIELD_COORDINATES replaces the squares only when non-null
+    /// (:273-277); USING_TRICKSTER, COORDINATE_TO, STATUS (`ActionStatus.valueOf`), WITH_BALL,
+    /// USING_BREATHE_FIRE, ATTEMPT_PICK_UP, USING_CHOMP.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        self.using_stab = j.bool("usingStab");
+        self.using_chainsaw = j.bool("usingChainsaw");
+        self.using_vomit = j.bool("usingVomit");
+        if j.has("lastTurnMode") {
+            self.last_turn_mode = j.opt_str("lastTurnMode").and_then(|m| TurnMode::from_name(&m));
+        }
+        if obj.get("fieldCoordinates").map(|v| v.is_array()).unwrap_or(false) {
+            self.eligible_squares = j.coordinates("fieldCoordinates");
+        }
+        self.using_trickster = j.opt_bool("usingTrickster");
+        self.to_coordinate = j.coordinate("coordinateTo");
+        self.action_status = match j.opt_str("status").as_deref() {
+            Some("SKILL_CHOICE_YES") => TricksterPhase::SkillChoiceYes,
+            _ => TricksterPhase::WaitingForSkillUse,
+        };
+        self.with_ball = j.bool("withBall");
+        self.using_breathe_fire = j.bool("usingBreatheFire");
+        self.attempt_pick_up = j.opt_bool("attemptPickup");
+        self.using_chomp = j.bool("usingChomp");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -316,6 +343,39 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:263-287) is the inverse of `toJsonValue` (:242-260).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepTrickster::new();
+        step.using_stab = true;
+        step.using_chainsaw = true;
+        step.using_vomit = true;
+        step.using_breathe_fire = true;
+        step.using_chomp = true;
+        step.last_turn_mode = Some(TurnMode::Regular);
+        step.eligible_squares = vec![FieldCoordinate::new(4, 5), FieldCoordinate::new(6, 7)];
+        step.using_trickster = Some(true);
+        step.to_coordinate = Some(FieldCoordinate::new(6, 7));
+        step.action_status = TricksterPhase::SkillChoiceYes;
+        step.with_ball = true;
+        step.attempt_pick_up = Some(false);
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepTrickster::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert!(back.using_stab && back.using_chainsaw && back.using_vomit);
+        assert!(back.using_breathe_fire && back.using_chomp && back.with_ball);
+        assert_eq!(back.last_turn_mode, Some(TurnMode::Regular));
+        assert_eq!(back.eligible_squares.len(), 2);
+        assert_eq!(back.using_trickster, Some(true));
+        assert_eq!(back.to_coordinate, Some(FieldCoordinate::new(6, 7)));
+        assert_eq!(back.action_status, TricksterPhase::SkillChoiceYes);
+        assert_eq!(back.attempt_pick_up, Some(false));
     }
 
     #[test]

@@ -46,6 +46,19 @@ impl Step for StepGettingEven {
         obj.insert("keyword".into(), self.keyword_name.as_deref().into());
     }
 
+    /// Java `initFrom` (:113-119): AbstractStepWithReRoll's keys, PLAYER_ID, KEYWORD
+    /// (`Keyword.forName`). This step spells its re-rolled action with Java's name
+    /// ("Getting Even", `RE_ROLLED_ACTION_GETTING_EVEN`), so the engine constant `re_roll()`
+    /// returns is mapped back to it.
+    fn init_json_fields(&mut self, _rules: ffb_model::enums::Rules, obj: &serde_json::Map<String, serde_json::Value>) {
+        let j = crate::step::step_json::JsonIn(obj);
+        let (action, source, _single) = j.re_roll();
+        self.re_rolled_action = action.map(|a| if a == "GETTING_EVEN" { RE_ROLLED_ACTION_GETTING_EVEN.to_string() } else { a });
+        self.re_roll_source = source;
+        self.player_id = j.opt_str("playerId");
+        self.keyword_name = j.opt_str("keyword");
+    }
+
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         self.execute_step(game, rng)
     }
@@ -163,6 +176,27 @@ mod tests {
             id: "p1".into(), nr: 1, ..Default::default()
         });
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java `initFrom` (:113-119) is the inverse of `toJsonValue` (:103-108).
+    #[test]
+    fn json_round_trip() {
+        let mut step = StepGettingEven::new();
+        step.player_id = Some("p7".into());
+        step.keyword_name = Some("Lineman".into());
+        step.re_rolled_action = Some(RE_ROLLED_ACTION_GETTING_EVEN.into());
+        step.re_roll_source = Some("TRR".into());
+        let mut obj = serde_json::Map::new();
+        step.json_fields(Rules::Bb2025, &mut obj);
+        let mut back = StepGettingEven::new();
+        back.init_json_fields(Rules::Bb2025, &obj);
+        let mut again = serde_json::Map::new();
+        back.json_fields(Rules::Bb2025, &mut again);
+        assert_eq!(obj, again);
+        assert_eq!(back.player_id.as_deref(), Some("p7"));
+        assert_eq!(back.keyword_name.as_deref(), Some("Lineman"));
+        assert_eq!(back.re_rolled_action.as_deref(), Some(RE_ROLLED_ACTION_GETTING_EVEN));
+        assert_eq!(back.re_roll_source.as_deref(), Some("TRR"));
     }
 
     #[test]
