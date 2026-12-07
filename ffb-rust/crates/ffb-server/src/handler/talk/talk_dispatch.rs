@@ -65,6 +65,8 @@ pub struct TalkContext<'a> {
     /// `GameStateService.resetStepStack(gameState)` was called (TalkHandlerResetStateLive); the
     /// caller, which holds the whole GameState, runs it before the sends and the sync.
     pub reset_step_stack: bool,
+    /// Java `server.getProperties()` (TalkHandlerRedeploy's RedeployHandler).
+    pub properties: std::sync::Arc<HashMap<String, String>>,
 }
 
 /// One concrete Java `TalkHandler`.
@@ -165,7 +167,18 @@ pub fn handlers() -> Vec<Box<dyn TalkCommand>> {
         // TalkHandlerRoll: `super("/roll", 0, PLAYER, TEST_GAME)`, identity adapter, no sync.
         Box::new(TeamCommand::test_ctx("/roll", 0, roll).without_own_sync()),
         Box::new(ResetStateCmd::new()),
+        Box::new(RedeployCmd { inner: super::talk_handler_redeploy::TalkHandlerRedeploy::new() }),
     ]
+}
+
+/// Java `TalkHandlerRedeploy`: `super("/redeploy", 0, PLAYER, TEST_SERVER, DEV)`;
+/// `redeployHandler.redeploy(server, commands[1] or null)`, which exits the process.
+struct RedeployCmd { inner: super::talk_handler_redeploy::TalkHandlerRedeploy }
+impl TalkCommand for RedeployCmd {
+    fn base(&self) -> &TalkHandler { self.inner.base() }
+    fn run(&self, ctx: &mut TalkContext<'_>, commands: &[String]) -> Result<(), String> {
+        self.inner.handle(commands, &ctx.properties)
+    }
 }
 
 /// Java `TalkHandlerResetStateLive`: `super("/reset_state", 0, Identity, SPEC, NONE, EDIT_STATE)`;
@@ -342,9 +355,29 @@ mod tests {
             session_manager: sm, game_id: 7, session, game, server_test_mode: false,
             spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
             now_millis: 0, sent: vec![], sync: false, rng: None, reset_step_stack: false,
+            properties: Default::default(),
         };
         let handled = handle_talk(&handlers(), &mut ctx, text);
         (handled, ctx.sent)
+    }
+
+    /// TalkHandlerRedeploy (:14): TEST_SERVER and DEV; on a server not in test mode it is chat,
+    /// and on a test server without the redeploy properties Java's RedeployHandler throws
+    /// (the handler fails, the talk is chat) -- the process does not exit.
+    #[test]
+    fn redeploy_needs_a_test_server_and_its_properties() {
+        let (mut sm, mut game) = fixture();
+        let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+        sm.add_session(9, 7, "Dev".into(), ClientMode::PLAYER, true, vec!["DEV".into()], tx);
+        assert_eq!(talk(&sm, &mut game, 9, "/redeploy main").0, None, "not a test server");
+        let mut cooldowns = HashMap::new();
+        let mut ctx = TalkContext {
+            session_manager: &sm, game_id: 7, session: 9, game: &mut game, server_test_mode: true,
+            spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
+            now_millis: 0, sent: vec![], sync: false, rng: None, reset_step_stack: false,
+            properties: Default::default(),
+        };
+        assert_eq!(handle_talk(&handlers(), &mut ctx, "/redeploy bad branch!"), None, "no properties: throws");
     }
 
     /// TalkHandlerResetStateLive (:25-35): a STATE_EDIT spectator's `/reset_state` asks for
@@ -359,6 +392,7 @@ mod tests {
             session_manager: &sm, game_id: 7, session: 3, game: &mut game, server_test_mode: false,
             spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
             now_millis: 0, sent: vec![], sync: false, rng: Some(&mut rng), reset_step_stack: false,
+            properties: Default::default(),
         };
         assert_eq!(handle_talk(&handlers(), &mut ctx, "/reset_state"), Some(true));
         assert!(ctx.reset_step_stack);
@@ -441,6 +475,7 @@ mod tests {
             session_manager: &sm, game_id: 7, session: 1, game: &mut game, server_test_mode: false,
             spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
             now_millis: 0, sent: vec![], sync: false, rng: Some(&mut rng), reset_step_stack: false,
+            properties: Default::default(),
         };
         assert_eq!(handle_talk(&handlers(), &mut ctx, "/box ko 1"), Some(true));
         assert_eq!(ctx.sent, vec![TalkSend::PlayerTalk("Player Hank moved into box Knocked Out.".into())]);

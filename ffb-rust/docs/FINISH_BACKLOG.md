@@ -1718,8 +1718,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     (`server.test=true`, `server.spectator.cooldown=20000`), as Java's does; the scripts
     pass the address, so the port is unchanged. Tests: the Properties grammar; isInTestMode.
   - [ ] **R5.6d** the FFB_* settings onto their Java property keys; ServerMode from the
-    arguments; the FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD / redeploy settings from the
-    properties (`/redeploy` talk and `/admin/redeploy`); JoinApproved's
+    arguments; the FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD URLs from the properties
+    (redeploy done 12-07); JoinApproved's
     `|| isInTestMode()` (:79); handleInvalidTeam, the FUMBBL requests, result upload.
 - [ ] **R5.7 Replays and spectators.** `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:
@@ -1844,8 +1844,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     **Roll** wired 12-05 with R5.9c (55 of 65). **ResetState** wired 12-07 (56 of 65): the
     adapter sets `TalkContext::reset_step_stack`, and the talk handler, which holds the whole
     GameState, runs `GameStateService.resetStepStack` before the talk and the sync (Java's
-    order); before the game started it is chat (Java's reset throws). **Left:** Redeploy
-    (waits on the server redeploy).
+    order); before the game started it is chat (Java's reset throws). **Redeploy** wired 12-07
+    with the server properties (R5.6d1): `/redeploy` (TEST_SERVER, DEV) and `/admin/redeploy`
+    (Java :354-381: active games listed and everyone warned unless forced) run
+    `RedeployHandler.redeploy` over SERVER_REDEPLOY_DEFAULT_BRANCH / FILE / EXIT_CODE, failing
+    where Java throws (a missing property, a bad exit code after the write). All talk
+    handlers in the list are wired.
 - [x] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
   seed). **Closed 12-05** in three parts. **a** (`661cb8af4`): `Fortuna` 1:1 (clock-mixed key,
   rekeying, AES counter over the nonce, byte rejection, the 32 pools and `poolSelector`, the

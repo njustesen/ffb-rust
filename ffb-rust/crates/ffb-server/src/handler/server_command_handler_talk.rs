@@ -99,6 +99,7 @@ impl ServerCommandHandlerTalk {
         // Java `server.isInTestMode()` and `server.getProperty(SERVER_SPECTATOR_COOLDOWN)`
         // (TalkHandler :171-172, `Long.parseLong`).
         let server_test_mode = gc.is_in_test_mode();
+        let properties = gc.properties();
         let spectator_cooldown_ms = gc
             .property(ffb_engine::i_server_property::IServerProperty::SERVER_SPECTATOR_COOLDOWN)
             .filter(|v| !v.is_empty())
@@ -127,6 +128,7 @@ impl ServerCommandHandlerTalk {
                     sync: false,
                     rng,
                     reset_step_stack: false,
+                    properties,
                 };
                 let handled = handle_talk(&self.handlers, &mut ctx, talk);
                 handled.map(|sync| (sync, ctx.sent, ctx.reset_step_stack))
@@ -217,7 +219,7 @@ impl ServerCommandHandlerTalk {
 
 /// Java `GameCache.findActiveGames().getEntriesSorted()`: the games whose server status is
 /// ACTIVE, latest start first (no start date counts as the epoch), as (home coach, away coach).
-fn active_games(gc: &GameCache) -> Vec<(String, String)> {
+pub(crate) fn active_games(gc: &GameCache) -> Vec<(String, String)> {
     let mut games: Vec<(String, String, Option<String>)> = gc
         .all_game_ids()
         .into_iter()

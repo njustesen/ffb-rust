@@ -24,6 +24,11 @@ pub struct AdminServlet {
     pub portrait: bool,
     /// What `/stats` reports (Java `handleStats` reads the server's parts), filled by the route.
     pub stats_view: StatsView,
+    /// `/redeploy`: Java `getGameCache().findActiveGames().getEntriesSorted()` as (home coach,
+    /// away coach), filled by the route.
+    pub active_games: Vec<(String, String)>,
+    /// `/redeploy`: Java `getServer().isInTestMode()`, filled by the route.
+    pub test_mode: bool,
 }
 
 /// Java `handleStats` (:652-711): the command queue, Fortuna, the cache, the sessions.
@@ -51,6 +56,11 @@ pub struct CacheGame {
     pub finished: Option<String>,
     pub players: usize,
     pub spectators: usize,
+}
+
+/// The character escaping Java's `UtilXml.addValueElement` gets from its TransformerHandler.
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 impl CacheGame {
@@ -91,6 +101,8 @@ pub enum AdminEffect {
     ForceLog(i64),
     /// `/loglevel`: `getServer().getDebugLog().setLogLevel(logLevel)`.
     SetLogLevel(i32),
+    /// `/redeploy`: `redeployHandler.redeploy(getServer(), branch)` (exits the process).
+    Redeploy(Option<String>),
 }
 
 impl AdminServlet {
@@ -142,6 +154,8 @@ impl AdminServlet {
             cache_view: Vec::new(),
             portrait: false,
             stats_view: StatsView::default(),
+            active_games: Vec::new(),
+            test_mode: false,
         }
     }
 
@@ -400,8 +414,22 @@ impl AdminServlet {
             }
             // Java handlePortrait (:593-603).
             Self::PORTRAIT => Self::wrap_admin_xml(true, &format!("<isPortrait>{}</isPortrait>", self.portrait)),
+            // Java handleRedeploy (:354-381): unless forced, active games are listed, everyone is
+            // warned and nothing happens; else the redeploy (which ends the process).
             Self::REDEPLOY => {
-                Self::wrap_admin_xml(false, "<error>not implemented</error>")
+                let force = get(Self::PARAMETER_FORCE).eq_ignore_ascii_case("true");
+                if !force && !self.active_games.is_empty() {
+                    let games: String = self.active_games.iter()
+                        .map(|(home, away)| format!("<game>{}</game>", xml_escape(&format!("{home} vs {away}"))))
+                        .collect();
+                    let mut messages = vec!["System will go down for redeploy shortly.".to_string()];
+                    if !self.test_mode {
+                        messages.push("Please try to finish your current turn and then close the client.".to_string());
+                    }
+                    return (Self::wrap_admin_xml(false, &format!("<games>{games}</games>")), vec![AdminEffect::AdminMessage(messages)]);
+                }
+                let branch = params.get(Self::PARAMETER_BRANCH).cloned();
+                return (Self::wrap_admin_xml(true, ""), vec![AdminEffect::Redeploy(branch)]);
             }
             _ => Self::wrap_admin_xml(false, ""),
         };
@@ -518,6 +546,20 @@ mod tests {
         let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::BACKUP, &params, pw, "salt", 1000, None);
         assert!(xml.contains("<backup gameId=\"42\"/>"), "{xml}");
         assert!(matches!(effects.as_slice(), [AdminEffect::SaveReplay(42)]));
+
+        // Java handleRedeploy (:354-381): active games block it unless forced (listed, everyone
+        // warned, the test-mode line left out on a test server); forced, the redeploy.
+        servlet.active_games = vec![("Ann".into(), "Bob".into())];
+        servlet.test_mode = true;
+        let params = authorized_params(&mut servlet);
+        let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::REDEPLOY, &params, pw, "salt", 1000, None);
+        assert_eq!(xml, "<admin><games><game>Ann vs Bob</game></games><status>fail</status></admin>");
+        assert!(matches!(effects.as_slice(), [AdminEffect::AdminMessage(m)] if m.len() == 1));
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_FORCE.to_string(), "TRUE".to_string());
+        params.insert(AdminServlet::PARAMETER_BRANCH.to_string(), "main".to_string());
+        let (_, effects) = servlet.handle_get_with_effects(AdminServlet::REDEPLOY, &params, pw, "salt", 1000, None);
+        assert!(matches!(effects.as_slice(), [AdminEffect::Redeploy(Some(b))] if b == "main"));
 
         // Java handleForceLog (:434-447) and handleLogLevel (:449-457).
         let mut params = authorized_params(&mut servlet);

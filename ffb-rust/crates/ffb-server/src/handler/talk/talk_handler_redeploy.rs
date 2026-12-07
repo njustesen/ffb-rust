@@ -42,10 +42,10 @@ impl TalkHandlerRedeploy {
 
     /// Java: `handle(FantasyFootballServer, GameState, String[], Team, Session)` —
     /// extracts the optional branch argument from `commands[1]` and delegates
-    /// to `RedeployHandler.redeploy(server, branch)`.
-    pub fn handle(&self, commands: &[String], default_branch: &str, redeploy_file: &str, exit_code: i32) {
+    /// to `RedeployHandler.redeploy(server, branch)` over the server properties.
+    pub fn handle(&self, commands: &[String], properties: &std::collections::HashMap<String, String>) -> Result<(), String> {
         let branch = Self::branch_argument(commands);
-        self.redeploy_handler.redeploy(branch, default_branch, redeploy_file, exit_code);
+        self.redeploy_handler.redeploy_with_properties(properties, branch)
     }
 
     /// Java: `String branch = null; if (commands.length > 1) { branch = commands[1]; }`.

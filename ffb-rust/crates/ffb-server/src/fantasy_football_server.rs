@@ -351,6 +351,10 @@ async fn admin_get_handler(
     }
     let now = ffb_engine::util::util_server_timer::now_millis();
     let blocking = state.game_cache.lock().unwrap().is_blocking_new_games();
+    let (active_games, test_mode) = {
+        let gc = state.game_cache.lock().unwrap();
+        (crate::handler::server_command_handler_talk::active_games(&gc), gc.is_in_test_mode())
+    };
     let cache_view = if command == crate::admin::admin_servlet::AdminServlet::CACHE {
         admin_cache_view(&state.game_cache, &state.session_manager)
     } else {
@@ -385,6 +389,8 @@ async fn admin_get_handler(
         servlet.cache_view = cache_view;
         servlet.portrait = portrait;
         servlet.stats_view = stats_view;
+        servlet.active_games = active_games;
+        servlet.test_mode = test_mode;
         servlet.handle_get_with_effects(&command, &params, &state.admin_password, &state.admin_salt, now, admin_list.as_ref())
     };
     let save_replay = |game_id| spawn_save_replay(game_id, &state.game_cache, &state.db, &state.backup_dir, &state.backup_extension);
@@ -804,6 +810,16 @@ fn apply_admin_effects(
             }
             AdminEffect::SetLogLevel(level) => {
                 if let Some(log) = debug_log { log.set_log_level(level); }
+            }
+            // Java `redeployHandler.redeploy(getServer(), branch)`: ends the process unless the
+            // redeploy properties are missing or wrong (then Java's handler throws; logged).
+            AdminEffect::Redeploy(branch) => {
+                let properties = game_cache.lock().unwrap().properties();
+                if let Err(e) = crate::handler::redeploy_handler::RedeployHandler::new()
+                    .redeploy_with_properties(&properties, branch.as_deref())
+                {
+                    log::error!("admin redeploy: {e}");
+                }
             }
             // Java `new Thread(() -> getServer().stop(0)).start()`: the answer goes out first.
             AdminEffect::Shutdown => {
