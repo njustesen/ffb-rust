@@ -1651,7 +1651,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     reset is the full `GameStateService.resetStepStack` (stack cleared, the edition's Select
     pushed and started, new PassState), set reads posted Java JSON into the cache after closing
     the game's sessions and queues the DB update. Left of `/gamestate`: `result` (FumbblResult,
-    R5.6) and `behaviours` (Java's skill / behaviour class names).
+    R5.6) and `behaviours` (Java's skill / behaviour class names). **[!] question:** Java's
+    `handleBehaviours` (:210-225) answers `{skill class canonical name: behaviour class
+    canonical name}` for the game's skills, a Java class-path detail; drop it from the Rust
+    server (404 as an unknown method today), or emit the Java names from a generated table?
     12-06: `/backup/*` mounted (challenge, save, load): save checks the response and runs
     `ServerRequestSaveReplay` (cache, else DB; UtilBackup.save; BACKUPED; queueDbUpdate and the
     player markers) on a task; load answers `UtilBackup.loadGameState`'s JSON, gzipped when
