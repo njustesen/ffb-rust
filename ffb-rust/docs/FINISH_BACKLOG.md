@@ -1891,8 +1891,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   - [ ] **R5.6d** (12-07 evening: `FumbblResult` ported 1:1 -- the full `<gameResult>` XML from
     the game, team results, casualties, inducement list with stars / mercenaries' added skill /
     staff / cards, player SPPs and statistics, injuries, gained hatred; the upload request builds
-    it from the game as Java :58-59; 4 tests. Left below.) the
-    FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD URLs from the properties (redeploy done 12-07);
+    it from the game as Java :58-59; 4 tests. Left below.) ~~the
+    FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD URLs from the properties~~ (done 12-07 23:30:
+    `util/server_url_property.rs`, ServerUrlProperty 1:1 with `url(Properties)` :76-100; the
+    markings handlers, both MarkerContexts, the replay and upload-game handlers read it from
+    the loaded properties instead of ""; tests);
     StepEndGame's server tail (:58-65: a non-test game queues ServerRequestSaveReplay in
     standalone, FumbblRequestUploadResults in FUMBBL mode) and StepEndTurn's
     FumbblRequestUpdateGamestate; handleInvalidTeam, the FUMBBL requests, result upload.

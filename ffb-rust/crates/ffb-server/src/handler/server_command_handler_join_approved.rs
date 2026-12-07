@@ -41,17 +41,18 @@ pub struct ServerCommandHandlerJoinApproved {
     /// UtilServerStartGame queues (sendServerJoin :80-87, startGame :174-204).
     request_processor: Arc<Mutex<crate::request::server_request_processor::ServerRequestProcessor>>,
     markings_client: Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync>,
+    /// Java `ServerUrlProperty.FUMBBL_PLAYER_MARKINGS.url(server.getProperties())`.
+    markings_url_template: String,
 }
 
 impl ServerCommandHandlerJoinApproved {
-    /// The markings context of UtilServerStartGame's loads. The FUMBBL_PLAYER_MARKINGS URL has
-    /// no server property yet (empty: the fetch fails and the empty config is applied, as
-    /// Java's catch does).
+    /// The markings context of UtilServerStartGame's loads (an empty URL, when the property is
+    /// not set, fails the fetch and the empty config is applied, as Java's catch does).
     fn marker_ctx(&self) -> crate::util::server_start_game::MarkerContext<'_> {
         crate::util::server_start_game::MarkerContext {
             request_processor: &self.request_processor,
             client: Arc::clone(&self.markings_client),
-            markings_url_template: "",
+            markings_url_template: &self.markings_url_template,
             dispatch_tx: self.communication.sender(),
             session_manager: Arc::clone(&self.session_manager),
         }
@@ -68,9 +69,11 @@ impl ServerCommandHandlerJoinApproved {
         request_processor: Arc<Mutex<crate::request::server_request_processor::ServerRequestProcessor>>,
         markings_client: Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync>,
     ) -> Self {
+        let markings_url_template = crate::util::server_url_property::ServerUrlProperty::FUMBBL_PLAYER_MARKINGS
+            .url(&game_cache.lock().unwrap().properties());
         Self {
             game_cache, session_manager, db_connection_manager, team_cache, roster_cache, client_properties,
-            communication, request_processor, markings_client,
+            communication, request_processor, markings_client, markings_url_template,
         }
     }
 

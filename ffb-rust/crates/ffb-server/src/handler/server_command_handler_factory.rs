@@ -354,11 +354,11 @@ impl ServerCommandHandlerFactory {
         );
         let set_prevent_sketching_handler =
             ServerCommandHandlerSetPreventSketching::new(Arc::clone(&replay_session_manager), Arc::clone(&replay_cache));
-        // No server-startup config wiring exists yet for the FUMBBL markings-fetch URL
-        // template (same documented gap as `team_cache`/`roster_cache`/`client_properties`
-        // above), so it defaults to empty — real HTTP calls built from it will simply fail
-        // to fetch anything until that config is threaded through.
-        let markings_url_template = String::new();
+        // Java `ServerUrlProperty.FUMBBL_PLAYER_MARKINGS.url(server.getProperties())` and
+        // `BACKUP_URL_LOAD.url(..)`, from the properties main loaded (R5.6d1) into the cache.
+        let server_properties = game_cache.lock().unwrap().properties();
+        use crate::util::server_url_property::ServerUrlProperty;
+        let markings_url_template = ServerUrlProperty::FUMBBL_PLAYER_MARKINGS.url(&server_properties);
         let update_player_markings_handler = ServerCommandHandlerUpdatePlayerMarkings::new(
             Arc::clone(&db_connection_manager),
             Arc::clone(&markings_request_processor),
@@ -380,11 +380,9 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&sketch_manager),
         );
         let replayer: Arc<Mutex<ServerReplayer>> = Arc::new(Mutex::new(ServerReplayer::new()));
-        // No server-startup config wiring exists yet for the FUMBBL backup-service load-replay
-        // URL template (same documented gap as `markings_url_template` above), so it defaults
-        // to empty; the request processor/HTTP client are shared with the markings handlers
-        // above rather than standing up a second, disconnected pair.
-        let backup_url_load_template = String::new();
+        // The request processor / HTTP client are shared with the markings handlers above
+        // rather than standing up a second, disconnected pair.
+        let backup_url_load_template = ServerUrlProperty::BACKUP_URL_LOAD.url(&server_properties);
         let replay_handler = ServerCommandHandlerReplay::new(
             Arc::clone(&game_cache),
             Arc::clone(&session_manager),
@@ -1249,10 +1247,12 @@ impl ServerCommandHandlerFactory {
                 match sender {
                     Some(sender) => {
                         let db = self.db_connection_manager.lock().unwrap().clone();
+                        let markings_url = crate::util::server_url_property::ServerUrlProperty::FUMBBL_PLAYER_MARKINGS
+                            .url(&self.game_cache.lock().unwrap().properties());
                         let marker_ctx = MarkerContext {
                             request_processor: &self.markings_request_processor,
                             client: Arc::clone(&self.markings_http_client),
-                            markings_url_template: "",
+                            markings_url_template: &markings_url,
                             dispatch_tx: self.communication_handle.sender(),
                             session_manager: Arc::clone(&self.session_manager),
                         };
