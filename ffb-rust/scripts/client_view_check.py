@@ -109,6 +109,11 @@ UNORDERED = [
     r"team(Home|Away)\.specialRules",
     r"team(Home|Away)\.playerArray\.[^.]+\.temporaryModifiersMap\.[^.]+",
     r"team(Home|Away)\.roster\.positionArray\.\d+\.skillCategories(Double|Normal)?",
+    # RosterPlayer.usedSkills (RosterPlayer.java:85 `Set<Skill>`, a HashSet) and
+    # InducementSet.prayers (InducementSet.java:62 `Set<Prayer>`, a HashSet of an enum, so
+    # identity-hash order): the 6 cert17 star-view reds were these orders only (2026-12-07).
+    r"team(Home|Away)\.playerArray\.[^.]+\.usedSkills",
+    r"turnData(Home|Away)\.inducementSet\.prayers",
 ]
 
 
