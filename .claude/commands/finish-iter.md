@@ -66,6 +66,10 @@ The backlog's "Ground rules" apply in full. In addition:
 
 ## Running the harness by hand (user, 2026-12-07: "Make sure such mistakes doesn't happen again")
 
+- **Suites always run in the fast mode** (one persistent JVM per worker via
+  `FFB_JAVA_SERVE_DIR`, set by the worker scripts): `docs/TEST_STRATEGY.md` section 2c has the
+  certification, smoke, red-cell and pinning recipes. Read it before starting any run.
+
 - **Reproduce a red only with `scripts/repro_cell.py --line "<verdict line>" --exe <exe> --out
   D:/ffb_scratch/<name>`**, then run the `run.cmd` it writes. Never assemble an `ffb-parity`
   command line by hand. The script takes the seeds as a range from the line, refuses more than
