@@ -607,6 +607,7 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&self.bots),
             game_id,
             crate::bot::delay(),
+            self.db_connection_manager.lock().unwrap().clone(),
         ));
     }
 
@@ -1047,6 +1048,14 @@ impl ServerCommandHandlerFactory {
         );
         // Java: the step's model changes reach the clients via `UtilServerGame.syncGameModel`.
         crate::util::server_game_sync::sync_game(gs, &self.session_manager);
+        // Java StepEndGame's server tail, once the game has finished (:50-65).
+        if let Some(tail) = crate::util::server_game_sync::take_end_game_tail(gs) {
+            let game_cache = Arc::clone(&self.game_cache);
+            let db = self.db_connection_manager.lock().unwrap().clone();
+            tokio::spawn(async move {
+                crate::util::server_game_sync::run_end_game_tail(tail, &game_cache, &db).await;
+            });
+        }
         self.kick_bots(game_id);
         if gs.is_finished() {
             if let Some(g) = gs.get_game() {

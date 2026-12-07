@@ -49,22 +49,30 @@ pub async fn play(
     bots: std::sync::Arc<std::sync::Mutex<BotTable>>,
     game_id: i64,
     delay: std::time::Duration,
+    db: crate::db::db_connection_manager::DbConnectionManager,
 ) {
     loop {
-        let acted = {
+        let (acted, end_game_tail) = {
             // lock order: game cache, then bots (as the command handler)
             let mut gc = game_cache.lock().unwrap();
             let mut table = bots.lock().unwrap();
-            let acted = match gc.get_game_state_by_id_mut(game_id) {
-                Some(gs) => step(gs, &mut table, &session_manager),
-                None => false,
+            let (acted, tail) = match gc.get_game_state_by_id_mut(game_id) {
+                Some(gs) => {
+                    let acted = step(gs, &mut table, &session_manager);
+                    (acted, crate::util::server_game_sync::take_end_game_tail(gs))
+                }
+                None => (false, None),
             };
             if !acted {
                 // cleared under the cache lock: a coach command that arrives later starts a new task
                 table.running.remove(&game_id);
             }
-            acted
+            (acted, tail)
         };
+        // Java StepEndGame's server tail when a bot's command finished the game (:50-65).
+        if let Some(tail) = end_game_tail {
+            crate::util::server_game_sync::run_end_game_tail(tail, &game_cache, &db).await;
+        }
         if !acted {
             break;
         }

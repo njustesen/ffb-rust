@@ -1745,6 +1745,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     must then run) and write logs there. Map them onto the Java keys (Java-faithful), or keep
     the environment for these and read only the keys already wired (test mode, cooldown,
     `client.*`, redeploy)?
+  - [x] **R5.6d3 StepEndGame's server tail** (12-07). Java's StepEndGame (:50-65) queues the
+    finished game state for the DB and, for a game that is not a test game, the replay backup
+    (ServerRequestSaveReplay in standalone; FUMBBL mode's upload is R5.6). The Rust server did
+    neither. Now `take_end_game_tail` (once per game; a game loaded after its end counts as
+    done) and `run_end_game_tail` run after a coach's command and after a bot's, the DB work
+    off the cache lock. Test: taken once, test flag carried, not for a loaded finished game.
   - [ ] **R5.6d** the
     FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD URLs from the properties (redeploy done 12-07);
     StepEndGame's server tail (:58-65: a non-test game queues ServerRequestSaveReplay in

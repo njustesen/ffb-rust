@@ -17,6 +17,50 @@ use ffb_protocol::commands::server_command_game_state::ServerCommandGameState;
 use crate::game_state::GameState;
 use crate::net::session_manager::SessionManager;
 
+/// What StepEndGame's server tail needs of a game that has just finished (Java :50-65).
+pub struct EndGameTail {
+    pub game_id: i64,
+    pub game: Game,
+    pub game_state_json: Option<serde_json::Value>,
+    pub testing: bool,
+}
+
+/// Java StepEndGame :50-65 runs once, when the game first finishes: the finished game state
+/// for the DB, and (not testing) the replay backup. The engine sets `finished` and the status;
+/// the server takes the rest here, once per game, under the cache lock.
+pub fn take_end_game_tail(game_state: &mut GameState) -> Option<EndGameTail> {
+    if game_state.end_game_handled || !game_state.is_finished() {
+        return None;
+    }
+    game_state.end_game_handled = true;
+    let game = game_state.get_game()?.clone();
+    Some(EndGameTail {
+        game_id: game_state.get_id(),
+        testing: game.testing,
+        game_state_json: game_state.to_json_value(),
+        game,
+    })
+}
+
+/// The tail itself, after the cache lock is released: `gameCache.queueDbUpdate(gameState,
+/// true)`, then for a game that is not a test game `ServerRequestSaveReplay(gameId)` in
+/// standalone mode (Java :59-64; FUMBBL mode's FumbblRequestUploadResults is R5.6). The backup
+/// directory is the one the `/backup` routes use (`FFB_BACKUP_DIR` / `FFB_BACKUP_EXTENSION`).
+pub async fn run_end_game_tail(
+    tail: EndGameTail,
+    game_cache: &Mutex<crate::game_cache::GameCache>,
+    db: &crate::db::db_connection_manager::DbConnectionManager,
+) {
+    let _ = crate::game_cache::GameCache::queue_db_update(db, &tail.game, true, tail.game_state_json).await;
+    let fumbbl = game_cache.lock().unwrap().mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl);
+    if !tail.testing && !fumbbl {
+        let dir = std::env::var("FFB_BACKUP_DIR").unwrap_or_default();
+        let ext = std::env::var("FFB_BACKUP_EXTENSION").unwrap_or_else(|_| "json".into());
+        crate::request::server_request_save_replay::ServerRequestSaveReplay::new(tail.game_id)
+            .process_on_server(game_cache, db, &dir, &ext).await;
+    }
+}
+
 /// Java `ServerCommunication.sendAllSessions` / `sendHomeSessions` / `sendSpectatorSessions`:
 /// `gameState.getGameLog().add(command)` -- the command as the home coach and the spectators got
 /// it (never the away coach's transformed copy). The Rust server sends JSON text, so the log
@@ -487,6 +531,29 @@ fn sync_to(game_state: &mut GameState, after: Game, upto: Option<usize>, session
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Java StepEndGame :50-65: the server tail runs once, when the game first finishes, and
+    /// carries the game's test flag (a test game is not backed up).
+    #[tokio::test]
+    async fn the_end_game_tail_is_taken_once_when_the_game_finishes() {
+        let mut gs = GameState::new(5);
+        gs.start_game(ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        assert!(take_end_game_tail(&mut gs).is_none(), "not finished yet");
+        gs.get_game_mut().unwrap().testing = true;
+        gs.set_status(ffb_model::enums::GameStatus::Finished);
+        let tail = take_end_game_tail(&mut gs).expect("first finish");
+        assert!(tail.testing && tail.game_id == 5 && tail.game_state_json.is_some());
+        assert!(take_end_game_tail(&mut gs).is_none(), "only once");
+        // A finished game read back from its JSON (DB, backup) has had its end already.
+        let mut loaded = GameState::new(5);
+        loaded.init_from(&gs.to_json_value().unwrap().to_string()).unwrap();
+        assert!(take_end_game_tail(&mut loaded).is_none(), "loaded after its end");
+        // A test game: the DB update only (no DB here), no backup.
+        let cache = Mutex::new(crate::game_cache::GameCache::new());
+        run_end_game_tail(tail, &cache, &crate::db::db_connection_manager::DbConnectionManager::new()).await;
+    }
 
     #[test]
     fn away_reports_mirror_coordinates_and_directions() {

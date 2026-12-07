@@ -51,6 +51,9 @@ pub struct GameState {
     /// Java: `fSpectatorCooldownTime` (transient) -- per coach, when their last emote sound
     /// played (`getSpectatorCooldownTime` reads 0 for a coach not in the map).
     pub spectator_cooldown_time: std::collections::HashMap<String, i64>,
+    /// StepEndGame's server tail (DB update, replay backup) ran for this game: Java runs it in
+    /// the step once, when `game.getFinished()` was still null (:50-65).
+    pub end_game_handled: bool,
 }
 
 impl GameState {
@@ -65,6 +68,7 @@ impl GameState {
             synced: None,
             reports_sent: 0,
             spectator_cooldown_time: std::collections::HashMap::new(),
+            end_game_handled: false,
         }
     }
 
@@ -243,6 +247,8 @@ impl GameState {
         }
         self.driver = Some(driver);
         self.command_nr = 0;
+        // A game loaded after its end has had StepEndGame already.
+        self.end_game_handled = self.is_finished();
         Ok(())
     }
 }
