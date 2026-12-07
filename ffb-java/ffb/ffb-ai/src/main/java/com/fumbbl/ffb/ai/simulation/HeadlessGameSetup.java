@@ -79,7 +79,7 @@ public class HeadlessGameSetup {
         }
         // §Q3.1: FFB_OVERTIME switches OVERTIME on (UtilServerStartGame's addOption line for it is
         // commented out); the Rust parity runner reads the same variable.
-        if (System.getenv("FFB_OVERTIME") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_OVERTIME") != null) {
             GameOptionFactory otFactory = new GameOptionFactory();
             com.fumbbl.ffb.option.GameOptionBoolean overtime =
                 (com.fumbbl.ffb.option.GameOptionBoolean) otFactory.createGameOption(GameOptionId.OVERTIME);
@@ -88,7 +88,7 @@ public class HeadlessGameSetup {
         }
         // FFB_GOLDEN_GOAL: OVERTIME_GOLDEN_GOAL on (first half-3 touchdown ends the game); the Rust
         // parity runner reads the same variable.
-        if (System.getenv("FFB_GOLDEN_GOAL") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_GOLDEN_GOAL") != null) {
             GameOptionFactory ggFactory = new GameOptionFactory();
             com.fumbbl.ffb.option.GameOptionBoolean goldenGoal =
                 (com.fumbbl.ffb.option.GameOptionBoolean) ggFactory.createGameOption(GameOptionId.OVERTIME_GOLDEN_GOAL);
@@ -97,7 +97,7 @@ public class HeadlessGameSetup {
         }
         // §Q2.8 FFB_INDUCEMENT_CASH=<gold>: FREE_INDUCEMENT_CASH for both teams (parallel inducement
         // phase even on equal CTV); the Rust parity runner reads the same variable.
-        String inducementCash = System.getenv("FFB_INDUCEMENT_CASH");
+        String inducementCash = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_INDUCEMENT_CASH");
         if (inducementCash != null) {
             GameOptionFactory icFactory = new GameOptionFactory();
             com.fumbbl.ffb.option.GameOptionInt cash =
@@ -109,7 +109,7 @@ public class HeadlessGameSetup {
         // R3.6a FFB_GAME_OPTIONS=<name>=<value>,...: any game option by its GameOptionId name (the
         // options suite, R3.6 / R3.8); unknown names are skipped. The Rust parity runner reads the
         // same variable (game_option_overrides).
-        String gameOptions = System.getenv("FFB_GAME_OPTIONS");
+        String gameOptions = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_GAME_OPTIONS");
         if (gameOptions != null) {
             com.fumbbl.ffb.factory.GameOptionIdFactory idFactory = new com.fumbbl.ffb.factory.GameOptionIdFactory();
             GameOptionFactory optionFactory = new GameOptionFactory();
@@ -163,7 +163,7 @@ public class HeadlessGameSetup {
         // separated) are available to that team before the start sequence, so card play is gated
         // on fixed hands (JD-003). Unknown names and rulesets without cards add nothing; the Rust
         // parity runner (fixed_card_hands) reads the same variable.
-        String cardSpec = System.getenv("FFB_CARDS");
+        String cardSpec = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_CARDS");
         // (BB2025 has no Cards: CardFactory.forName would throw; ruleset null = BB2025.)
         if (cardSpec != null && ruleset != null && !"BB2025".equals(ruleset)) {
             com.fumbbl.ffb.factory.CardFactory cardFactory = game.getFactory(FactoryType.Factory.CARD);

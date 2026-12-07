@@ -77,7 +77,7 @@ public class ParityRunner {
 
     /** Verbose stderr diagnostics, enabled with -Dffb.parityDebug=true. */
     private static final boolean DEBUG = Boolean.getBoolean("ffb.parityDebug");
-    private static final boolean DEBUG_ACT = System.getenv("FFB_ACT_TRACE") != null;
+    private static final boolean DEBUG_ACT = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_ACT_TRACE") != null;
 
     /**
      * Parity tier (see ffb-rust AGENT_CONTRACT.md):
@@ -180,7 +180,18 @@ public class ParityRunner {
     public static void main(String[] args) throws Exception {
         Logger.getLogger("").setLevel(Level.WARNING);
         Logger.getLogger("org.eclipse.jetty").setLevel(Level.OFF);
+        if (args.length == 2 && "--serve-port".equals(args[0])) {
+            ParityServe.serve(Integer.parseInt(args[1]));
+            return;
+        }
+        runBatch(args);
+    }
 
+    /**
+     * One batch: the seeds of one cell (FINISH_BACKLOG S1 calls it once per request in `--serve`
+     * mode, so a JVM plays cell after cell without starting again).
+     */
+    static void runBatch(String[] args) throws Exception {
         // Extract --tier N and --seed-end M (anywhere in the arg list); remaining args stay positional.
         // --seed-end enables BATCH mode: run [seed .. seedEnd] in this single JVM, amortizing JVM
         // start-up, fat-jar class-loading and server construction across all seeds. The output path
@@ -375,7 +386,7 @@ public class ParityRunner {
         // BACKLOG §M phase 2: the state hash carries no skill lists, so a skill one engine failed
         // to load would stay invisible until it mattered. FFB_SKILL_DUMP prints every player's
         // skills (side, shirt nr, sorted class names); Rust's RSKILLS line is the twin to diff.
-        if (System.getenv("FFB_SKILL_DUMP") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_SKILL_DUMP") != null) {
             for (boolean home : new boolean[] {true, false}) {
                 com.fumbbl.ffb.model.Team t = home ? game.getTeamHome() : game.getTeamAway();
                 for (com.fumbbl.ffb.model.Player<?> p : t.getPlayers()) {
@@ -494,7 +505,7 @@ public class ParityRunner {
 
         // §Q1.4: the client view AFTER the game (SPP, MVP, winnings, fan factor) -- the per-step dumps
         // stop before the last activation. Same `i` as the game_end line; Rust writes its twin.
-        String endViewDir = System.getenv("FFB_CLIENT_VIEW_DIR");
+        String endViewDir = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_CLIENT_VIEW_DIR");
         if (endViewDir != null) {
             java.io.File file = new java.io.File(endViewDir, "seed_" + currentSeed + "_java_view.jsonl");
             try (java.io.Writer w = new java.io.OutputStreamWriter(
@@ -523,7 +534,7 @@ public class ParityRunner {
 
         int scoreHome = game.getGameResult().getScoreHome();
         int scoreAway = game.getGameResult().getScoreAway();
-        if (System.getenv("FFB_TRACE") != null) { System.err.println("JAVA_END state=" + stateString(game)); }
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_TRACE") != null) { System.err.println("JAVA_END state=" + stateString(game)); }
         out.println(String.format(
             "{\"i\":%d,\"type\":\"game_end\",\"home_score\":%d,\"away_score\":%d,\"state_hash\":\"%s\","
             + "\"end_reason\":\"%s\",\"loops_cleared\":%d}",
@@ -537,7 +548,7 @@ public class ParityRunner {
      * activation where the recorded hashes first disagree.
      */
     private void probeState(StepId stepId, IDialogParameter dialog, Game game) {
-        if (System.getenv("FFB_STEPTRACE") == null) return;
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_STEPTRACE") == null) return;
         FieldModel fm = game.getFieldModel();
         ActingPlayer ap = game.getActingPlayer();
         StringBuilder pl = new StringBuilder();
@@ -838,7 +849,7 @@ public class ParityRunner {
                         // side skips both the same way.
                         if (activation != null) {
                             activation.refreshTurn(game);
-                            if (System.getenv("FFB_CANDSUM") != null) {
+                            if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_CANDSUM") != null) {
                                 com.fumbbl.ffb.model.TurnData ptd = game.isHomePlaying()
                                     ? game.getTurnDataHome() : game.getTurnDataAway();
                                 System.err.println("JFLAGS turn=" + ptd.getTurnNr()
@@ -1359,7 +1370,7 @@ public class ParityRunner {
 
     /** R3.6b: FFB_CONCEDE=<half>:<turn>:<home|away> names this half, turn and playing team. */
     private static boolean concedeNow(int half, int turn, boolean homePlaying) {
-        String spec = System.getenv("FFB_CONCEDE");
+        String spec = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_CONCEDE");
         if (spec == null) {
             return false;
         }
@@ -1495,7 +1506,7 @@ public class ParityRunner {
         if (heuristic != null && heuristic.tryDialog(dialog, game, gameState)) {
             return;
         }
-        if (System.getenv("FFB_DLG_TRACE") != null) System.err.println("JAVA_DLG " + dialog.getId()
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_DLG_TRACE") != null) System.err.println("JAVA_DLG " + dialog.getId()
             + " mode=" + game.getTurnMode());
         switch (dialog.getId()) {
 
@@ -2103,7 +2114,7 @@ public class ParityRunner {
                 if (dialog instanceof com.fumbbl.ffb.dialog.DialogReRollParameter) {
                     com.fumbbl.ffb.dialog.DialogReRollParameter rr =
                         (com.fumbbl.ffb.dialog.DialogReRollParameter) dialog;
-                    if (System.getenv("FFB_DRAWS") != null) {
+                    if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_DRAWS") != null) {
                         System.err.println("JRR action=" + rr.getReRolledAction() + " pid=" + rr.getPlayerId()
                             + " trr=" + rr.isTeamReRollOption());
                     }
@@ -2819,7 +2830,7 @@ public class ParityRunner {
                     ? game.getTurnDataHome().getInducementSet() : game.getTurnDataAway().getInducementSet();
                 int magicPrice = com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
                     com.fumbbl.ffb.option.GameOptionId.CARDS_MAGIC_ITEM_COST);
-                if (System.getenv("FFB_BUY_CARDS") != null && buyerSet.getAvailableCards().length == 0
+                if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_BUY_CARDS") != null && buyerSet.getAvailableCards().length == 0
                         && bc.getAvailableGold() >= magicPrice) {
                     MatchRunner.injectForTeam(gameState,
                         new com.fumbbl.ffb.net.commands.ClientCommandBuyCard(
@@ -3003,7 +3014,7 @@ public class ParityRunner {
                 + " mv=" + (game.getFieldModel().isBallMoving() ? "1" : "0")
                 + " chosen=" + chosen + " state=" + canonicalStr);
         }
-        if (System.getenv("FFB_IDSTATE") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_IDSTATE") != null) {
             StringBuilder sb = new StringBuilder("JIDSTATE i=" + stepIndex + " ");
             for (com.fumbbl.ffb.model.Player<?> p : game.getPlayers()) {
                 com.fumbbl.ffb.FieldCoordinate c = game.getFieldModel().getPlayerCoordinate(p);
@@ -3016,7 +3027,7 @@ public class ParityRunner {
         }
         // BACKLOG §P P2 gate: the whole client-visible game before the step (Game.toJsonValue, what
         // a client holds), next to Rust's twin when FFB_CLIENT_VIEW_DIR is set.
-        String viewDir = System.getenv("FFB_CLIENT_VIEW_DIR");
+        String viewDir = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_CLIENT_VIEW_DIR");
         if (viewDir != null) {
             java.io.File file = new java.io.File(viewDir, "seed_" + currentSeed + "_java_view.jsonl");
             try (java.io.Writer w = new java.io.OutputStreamWriter(
@@ -3037,7 +3048,7 @@ public class ParityRunner {
      *  activation ("act") and each dialog ("dlg:<id>"), one line per point, when FFB_GAMESTATE_DIR
      *  is set. The Rust runner writes its twin; the lines are the fixtures of the step JSON port. */
     private void dumpGameState(String at, GameState gameState) {
-        String dir = System.getenv("FFB_GAMESTATE_DIR");
+        String dir = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_GAMESTATE_DIR");
         if (dir == null) return;
         java.io.File file = new java.io.File(dir, "seed_" + currentSeed + "_java_gamestate.jsonl");
         try (java.io.Writer w = new java.io.OutputStreamWriter(
@@ -5909,7 +5920,7 @@ public class ParityRunner {
      * state hash cannot show, and the amazon reds are all turn-boundary divergences.
      */
     private void probeEndTurn(Game game, String why) {
-        if (System.getenv("FFB_ENDTURN") == null) return;
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_ENDTURN") == null) return;
         int t = game.isHomePlaying() ? game.getTurnDataHome().getTurnNr()
                                      : game.getTurnDataAway().getTurnNr();
         System.err.println("JET k=" + (com.fumbbl.ffb.ai.parity.heuristic.ActivationChoice.PROBE_ACT + 1)
@@ -5922,7 +5933,7 @@ public class ParityRunner {
      * sequences line up one-for-one instead of silently dropping entries. */
     private void probeMoveVerdict(String pid, FieldCoordinate at, String verdict,
             List<FieldCoordinate> targets) {
-        if (System.getenv("FFB_MOVEP") == null) return;
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_MOVEP") == null) return;
         System.err.println("JMOVEP k=" + (com.fumbbl.ffb.ai.parity.heuristic.ActivationChoice.PROBE_ACT)
             + " pid=" + pid + " at=" + at.getX() + "," + at.getY()
             + " n=" + targets.size() + " offered=[]" + " ans=" + verdict);
@@ -5931,7 +5942,7 @@ public class ParityRunner {
     /** `FFB_MOVEP` mirror of Rust's `RMOVEP`: what the mover is offered and the path it answers. */
     private void probeMovePath(String pid, FieldCoordinate at, List<FieldCoordinate> path,
             List<FieldCoordinate> targets) {
-        if (System.getenv("FFB_MOVEP") == null) return;
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_MOVEP") == null) return;
         StringBuilder off = new StringBuilder();
         for (FieldCoordinate c : targets) {
             off.append(off.length() == 0 ? "" : " ").append(c.getX()).append(',').append(c.getY());
@@ -6359,7 +6370,7 @@ public class ParityRunner {
             // Mirror of Rust's RNBR probe: every adjacent OPPONENT with coordinate and state.
             // The foul and block predicates are pure functions of exactly this, so a disagreement
             // in the action lists must be visible here. Off unless FFB_CAND is set.
-            String nbrWant = System.getenv("FFB_CAND");
+            String nbrWant = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_CAND");
             if (nbrWant != null && Integer.parseInt(nbrWant)
                     == com.fumbbl.ffb.ai.parity.heuristic.ActivationChoice.PROBE_ACT + 1) {
                 for (Player<?> op : opponent.getPlayers()) {
@@ -6567,7 +6578,7 @@ public class ParityRunner {
     private static CoverageHires coverageHires(Game game, Team team, int gold) {
         CoverageHires hires = new CoverageHires();
         hires.left = gold;
-        if (System.getenv("FFB_INDUCEMENT_CASH") == null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_INDUCEMENT_CASH") == null) {
             return hires;
         }
         com.fumbbl.ffb.model.Roster roster = team.getRoster();
@@ -6582,7 +6593,7 @@ public class ParityRunner {
                 }
             }
             stars.sort((a, b) -> a.getId().compareTo(b.getId()));
-            if (team != game.getTeamHome() && System.getenv("FFB_HIRE_SAME_STAR") == null) {
+            if (team != game.getTeamHome() && com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_HIRE_SAME_STAR") == null) {
                 java.util.Collections.reverse(stars);
             }
             List<String> hiredStars = new ArrayList<>();
@@ -6709,7 +6720,7 @@ public class ParityRunner {
                 hires.mercenarySkills = mercSkills.toArray(new com.fumbbl.ffb.model.skill.Skill[0]);
             }
         }
-        if (DEBUG || System.getenv("FFB_TRACE") != null) {
+        if (DEBUG || com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_TRACE") != null) {
             System.err.println("JAVA_HIRE team=" + team.getId() + " gold=" + gold + " left=" + hires.left
                 + " stars=" + java.util.Arrays.toString(hires.starPlayerPositionIds)
                 + " mercs=" + java.util.Arrays.toString(hires.mercenaryPositionIds));
@@ -6751,7 +6762,7 @@ public class ParityRunner {
      * unless FFB_HIRE_SAME_STAR is set), the first whose cost fits. random_agent.rs coverage_staff.
      */
     private static void coverageStaff(Game game, Team team, CoverageHires hires) {
-        if (System.getenv("FFB_INDUCEMENT_CASH") == null
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_INDUCEMENT_CASH") == null
                 || com.fumbbl.ffb.option.UtilGameOption.getIntOption(game,
                     com.fumbbl.ffb.option.GameOptionId.INDUCEMENT_STAFF_MAX) <= 0) {
             return;
@@ -6763,7 +6774,7 @@ public class ParityRunner {
             }
         }
         staff.sort((a, b) -> a.getId().compareTo(b.getId()));
-        if (team != game.getTeamHome() && System.getenv("FFB_HIRE_SAME_STAR") == null) {
+        if (team != game.getTeamHome() && com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_HIRE_SAME_STAR") == null) {
             java.util.Collections.reverse(staff);
         }
         for (com.fumbbl.ffb.model.RosterPosition pos : staff) {

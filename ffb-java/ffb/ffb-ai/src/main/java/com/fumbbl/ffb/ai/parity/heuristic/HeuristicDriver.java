@@ -52,7 +52,7 @@ public final class HeuristicDriver {
     public static final float COVERAGE_BIAS = readCoverageBias();
 
     private static float readCoverageBias() {
-        String s = System.getenv("FFB_COVERAGE_BIAS");
+        String s = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_COVERAGE_BIAS");
         if (s == null) {
             return 0.0f;
         }
@@ -111,7 +111,7 @@ public final class HeuristicDriver {
         // Per-prompt draw accounting (FFB_DRAWS), mirroring Rust's RDRAW. Printing the RUNNING
         // TOTAL on entry gives each prompt's cost by differencing, and differencing the two
         // engines' totals names the prompt where their RNG streams parted.
-        if (System.getenv("FFB_DRAWS") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_DRAWS") != null) {
             String probeWhat = "";
             if (dialog instanceof com.fumbbl.ffb.dialog.DialogSkillUseParameter) {
                 com.fumbbl.ffb.dialog.DialogSkillUseParameter psu =
@@ -206,7 +206,7 @@ public final class HeuristicDriver {
         if (wUse == 0.0f) {
             idx = 1;
         }
-        if (System.getenv("FFB_DRAWS") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_DRAWS") != null) {
             // `JSKILL`: mirror of Rust's `RSKILL` -- the answer, not just the draw total.
             System.err.println("JSKILL skill=" + skillName + " w_use=" + wUse + " idx=" + idx
                 + " draws=" + sampler.drawCount());
@@ -825,7 +825,7 @@ public final class HeuristicDriver {
         int idx = sampler.pick(SetupPlacement.SETUP_T);
         SetupPlacement.Option pick = d.options.get(idx);
         // FFB_SETUP_TRACE: mirror of Rust's RSETUP line, one per placement.
-        if (System.getenv("FFB_SETUP_TRACE") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_SETUP_TRACE") != null) {
             System.err.println("JSETUP side=" + (game.isHomePlaying() ? "home" : "away")
                 + " off=" + game.isSetupOffense() + " n=" + d.options.size()
                 + " cands=" + d.candidates.size() + " pick=" + idx

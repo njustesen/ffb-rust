@@ -94,7 +94,7 @@ public class HeadlessFantasyFootballServer extends FantasyFootballServer {
             // the only way to see the steps inside a single action — ParityRunner's own probes only
             // fire at loop tops (steps that wait for a client command), so internally-chained steps
             // are invisible to them.
-            final boolean serverDebug = System.getenv("FFB_SERVER_DEBUG") != null;
+            final boolean serverDebug = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_SERVER_DEBUG") != null;
             if (serverDebug) {
                 System.err.println("JSTEPALL debugLog created");
             }

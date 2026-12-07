@@ -246,6 +246,16 @@ always run the test and parity runs correctly and fast in the future").
   - **e. Docs** (user): `docs/TEST_STRATEGY.md`, `docs/PARITY_PROCESS.md`, the worker script
     headers and `.claude/commands/finish-iter.md` say how to run every suite and a single cell
     correctly and fast (the persistent mode, `repro_cell.py`, the 70 % pinning, the seed rules).
+  - **12-07 21:00, a + b done** (code; the jar is not rebuilt while cert17 runs): ParityEnv
+    replaces the harness's 40 `System.getenv` reads; `ParityRunner --serve-port N` (ParityServe)
+    plays one request per TCP connection, relaying System.out / System.err; ffb-parity sends the
+    batch there when `FFB_JAVA_SERVER=<port>` is set (not with a trace flag, those are JVM
+    options), falling back to a JVM of its own. First check, 3 mirror cells x 2 seeds, same
+    seeds both ways (new classes before the cert17 jar): verdicts, step logs and Rust files
+    byte-identical; one Java report differs only in a modifier array's HashSet order, which
+    report_compare already sorts. Java time per warm cell 3.5 s against 8.7 s; the 3 cells 19 s
+    against 32 s. Next: c (the workers start one server each), d (a chunk of every suite both
+    ways), e (docs).
   - Done: the next cert runs in persistent mode with identical results and its wall time is
     recorded next to cert17's (star 2h10m, cross ~2h25m).
   - Not during a running cert: the Java side needs `mvn package` of the in-repo jar, which the

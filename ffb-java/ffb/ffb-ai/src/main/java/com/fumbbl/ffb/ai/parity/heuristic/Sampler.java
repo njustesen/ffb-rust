@@ -73,7 +73,7 @@ public final class Sampler {
         // FFB_DEC: mirror of Rust's RDEC. Rust's `unit()` carries the identical line, so the two
         // streams compare BY INDEX. JDRAW/FFB_DRAWS cannot be compared that way (different prompt
         // taxonomies, 44 entries here against Rust's 361).
-        if (System.getenv("FFB_DEC") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_DEC") != null) {
             System.err.println("JDEC i=" + draws + " r=" + String.format("%08x", Float.floatToRawIntBits(v)));
         }
         return v;
@@ -105,7 +105,7 @@ public final class Sampler {
      * otherwise, on both branches.
      */
     public int pick(float tBase) {
-        if (System.getenv("FFB_DEC") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_DEC") != null) {
             System.err.println("JPICK kind=flat n=" + size()
                 + " t=" + String.format("%08x", Float.floatToRawIntBits(tBase)) + " draws=" + draws);
         }
@@ -141,7 +141,7 @@ public final class Sampler {
             }
         }
         int picked = Math.min(idx, n - 1);
-        if (System.getenv("FFB_DEC") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_DEC") != null) {
             System.err.println("JPICKED kind=flat n=" + n + " pick=" + picked);
         }
         return picked;
@@ -153,7 +153,7 @@ public final class Sampler {
      * one draw when it decides.
      */
     public int softmaxPick(float[] w, int len, float tBase) {
-        if (System.getenv("FFB_DEC") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_DEC") != null) {
             System.err.println("JPICK kind=soft n=" + len
                 + " t=" + String.format("%08x", Float.floatToRawIntBits(tBase)) + " draws=" + draws);
         }
@@ -198,7 +198,7 @@ public final class Sampler {
                 break;
             }
         }
-        if (System.getenv("FFB_DEC") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_DEC") != null) {
             System.err.println("JPICKED kind=soft n=" + len + " pick=" + pick);
         }
         return pick;

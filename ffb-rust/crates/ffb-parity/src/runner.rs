@@ -324,11 +324,58 @@ pub fn run_java_headless_range(
         args.push(classes.to_spec());
     }
 
+    // FINISH_BACKLOG S1: a suite worker's persistent JVM (`FFB_JAVA_SERVER=<port>`, ParityServe)
+    // plays the batch without a JVM start. Not with a trace flag: those are JVM options.
+    let traced = ["FFB_DICE_TRACE", "FFB_TRACE", "FFB_DICE_DEEP"].iter().any(|v| std::env::var_os(v).is_some());
+    if let (Some(port), false) = (std::env::var("FFB_JAVA_SERVER").ok(), traced) {
+        let class_at = args.iter().position(|a| a == "com.fumbbl.ffb.ai.parity.ParityRunner").unwrap();
+        match run_on_java_server(&port, &args[class_at + 1..]) {
+            Ok(0) => return,
+            Ok(rc) => {
+                log::warn!("Java parity server (batch {seed_start}-{seed_end}) answered rc {rc}");
+                return;
+            }
+            Err(e) => log::warn!("Java parity server on port {port} unreachable ({e}); starting a JVM"),
+        }
+    }
+
     match Command::new("java").args(&args).status() {
         Ok(s) if s.success() => {}
         Ok(s) => log::warn!("Java parity runner (batch {seed_start}-{seed_end}) exited with status {s}"),
         Err(e) => log::warn!("Could not launch Java parity runner (batch {seed_start}-{seed_end}): {e}"),
     }
+}
+
+/// FINISH_BACKLOG S1: sends one batch to the worker's persistent JVM (ParityServe.java) and relays
+/// its output as a fresh JVM's would appear: `O` lines to stdout, `E` lines to stderr. The request
+/// carries this process's `FFB_*` variables, which the batch reads in place of the JVM's own.
+/// Returns the batch's rc (0 = returned normally).
+pub fn run_on_java_server(port: &str, runner_args: &[String]) -> Result<i32, String> {
+    use std::io::{BufRead, Write};
+    let addr = format!("127.0.0.1:{}", port.trim());
+    let stream = std::net::TcpStream::connect(&addr).map_err(|e| format!("connect {addr}: {e}"))?;
+    let env: serde_json::Map<String, serde_json::Value> = std::env::vars()
+        .filter(|(k, _)| k.starts_with("FFB_"))
+        .map(|(k, v)| (k, serde_json::Value::String(v)))
+        .collect();
+    let request = serde_json::json!({ "args": runner_args, "env": env });
+    let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
+    writer.write_all(format!("{request}\n").as_bytes()).map_err(|e| e.to_string())?;
+    writer.flush().map_err(|e| e.to_string())?;
+    let reader = std::io::BufReader::new(stream);
+    for line in reader.lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        if let Some(rest) = line.strip_prefix("O ") {
+            println!("{rest}");
+        } else if let Some(rest) = line.strip_prefix("E ") {
+            eprintln!("{rest}");
+        } else if let Some(rc) = line.strip_prefix("DONE ") {
+            return Ok(rc.trim().parse().unwrap_or(1));
+        } else if line == "O" || line == "E" {
+            if line == "O" { println!() } else { eprintln!() }
+        }
+    }
+    Err("the Java parity server closed the connection without DONE".to_string())
 }
 
 // ── Java log reuse ────────────────────────────────────────────────────────────

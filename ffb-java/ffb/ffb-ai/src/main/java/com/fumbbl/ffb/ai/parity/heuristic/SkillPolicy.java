@@ -65,7 +65,7 @@ public final class SkillPolicy {
     }
 
     private static String read() {
-        String env = System.getenv("FFB_SKILL_POLICY");
+        String env = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_SKILL_POLICY");
         Path path = null;
         if (env != null) {
             path = Paths.get(env);

@@ -396,7 +396,7 @@ public final class ActivationChoice {
         // k-th activation's full list with raw float weights, which is what proves two agents
         // enumerated and scored identically and still picked differently.
         PROBE_ACT++;
-        if (System.getenv("FFB_CANDSUM") != null) {
+        if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_CANDSUM") != null) {
             java.util.TreeMap<String, Integer> n = new java.util.TreeMap<>();
             for (PlanBuilder.Candidate c : out) {
                 n.merge(c.player + "/" + c.pac, 1, Integer::sum);
@@ -413,7 +413,7 @@ public final class ActivationChoice {
             }
             System.err.println("JELIG k=" + PROBE_ACT + " turn=" + turnNr + eb);
         }
-        String probeWant = System.getenv("FFB_CAND");
+        String probeWant = com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_CAND");
         if (probeWant != null && Integer.parseInt(probeWant) == PROBE_ACT) {
             System.err.println("JFEAT k=" + PROBE_ACT + " ball=" + f.ball
                 + " carried=" + f.ballCarried + " carrier=" + f.carrierAt);
