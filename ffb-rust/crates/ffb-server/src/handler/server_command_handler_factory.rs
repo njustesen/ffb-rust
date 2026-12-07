@@ -2204,6 +2204,13 @@ mod tests {
             "diceIndex": 2, "proIndex": 1, "reRolledDice": [0, 1]})),
             Action::BlockOrReRollChoiceForTarget { target_id: "t".into(), selected_index: 2, pro_index: 1,
                 re_roll_source: None, any_dice_indexes: vec![0, 1] });
+        // StepInitSelecting CLIENT_SYNCHRONOUS_MULTI_BLOCK: the chosen targets; Java's initFrom
+        // keeps at most two (`.limit(2)`).
+        let target = |id: &str| ffb_model::model::block_target::BlockTarget::new(id, ffb_model::model::block_kind::BlockKind::BLOCK, None);
+        let multi = ffb_protocol::commands::client_command_synchronous_multi_block::ClientCommandSynchronousMultiBlock::with_targets(
+            vec![target("a"), target("b"), target("c")]).to_json_value();
+        assert!(matches!(d(multi), Action::MultiBlock { ref targets } if targets.len() == 2
+            && targets[0].player_id.as_deref() == Some("a") && targets[1].player_id.as_deref() == Some("b")));
         // Getting Even CLIENT_KEYWORD_SELECTION: the player and the chosen keywords by name.
         assert_eq!(d(serde_json::json!({"netCommandId": "clientKeywordSelection", "playerId": "p", "keywords": ["animal"]})),
             Action::KeywordSelection { player_id: "p".into(), keywords: vec!["Animal".into()] });
@@ -2994,8 +3001,9 @@ mod tests {
             1,
         )).await;
 
+        // The factory's processor runs (R5.6a), so the request may already be off the queue.
         assert_eq!(
-            factory.load_automatic_player_markings_handler.request_processor.lock().unwrap().queue_len(),
+            factory.load_automatic_player_markings_handler.request_processor.lock().unwrap().added_count(),
             1
         );
     }

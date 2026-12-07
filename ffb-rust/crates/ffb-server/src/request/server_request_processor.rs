@@ -21,6 +21,9 @@ pub struct ServerRequestProcessor {
     queue: std::collections::VecDeque<Box<dyn super::server_request::ServerRequest + Send + Sync>>,
     /// The thread `start` runs the loop on (`take()` blocks there; `add` unparks it).
     worker: Option<std::thread::Thread>,
+    /// Not Java: how many requests `add` accepted, so a caller can see a request was queued
+    /// even when the started worker has already taken it off the queue.
+    added: usize,
 }
 
 impl ServerRequestProcessor {
@@ -29,7 +32,13 @@ impl ServerRequestProcessor {
             stopped: false,
             queue: std::collections::VecDeque::new(),
             worker: None,
+            added: 0,
         }
+    }
+
+    /// How many requests `add` accepted so far.
+    pub fn added_count(&self) -> usize {
+        self.added
     }
 
     /// Java `FantasyFootballServer.start` (:247-248) `new ServerRequestProcessor(this).start()`
@@ -79,6 +88,7 @@ impl ServerRequestProcessor {
             return false;
         }
         self.queue.push_back(request);
+        self.added += 1;
         if let Some(worker) = &self.worker {
             worker.unpark();
         }
