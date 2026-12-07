@@ -391,7 +391,15 @@ pub fn ensure_java_server(dir: &str, jvm_args: &[String]) -> Result<String, Stri
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
-    cmd.spawn().map_err(|e| format!("spawn java: {e}"))?;
+    // S1f: CreateProcess hands the child every INHERITABLE handle of this process, including this
+    // cell's own stdout / stderr (a pipe when a driver captures the output). The server outlives
+    // the cell, so a pipe it holds never reaches end-of-file and the driver waits forever. Clear
+    // the inherit flag on our std handles for the spawn and restore it after (a fallback
+    // one-shot JVM inherits them on purpose).
+    let saved = no_inherit_std_handles();
+    let spawned = cmd.spawn();
+    restore_std_handles(saved);
+    spawned.map_err(|e| format!("spawn java: {e}"))?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while std::time::Instant::now() < deadline {
         if let Ok(port) = std::fs::read_to_string(&port_file) {
@@ -402,6 +410,51 @@ pub fn ensure_java_server(dir: &str, jvm_args: &[String]) -> Result<String, Stri
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     Err(format!("no server port in {} after 60 s (see serve.err there)", port_file.display()))
+}
+
+#[cfg(windows)]
+#[allow(non_snake_case)]
+mod win_handles {
+    pub type Handle = *mut core::ffi::c_void;
+    extern "system" {
+        pub fn GetStdHandle(n: u32) -> Handle;
+        pub fn GetHandleInformation(h: Handle, flags: *mut u32) -> i32;
+        pub fn SetHandleInformation(h: Handle, mask: u32, flags: u32) -> i32;
+    }
+    /// STD_INPUT_HANDLE / STD_OUTPUT_HANDLE / STD_ERROR_HANDLE ((DWORD)-10 / -11 / -12).
+    pub const STD: [u32; 3] = [-10i32 as u32, -11i32 as u32, -12i32 as u32];
+    pub const HANDLE_FLAG_INHERIT: u32 = 1;
+}
+
+/// S1f: clears HANDLE_FLAG_INHERIT on this process's std handles; returns what to restore.
+fn no_inherit_std_handles() -> Vec<(usize, u32)> {
+    #[cfg(windows)]
+    unsafe {
+        use win_handles::*;
+        let mut saved = Vec::new();
+        for n in STD {
+            let h = GetStdHandle(n);
+            let mut flags = 0u32;
+            if !h.is_null() && h as isize != -1 && GetHandleInformation(h, &mut flags) != 0 {
+                saved.push((h as usize, flags & HANDLE_FLAG_INHERIT));
+                SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+        saved
+    }
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+fn restore_std_handles(saved: Vec<(usize, u32)>) {
+    #[cfg(windows)]
+    unsafe {
+        for (h, flag) in saved {
+            win_handles::SetHandleInformation(h as win_handles::Handle, win_handles::HANDLE_FLAG_INHERIT, flag);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = saved;
 }
 
 /// FINISH_BACKLOG S1: sends one batch to the worker's persistent JVM (ParityServe.java) and relays

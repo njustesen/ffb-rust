@@ -267,6 +267,10 @@ always run the test and parity runs correctly and fast in the future").
     the 14 games checked both ways. Left: **S1f** the Rust spawn passes the cell's inheritable
     handles to the detached server (a pipe-reading driver would hang; sksweep.py now uses a
     file) -- clear the inherit flag on the parent's std handles before the spawn, next build.
+  - **12-07 21:30: S1f done** (runner.rs `no_inherit_std_handles` / `restore_std_handles`
+    around the spawn): a `capture_output` driver on a fresh serve dir returned in 6.6 s, no
+    hang. Workspace 16,071 tests green. Goes into the next frozen build (cert18 runs without it;
+    its workers write to files, so it is not exposed).
 
 ## R0 — Close what is running
 
