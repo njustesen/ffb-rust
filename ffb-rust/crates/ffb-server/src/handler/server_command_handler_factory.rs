@@ -2176,6 +2176,11 @@ mod tests {
         // StepBuyCards: the card type, bought for the sending coach's team.
         let buy = decode(serde_json::json!({"netCommandId": "clientBuyCard", "cardType": "miscellaneousMayhem"}), TeamSide::Away);
         assert_eq!(buy.unwrap(), Action::BuyCard { home: false, card_type: Some("miscellaneousMayhem".into()) });
+        // StepInitMoving CLIENT_MOVE: the path, mirrored from the away coach's view.
+        let to = ffb_model::types::FieldCoordinate::new(5, 6);
+        let mv = serde_json::json!({"netCommandId": "clientMove", "coordinateFrom": [4, 6], "coordinatesTo": [[5, 6]]});
+        assert_eq!(d(mv.clone()), Action::Move { path: vec![to] });
+        assert_eq!(decode(mv, TeamSide::Away).unwrap(), Action::Move { path: vec![to.transform()] });
         // StepBlockRoll CLIENT_USE_SINGLE_BLOCK_DIE_RE_ROLL: the source and the die.
         assert_eq!(d(serde_json::json!({"netCommandId": "clientUseSingleBlockDieReRoll",
             "reRollSource": "Team Re-roll", "blockDieIndex": 1})),

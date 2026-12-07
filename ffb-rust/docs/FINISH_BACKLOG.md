@@ -1365,10 +1365,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   (`server_command_handler_factory.rs:1449`): SetBlockTargetSelection,
   UnsetBlockTargetSelection, ThrowKeg, UseFumblerooskie, UseTeamMatesWisdom, SkillSelection (Q4.2:
   two-command declarations). A server test names each decoded command (about 42 have none).
-  12-07: 30 of the 56 decode arms had no test naming them; 17 now do
-  (`decode_carries_the_fields_java_steps_read`, `decode_player_choice_by_mode`), leaving 13:
+  12-07: 30 of the 56 decode arms had no test naming them; 18 now do
+  (`decode_carries_the_fields_java_steps_read`, `decode_player_choice_by_mode`), leaving 12:
   ApothecaryChoice, BlockOrReRollChoiceForTarget, FieldCoordinate, KeywordSelection,
-  KickOffResultChoice, Move, PrayerSelection, Pushback, SynchronousMultiBlock, Touchback,
+  KickOffResultChoice, PrayerSelection, Pushback, SynchronousMultiBlock, Touchback,
   UseApothecaries, UseConsummateReRollForBlock, UseReRollForTarget.
   - [x] **R5.1a Multi-block target selection** (12-05). CLIENT_SET / UNSET_BLOCK_TARGET_SELECTION
     were refused. In Java only bb2020 / bb2025 `StepInitSelecting` takes them, and only to change
