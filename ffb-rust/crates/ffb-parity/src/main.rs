@@ -130,6 +130,38 @@ fn parse_flag<T: std::str::FromStr>(flag: &str, raw: &str) -> T {
     }
 }
 
+/// The most seeds one run may play without `FFB_ALLOW_LARGE_SEED_RANGE=1`. The suites play 2 (mirror,
+/// cross, star) or 10 (skill) per cell; a larger request is almost always a mistake (2026-12-07:
+/// `--seeds 1013727`, meant as one seed, started 1,013,727 games -- the bare form is a COUNT).
+const MAX_SEEDS_PER_RUN: u64 = 1000;
+
+/// Every flag this harness reads (the parser loop below, plus `--coverage-merge`, handled before
+/// it). Anything else is refused: unknown arguments used to be ignored silently, so `--help` ran a
+/// default 100-seed batch.
+const USAGE: &str = "ffb-parity --seeds S-E (or a count N = seeds 1..N) [--home R] [--away R] [--edition bb2016|bb2020|bb2025] \
+[--tier N] [--agent random|heuristic|...] [--heur-scale X] [--heur-classes C] [--classes-home C] [--classes-away C] \
+[--home-star ID] [--away-star ID] [--coverage-bias X] [--mode M] [--mode-away M] [--heuristic X] [--heuristic-away X] \
+[--multimove N] [--out DIR] [--no-abort] [--reuse-java] [--verbose] [--visualize] [--quiet] [--network] [--coverage] \
+[--uniform] [--all-rosters] [--all-editions] [--bench] [--bench-hash] [--bench-log] [--bench-write] [--bench-harness] \
+| ffb-parity --coverage-merge DIR";
+
+/// Whether a run may start with this seed request: `--seeds` must be given (no silent default), and
+/// a request above [`MAX_SEEDS_PER_RUN`] needs `allow_large`.
+fn check_seed_request(given: bool, start: u64, end: u64, raw: &str, allow_large: bool) -> Result<(), String> {
+    if !given {
+        return Err("--seeds is required (one seed: --seeds S-S; a range: --seeds S-E)".to_string());
+    }
+    let count = end - start + 1;
+    if count > MAX_SEEDS_PER_RUN && !allow_large {
+        let hint = if raw.contains('-') { String::new() } else {
+            format!(" A bare number is a COUNT: --seeds {raw} plays seeds 1..{raw}; one seed is --seeds {raw}-{raw}.")
+        };
+        return Err(format!("--seeds {raw} asks for {count} seeds, more than {MAX_SEEDS_PER_RUN}.{hint} \
+            Set FFB_ALLOW_LARGE_SEED_RANGE=1 if that is really meant."));
+    }
+    Ok(())
+}
+
 impl ParityArgs {
     fn parse() -> Self {
         let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -163,10 +195,21 @@ impl ParityArgs {
         let mut bench_hash = false;
         let mut bench_log = false;
         let mut bench_write = false;
+        let mut seeds_given = false;
+        let mut seeds_raw = String::new();
+        // `--arena` (model_agent::arena) and `--setup-scenario` read their own flags (`--seed`,
+        // `--games`, `--home-agent`, ...) and play no seed range: the strict checks are for parity runs.
+        let side_mode = raw.iter().any(|a| a == "--arena" || a == "--setup-scenario");
 
         let mut i = 0;
         while i < raw.len() {
             match raw[i].as_str() {
+                "--help" | "-h" => {
+                    println!("usage: {USAGE}");
+                    std::process::exit(0);
+                }
+                // view_suite.py passes it; nothing reads it.
+                "--quiet" => {}
                 "--network" => network = true,
                 "--coverage" => coverage = true,
                 "--uniform" => uniform = true,
@@ -226,11 +269,24 @@ impl ParityArgs {
                         eprintln!("ffb-parity: --seeds {s:?} ends before it starts");
                         std::process::exit(2);
                     }
+                    seeds_given = true;
+                    seeds_raw = s.to_string();
                     i += 1;
                 }
-                _ => {}
+                _ if side_mode => {}
+                other => {
+                    eprintln!("ffb-parity: unknown argument {other:?} (a flag missing its value counts too)\nusage: {USAGE}");
+                    std::process::exit(2);
+                }
             }
             i += 1;
+        }
+        let allow_large = std::env::var("FFB_ALLOW_LARGE_SEED_RANGE").is_ok_and(|v| v == "1");
+        if !side_mode {
+            if let Err(e) = check_seed_request(seeds_given, seed_start, seed_end, &seeds_raw, allow_large) {
+                eprintln!("ffb-parity: {e}");
+                std::process::exit(2);
+            }
         }
 
         let home_java = runner::java_team_id(&home, "home", &edition);
@@ -882,6 +938,26 @@ fn main() {
     } else {
         println!("PARITY: {passed}/{total} passed, {failed} FAILED.{panic_note}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod seed_request_tests {
+    use super::check_seed_request;
+
+    /// 2026-12-07: `--seeds 1013727` (meant as one seed) started 1,013,727 games, and a run
+    /// without `--seeds` silently played 1..100. Both are refused now; the suites' 2- and
+    /// 10-seed ranges pass, and a large request needs FFB_ALLOW_LARGE_SEED_RANGE=1.
+    #[test]
+    fn a_missing_or_huge_seed_request_is_refused() {
+        assert!(check_seed_request(false, 1, 100, "", false).is_err(), "--seeds is required");
+        let bare = check_seed_request(true, 1, 1013727, "1013727", false).unwrap_err();
+        assert!(bare.contains("COUNT") && bare.contains("--seeds 1013727-1013727"), "{bare}");
+        assert!(check_seed_request(true, 1013727, 1013727, "1013727-1013727", false).is_ok());
+        assert!(check_seed_request(true, 1018046, 1018055, "1018046-1018055", false).is_ok());
+        assert!(check_seed_request(true, 1, 1000, "1000", false).is_ok());
+        assert!(check_seed_request(true, 1, 5000, "1-5000", false).is_err());
+        assert!(check_seed_request(true, 1, 5000, "1-5000", true).is_ok());
     }
 }
 

@@ -64,6 +64,21 @@ The backlog's "Ground rules" apply in full. In addition:
    with counts, refuted hypotheses. Rewrite RESUME HERE with the next concrete step.
 8. **Report** in a few lines and continue with the next iteration.
 
+## Running the harness by hand (user, 2026-12-07: "Make sure such mistakes doesn't happen again")
+
+- **Reproduce a red only with `scripts/repro_cell.py --line "<verdict line>" --exe <exe> --out
+  D:/ffb_scratch/<name>`**, then run the `run.cmd` it writes. Never assemble an `ffb-parity`
+  command line by hand. The script takes the seeds as a range from the line, refuses more than
+  20 seeds, refuses a stale exe, and pins to mask 7FF.
+- The harness refuses unknown flags and a missing `--seeds`, and needs
+  `FFB_ALLOW_LARGE_SEED_RANGE=1` for more than 1000 seeds. Never set that variable without the
+  user.
+- Before running ANY exe, check its timestamp against the last source change (`ls -la`).
+  `cargo test` does not rebuild `target-fix/debug/ffb-parity.exe`; build it with `--bin`.
+- Everything that runs while a suite runs goes through `D:/ffb_scratch/pinned.cmd` (70 % cap).
+- `FFB_TRACE=1` writes about 1 GB per game: use `FFB_DRIVE_TRACE` and `scripts/report_diff.py`
+  first.
+
 ## Localising a parity red
 
 `FFB_TRACE=1` to a log, then `python scripts/statediff_step.py <trace.log> --step <index+1>`;
