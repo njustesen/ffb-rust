@@ -225,7 +225,11 @@ always run the test and parity runs correctly and fast in the future").
 
 ## S — Speed of the test and parity runs (HIGH PRIORITY, user 2026-12-07)
 
-- [ ] **S1 A persistent JVM per suite worker.** Measured on cert17 star (12-07): a cell's Java
+- [x] **S1 A persistent JVM per suite worker.** **Closed 12-07 23:45:** cert18 ran every game
+  suite in persistent mode, all green (`cert_tally.py cert18`: mirror 330, cross 4,012, star
+  4,012, skill 116); wall time star 58 min (cert17 2h10m), cross 81 min (cert17 ~2h25m), mirror
+  8 min. One mirror verdict line was lost by the worker's Add-Content (the cell's own log is
+  green on all four verdicts) and restored from that log, marked. Measured on cert17 star (12-07): a cell's Java
   side takes 4.5-7.3 s for its 2 games, the Rust side under 1 s, and a Java game itself about
   0.5 s. About 80 % of every cell is JVM start, fat-jar class loading, the Scanner's reflection
   and the data load, repeated for every one of the ~14,500 cells of a cert (the 2-seed cells make
@@ -434,7 +438,11 @@ always run the test and parity runs correctly and fast in the future").
   First run found the bb2025 kick-off sequences missing Java's labels, jump and BLITZ_TURN (and
   carrying two APOTHECARY steps Java's bb2025 Kickoff lacks); fixed. Smoke 80/80 on all four
   verdicts. Jar `D:/ffb_star/bin/ffb-ai-r23.jar`.
-- [ ] **R2.4 The wider verdict in the suites.** R2.1–R2.3 are proved by unit tests on the
+- [x] **R2.4 The wider verdict in the suites.** **Closed 12-07 23:45 by cert18** (frozen at
+  `50706ee0f`): mirror 330 / 330 green with the wider hash, the event stream and the stack
+  digest in the verdict, and cross 4,012 and star 4,012 green on the same four verdicts; skill
+  116 / 116; the mirror client views 330 / 330 (one cell rechecked after the prayers-as-set
+  checker fix: 454 / 454). R2.1–R2.3 are proved by unit tests on the
   hash, the event comparison and the digest; the smoke runs on them. The mirror suite (660
   games) runs on the wider verdict when the user approves a run; every red gets a unit test and
   a fix. Done: mirror green with R2.1–R2.3 in the verdict; cross and star in R8.

@@ -7,7 +7,7 @@ A gate line is green when it matches
 Usage:
   python -I scripts/cert_tally.py cert9
     -> mirror ../mirror_<name>, cross ../cross_<name>, star ../starjobs_<name> (scratch/sweep_w*.log,
-       expected 330 / 4012 / 4012) and skill D:/ffb_sksweep/<name>/results.txt (expected 121,
+       expected 330 / 4012 / 4012) and skill D:/ffb_sksweep/<name>/results.txt (expected 116,
        lines 'parity=n/n reports=n/n rc=0').
 """
 import glob
@@ -57,7 +57,8 @@ def main():
         files = sorted(glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.log")))
         ok &= tally(label, files, "PARITY:", GREEN, expect)
     skill = os.path.join("D:/ffb_sksweep", name, "results.txt")
-    ok &= tally("skill", [skill] if os.path.exists(skill) else [], "parity=", SKILL_GREEN, 121)
+    # TEST_STRATEGY: 116 squads (110 _sk + 6 _st); the 5 seed-hunt extras run only on fixed seeds.
+    ok &= tally("skill", [skill] if os.path.exists(skill) else [], "parity=", SKILL_GREEN, 116)
     # §Q1.4: the client view is part of the certification. scripts/view_suite.py writes one
     # `OK`/`BAD` line per job to <root>/summary.txt; roots D:/ffb_view_<name>_<suite>
     # (mirror = one root per heur scale: _mirror0, _mirror1.0, _mirror1e6, 110 jobs each).
