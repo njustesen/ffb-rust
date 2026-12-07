@@ -3207,3 +3207,9 @@ All server-side, each with tests from the Java class; workspace tests green at e
 - Left open, not started: DebugLog command logging (send sites hold the game cache; needs a
   lock-safe "game started" view), the FFB_* settings onto Java keys, StepEndGame's server
   tail, the FUMBBL requests.
+- Later the same night: GUI audit items 9 (Indomitable / Lord of Chaos choices), 6 (Bribery
+  and Corruption re-roll), 11 (stale end turn ignored; the apothecary type through an optional
+  `Action::UseApothecary` field, `644e387f7`, smoke 15/15, seeds 1007013-1007027); every one
+  of the 56 decode arms now has a test (30 had none); a factory test that raced the started
+  request processor fixed (`8bf9a4b57`). `neverUse` (Blast It) would need a field on
+  `Action::UseSkill` (266 sites): left.
