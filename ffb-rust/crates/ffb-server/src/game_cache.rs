@@ -52,6 +52,8 @@ pub struct GameCache {
     properties: std::sync::Arc<HashMap<String, String>>,
     /// Java `fServer.getMode()`; `None` for a cache built without a server.
     mode: Option<ffb_engine::server_mode::ServerMode>,
+    /// Java `fServer.getDebugLog()`; `None` without one.
+    debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
 }
 
 impl GameCache {
@@ -64,7 +66,18 @@ impl GameCache {
             blocking_new_games: false,
             properties: std::sync::Arc::new(HashMap::new()),
             mode: None,
+            debug_log: None,
         }
+    }
+
+    /// The server's DebugLog (`new GameCache(server)` keeps the server).
+    pub fn set_debug_log(&mut self, debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>) {
+        self.debug_log = debug_log;
+    }
+
+    /// Java `getServer().getDebugLog()`.
+    pub fn debug_log(&self) -> Option<std::sync::Arc<crate::debug_log::DebugLog>> {
+        self.debug_log.clone()
     }
 
     /// The server's mode (`new GameCache(server)` keeps the server).

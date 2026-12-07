@@ -1685,7 +1685,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     errors through `getDebugLog()`; the Rust server writes `log::` lines at those places
     (server_communication, the timer tasks, db_transaction, redeploy, delete_game,
     add_loaded_team, file_servlet). Port the command loggers with the session manager and
-    route the sites. `/admin/logfile` done 12-06 (handleLogfile :252-338 over getLogFiles:
+    route the sites. 12-07: the incoming half done -- `logClientCommand` / `logReplayCommand`
+    (ServerCommunication :125-129) at the dispatch loop, before any lock is taken (the
+    GameCache carries the DebugLog; internal commands, which Java logs too, have no JSON form
+    in Rust and are not logged). Left: the outgoing `logServerCommand` at the send sites.
+    `/admin/logfile` done 12-06 (handleLogfile :252-338 over getLogFiles:
     zipped bytes then the plain lines gzipped, the attachment name, 404 / 400 as setError).
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,

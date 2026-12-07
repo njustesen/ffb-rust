@@ -176,6 +176,34 @@ fn add_client_entropy(game_cache: &Arc<Mutex<GameCache>>, received: &ReceivedCom
     }
 }
 
+/// Java `ServerCommunication.handleCommandInternal` (:125-129): a command is logged at DEBUG
+/// before it is handled, a replay session's with `logReplayCommand`, any other with
+/// `logClientCommand`. Game cache before session manager. (Java logs the internal commands
+/// too; the Rust internal commands have no JSON form, so only client commands are logged.)
+fn log_client_command(game_cache: &Arc<Mutex<GameCache>>, factory: &ServerCommandHandlerFactory, received: &ReceivedCommand) {
+    let crate::model::received_command::ReceivedNetCommand::Client(command) = &received.command else { return };
+    let gc = game_cache.lock().unwrap();
+    let Some(debug_log) = gc.debug_log() else { return };
+    let level = ffb_engine::i_server_log_level::IServerLogLevel::DEBUG;
+    let replay_name = {
+        let rsm = factory.replay_session_manager.lock().unwrap();
+        rsm.has(received.session_id).then(|| rsm.replay_name_for_session(received.session_id))
+    };
+    match replay_name {
+        // Java logReplayCommand (:154-163): not for a ping; the replay's name, ` R->`.
+        Some(name) => {
+            if !matches!(command, ffb_protocol::commands::any_client_command::AnyClientCommand::ClientPing(_)) {
+                debug_log.log_replay(level, &name, Some(crate::debug_log::DebugLog::COMMAND_CLIENT_REPLAY),
+                    &command.to_json_value().to_string());
+            }
+        }
+        None => {
+            let sm = factory.session_manager.lock().unwrap();
+            debug_log.log_client_command(level, received.session_id, command, &sm, &gc);
+        }
+    }
+}
+
 /// Single async dispatch task — mirrors Java's single BlockingQueue consumer thread.
 async fn dispatch_loop(
     mut rx: mpsc::UnboundedReceiver<ReceivedCommand>,
@@ -185,6 +213,7 @@ async fn dispatch_loop(
     log::info!("ServerCommunication dispatch loop started");
     while let Some(received) = rx.recv().await {
         add_client_entropy(&game_cache, &received);
+        log_client_command(&game_cache, &factory, &received);
         factory.handle_command(received).await;
     }
     log::info!("ServerCommunication dispatch loop ended (channel closed)");

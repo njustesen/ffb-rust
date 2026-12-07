@@ -39,12 +39,14 @@ impl FantasyFootballServer {
         // Java: `new GameCache(this)`; the games' dice reach Fortuna through the server.
         let mut game_cache = GameCache::new();
         game_cache.set_fortuna(Arc::clone(&fortuna));
+        let debug_log = Self::build_debug_log();
+        game_cache.set_debug_log(debug_log.clone());
         Self {
             game_cache: Arc::new(Mutex::new(game_cache)),
             session_manager: Arc::new(Mutex::new(SessionManager::new())),
             db_connection_manager: Arc::new(Mutex::new(Self::build_db_connection_manager())),
             fortuna,
-            debug_log: Self::build_debug_log(),
+            debug_log,
         }
     }
 

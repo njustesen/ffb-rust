@@ -116,6 +116,41 @@ impl DebugLog {
         self.force_log.lock().unwrap().insert(game_id);
     }
 
+    /// Java `logClientCommand(int, ReceivedCommand)` (:124-147): nothing below the level or for
+    /// a CLIENT_PING; the session's game id, and once that game has started the flag of the
+    /// home coach, the away coach or a spectator (` ?->` otherwise); the command's JSON.
+    pub fn log_client_command(
+        &self,
+        log_level: i32,
+        session_id: crate::model::received_command::SessionId,
+        command: &ffb_protocol::commands::any_client_command::AnyClientCommand,
+        session_manager: &crate::net::session_manager::SessionManager,
+        game_cache: &crate::game_cache::GameCache,
+    ) {
+        if !self.is_logging(log_level)
+            || matches!(command, ffb_protocol::commands::any_client_command::AnyClientCommand::ClientPing(_))
+        {
+            return;
+        }
+        let mut command_flag = Self::COMMAND_CLIENT_UNKNOWN;
+        let game_id = session_manager.get_game_id_for_session(session_id);
+        if game_id > 0 {
+            let started = game_cache.get_game_state_by_id(game_id)
+                .and_then(|gs| gs.get_game())
+                .is_some_and(|g| g.started.is_some());
+            if started {
+                command_flag = if session_manager.get_session_of_home_coach(game_id) == Some(session_id) {
+                    Self::COMMAND_CLIENT_HOME
+                } else if session_manager.get_session_of_away_coach(game_id) == Some(session_id) {
+                    Self::COMMAND_CLIENT_AWAY
+                } else {
+                    Self::COMMAND_CLIENT_SPECTATOR
+                };
+            }
+        }
+        self.log_internal(Some(game_id), None, Some(command_flag), &command.to_json_value().to_string());
+    }
+
     /// Java `logWithOutGameId(int, String)` (:202-206).
     pub fn log_with_out_game_id(&self, log_level: i32, log_string: &str) {
         if self.is_logging(log_level) && !log_string.is_empty() {
@@ -394,6 +429,39 @@ mod tests {
         assert_eq!(log.get_log_files(1234)[DebugLog::GZ_SUFFIX], vec![zipped]);
         log.log_replay(IServerLogLevel::INFO, "rep", None, "seen");
         assert!(std::fs::read_to_string(dir.join("replays.log")).unwrap().contains(" rep--- ---- seen"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Java logClientCommand (:124-147): the home coach of a started game logs ` H->` with the
+    /// game id and the command's JSON; a ping is not logged; a session in no game logs ` ?->`.
+    #[test]
+    fn client_commands_are_logged_with_the_coachs_flag() {
+        use ffb_protocol::commands::any_client_command::AnyClientCommand;
+        let dir = temp_dir("client");
+        let log = DebugLog::new(dir.join("server.log"), dir.clone(), IServerLogLevel::DEBUG, false);
+        let mut gc = crate::game_cache::GameCache::new();
+        let game_id = gc.create_game_state();
+        let gs = gc.get_game_state_by_id_mut(game_id).unwrap();
+        gs.start_game(ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() }, ffb_model::enums::Rules::Bb2025, 3);
+        gs.get_game_mut().unwrap().started = Some("2026-12-07T06:00:00.000".into());
+        let mut sm = crate::net::session_manager::SessionManager::new();
+        sm.add_session(1, game_id, "Home".into(), ffb_model::model::ClientMode::PLAYER, true, vec![],
+            tokio::sync::mpsc::unbounded_channel().0);
+        use ffb_model::enums::NetCommandId;
+        let end_turn = AnyClientCommand::from_json(NetCommandId::ClientEndTurn,
+            &serde_json::json!({"netCommandId": "clientEndTurn"})).unwrap();
+        let ping = AnyClientCommand::from_json(NetCommandId::ClientPing,
+            &serde_json::json!({"netCommandId": "clientPing", "timestamp": 1})).unwrap();
+        log.log_client_command(IServerLogLevel::DEBUG, 1, &end_turn, &sm, &gc);
+        log.log_client_command(IServerLogLevel::DEBUG, 1, &ping, &sm, &gc);
+        log.log_client_command(IServerLogLevel::DEBUG, 9, &end_turn, &sm, &gc);
+        let text = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        // (at DEBUG the constructor's INFO lines are there too)
+        let lines: Vec<&str> = text.lines().filter(|l| l.contains("netCommandId")).collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(lines[0].contains(&format!(" {:08}  H-> ", game_id)) && lines[0].contains("clientEndTurn"), "{}", lines[0]);
+        assert!(lines[1].contains(" --------  ?-> "), "{}", lines[1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
