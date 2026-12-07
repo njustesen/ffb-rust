@@ -144,6 +144,14 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
   `..._mirror1.0`) could not be deleted by the loop (top-level D: folders need the user).
 - All builds and probes now run pinned to mask 7FF (`D:/ffb_scratch/pinned.cmd`), so the
   machine stays within the user's 70 %.
+- **cert17 red 1** (star, 18:00): skaven v halfling bb2016 [headsplitter|puggy] seed 1013727,
+  first diff at step 1 (dice). Root cause: bb2016 StepApplyKickoffResult.handlePitchInvasion
+  published the whole StepParameterSet `stunPlayer` returns; Java (:564, :578) discards it
+  (only the Ball & Chain INJURY_RESULT, published inside dropPlayer :340, reaches the stack).
+  A stunned player on the square of a touchback kick made CatchScatterThrowIn bounce it with a
+  d8 Java never rolls. bb2020 / bb2025 had the same fix already. Fixed, test; the cell 2/2 on
+  the fixed build, smoke 15/15. cert17 keeps this red (frozen build); the next cert carries it.
+  Probe lesson: the harness's `--seeds N` is a COUNT; one seed is `--seeds S-S`.
 
 ## Decisions (user)
 

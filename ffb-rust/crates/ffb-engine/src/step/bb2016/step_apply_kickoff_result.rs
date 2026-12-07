@@ -603,8 +603,17 @@ impl StepApplyKickoffResult {
             rolls_away,
             affected_away,
         });
+        // Java :564 / :578 call `UtilServerInjury.stunPlayer(this, player, mode)` and DISCARD the
+        // StepParameterSet it returns: SCATTER_BALL, DROPPED_BALL_CARRIER and END_TURN never reach
+        // the stack. Only the Ball & Chain INJURY_RESULT, which `dropPlayer` publishes itself
+        // (UtilServerInjury :340), does. Publishing the whole set bounced a touchback kick whose
+        // clamped, not-yet-in-play ball lay on the square of a stunned player: CatchScatterThrowIn
+        // rolled a d8 Java never rolls (cert17 star: skaven v halfling bb2016 [headsplitter|puggy]
+        // seed 1013727; the bb2020 / bb2025 handlers had the same fix).
         for p in chain_injury_params {
-            out = out.publish(p);
+            if matches!(p, StepParameter::InjuryResult(_)) {
+                out = out.publish(p);
+            }
         }
         out
     }
@@ -1180,5 +1189,36 @@ mod tests {
         assert_eq!(calls_plain, 1, "a regular player: just the pitch-invasion d6");
         assert_eq!(injuries_plain, 0, "no chain injury for a regular player");
         assert_eq!(state_plain, ffb_model::enums::PS_STUNNED, "a regular affected player is STUNNED");
+    }
+
+    /// Java :564 / :578 discard what `stunPlayer` returns: a player the invasion stuns on the
+    /// square of the (clamped, not yet in play) kick publishes no SCATTER_BALL, so a touchback
+    /// kick is not bounced; `dropPlayer` still sets the ball moving (cert17 star red, skaven v
+    /// halfling bb2016 seed 1013727).
+    #[test]
+    fn pitch_invasion_does_not_publish_the_stunned_players_ball_scatter() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = Game::new(
+            crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0),
+            Rules::Bb2016,
+        );
+        game.team_home.players.push(Player { id: "p1".into(), name: "p1".into(), nr: 1, position_id: "pos".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default() });
+        let square = FieldCoordinate::new(12, 7);
+        game.field_model.set_player_coordinate("p1", square);
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+        game.field_model.ball_coordinate = Some(square);
+        game.field_model.ball_in_play = false;
+        game.game_result.away.fame = 5; // every roll affects (roll + fame >= 6)
+        let step = StepApplyKickoffResult::new(String::new(), String::new());
+        let out = step.handle_pitch_invasion(&mut game, &mut GameRng::new(1));
+        assert_eq!(game.field_model.player_state("p1").unwrap().base(), ffb_model::enums::PS_STUNNED);
+        assert!(!out.published.iter().any(|p| matches!(p,
+            StepParameter::CatchScatterThrowInMode(_) | StepParameter::EndTurn(_) | StepParameter::DroppedBallCarrier(_))),
+            "the returned StepParameterSet is discarded, got {:?}", out.published);
+        assert!(game.field_model.ball_moving, "dropPlayer sets the ball moving itself");
     }
 }
