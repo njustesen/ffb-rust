@@ -260,6 +260,13 @@ always run the test and parity runs correctly and fast in the future").
     recorded next to cert17's (star 2h10m, cross ~2h25m).
   - Not during a running cert: the Java side needs `mvn package` of the in-repo jar, which the
     ground rules forbid while a cert runs; code and Rust-side tests first, the jar build after.
+  - **12-07 21:00:** c done (`9fda17a83` the automatic per-folder server, `16c8943fc` the
+    workers); cert17 stopped at 20:52 by the math (its views would have run to ~05:00 on a build
+    without tonight's fixes), **cert18** started 20:55 on head + fast mode (star ~60 cells/min,
+    cert17 ~31). e done: TEST_STRATEGY 2c, PARITY_PROCESS run commands. d is cert18 itself plus
+    the 14 games checked both ways. Left: **S1f** the Rust spawn passes the cell's inheritable
+    handles to the detached server (a pipe-reading driver would hang; sksweep.py now uses a
+    file) -- clear the inherit flag on the parent's std handles before the spawn, next build.
 
 ## R0 — Close what is running
 

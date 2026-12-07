@@ -22,15 +22,17 @@ state hashes step for step. The first differing step is the "frontier".
 
 ## Run commands
 
-From `ffb-rust/ffb-rust`, after `cargo build --release -p ffb-parity`:
+**Read `docs/TEST_STRATEGY.md` section 2c first**: the suites run through their worker scripts
+in the fast mode (one persistent JVM per worker), a red cell is re-run only with
+`scripts/repro_cell.py`, and everything is pinned to the 70 % mask while a suite runs. The raw
+harness (from `ffb-rust/ffb-rust`, after `cargo build --release -p ffb-parity`) needs `--seeds`
+and refuses unknown flags; a bare number is a COUNT, one seed is `S-S`, and seeds come from
+`scripts/seed_alloc.py` (never-played) unless a red is being reproduced:
 
 ```bash
-# lineman tier (default, no args) — the regression gate, must stay 100/100
-./target/release/ffb-parity
-
-# a specific tier / seed range
-./target/release/ffb-parity --home human --away human --edition bb2025 --tier 3 --seeds 1-100
-./target/release/ffb-parity --home human --away human --edition bb2025 --tier 3 --seeds 16-16
+./target/release/ffb-parity --help
+./target/release/ffb-parity --home human --away human --edition bb2025 --tier 3 --seeds 1000001-1000002
+# the same through a persistent JVM (what the suites do): set FFB_JAVA_SERVE_DIR=<a folder>
 ```
 
 The harness stops at the first failing seed and prints `PARITY FAIL seed=N ... step S:` with

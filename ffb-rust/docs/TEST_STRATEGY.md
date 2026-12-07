@@ -51,7 +51,7 @@ turned that down on 2026-12-04.
 | mirror | the same roster on both sides, 110 match-ups at 3 agent scales | 330 | 2 | 660 |
 | cross | different rosters | 4,012 | 2 | 8,024 |
 | star | rosters with a hired star player | 4,012 | 2 | 8,024 |
-| skill | squads built so that each skill fires | 121 | 10 | 1,210 |
+| skill | squads built so that each skill fires (110 `_sk` + 6 `_st`; the 5 seed-hunt extras run only with the old fixed seeds `1-20`) | 116 | 10 | 1,160 |
 | view mirror | what the server sends each coach's client, mirror cells | 330 | 2 | 660 |
 | view cross, view star | the same for cross and star cells | 4,012 each | 1 | 4,012 each |
 
@@ -97,8 +97,41 @@ verdict line ends with `seeds=a-b`. An explicit range is only for reproducing a 
 3. Re-check that one match-up. The suite runs again at the next milestone.
 
 A game that ends where stock Java throws, and where Rust stops at the same step and state,
-counts as a match (`docs/JAVA_DEFECTS.md`). Whether a Java HANG mirrored the same way counts
-is an open question to the user (2026-12-04); until answered it is red.
+counts as a match (`docs/JAVA_DEFECTS.md`). So does a Java HANG that Rust mirrors at the same
+step and state (`java stuck_step, rust no_prompt`, JD-011; decided 2026-12-07 under the user's
+"prioritize correctness").
+
+## 2c. Running the suites and a single cell correctly and fast
+
+> "When you make them run faster, update the documentation so we always run the test and parity
+> runs correctly and fast in the future." (user, 2026-12-07)
+
+**Fast mode (FINISH_BACKLOG S1), always on.** About 80 % of a 2-seed cell used to be the JVM
+starting. Every suite worker now keeps ONE persistent Java parity server
+(`ParityRunner --serve-port`, `ffb-ai/.../parity/ParityServe.java`): the worker scripts set
+`FFB_JAVA_SERVE_DIR` (one folder per worker), the first cell starts the server, the rest reuse
+it, and it exits 10 minutes after its last request. Each request carries the cell's arguments and
+its `FFB_*` variables, so per-cell settings (stars, coverage bias, client-view dir, ...) apply as
+before. Proved byte-identical to the one-JVM-per-cell mode on mirror, star and stats cells
+(2026-12-07); about 3x less Java time per cell. A cell with a trace flag (`FFB_TRACE`,
+`FFB_DICE_TRACE`, `FFB_DICE_DEEP`) starts its own JVM, since those are JVM options.
+
+| what | how |
+|---|---|
+| a certification | freeze the pair (`D:/ffb_star/bin/ffb-parity-certN.exe` from `target-fix/release/deps`, `ffb-ai-certN.jar` from `mvn -o -q -DskipTests package`), smoke it in serve mode, then two launchers: `cert_chain.ps1 -suites star,skill,cross,mirror -name certN -maxRun 4 -startHour 16 -endHour 8` and the view chain (`view_suite.py` per view suite), each started with `start "" /AFFINITY 7FF` from a .cmd (see `D:/ffb_scratch/cert18/*.cmd`) |
+| the smoke | `python -I scripts/gate.py --exe <exe> --root D:/ffb_scratch/smoke --mask 0x1F --n 5 PARITY_CP=<jar> bb2025:human bb2020:orc:skaven bb2016:dwarf:elf` (cross pairs while a mirror suite runs) |
+| one red cell | `python -I scripts/repro_cell.py --line "<verdict line>" --exe <exe> --out D:/ffb_scratch/<name>`, then run the `run.cmd` it writes; `--seeds S-S` for one seed, `--drive-trace` / `--state-trace` (one seed, ~1 MB-1 GB) to localise; never hand-build an ffb-parity command |
+| anything while a suite runs | through `D:/ffb_scratch/pinned.cmd` (mask 7FF, the user's 70 %), builds included |
+
+Guards (so the 2026-12-07 mistakes cannot recur): `ffb-parity` refuses unknown flags, a missing
+`--seeds` and more than 1000 seeds without `FFB_ALLOW_LARGE_SEED_RANGE=1` (never set it without
+the user); a bare `--seeds N` is a COUNT (seeds 1..N). `--help` prints the flags. Check an exe's
+timestamp before running it (`cargo test` does not rebuild `target-fix/debug/ffb-parity.exe`).
+Pipes: a driver script must send the harness output to a FILE, not a pipe, because the
+persistent server may inherit the cell's output handle (`sksweep.py` does this).
+
+Measured wall times: cert17 (one JVM per cell) star 4,012 cells in 2h10m (~31 cells/min, 3
+workers); cert18 (fast mode) star ~60 cells/min with the view mirrors beside it.
 
 ## 2b. Replay parity tests
 
