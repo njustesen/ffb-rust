@@ -37,16 +37,40 @@ public final class ParityServe {
     private ParityServe() {
     }
 
-    static void serve(int port) throws Exception {
+    /**
+     * @param portFile when set, the bound port is written there (atomically, via a temp file) for
+     *                 the ffb-parity process that started this server (`FFB_JAVA_SERVE_DIR`)
+     * @param idleMs   when above 0, the server exits after that long without a request, so a
+     *                 finished suite leaves no JVM behind
+     */
+    static void serve(int port, String portFile, long idleMs) throws Exception {
         try (ServerSocket server = new ServerSocket(port, 4, InetAddress.getLoopbackAddress())) {
-            // The worker reads this line to learn the port.
             System.out.println("PARITY_SERVE_PORT " + server.getLocalPort());
             System.out.flush();
+            if (portFile != null) {
+                java.nio.file.Path target = java.nio.file.Paths.get(portFile);
+                java.nio.file.Path tmp = java.nio.file.Paths.get(portFile + ".tmp");
+                java.nio.file.Files.write(tmp, Integer.toString(server.getLocalPort()).getBytes(StandardCharsets.UTF_8));
+                java.nio.file.Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            if (idleMs > 0) {
+                server.setSoTimeout((int) Math.min(idleMs, Integer.MAX_VALUE));
+            }
             PrintStream realOut = System.out;
             PrintStream realErr = System.err;
             while (true) {
-                try (Socket socket = server.accept()) {
-                    handle(socket, realOut, realErr);
+                Socket socket;
+                try {
+                    socket = server.accept();
+                } catch (java.net.SocketTimeoutException idle) {
+                    realErr.println("PARITY_SERVE idle for " + idleMs + " ms, exiting");
+                    if (portFile != null) {
+                        java.nio.file.Files.deleteIfExists(java.nio.file.Paths.get(portFile));
+                    }
+                    return;
+                }
+                try (Socket s = socket) {
+                    handle(s, realOut, realErr);
                 } catch (Exception e) {
                     realErr.println("PARITY_SERVE connection failed: " + e);
                 }

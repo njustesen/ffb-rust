@@ -180,8 +180,15 @@ public class ParityRunner {
     public static void main(String[] args) throws Exception {
         Logger.getLogger("").setLevel(Level.WARNING);
         Logger.getLogger("org.eclipse.jetty").setLevel(Level.OFF);
-        if (args.length == 2 && "--serve-port".equals(args[0])) {
-            ParityServe.serve(Integer.parseInt(args[1]));
+        if (args.length >= 2 && "--serve-port".equals(args[0])) {
+            // --serve-port N [--port-file F] [--idle-exit-ms M] (FINISH_BACKLOG S1)
+            String portFile = null;
+            long idleMs = 0;
+            for (int i = 2; i + 1 < args.length; i += 2) {
+                if ("--port-file".equals(args[i])) portFile = args[i + 1];
+                else if ("--idle-exit-ms".equals(args[i])) idleMs = Long.parseLong(args[i + 1]);
+            }
+            ParityServe.serve(Integer.parseInt(args[1]), portFile, idleMs);
             return;
         }
         runBatch(args);

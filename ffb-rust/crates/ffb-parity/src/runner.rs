@@ -327,8 +327,17 @@ pub fn run_java_headless_range(
     // FINISH_BACKLOG S1: a suite worker's persistent JVM (`FFB_JAVA_SERVER=<port>`, ParityServe)
     // plays the batch without a JVM start. Not with a trace flag: those are JVM options.
     let traced = ["FFB_DICE_TRACE", "FFB_TRACE", "FFB_DICE_DEEP"].iter().any(|v| std::env::var_os(v).is_some());
-    if let (Some(port), false) = (std::env::var("FFB_JAVA_SERVER").ok(), traced) {
-        let class_at = args.iter().position(|a| a == "com.fumbbl.ffb.ai.parity.ParityRunner").unwrap();
+    let class_at = args.iter().position(|a| a == "com.fumbbl.ffb.ai.parity.ParityRunner").unwrap();
+    // FFB_JAVA_SERVER names a running server; FFB_JAVA_SERVE_DIR (one folder per suite worker)
+    // starts one on the first cell and reuses it for the rest.
+    let port = if traced { None } else {
+        std::env::var("FFB_JAVA_SERVER").ok().or_else(|| std::env::var("FFB_JAVA_SERVE_DIR").ok()
+            .and_then(|dir| match ensure_java_server(&dir, &args[..class_at]) {
+                Ok(p) => Some(p),
+                Err(e) => { log::warn!("Java parity server in {dir}: {e}; starting a JVM"); None }
+            }))
+    };
+    if let Some(port) = port {
         match run_on_java_server(&port, &args[class_at + 1..]) {
             Ok(0) => return,
             Ok(rc) => {
@@ -344,6 +353,55 @@ pub fn run_java_headless_range(
         Ok(s) => log::warn!("Java parity runner (batch {seed_start}-{seed_end}) exited with status {s}"),
         Err(e) => log::warn!("Could not launch Java parity runner (batch {seed_start}-{seed_end}): {e}"),
     }
+}
+
+/// FINISH_BACKLOG S1: the port of the persistent JVM that serves this suite worker's folder `dir`,
+/// starting one when none answers. The server runs with exactly the JVM options a one-shot cell
+/// would use (`jvm_args`: classpath, core count, `--add-opens`); a folder whose server was started
+/// with other options gets a new one (the old one exits after 10 idle minutes, as every server
+/// does, so a finished suite leaves no JVM behind). The server inherits this process's CPU
+/// affinity (the 70 % pinning) and is detached so it outlives the cell that started it.
+pub fn ensure_java_server(dir: &str, jvm_args: &[String]) -> Result<String, String> {
+    let d = std::path::Path::new(dir);
+    std::fs::create_dir_all(d).map_err(|e| format!("create {dir}: {e}"))?;
+    let port_file = d.join("port");
+    let args_file = d.join("jvm_args");
+    let wanted = jvm_args.join("\u{1f}");
+    let alive = |p: &str| std::net::TcpStream::connect_timeout(
+        &format!("127.0.0.1:{}", p.trim()).parse().map_err(|_| ())?, std::time::Duration::from_millis(500)).map_err(|_| ());
+    if let (Ok(port), Ok(old)) = (std::fs::read_to_string(&port_file), std::fs::read_to_string(&args_file)) {
+        if old == wanted && alive(&port).is_ok() {
+            return Ok(port.trim().to_string());
+        }
+    }
+    let _ = std::fs::remove_file(&port_file);
+    std::fs::write(&args_file, &wanted).map_err(|e| e.to_string())?;
+    let out = std::fs::File::create(d.join("serve.out")).map_err(|e| e.to_string())?;
+    let err = std::fs::File::create(d.join("serve.err")).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new("java");
+    cmd.args(jvm_args)
+        .arg("com.fumbbl.ffb.ai.parity.ParityRunner")
+        .args(["--serve-port", "0", "--port-file"]).arg(&port_file)
+        .args(["--idle-exit-ms", "600000"])
+        .stdin(std::process::Stdio::null()).stdout(out).stderr(err);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    cmd.spawn().map_err(|e| format!("spawn java: {e}"))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while std::time::Instant::now() < deadline {
+        if let Ok(port) = std::fs::read_to_string(&port_file) {
+            if alive(&port).is_ok() {
+                return Ok(port.trim().to_string());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Err(format!("no server port in {} after 60 s (see serve.err there)", port_file.display()))
 }
 
 /// FINISH_BACKLOG S1: sends one batch to the worker's persistent JVM (ParityServe.java) and relays
