@@ -82,7 +82,10 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
     `CLIENT_MOVE.ballAndChainRrSetting`, `CLIENT_USE_SKILL.neverUse`,
     ~~`CLIENT_USE_APOTHECARY.apothecaryType`~~ (fixed 2026-12-07: `Action::UseApothecary`
     carries an optional type, `None` from the agents; bb2025 StepApothecary keeps the coach's,
-    :151; step + decode tests, smoke 15/15), `CLIENT_APOTHECARY_CHOICE.playerId`,
+    :151; step + decode tests, smoke 15/15), ~~`CLIENT_APOTHECARY_CHOICE.playerId`~~ (fixed
+    2026-12-07: an optional `player_id` on `Action::ApothecaryChoice`; StepApothecary takes the
+    choice only for the injured defender, :137-138, StepApothecaryMultiple picks that player's
+    injury, :197-202 -- Java's old-state match is not carried; test, smoke 15/15),
     `CLIENT_USE_RE_ROLL.reRolledAction`, bought stars / mercenaries, ~~`CLIENT_CONFIRM` in
     `StepInitSelecting`~~ (done in R5.2c: the confirm-end-action dialog's Acknowledge ends the
     action, Java :103-106, tested).

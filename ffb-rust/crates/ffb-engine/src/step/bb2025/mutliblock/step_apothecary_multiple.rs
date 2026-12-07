@@ -800,11 +800,13 @@ impl Step for StepApothecaryMultiple {
                 }
             }
             // Java CLIENT_APOTHECARY_CHOICE: the chosen state and serious injury (RESULT_CHOICE).
-            Action::ApothecaryChoice { player_state, serious_injury } => {
+            Action::ApothecaryChoice { player_state, serious_injury, player_id } => {
                 let si: Option<ffb_model::enums::SeriousInjuryKind> = serious_injury.as_deref()
                     .and_then(|s| serde_json::from_str(&format!("\"{s}\"")).ok());
+                // Java :197-202: that player's injury waiting for the choice.
                 if let Some(r) = self.injury_results.iter_mut()
-                    .find(|r| r.injury_context().apothecary_status == ApothecaryStatus::WaitForApothecaryChoice)
+                    .find(|r| r.injury_context().apothecary_status == ApothecaryStatus::WaitForApothecaryChoice
+                        && player_id.as_ref().is_none_or(|p| r.injury_context().defender_id.as_ref() == Some(p)))
                 {
                     let ctx = r.injury_context_mut();
                     ctx.injury = Some(PlayerState::new(*player_state));

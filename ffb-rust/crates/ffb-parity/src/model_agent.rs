@@ -1527,7 +1527,7 @@ impl ModelAgent {
                 let x = json!({"state": old.0, "new": new.0, "si": si_old, "si_new": si_new, "player": self.index(player_id)});
                 let r = self.decide(game, "apo_choice", home, Value::Null, &[("x", x)], None)?;
                 let (state, si) = if r["type"].as_str()? == "YES" { (new, si_new) } else { (old, si_old) };
-                Some(Action::ApothecaryChoice { player_state: state.0 as u32, serious_injury: si })
+                Some(Action::ApothecaryChoice { player_state: state.0 as u32, serious_injury: si, player_id: None })
             }
             // inducements before the game: one at a time until "done" (`decision_record::buy_options`)
             // With `hire` (FFB_MODEL_HIRE) every decision also offers the star players and

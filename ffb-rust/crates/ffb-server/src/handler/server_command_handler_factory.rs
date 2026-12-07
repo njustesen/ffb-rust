@@ -1690,6 +1690,8 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
         AnyClientCommand::ClientApothecaryChoice(a) => Ok(Action::ApothecaryChoice {
             player_state: a.player_state.ok_or_else(|| missing("playerState"))?.0,
             serious_injury: a.serious_injury.and_then(|si| serde_json::to_string(&si).ok()).map(|s| s.trim_matches('"').to_string()),
+            // Java :137-138 / multiple :197-202: the choice is for this player.
+            player_id: a.player_id,
         }),
         // Java StepTouchback: the ball coordinate (mirrored from the away coach). The engine
         // takes the receiving player; `handle_command` resolves the player on that square.
@@ -2230,7 +2232,7 @@ mod tests {
         // StepApothecary CLIENT_APOTHECARY_CHOICE: the chosen player state (required) and serious
         // injury (none here: the state after the apothecary's roll was kept).
         assert_eq!(d(serde_json::json!({"netCommandId": "clientApothecaryChoice", "playerId": "p", "playerState": 2})),
-            Action::ApothecaryChoice { player_state: 2, serious_injury: None });
+            Action::ApothecaryChoice { player_state: 2, serious_injury: None, player_id: Some("p".into()) });
         assert!(decode(serde_json::json!({"netCommandId": "clientApothecaryChoice", "playerId": "p"}), TeamSide::Home).is_err());
         // StepInitSelecting CLIENT_SYNCHRONOUS_MULTI_BLOCK: the chosen targets; Java's initFrom
         // keeps at most two (`.limit(2)`).

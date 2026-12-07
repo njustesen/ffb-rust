@@ -1000,8 +1000,10 @@ impl Step for StepApothecary {
                 return out;
             }
             // Java: CLIENT_APOTHECARY_CHOICE → handleApothecaryChoice(state, seriousInjury)
-            Action::ApothecaryChoice { player_state, serious_injury } => {
-                if self.injury_result.is_some() {
+            Action::ApothecaryChoice { player_state, serious_injury, player_id } => {
+                // Java :137-138: only for the injured defender.
+                let defender = self.injury_result.as_ref().and_then(|ir| ir.injury_context.defender_id.clone());
+                if self.injury_result.is_some() && player_id.as_ref().is_none_or(|p| defender.as_ref() == Some(p)) {
                     let ps = PlayerState::new(*player_state);
                     let si: Option<SeriousInjuryKind> = serious_injury.as_deref().and_then(|s| {
                         serde_json::from_str(&format!("\"{}\"", s)).ok()
@@ -1638,11 +1640,35 @@ mod tests {
         let mut ir = make_ir(ApothecaryMode::Defender, ApothecaryStatus::WaitForApothecaryUse);
         ir.injury_context.set_injury(PlayerState::new(PS_BADLY_HURT));
         step.injury_result = Some(ir);
-        let action = Action::ApothecaryChoice { player_state: PS_BADLY_HURT, serious_injury: None };
+        let action = Action::ApothecaryChoice { player_state: PS_BADLY_HURT, serious_injury: None, player_id: None };
         step.handle_command(&action, &mut game, &mut GameRng::new(0));
         let result = step.injury_result.as_ref().unwrap();
         assert_eq!(result.injury_context.injury.unwrap().base(), PS_RESERVE);
         assert_eq!(result.injury_context.apothecary_status, ApothecaryStatus::ResultChoice);
+    }
+
+    /// Java StepApothecary :137-138: CLIENT_APOTHECARY_CHOICE is taken only when its playerId
+    /// is the injured defender's.
+    #[test]
+    fn apothecary_choice_for_another_player_is_ignored() {
+        let choice = |player_id: &str| Action::ApothecaryChoice {
+            player_state: PS_SERIOUS_INJURY,
+            serious_injury: Some("HeadInjuryAv".into()),
+            player_id: Some(player_id.into()),
+        };
+        let mut game = make_game();
+        let mut step = StepApothecary::default();
+        step.apothecary_mode = Some(ApothecaryMode::Defender);
+        step.injury_result = Some(make_ir(ApothecaryMode::Defender, ApothecaryStatus::WaitForApothecaryUse));
+        step.handle_command(&choice("someone_else"), &mut game, &mut GameRng::new(0));
+        assert_ne!(step.injury_result.as_ref().map(|r| r.injury_context.serious_injury),
+            Some(Some(SeriousInjuryKind::HeadInjuryAv)));
+
+        let mut step = StepApothecary::default();
+        step.apothecary_mode = Some(ApothecaryMode::Defender);
+        step.injury_result = Some(make_ir(ApothecaryMode::Defender, ApothecaryStatus::WaitForApothecaryUse));
+        step.handle_command(&choice("d1"), &mut game, &mut GameRng::new(0));
+        assert_eq!(step.injury_result.as_ref().unwrap().injury_context.serious_injury, Some(SeriousInjuryKind::HeadInjuryAv));
     }
 
     #[test]
@@ -1654,6 +1680,7 @@ mod tests {
         let action = Action::ApothecaryChoice {
             player_state: PS_SERIOUS_INJURY,
             serious_injury: Some("HeadInjuryAv".into()),
+            player_id: None,
         };
         step.handle_command(&action, &mut game, &mut GameRng::new(0));
         let result = step.injury_result.as_ref().unwrap();
@@ -1665,7 +1692,7 @@ mod tests {
     fn apothecary_choice_action_no_injury_result_noop() {
         let mut game = make_game();
         let mut step = StepApothecary::default();
-        let action = Action::ApothecaryChoice { player_state: 0, serious_injury: None };
+        let action = Action::ApothecaryChoice { player_state: 0, serious_injury: None, player_id: None };
         // Should not panic
         step.handle_command(&action, &mut game, &mut GameRng::new(0));
         assert!(step.injury_result.is_none());

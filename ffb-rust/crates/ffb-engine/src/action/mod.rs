@@ -266,7 +266,15 @@ pub enum Action {
     /// Java: `ClientCommandApothecaryChoice` — carries PlayerState bitmask and SeriousInjury name.
     /// `player_state`: Java PlayerState bitmask (0 = keep original, non-zero = use alternative).
     /// `serious_injury`: alternative serious injury name (None = no serious injury).
-    ApothecaryChoice { player_state: u32, serious_injury: Option<String> },
+    ApothecaryChoice {
+        player_state: u32,
+        serious_injury: Option<String>,
+        /// Java `ClientCommandApothecaryChoice.playerId`: StepApothecary takes the choice only
+        /// for the injured defender (:137-138), StepApothecaryMultiple picks that player's
+        /// injury (:197-202). `None` (the agents): the injury waiting for a choice.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player_id: Option<String>,
+    },
 
     // ── Misc ─────────────────────────────────────────────────────────────────
     /// Select a player from a list prompt.
@@ -553,12 +561,12 @@ mod tests {
 
     #[test]
     fn apothecary_choice_round_trips() {
-        rt(Action::ApothecaryChoice { player_state: 0x100, serious_injury: Some("BrokenRibs".into()) });
+        rt(Action::ApothecaryChoice { player_state: 0x100, serious_injury: Some("BrokenRibs".into()), player_id: None });
     }
 
     #[test]
     fn apothecary_choice_no_si_round_trips() {
-        rt(Action::ApothecaryChoice { player_state: 0, serious_injury: None });
+        rt(Action::ApothecaryChoice { player_state: 0, serious_injury: None, player_id: None });
     }
 
     #[test]
