@@ -1521,6 +1521,10 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
         AnyClientCommand::ClientUseReRoll(r) => match r.re_roll_source {
             None => Ok(Action::UseReRoll { use_reroll: false }),
             Some(name) if name == "Team ReRoll" || name == "TRR" => Ok(Action::UseReRoll { use_reroll: true }),
+            // Java bb2020 / bb2025 StepEndTurn :178-184 and StepBribes :144-149 take
+            // CLIENT_USE_RE_ROLL with ReRollSources.BRIBERY_AND_CORRUPTION; the engine steps take
+            // the accepted re-roll at their Bribery and Corruption dialog.
+            Some(name) if name == "Bribery and Corruption" => Ok(Action::UseReRoll { use_reroll: true }),
             Some(name) if matches!(name.as_str(), "Team Mascot" | "Mascot TRR" | "Pro TRR" | "Pro Mascot" | "Pro Mascot TRR") => {
                 Ok(Action::UseNamedReRoll { source: name })
             }
@@ -1942,7 +1946,8 @@ mod tests {
         assert!(matches!(&r, Ok(Action::UseNamedReRoll { source }) if source == "Mascot TRR"), "{r:?}");
         let r = decode(serde_json::json!({"netCommandId": "clientUseReRoll", "reRolledAction": "dodge",
             "reRollSource": "Bribery and Corruption"}), TeamSide::Home);
-        assert!(r.is_err(), "{r:?}");
+        // StepEndTurn :178-184 / StepBribes :144-149: the accepted re-roll at their dialog.
+        assert!(matches!(r, Ok(Action::UseReRoll { use_reroll: true })), "{r:?}");
     }
 
     /// Java ClientCommandBuyInducements.initFrom :138-148 -> StepBuyInducements.handleTeamInducements:
@@ -2163,6 +2168,9 @@ mod tests {
         assert_eq!(d(serde_json::json!({"netCommandId": "targetSelected", "playerId": "t"})),
             Action::SelectPlayer { player_id: "t".into() });
         assert_eq!(d(serde_json::json!({"netCommandId": "clientUseHatred"})), Action::UseHatred);
+        // StepEndTurn / StepBribes: the Bribery and Corruption re-roll is the accepted re-roll.
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientUseReRoll", "reRollSource": "Bribery and Corruption"})),
+            Action::UseReRoll { use_reroll: true });
         assert_eq!(d(serde_json::json!({"netCommandId": "clientConfirm"})), Action::Acknowledge);
         // StepBloodLust `changeToMove`; StepApothecary `playerId` + `apothecaryUsed`.
         assert_eq!(d(serde_json::json!({"netCommandId": "clientBloodlustAction", "changeToMove": true})),

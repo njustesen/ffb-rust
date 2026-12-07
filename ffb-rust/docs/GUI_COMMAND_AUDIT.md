@@ -60,7 +60,9 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
 6. **Dropped although a BB2025 step waits:** `CLIENT_THROW_KEG` (and the `THROW_KEG` declaration
    deselects at once), `CLIENT_USE_FUMBLEROOSKIE`, `CLIENT_USE_TEAM_MATES_WISDOM`,
    `CLIENT_SET/UNSET_BLOCK_TARGET_SELECTION`, `CLIENT_WIZARD_SPELL` with a null spell (cancel),
-   `CLIENT_USE_RE_ROLL` with "Bribery and Corruption" and the Mascot / Pro sources.
+   `CLIENT_USE_RE_ROLL` with "Bribery and Corruption" and the Mascot / Pro sources (Mascot /
+   Pro fixed in R5.2b; Bribery and Corruption fixed 2026-12-07: the accepted re-roll that
+   StepEndTurn / StepBribes take at their dialog, decode test).
 7. **Still wrong in `player_action_to_choice`:** `ALL_YOU_CAN_EAT` and `HAIL_MARY_BOMB` end the
    action instead of waiting for `CLIENT_PASS`; `KICK_EM_BLITZ` starts a normal blitz-target
    selection; `PUTRID_REGURGITATION_*` do not clear the target selection.
