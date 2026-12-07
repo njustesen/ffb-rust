@@ -210,11 +210,12 @@ pub struct Player {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub temporary_skills_map: Vec<(String, Vec<SkillWithValue>)>,
     /// Java: `Player.temporaryModifiers` (`Map<String, Set<TemporaryStatModifier>>`): source ->
-    /// modifier names. Only empty sets can be loaded so far (the modifier factory is not ported).
+    /// modifier names (`TemporaryStatModifier.getName()`, decoded by
+    /// `temporary_stat_modifier_for_name`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub temporary_modifiers_map: Vec<(String, Vec<String>)>,
     /// Java: `Player.temporaryProperties` (`Map<String, Set<ISkillProperty>>`): source ->
-    /// property names. Only empty sets can be loaded so far (the property factory is not ported).
+    /// property names (`ISkillProperty.getName()`; the engine cache holds the property key).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub temporary_properties_map: Vec<(String, Vec<String>)>,
     /// Java: `RosterPlayer.playerStatus` is null (the JSON had no `playerStatus`); Java's only
@@ -895,8 +896,11 @@ impl Player {
     /// `playerKind == "zappedPlayer"`, else a `RosterPlayer`) + `RosterPlayer.initFrom` (BACKLOG §O
     /// replay JSON), on a freshly constructed player. `Err` where Java throws and where the Rust
     /// struct cannot hold the Java value (null id/name/type/gender, an unknown used skill, an
-    /// unknown temporary skill -- its later `toJsonValue` NPEs in Java --, a non-empty temporary
-    /// modifier/property set, a zapped player: those decoders are not ported yet).
+    /// unknown temporary skill -- its later `toJsonValue` NPEs in Java --, an unknown temporary
+    /// stat modifier name). A zapped player (`{"playerKind":"zappedPlayer","player":{..}}`,
+    /// ZappedPlayer :264-269 / :337-340) is refused: Rust keeps the original in
+    /// `Game::zapped_players`, so the wrapper belongs to the game's JSON (FINISH_BACKLOG R4.4,
+    /// known gap; Zap exists only in bb2016 cards and the bb2020 wizard, not on the BB2025 server).
     pub fn init_from(&mut self, rules: Rules, json_value: &Value) -> Result<(), String> {
         let o = java_json::to_json_object(json_value)?;
         if java_json::get_string(o, "playerKind")?.as_deref() == Some("zappedPlayer") {
@@ -1067,21 +1071,6 @@ impl Player {
             other => return Err(format!("TemporaryStatModifierFactory: PlayerStatKey.valueOf({other:?}) throws")),
         };
         Ok((stat, delta))
-    }
-
-    /// The temporary modifier / property maps: source -> set. Only empty sets are decodable here.
-    fn empty_name_sets(o: &java_json::JsonObject, key: &str) -> Result<Vec<(String, Vec<String>)>, String> {
-        let mut out = Vec::new();
-        if let Some(map) = json_map(o, key) {
-            for (source, array_value) in map {
-                let Some(array) = array_value.as_array() else { continue };
-                if !array.is_empty() {
-                    return Err(format!("Player {key}: non-empty set for {source:?} (factory not ported yet)"));
-                }
-                out.push((source.clone(), Vec::new()));
-            }
-        }
-        Ok(out)
     }
 
     /// `JsonSkillValuesMapOption.getFrom`: skill name -> value (JSON null -> null). An unknown
