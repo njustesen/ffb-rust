@@ -123,12 +123,13 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    (markings applied), R5.6d1 (server properties from the ini), R5.6d2 (server mode, test
    games), R5.8 (`/reset_state`, `/redeploy`: every listed talk handler wired), GUI audit
    items 9 and part of 11.
-6. **Next concrete steps:** answer R5.6e (a user question: ini settings for DB / logs /
-   timers); then R5.6d (StepEndGame's server tail: a non-test game queues
-   ServerRequestSaveReplay at the end; the FUMBBL requests); R5.5b5 command logging (needs a
-   lock-safe "game started" view, the send sites hold the game cache); GUI audit items 5, 6
-   (rest), 7, 10, 11 (the rest need engine action fields: `apothecaryType`,
-   `usingChainsaw`, ...; each then a smoke).
+6. **Next concrete steps:** answer R5.6e (ini settings for DB / logs / timers) and the
+   `/gamestate behaviours` question (R5.5b2); then R5.6d (the FUMBBL requests; StepEndGame's
+   tail is done, R5.6d3); R5.5b5's outgoing `logServerCommand` (needs a lock-safe "game
+   started" view: the send sites hold the game cache; incoming commands are logged); GUI
+   audit items 5, 6 (THROW_KEG / Team-Mate's Wisdom = R5.1b), 7, 10, and 11's rest
+   (`usingChainsaw` through StepInitMoving's dispatch, `neverUse`, `ballAndChainRrSetting`
+   as a step parameter, `reRolledAction`). gui_check 2/2 + bots 1/1 on 12-07 06:00.
 
 ## Decisions (user)
 
