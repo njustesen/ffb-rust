@@ -151,6 +151,16 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
 - 2026-12-04 **No sweeps:** the 80,240-game star pass on 20 seeds was "the reason why we aren't
   making progress". Suites, replays and cert chains run when the user says so.
 - 2026-12-04 **Housekeeping:** temporary files are removed when no longer needed.
+- 2026-12-07 15:35 **Clear the backlog and reach all green on the tests and the parity suites**
+  by 12-08 08:00; "feel free to make your own judgements as long as your decisions align with the
+  overall goal of this project and prioritize correctness". The suites (fixed sizes) and the
+  replays run tonight inside 16:00-08:00 on a frozen pair (cert16). Taken under it:
+  - A Java HANG that Rust mirrors at the same step and state counts as a match like a mirrored
+    crash ("java stuck_step, rust no_prompt"; JD-011; `comparator.rs`). Rust `stalled` against a
+    Java hang still fails.
+  - R5.6e: yes, the Rust server reads `db.*`, `server.log.*`, `timer.*`, `backup.*` from the
+    server.ini as Java's server does (a 1:1 port of the server's configuration).
+  - `/gamestate behaviours` (R5.5b2): answered as Java does it, see that item.
 - Standing: Java is the truth; no exempt list; a Java defect is ported and recorded in
   `JAVA_DEFECTS.md` with a fix flag; JD-003 (card deck order) is not reproduced.
 
@@ -1652,7 +1662,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     reset is the full `GameStateService.resetStepStack` (stack cleared, the edition's Select
     pushed and started, new PassState), set reads posted Java JSON into the cache after closing
     the game's sessions and queues the DB update. Left of `/gamestate`: `result` (FumbblResult,
-    R5.6) and `behaviours` (Java's skill / behaviour class names). **[!] question:** Java's
+    R5.6) and ~~`behaviours`~~ (done 12-07: the Java names from a table generated per edition
+    by `scripts/gen_skill_behaviour_names.py`, Scanner's most-recent-rules choice; test).
+    Former question: Java's
     `handleBehaviours` (:210-225) answers `{skill class canonical name: behaviour class
     canonical name}` for the game's skills, a Java class-path detail; drop it from the Rust
     server (404 as an unknown method today), or emit the Java names from a generated table?
@@ -1745,7 +1757,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     now reads `ServerMode.fromArguments` (standalone when no mode is given, FUMBBL mode not
     being ported), the GameCache carries it, `create_game_state_testing` sets the flag and
     STARTING. Test: plain / `test:` / standalone names.
-  - [!] **R5.6e (question for the user)** Java's `ffb-java/ffb/ffb-server/server.ini` sets
+  - [x] **R5.6e Server settings from server.ini** (12-07, decided under the user's "prioritize
+    correctness": Java-faithful). `util/server_setting.rs`: every setting is Java's
+    `getProperty(key)` over the loaded ini + override, a non-empty `FFB_*` variable overriding
+    (as `-override` overrides the ini). `FantasyFootballServer::with_properties` builds the
+    DebugLog (`server.log.*`) and the DB manager (`db.*`) from them; `run` reads compression,
+    admin / backup keys, `server.base.dir`, the timers and the session timeout; the end-game
+    backup reads `backup.*`. Tests: the precedence, the period > 0 gate, the DB keys from the
+    properties. Original question:
+    Java's `ffb-java/ffb/ffb-server/server.ini` sets
     `db.*`, `server.log.*`, `timer.*`, `session.timeoutValue`, `backup.*` and
     `server.base.dir`. The Rust server reads these from FFB_* environment variables and, run
     from that directory without them (as gui_check / play_bot do), has no DB, no log files

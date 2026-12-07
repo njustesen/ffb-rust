@@ -82,6 +82,24 @@ impl GameStateServlet {
         }
     }
 
+    /// Java `handleBehaviours` (:209-225) for a game found in the cache: for each skill of the
+    /// game's SkillFactory with a behaviour, `{skill class canonical name: behaviour class
+    /// canonical name}`. The pairs are generated from the Java tree per edition
+    /// (`scripts/gen_skill_behaviour_names.py` -> `skill_behaviour_names.rs`).
+    pub fn behaviours_json(rules: ffb_model::enums::Rules) -> String {
+        use super::skill_behaviour_names as names;
+        let table = match rules {
+            ffb_model::enums::Rules::Bb2016 => names::BB2016,
+            ffb_model::enums::Rules::Bb2020 => names::BB2020,
+            _ => names::BB2025,
+        };
+        let mut object = serde_json::Map::new();
+        for (skill, behaviour) in table {
+            object.insert((*skill).to_string(), serde_json::Value::String((*behaviour).to_string()));
+        }
+        serde_json::Value::Object(object).to_string()
+    }
+
     /// Java's `handleSet` parses the posted JSON into a fresh `GameState`, closes existing
     /// sessions for that game, and re-adds it to the cache; none of that exists here, so this
     /// only validates that a body was provided and echoes the `{"status":"ok"}` envelope.
@@ -161,6 +179,18 @@ mod tests {
         let (status, body) = servlet.handle_post(GameStateServlet::SET, "{\"id\":1}");
         assert_eq!(status, 200);
         assert!(body.contains("ok"));
+    }
+
+    /// Java handleBehaviours :220-221 over a BB2025 game: Dodge carries
+    /// `skillbehaviour.bb2025.DodgeBehaviour` (@RulesCollection(BB2025)), Horns the COMMON
+    /// `skillbehaviour.common.HornsBehaviour`; a BB2016 game's Catch carries the bb2016 class.
+    #[test]
+    fn behaviours_name_each_editions_skill_and_behaviour_classes() {
+        let v: serde_json::Value = serde_json::from_str(&GameStateServlet::behaviours_json(ffb_model::enums::Rules::Bb2025)).unwrap();
+        assert_eq!(v["com.fumbbl.ffb.skill.bb2025.Dodge"], "com.fumbbl.ffb.server.skillbehaviour.bb2025.DodgeBehaviour");
+        assert_eq!(v["com.fumbbl.ffb.skill.common.Horns"], "com.fumbbl.ffb.server.skillbehaviour.common.HornsBehaviour");
+        let v16: serde_json::Value = serde_json::from_str(&GameStateServlet::behaviours_json(ffb_model::enums::Rules::Bb2016)).unwrap();
+        assert_eq!(v16["com.fumbbl.ffb.skill.common.Catch"], "com.fumbbl.ffb.server.skillbehaviour.bb2016.CatchBehaviour");
     }
 
     #[test]

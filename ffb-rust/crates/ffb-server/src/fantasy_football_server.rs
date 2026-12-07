@@ -30,33 +30,54 @@ pub struct FantasyFootballServer {
     /// Java: `fDebugLog` (`getDebugLog()`); `None` without SERVER_LOG_FILE and
     /// SERVER_LOG_FOLDER, where Java's constructor fails on the null folder.
     debug_log: Option<Arc<crate::debug_log::DebugLog>>,
+    /// Java: the server's `Properties` (`getProperty`), the ini file then the override
+    /// (R5.6e: every setting is read from them, an `FFB_*` variable overriding).
+    properties: Arc<std::collections::HashMap<String, String>>,
 }
 
 impl FantasyFootballServer {
-    /// Java: `new FantasyFootballServer()`
+    /// Java: `new FantasyFootballServer()` without properties (tests; the `FFB_*` variables
+    /// alone configure it).
     pub fn new() -> Self {
+        Self::with_properties(std::collections::HashMap::new())
+    }
+
+    /// Java: `new FantasyFootballServer(serverMode, properties)` and the reads of `start()`:
+    /// the debug log and the DB connection manager are built from the loaded properties
+    /// (R5.6e), the `FFB_*` variables overriding.
+    pub fn with_properties(properties: std::collections::HashMap<String, String>) -> Self {
+        let properties = Arc::new(properties);
         let fortuna = Arc::new(Mutex::new(Fortuna::new()));
         // Java: `new GameCache(this)`; the games' dice reach Fortuna through the server.
         let mut game_cache = GameCache::new();
         game_cache.set_fortuna(Arc::clone(&fortuna));
-        let debug_log = Self::build_debug_log();
+        game_cache.set_properties(Arc::clone(&properties));
+        let debug_log = Self::build_debug_log(&properties);
         game_cache.set_debug_log(debug_log.clone());
         Self {
             game_cache: Arc::new(Mutex::new(game_cache)),
             session_manager: Arc::new(Mutex::new(SessionManager::new())),
-            db_connection_manager: Arc::new(Mutex::new(Self::build_db_connection_manager())),
+            db_connection_manager: Arc::new(Mutex::new(Self::build_db_connection_manager(&properties))),
             fortuna,
             debug_log,
+            properties,
         }
+    }
+
+    /// Java `getProperty(key)`, with the R5.6e `FFB_*` override.
+    fn setting(&self, java_key: &str, env_key: &str) -> Option<String> {
+        crate::util::server_setting::setting(&self.properties, java_key, env_key)
     }
 
     /// Java `start()` (:125-153): SERVER_LOG_FILE, SERVER_LOG_FOLDER (created; refused when it
     /// is no writable directory), SERVER_LOG_LEVEL (ERROR when missing or not a number) and
-    /// SERVER_LOG_FILE_SPLIT, here `FFB_LOG_FILE` / `FFB_LOG_FOLDER` / `FFB_LOG_LEVEL` /
-    /// `FFB_LOG_FILE_SPLIT`.
-    fn build_debug_log() -> Option<Arc<crate::debug_log::DebugLog>> {
-        let log_file = std::env::var("FFB_LOG_FILE").ok().filter(|s| !s.is_empty())?;
-        let log_folder = std::env::var("FFB_LOG_FOLDER").ok().filter(|s| !s.is_empty())?;
+    /// SERVER_LOG_FILE_SPLIT; `FFB_LOG_FILE` / `FFB_LOG_FOLDER` / `FFB_LOG_LEVEL` /
+    /// `FFB_LOG_FILE_SPLIT` override them.
+    fn build_debug_log(properties: &std::collections::HashMap<String, String>) -> Option<Arc<crate::debug_log::DebugLog>> {
+        use crate::util::server_setting::setting;
+        use ffb_engine::i_server_property::IServerProperty as P;
+        let log_file = setting(properties, P::SERVER_LOG_FILE, "FFB_LOG_FILE").filter(|s| !s.is_empty())?;
+        let log_folder = setting(properties, P::SERVER_LOG_FOLDER, "FFB_LOG_FOLDER").filter(|s| !s.is_empty())?;
         let log_path = std::path::PathBuf::from(&log_folder);
         if !log_path.exists() && std::fs::create_dir_all(&log_path).is_err() {
             panic!("Can't create folder {log_folder}");
@@ -64,9 +85,10 @@ impl FantasyFootballServer {
         if !log_path.is_dir() {
             panic!("Can't create new files in {log_folder}");
         }
-        let log_level = std::env::var("FFB_LOG_LEVEL").ok().and_then(|s| s.parse::<i32>().ok())
+        let log_level = setting(properties, P::SERVER_LOG_LEVEL, "FFB_LOG_LEVEL").and_then(|s| s.trim().parse::<i32>().ok())
             .unwrap_or(ffb_engine::i_server_log_level::IServerLogLevel::ERROR);
-        let split_logs = std::env::var("FFB_LOG_FILE_SPLIT").is_ok_and(|v| v.eq_ignore_ascii_case("true"));
+        let split_logs = setting(properties, P::SERVER_LOG_FILE_SPLIT, "FFB_LOG_FILE_SPLIT")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
         Some(Arc::new(crate::debug_log::DebugLog::new(log_file.into(), log_path, log_level, split_logs)))
     }
 
@@ -96,24 +118,25 @@ impl FantasyFootballServer {
     /// dbConnectionManager.setDbPassword(getProperty(IServerProperty.DB_PASSWORD));
     /// dbConnectionManager.setDbType(getProperty(IServerProperty.DB_TYPE));
     /// ```
-    /// Java reads these from a server properties file (`IServerProperty.DB_URL` etc); the
-    /// Rust server has no properties-file layer yet, so the equivalent config is read from
-    /// environment variables (`FFB_DB_URL`/`FFB_DB_USER`/`FFB_DB_PASSWORD`/`FFB_DB_TYPE`).
-    /// When `FFB_DB_URL` is unset (e.g. in tests or a DB-less dev run), the pool is left
-    /// uninitialized — mirroring how a misconfigured Java deployment would fail DB calls
+    /// The keys are read from the loaded server properties (`db.url`, `db.user`,
+    /// `db.password`, `db.type`; R5.6e), `FFB_DB_URL` / `FFB_DB_USER` / `FFB_DB_PASSWORD` /
+    /// `FFB_DB_TYPE` overriding. Without a URL (tests, a DB-less dev run) the pool is left
+    /// uninitialized -- mirroring how a misconfigured Java deployment would fail DB calls
     /// lazily rather than at startup.
-    fn build_db_connection_manager() -> DbConnectionManager {
+    fn build_db_connection_manager(properties: &std::collections::HashMap<String, String>) -> DbConnectionManager {
+        use crate::util::server_setting::setting;
+        use ffb_engine::i_server_property::IServerProperty as P;
         let mut manager = DbConnectionManager::new();
-        if let Ok(url) = std::env::var("FFB_DB_URL") {
+        if let Some(url) = setting(properties, P::DB_URL, "FFB_DB_URL").filter(|u| !u.is_empty()) {
             manager.set_db_url(url);
-            manager.set_db_user(std::env::var("FFB_DB_USER").unwrap_or_default());
-            manager.set_db_password(std::env::var("FFB_DB_PASSWORD").unwrap_or_default());
-            manager.set_db_type(std::env::var("FFB_DB_TYPE").unwrap_or_else(|_| "mysql".to_string()));
+            manager.set_db_user(setting(properties, P::DB_USER, "FFB_DB_USER").unwrap_or_default());
+            manager.set_db_password(setting(properties, P::DB_PASSWORD, "FFB_DB_PASSWORD").unwrap_or_default());
+            manager.set_db_type(setting(properties, P::DB_TYPE, "FFB_DB_TYPE").unwrap_or_else(|| "mysql".to_string()));
             if let Err(e) = manager.init_pool() {
                 log::error!("failed to initialize DB pool: {e}");
             }
         } else {
-            log::warn!("FFB_DB_URL not set — DB layer disabled for this run");
+            log::warn!("no db.url (FFB_DB_URL) -- DB layer disabled for this run");
         }
         manager
     }
@@ -141,7 +164,10 @@ impl FantasyFootballServer {
     ///   - `FFB_TIMER_SESSION_TIMEOUT_ENABLED` → `IServerProperty.TIMER_SESSION_TIMEOUT_ENABLED`
     ///   - `FFB_TIMER_SESSION_TIMEOUT_SCHEDULE_MS` → `IServerProperty.TIMER_SESSION_TIMEOUT_SCHEDULE`
     ///   - `FFB_SESSION_TIMEOUT_VALUE_MS`   → `IServerProperty.SESSION_TIMEOUT_VALUE`
+    /// R5.6e: each is read from the loaded server properties under its Java key, the `FFB_*`
+    /// variable overriding (`util/server_setting.rs`).
     pub async fn run(self, addr: SocketAddr) {
+        use ffb_engine::i_server_property::IServerProperty as P;
         let server_comms = Arc::new(ServerCommunication::new(
             Arc::clone(&self.game_cache),
             Arc::clone(&self.session_manager),
@@ -151,9 +177,14 @@ impl FantasyFootballServer {
         // Java: `context.addServlet(new ServletHolder(new CommandServlet(this)), "/command/*")`.
         // Default `true`: Java's shipped `ffb-server/server.ini` sets `server.command.compression=true`
         // and the client's `client.ini` sets `client.command.compression=true`; both ends must agree.
-        let command_compression = std::env::var("FFB_SERVER_COMMAND_COMPRESSION")
-            .map(|v| v.eq_ignore_ascii_case("true"))
+        let command_compression = self.setting(P::SERVER_COMMAND_COMPRESSION, "FFB_SERVER_COMMAND_COMPRESSION")
+            .map(|v| v.trim().eq_ignore_ascii_case("true"))
             .unwrap_or(true);
+        let admin_password = self.setting(P::ADMIN_PASSWORD, "FFB_ADMIN_PASSWORD").unwrap_or_default();
+        let admin_salt = self.setting(P::ADMIN_SALT, "FFB_ADMIN_SALT").unwrap_or_default();
+        let backup_dir = self.setting(P::BACKUP_DIR, "FFB_BACKUP_DIR").unwrap_or_default();
+        let backup_extension = self.setting(P::BACKUP_EXTENSION, "FFB_BACKUP_EXTENSION").unwrap_or_else(|| "json".into());
+        let backup_salt = self.setting(P::BACKUP_SALT, "FFB_BACKUP_SALT").unwrap_or_default();
 
         let state = AppState {
             game_cache: Arc::clone(&self.game_cache),
@@ -173,10 +204,10 @@ impl FantasyFootballServer {
             session_manager: Arc::clone(&self.session_manager),
             db: Arc::clone(&self.db_connection_manager),
             dispatch_tx: server_comms.sender(),
-            admin_password: std::env::var("FFB_ADMIN_PASSWORD").unwrap_or_default(),
-            admin_salt: std::env::var("FFB_ADMIN_SALT").unwrap_or_default(),
-            backup_dir: std::env::var("FFB_BACKUP_DIR").unwrap_or_default(),
-            backup_extension: std::env::var("FFB_BACKUP_EXTENSION").unwrap_or_else(|_| "json".into()),
+            admin_password: admin_password.clone(),
+            admin_salt: admin_salt.clone(),
+            backup_dir: backup_dir.clone(),
+            backup_extension: backup_extension.clone(),
             debug_log: self.debug_log.clone(),
         };
         let admin_router: Router = Router::new()
@@ -193,10 +224,10 @@ impl FantasyFootballServer {
             session_manager: Arc::clone(&self.session_manager),
             db: Arc::clone(&self.db_connection_manager),
             communication: Arc::clone(&server_comms),
-            admin_password: std::env::var("FFB_ADMIN_PASSWORD").unwrap_or_default(),
-            admin_salt: std::env::var("FFB_ADMIN_SALT").unwrap_or_default(),
-            backup_dir: std::env::var("FFB_BACKUP_DIR").unwrap_or_default(),
-            backup_extension: std::env::var("FFB_BACKUP_EXTENSION").unwrap_or_else(|_| "json".into()),
+            admin_password: admin_password.clone(),
+            admin_salt,
+            backup_dir: backup_dir.clone(),
+            backup_extension: backup_extension.clone(),
         };
         let game_state_router: Router = Router::new()
             .route("/gamestate/*command", axum::routing::get(game_state_get_handler).post(game_state_post_handler))
@@ -210,10 +241,10 @@ impl FantasyFootballServer {
             servlet: Arc::new(Mutex::new(crate::admin::backup_servlet::BackupServlet::new())),
             game_cache: Arc::clone(&self.game_cache),
             db: Arc::clone(&self.db_connection_manager),
-            admin_password: std::env::var("FFB_ADMIN_PASSWORD").unwrap_or_default(),
-            backup_salt: std::env::var("FFB_BACKUP_SALT").unwrap_or_default(),
-            backup_dir: std::env::var("FFB_BACKUP_DIR").unwrap_or_default(),
-            backup_extension: std::env::var("FFB_BACKUP_EXTENSION").unwrap_or_else(|_| "json".into()),
+            admin_password,
+            backup_salt,
+            backup_dir,
+            backup_extension,
         };
         let backup_router: Router = Router::new()
             .route("/backup/*command", axum::routing::get(backup_get_handler))
@@ -228,8 +259,8 @@ impl FantasyFootballServer {
         // ```
         // gated (in Java) on both `SERVER_PORT` and `SERVER_BASE_DIR` being provided;
         // `SERVER_PORT` is already required to reach `run()` at all here, so only
-        // `FFB_HTTP_DIR` is checked.
-        if let Ok(http_dir) = std::env::var("FFB_HTTP_DIR") {
+        // SERVER_BASE_DIR (`FFB_HTTP_DIR` overriding) is checked.
+        if let Some(http_dir) = self.setting(P::SERVER_BASE_DIR, "FFB_HTTP_DIR").filter(|d| !d.is_empty()) {
             let root_dir = std::path::PathBuf::from(http_dir);
             let file_router: Router<std::path::PathBuf> = Router::new()
                 .route("/*path", axum::routing::get(file_get_handler));
@@ -237,7 +268,7 @@ impl FantasyFootballServer {
         }
 
         // Java: `if (dbKeepAlivePeriod > 0) { ...schedule(new ServerDbKeepAliveTask(...), 0, dbKeepAlivePeriod); }`.
-        if let Some(period_ms) = env_u64("FFB_TIMER_DB_KEEP_ALIVE_MS") {
+        if let Some(period_ms) = crate::util::server_setting::period_ms(&self.properties, P::TIMER_DB_KEEP_ALIVE, "FFB_TIMER_DB_KEEP_ALIVE_MS") {
             let task = ServerDbKeepAliveTask::new(Arc::clone(&self.db_connection_manager));
             tokio::spawn(async move {
                 let mut interval = tokio::time::interval(std::time::Duration::from_millis(period_ms.max(1)));
@@ -249,7 +280,7 @@ impl FantasyFootballServer {
         }
 
         // Java: `if (networkEntropyPeriod > 0) { ...schedule(new ServerNetworkEntropyTask(this), 0, networkEntropyPeriod); }`.
-        if let Some(period_ms) = env_u64("FFB_TIMER_NETWORK_ENTROPY_MS") {
+        if let Some(period_ms) = crate::util::server_setting::period_ms(&self.properties, P::TIMER_NETWORK_ENTROPY, "FFB_TIMER_NETWORK_ENTROPY_MS") {
             let task = ServerNetworkEntropyTask::new();
             let fortuna = Arc::clone(&self.fortuna);
             spawn_interval(period_ms, move || task.run(&fortuna));
@@ -270,13 +301,13 @@ impl FantasyFootballServer {
         //         0, timerSchedule);
         // }
         // ```
-        let session_timeout_enabled = std::env::var("FFB_TIMER_SESSION_TIMEOUT_ENABLED")
-            .map(|v| v.eq_ignore_ascii_case("true"))
+        let session_timeout_enabled = self.setting(P::TIMER_SESSION_TIMEOUT_ENABLED, "FFB_TIMER_SESSION_TIMEOUT_ENABLED")
+            .map(|v| v.trim().eq_ignore_ascii_case("true"))
             .unwrap_or(false);
         if session_timeout_enabled {
             if let (Some(schedule_ms), Some(timeout_ms)) = (
-                env_u64("FFB_TIMER_SESSION_TIMEOUT_SCHEDULE_MS"),
-                env_u64("FFB_SESSION_TIMEOUT_VALUE_MS"),
+                crate::util::server_setting::period_ms(&self.properties, P::TIMER_SESSION_TIMEOUT_SCHEDULE, "FFB_TIMER_SESSION_TIMEOUT_SCHEDULE_MS"),
+                crate::util::server_setting::period_ms(&self.properties, P::SESSION_TIMEOUT_VALUE, "FFB_SESSION_TIMEOUT_VALUE_MS"),
             ) {
                 let task = SessionTimeoutTask::new(
                     Arc::clone(&self.session_manager),
@@ -315,13 +346,6 @@ where
             tick();
         }
     });
-}
-
-/// Parses a millisecond period from an environment variable, treating a
-/// missing var, non-numeric value, or `0` the same as Java's `period > 0` gate
-/// (i.e. "timer not scheduled").
-fn env_u64(name: &str) -> Option<u64> {
-    std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok()).filter(|&v| v > 0)
 }
 
 /// What the `/admin/*` route needs of the server (Java's `AdminServlet` holds the server).
@@ -563,8 +587,9 @@ struct GameStateRouteState {
 /// Java `GameStateServlet.doGet` via `/gamestate/*` (:96-135): `challenge` answers the XML
 /// challenge; every other command needs the response to it, then `get` (the game state JSON,
 /// `includeLog` true / false / a log limit), `reset` (GameStateService.resetStepStack), and a
-/// 404 JSON for an unknown method. `result` (FumbblResult, R5.6) and `behaviours` (Java class
-/// names) are not ported and answer 404 as unknown methods.
+/// 404 JSON for an unknown method, `behaviours` (the Java skill / behaviour class names of the
+/// game's edition, generated from the Java tree). `result` (FumbblResult, R5.6) is not ported
+/// and answers 404 as an unknown method.
 async fn game_state_get_handler(
     axum::extract::State(state): axum::extract::State<GameStateRouteState>,
     axum::extract::Path(command): axum::extract::Path<String>,
@@ -606,6 +631,15 @@ async fn game_state_get_handler(
             };
             match json {
                 Some(json) => (axum::http::StatusCode::OK, json.to_string()),
+                None => not_found(),
+            }
+        }
+        GameStateServlet::BEHAVIOURS => {
+            // Java handleBehaviours (:209-225): the game from the cache only, else 404.
+            let rules = state.game_cache.lock().unwrap().get_game_state_by_id(game_id)
+                .and_then(|gs| gs.get_game().map(|g| g.rules));
+            match rules {
+                Some(rules) => (axum::http::StatusCode::OK, GameStateServlet::behaviours_json(rules)),
                 None => not_found(),
             }
         }
@@ -1171,34 +1205,28 @@ mod tests {
         let _app: Router = admin.merge(files.with_state(std::path::PathBuf::from(".")));
     }
 
+    /// R5.6e, Java `start()` :162-165: the DB connection manager takes `db.url`, `db.user`,
+    /// `db.password` and `db.type` from the server's properties (server.ini), and the game
+    /// cache answers `getProperty` from the same map.
     #[test]
-    fn env_u64_missing_var_is_none() {
+    fn the_db_settings_come_from_the_server_properties() {
         let _guard = ENV_LOCK.lock().unwrap();
-        std::env::remove_var("FFB_TEST_ENV_U64_MISSING");
-        assert_eq!(env_u64("FFB_TEST_ENV_U64_MISSING"), None);
-    }
-
-    #[test]
-    fn env_u64_zero_is_none() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        std::env::set_var("FFB_TEST_ENV_U64_ZERO", "0");
-        assert_eq!(env_u64("FFB_TEST_ENV_U64_ZERO"), None);
-        std::env::remove_var("FFB_TEST_ENV_U64_ZERO");
-    }
-
-    #[test]
-    fn env_u64_positive_value_parses() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        std::env::set_var("FFB_TEST_ENV_U64_POSITIVE", "5000");
-        assert_eq!(env_u64("FFB_TEST_ENV_U64_POSITIVE"), Some(5000));
-        std::env::remove_var("FFB_TEST_ENV_U64_POSITIVE");
-    }
-
-    #[test]
-    fn env_u64_non_numeric_is_none() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        std::env::set_var("FFB_TEST_ENV_U64_JUNK", "not-a-number");
-        assert_eq!(env_u64("FFB_TEST_ENV_U64_JUNK"), None);
-        std::env::remove_var("FFB_TEST_ENV_U64_JUNK");
+        for k in ["FFB_DB_URL", "FFB_DB_USER", "FFB_DB_PASSWORD", "FFB_DB_TYPE"] {
+            std::env::remove_var(k);
+        }
+        let mut props = std::collections::HashMap::new();
+        props.insert("db.url".to_string(), "jdbc:mysql://127.0.0.1:3306/ffblive".to_string());
+        props.insert("db.user".to_string(), "root".to_string());
+        props.insert("db.type".to_string(), "mariadb".to_string());
+        props.insert("server.test".to_string(), "true".to_string());
+        let server = FantasyFootballServer::with_properties(props);
+        {
+            let mgr = server.db_connection_manager();
+            let mgr = mgr.lock().unwrap();
+            assert_eq!(mgr.get_db_url(), "jdbc:mysql://127.0.0.1:3306/ffblive");
+            assert_eq!(mgr.get_db_user(), "root");
+        }
+        assert!(server.game_cache.lock().unwrap().is_in_test_mode());
+        assert_eq!(FantasyFootballServer::new().db_connection_manager().lock().unwrap().get_db_url(), "");
     }
 }

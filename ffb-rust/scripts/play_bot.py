@@ -139,7 +139,9 @@ def main():
         server_dir = prepare_server_dir(os.path.join(os.path.dirname(args.log), 'play_server'))
         print('server files (bb2025 rosters with icons):', server_dir)
     with open(args.log, 'w') as server_err:
-        server = subprocess.Popen([args.exe, f'127.0.0.1:{args.port}'], cwd=server_dir, stderr=server_err,
+        # R5.6e: the server reads Java's server.ini; the override runs it without its DB, logs, backup
+        override = os.path.join(ROOT, 'scripts', 'server_local.override.ini')
+        server = subprocess.Popen([args.exe, f'127.0.0.1:{args.port}', '-override', override], cwd=server_dir, stderr=server_err,
                                   stdout=subprocess.DEVNULL, env=env)
     deadline = time.time() + 60
     listening = False

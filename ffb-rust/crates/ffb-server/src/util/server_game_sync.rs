@@ -52,10 +52,16 @@ pub async fn run_end_game_tail(
     db: &crate::db::db_connection_manager::DbConnectionManager,
 ) {
     let _ = crate::game_cache::GameCache::queue_db_update(db, &tail.game, true, tail.game_state_json).await;
-    let fumbbl = game_cache.lock().unwrap().mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl);
+    let (fumbbl, properties) = {
+        let cache = game_cache.lock().unwrap();
+        (cache.mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl), cache.properties())
+    };
     if !tail.testing && !fumbbl {
-        let dir = std::env::var("FFB_BACKUP_DIR").unwrap_or_default();
-        let ext = std::env::var("FFB_BACKUP_EXTENSION").unwrap_or_else(|_| "json".into());
+        // R5.6e: Java BACKUP_DIR / BACKUP_EXTENSION from the server properties, FFB_* overriding.
+        use crate::util::server_setting::setting;
+        use ffb_engine::i_server_property::IServerProperty as P;
+        let dir = setting(&properties, P::BACKUP_DIR, "FFB_BACKUP_DIR").unwrap_or_default();
+        let ext = setting(&properties, P::BACKUP_EXTENSION, "FFB_BACKUP_EXTENSION").unwrap_or_else(|| "json".into());
         crate::request::server_request_save_replay::ServerRequestSaveReplay::new(tail.game_id)
             .process_on_server(game_cache, db, &dir, &ext).await;
     }

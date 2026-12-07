@@ -355,6 +355,24 @@ the hatred stays recorded and the game goes on without the temporary skill. Rust
 
 ---
 
+## JD-011 — a foul on a prone Ball & Chain player with an apothecary hangs at StepReferee
+
+| | |
+|---|---|
+| **Where** | `ffb-server/.../step/action/foul/StepReferee.java:97`: `executeStep` runs the hooks only when `injuryResultDefender != null`, and otherwise sets no next action. `setParameter` (:63-70) takes an `INJURY_RESULT` only in `ApothecaryMode.DEFENDER`. |
+| **Surfaces as** | No exception: the game waits at `StepReferee` forever. The harness ends it as `stuck_step`. |
+| **Effect** | The JD-002 situation (armour of a prone Ball & Chain victim broken without a roll, `UtilServerInjury.handleInjury` :71-75) when the victim's team has an apothecary. The report stream ends foul, injury (no armour roll), apothecaryRoll; the referee then has no defender injury result and the game cannot go on. |
+| **Found on** | goblin at home, bb2025 seed 11, against black_orc + Grak, renegades + Grashnak, wood_elf + Swiftvine (20-seed star pass, 2026-12-04; FINISH_BACKLOG Log "OPEN 2"). The cert suites' own seeds have not reached it. |
+| **Rust flag** | none yet; Rust ports the hang (the step waits, `no_prompt`). Why the DEFENDER result does not reach the referee is not yet traced; the flag and the Java-side test come with that trace. |
+
+### What the harness does
+
+`comparator.rs` counts "java stuck_step, rust no_prompt" as a mirrored defect (decided 2026-12-07)
+when every step up to the stop agrees, like JD-002's mirrored exception. The gate names it
+`JAVA-HANG`. A Java hang met by a Rust no-progress stop (`stalled`) is still a failure.
+
+---
+
 # Parity quirks
 
 Not defects: Java does something the rules allow, but in a way that makes it hard to compare against.

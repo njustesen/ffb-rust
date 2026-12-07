@@ -28,6 +28,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JAVA_SERVER = os.path.normpath(os.path.join(ROOT, '..', 'ffb-java', 'ffb', 'ffb-server'))
 DEFAULT_EXE = os.path.join(ROOT, 'target', 'debug', 'ffb-server.exe')
+# R5.6e: the server reads Java's server.ini; this override runs it without its DB, logs and backup.
+LOCAL_OVERRIDE = os.path.join(ROOT, 'scripts', 'server_local.override.ini')
 DEFAULT_JAR = os.path.normpath(os.path.join(ROOT, '..', 'ffb-java', 'ffb', 'ffb-ai', 'target',
                                             'ffb-ai-jar-with-dependencies.jar'))
 PORT = 22227
@@ -107,7 +109,7 @@ def play(n, home, away, args):
         env['FFB_BOT_GAME'] = 'BotGame'
         env.setdefault('FFB_BOT_DELAY_MS', '0')
     with open(log, 'w') as server_err:
-        server = subprocess.Popen([args.exe, f'127.0.0.1:{PORT}'], cwd=JAVA_SERVER, stderr=server_err,
+        server = subprocess.Popen([args.exe, f'127.0.0.1:{PORT}', '-override', LOCAL_OVERRIDE], cwd=JAVA_SERVER, stderr=server_err,
                                   stdout=subprocess.DEVNULL, env=env)
     deadline = time.time() + 60
     while time.time() < deadline and count(log, 'listening') == 0:

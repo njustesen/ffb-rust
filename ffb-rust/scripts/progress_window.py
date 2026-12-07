@@ -93,6 +93,40 @@ def read_verdicts():
     return judged, red, last, mtime
 
 
+VERDICT_RE = re.compile(r"PARITY: (\d+)/(\d+)")
+DIFFER_RE = re.compile(r"REPORTS: \d+/\d+ games identical, (\d+) differ")
+SKILL_RE = re.compile(r"parity=(\d+)/(\d+) reports=(\d+)/(\d+)")
+
+
+def read_suite_progress(pattern):
+    """Live count of a running suite: (verdicts, reds, newest mtime) over the files matching the
+    glob. A mirror / cross / star line holds `PARITY: a/b ... REPORTS: ..., n differ`; a skill
+    line `parity=a/b reports=c/d`. Red = a game or a report stream that differs. Plain reads, no
+    held handle (a held handle once locked a worker's log)."""
+    import glob as _glob
+    done = red = 0
+    newest = 0.0
+    for path in _glob.glob(pattern):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            newest = max(newest, Path(path).stat().st_mtime)
+        except OSError:
+            continue
+        for line in text.splitlines():
+            m = SKILL_RE.search(line)
+            if m:
+                done += 1
+                red += m.group(1) != m.group(2) or m.group(3) != m.group(4)
+                continue
+            m = VERDICT_RE.search(line)
+            if m:
+                done += 1
+                d = DIFFER_RE.search(line)
+                red += m.group(1) != m.group(2) or (d is not None and d.group(1) != "0")
+    return done, red, newest
+
+
 def read_status():
     try:
         return json.loads(STATUS.read_text(encoding="utf-8"))
@@ -165,6 +199,8 @@ def main():
             data["backlog"] = read_backlog()
             data["verdicts"] = read_verdicts()
             data["status"] = read_status()
+            data["live"] = {row["glob"]: read_suite_progress(row["glob"])
+                            for row in data["status"].get("suites", []) if row.get("glob")}
             if now - commits_at > 30 or "commits" not in data:
                 commits_at = now
                 data["commits"] = read_commits()
@@ -267,11 +303,27 @@ def main():
             shown = suites[:5]
             for i, row in enumerate(shown):
                 yy = y + i * 20
-                screen.blit(font.render(fit(font, str(row.get("name", "")), w - 250), True, TEXT), (x, yy))
-                size = str(row.get("size", ""))
-                screen.blit(font.render(size, True, DIM), (x + w - 250, yy))
-                games = str(row.get("games", ""))
-                screen.blit(font.render(games, True, TEXT), (x + w - font.size(games)[0], yy))
+                screen.blit(font.render(fit(font, str(row.get("name", "")), 90), True, TEXT), (x, yy))
+                live = data.get("live", {}).get(row.get("glob")) if row.get("glob") else None
+                if live is not None:
+                    # live: a bar of verdicts over the suite's size, reds in red, minutes idle
+                    done, red, newest = live
+                    want = max(1, int(row.get("want", 1)))
+                    bx, bw = x + 100, w - 100 - 190
+                    pygame.draw.rect(screen, BAR, (bx, yy + 4, bw, 12), border_radius=4)
+                    pygame.draw.rect(screen, GREEN, (bx, yy + 4, int(bw * min(done, want) / want), 12), border_radius=4)
+                    if red:
+                        pygame.draw.rect(screen, RED, (bx, yy + 4, max(3, int(bw * red / want)), 12), border_radius=4)
+                    idle = (now - newest) / 60 if newest else None
+                    t = f"{done}/{want}" + (f"  {red} red" if red else "")
+                    if done < want and idle is not None and idle >= 10:
+                        t += f"  idle {int(idle)}m"
+                    screen.blit(font.render(t, True, RED if red else TEXT), (x + w - font.size(t)[0], yy))
+                else:
+                    size = str(row.get("size", ""))
+                    screen.blit(font.render(fit(font, size, w - 100 - 70), True, DIM), (x + 100, yy))
+                    games = str(row.get("games", ""))
+                    screen.blit(font.render(games, True, TEXT), (x + w - font.size(games)[0], yy))
         else:
             x, y, w = panel(rx, top, col_w, 150, "Star cells on 20 seeds")
             judged, red, last, mtime = data["verdicts"]

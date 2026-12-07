@@ -789,6 +789,10 @@ fn main() {
             if result.is_java_crash() {
                 mirrored_crashes += 1;
                 println!("  JAVA-CRASH seed={seed}: stock Java threw and Rust stopped at the same state (docs/JAVA_DEFECTS.md)");
+            } else if result.abort.is_some() {
+                // JD-011: the only other abort that can match is a Java hang mirrored by Rust.
+                mirrored_crashes += 1;
+                println!("  JAVA-HANG seed={seed}: stock Java hung and Rust waits at the same step and state (docs/JAVA_DEFECTS.md JD-011)");
             }
             passed += 1;
             println!("✓ seed {seed} ({} vs {}) — {passed}/{total}", args.home, args.away);

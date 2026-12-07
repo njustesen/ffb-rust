@@ -21,8 +21,16 @@ pub struct CompareResult {
 
 /// The aborts of a game in which stock Java threw (a documented defect, `docs/JAVA_DEFECTS.md`) and
 /// Rust, which ports the defect, stopped: by the harness's no-progress guard ("stalled", JD-002) or
-/// with the step left waiting and nothing to ask ("no_prompt", JD-001).
-pub const MIRRORED_JAVA_CRASH: [&str; 2] = ["java java_crash, rust stalled", "java java_crash, rust no_prompt"];
+/// with the step left waiting and nothing to ask ("no_prompt", JD-001). The third pair is a Java
+/// HANG that Rust mirrors: a step that executes nothing and sets no next action ("stuck_step",
+/// JD-011), which Rust ports as the same step left waiting ("no_prompt"); decided 2026-12-07
+/// under the user's "prioritise correctness" (FINISH_BACKLOG Decisions). A Java hang met by a
+/// Rust no-progress stop ("stalled") is still a failure.
+pub const MIRRORED_JAVA_CRASH: [&str; 3] = [
+    "java java_crash, rust stalled",
+    "java java_crash, rust no_prompt",
+    "java stuck_step, rust no_prompt",
+];
 
 impl CompareResult {
     /// The abort was a Java engine exception (a stock-Java defect, `docs/JAVA_DEFECTS.md`).
@@ -311,6 +319,19 @@ mod tests {
         assert!(!compare_lines(&java, &extra_step).matches);
         let looped = vec![start("s"), step(1, "a", "b"), end_with("b", Some("java_crash"), Some(1))];
         assert!(!compare_lines(&looped, &rust).matches);
+    }
+
+    /// JD-011: a Java step that hangs (`stuck_step`) mirrored by the same Rust step left waiting
+    /// (`no_prompt`) matches when every step agrees; a Rust `stalled` or a differing state fails.
+    #[test]
+    fn a_mirrored_java_hang_matches_only_when_every_step_agrees() {
+        let java = vec![start("s"), step(1, "a", "b"), end_with("b", Some("stuck_step"), Some(0))];
+        let waiting = vec![start("s"), step(1, "a", "b"), end_with("b", Some("no_prompt"), None)];
+        assert!(compare_lines(&java, &waiting).matches);
+        let stalled = vec![start("s"), step(1, "a", "b"), end_with("b", Some("stalled"), None)];
+        assert!(!compare_lines(&java, &stalled).matches);
+        let other_state = vec![start("s"), step(1, "a", "X"), end_with("X", Some("no_prompt"), None)];
+        assert!(!compare_lines(&java, &other_state).matches);
     }
 
     #[test]

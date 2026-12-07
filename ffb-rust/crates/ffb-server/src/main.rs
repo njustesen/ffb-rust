@@ -37,8 +37,9 @@ async fn main() {
     let mode = ffb_engine::server_mode::ServerMode::from_arguments(&mode_args)
         .unwrap_or(ffb_engine::server_mode::ServerMode::Standalone);
 
-    let server = FantasyFootballServer::new();
-    server.set_properties(properties);
+    // R5.6e: the log, DB, timer and backup settings are read from these properties (the
+    // FFB_* environment variables override them).
+    let server = FantasyFootballServer::with_properties(properties);
     server.set_mode(mode);
     server.run(addr).await;
 }
