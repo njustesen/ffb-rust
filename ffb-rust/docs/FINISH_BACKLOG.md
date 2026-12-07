@@ -1827,8 +1827,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     ported (`card_for_short_name_in`, short names generated from the 24 `new Card(name,
     shortName, ...)` of bb2016 `Cards.java`; bb2020's deck is empty; BB2025 has no `Cards`, so
     Java throws and the talk is chat), `/card` wired, tests. 54 of 65 handlers wired.
-    **Roll** wired 12-05 with R5.9c (55 of 65). **Left (each waits on another item):**
-    Redeploy (server redeploy), ResetState (`GameStateService.resetStepStack`, R5.5).
+    **Roll** wired 12-05 with R5.9c (55 of 65). **ResetState** wired 12-07 (56 of 65): the
+    adapter sets `TalkContext::reset_step_stack`, and the talk handler, which holds the whole
+    GameState, runs `GameStateService.resetStepStack` before the talk and the sync (Java's
+    order); before the game started it is chat (Java's reset throws). **Left:** Redeploy
+    (waits on the server redeploy).
 - [x] **R5.9 Dice.** Fortuna, entropy pool and sources, `DiceRoller` as Java (today: wall-clock
   seed). **Closed 12-05** in three parts. **a** (`661cb8af4`): `Fortuna` 1:1 (clock-mixed key,
   rekeying, AES counter over the nonce, byte rejection, the 32 pools and `poolSelector`, the

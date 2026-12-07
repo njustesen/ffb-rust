@@ -121,12 +121,17 @@ impl ServerCommandHandlerTalk {
                     sent: Vec::new(),
                     sync: false,
                     rng,
+                    reset_step_stack: false,
                 };
                 let handled = handle_talk(&self.handlers, &mut ctx, talk);
-                handled.map(|sync| (sync, ctx.sent))
+                handled.map(|sync| (sync, ctx.sent, ctx.reset_step_stack))
             });
             gs.spectator_cooldown_time = cooldowns;
-            if let Some((sync_model, sent)) = handled {
+            if let Some((sync_model, sent, reset_step_stack)) = handled {
+                // TalkHandlerResetStateLive: the reset comes before its talk and the sync.
+                if reset_step_stack {
+                    let _ = crate::admin::game_state_service::GameStateService::new().reset_step_stack(gs);
+                }
                 // The sends lock the session manager themselves (sendAddPlayer).
                 drop(sm);
                 for send in sent {

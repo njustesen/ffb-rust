@@ -62,6 +62,9 @@ pub struct TalkContext<'a> {
     pub sync: bool,
     /// Java `gameState.getDiceRoller()`: the engine's dice (`None` before the game starts).
     pub rng: Option<&'a mut ffb_model::util::rng::GameRng>,
+    /// `GameStateService.resetStepStack(gameState)` was called (TalkHandlerResetStateLive); the
+    /// caller, which holds the whole GameState, runs it before the sends and the sync.
+    pub reset_step_stack: bool,
 }
 
 /// One concrete Java `TalkHandler`.
@@ -161,7 +164,30 @@ pub fn handlers() -> Vec<Box<dyn TalkCommand>> {
         Box::new(CardCmd::new()),
         // TalkHandlerRoll: `super("/roll", 0, PLAYER, TEST_GAME)`, identity adapter, no sync.
         Box::new(TeamCommand::test_ctx("/roll", 0, roll).without_own_sync()),
+        Box::new(ResetStateCmd::new()),
     ]
+}
+
+/// Java `TalkHandlerResetStateLive`: `super("/reset_state", 0, Identity, SPEC, NONE, EDIT_STATE)`;
+/// `gameStateService.resetStepStack(gameState)`, then `sendPlayerTalk` with what was reset (the
+/// template syncs, the handler needing a privilege). Before the game started Java's reset meets
+/// no step stack and throws (the talk is chat).
+struct ResetStateCmd { base: TalkHandler }
+impl ResetStateCmd {
+    fn new() -> Self {
+        Self { base: config(&["/reset_state"], 0, Client::Spec, Environment::None, &[Privilege::EditState]) }
+    }
+}
+impl TalkCommand for ResetStateCmd {
+    fn base(&self) -> &TalkHandler { &self.base }
+    fn run(&self, ctx: &mut TalkContext<'_>, _commands: &[String]) -> Result<(), String> {
+        if ctx.rng.is_none() {
+            return Err("game not started".into());
+        }
+        ctx.reset_step_stack = true;
+        ctx.sent.push(TalkSend::PlayerTalk(super::talk_handler_reset_state_live::TalkHandlerResetStateLive::reset_message()));
+        Ok(())
+    }
 }
 
 /// Java `TalkHandlerRoll.handle`: test rolls on the game's dice (`gameState.getDiceRoller()`),
@@ -315,10 +341,31 @@ mod tests {
         let mut ctx = TalkContext {
             session_manager: sm, game_id: 7, session, game, server_test_mode: false,
             spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
-            now_millis: 0, sent: vec![], sync: false, rng: None,
+            now_millis: 0, sent: vec![], sync: false, rng: None, reset_step_stack: false,
         };
         let handled = handle_talk(&handlers(), &mut ctx, text);
         (handled, ctx.sent)
+    }
+
+    /// TalkHandlerResetStateLive (:25-35): a STATE_EDIT spectator's `/reset_state` asks for
+    /// GameStateService.resetStepStack, tells everyone what was reset, and syncs (privilege);
+    /// a player may not; before the game started (no dice, no step stack) it is chat.
+    #[test]
+    fn reset_state_resets_and_reports() {
+        let (sm, mut game) = fixture();
+        let mut rng = ffb_model::util::rng::GameRng::new(1);
+        let mut cooldowns = HashMap::new();
+        let mut ctx = TalkContext {
+            session_manager: &sm, game_id: 7, session: 3, game: &mut game, server_test_mode: false,
+            spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
+            now_millis: 0, sent: vec![], sync: false, rng: Some(&mut rng), reset_step_stack: false,
+        };
+        assert_eq!(handle_talk(&handlers(), &mut ctx, "/reset_state"), Some(true));
+        assert!(ctx.reset_step_stack);
+        assert_eq!(ctx.sent, vec![TalkSend::PlayerTalk(
+            super::super::talk_handler_reset_state_live::TalkHandlerResetStateLive::reset_message())]);
+        assert_eq!(talk(&sm, &mut game, 3, "/reset_state").0, None, "not started: chat");
+        assert_eq!(talk(&sm, &mut game, 1, "/reset_state").0, None, "a player may not");
     }
 
     /// TalkHandlerTurnTest: both teams move by the same delta; TalkHandlerTurnLive (decorating
@@ -393,7 +440,7 @@ mod tests {
         let mut ctx = TalkContext {
             session_manager: &sm, game_id: 7, session: 1, game: &mut game, server_test_mode: false,
             spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
-            now_millis: 0, sent: vec![], sync: false, rng: Some(&mut rng),
+            now_millis: 0, sent: vec![], sync: false, rng: Some(&mut rng), reset_step_stack: false,
         };
         assert_eq!(handle_talk(&handlers(), &mut ctx, "/box ko 1"), Some(true));
         assert_eq!(ctx.sent, vec![TalkSend::PlayerTalk("Player Hank moved into box Knocked Out.".into())]);
