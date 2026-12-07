@@ -634,6 +634,25 @@ async fn game_state_get_handler(
                 None => not_found(),
             }
         }
+        GameStateServlet::RESULT => {
+            // Java handleResult (:137-152): getGameState (the cache, else UtilBackup), then
+            // `new FumbblResult(gameState.getGame()).toXml(true)`; 404 without a game.
+            let cached = state.game_cache.lock().unwrap().get_game_state_by_id(game_id)
+                .and_then(|gs| gs.get_game().cloned());
+            let game = match cached {
+                Some(game) => Some(game),
+                None => {
+                    let db = state.db.lock().unwrap().clone();
+                    crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db)
+                        .await.and_then(|gs| gs.get_game().cloned())
+                }
+            };
+            match game {
+                Some(game) => (axum::http::StatusCode::OK,
+                    crate::request::fumbbl::fumbbl_result::FumbblResult::new(Some(&game)).to_xml(true)),
+                None => not_found(),
+            }
+        }
         GameStateServlet::BEHAVIOURS => {
             // Java handleBehaviours (:209-225): the game from the cache only, else 404.
             let rules = state.game_cache.lock().unwrap().get_game_state_by_id(game_id)
@@ -1047,6 +1066,17 @@ mod tests {
         wrong.insert("response".to_string(), "nope".to_string());
         let (_, body) = body_text(game_state_get_handler(State(state.clone()), Path("get".into()), Query(wrong)).await).await;
         assert!(body.is_empty());
+
+        // result (handleResult :137-152): the game's FumbblResult XML; 404 for an unknown game.
+        let mut params = answer(&state).await;
+        params.insert("gameId".into(), "5".into());
+        let (status, body) = body_text(game_state_get_handler(State(state.clone()), Path("result".into()), Query(params)).await).await;
+        assert_eq!(status, 200);
+        assert!(body.contains("<gameResult"), "{body}");
+        let mut params = answer(&state).await;
+        params.insert("gameId".into(), "77".into());
+        let (status, _) = body_text(game_state_get_handler(State(state.clone()), Path("result".into()), Query(params)).await).await;
+        assert_eq!(status, 404);
 
         // set: a posted game state (game id 9) lands in the cache.
         let mut other = crate::game_state::GameState::new(9);

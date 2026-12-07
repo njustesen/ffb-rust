@@ -1754,8 +1754,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     state JSON (cache, else UtilBackup file / DB) with Java's includeLog (bool or log limit),
     reset is the full `GameStateService.resetStepStack` (stack cleared, the edition's Select
     pushed and started, new PassState), set reads posted Java JSON into the cache after closing
-    the game's sessions and queues the DB update. Left of `/gamestate`: `result` (FumbblResult,
-    R5.6) and ~~`behaviours`~~ (done 12-07: the Java names from a table generated per edition
+    the game's sessions and queues the DB update. Left of `/gamestate`: ~~`result`~~ (done 12-07
+    23:55: handleResult :137-152, the cache else UtilBackup, `FumbblResult(game).toXml(true)`,
+    404 otherwise; route test) and ~~`behaviours`~~ (done 12-07: the Java names from a table generated per edition
     by `scripts/gen_skill_behaviour_names.py`, Scanner's most-recent-rules choice; test).
     Former question: Java's
     `handleBehaviours` (:210-225) answers `{skill class canonical name: behaviour class
