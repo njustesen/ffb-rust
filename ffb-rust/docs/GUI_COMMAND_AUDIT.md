@@ -67,7 +67,11 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    action instead of waiting for `CLIENT_PASS`; ~~`KICK_EM_BLITZ` starts a normal blitz-target
    selection~~ (fixed 2026-12-07: `PlayerActionChoice::KickEmBlitz`, force-dispatched raw as
    Java's forceDispatch :71 / StepInitSelecting :128-133, the BlitzMove sequence follows; step +
-   decode tests, smoke 15/15); `PUTRID_REGURGITATION_*` do not clear the target selection.
+   decode tests, smoke 15/15); ~~`PUTRID_REGURGITATION_*` do not clear the target selection~~
+   (stale, checked 2026-12-07: the client switches to PUTRID_REGURGITATION_BLITZ during the
+   blitz move, which the bridge routes to bb2025 StepInitMoving's `ChangePlayerAction` arm, and
+   that arm clears the target selection as Java :248-253 since the item 1 fix; test
+   `an_acting_player_command_with_putrid_regurgitation_blitz_clears_the_target_selection`).
    Re-read 2026-12-07: `ALL_YOU_CAN_EAT` now maps to `PlayerActionChoice::AllYouCanEat`, the
    same activation the agents send before their separate `Pass` (legal_actions :267-280, star
    suite Cindy), so that half looks stale; `HAIL_MARY_BOMB` maps to `ThrowBomb` and drops the
