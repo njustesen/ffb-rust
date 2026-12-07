@@ -83,8 +83,9 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
     ~~`CLIENT_USE_APOTHECARY.apothecaryType`~~ (fixed 2026-12-07: `Action::UseApothecary`
     carries an optional type, `None` from the agents; bb2025 StepApothecary keeps the coach's,
     :151; step + decode tests, smoke 15/15), `CLIENT_APOTHECARY_CHOICE.playerId`,
-    `CLIENT_USE_RE_ROLL.reRolledAction`, bought stars / mercenaries, `CLIENT_CONFIRM` in
-    `StepInitSelecting`.
+    `CLIENT_USE_RE_ROLL.reRolledAction`, bought stars / mercenaries, ~~`CLIENT_CONFIRM` in
+    `StepInitSelecting`~~ (done in R5.2c: the confirm-end-action dialog's Acknowledge ends the
+    action, Java :103-106, tested).
 
 ## Checked and consistent
 
