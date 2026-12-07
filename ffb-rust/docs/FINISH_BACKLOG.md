@@ -74,6 +74,11 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
 3. R5.6e: should the Rust server read `db.*`, `server.log.*`, `timer.*`, `backup.*` from
    Java's server.ini (switching the DB on when run from ffb-java/ffb/ffb-server)?
 
+**TOP PRIORITY (user, 2026-12-07 20:30: "Add it to the backlog and make it high priority as it
+will speed up all the test runs"): S1 below, a persistent JVM per suite worker.** Then the
+documentation, so every later run is correct and fast (user: "update the documentation so we
+always run the test and parity runs correctly and fast in the future").
+
 **Next concrete steps, in order:**
 1. ~~Rust unit tests for the gate-only fixes~~: R7.4, closed.
 2. ~~R0.2, R0.2b, R0.3~~ (ledgers and the carry-over table): closed 2026-12-04.
@@ -217,6 +222,34 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
 - Remove scratch output when it is no longer needed.
 
 ---
+
+## S — Speed of the test and parity runs (HIGH PRIORITY, user 2026-12-07)
+
+- [ ] **S1 A persistent JVM per suite worker.** Measured on cert17 star (12-07): a cell's Java
+  side takes 4.5-7.3 s for its 2 games, the Rust side under 1 s, and a Java game itself about
+  0.5 s. About 80 % of every cell is JVM start, fat-jar class loading, the Scanner's reflection
+  and the data load, repeated for every one of the ~14,500 cells of a cert (the 2-seed cells make
+  it worse than the old 100-seed ones). Plan:
+  - **a. ParityRunner `--serve`** (harness, ours): reads one request per line on stdin (the
+    batch arguments it takes today, incl. the per-cell environment the Rust side now passes
+    through env vars: stars, coverage bias, server dir, cards), runs the batch in the same JVM,
+    answers `DONE <id> <rc>`. Any static state a batch leaves behind (factories, caches, the
+    Scanner, Fortuna, ReportSink, the star server dir) is reset per request; listed and tested.
+  - **b. Rust runner** keeps one Java child per ffb-parity process (`FFB_JAVA_SERVE=1`):
+    spawns it on the first cell and reuses it.
+  - **c. ffb-parity `--cells <file>`**: plays a list of cells in one process, printing the same
+    verdict line per cell as today; the worker scripts (`star_worker.ps1`, `cross_worker.ps1`,
+    `sweep_worker.ps1`, `sksweep.py`, `view_suite.py`) pass a chunk of cells instead of one.
+  - **d. Proof of sameness:** one chunk of each suite run both ways on one build with the same
+    seeds gives identical verdict lines, reports and step logs (byte-identical JSONL), and a
+    measured speed-up. A difference is a leaked static: fix it, never paper over it.
+  - **e. Docs** (user): `docs/TEST_STRATEGY.md`, `docs/PARITY_PROCESS.md`, the worker script
+    headers and `.claude/commands/finish-iter.md` say how to run every suite and a single cell
+    correctly and fast (the persistent mode, `repro_cell.py`, the 70 % pinning, the seed rules).
+  - Done: the next cert runs in persistent mode with identical results and its wall time is
+    recorded next to cert17's (star 2h10m, cross ~2h25m).
+  - Not during a running cert: the Java side needs `mvn package` of the in-repo jar, which the
+    ground rules forbid while a cert runs; code and Rust-side tests first, the jar build after.
 
 ## R0 — Close what is running
 
