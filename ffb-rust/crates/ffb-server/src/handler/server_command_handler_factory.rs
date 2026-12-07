@@ -2176,6 +2176,10 @@ mod tests {
         // StepBuyCards: the card type, bought for the sending coach's team.
         let buy = decode(serde_json::json!({"netCommandId": "clientBuyCard", "cardType": "miscellaneousMayhem"}), TeamSide::Away);
         assert_eq!(buy.unwrap(), Action::BuyCard { home: false, card_type: Some("miscellaneousMayhem".into()) });
+        // StepBlockRoll CLIENT_USE_SINGLE_BLOCK_DIE_RE_ROLL: the source and the die.
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientUseSingleBlockDieReRoll",
+            "reRollSource": "Team Re-roll", "blockDieIndex": 1})),
+            Action::UseSingleBlockDieReRoll { re_roll_source: "Team Re-roll".into(), die_index: 1 });
         // StepRaiseDead / position choice: `teamId` and the chosen `positionIds`.
         assert!(matches!(d(serde_json::json!({"netCommandId": "clientPositionSelection", "teamId": "t",
             "positionIds": ["zombie"]})), Action::PositionSelection { ref team_id, ref positions }
