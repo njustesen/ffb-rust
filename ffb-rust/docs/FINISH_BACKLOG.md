@@ -1799,7 +1799,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     neither. Now `take_end_game_tail` (once per game; a game loaded after its end counts as
     done) and `run_end_game_tail` run after a coach's command and after a bot's, the DB work
     off the cache lock. Test: taken once, test flag carried, not for a loaded finished game.
-  - [ ] **R5.6d** the
+  - [ ] **R5.6d** (12-07 evening: `FumbblResult` ported 1:1 -- the full `<gameResult>` XML from
+    the game, team results, casualties, inducement list with stars / mercenaries' added skill /
+    staff / cards, player SPPs and statistics, injuries, gained hatred; the upload request builds
+    it from the game as Java :58-59; 4 tests. Left below.) the
     FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD URLs from the properties (redeploy done 12-07);
     StepEndGame's server tail (:58-65: a non-test game queues ServerRequestSaveReplay in
     standalone, FumbblRequestUploadResults in FUMBBL mode) and StepEndTurn's

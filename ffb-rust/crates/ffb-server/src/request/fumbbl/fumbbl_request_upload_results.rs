@@ -39,8 +39,10 @@ impl FumbblRequestUploadResults {
         client: &dyn super::util_fumbbl_request::HttpClient,
         result_url: &str,
         challenge_response: &str,
+        game: &ffb_model::model::game::Game,
     ) -> Result<(), String> {
-        let result_xml = super::fumbbl_result::FumbblResult::new().to_xml();
+        // Java :58-59: `new FumbblResult(getGameState().getGame()).toXml(true)`.
+        let result_xml = super::fumbbl_result::FumbblResult::new(Some(game)).to_xml(true);
         self.set_request_url(result_url.to_string());
         let response_xml = client.post_multipart_xml(self.get_request_url(), challenge_response, &result_xml)?;
         if !response_xml.is_empty() {
@@ -68,13 +70,17 @@ mod tests {
     use super::*;
     use crate::request::fumbbl::util_fumbbl_request::MockHttpClient;
 
+    fn game() -> ffb_model::model::game::Game {
+        ffb_model::model::game::Game::new(Default::default(), Default::default(), ffb_model::enums::Rules::Bb2025)
+    }
+
     #[test]
     fn process_success_response_sets_flags() {
         let client = MockHttpClient {
             response: Ok("<response><result>success</result><description>ok</description></response>".to_string()),
         };
         let mut r = FumbblRequestUploadResults::new();
-        r.process(&client, "http://fumbbl/result", "chal").unwrap();
+        r.process(&client, "http://fumbbl/result", "chal", &game()).unwrap();
         assert!(r.is_upload_successful());
         assert_eq!(r.get_upload_status(), "ok");
         assert_eq!(r.get_request_url(), "http://fumbbl/result");
@@ -86,7 +92,7 @@ mod tests {
             response: Ok("<response><result>failure</result><description>bad teamvalue</description></response>".to_string()),
         };
         let mut r = FumbblRequestUploadResults::new();
-        r.process(&client, "http://fumbbl/result", "chal").unwrap();
+        r.process(&client, "http://fumbbl/result", "chal", &game()).unwrap();
         assert!(!r.is_upload_successful());
         assert_eq!(r.get_upload_status(), "bad teamvalue");
     }
