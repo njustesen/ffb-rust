@@ -1749,7 +1749,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     schedule command carries Java's game-id listener, the handler notifies it, `/schedule`
     validates, refuses while blocked, dispatches, awaits the id and writes `<gameId>`), backup / forcelog /
     loglevel the request processor (R5.6) and a debug log, redeploy and shutdown the process;
-    `/gamestate/*` and `/backup/*` mounted; `ClearCache`, `FumbblGameCreated`.
+    `/gamestate/*` and `/backup/*` mounted; ~~`ClearCache`~~ (12-07: Java has no handler and
+    no sender for it, a dead class there; nothing to port), `FumbblGameCreated` (consumed only
+    by StepInitStartGame's FUMBBL-mode branch :61/:94-99; FUMBBL mode is out of the server's
+    scope, so it stays unrouted; the step's start gate itself was ported 1:1 on the way).
     12-06: `/gamestate/*` mounted (GET challenge / get / reset, POST set): get answers the game
     state JSON (cache, else UtilBackup file / DB) with Java's includeLog (bool or log limit),
     reset is the full `GameStateService.resetStepStack` (stack cleared, the edition's Select
@@ -1970,12 +1973,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     `communication.close` as Java (it removed the session directly). Tests: close then the
     leave to the other coach and the game PAUSED; the timeout, close-game and join tests on
     the queued close.
-  - [ ] **R5.7b** the rest: UtilServerReplay is ported (`util/server_replay.rs`, checked
+  - [x] **R5.7b** the rest: UtilServerReplay is ported (`util/server_replay.rs`, checked
     12-06 against Java :14-23) and the spectator join matches Java's :116-131;
     ClientReplayer is Java client logic (the Java GUI is kept), not server work. Left:
     spectator sync checks (verify what was meant), replays of finished games from the DB
     (R5.4 done; ServerRequestLoadReplay's BACKUP_URL_LOAD fetch is R5.6).
-- [~] **R5.8 Talk commands.** The 70 `handler/talk/*` sub-handlers dispatched from
+    **Closed 12-07:** the BACKUP_URL_LOAD template the replay and upload handlers fetch now
+    comes from the properties (ServerUrlProperty, `2c…` R5.6d); replays of DB games run on
+    R5.4's load; spectator sync = Java's sendHomeAndSpectatorSessions, which every model sync
+    and game state goes through (`send_home_and_spectators` + the ` ->HS` log line), and the
+    spectator join's game state (R5.5b5c). Nothing left that is not FUMBBL mode.
+- [x] **R5.8 Talk commands.** (closed 12-07 with R5.8b) The 70 `handler/talk/*` sub-handlers dispatched from
   `server_command_handler_talk.rs`; the `todo!` in `talk_handler_injury_test.rs:56`. Java has
   65 concrete `TalkHandler` classes (the `*Live` / `*Test` twins differ in requirements).
   - [x] **R5.8a** the dispatch and the commands that only read. **Done 12-05:**
@@ -1990,7 +1998,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     SERVER_TEST / SERVER_SPECTATOR_COOLDOWN property store yet (test *games* still meet
     TEST_GAME). Tests: spectator chat, `/specs` to the issuer, `/sound` in and out of a test
     game.
-  - [~] **R5.8b** the game-editing commands (Prone, Stun, Standup, Box, Injury, SetBall,
+  - [x] **R5.8b** (closed 12-07: every Java TalkHandler command is in `talk_dispatch::handlers`,
+    the Test / Live twins through the `TeamCommand` adapter; checked against the 49 concrete
+    Java classes) the game-editing commands (Prone, Stun, Standup, Box, Injury, SetBall,
     MoveBall, SetPlayer, MovePlayer, Skill, Stat, ReRoll, Weather, TurnMode, Turn,
     UsedActions, Activated, Card, Prayer, Option, Roll, Redeploy, Playing, ResetState), each
     with its Test and Live twin; the `todo!` in `talk_handler_injury_test.rs`. **12-05:** a
