@@ -131,6 +131,20 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    (`usingChainsaw` through StepInitMoving's dispatch, `neverUse`, `ballAndChainRrSetting`
    as a step parameter, `reRolledAction`). gui_check 2/2 + bots 1/1 on 12-07 06:00.
 
+### 2026-12-07 evening (user: clear the backlog, all green; suites authorised 16:00-08:00)
+
+- Open questions answered for correctness (Decisions): JD-011 mirrored hang, R5.6e, behaviours
+  (`27e2c4e89`). GUI audit 11 neverUse (`2d937a4e2`), 10 coach check + pushback addressee
+  (`1f63f2d89`). Web lobby proposal revised (`aa1b06ed0`, docs/WEB_LOBBY_PROPOSAL.md).
+- cert16 (frozen 16:10) stopped at 16:50: its first view mirror showed `action Foul` 0 over
+  220 games while the games foul ~2.6 times each -- the coverage counter lumped FOUL_MOVE with
+  Move (`5c184b8a8`, instrument only). **cert17** frozen at `5c184b8a8`, started 16:53:
+  launchers `D:/ffb_scratch/cert17/`, logs `cert17_chain.log` / `view17_chain.log`. The stale
+  cert16 outputs (`starjobs_cert16`, `D:/ffb_star/cert16`, `D:/ffb_view_cert16_mirror0`,
+  `..._mirror1.0`) could not be deleted by the loop (top-level D: folders need the user).
+- All builds and probes now run pinned to mask 7FF (`D:/ffb_scratch/pinned.cmd`), so the
+  machine stays within the user's 70 %.
+
 ## Decisions (user)
 
 - 2026-12-02 **Edition twins: do what Java does.** Each edition dispatches its own step and
