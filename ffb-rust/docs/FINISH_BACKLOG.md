@@ -3166,3 +3166,24 @@ stay red in `verdicts.log` until then and do not hold up cert16.
   rebuilt themselves instead of re-pushing the instance; bb2020 / bb2016 StepApothecary called
   passedRegeneration; mixed StepSwarming lacked limitingAmount; StepMissedPass doRoll default.
 - Jar r67 (adds the dump) current, r66 deleted; gate roots gs* removed.
+
+### 2026-12-06 / 12-07 night: server features (R5.5b2-b5, R5.6a-d2, R5.7b5, R5.8)
+
+All server-side, each with tests from the Java class; workspace tests green at every commit
+(engine 8419, server 790 -> 801); the engine untouched, so no smoke run.
+- `/backup/*` mounted (`ef934dc25`), `/admin/backup` (`9b0619a8e`), `/admin/logfile`
+  (`3a968582c`), `/admin/forcelog` + `/admin/loglevel` on a ported DebugLog (`154088d23`),
+  `/admin/redeploy` + `/redeploy` talk (`799cc7e26`), `/reset_state` talk (`97e317ae4`).
+- Bugs found and fixed: two game statuses (a socket-closed pause never seen, the games-info
+  row by name instead of Java's type string so the admin list never matched, `333488238`);
+  `ServerCommunication.close` removed the session before SocketClosed ran (no leave, no
+  pause, `281b5dd7c`); the request processor never ran, and with Java's retry the markings
+  and team loads had to end as Java does on failure (`4d91e7892`); markings loaded and
+  dropped on update / join / start (`7465b53b0`, `1ff6f666e`); standalone games were never
+  test games (`b7c201d8b`).
+- Server properties as Java's main loads them (ini + override, `55db80ff1`): test mode,
+  spectator cooldown, `client.*` user settings, redeploy settings. Run from
+  ffb-java/ffb/ffb-server, the server now reads Java's server.ini (server.test=true).
+- Left open, not started: DebugLog command logging (send sites hold the game cache; needs a
+  lock-safe "game started" view), the FFB_* settings onto Java keys, StepEndGame's server
+  tail, the FUMBBL requests.
