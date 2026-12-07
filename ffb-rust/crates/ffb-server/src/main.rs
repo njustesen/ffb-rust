@@ -31,7 +31,14 @@ async fn main() {
         .or_else(|| port_property.and_then(|p| format!("0.0.0.0:{}", p.trim()).parse().ok()))
         .unwrap_or_else(|| "0.0.0.0:22222".parse().unwrap());
 
+    // Java `ServerMode.fromArguments(args)` (:309). Java prints its usage without a mode; the
+    // Rust server serves standalone (FUMBBL mode is not ported) when none is given.
+    let mode_args: Vec<&str> = filter.get_filtered_args().iter().map(|s| s.as_str()).collect();
+    let mode = ffb_engine::server_mode::ServerMode::from_arguments(&mode_args)
+        .unwrap_or(ffb_engine::server_mode::ServerMode::Standalone);
+
     let server = FantasyFootballServer::new();
     server.set_properties(properties);
+    server.set_mode(mode);
     server.run(addr).await;
 }

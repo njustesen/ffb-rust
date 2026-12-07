@@ -75,6 +75,12 @@ impl FantasyFootballServer {
         self.game_cache.lock().unwrap().set_properties(Arc::new(properties));
     }
 
+    /// Java `new FantasyFootballServer(serverMode, ..)`: the mode, reachable as
+    /// `getServer().getMode()` through the game cache.
+    pub fn set_mode(&self, mode: ffb_engine::server_mode::ServerMode) {
+        self.game_cache.lock().unwrap().set_mode(mode);
+    }
+
     /// Java: `getDebugLog()`.
     pub fn debug_log(&self) -> Option<Arc<crate::debug_log::DebugLog>> {
         self.debug_log.clone()

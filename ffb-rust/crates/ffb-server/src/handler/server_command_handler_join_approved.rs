@@ -131,10 +131,14 @@ impl ServerCommandHandlerJoinApproved {
                 None => {
                     // Java :77 `(gameState == null) && !getServer().isBlockingNewGames()`: no
                     // new game while `/admin/block` is in force.
-                    let _testing = game_name.starts_with(TEST_PREFIX);
                     let mut gc = self.game_cache.lock().unwrap();
                     if !gc.is_blocking_new_games() {
-                        let id = gc.create_game_state();
+                        // Java :78-80: a test game for a `test:` name, a standalone server or
+                        // a server in test mode.
+                        let testing = game_name.starts_with(TEST_PREFIX)
+                            || gc.mode() == Some(ffb_engine::server_mode::ServerMode::Standalone)
+                            || gc.is_in_test_mode();
+                        let id = gc.create_game_state_testing(testing);
                         gc.map_game_name_to_id(game_name.to_string(), id);
                         game_id = id;
                         game_found = true;
@@ -616,6 +620,25 @@ mod tests {
         }
         let msg = rx.try_recv().expect("expected a real serverJoin broadcast");
         assert!(msg.contains("serverJoin"));
+    }
+
+    /// Java :78-80 + GameCache.createGameState (:217): a game created by name on a standalone
+    /// server is a test game (START_TEST_GAME); without the mode, a `test:` name or test mode it
+    /// is not.
+    #[tokio::test]
+    async fn a_game_created_by_name_on_a_standalone_server_is_a_test_game() {
+        let (gc, sm, db, tc, rc, cp) = setup();
+        let h = handler(Arc::clone(&gc), Arc::clone(&sm), db, tc, rc, cp);
+        let join = |name: &str| InternalServerCommandJoinApproved::new(
+            0, name.to_string(), "Watcher".to_string(), String::new(), "SPECTATOR".to_string(), vec![]);
+        let testing = |name: &str| gc.lock().unwrap().get_game_state_by_name(name).unwrap().get_game().unwrap().testing;
+        assert!(h.handle_command(&join("Plain"), 7, mpsc::unbounded_channel().0).await);
+        assert!(!testing("Plain"));
+        assert!(h.handle_command(&join("test:Named"), 8, mpsc::unbounded_channel().0).await);
+        assert!(testing("test:Named"));
+        gc.lock().unwrap().set_mode(ffb_engine::server_mode::ServerMode::Standalone);
+        assert!(h.handle_command(&join("Standalone"), 9, mpsc::unbounded_channel().0).await);
+        assert!(testing("Standalone"));
     }
 
     /// Java :77 `(gameState == null) && !getServer().isBlockingNewGames()`: while blocked, a

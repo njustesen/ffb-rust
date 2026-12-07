@@ -1717,10 +1717,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     `ffb-java/ffb/ffb-server` (the scripts do), the server now reads Java's own server.ini
     (`server.test=true`, `server.spectator.cooldown=20000`), as Java's does; the scripts
     pass the address, so the port is unchanged. Tests: the Properties grammar; isInTestMode.
-  - [ ] **R5.6d** the FFB_* settings onto their Java property keys; ServerMode from the
-    arguments; the FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD URLs from the properties
-    (redeploy done 12-07); JoinApproved's
-    `|| isInTestMode()` (:79); handleInvalidTeam, the FUMBBL requests, result upload.
+  - [x] **R5.6d2 Server mode; test games as Java** (12-07). Java creates a game by name as a
+    test game for a `test:` name, a STANDALONE server or a server in test mode
+    (JoinApproved :78-80, `createGameState(START_TEST_GAME)` sets `testing`); Rust's
+    `create_game_state` ignored the mode, so a standalone game was never a test game (the
+    ownership check, the TEST_GAME talk commands and the close-time DB delete differed). Main
+    now reads `ServerMode.fromArguments` (standalone when no mode is given, FUMBBL mode not
+    being ported), the GameCache carries it, `create_game_state_testing` sets the flag and
+    STARTING. Test: plain / `test:` / standalone names.
+  - [ ] **R5.6d** the FFB_* settings onto their Java property keys; the
+    FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD URLs from the properties (redeploy done 12-07);
+    StepEndGame's server tail (:58-65: a non-test game queues ServerRequestSaveReplay in
+    standalone, FumbblRequestUploadResults in FUMBBL mode) and StepEndTurn's
+    FumbblRequestUpdateGamestate; handleInvalidTeam, the FUMBBL requests, result upload.
 - [ ] **R5.7 Replays and spectators.** `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:
   - [x] **R5.7a The game log and the in-game replay** (12-05). Nothing was ever added to a

@@ -50,6 +50,8 @@ pub struct GameCache {
     /// Java `fServer.getProperties()` (the server.ini `FantasyFootballServer.main` loads);
     /// empty for a cache built without a server.
     properties: std::sync::Arc<HashMap<String, String>>,
+    /// Java `fServer.getMode()`; `None` for a cache built without a server.
+    mode: Option<ffb_engine::server_mode::ServerMode>,
 }
 
 impl GameCache {
@@ -61,7 +63,18 @@ impl GameCache {
             fortuna: None,
             blocking_new_games: false,
             properties: std::sync::Arc::new(HashMap::new()),
+            mode: None,
         }
+    }
+
+    /// The server's mode (`new GameCache(server)` keeps the server).
+    pub fn set_mode(&mut self, mode: ffb_engine::server_mode::ServerMode) {
+        self.mode = Some(mode);
+    }
+
+    /// Java `getServer().getMode()`.
+    pub fn mode(&self) -> Option<ffb_engine::server_mode::ServerMode> {
+        self.mode
     }
 
     /// The server's properties (`new GameCache(server)` keeps the server).
@@ -151,6 +164,19 @@ impl GameCache {
         let game_id = next_game_id();
         let gs = GameState::new(game_id);
         self.game_state_by_id.insert(game_id, gs);
+        game_id
+    }
+
+    /// Java `createGameState(START_TEST_GAME / START_GAME)` (:214-229): the new game's
+    /// `setTesting(mode == START_TEST_GAME)`, status STARTING.
+    pub fn create_game_state_testing(&mut self, testing: bool) -> i64 {
+        let game_id = self.create_game_state();
+        if let Some(game) = self.game_state_by_id.get_mut(&game_id).and_then(|gs| gs.get_game_mut()) {
+            game.testing = testing;
+        }
+        if let Some(gs) = self.game_state_by_id.get_mut(&game_id) {
+            gs.set_status(ffb_model::enums::GameStatus::Starting);
+        }
         game_id
     }
 
