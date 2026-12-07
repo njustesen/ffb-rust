@@ -239,6 +239,33 @@ pub struct CoverageReport {
     /// coverage report exists to prevent. This map is derived from the serialised tag, so it
     /// counts all ~130 variants whether or not `tally()` knows about them.
     pub event_type_counts: HashMap<String, u32>,
+
+    // ── R1.1 census, both engines, read from each game's logs after the comparison
+    // (`tally_game_logs`): every report by `reportId`, and at each logged decision the dialog
+    // shown and the kind of choice made.
+    pub report_kinds_java: HashMap<String, u32>,
+    pub report_kinds_rust: HashMap<String, u32>,
+    pub dialogs_java: HashMap<String, u32>,
+    pub dialogs_rust: HashMap<String, u32>,
+    pub choices_java: HashMap<String, u32>,
+    pub choices_rust: HashMap<String, u32>,
+}
+
+/// The kind of a logged `chosen` value: `Activate(home_10,Block)` -> `Activate:Block`, else the
+/// text before the first `(` (`Move(...)` -> `Move`, `EndTurn` -> `EndTurn`).
+fn choice_kind(chosen: &str) -> String {
+    if let Some(rest) = chosen.strip_prefix("Activate(") {
+        let action = rest.trim_end_matches(')').rsplit(',').next().unwrap_or("");
+        return format!("Activate:{action}");
+    }
+    chosen.split('(').next().unwrap_or(chosen).to_string()
+}
+
+/// One JSON object per line; unreadable lines are skipped.
+fn json_lines(path: &str) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .map(|t| t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
+        .unwrap_or_default()
 }
 
 /// The `#[serde(tag = "type", rename_all = "camelCase")]` discriminant of a `GameEvent`.
@@ -264,6 +291,32 @@ pub struct MatchupSummary {
 }
 
 impl CoverageReport {
+    /// R1.1: count one game's report streams (`reportId`) and step logs (`dialog`, `chosen` of
+    /// every `step` line) for both engines. Missing files count nothing.
+    pub fn tally_game_logs(&mut self, java_log: &str, rust_log: &str, java_reports: &str, rust_reports: &str) {
+        for (path, kinds) in [(java_reports, &mut self.report_kinds_java), (rust_reports, &mut self.report_kinds_rust)] {
+            for r in json_lines(path) {
+                if let Some(id) = r.get("reportId").and_then(|v| v.as_str()) {
+                    *kinds.entry(id.to_string()).or_default() += 1;
+                }
+            }
+        }
+        for (path, dialogs, choices) in [(java_log, &mut self.dialogs_java, &mut self.choices_java),
+                                         (rust_log, &mut self.dialogs_rust, &mut self.choices_rust)] {
+            for s in json_lines(path) {
+                if s.get("type").and_then(|v| v.as_str()) != Some("step") {
+                    continue;
+                }
+                if let Some(d) = s.get("dialog").and_then(|v| v.as_str()).filter(|d| *d != "None") {
+                    *dialogs.entry(d.to_string()).or_default() += 1;
+                }
+                if let Some(c) = s.get("chosen").and_then(|v| v.as_str()) {
+                    *choices.entry(choice_kind(c)).or_default() += 1;
+                }
+            }
+        }
+    }
+
     pub fn tally(&mut self, ev: &GameEvent) {
         *self.event_type_counts.entry(event_type_name(ev)).or_default() += 1;
         match ev {
@@ -1191,6 +1244,29 @@ mod tests {
         assert_eq!(cov.block_actions, 1);
         assert_eq!(cov.swoop_player_events, 1);
         assert_eq!(cov.hand_overs, 1);
+    }
+
+    #[test]
+    fn census_counts_report_kinds_dialogs_and_choices_per_engine() {
+        let dir = std::env::temp_dir().join(format!("ffb_census_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        std::fs::write(p("j.jsonl"), concat!(
+            "{\"type\":\"game_start\",\"i\":0}\n",
+            "{\"type\":\"step\",\"i\":1,\"dialog\":\"None\",\"chosen\":\"Activate(home_10,Block)\"}\n",
+            "{\"type\":\"step\",\"i\":2,\"dialog\":\"BlockRoll\",\"chosen\":\"BlockChoice(0)\"}\n")).unwrap();
+        std::fs::write(p("r.jsonl"), "{\"type\":\"step\",\"i\":1,\"dialog\":\"None\",\"chosen\":\"EndTurn\"}\n").unwrap();
+        std::fs::write(p("jr.jsonl"), "{\"reportId\":\"weather\",\"i\":0}\n{\"reportId\":\"weather\",\"i\":0}\nnot json\n").unwrap();
+        let mut cov = CoverageReport::default();
+        cov.tally_game_logs(&p("j.jsonl"), &p("r.jsonl"), &p("jr.jsonl"), &p("missing.jsonl"));
+        assert_eq!(cov.report_kinds_java.get("weather"), Some(&2));
+        assert!(cov.report_kinds_rust.is_empty());
+        assert_eq!(cov.dialogs_java.get("BlockRoll"), Some(&1));
+        assert!(!cov.dialogs_java.contains_key("None"));
+        assert_eq!(cov.choices_java.get("Activate:Block"), Some(&1));
+        assert_eq!(cov.choices_java.get("BlockChoice"), Some(&1));
+        assert_eq!(cov.choices_rust.get("EndTurn"), Some(&1));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

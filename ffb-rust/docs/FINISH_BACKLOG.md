@@ -348,6 +348,14 @@ always run the test and parity runs correctly and fast in the future").
   (list in the appendix), 33 of 200 steps (August, random agent), about 25 player actions, about
   40 of 129 event kinds (November), 31 ModelChange kinds, 7 dialogs.
   Done: the file is produced by one script from one frozen build.
+  **12-07 23:50, R1.1a:** `scripts/coverage_census.py --name certN <view roots>` writes the file
+  from the view suites' per-cell coverage JSON, per edition: actions, GameEvent kinds, skills,
+  kick-off results, re-roll sources, unhandled prompts, and (new in ffb-parity,
+  `CoverageReport::tally_game_logs`, test) BOTH engines' report kinds, dialogs and choice
+  kinds at the logged decisions, with the Java report ids never produced. cert18's views
+  predate the new fields, so its census has no report columns; the next cert's will. StepIds
+  are not countable from the logs (steps are logged at activations only): a driver counter
+  is the remaining piece (R1.1b).
 - [~] **R1.2 Unhandled dialogs.** `cert_tally.py` counts `UNHANDLED` dialog lines and fails on any
   (cert13: `SELECT_KEYWORD` 273 / 164 / 89 in mirror / cross / star, `SELECT_POSITION` about 20
   per suite, `USE_APOTHECARIES` 2). Both agents get a mirrored rule for each.

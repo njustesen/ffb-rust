@@ -791,6 +791,11 @@ fn main() {
                 if let Some(cov) = t3_cov.as_mut() {
                     for ev in &events { cov.tally(ev); }
                     cov.games += 1;
+                    // R1.1 census: both engines' report kinds, dialogs and choices of this game.
+                    let (e, h, a) = (args.edition.as_str(), args.home.as_str(), args.away.as_str());
+                    cov.tally_game_logs(
+                        &log_format::java_log_path_for(seed, e, h, a), &log_format::rust_log_path_for(seed, e, h, a),
+                        &log_format::java_reports_path_for(seed, e, h, a), &log_format::rust_reports_path_for(seed, e, h, a));
                 }
                 comparator::compare_logs(seed, &args.edition, &args.home, &args.away)
             }
