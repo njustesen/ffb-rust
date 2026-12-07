@@ -3222,3 +3222,6 @@ All server-side, each with tests from the Java class; workspace tests green at e
   of the 56 decode arms now has a test (30 had none); a factory test that raced the started
   request processor fixed (`8bf9a4b57`). `neverUse` (Blast It) would need a field on
   `Action::UseSkill` (266 sites): left.
+- `gui_check.py --games 2` on the head (`771589b0a`, debug ffb-server, Java's server.ini now
+  read): 2/2 games PASS (amazon v chaos, chaos dwarf v dwarf; no panic, no client exception,
+  nothing undecoded or unanswered).
