@@ -117,8 +117,8 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    12-06: `/gamestate/*` and `/backup/*` mounted (R5.5b2), R5.5b3 (one game status) closed.
    `/admin/backup` queues ServerRequestSaveReplay (12-06); R5.5b4 (DebugLog, forcelog,
    loglevel) closed; `/admin/logfile`; R5.7b5 (close as Java); R5.6a (request processor
-   runs). **Next concrete step:** R5.6b (update player markings dispatch, session auto
-   marking), then the rest of R5.6; R5.5b5 command logging waits on a lock-safe "game
+   runs); R5.6b (12-07). **Next concrete step:** R5.6c (the join's markings dispatch), then
+   the rest of R5.6; R5.5b5 command logging waits on a lock-safe "game
    started" view (send sites hold the game cache).
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
@@ -1687,12 +1687,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     and skipped the dispatch); FumbblRequestLoadTeam catches a failed load as an invalid team
     (:66-71) instead of retrying. Tests: the started processor takes later requests and
     retries a failure once a second; the empty config on every failure; the team load error.
-  - [ ] **R5.6b Update player markings as Java.** FumbblRequestLoadPlayerMarkings.process
-    (:25-37) adds the session's auto marking, sets the sort mode and dispatches
-    InternalServerCommandApplyAutomatedPlayerMarkings; the Rust adapter
-    (`server_command_handler_update_player_markings.rs`) fetches and drops the config, and the
-    game SessionManager keeps no auto marking (`removeAutoMarking` in the handler is skipped
-    too). Then handleInvalidTeam, ServerMode, the FUMBBL requests, result upload.
+  - [x] **R5.6b Update player markings as Java** (12-07). FumbblRequestLoadPlayerMarkings
+    .process (:25-37) adds the session's auto marking, sets the sort mode and dispatches
+    InternalServerCommandApplyAutomatedPlayerMarkings; the Rust adapter fetched and dropped the
+    config. The game SessionManager now keeps Java's `autoMarkingBySession` (add / get /
+    remove, cleared with the session); the handler removes it on a non-auto request (:38-40)
+    and queues the request through MarkerLoadingService with the game, session and the
+    command's sort mode. Test: auto stores the config with sort mode NONE and dispatches the
+    apply for the game; non-auto removes it.
+  - [ ] **R5.6c** the join's markings: `server_start_game.rs` (:177, :404) queues the
+    markings load with no dispatch (MarkerContext carries no game id / session manager), so a
+    joining coach's auto markings are loaded and dropped. Then handleInvalidTeam, ServerMode,
+    the FUMBBL requests, result upload.
 - [ ] **R5.7 Replays and spectators.** `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:
   - [x] **R5.7a The game log and the in-game replay** (12-05). Nothing was ever added to a

@@ -17,6 +17,8 @@ pub struct SessionManager {
     last_ping_by_session: HashMap<SessionId, i64>,
     /// Sender half of each session's output channel (no Java equivalent — replaces Jetty Session.getRemote())
     senders: HashMap<SessionId, mpsc::UnboundedSender<String>>,
+    /// Java: `autoMarkingBySession`
+    auto_marking_by_session: HashMap<SessionId, ffb_engine::marking::auto_marking_config::AutoMarkingConfig>,
 }
 
 impl SessionManager {
@@ -27,7 +29,23 @@ impl SessionManager {
             sessions_by_game_id: HashMap::new(),
             last_ping_by_session: HashMap::new(),
             senders: HashMap::new(),
+            auto_marking_by_session: HashMap::new(),
         }
+    }
+
+    /// Java: `removeAutoMarking(Session)` (:210-212).
+    pub fn remove_auto_marking(&mut self, session_id: SessionId) {
+        self.auto_marking_by_session.remove(&session_id);
+    }
+
+    /// Java: `addAutoMarking(Session, AutoMarkingConfig)` (:214-216).
+    pub fn add_auto_marking(&mut self, session_id: SessionId, config: ffb_engine::marking::auto_marking_config::AutoMarkingConfig) {
+        self.auto_marking_by_session.insert(session_id, config);
+    }
+
+    /// Java: `getAutoMarking(Session)` (:218-220).
+    pub fn get_auto_marking(&self, session_id: SessionId) -> Option<&ffb_engine::marking::auto_marking_config::AutoMarkingConfig> {
+        self.auto_marking_by_session.get(&session_id)
     }
 
     /// Java: `addSession(Session, gameId, coach, mode, homeCoach, properties)`
@@ -62,6 +80,7 @@ impl SessionManager {
         self.client_by_session.remove(&session_id);
         self.last_ping_by_session.remove(&session_id);
         self.senders.remove(&session_id);
+        self.auto_marking_by_session.remove(&session_id);
         if let Some(sessions) = self.sessions_by_game_id.get_mut(&game_id) {
             sessions.remove(&session_id);
             if sessions.is_empty() {

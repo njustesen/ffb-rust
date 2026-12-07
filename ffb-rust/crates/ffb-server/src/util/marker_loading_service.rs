@@ -50,6 +50,8 @@ pub struct MarkerDispatch {
     pub dispatch_tx: mpsc::UnboundedSender<ReceivedCommand>,
     pub session_id: SessionId,
     pub game_id: i64,
+    /// Java `processor.getServer().getSessionManager()` (`addAutoMarking`).
+    pub session_manager: Arc<Mutex<crate::net::session_manager::SessionManager>>,
 }
 
 /// `ServerRequest` adapter around `FumbblRequestLoadPlayerMarkings.process` — matching the
@@ -66,20 +68,23 @@ struct QueuedLoadPlayerMarkingsRequest {
     client: Arc<dyn HttpClient + Send + Sync>,
     markings_url_template: String,
     coach: String,
-    /// Java: `sortMode` — applied to the session's marking config, which this crate has no
-    /// equivalent for yet (same gap as the rest of this struct's session plumbing).
-    #[allow(dead_code)]
+    /// Java: `sortMode`, set on the loaded config.
     sort_mode: SortMode,
     dispatch: Option<MarkerDispatch>,
 }
 
 impl ServerRequest for QueuedLoadPlayerMarkingsRequest {
+    /// Java FumbblRequestLoadPlayerMarkings.process (:25-37): load the config, add it as the
+    /// session's auto marking, set the sort mode on it (the same object), dispatch
+    /// ApplyAutomatedPlayerMarkings for the game.
     fn process(&self) -> Result<(), String> {
-        let config = {
+        let mut config = {
             let mut request = self.request.lock().unwrap();
             request.process(self.client.as_ref(), &self.markings_url_template, &self.coach)
         };
+        config.set_sort_mode(self.sort_mode);
         if let Some(dispatch) = &self.dispatch {
+            dispatch.session_manager.lock().unwrap().add_auto_marking(dispatch.session_id, config.clone());
             let cmd = InternalServerCommandApplyAutomatedPlayerMarkings::new(config, dispatch.game_id);
             let _ = dispatch.dispatch_tx.send(ReceivedCommand::new_internal(
                 AnyInternalServerCommand::ApplyAutomatedPlayerMarkings(cmd),
@@ -197,17 +202,20 @@ mod tests {
             response: Ok(r#"{"autoMarkingSeparator":"-","autoMarkingRecords":[]}"#.to_string()),
         });
         let (dispatch_tx, mut dispatch_rx) = mpsc::unbounded_channel();
+        let sm = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
 
         let enqueued = service.load_marker_auto(
             &processor,
             client,
             "http://fumbbl/markings/$1",
             "Kalimar",
-            SortMode::Default,
-            Some(MarkerDispatch { dispatch_tx, session_id: 3, game_id: 42 }),
+            SortMode::None,
+            Some(MarkerDispatch { dispatch_tx, session_id: 3, game_id: 42, session_manager: Arc::clone(&sm) }),
         );
         assert!(enqueued);
         assert!(processor.lock().unwrap().run().is_ok());
+        // Java FumbblRequestLoadPlayerMarkings :31-32: the session's auto marking, sort mode set.
+        assert_eq!(sm.lock().unwrap().get_auto_marking(3).unwrap().get_sort_mode(), SortMode::None);
 
         let received = dispatch_rx.try_recv().expect("expected a redispatched ApplyAutomatedPlayerMarkings command");
         assert_eq!(received.session_id, 3);

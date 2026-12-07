@@ -353,6 +353,7 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&markings_request_processor),
             Arc::clone(&markings_http_client),
             markings_url_template.clone(),
+            dispatch_tx.clone(),
         );
         let load_automatic_player_markings_handler = ServerCommandHandlerLoadAutomaticPlayerMarkings::new(
             Arc::clone(&markings_request_processor),

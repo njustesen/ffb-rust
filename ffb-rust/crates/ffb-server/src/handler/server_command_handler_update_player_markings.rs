@@ -12,43 +12,18 @@ use crate::game_cache::GameCache;
 use crate::handler::server_command_handler_apply_automated_player_markings::send_update_local_player_markers;
 use crate::model::received_command::SessionId;
 use crate::net::session_manager::SessionManager;
-use crate::request::fumbbl::fumbbl_request_load_player_markings::FumbblRequestLoadPlayerMarkings;
 use crate::request::fumbbl::util_fumbbl_request::HttpClient;
-use crate::request::server_request::ServerRequest;
 use crate::request::server_request_processor::ServerRequestProcessor;
-
-/// `ServerRequest` adapter around [`FumbblRequestLoadPlayerMarkings`] (Java:
-/// `new FumbblRequestLoadPlayerMarkings(gameState, session, sortMode)` enqueued on the
-/// `ServerRequestProcessor`). Performs the real HTTP fetch; Java's onward
-/// `InternalServerCommandApplyAutomatedPlayerMarkings` dispatch has no session/command
-/// plumbing in this crate yet, so the fetched config is discarded after the request runs —
-/// mirrors `QueuedLoadAutomaticPlayerMarkingsRequest` in the sibling
-/// `server_command_handler_load_automatic_player_markings.rs`.
-struct QueuedLoadPlayerMarkingsRequest {
-    coach: String,
-    client: Arc<dyn HttpClient + Send + Sync>,
-    markings_url_template: String,
-}
-
-impl ServerRequest for QueuedLoadPlayerMarkingsRequest {
-    fn process(&self) -> Result<(), String> {
-        let mut request = FumbblRequestLoadPlayerMarkings::new();
-        request.process(self.client.as_ref(), &self.markings_url_template, &self.coach);
-        Ok(())
-    }
-
-    fn get_request_url(&self) -> &str {
-        ""
-    }
-
-    fn set_request_url(&mut self, _url: String) {}
-}
+use crate::util::marker_loading_service::{MarkerDispatch, MarkerLoadingService};
+use ffb_model::marking::sort_mode::SortMode;
 
 pub struct ServerCommandHandlerUpdatePlayerMarkings {
     db_connection_manager: Arc<Mutex<DbConnectionManager>>,
     request_processor: Arc<Mutex<ServerRequestProcessor>>,
     client: Arc<dyn HttpClient + Send + Sync>,
     markings_url_template: String,
+    /// Java `getServer().getCommunication().handleCommand(..)` for the request's dispatch.
+    dispatch_tx: tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
 }
 
 impl ServerCommandHandlerUpdatePlayerMarkings {
@@ -57,12 +32,14 @@ impl ServerCommandHandlerUpdatePlayerMarkings {
         request_processor: Arc<Mutex<ServerRequestProcessor>>,
         client: Arc<dyn HttpClient + Send + Sync>,
         markings_url_template: impl Into<String>,
+        dispatch_tx: tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
     ) -> Self {
         Self {
             db_connection_manager,
             request_processor,
             client,
             markings_url_template: markings_url_template.into(),
+            dispatch_tx,
         }
     }
 
@@ -71,13 +48,29 @@ impl ServerCommandHandlerUpdatePlayerMarkings {
         NetCommandId::ClientUpdatePlayerMarkings
     }
 
-    fn enqueue_load_player_markings(&self, coach: String) {
-        let queued = QueuedLoadPlayerMarkingsRequest {
+    /// Java `new FumbblRequestLoadPlayerMarkings(gameState, session, sortMode)` on the request
+    /// processor (MarkerLoadingService's auto branch and the spectator branch alike).
+    fn enqueue_load_player_markings(
+        &self,
+        coach: String,
+        sort_mode: SortMode,
+        session_id: SessionId,
+        game_id: i64,
+        session_manager: &Arc<Mutex<SessionManager>>,
+    ) {
+        MarkerLoadingService::new().load_marker_auto(
+            &self.request_processor,
+            Arc::clone(&self.client),
+            self.markings_url_template.clone(),
             coach,
-            client: Arc::clone(&self.client),
-            markings_url_template: self.markings_url_template.clone(),
-        };
-        self.request_processor.lock().unwrap().add(Box::new(queued));
+            sort_mode,
+            Some(MarkerDispatch {
+                dispatch_tx: self.dispatch_tx.clone(),
+                session_id,
+                game_id,
+                session_manager: Arc::clone(session_manager),
+            }),
+        );
     }
 
     /// Java: handleCommand(ReceivedCommand) — handles updating player markings.
@@ -114,9 +107,12 @@ impl ServerCommandHandlerUpdatePlayerMarkings {
             }
         }
 
-        // Java: if (!commandUpdatePlayerMarkings.isAuto()) sessionManager.removeAutoMarking(session);
-        // The Rust `SessionManager` tracks no per-session "auto marking" flag, so there is no
-        // such state to clear here.
+        // Java :38-40.
+        if !command.is_auto() {
+            session_manager.lock().unwrap().remove_auto_marking(session_id);
+        }
+        // Java `getSortMode()` (null when absent; the Rust SortMode has no null: DEFAULT).
+        let sort_mode = command.get_sort_mode_name().and_then(SortMode::from_name).unwrap_or_default();
 
         match mode {
             Some(ClientMode::PLAYER) => {
@@ -126,7 +122,7 @@ impl ServerCommandHandlerUpdatePlayerMarkings {
                     let coach = {
                         session_manager.lock().unwrap().get_coach_for_session(session_id).unwrap_or_default().to_string()
                     };
-                    self.enqueue_load_player_markings(coach);
+                    self.enqueue_load_player_markings(coach, sort_mode, session_id, game_id, session_manager);
                 } else {
                     // Java: `DbPlayerMarkersQuery.execute(gameState, isHome)` — clears the
                     // requesting side's marker text and repopulates it from the DB.
@@ -164,7 +160,7 @@ impl ServerCommandHandlerUpdatePlayerMarkings {
                     let coach = {
                         session_manager.lock().unwrap().get_coach_for_session(session_id).unwrap_or_default().to_string()
                     };
-                    self.enqueue_load_player_markings(coach);
+                    self.enqueue_load_player_markings(coach, sort_mode, session_id, game_id, session_manager);
                 } else {
                     // Java: getCommunication().sendUpdateLocalPlayerMarkers(session, Collections.emptyList());
                     let sm = session_manager.lock().unwrap();
@@ -223,7 +219,44 @@ mod tests {
             Arc::new(Mutex::new(ServerRequestProcessor::new())),
             Arc::new(MockHttpClient { response: Ok("{}".to_string()) }),
             "http://fumbbl/markings/$1",
+            mpsc::unbounded_channel().0,
         )
+    }
+
+    /// Java ServerCommandHandlerUpdatePlayerMarkings :38-46 + FumbblRequestLoadPlayerMarkings
+    /// :25-37: an auto request from the home coach loads the config, stores it as the
+    /// session's auto marking with the command's sort mode and dispatches
+    /// ApplyAutomatedPlayerMarkings for the game; a later non-auto request removes it.
+    #[tokio::test]
+    async fn auto_markings_are_stored_on_the_session_and_applied() {
+        use crate::net::commands::internal_server_command::InternalServerCommand;
+        let (dispatch_tx, mut dispatch_rx) = mpsc::unbounded_channel();
+        let h = ServerCommandHandlerUpdatePlayerMarkings::new(
+            Arc::new(Mutex::new(DbConnectionManager::new())),
+            Arc::new(Mutex::new(ServerRequestProcessor::new())),
+            Arc::new(MockHttpClient { response: Ok(r#"{"autoMarkingSeparator":"-","autoMarkingRecords":[]}"#.to_string()) }),
+            "http://fumbbl/markings/$1",
+            dispatch_tx,
+        );
+        let cache = Arc::new(Mutex::new(GameCache::new()));
+        let game_id = cache.lock().unwrap().create_game_state();
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx);
+
+        let command = ClientCommandUpdatePlayerMarkings { entropy: None, auto: true, sort_mode_name: Some("NONE".into()) };
+        assert!(h.handle_command(&command, 1, &cache, &sm).await);
+        h.request_processor.lock().unwrap().run().unwrap();
+        assert_eq!(sm.lock().unwrap().get_auto_marking(1).unwrap().get_sort_mode(), SortMode::None);
+        let received = dispatch_rx.try_recv().expect("ApplyAutomatedPlayerMarkings dispatched");
+        assert!(matches!(received.command,
+            crate::model::received_command::ReceivedNetCommand::Internal(
+                crate::net::commands::any_internal_server_command::AnyInternalServerCommand::ApplyAutomatedPlayerMarkings(ref cmd))
+            if cmd.get_game_id() == game_id));
+
+        let command = ClientCommandUpdatePlayerMarkings { entropy: None, auto: false, sort_mode_name: None };
+        assert!(h.handle_command(&command, 1, &cache, &sm).await);
+        assert!(sm.lock().unwrap().get_auto_marking(1).is_none());
     }
 
     #[tokio::test]
