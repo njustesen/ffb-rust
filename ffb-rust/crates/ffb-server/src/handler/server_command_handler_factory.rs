@@ -2173,6 +2173,13 @@ mod tests {
         // decode passes it on as sent.
         let away = decode(serde_json::json!({"netCommandId": "clientKickoff", "ballCoordinate": [3, 4]}), TeamSide::Away);
         assert_eq!(away.unwrap(), Action::KickBall { coord: ffb_model::types::FieldCoordinate::new(3, 4) });
+        // StepBuyCards: the card type, bought for the sending coach's team.
+        let buy = decode(serde_json::json!({"netCommandId": "clientBuyCard", "cardType": "miscellaneousMayhem"}), TeamSide::Away);
+        assert_eq!(buy.unwrap(), Action::BuyCard { home: false, card_type: Some("miscellaneousMayhem".into()) });
+        // StepRaiseDead / position choice: `teamId` and the chosen `positionIds`.
+        assert!(matches!(d(serde_json::json!({"netCommandId": "clientPositionSelection", "teamId": "t",
+            "positionIds": ["zombie"]})), Action::PositionSelection { ref team_id, ref positions }
+            if team_id == "t" && positions == &vec!["zombie".to_string()]));
     }
 
     /// Java StepInitSelecting (bb2025 :313-316): an end turn for another turn mode is ignored
