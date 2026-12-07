@@ -50,13 +50,22 @@ def run(job):
         sys.path.insert(0, os.path.join(ROOT, "scripts"))
         from seed_alloc import allocate
         rng = allocate(int(rng[6:]))
-    env = dict(os.environ, FFB_PARITY_ROOT=f"{out}/root_{ed}_{lab.replace('@', '_at_')}", PARITY_JVM_CORES="2")
+    # FINISH_BACKLOG S1: one persistent Java parity server per pool thread (the thread runs its
+    # squads one after another; the server exits 10 min after its last request).
+    env = dict(os.environ, FFB_PARITY_ROOT=f"{out}/root_{ed}_{lab.replace('@', '_at_')}", PARITY_JVM_CORES="2",
+               FFB_JAVA_SERVE_DIR=f"{out}/jvm_{threading.current_thread().name}")
     star = ["--home-star", STAR[(ed, sq)]] if (ed, sq) in STAR else []
-    p = subprocess.run([exe, "--home", sq, "--away", sq, "--edition", ed, "--tier", "3", "--seeds", rng,
-                        "--no-abort", "--agent", "heuristic", "--heur-scale", scale, "--heur-classes", "all",
-                        "--coverage-bias", cb, "--quiet"] + star, cwd=ROOT, env=env, capture_output=True,
-                       text=True, errors="replace")
-    txt = p.stdout + p.stderr
+    # Output to a FILE, not a pipe: the persistent Java server (S1) is started by a cell and may
+    # inherit that cell's output handle; a pipe held open by it would never reach end-of-file and
+    # subprocess.run would wait forever. A file has no such wait.
+    raw = os.path.join(out, f"raw_{ed}_{lab.replace('@', '_at_')}.txt")
+    with open(raw, "w", encoding="utf-8", errors="replace") as fh:
+        p = subprocess.run([exe, "--home", sq, "--away", sq, "--edition", ed, "--tier", "3", "--seeds", rng,
+                            "--no-abort", "--agent", "heuristic", "--heur-scale", scale, "--heur-classes", "all",
+                            "--coverage-bias", cb, "--quiet"] + star, cwd=ROOT, env=env, stdout=fh,
+                           stderr=subprocess.STDOUT)
+    with open(raw, encoding="utf-8", errors="replace") as fh:
+        txt = fh.read()
     par = re.search(r"PARITY: (\d+)/(\d+)", txt)
     rep = re.search(r"REPORTS: (\d+)/(\d+) games identical", txt)
     line = f"{ed} {lab} parity={par.group(1)+'/'+par.group(2) if par else 'NONE'} " \

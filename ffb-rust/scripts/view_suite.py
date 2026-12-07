@@ -78,8 +78,11 @@ def run(ed, home, away, hs, aws):
     shutil.rmtree(vd, ignore_errors=True)
     os.makedirs(vd, exist_ok=True)
     stars = ["--home-star", hs, "--away-star", aws] if hs else []
+    # FINISH_BACKLOG S1: one persistent Java parity server per worker thread (FFB_CLIENT_VIEW_DIR
+    # and the other FFB_* variables travel with each request, so per-cell values still apply).
     env = dict(os.environ, FFB_PARITY_ROOT=d, FFB_CLIENT_VIEW_DIR=vd, PARITY_JVM_CORES="2",
-               FFB_COVERAGE_JSON=os.path.join(root, name + ".coverage.json"))
+               FFB_COVERAGE_JSON=os.path.join(root, name + ".coverage.json"),
+               FFB_JAVA_SERVE_DIR=os.path.join(root, "jvm_" + threading.current_thread().name))
     if jar:
         env["PARITY_CP"] = jar
     logp = os.path.join(root, name + ".log")

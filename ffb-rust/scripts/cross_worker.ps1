@@ -39,6 +39,9 @@ $stop = Join-Path $scratch "STOP_SWEEP"
 New-Item -ItemType Directory -Force -Path $scratch | Out-Null
 $env:FFB_PARITY_ROOT = $root + "/" + $tag
 $env:PARITY_JVM_CORES = "2"
+# FINISH_BACKLOG S1: one persistent Java parity server for this worker (started by the first
+# cell, reused by the rest, exits 10 min after the last); ~3x faster per cell than a JVM each.
+$env:FFB_JAVA_SERVE_DIR = Join-Path $scratch ("jvm_" + $tag)
 # Resumable: a gate that already has a verdict line in this worker's log is skipped, so a cert cut
 # off at 07:00 (budget window) is continued by re-running the same chain the next evening.
 $judged = @(); if (Test-Path $log) { $judged = @(Get-Content $log | Where-Object { $_ -notmatch 'NO VERDICT' }) }
