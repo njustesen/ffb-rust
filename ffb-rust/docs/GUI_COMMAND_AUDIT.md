@@ -112,7 +112,11 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
     2026-12-07: an optional `player_id` on `Action::ApothecaryChoice`; StepApothecary takes the
     choice only for the injured defender, :137-138, StepApothecaryMultiple picks that player's
     injury, :197-202 -- Java's old-state match is not carried; test, smoke 15/15),
-    `CLIENT_USE_RE_ROLL.reRolledAction`, bought stars / mercenaries, ~~`CLIENT_CONFIRM` in
+    ~~`CLIENT_USE_RE_ROLL.reRolledAction`~~ (closed 2026-12-08: the Java client copies it from
+    the DialogReRollParameter the server built from the step's own `reRolledAction`
+    (UtilServerReRoll.askForReRollIfAvailable), so AbstractStepWithReRoll's
+    `setReRolledAction(command.getReRolledAction())` re-sets the value the Rust step already
+    holds; the bridge keeps the step's), bought stars / mercenaries, ~~`CLIENT_CONFIRM` in
     `StepInitSelecting`~~ (done in R5.2c: the confirm-end-action dialog's Acknowledge ends the
     action, Java :103-106, tested).
 
