@@ -1630,9 +1630,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     `bool` (written when Java would / when true), StepMoveDodge `rollModifiers` (Rust keeps no
     modifier list), StepJump `status`, Java HashSet orders written sorted, bb2020 blockRoll's
     `proIndex` / `blockDieIndex` from one Rust field.
-  - [ ] **R5.4b2 The context objects**: `DropPlayerContext` (StepHandleDropPlayerContext) and
+  - [x] **R5.4b2 The context objects**: `DropPlayerContext` (StepHandleDropPlayerContext) and
     `SteadyFootingContext` (StepSteadyFooting) `toJsonValue`; written by Java only when set, so
     they show only in games where a dropped player is being handled at a decision.
+    **Found done 12-07** (came with R5.4c): `drop_player_context.rs` has both `to_json_value`
+    (Java :179-200 / :113-128) and `from_json` (:149-176 / :90-110); bb2025 and bb2020
+    StepHandleDropPlayerContext and bb2025 StepSteadyFooting write and read them, with tests
+    (`step_handle_drop_player_context.rs` :485/:503). Known gap kept in the code: stateful
+    deferred commands read back from Java JSON keep only their id.
   - [x] **R5.4c Step JSON back** (closed 2026-12-06, `c7434db37`, `4227c81d3`):
     `Step::init_json_fields` (Java initFrom) for every step id of the samples fixture
     (`java_step_json_samples.json`, `scripts/gen_step_json_samples.py`: 507 Java samples, bb2025
