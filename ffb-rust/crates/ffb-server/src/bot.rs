@@ -232,6 +232,15 @@ pub fn addressee(game: &Game, prompt: &AgentPrompt) -> Addressee {
     use ffb_model::dialog::dialog_id::DialogId;
     let side = |home: bool| Addressee::Side(if home { TeamSide::Home } else { TeamSide::Away });
     let acting = side(game.home_playing);
+    // PushbackLogicModule (:61, :83): a coach clicks only unlocked squares whose `isHomeChoice()`
+    // holds in its own (the away coach's: transformed) model. Side Step hands the choice to the
+    // defender's coach (SidestepBehaviour :73 `setHomeChoice(sideStepHomePlayer)`).
+    if let AgentPrompt::Pushback { .. } = prompt {
+        if let Some(sq) = game.field_model.pushback_squares.iter().find(|s| !s.locked) {
+            return side(sq.home_choice);
+        }
+        return acting;
+    }
     if crate::util::server_game_sync::prompt_without_dialog(prompt) {
         return acting;
     }
@@ -354,6 +363,28 @@ mod tests {
         g.dialog_parameter = Some(dialog(DialogId::FOLLOWUP_CHOICE));
         g.acting_player.player_id = Some("away1".into());
         assert_eq!(addressee(&g, &touchback), Addressee::Side(TeamSide::Away));
+    }
+
+    /// PushbackLogicModule :61/:83 over PushbackSquare.transform (:68-72 flips homeChoice): the
+    /// coach whose unlocked squares are `homeChoice` in its own model answers the pushback --
+    /// the acting coach normally, the defender's after Side Step (SidestepBehaviour :73).
+    #[test]
+    fn the_pushback_goes_to_the_coach_whose_choice_the_squares_are() {
+        use ffb_model::types::PushbackSquare;
+        let mut g = game();
+        g.home_playing = true;
+        let pushback = AgentPrompt::Pushback { attacker_id: "home1".into(), defender_id: "away1".into(), squares: vec![] };
+        let c = ffb_model::types::FieldCoordinate::new(5, 5);
+        g.field_model.pushback_squares = vec![PushbackSquare::new(c, ffb_model::enums::Direction::North, true)];
+        assert_eq!(addressee(&g, &pushback), Addressee::Side(TeamSide::Home));
+        // Side Step: the away defender's coach chooses
+        g.field_model.pushback_squares = vec![PushbackSquare::new(c, ffb_model::enums::Direction::North, false)];
+        assert_eq!(addressee(&g, &pushback), Addressee::Side(TeamSide::Away));
+        // a locked (already chosen) square does not decide
+        let mut locked = PushbackSquare::new(c, ffb_model::enums::Direction::North, false);
+        locked.locked = true;
+        g.field_model.pushback_squares = vec![locked];
+        assert_eq!(addressee(&g, &pushback), Addressee::Side(TeamSide::Home));
     }
 
     #[test]

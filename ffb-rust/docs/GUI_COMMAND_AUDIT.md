@@ -80,7 +80,12 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    2026-12-07: the decode carries every id and the mode (Diving Catch takes the ids), and
    INDOMITABLE / LORD_OF_CHAOS become `IndomitableChoice` / `LordOfChaosChoice` with the first
    id, as Java's steps read `getPlayerId()` (decode test).
-10. **No "is this the coach who may act" check** outside setup and Solid Defence.
+10. ~~**No "is this the coach who may act" check** outside setup and Solid Defence.~~ Fixed
+    2026-12-07: the bridge drops a command whose sender is not the waiting prompt's addressee
+    (`command_from_addressee`, over `bot::addressee`), the outcome of Java's per-step
+    `UtilServerSteps.checkCommandIsFrom*` (UNHANDLED_COMMAND). The addressee of a pushback now
+    follows the squares' `homeChoice` (PushbackLogicModule :61/:83; Side Step hands it to the
+    defender's coach), which also seats the right bot. Tests; gui_check 2/2 + bots 1/1.
 11. **Dropped fields, lower impact:** ~~`CLIENT_END_TURN.turnMode`~~ (fixed 2026-12-07: a
     stale end turn is ignored in bb2020 / bb2025 StepInitSelecting, test), `CLIENT_FOUL.usingChainsaw`
     (Java bb2020 / bb2025 StepInitFouling :97 overrides with the command's flag; Rust keeps the

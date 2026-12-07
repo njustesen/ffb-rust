@@ -971,6 +971,10 @@ impl ServerCommandHandlerFactory {
         // Java: a step returns UNHANDLED_COMMAND for a command it does not wait for and nothing
         // happens. CLIENT_START_GAME is only waited for by StepInitStartGame, which raises no prompt.
         let prompt = gs.driver.as_ref().and_then(|d| d.current_prompt()).cloned();
+        if !command_from_addressee(gs.get_game(), prompt.as_ref(), side) {
+            log::debug!("game {game_id}: {action:?} from {side:?} ignored: the prompt {prompt:?} is the other coach's");
+            return;
+        }
         let mut action = action;
         if let Some(raw) = field_coordinate {
             match field_coordinate_action(prompt.as_ref(), raw, side) {
@@ -1438,6 +1442,21 @@ fn stale_end_turn(
     waiting_step == Some(ffb_engine::step::StepId::InitSelecting)
         && game.rules != ffb_model::enums::Rules::Bb2016
         && mode != game.turn_mode
+}
+
+/// GUI audit item 10: Java's steps take a command only from the coach it is meant for
+/// (`UtilServerSteps.checkCommandIsFromCurrentPlayer` / `...FromPassivePlayer` /
+/// `...FromHomePlayer` / `...FromAwayPlayer`, used by about 60 step classes) and answer
+/// UNHANDLED_COMMAND otherwise, so nothing happens. The Rust engine does not see the sender
+/// (`DriverGameState::apply` ignores the side), so the bridge drops such a command here: the
+/// waiting prompt's addressee is the coach the Java client shows the dialog to, else the acting
+/// coach (`bot::addressee`, from the client's dialog handlers). No prompt (StepInitStartGame
+/// waits for both coaches) lets every coach through.
+pub fn command_from_addressee(game: Option<&ffb_model::model::game::Game>, prompt: Option<&ffb_model::prompts::AgentPrompt>, side: TeamSide) -> bool {
+    match (game, prompt) {
+        (Some(game), Some(prompt)) => crate::bot::addressee(game, prompt).includes(side),
+        _ => true,
+    }
 }
 
 pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, DecodeError> {
@@ -2138,6 +2157,22 @@ mod tests {
         let other = decode(serde_json::json!({"netCommandId": "clientUseSkill", "skill": "Dodge",
             "skillUsed": false, "skillNeverUse": true}), TeamSide::Home);
         assert!(matches!(other, Ok(Action::UseSkill { skill_id: SkillId::Dodge, use_skill: false })), "{other:?}");
+    }
+
+    /// GUI audit item 10, Java UtilServerSteps.checkCommandIsFromCurrentPlayer (:40-46) as
+    /// StepInitSelecting uses it: during the home coach's activation a command from the away
+    /// coach is not taken; with no prompt (StepInitStartGame) every coach is.
+    #[test]
+    fn a_command_from_the_coach_the_prompt_is_not_for_is_dropped() {
+        let mut game = ffb_model::model::game::Game::new(
+            ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025);
+        game.home_playing = true;
+        let activate = ffb_model::prompts::AgentPrompt::ActivatePlayer { eligible_players: vec![] };
+        assert!(command_from_addressee(Some(&game), Some(&activate), TeamSide::Home));
+        assert!(!command_from_addressee(Some(&game), Some(&activate), TeamSide::Away));
+        assert!(command_from_addressee(Some(&game), None, TeamSide::Away));
     }
 
     #[test]
