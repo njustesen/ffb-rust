@@ -147,6 +147,15 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
                 use_skill,
             }))
         }
+        // The simple ClientUseSkill of this encoder has no never-use field: a decline.
+        Action::UseSkillNeverUse { skill_id } => {
+            let pid = active_player_id.unwrap_or("").to_string();
+            Some(ClientCommand::ClientUseSkill(ClientUseSkill {
+                player_id: pid,
+                skill: format!("{skill_id:?}"),
+                use_skill: false,
+            }))
+        }
 
         Action::UseReRoll { use_reroll } => {
             Some(ClientCommand::ClientUseReRoll(ClientUseReRoll { use_reroll }))

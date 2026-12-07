@@ -184,6 +184,20 @@ impl Step for StepMissedPass {
                     game.using_blast_it = Some(true);
                 }
             }
+            // Java :87-102 with isSkillUsed() false and isNeverUse() true: the decline above,
+            // then `getPassState().setUsingBlastIt(false)` -- the step stops asking.
+            Action::UseSkillNeverUse { skill_id }
+                if skill_id.properties().contains(&ffb_model::model::property::named_properties::NamedProperties::CAN_RE_ROLL_HMP_SCATTER) =>
+            {
+                if self.roll_list.len() < 3 {
+                    self.do_roll = false;
+                }
+                let thrower = game.thrower_id.clone();
+                game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
+                    thrower, *skill_id, self.do_roll, ffb_model::model::skill_use::SkillUse::RE_ROLL_DIRECTION));
+                self.using_blast_it = Some(false);
+                game.using_blast_it = Some(false);
+            }
             _ => {}
         }
         self.execute_step(game, rng)

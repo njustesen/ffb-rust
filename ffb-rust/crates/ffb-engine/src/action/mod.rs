@@ -163,6 +163,12 @@ pub enum Action {
     // ── Skill usage ───────────────────────────────────────────────────────────
     /// Declare use / non-use of a skill when the engine prompts for it.
     UseSkill { skill_id: SkillId, use_skill: bool },
+    /// Java `ClientCommandUseSkill(skill, false, playerId)` with `neverUse` set: declined, and
+    /// "never ask again" ticked. Java reads `isNeverUse()` in one place only, StepMissedPass
+    /// (bb2020 :100, bb2025 :98), for a `canReRollHmpScatter` skill (Blast It!): it sets
+    /// `PassState.usingBlastIt = false`. The server emits it for such a skill only; the agents
+    /// never send it (a decline is `UseSkill { use_skill: false }` for them).
+    UseSkillNeverUse { skill_id: SkillId },
     /// Declare use / non-use of a re-roll.
     UseReRoll { use_reroll: bool },
     /// Java `ClientCommandUseSkill(skill, true, playerId, reRolledAction)` sent from a re-roll

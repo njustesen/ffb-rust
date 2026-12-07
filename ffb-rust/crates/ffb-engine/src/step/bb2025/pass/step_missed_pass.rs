@@ -185,6 +185,20 @@ impl Step for StepMissedPass {
                     game.using_blast_it = Some(true);
                 }
             }
+            // Java :86-100 with isSkillUsed() false and isNeverUse() true: the decline above,
+            // then `getPassState().setUsingBlastIt(false)` -- the step stops asking.
+            Action::UseSkillNeverUse { skill_id }
+                if skill_id.properties().contains(&ffb_model::model::property::named_properties::NamedProperties::CAN_RE_ROLL_HMP_SCATTER) =>
+            {
+                if self.roll_list.len() < 3 {
+                    self.do_roll = false;
+                }
+                let thrower = game.thrower_id.clone();
+                game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
+                    thrower, *skill_id, self.do_roll, ffb_model::model::skill_use::SkillUse::RE_ROLL_DIRECTION));
+                self.using_blast_it = Some(false);
+                game.using_blast_it = Some(false);
+            }
             _ => {}
         }
         self.execute_step(game, rng)
@@ -669,5 +683,28 @@ mod tests {
             &mut GameRng::new(99),
         );
         assert_eq!(out.action, StepAction::NextStep);
+        // a plain decline leaves PassState.usingBlastIt unset (Java :96-100: neither branch)
+        assert_eq!(game.using_blast_it, None);
+    }
+
+    /// Java :98-99: a declined Blast It! with `isNeverUse()` sets PassState.usingBlastIt to
+    /// false (the step asks no more), keeps the direction (doRoll false) and reports the skill
+    /// as not used.
+    #[test]
+    fn handle_command_never_use_sets_using_blast_it_false() {
+        let mut game = make_game();
+        game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+        let mut step = StepMissedPass::new();
+        step.coordinate_start = Some(FieldCoordinate::new(10, 5));
+        step.roll = 3;
+        step.direction = Some(Direction::North);
+        step.coordinate_end = Some(FieldCoordinate::new(10, 4));
+        step.last_valid_coordinate = Some(FieldCoordinate::new(10, 4));
+        let before = game.report_list.size();
+        let out = step.handle_command(&Action::UseSkillNeverUse { skill_id: SkillId::BlastIt }, &mut game, &mut GameRng::new(99));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.using_blast_it, Some(false));
+        assert_eq!(step.using_blast_it, Some(false));
+        assert!(game.report_list.size() > before, "ReportSkillUse(.., false, RE_ROLL_DIRECTION)");
     }
 }

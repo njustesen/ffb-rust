@@ -1554,8 +1554,17 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
                 && s.re_rolled_action.is_some()
                 && skill_id.properties().contains(
                     &ffb_model::model::property::named_properties::NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
+            // Java StepMissedPass (bb2020 :100, bb2025 :98): a declined `canReRollHmpScatter`
+            // skill with `isNeverUse()` sets PassState.usingBlastIt = false. That is the only
+            // reader of the flag, so only such a skill carries it into the engine.
+            let never_use_hmp = !s.skill_used
+                && s.never_use
+                && skill_id.properties().contains(
+                    &ffb_model::model::property::named_properties::NamedProperties::CAN_RE_ROLL_HMP_SCATTER);
             if single_die_re_roll {
                 Ok(Action::UseSkillReRoll { skill_id })
+            } else if never_use_hmp {
+                Ok(Action::UseSkillNeverUse { skill_id })
             } else {
                 Ok(Action::UseSkill { skill_id, use_skill: s.skill_used })
             }
@@ -2121,6 +2130,14 @@ mod tests {
         let p = decode(serde_json::json!({"netCommandId": "clientUseSkill", "skill": "Dodge", "skillUsed": true}),
             TeamSide::Home);
         assert!(matches!(p, Ok(Action::UseSkill { skill_id: SkillId::Dodge, use_skill: true })), "{p:?}");
+        // Java StepMissedPass (bb2025 :98): a declined canReRollHmpScatter skill with
+        // isNeverUse() sets usingBlastIt false; only such a skill carries the flag.
+        let n = decode(serde_json::json!({"netCommandId": "clientUseSkill", "skill": "Blast It!",
+            "skillUsed": false, "skillNeverUse": true}), TeamSide::Home);
+        assert!(matches!(n, Ok(Action::UseSkillNeverUse { skill_id: SkillId::BlastIt })), "{n:?}");
+        let other = decode(serde_json::json!({"netCommandId": "clientUseSkill", "skill": "Dodge",
+            "skillUsed": false, "skillNeverUse": true}), TeamSide::Home);
+        assert!(matches!(other, Ok(Action::UseSkill { skill_id: SkillId::Dodge, use_skill: false })), "{other:?}");
     }
 
     #[test]
