@@ -2192,6 +2192,12 @@ mod tests {
         assert_eq!(d(serde_json::json!({"netCommandId": "clientUseConsummateReRollForBlock", "proIndex": 2})),
             Action::UseConsummateReRollForBlock { die_index: 2 });
         assert!(decode(serde_json::json!({"netCommandId": "clientUseConsummateReRollForBlock", "proIndex": -1}), TeamSide::Home).is_err());
+        // StepBlockRollMultiple CLIENT_USE_RE_ROLL_FOR_TARGET: the action, the source and the
+        // target (`playerId` on the wire).
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientUseReRollForTarget", "reRolledAction": "block",
+            "reRollSource": "Team Re-roll", "playerId": "t"})),
+            Action::UseReRollForTarget { re_rolled_action: Some("block".into()),
+                re_roll_source: Some("Team Re-roll".into()), target_id: Some("t".into()) });
         // StepKickoffResultRoll CLIENT_KICK_OFF_RESULT_CHOICE: the chosen result (required).
         assert_eq!(d(serde_json::json!({"netCommandId": "clientKickOffResultChoice", "kickoffResult": "Blitz"})),
             Action::KickOffResultChoice { result: ffb_model::enums::KickoffResult::Blitz });
