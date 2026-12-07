@@ -2204,6 +2204,12 @@ mod tests {
             "diceIndex": 2, "proIndex": 1, "reRolledDice": [0, 1]})),
             Action::BlockOrReRollChoiceForTarget { target_id: "t".into(), selected_index: 2, pro_index: 1,
                 re_roll_source: None, any_dice_indexes: vec![0, 1] });
+        // StepPushback CLIENT_PUSHBACK: the chosen square, mirrored from the away coach's view.
+        let square = ffb_model::types::FieldCoordinate::new(7, 8);
+        let push = ffb_protocol::commands::client_command_pushback::ClientCommandPushback::with_pushback(
+            ffb_model::model::Pushback::new("p", square)).to_json_value();
+        assert_eq!(d(push.clone()), Action::PushTo { coord: square });
+        assert_eq!(decode(push, TeamSide::Away).unwrap(), Action::PushTo { coord: square.transform() });
         // StepKickoffResultRoll CLIENT_KICK_OFF_RESULT_CHOICE: the chosen result (required).
         assert_eq!(d(serde_json::json!({"netCommandId": "clientKickOffResultChoice", "kickoffResult": "Blitz"})),
             Action::KickOffResultChoice { result: ffb_model::enums::KickoffResult::Blitz });
