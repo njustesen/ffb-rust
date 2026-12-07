@@ -66,6 +66,10 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
 7. **Still wrong in `player_action_to_choice`:** `ALL_YOU_CAN_EAT` and `HAIL_MARY_BOMB` end the
    action instead of waiting for `CLIENT_PASS`; `KICK_EM_BLITZ` starts a normal blitz-target
    selection; `PUTRID_REGURGITATION_*` do not clear the target selection.
+   Re-read 2026-12-07: `ALL_YOU_CAN_EAT` now maps to `PlayerActionChoice::AllYouCanEat`, the
+   same activation the agents send before their separate `Pass` (legal_actions :267-280, star
+   suite Cindy), so that half looks stale; `HAIL_MARY_BOMB` maps to `ThrowBomb` and drops the
+   Hail Mary flag, still open. Not yet checked against Java's StepInitSelecting.
 8. **Skill re-roll button** (`CLIENT_USE_SKILL` with `reRolledAction`) is emitted as `UseSkill`,
    not `UseSkillReRoll` (effect SUSPECTED: Halfling Luck, Thinking Man's Troll).
 9. ~~**`CLIENT_PLAYER_CHOICE`** for `INDOMITABLE`, `LORD_OF_CHAOS`, `DIVING_CATCH` becomes
