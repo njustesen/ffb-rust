@@ -2164,6 +2164,15 @@ mod tests {
             Action::SelectPlayer { player_id: "t".into() });
         assert_eq!(d(serde_json::json!({"netCommandId": "clientUseHatred"})), Action::UseHatred);
         assert_eq!(d(serde_json::json!({"netCommandId": "clientConfirm"})), Action::Acknowledge);
+        // StepBloodLust `changeToMove`; StepApothecary `playerId` + `apothecaryUsed`.
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientBloodlustAction", "changeToMove": true})),
+            Action::BloodlustAction { change: true });
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientUseApothecary", "playerId": "p", "apothecaryUsed": true})),
+            Action::UseApothecary { player_id: "p".into(), use_apothecary: true });
+        // StepKickoff (mixed :60-65) mirrors the away coach's ball coordinate itself, so the
+        // decode passes it on as sent.
+        let away = decode(serde_json::json!({"netCommandId": "clientKickoff", "ballCoordinate": [3, 4]}), TeamSide::Away);
+        assert_eq!(away.unwrap(), Action::KickBall { coord: ffb_model::types::FieldCoordinate::new(3, 4) });
     }
 
     /// Java StepInitSelecting (bb2025 :313-316): an end turn for another turn mode is ignored
