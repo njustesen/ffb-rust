@@ -336,7 +336,7 @@ impl Agent for UniformAgent {
             Some(AgentPrompt::PilingOn { .. }) =>
                 Action::UseSkill { skill_id: ffb_model::enums::SkillId::Block, use_skill: self.pick_bool() },
             Some(AgentPrompt::ApothecaryChoice { player_id, .. }) =>
-                Action::UseApothecary { player_id: player_id.clone(), use_apothecary: self.pick_bool() },
+                Action::UseApothecary { player_id: player_id.clone(), use_apothecary: self.pick_bool(), apothecary_type: None },
             Some(AgentPrompt::UseApothecary { .. }) => Action::Acknowledge,
             // Interception: Java's RandomStrategy always declines (a reference-agent policy
             // choice, not a structural constraint — INTERCEPTION is a genuine dialog offering

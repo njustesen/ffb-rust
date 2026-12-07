@@ -162,7 +162,7 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
             }))
         }
 
-        Action::UseApothecary { player_id, use_apothecary } => {
+        Action::UseApothecary { player_id, use_apothecary, .. } => {
             Some(ClientCommand::ClientUseApothecary(ClientUseApothecary {
                 player_id,
                 use_apothecary,

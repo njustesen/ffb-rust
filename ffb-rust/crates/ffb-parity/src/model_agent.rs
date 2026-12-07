@@ -1046,7 +1046,7 @@ impl ModelAgent {
                 let home = game.team_home.has_player(player_id);
                 let mut x = json!({"state": game.field_model.player_state(player_id).map_or(0, |s| s.0)});
                 let answer = self.question(game, "apothecary", home, &mut x, Some(player_id), &[])?;
-                Some(Action::UseApothecary { player_id: player_id.clone(), use_apothecary: answer == "YES" })
+                Some(Action::UseApothecary { player_id: player_id.clone(), use_apothecary: answer == "YES", apothecary_type: None })
             }
             AgentPrompt::ArgueTheCall { team_id, player_ids } if self.joint => {
                 let home = game.team_home.id == *team_id;
@@ -1349,7 +1349,7 @@ impl ModelAgent {
                 for p in player_ids {
                     let mut x = json!({"state": game.field_model.player_state(p).map_or(0, |s| s.0)});
                     if self.question(game, "apothecary", home, &mut x, Some(p), &[])? == "YES" {
-                        return Some(Action::UseApothecary { player_id: p.clone(), use_apothecary: true });
+                        return Some(Action::UseApothecary { player_id: p.clone(), use_apothecary: true, apothecary_type: None });
                     }
                 }
                 Some(Action::Acknowledge)

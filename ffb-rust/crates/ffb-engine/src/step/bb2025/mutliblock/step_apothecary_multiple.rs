@@ -756,7 +756,7 @@ impl Step for StepApothecaryMultiple {
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
             // A declined apothecary-choice dialog (the agents' answer) keeps the original injury.
-            Action::UseApothecary { player_id, use_apothecary: false }
+            Action::UseApothecary { player_id, use_apothecary: false, .. }
                 if self.injury_results.iter().any(|r| r.injury_context().apothecary_status == ApothecaryStatus::WaitForApothecaryChoice
                     && r.injury_context().defender_id.as_deref() == Some(player_id.as_str())) =>
             {
@@ -768,7 +768,7 @@ impl Step for StepApothecaryMultiple {
                     }
                 }
             }
-            Action::UseApothecary { player_id, use_apothecary } => {
+            Action::UseApothecary { player_id, use_apothecary, .. } => {
                 // Java CLIENT_USE_APOTHECARY: the named casualty uses an apothecary (when one is left:
                 // useApo) or not; every other casualty still waiting is asked again (DO_REQUEST).
                 let remaining = self.remaining_apos(game);

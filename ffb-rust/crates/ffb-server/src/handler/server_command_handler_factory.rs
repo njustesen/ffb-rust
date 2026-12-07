@@ -1559,6 +1559,8 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
         AnyClientCommand::ClientUseApothecary(a) => Ok(Action::UseApothecary {
             player_id: a.player_id.ok_or_else(|| missing("playerId"))?,
             use_apothecary: a.apothecary_used,
+            // Java bb2025 StepApothecary :151 keeps the coach's apothecary type.
+            apothecary_type: a.apothecary_type,
         }),
 
         AnyClientCommand::ClientSetupPlayer(s) => Ok(Action::PlacePlayer {
@@ -2176,7 +2178,11 @@ mod tests {
         assert_eq!(d(serde_json::json!({"netCommandId": "clientBloodlustAction", "changeToMove": true})),
             Action::BloodlustAction { change: true });
         assert_eq!(d(serde_json::json!({"netCommandId": "clientUseApothecary", "playerId": "p", "apothecaryUsed": true})),
-            Action::UseApothecary { player_id: "p".into(), use_apothecary: true });
+            Action::UseApothecary { player_id: "p".into(), use_apothecary: true, apothecary_type: None });
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientUseApothecary", "playerId": "p", "apothecaryUsed": true,
+            "apothecaryType": "WANDERING"})),
+            Action::UseApothecary { player_id: "p".into(), use_apothecary: true,
+                apothecary_type: Some(ffb_model::enums::ApothecaryType::Wandering) });
         // StepKickoff (mixed :60-65) mirrors the away coach's ball coordinate itself, so the
         // decode passes it on as sent.
         let away = decode(serde_json::json!({"netCommandId": "clientKickoff", "ballCoordinate": [3, 4]}), TeamSide::Away);

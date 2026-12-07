@@ -175,8 +175,15 @@ pub enum Action {
     /// Mascot TRR (`ReRollSources`, by name). The driver applies it as an accepted re-roll whose
     /// source is that one (`Game::command_re_roll_source`).
     UseNamedReRoll { source: String },
-    /// Use (or decline) the apothecary on an injured player.
-    UseApothecary { player_id: PlayerId, use_apothecary: bool },
+    /// Use (or decline) the apothecary on an injured player. `apothecary_type`: Java
+    /// `ClientCommandUseApothecary.apothecaryType` (bb2025 StepApothecary :151 keeps it); `None`
+    /// is Java's null, resolved when the apothecary is used (:464-466). The agents send `None`.
+    UseApothecary {
+        player_id: PlayerId,
+        use_apothecary: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        apothecary_type: Option<ffb_model::enums::ApothecaryType>,
+    },
     /// Use a bribe to avoid ejection.
     UseBribe { use_bribe: bool },
     /// Java CLIENT_ARGUE_THE_CALL: the players the coach argues for (empty = decline). Answers

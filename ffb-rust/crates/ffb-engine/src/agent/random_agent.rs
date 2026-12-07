@@ -1230,6 +1230,7 @@ impl Agent for RandomAgent {
                 Action::UseApothecary {
                     player_id: player_id.clone(),
                     use_apothecary: crate::agent::heuristic_agent::coverage_bias() > 0.0,
+                    apothecary_type: None,
                 },
             // Java harness `ParityRunner.handleDialog` case USE_APOTHECARY:
             //     comm.sendUseApothecary(apo.getPlayerId(), false, apoType, apo.getSeriousInjury());
@@ -1244,6 +1245,7 @@ impl Agent for RandomAgent {
                 Action::UseApothecary {
                     player_id: player_id.clone(),
                     use_apothecary: crate::agent::heuristic_agent::coverage_bias() > 0.0,
+                    apothecary_type: None,
                 },
             // Block target asked for mid-sequence: `StepInitBlocking` reached with no
             // `blockDefenderId`. This only happens on the sequence `StepEndBlocking` re-pushes after
@@ -3157,7 +3159,7 @@ mod tests {
         let before = agent.decision_rng_count;
         let action = agent.act(&gs);
         match action {
-            Action::UseApothecary { player_id, use_apothecary } => {
+            Action::UseApothecary { player_id, use_apothecary, .. } => {
                 assert_eq!(player_id, "home_03");
                 assert!(!use_apothecary, "the harness always declines");
             }

@@ -459,7 +459,7 @@ impl Step for StepApothecaryMultiple {
         match action {
             // The agents answer DialogApothecaryChoiceParameter with yes / no; "no" keeps the
             // original injury (Java CLIENT_APOTHECARY_CHOICE with the old state).
-            Action::UseApothecary { player_id, use_apothecary: false }
+            Action::UseApothecary { player_id, use_apothecary: false, .. }
                 if self.injury_results.iter().any(|r| r.injury_context().apothecary_status == ApothecaryStatus::WaitForApothecaryChoice
                     && r.injury_context().defender_id.as_deref() == Some(player_id.as_str())) =>
             {
@@ -473,7 +473,7 @@ impl Step for StepApothecaryMultiple {
             }
             // Java CLIENT_USE_APOTHECARY: of the results waiting, the named player's uses an
             // apothecary (while one is left: useApo) or not; every other one is asked again.
-            Action::UseApothecary { player_id, use_apothecary } => {
+            Action::UseApothecary { player_id, use_apothecary, .. } => {
                 for i in 0..self.injury_results.len() {
                     if self.injury_results[i].injury_context().apothecary_status != ApothecaryStatus::WaitForApothecaryUse {
                         continue;

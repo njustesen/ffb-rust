@@ -835,7 +835,7 @@ impl Step for StepApothecary {
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         match action {
             // Java: CLIENT_USE_APOTHECARY → set status USE/DO_NOT_USE, re-run executeStep
-            Action::UseApothecary { player_id, use_apothecary } => {
+            Action::UseApothecary { player_id, use_apothecary, apothecary_type } => {
                 let defender_id = self.injury_result.as_ref()
                     .and_then(|ir| ir.injury_context.defender_id.as_deref())
                     .unwrap_or("");
@@ -852,9 +852,10 @@ impl Step for StepApothecary {
                     } else {
                         ApothecaryStatus::DoNotUseApothecary
                     };
-                    // Java: apothecaryType = useApothecaryCommand.getApothecaryType()
-                    // Action::UseApothecary doesn't carry type yet — default to Team
-                    self.apothecary_type = Some(crate::step::util_server_injury::dialog_apothecary_type(game));
+                    // Java :151 `apothecaryType = useApothecaryCommand.getApothecaryType()`; a null
+                    // type is resolved at use (:464-466, the first type offered).
+                    self.apothecary_type = Some(apothecary_type
+                        .unwrap_or_else(|| crate::step::util_server_injury::dialog_apothecary_type(game)));
                     self.injury_result.as_mut().unwrap().injury_context.apothecary_status = new_status;
                     return self.execute_step(game, rng);
                 }
@@ -1446,7 +1447,7 @@ mod tests {
         step.apothecary_mode = Some(ApothecaryMode::Defender);
         let ir = make_ir(ApothecaryMode::Defender, ApothecaryStatus::WaitForApothecaryUse);
         step.injury_result = Some(ir);
-        let action = Action::UseApothecary { player_id: "d1".to_string(), use_apothecary: false };
+        let action = Action::UseApothecary { player_id: "d1".to_string(), use_apothecary: false, apothecary_type: None };
         let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
         // DO_NOT_USE_APOTHECARY → falls through to applyTo/sideEffects → NextStep
         assert_eq!(out.action, StepAction::NextStep);
@@ -1460,10 +1461,27 @@ mod tests {
         let ir = make_ir(ApothecaryMode::Defender, ApothecaryStatus::WaitForApothecaryUse);
         step.injury_result = Some(ir);
         // Seed the RNG so rollApothecary's die(16) produces a known result
-        let action = Action::UseApothecary { player_id: "d1".to_string(), use_apothecary: true };
+        let action = Action::UseApothecary { player_id: "d1".to_string(), use_apothecary: true, apothecary_type: None };
         let out = step.handle_command(&action, &mut game, &mut GameRng::new(42));
         // Either showed choice dialog (Continue) or resolved directly (NextStep)
         assert!(matches!(out.action, StepAction::Continue | StepAction::NextStep));
+    }
+
+    /// Java StepApothecary :151 `apothecaryType = useApothecaryCommand.getApothecaryType()`:
+    /// the coach's type is kept (a GUI coach picking the Wandering Apothecary).
+    #[test]
+    fn use_apothecary_command_keeps_the_coachs_apothecary_type() {
+        let mut game = make_game();
+        let mut step = StepApothecary::default();
+        step.apothecary_mode = Some(ApothecaryMode::Defender);
+        step.injury_result = Some(make_ir(ApothecaryMode::Defender, ApothecaryStatus::WaitForApothecaryUse));
+        let action = Action::UseApothecary {
+            player_id: "d1".to_string(),
+            use_apothecary: false,
+            apothecary_type: Some(ApothecaryType::Wandering),
+        };
+        step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.apothecary_type, Some(ApothecaryType::Wandering));
     }
 
     #[test]
@@ -1473,7 +1491,7 @@ mod tests {
         step.apothecary_mode = Some(ApothecaryMode::Defender);
         let ir = make_ir(ApothecaryMode::Defender, ApothecaryStatus::WaitForApothecaryUse);
         step.injury_result = Some(ir);
-        let action = Action::UseApothecary { player_id: "wrong".to_string(), use_apothecary: false };
+        let action = Action::UseApothecary { player_id: "wrong".to_string(), use_apothecary: false, apothecary_type: None };
         // wrong player_id → not matched → executeStep with unchanged WaitForApothecaryUse
         let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
         // WaitForApothecaryUse falls through the main switch (no match) → applyTo todo → NextStep
