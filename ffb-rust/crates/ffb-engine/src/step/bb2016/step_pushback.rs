@@ -153,6 +153,11 @@ impl Step for StepPushback {
                 if let Some((pid, skill)) = self.pending_skill_use.take() {
                     match skill {
                         ffb_model::enums::SkillId::StandFirm => { self.standing_firm.insert(pid, *use_skill); }
+                        // Java bb2016 GrabBehaviour.handleCommandHook (:36-38): `state.grabbing =
+                        // isSkillUsed()` -- the attacker's choice, no per-defender key. Filed under
+                        // side_stepping, the hook re-asked forever (cert17 skill red: bb2016
+                        // vampire_sk seed 1018334 i=104; the bb2025 twin had this fix already).
+                        ffb_model::enums::SkillId::Grab => { self.grabbing = Some(*use_skill); }
                         _ => { self.side_stepping.insert(pid, *use_skill); }
                     }
                 }
@@ -454,6 +459,21 @@ mod tests {
         let mut game = make_game();
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Continue);
+    }
+
+    /// Java bb2016 GrabBehaviour.handleCommandHook (:36-38): the answer to the parked Grab offer
+    /// sets `state.grabbing`; it is not a Side Step answer (cert17: bb2016 vampire_sk seed
+    /// 1018334, the hook re-asked forever).
+    #[test]
+    fn a_grab_answer_sets_grabbing_not_side_stepping() {
+        let mut step = StepPushback::new();
+        let mut game = make_game();
+        step.pending_skill_use = Some(("h1".into(), ffb_model::enums::SkillId::Grab));
+        let _ = step.handle_command(
+            &Action::UseSkill { skill_id: ffb_model::enums::SkillId::Grab, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(step.grabbing, Some(true));
+        assert!(step.side_stepping.is_empty(), "{:?}", step.side_stepping);
     }
 
     #[test]
