@@ -78,7 +78,12 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    Hail Mary flag, still open: Java StepInitSelecting :268-271 dispatches the acting player's
    `HAIL_MARY_BOMB` on `CLIENT_PASS`, and Rust bb2025 StepInitSelecting :863 would too, but the
    engine has no `PlayerActionChoice` for it (nor for `HAIL_MARY_PASS`), so the fix is a new
-   choice plus its arm, owned with item 1.
+   choice plus its arm, owned with item 1. **Fixed 2026-12-07 22:00:** `HailMaryBombDeclare` /
+   `HailMaryPassDeclare` (bb2025 :119-139, bb2020 :118-138: passState reset, action changed, no
+   dispatch, wait for CLIENT_PASS, which dispatches the acting action). Found on the way:
+   Rust `PlayerAction::is_bomb` counted HAIL_MARY_BOMB, Java `isBomb` (:91-93) does not (no
+   THROW_BOMB delegate); now 1:1. Step, decode and enum tests; smoke 15/15, goblin bb2025 +
+   bb2020 10/10. Item 7 is closed.
 8. **Skill re-roll button** (`CLIENT_USE_SKILL` with `reRolledAction`) is emitted as `UseSkill`,
    not `UseSkillReRoll` (effect SUSPECTED: Halfling Luck, Thinking Man's Troll).
 9. ~~**`CLIENT_PLAYER_CHOICE`** for `INDOMITABLE`, `LORD_OF_CHAOS`, `DIVING_CATCH` becomes

@@ -460,6 +460,19 @@ impl StepInitSelecting {
                     return StepOutcome::cont()
                         .with_prompt(AgentPrompt::BombRethrow { player_id: player_id.clone() });
                 }
+                // The Hail Mary toggle, CLIENT_ACTING_PLAYER(HAIL_MARY_BOMB / HAIL_MARY_PASS)
+                // (bb2020 :118-138): not `isBomb`, so `passState.reset()` (:128); no dispatch;
+                // the CLIENT_PASS that follows dispatches the acting action (:249-252).
+                if matches!(*player_action,
+                    PlayerActionChoice::HailMaryBombDeclare | PlayerActionChoice::HailMaryPassDeclare)
+                {
+                    game.original_bombardier = None;
+                    game.throw_two_bombs = None;
+                    util_server_steps::change_player_action(game, player_id, pac_to_player_action(*player_action), false);
+                    game.defender_id = None;
+                    return StepOutcome::cont()
+                        .with_prompt(AgentPrompt::BombRethrow { player_id: player_id.clone() });
+                }
                 // Rust bridging: BLACK_INK stands for ActingPlayer(MOVE) + UseSkill(blackInk)
                 // — the client offers the ink from the ordinary action modules and the player
                 // CONTINUES the declared move after the gaze (see the Move continuation in
@@ -1385,6 +1398,8 @@ fn pac_to_player_action(pac: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::RemoveConfusion => PlayerAction::RemoveConfusion,
         PlayerActionChoice::Forgo => PlayerAction::Forgo,
         PlayerActionChoice::ThrowBombDeclare => PlayerAction::ThrowBomb,
+        PlayerActionChoice::HailMaryBombDeclare => PlayerAction::HailMaryBomb,
+        PlayerActionChoice::HailMaryPassDeclare => PlayerAction::HailMaryPass,
         PlayerActionChoice::PassMove => PlayerAction::PassMove,
         // Normalised by `split_fired` before this is reached; the immediate form is what acts.
         PlayerActionChoice::PassMoveFired => PlayerAction::Pass,

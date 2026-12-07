@@ -521,8 +521,12 @@ impl PlayerAction {
         matches!(self, PlayerAction::Gaze | PlayerAction::GazeMove | PlayerAction::GazeSelect)
     }
 
+    /// Java `PlayerAction.isBomb` (:91-93): `this == THROW_BOMB || this.delegate == THROW_BOMB`.
+    /// HAIL_MARY_BOMB has no delegate (:18), so it is NOT a bomb here: its declaration resets the
+    /// PassState in StepInitSelecting (:123-130) and the Working in Tandem check of
+    /// `PassMechanic.findPassingDistance` (bb2025 :140) applies to it.
     pub fn is_bomb(self) -> bool {
-        matches!(self, PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb | PlayerAction::AllYouCanEat)
+        self == PlayerAction::ThrowBomb || self.delegate() == Some(PlayerAction::ThrowBomb)
     }
 
     /// Java: PlayerAction.getDelegate() — ALL_YOU_CAN_EAT is declared as its own action but
@@ -1065,6 +1069,14 @@ mod tests {
     #[test]
     fn move_is_not_bomb() {
         assert!(!PlayerAction::Move.is_bomb());
+    }
+
+    /// Java PlayerAction.java:91-93 `isBomb` is THROW_BOMB or a THROW_BOMB delegate: All You
+    /// Can Eat (:23) is one, Hail Mary Bomb (:18, no delegate) is not.
+    #[test]
+    fn a_hail_mary_bomb_is_not_a_bomb_but_all_you_can_eat_is() {
+        assert!(PlayerAction::AllYouCanEat.is_bomb());
+        assert!(!PlayerAction::HailMaryBomb.is_bomb());
     }
 
     #[test]

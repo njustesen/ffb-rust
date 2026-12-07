@@ -382,6 +382,13 @@ pub enum PlayerActionChoice {
     /// `StepInitSelecting` waits for the CLIENT_PASS that names the square (`Action::Pass`).
     /// `ThrowBomb` below folds a target PLAYER into the declaration.
     ThrowBombDeclare,
+    /// The HAIL_MARY_BOMB / HAIL_MARY_PASS declaration alone, as the GUI sends it (the Hail Mary
+    /// toggle of a bomb or pass action): Java StepInitSelecting CLIENT_ACTING_PLAYER (bb2025
+    /// :119-139) resets the PassState (neither is `isBomb`), changes the action and dispatches
+    /// nothing; the CLIENT_PASS that follows (:268-271) dispatches the acting action itself.
+    /// Emitted by the server bridge only; `HailMaryPass` below folds the receiver in.
+    HailMaryBombDeclare,
+    HailMaryPassDeclare,
     ThrowTeamMate,
     KickTeamMate,
     HypnoticGaze,

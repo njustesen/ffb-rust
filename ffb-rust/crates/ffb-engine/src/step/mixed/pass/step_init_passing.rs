@@ -117,8 +117,9 @@ impl StepInitPassing {
                 // All You Can Eat bomb is another (REGULAR mode, acting action THROW_BOMB,
                 // fresh Pass sequence pushed by StepEndBomb with no folded target —
                 // halfling seed 5 i=14 parked promptless and the game ended early).
+                // HAIL_MARY_BOMB is not `isBomb` in Java, but it parks here the same way.
                 let acting_is_bomb = game.acting_player.player_action
-                    .map(|a| a.is_bomb())
+                    .map(|a| a.is_bomb() || a == ffb_model::enums::PlayerAction::HailMaryBomb)
                     .unwrap_or(false);
                 if acting_is_bomb
                     || matches!(

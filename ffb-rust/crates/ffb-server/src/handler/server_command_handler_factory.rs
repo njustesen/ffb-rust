@@ -1841,10 +1841,14 @@ fn player_action_to_choice(action: PlayerAction) -> Option<PlayerActionChoice> {
 
         PlayerAction::Foul => Some(PlayerActionChoice::Foul),
 
-        PlayerAction::Pass | PlayerAction::HailMaryPass | PlayerAction::DumpOff => Some(PlayerActionChoice::Pass),
+        PlayerAction::Pass | PlayerAction::DumpOff => Some(PlayerActionChoice::Pass),
         // The client's menu entry sends THROW_BOMB as the declaration.
         PlayerAction::ThrowBomb => Some(PlayerActionChoice::ThrowBombDeclare),
-        PlayerAction::HailMaryBomb => Some(PlayerActionChoice::ThrowBomb),
+        // GUI audit item 7: the Hail Mary toggle is a declaration of its own (StepInitSelecting
+        // :119-139), and the CLIENT_PASS that follows dispatches it (:268-271). Folding it into
+        // ThrowBomb / Pass dropped the Hail Mary and, with no target, ended the action.
+        PlayerAction::HailMaryBomb => Some(PlayerActionChoice::HailMaryBombDeclare),
+        PlayerAction::HailMaryPass => Some(PlayerActionChoice::HailMaryPassDeclare),
 
         PlayerAction::HandOver => Some(PlayerActionChoice::HandOff),
 
@@ -2459,6 +2463,14 @@ mod tests {
     #[test]
     fn player_action_throw_bomb_maps_to_the_bomb_declaration() {
         assert_eq!(player_action_to_choice(PlayerAction::ThrowBomb), Some(PlayerActionChoice::ThrowBombDeclare));
+    }
+
+    /// GUI audit item 7: the Hail Mary toggle is its own declaration (StepInitSelecting
+    /// :119-139), dispatched by the CLIENT_PASS that follows (:268-271), never a folded throw.
+    #[test]
+    fn hail_mary_actions_map_to_their_own_declarations() {
+        assert_eq!(player_action_to_choice(PlayerAction::HailMaryBomb), Some(PlayerActionChoice::HailMaryBombDeclare));
+        assert_eq!(player_action_to_choice(PlayerAction::HailMaryPass), Some(PlayerActionChoice::HailMaryPassDeclare));
     }
 
     /// The Java client's menu (bb2025 SelectLogicModule.performAvailableAction) sends the

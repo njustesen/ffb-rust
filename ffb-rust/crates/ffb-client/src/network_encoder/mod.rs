@@ -508,6 +508,8 @@ fn choice_to_player_action(choice: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::RemoveConfusion => PlayerAction::RemoveConfusion,
         PlayerActionChoice::Forgo => PlayerAction::Forgo,
         PlayerActionChoice::ThrowBombDeclare => PlayerAction::ThrowBomb,
+        PlayerActionChoice::HailMaryBombDeclare => PlayerAction::HailMaryBomb,
+        PlayerActionChoice::HailMaryPassDeclare => PlayerAction::HailMaryPass,
         PlayerActionChoice::PassMove => PlayerAction::PassMove,
         // A client declares the MOVE form; the throw / give follows as its own command.
         PlayerActionChoice::PassMoveFired => PlayerAction::PassMove,

@@ -479,6 +479,22 @@ impl StepInitSelecting {
                     return StepOutcome::cont()
                         .with_prompt(AgentPrompt::BombRethrow { player_id: player_id.clone() });
                 }
+                // The GUI's Hail Mary toggle: CLIENT_ACTING_PLAYER(HAIL_MARY_BOMB / HAIL_MARY_PASS)
+                // (:119-139). Neither is `isBomb` (PlayerAction :91-93), so `passState.reset()`;
+                // not forceDispatch (:123-125), so `changePlayerAction` and no dispatch; then the
+                // step waits for the CLIENT_PASS (`Action::Pass` arm, :268-271), surfaced as the
+                // same "acting player must throw now" prompt as THROW_BOMB.
+                if matches!(*player_action,
+                    PlayerActionChoice::HailMaryBombDeclare | PlayerActionChoice::HailMaryPassDeclare)
+                {
+                    game.original_bombardier = None;
+                    game.throw_two_bombs = None;
+                    util_server_steps::change_player_action(game, player_id, pac_to_player_action(*player_action), false);
+                    game.defender_id = None;
+                    Self::check_for_staller(game);
+                    return StepOutcome::cont()
+                        .with_prompt(AgentPrompt::BombRethrow { player_id: player_id.clone() });
+                }
                 // Rust bridging: BLACK_INK stands for ActingPlayer(MOVE) + UseSkill(blackInk)
                 // — the client offers the ink from the ordinary action modules and the player
                 // CONTINUES the declared move after the gaze (see the Move continuation in
@@ -1496,6 +1512,8 @@ fn pac_to_player_action(pac: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::RemoveConfusion => PlayerAction::RemoveConfusion,
         PlayerActionChoice::Forgo => PlayerAction::Forgo,
         PlayerActionChoice::ThrowBombDeclare => PlayerAction::ThrowBomb,
+        PlayerActionChoice::HailMaryBombDeclare => PlayerAction::HailMaryBomb,
+        PlayerActionChoice::HailMaryPassDeclare => PlayerAction::HailMaryPass,
         PlayerActionChoice::PassMove => PlayerAction::PassMove,
         // Normalised by `split_fired` before this is reached; the immediate form is what acts.
         PlayerActionChoice::PassMoveFired => PlayerAction::Pass,
@@ -2496,6 +2514,48 @@ mod tests {
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::KickEmBlitz));
         assert_eq!(step.dispatch_player_action, Some(PlayerAction::KickEmBlitz));
         assert!(step.force_goto_on_dispatch);
+    }
+
+    /// GUI audit item 7. Java StepInitSelecting CLIENT_ACTING_PLAYER (:119-139) with
+    /// HAIL_MARY_BOMB: not `isBomb` (PlayerAction :91-93), so `passState.reset()` clears the
+    /// bombardier the THROW_BOMB declaration set; the action changes and nothing dispatches. The
+    /// CLIENT_PASS that follows (:268-271) dispatches HAIL_MARY_BOMB itself, not PASS.
+    #[test]
+    fn a_hail_mary_bomb_declaration_waits_for_the_pass_and_dispatches_itself() {
+        use ffb_model::enums::{PlayerType, PlayerGender, PlayerState, PS_STANDING};
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        for (choice, action) in [
+            (PlayerActionChoice::HailMaryBombDeclare, PlayerAction::HailMaryBomb),
+            (PlayerActionChoice::HailMaryPassDeclare, PlayerAction::HailMaryPass),
+        ] {
+            let mut game = make_game();
+            game.team_home.players.push(Player {
+                id: "b1".into(), name: "B".into(), nr: 1, position_id: "pos".into(),
+                player_type: PlayerType::Regular, gender: PlayerGender::Male,
+                movement: 6, strength: 3, agility: 3, passing: 3, armour: 8,
+                ..Default::default()
+            });
+            game.field_model.set_player_coordinate("b1", FieldCoordinate::new(10, 7));
+            game.field_model.set_player_state("b1", PlayerState::new(PS_STANDING).change_active(true));
+            game.home_playing = true;
+            let mut step = StepInitSelecting::new("end".into());
+            step.handle_command(&Action::ActivatePlayer {
+                player_id: "b1".into(), player_action: PlayerActionChoice::ThrowBombDeclare, block_defender_id: None,
+            }, &mut game, &mut GameRng::new(0));
+            assert_eq!(game.original_bombardier.as_deref(), Some("b1"));
+            let out = step.handle_command(&Action::ActivatePlayer {
+                player_id: "b1".into(), player_action: choice, block_defender_id: None,
+            }, &mut game, &mut GameRng::new(0));
+            assert_eq!(game.acting_player.player_action, Some(action), "{choice:?}");
+            assert_eq!(game.original_bombardier, None, "{choice:?}: passState.reset()");
+            assert_eq!(step.dispatch_player_action, None, "{choice:?}");
+            assert!(matches!(out.prompt, Some(AgentPrompt::BombRethrow { .. })), "{choice:?} waits for CLIENT_PASS");
+            let out = step.handle_command(&Action::Pass { coord: FieldCoordinate::new(20, 7) }, &mut game, &mut GameRng::new(0));
+            assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(a)) if *a == action)),
+                "{choice:?}: CLIENT_PASS dispatches the acting action");
+            assert_eq!(game.acting_player.player_action, Some(action));
+        }
     }
 
     /// The SHOT_TO_NOTHING declaration is the client's ActingPlayer(PASS_MOVE) +
