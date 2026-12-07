@@ -96,6 +96,13 @@ impl ServerCommandHandlerTalk {
 
         // Java: `if (handlers.stream().anyMatch(handler -> handler.handle(...))) return;`
         let active_games = active_games(&gc);
+        // Java `server.isInTestMode()` and `server.getProperty(SERVER_SPECTATOR_COOLDOWN)`
+        // (TalkHandler :171-172, `Long.parseLong`).
+        let server_test_mode = gc.is_in_test_mode();
+        let spectator_cooldown_ms = gc
+            .property(ffb_engine::i_server_property::IServerProperty::SERVER_SPECTATOR_COOLDOWN)
+            .filter(|v| !v.is_empty())
+            .and_then(|v| v.trim().parse::<i64>().ok());
         if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
             let mut cooldowns = std::mem::take(&mut gs.spectator_cooldown_time);
             // The game and, once the engine runs, its dice (Java gameState.getDiceRoller()).
@@ -111,10 +118,8 @@ impl ServerCommandHandlerTalk {
                     game_id,
                     session: session_id,
                     game,
-                    // The Rust server has no SERVER_TEST / SERVER_SPECTATOR_COOLDOWN properties
-                    // (no server property store yet); a test *game* still meets TEST_GAME.
-                    server_test_mode: false,
-                    spectator_cooldown_ms: None,
+                    server_test_mode,
+                    spectator_cooldown_ms,
                     spectator_cooldown_time: &mut cooldowns,
                     active_games,
                     now_millis: ffb_engine::util::util_server_timer::now_millis(),

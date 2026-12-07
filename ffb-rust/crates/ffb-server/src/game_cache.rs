@@ -47,6 +47,9 @@ pub struct GameCache {
     /// Java `FantasyFootballServer.fBlockingNewGames` (`/admin/block`): no new game is created
     /// on a join while set.
     blocking_new_games: bool,
+    /// Java `fServer.getProperties()` (the server.ini `FantasyFootballServer.main` loads);
+    /// empty for a cache built without a server.
+    properties: std::sync::Arc<HashMap<String, String>>,
 }
 
 impl GameCache {
@@ -57,7 +60,29 @@ impl GameCache {
             game_id_by_name: HashMap::new(),
             fortuna: None,
             blocking_new_games: false,
+            properties: std::sync::Arc::new(HashMap::new()),
         }
+    }
+
+    /// The server's properties (`new GameCache(server)` keeps the server).
+    pub fn set_properties(&mut self, properties: std::sync::Arc<HashMap<String, String>>) {
+        self.properties = properties;
+    }
+
+    /// Java `getServer().getProperty(key)`: `None` where Java's is null.
+    pub fn property(&self, key: &str) -> Option<&str> {
+        self.properties.get(key).map(|s| s.as_str())
+    }
+
+    /// Java `getServer().getPropertyKeys()` with their values.
+    pub fn properties(&self) -> std::sync::Arc<HashMap<String, String>> {
+        std::sync::Arc::clone(&self.properties)
+    }
+
+    /// Java `FantasyFootballServer.isInTestMode()`: `Boolean.parseBoolean(SERVER_TEST)`.
+    pub fn is_in_test_mode(&self) -> bool {
+        self.property(ffb_engine::i_server_property::IServerProperty::SERVER_TEST)
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
     }
 
     /// Java: `allGameStates()`.
@@ -710,6 +735,21 @@ mod tests {
         );
         assert_eq!(cache.close_game(0, &communication), None);
         assert_eq!(cache.close_game(42, &communication), None);
+    }
+
+    /// Java FantasyFootballServer.isInTestMode (:457-460): `server.test` provided and
+    /// `Boolean.parseBoolean` (case ignored); getProperty is null for a missing key.
+    #[test]
+    fn the_server_properties_answer_get_property_and_test_mode() {
+        let mut cache = GameCache::new();
+        assert!(!cache.is_in_test_mode());
+        let mut props = HashMap::new();
+        props.insert("server.test".to_string(), "TRUE".to_string());
+        props.insert("client.x".to_string(), "1".to_string());
+        cache.set_properties(std::sync::Arc::new(props));
+        assert!(cache.is_in_test_mode());
+        assert_eq!(cache.property("client.x"), Some("1"));
+        assert_eq!(cache.property("missing"), None);
     }
 
     /// Java DbGamesInfoUpdateParameter:51: the status column holds the status's type string

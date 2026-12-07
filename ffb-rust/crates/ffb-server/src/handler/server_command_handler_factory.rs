@@ -239,7 +239,16 @@ impl ServerCommandHandlerFactory {
             log::warn!("team setup cache: {e}");
         }
         let team_setup_cache = Arc::new(team_setup_cache);
-        let client_properties: Arc<Vec<(String, String)>> = Arc::new(Vec::new());
+        // Java `sendUserSettings` (:94-101): the server properties whose key starts `client.`.
+        let client_properties: Arc<Vec<(String, String)>> = {
+            let properties = game_cache.lock().unwrap().properties();
+            let mut client: Vec<(String, String)> = properties.iter()
+                .filter(|(k, _)| k.starts_with("client."))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            client.sort();
+            Arc::new(client)
+        };
         // `FFB_BOT_GAME`: the agents' own game, opened through the ordinary dispatch queue.
         if let Ok(name) = std::env::var("FFB_BOT_GAME") {
             if !name.trim().is_empty() {

@@ -68,6 +68,13 @@ impl FantasyFootballServer {
         Some(Arc::new(crate::debug_log::DebugLog::new(log_file.into(), log_path, log_level, split_logs)))
     }
 
+    /// Java `new FantasyFootballServer(serverMode, properties)`: the properties `main` loaded
+    /// (the ini file, then the override), reachable as `getServer().getProperty(..)` through
+    /// the game cache.
+    pub fn set_properties(&self, properties: std::collections::HashMap<String, String>) {
+        self.game_cache.lock().unwrap().set_properties(Arc::new(properties));
+    }
+
     /// Java: `getDebugLog()`.
     pub fn debug_log(&self) -> Option<Arc<crate::debug_log::DebugLog>> {
         self.debug_log.clone()

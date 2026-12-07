@@ -1705,8 +1705,22 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     non-auto branch puts the stored markers on the game (`apply_player_markers`, Java
     DbPlayerMarkersQuery.execute(gameState, homeTeam)). Test: a queued join load stores the
     session's auto marking and dispatches the apply from that session.
-  - [ ] **R5.6d** handleInvalidTeam, ServerMode, the FUMBBL requests, result upload; the
-    FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD URLs from server properties (empty today).
+  - [x] **R5.6d1 Server properties** (12-07). Java's server runs on the properties `main`
+    loads (:296-324: `-inifile`, default `server.ini`, then `-override`); Rust had none, so
+    `server.test`, the spectator cooldown and the `client.*` user settings were fixed values.
+    Now `util/java_properties.rs` reads Java's Properties format (comments, `=` `:` and space
+    separators, continuation lines, escapes), main loads the ini and the override as Java
+    does (it still starts without an ini, the FFB_* environment then configures it; a named
+    ini that is missing stops it), the GameCache carries them (`property`, Java
+    `isInTestMode`), the talk handler reads the test mode and the cooldown from them, and the
+    factory forwards the `client.*` keys in sendUserSettings. Started from
+    `ffb-java/ffb/ffb-server` (the scripts do), the server now reads Java's own server.ini
+    (`server.test=true`, `server.spectator.cooldown=20000`), as Java's does; the scripts
+    pass the address, so the port is unchanged. Tests: the Properties grammar; isInTestMode.
+  - [ ] **R5.6d** the FFB_* settings onto their Java property keys; ServerMode from the
+    arguments; the FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD / redeploy settings from the
+    properties (`/redeploy` talk and `/admin/redeploy`); JoinApproved's
+    `|| isInTestMode()` (:79); handleInvalidTeam, the FUMBBL requests, result upload.
 - [ ] **R5.7 Replays and spectators.** `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:
   - [x] **R5.7a The game log and the in-game replay** (12-05). Nothing was ever added to a
