@@ -1725,7 +1725,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     now reads `ServerMode.fromArguments` (standalone when no mode is given, FUMBBL mode not
     being ported), the GameCache carries it, `create_game_state_testing` sets the flag and
     STARTING. Test: plain / `test:` / standalone names.
-  - [ ] **R5.6d** the FFB_* settings onto their Java property keys; the
+  - [!] **R5.6e (question for the user)** Java's `ffb-java/ffb/ffb-server/server.ini` sets
+    `db.*`, `server.log.*`, `timer.*`, `session.timeoutValue`, `backup.*` and
+    `server.base.dir`. The Rust server reads these from FFB_* environment variables and, run
+    from that directory without them (as gui_check / play_bot do), has no DB, no log files
+    and no timers. Reading them from the ini as Java does would switch the DB on (MariaDB
+    must then run) and write logs there. Map them onto the Java keys (Java-faithful), or keep
+    the environment for these and read only the keys already wired (test mode, cooldown,
+    `client.*`, redeploy)?
+  - [ ] **R5.6d** the
     FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD URLs from the properties (redeploy done 12-07);
     StepEndGame's server tail (:58-65: a non-test game queues ServerRequestSaveReplay in
     standalone, FumbblRequestUploadResults in FUMBBL mode) and StepEndTurn's

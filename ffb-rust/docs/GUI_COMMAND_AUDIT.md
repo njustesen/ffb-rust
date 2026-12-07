@@ -66,8 +66,11 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    selection; `PUTRID_REGURGITATION_*` do not clear the target selection.
 8. **Skill re-roll button** (`CLIENT_USE_SKILL` with `reRolledAction`) is emitted as `UseSkill`,
    not `UseSkillReRoll` (effect SUSPECTED: Halfling Luck, Thinking Man's Troll).
-9. **`CLIENT_PLAYER_CHOICE`** for `INDOMITABLE`, `LORD_OF_CHAOS`, `DIVING_CATCH` becomes
-   `SelectPlayer` with the first id; those steps take other actions / all ids.
+9. ~~**`CLIENT_PLAYER_CHOICE`** for `INDOMITABLE`, `LORD_OF_CHAOS`, `DIVING_CATCH` becomes
+   `SelectPlayer` with the first id; those steps take other actions / all ids.~~ Fixed
+   2026-12-07: the decode carries every id and the mode (Diving Catch takes the ids), and
+   INDOMITABLE / LORD_OF_CHAOS become `IndomitableChoice` / `LordOfChaosChoice` with the first
+   id, as Java's steps read `getPlayerId()` (decode test).
 10. **No "is this the coach who may act" check** outside setup and Solid Defence.
 11. **Dropped fields, lower impact:** `CLIENT_END_TURN.turnMode`, `CLIENT_FOUL.usingChainsaw`,
     `CLIENT_MOVE.ballAndChainRrSetting`, `CLIENT_USE_SKILL.neverUse`,

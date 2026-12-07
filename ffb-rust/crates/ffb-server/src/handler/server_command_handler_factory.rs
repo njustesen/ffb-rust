@@ -1600,11 +1600,21 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
 
         // Java DialogPlayerChoice answer; an empty selection declines. Re-shaped per prompt in
         // `handle_command` (some steps take `SelectPlayer`).
-        AnyClientCommand::ClientPlayerChoice(p) => Ok(Action::PlayerChoice {
-            player_id: p.player_ids.first().cloned(),
-            mode: p.player_choice_mode.map(|m| format!("{m:?}")).unwrap_or_default(),
-            player_ids: p.player_ids,
-        }),
+        // Java StepDoubleStrength :81-89 (INDOMITABLE) and AbstractStepMultiple /
+        // AbstractStepWithReRoll (LORD_OF_CHAOS) read `getPlayerId()`, the first id; the engine
+        // steps take those two as their own actions. Every other mode reads the ids.
+        AnyClientCommand::ClientPlayerChoice(p) => {
+            use ffb_model::model::player_choice_mode::PlayerChoiceMode;
+            match (p.player_choice_mode, p.player_ids.first().cloned()) {
+                (Some(PlayerChoiceMode::INDOMITABLE), Some(player_id)) => Ok(Action::IndomitableChoice { player_id }),
+                (Some(PlayerChoiceMode::LORD_OF_CHAOS), player_id) => Ok(Action::LordOfChaosChoice { player_id }),
+                _ => Ok(Action::PlayerChoice {
+                    player_id: p.player_ids.first().cloned(),
+                    mode: p.player_choice_mode.map(|m| format!("{m:?}")).unwrap_or_default(),
+                    player_ids: p.player_ids,
+                }),
+            }
+        }
 
         // Java CLIENT_KEYWORD_SELECTION (Getting Even) / CLIENT_POSITION_SELECTION (Raise Dead).
         AnyClientCommand::ClientKeywordSelection(k) => Ok(Action::KeywordSelection {
@@ -2100,6 +2110,18 @@ mod tests {
             TeamSide::Home,
         );
         assert!(matches!(r, Err(DecodeError::UnknownSkill(_))));
+    }
+
+    /// Java StepDoubleStrength :81-89 and AbstractStepMultiple (LORD_OF_CHAOS) take
+    /// CLIENT_PLAYER_CHOICE by its mode and `getPlayerId()`; the engine steps take
+    /// IndomitableChoice / LordOfChaosChoice. Other modes (Diving Catch) keep all ids.
+    #[test]
+    fn decode_player_choice_by_mode() {
+        let choice = |mode: &str| decode(serde_json::json!({
+            "netCommandId": "clientPlayerChoice", "playerChoiceMode": mode, "playerIds": ["p1", "p2"]}), TeamSide::Home);
+        assert!(matches!(choice("indomitable"), Ok(Action::IndomitableChoice { ref player_id }) if player_id == "p1"));
+        assert!(matches!(choice("lordOfChaos"), Ok(Action::LordOfChaosChoice { player_id: Some(ref p) }) if p == "p1"));
+        assert!(matches!(choice("divingCatch"), Ok(Action::PlayerChoice { ref player_ids, .. }) if player_ids.len() == 2));
     }
 
     #[test]
