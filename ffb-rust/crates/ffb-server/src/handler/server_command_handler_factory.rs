@@ -2204,6 +2204,9 @@ mod tests {
             "diceIndex": 2, "proIndex": 1, "reRolledDice": [0, 1]})),
             Action::BlockOrReRollChoiceForTarget { target_id: "t".into(), selected_index: 2, pro_index: 1,
                 re_roll_source: None, any_dice_indexes: vec![0, 1] });
+        // Getting Even CLIENT_KEYWORD_SELECTION: the player and the chosen keywords by name.
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientKeywordSelection", "playerId": "p", "keywords": ["animal"]})),
+            Action::KeywordSelection { player_id: "p".into(), keywords: vec!["Animal".into()] });
         // StepPushback CLIENT_PUSHBACK: the chosen square, mirrored from the away coach's view.
         let square = ffb_model::types::FieldCoordinate::new(7, 8);
         let push = ffb_protocol::commands::client_command_pushback::ClientCommandPushback::with_pushback(
