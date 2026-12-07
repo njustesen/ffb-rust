@@ -71,9 +71,12 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    player whose team has an apothecary, the JD-002 situation without the exception
    (Log, "OPEN 2").
 
+3. R5.6e: should the Rust server read `db.*`, `server.log.*`, `timer.*`, `backup.*` from
+   Java's server.ini (switching the DB on when run from ffb-java/ffb/ffb-server)?
+
 **Next concrete steps, in order:**
 1. ~~Rust unit tests for the gate-only fixes~~: R7.4, closed.
-2. R0.2, R0.2b, R0.3 (ledgers and the carry-over table).
+2. ~~R0.2, R0.2b, R0.3~~ (ledgers and the carry-over table): closed 2026-12-04.
 3. R4.2c's line-by-line reading of the gate-resolved twins is the one R4.2 leftover. Done
    2026-12-05: R4.2a's gate, StepBalefulHex's commitTargetSelection (`fba02088d`). The "bb2020
    Blood Lust path" is R4.3: Java's two StepBloodLust classes are identical, the edition
@@ -114,13 +117,18 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    Java's JSON at every decision, `FFB_RESUME_CHECK=1`, plays on as the original: 24/24 on six
    rosters + the smoke in all three editions), R5.4d2 (Java's PassState on the Game;
    `gamestate_check` OK on 12 games), R5.4f (DB / backup / team setups in Java's format).
-   12-06: `/gamestate/*` and `/backup/*` mounted (R5.5b2), R5.5b3 (one game status) closed.
-   `/admin/backup` queues ServerRequestSaveReplay (12-06); R5.5b4 (DebugLog, forcelog,
-   loglevel) closed; `/admin/logfile`; R5.7b5 (close as Java); R5.6a (request processor
-   runs); R5.6b, R5.6c (12-07). **Next concrete step:** R5.6d (ServerMode, server URL
-   properties, handleInvalidTeam, the FUMBBL requests); R5.5b5 command logging waits on a lock-safe "game
-   started" view (send sites hold the game cache).
-6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
+   **12-06 / 12-07 night (server, Log "server features"):** R5.5b2 (`/gamestate`, `/backup`,
+   `/admin/backup`, `/admin/redeploy`), R5.5b3 (one game status), R5.5b4 (DebugLog),
+   `/admin/logfile`, R5.7b5 (close as Java), R5.6a (request processor runs), R5.6b / c
+   (markings applied), R5.6d1 (server properties from the ini), R5.6d2 (server mode, test
+   games), R5.8 (`/reset_state`, `/redeploy`: every listed talk handler wired), GUI audit
+   items 9 and part of 11.
+6. **Next concrete steps:** answer R5.6e (a user question: ini settings for DB / logs /
+   timers); then R5.6d (StepEndGame's server tail: a non-test game queues
+   ServerRequestSaveReplay at the end; the FUMBBL requests); R5.5b5 command logging (needs a
+   lock-safe "game started" view, the send sites hold the game cache); GUI audit items 5, 6
+   (rest), 7, 10, 11 (the rest need engine action fields: `apothecaryType`,
+   `usingChainsaw`, ...; each then a smoke).
 
 ## Decisions (user)
 
