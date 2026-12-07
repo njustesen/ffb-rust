@@ -69,7 +69,10 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    Re-read 2026-12-07: `ALL_YOU_CAN_EAT` now maps to `PlayerActionChoice::AllYouCanEat`, the
    same activation the agents send before their separate `Pass` (legal_actions :267-280, star
    suite Cindy), so that half looks stale; `HAIL_MARY_BOMB` maps to `ThrowBomb` and drops the
-   Hail Mary flag, still open. Not yet checked against Java's StepInitSelecting.
+   Hail Mary flag, still open: Java StepInitSelecting :268-271 dispatches the acting player's
+   `HAIL_MARY_BOMB` on `CLIENT_PASS`, and Rust bb2025 StepInitSelecting :863 would too, but the
+   engine has no `PlayerActionChoice` for it (nor for `HAIL_MARY_PASS`), so the fix is a new
+   choice plus its arm, owned with item 1.
 8. **Skill re-roll button** (`CLIENT_USE_SKILL` with `reRolledAction`) is emitted as `UseSkill`,
    not `UseSkillReRoll` (effect SUSPECTED: Halfling Luck, Thinking Man's Troll).
 9. ~~**`CLIENT_PLAYER_CHOICE`** for `INDOMITABLE`, `LORD_OF_CHAOS`, `DIVING_CATCH` becomes
