@@ -463,8 +463,11 @@ impl StepInitSelecting {
                 // The Hail Mary toggle, CLIENT_ACTING_PLAYER(HAIL_MARY_BOMB / HAIL_MARY_PASS)
                 // (bb2020 :118-138): not `isBomb`, so `passState.reset()` (:128); no dispatch;
                 // the CLIENT_PASS that follows dispatches the acting action (:249-252).
+                // The GUI's THROW_KEG declaration takes the same path and waits for
+                // CLIENT_THROW_KEG (`Action::ThrowKegAt`, :395-399).
                 if matches!(*player_action,
-                    PlayerActionChoice::HailMaryBombDeclare | PlayerActionChoice::HailMaryPassDeclare)
+                    PlayerActionChoice::HailMaryBombDeclare | PlayerActionChoice::HailMaryPassDeclare
+                    | PlayerActionChoice::ThrowKegDeclare)
                 {
                     game.original_bombardier = None;
                     game.throw_two_bombs = None;
@@ -847,6 +850,13 @@ impl StepInitSelecting {
                         .publish(StepParameter::DispatchPlayerAction(Some(dispatch)))
                         .publish(StepParameter::TargetCoordinate(target));
                 }
+                return self.execute_step(game, rng);
+            }
+            // Java bb2020 StepInitSelecting CLIENT_THROW_KEG (:395-399): TARGET_PLAYER_ID, dispatch
+            // THROW_KEG, executeStep -- through the folded declaration's target channel.
+            Action::ThrowKegAt { player_id } => {
+                game.defender_id = player_id.clone();
+                self.dispatch_player_action = Some(PlayerAction::ThrowKeg);
                 return self.execute_step(game, rng);
             }
             // Java StepInitSelecting CLIENT_HAND_OVER (bb2025 :279-289, bb2020 the same): with an
@@ -1400,6 +1410,7 @@ fn pac_to_player_action(pac: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::ThrowBombDeclare => PlayerAction::ThrowBomb,
         PlayerActionChoice::HailMaryBombDeclare => PlayerAction::HailMaryBomb,
         PlayerActionChoice::HailMaryPassDeclare => PlayerAction::HailMaryPass,
+        PlayerActionChoice::ThrowKegDeclare => PlayerAction::ThrowKeg,
         PlayerActionChoice::PassMove => PlayerAction::PassMove,
         // Normalised by `split_fired` before this is reached; the immediate form is what acts.
         PlayerActionChoice::PassMoveFired => PlayerAction::Pass,

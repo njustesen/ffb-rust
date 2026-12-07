@@ -277,6 +277,9 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
         Action::Bite { target_id } => Some(ClientCommand::ClientBlock(ClientBlock { defender_id: target_id })),
         Action::ArmourRollAttack { target_id } => Some(ClientCommand::ClientBlock(ClientBlock { defender_id: target_id })),
         Action::ThrowKeg { coord } => Some(ClientCommand::ClientPass(ClientPass { target_coordinate: coord, hail_mary: false })),
+        // CLIENT_THROW_KEG has no `client_commands` form in this encoder (the server bridge
+        // decodes the ffb-protocol command into this action); nothing to send.
+        Action::ThrowKegAt { .. } => None,
         Action::CatchOfTheDay => Some(ClientCommand::ClientConfirm(ClientConfirm)),
 
         // Java's ClientCommandSwoop has no ffb-protocol port yet; the parity harness drives the
@@ -510,6 +513,7 @@ fn choice_to_player_action(choice: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::ThrowBombDeclare => PlayerAction::ThrowBomb,
         PlayerActionChoice::HailMaryBombDeclare => PlayerAction::HailMaryBomb,
         PlayerActionChoice::HailMaryPassDeclare => PlayerAction::HailMaryPass,
+        PlayerActionChoice::ThrowKegDeclare => PlayerAction::ThrowKeg,
         PlayerActionChoice::PassMove => PlayerAction::PassMove,
         // A client declares the MOVE form; the throw / give follows as its own command.
         PlayerActionChoice::PassMoveFired => PlayerAction::PassMove,

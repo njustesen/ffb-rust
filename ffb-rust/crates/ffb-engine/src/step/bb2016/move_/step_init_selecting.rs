@@ -617,6 +617,7 @@ fn pac_to_player_action(pac: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::ThrowBombDeclare => PlayerAction::ThrowBomb,
         PlayerActionChoice::HailMaryBombDeclare => PlayerAction::HailMaryBomb,
         PlayerActionChoice::HailMaryPassDeclare => PlayerAction::HailMaryPass,
+        PlayerActionChoice::ThrowKegDeclare => PlayerAction::ThrowKeg,
         PlayerActionChoice::PassMove => PlayerAction::PassMove,
         // Normalised by `split_fired` before this is reached; the immediate form is what acts.
         PlayerActionChoice::PassMoveFired => PlayerAction::Pass,

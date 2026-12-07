@@ -483,9 +483,12 @@ impl StepInitSelecting {
                 // (:119-139). Neither is `isBomb` (PlayerAction :91-93), so `passState.reset()`;
                 // not forceDispatch (:123-125), so `changePlayerAction` and no dispatch; then the
                 // step waits for the CLIENT_PASS (`Action::Pass` arm, :268-271), surfaced as the
-                // same "acting player must throw now" prompt as THROW_BOMB.
+                // same "acting player must throw now" prompt as THROW_BOMB. The GUI's THROW_KEG
+                // declaration (SelectLogicModule :204) takes the same path and waits for
+                // CLIENT_THROW_KEG (`Action::ThrowKegAt`, :430-434).
                 if matches!(*player_action,
-                    PlayerActionChoice::HailMaryBombDeclare | PlayerActionChoice::HailMaryPassDeclare)
+                    PlayerActionChoice::HailMaryBombDeclare | PlayerActionChoice::HailMaryPassDeclare
+                    | PlayerActionChoice::ThrowKegDeclare)
                 {
                     game.original_bombardier = None;
                     game.throw_two_bombs = None;
@@ -901,6 +904,15 @@ impl StepInitSelecting {
                         .publish(StepParameter::DispatchPlayerAction(Some(dispatch)))
                         .publish(StepParameter::TargetCoordinate(target));
                 }
+                return self.execute_step(game, rng);
+            }
+            // Java StepInitSelecting CLIENT_THROW_KEG (:430-434): TARGET_PLAYER_ID from the command,
+            // dispatch THROW_KEG, executeStep. The target goes through the same channel as the
+            // agents' folded declaration (`defender_id`, turned into TARGET_PLAYER_ID by
+            // execute_step), so standing up and the dispatch are the folded path's.
+            Action::ThrowKegAt { player_id } => {
+                game.defender_id = player_id.clone();
+                self.dispatch_player_action = Some(PlayerAction::ThrowKeg);
                 return self.execute_step(game, rng);
             }
             // Java StepInitSelecting CLIENT_HAND_OVER (bb2025 :279-289, bb2020 the same): with an
@@ -1514,6 +1526,7 @@ fn pac_to_player_action(pac: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::ThrowBombDeclare => PlayerAction::ThrowBomb,
         PlayerActionChoice::HailMaryBombDeclare => PlayerAction::HailMaryBomb,
         PlayerActionChoice::HailMaryPassDeclare => PlayerAction::HailMaryPass,
+        PlayerActionChoice::ThrowKegDeclare => PlayerAction::ThrowKeg,
         PlayerActionChoice::PassMove => PlayerAction::PassMove,
         // Normalised by `split_fired` before this is reached; the immediate form is what acts.
         PlayerActionChoice::PassMoveFired => PlayerAction::Pass,
@@ -2556,6 +2569,41 @@ mod tests {
                 "{choice:?}: CLIENT_PASS dispatches the acting action");
             assert_eq!(game.acting_player.player_action, Some(action));
         }
+    }
+
+    /// R5.1b. Java StepInitSelecting: the GUI's CLIENT_ACTING_PLAYER(THROW_KEG) (:119-139, not
+    /// forceDispatch) changes the action and dispatches nothing -- the player stays declared --
+    /// and CLIENT_THROW_KEG (:430-434) publishes TARGET_PLAYER_ID and dispatches THROW_KEG. Before
+    /// this the target-less declaration ended the action at once.
+    #[test]
+    fn a_keg_declared_alone_waits_for_the_throw_keg_command() {
+        use ffb_model::enums::{PlayerType, PlayerGender, PlayerState, PS_STANDING};
+        use ffb_model::model::player::Player;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.team_home.players.push(Player {
+            id: "k1".into(), name: "K".into(), nr: 1, position_id: "pos".into(),
+            player_type: PlayerType::Star, gender: PlayerGender::Male,
+            movement: 5, strength: 3, agility: 3, passing: 4, armour: 9,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("k1", FieldCoordinate::new(10, 7));
+        game.field_model.set_player_state("k1", PlayerState::new(PS_STANDING).change_active(true));
+        game.home_playing = true;
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::ActivatePlayer {
+            player_id: "k1".into(), player_action: PlayerActionChoice::ThrowKegDeclare, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::ThrowKeg));
+        assert_eq!(step.dispatch_player_action, None);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
+            "the declaration alone must not end the action");
+        let out = step.handle_command(&Action::ThrowKegAt { player_id: Some("away_1".into()) },
+            &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::ThrowKeg)))),
+            "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::TargetPlayerId(Some(t)) if t == "away_1")),
+            "{:?}", out.published);
     }
 
     /// The SHOT_TO_NOTHING declaration is the client's ActingPlayer(PASS_MOVE) +

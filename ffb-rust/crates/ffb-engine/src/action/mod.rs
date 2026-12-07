@@ -264,6 +264,11 @@ pub enum Action {
     ArmourRollAttack { target_id: PlayerId },
     /// BeerBarrelBash: throw a keg at a target coordinate (once-per-drive).
     ThrowKeg { coord: FieldCoordinate },
+    /// Java `ClientCommandThrowKeg(playerId)`, the GUI's second command after the THROW_KEG
+    /// declaration (`PlayerActionChoice::ThrowKegDeclare`): bb2025 StepInitSelecting :430-434 /
+    /// bb2020 :395-399 publish TARGET_PLAYER_ID and dispatch THROW_KEG. Emitted by the server
+    /// bridge only; the agents fold the target into the declaration.
+    ThrowKegAt { player_id: Option<PlayerId> },
     /// CatchOfTheDay: attempt to grab the ball off the ground at activation (D6 >= 3).
     CatchOfTheDay,
 
@@ -389,6 +394,10 @@ pub enum PlayerActionChoice {
     /// Emitted by the server bridge only; `HailMaryPass` below folds the receiver in.
     HailMaryBombDeclare,
     HailMaryPassDeclare,
+    /// The THROW_KEG declaration alone, as the GUI sends it (SelectLogicModule :204): not
+    /// forceDispatch, so StepInitSelecting changes the action and waits for CLIENT_THROW_KEG
+    /// (`Action::ThrowKegAt`). Emitted by the server bridge only; `ThrowKeg` folds the target in.
+    ThrowKegDeclare,
     ThrowTeamMate,
     KickTeamMate,
     HypnoticGaze,

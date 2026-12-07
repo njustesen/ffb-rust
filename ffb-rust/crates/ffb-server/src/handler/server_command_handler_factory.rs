@@ -1597,6 +1597,8 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
                 Ok(Action::UseSkill { skill_id, use_skill: s.skill_used })
             }
         }
+        // Java StepInitSelecting CLIENT_THROW_KEG (bb2025 :430-434): the keg's target player.
+        AnyClientCommand::ClientThrowKeg(k) => Ok(Action::ThrowKegAt { player_id: k.player_id }),
         // Java bb2025 StepInitMoving :270-279 CLIENT_USE_FUMBLEROOSKIE: the command has no
         // fields; the step's arm is `UseSkill { Fumblerooskie, true }`.
         AnyClientCommand::ClientUseFumblerooskie(_) =>
@@ -1879,7 +1881,9 @@ fn player_action_to_choice(action: PlayerAction) -> Option<PlayerActionChoice> {
 
         // Star and special actions of the client's menu, one engine declaration each.
         PlayerAction::Chomp => Some(PlayerActionChoice::Chomp),
-        PlayerAction::ThrowKeg => Some(PlayerActionChoice::ThrowKeg),
+        // R5.1b: the GUI declares the keg alone, then sends CLIENT_THROW_KEG with the target
+        // (StepInitSelecting :430-434); the folded ThrowKeg with no target is a deselect.
+        PlayerAction::ThrowKeg => Some(PlayerActionChoice::ThrowKegDeclare),
         PlayerAction::AllYouCanEat => Some(PlayerActionChoice::AllYouCanEat),
         PlayerAction::TheFlashingBlade => Some(PlayerActionChoice::TheFlashingBlade),
         PlayerAction::ViciousVines => Some(PlayerActionChoice::ViciousVines),
@@ -2482,6 +2486,15 @@ mod tests {
         assert_eq!(player_action_to_choice(PlayerAction::HailMaryPass), Some(PlayerActionChoice::HailMaryPassDeclare));
     }
 
+    /// R5.1b: CLIENT_THROW_KEG carries the keg's target (StepInitSelecting :430-434).
+    #[test]
+    fn client_throw_keg_decodes_to_its_target() {
+        let mut keg = ffb_protocol::commands::client_command_throw_keg::ClientCommandThrowKeg::default();
+        keg.player_id = Some("away_3".into());
+        assert_eq!(decode_command(AnyClientCommand::ClientThrowKeg(keg), TeamSide::Home).unwrap(),
+            Action::ThrowKegAt { player_id: Some("away_3".into()) });
+    }
+
     /// The Java client's menu (bb2025 SelectLogicModule.performAvailableAction) sends the
     /// "move first, then act" action for these; each must reach the engine as its own
     /// declaration, never as a plain Move (that left the coach able to move and nothing else).
@@ -2514,7 +2527,7 @@ mod tests {
             (PlayerAction::RemoveConfusion, C::RemoveConfusion),
             (PlayerAction::Forgo, C::Forgo),
             (PlayerAction::Chomp, C::Chomp),
-            (PlayerAction::ThrowKeg, C::ThrowKeg),
+            (PlayerAction::ThrowKeg, C::ThrowKegDeclare),
             (PlayerAction::AllYouCanEat, C::AllYouCanEat),
             (PlayerAction::TheFlashingBlade, C::TheFlashingBlade),
             (PlayerAction::ViciousVines, C::ViciousVines),

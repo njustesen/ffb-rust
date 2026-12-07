@@ -1472,6 +1472,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     declaration as a deselect (to match the harness, which never declares without a target).
     A GUI coach sends the pair, so this needs a two-phase InitSelecting state for the GUI path
     without changing the folded agent path: a flow change (vampire / negatrait gates).
+    **12-07 23:10, THROW_KEG half done:** the bridge maps the GUI's THROW_KEG to
+    `PlayerActionChoice::ThrowKegDeclare` (the action changes, nothing dispatches, the player
+    stays declared, as Java :119-139) and CLIENT_THROW_KEG to `Action::ThrowKegAt` (:430-434,
+    bb2020 :395-399), which runs the folded declaration's dispatch with the target. The agents'
+    folded path is untouched, so no flow gate is needed. Step + decode tests, smoke 15/15.
+    Left: CLIENT_USE_TEAM_MATES_WISDOM, which the GUI offers from the Block, Bomb, Foul, Pass,
+    Hand-over, Punt, Keg and multi-block modules, i.e. while the player is parked in
+    StepInitSelecting in Java but already dispatched in Rust: that half is item 5's parking
+    question (GUI_COMMAND_AUDIT, "a decision of design").
 - [x] **R5.2a Sounds.** The server's model sync sent `"sound": null` always; Java's
   `syncGameModel(step)` sends the step result's sound (141 `setSound` sites in 107 server
   files; the Rust engine had ~15, none reaching the wire). **Infrastructure done 12-05:**
