@@ -94,7 +94,7 @@ def read_verdicts():
 
 
 VERDICT_RE = re.compile(r"PARITY: (\d+)/(\d+)")
-DIFFER_RE = re.compile(r"REPORTS: \d+/\d+ games identical, (\d+) differ")
+DIFFER_RE = re.compile(r"(?:REPORTS|EVENTS|STACK): \d+/\d+ games \w+, (\d+) differ")
 SKILL_RE = re.compile(r"parity=(\d+)/(\d+) reports=(\d+)/(\d+)")
 
 
@@ -122,8 +122,8 @@ def read_suite_progress(pattern):
             m = VERDICT_RE.search(line)
             if m:
                 done += 1
-                d = DIFFER_RE.search(line)
-                red += m.group(1) != m.group(2) or (d is not None and d.group(1) != "0")
+                differ = any(n != "0" for n in DIFFER_RE.findall(line))
+                red += m.group(1) != m.group(2) or differ
     return done, red, newest
 
 
