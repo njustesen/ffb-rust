@@ -85,6 +85,22 @@ pub fn log_sent(game_state: &GameState, text: &str) {
     }
 }
 
+/// Java `DebugLog.logServerCommand(DEBUG, gameState.getId(), command, flag)` (:165-169), as
+/// `ServerCommunication.sendAllSessions` (ALL_CLIENTS, :354-360), `sendHomeAndSpectatorSessions`
+/// (HOME_SPECTATORS, :384-392) and `sendAwaySession` (AWAY, :396-403) log the command they send.
+pub fn log_server_command(game_state: &GameState, flag: &str, text: &str) {
+    if let Some(log) = &game_state.debug_log {
+        log.log_flag(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, game_state.get_id(), flag, text);
+    }
+}
+
+/// Java `sendHomeAndSpectatorSessions` + `sendAwaySession`: both copies logged with their flags.
+fn log_home_and_away(game_state: &GameState, home_text: &str, away_text: &str) {
+    use crate::debug_log::DebugLog;
+    log_server_command(game_state, DebugLog::COMMAND_SERVER_HOME_SPECTATORS, home_text);
+    log_server_command(game_state, DebugLog::COMMAND_SERVER_AWAY, away_text);
+}
+
 /// Java: `ServerCommunication.sendGameState(GameState)`.
 pub fn send_game_state(game_state: &mut GameState, session_manager: &Mutex<SessionManager>) {
     let game = game_state.get_game().cloned();
@@ -96,10 +112,12 @@ fn send_game(game_state: &mut GameState, game: Option<Game>, session_manager: &M
     let game_id = game_state.get_id();
     let command = ServerCommandGameState::new(game.clone());
     let home_text = command.to_json_value().to_string();
+    let away_text = command.transform().to_json_value().to_string();
+    log_home_and_away(game_state, &home_text, &away_text);
     {
         let sm = session_manager.lock().unwrap();
         sm.send_home_and_spectators(game_id, &home_text);
-        sm.send_away(game_id, &command.transform().to_json_value().to_string());
+        sm.send_away(game_id, &away_text);
     }
     log_sent(game_state, &home_text);
     game_state.synced = game;
@@ -307,10 +325,12 @@ fn send_reports(game_state: &mut GameState, upto: Option<usize>, game: &Game, se
     let command_nr = game_state.generate_command_nr();
     let empty = ModelChangeList::default();
     let home_text = model_sync_json(command_nr, &empty, &reports, game);
+    let away_text = model_sync_json(command_nr, &empty, &away_reports, game);
+    log_home_and_away(game_state, &home_text, &away_text);
     {
         let sm = session_manager.lock().unwrap();
         sm.send_home_and_spectators(game_state.get_id(), &home_text);
-        sm.send_away(game_state.get_id(), &model_sync_json(command_nr, &empty, &away_reports, game));
+        sm.send_away(game_state.get_id(), &away_text);
     }
     log_sent(game_state, &home_text);
 }
@@ -389,6 +409,8 @@ fn send_removed_players(game_state: &mut GameState, before: &mut Game, after: &G
             o.insert("commandNr".into(), game_state.generate_command_nr().into());
             o.insert("playerId".into(), player_id.clone().into());
             let text = client_form(serde_json::Value::Object(o)).to_string();
+            // Java sendRemovePlayer :580-584: sendAllSessions(gameState, command, true)
+            log_server_command(game_state, crate::debug_log::DebugLog::COMMAND_SERVER_ALL_CLIENTS, &text);
             {
                 let sm = session_manager.lock().unwrap();
                 sm.send_home_and_spectators(game_state.get_id(), &text);
@@ -451,6 +473,8 @@ fn send_one_added_player(
         o.insert(k.into(), result_json.get(k).cloned().unwrap_or(serde_json::Value::Null));
     }
     let text = client_form(serde_json::Value::Object(o)).to_string();
+    // Java sendAddPlayer :571-578: sendAllSessions(gameState, command, true)
+    log_server_command(game_state, crate::debug_log::DebugLog::COMMAND_SERVER_ALL_CLIENTS, &text);
     {
         let sm = session_manager.lock().unwrap();
         sm.send_home_and_spectators(game_state.get_id(), &text);
@@ -524,10 +548,13 @@ fn sync_to(game_state: &mut GameState, after: Game, upto: Option<usize>, session
     let command_nr = game_state.generate_command_nr();
     let game_id = game_state.get_id();
     let home_text = model_sync_json(command_nr, &home, &reports, &after);
+    let away_text = model_sync_json(command_nr, &away, &away_reports, &after);
+    // Java sendModelSync :592-599: sendHomeAndSpectatorSessions + sendAwaySession(transform)
+    log_home_and_away(game_state, &home_text, &away_text);
     {
         let sm = session_manager.lock().unwrap();
         sm.send_home_and_spectators(game_id, &home_text);
-        sm.send_away(game_id, &model_sync_json(command_nr, &away, &away_reports, &after));
+        sm.send_away(game_id, &away_text);
     }
     log_sent(game_state, &home_text);
     game_state.synced = Some(after);

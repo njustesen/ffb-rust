@@ -1715,7 +1715,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     route the sites. 12-07: the incoming half done -- `logClientCommand` / `logReplayCommand`
     (ServerCommunication :125-129) at the dispatch loop, before any lock is taken (the
     GameCache carries the DebugLog; internal commands, which Java logs too, have no JSON form
-    in Rust and are not logged). Left: the outgoing `logServerCommand` at the send sites.
+    in Rust and are not logged). 12-07 evening: the outgoing game-state variants done --
+    `logServerCommand(level, gameId, command, flag)` at every game-log send (model sync and
+    game state `->HS` + ` ->A`, add / remove player, sound and talk `->AC`, spectator talk
+    ` ->S`); the GameState carries the server's DebugLog from the GameCache. Test; gui_check
+    1/1. Left (R5.5b5c): the per-session variant `logServerCommand(level, command, session)`
+    for the `send(session, command, true)` sites (status, join, game list, private talk),
+    which needs the session's role and `game.getStarted()`.
     `/admin/logfile` done 12-06 (handleLogfile :252-338 over getLogFiles:
     zipped bytes then the plain lines gzipped, the attachment name, 404 / 400 as setError).
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,

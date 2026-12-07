@@ -465,6 +465,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Java logServerCommand(level, gameId, command, flag) (:165-169) as sendModelSync /
+    /// sendGameState log their two copies (sendHomeAndSpectatorSessions `->HS`, sendAwaySession
+    /// ` ->A`) and sendAllSessions `->AC`: a game from the cache carries the server's DebugLog.
+    #[test]
+    fn server_commands_sent_for_a_game_are_logged_with_their_flag() {
+        let dir = temp_dir("server");
+        let log = std::sync::Arc::new(DebugLog::new(dir.join("server.log"), dir.clone(), IServerLogLevel::DEBUG, false));
+        let mut gc = crate::game_cache::GameCache::new();
+        gc.set_debug_log(Some(log.clone()));
+        let game_id = gc.create_game_state();
+        let gs = gc.get_game_state_by_id(game_id).unwrap();
+        crate::util::server_game_sync::log_server_command(gs, DebugLog::COMMAND_SERVER_HOME_SPECTATORS, "{\"netCommandId\":\"serverModelSync\"}");
+        crate::util::server_game_sync::log_server_command(gs, DebugLog::COMMAND_SERVER_AWAY, "{\"netCommandId\":\"serverModelSync\",\"away\":1}");
+        crate::util::server_game_sync::log_server_command(gs, DebugLog::COMMAND_SERVER_ALL_CLIENTS, "{\"netCommandId\":\"serverSound\"}");
+        let text = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        let lines: Vec<&str> = text.lines().filter(|l| l.contains("netCommandId")).collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert!(lines[0].contains(&format!(" {:08} ->HS ", game_id)), "{}", lines[0]);
+        assert!(lines[1].contains(&format!(" {:08}  ->A ", game_id)), "{}", lines[1]);
+        assert!(lines[2].contains(&format!(" {:08} ->AC ", game_id)) && lines[2].contains("serverSound"), "{}", lines[2]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Java cleanLogsFromCrash (:372-394): a game log left by a crashed run is zipped at start.
     #[test]
     fn logs_left_by_a_crash_are_zipped_at_start() {

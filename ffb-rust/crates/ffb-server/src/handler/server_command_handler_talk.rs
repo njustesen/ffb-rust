@@ -145,6 +145,7 @@ impl ServerCommandHandlerTalk {
                     match send {
                         TalkSend::PlayerTalk(info) => {
                             let text = talk_json(None, &[info], "REGULAR");
+                            crate::util::server_game_sync::log_server_command(gs, crate::debug_log::DebugLog::COMMAND_SERVER_ALL_CLIENTS, &text);
                             self.session_manager.lock().unwrap().send_all(game_id, &text);
                             crate::util::server_game_sync::log_sent(gs, &text);
                         }
@@ -155,6 +156,7 @@ impl ServerCommandHandlerTalk {
                             let mut command = ffb_protocol::commands::server_command_sound::ServerCommandSound::new(sound);
                             command.command_nr = gs.generate_command_nr() as i32;
                             let text = command.to_json_value().to_string();
+                            crate::util::server_game_sync::log_server_command(gs, crate::debug_log::DebugLog::COMMAND_SERVER_ALL_CLIENTS, &text);
                             self.session_manager.lock().unwrap().send_all(game_id, &text);
                             crate::util::server_game_sync::log_sent(gs, &text);
                         }
@@ -188,6 +190,7 @@ impl ServerCommandHandlerTalk {
             let text = talk_json(Some(&coach), &[talk.to_string()], "REGULAR");
             sm.send_all(game_id, &text);
             if let Some(gs) = gc.get_game_state_by_id(game_id) {
+                crate::util::server_game_sync::log_server_command(gs, crate::debug_log::DebugLog::COMMAND_SERVER_ALL_CLIENTS, &text);
                 crate::util::server_game_sync::log_sent(gs, &text);
             }
         } else {
@@ -211,6 +214,13 @@ impl ServerCommandHandlerTalk {
                 sm.send_all(game_id, &json);
             }
             if let Some(gs) = gc.get_game_state_by_id(game_id) {
+                // Java sendSpectatorSessions (SPECTATOR) for a REGULAR talk, else sendAllSessions.
+                let flag = if mode == "REGULAR" {
+                    crate::debug_log::DebugLog::COMMAND_SERVER_SPECTATOR
+                } else {
+                    crate::debug_log::DebugLog::COMMAND_SERVER_ALL_CLIENTS
+                };
+                crate::util::server_game_sync::log_server_command(gs, flag, &json);
                 crate::util::server_game_sync::log_sent(gs, &json);
             }
         }

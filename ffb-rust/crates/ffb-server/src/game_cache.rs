@@ -175,7 +175,8 @@ impl GameCache {
     /// Java: `createGameState(GameStartMode)` — creates a new, empty game slot.
     pub fn create_game_state(&mut self) -> i64 {
         let game_id = next_game_id();
-        let gs = GameState::new(game_id);
+        let mut gs = GameState::new(game_id);
+        gs.debug_log = self.debug_log.clone();
         self.game_state_by_id.insert(game_id, gs);
         game_id
     }
@@ -200,6 +201,11 @@ impl GameCache {
 
     /// Java: `addGame(GameState)` — register a game that already has an ID.
     pub fn add_game(&mut self, game_state: GameState) {
+        let mut game_state = game_state;
+        // Java: a GameState reaches the DebugLog through its server (`getServer().getDebugLog()`).
+        if game_state.debug_log.is_none() {
+            game_state.debug_log = self.debug_log.clone();
+        }
         self.game_state_by_id.insert(game_state.get_id(), game_state);
     }
 

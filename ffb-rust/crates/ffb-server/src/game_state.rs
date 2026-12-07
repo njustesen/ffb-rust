@@ -54,6 +54,10 @@ pub struct GameState {
     /// StepEndGame's server tail (DB update, replay backup) ran for this game: Java runs it in
     /// the step once, when `game.getFinished()` was still null (:50-65).
     pub end_game_handled: bool,
+    /// Java `getServer().getDebugLog()`: the server's DebugLog, set when the game enters the
+    /// GameCache (`GameCache::add_game`), so the send sites, which hold the game, can log the
+    /// commands they send (`DebugLog.logServerCommand`, R5.5b5).
+    pub debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
 }
 
 impl GameState {
@@ -69,6 +73,7 @@ impl GameState {
             reports_sent: 0,
             spectator_cooldown_time: std::collections::HashMap::new(),
             end_game_handled: false,
+            debug_log: None,
         }
     }
 
