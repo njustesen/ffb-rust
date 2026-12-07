@@ -2176,6 +2176,13 @@ mod tests {
         // StepBuyCards: the card type, bought for the sending coach's team.
         let buy = decode(serde_json::json!({"netCommandId": "clientBuyCard", "cardType": "miscellaneousMayhem"}), TeamSide::Away);
         assert_eq!(buy.unwrap(), Action::BuyCard { home: false, card_type: Some("miscellaneousMayhem".into()) });
+        // Resolved by the handler against the waiting step, not here: CLIENT_FIELD_COORDINATE
+        // (`field_coordinate_action`), CLIENT_TOUCHBACK (the player on the mirrored square);
+        // StepApothecaryMultiple's CLIENT_USE_APOTHECARIES never reads its descriptions.
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientFieldCoordinate", "fieldCoordinate": [1, 1]})), Action::Acknowledge);
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientTouchback", "ballCoordinate": [1, 1]})),
+            Action::Touchback { player_id: String::new() });
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientUseApothecaries"})), Action::Acknowledge);
         // StepInitMoving CLIENT_MOVE: the path, mirrored from the away coach's view.
         let to = ffb_model::types::FieldCoordinate::new(5, 6);
         let mv = serde_json::json!({"netCommandId": "clientMove", "coordinateFrom": [4, 6], "coordinatesTo": [[5, 6]]});
