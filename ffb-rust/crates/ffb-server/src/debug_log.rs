@@ -151,6 +151,61 @@ impl DebugLog {
         self.log_internal(Some(game_id), None, Some(command_flag), &command.to_json_value().to_string());
     }
 
+    /// Java `logServerCommand(int, long, NetCommand, String)` (:165-169): the level only (no
+    /// forced-game check, unlike `log`), the command's JSON under the given flag.
+    pub fn log_server_command(&self, log_level: i32, game_id: i64, command_json: &str, command_flag: &str) {
+        if self.is_logging(log_level) {
+            self.log_internal(Some(game_id), None, Some(command_flag), command_json);
+        }
+    }
+
+    /// Java `logServerCommand(int, NetCommand, Session[])` (:171-177): with at least one session,
+    /// the game of the first one, flag ALL_CLIENTS.
+    pub fn log_server_command_sessions(
+        &self,
+        log_level: i32,
+        command_json: &str,
+        sessions: &[crate::model::received_command::SessionId],
+        session_manager: &crate::net::session_manager::SessionManager,
+    ) {
+        if self.is_logging(log_level) && !sessions.is_empty() {
+            let game_id = session_manager.get_game_id_for_session(sessions[0]);
+            self.log_internal(Some(game_id), None, Some(Self::COMMAND_SERVER_ALL_CLIENTS), command_json);
+        }
+    }
+
+    /// Java `logServerCommand(int, NetCommand, Session)` (:179-200): only for a session that is
+    /// in a game; once that game has started, the home / away flag, or the spectator flag for a
+    /// session with a coach, else ` ->?`. `game_started` answers `gameState.getGame().getStarted()
+    /// != null` for the game id (false when the game is not cached); it is a closure so a caller
+    /// that already holds the game cache answers from its guard instead of locking it again.
+    pub fn log_server_command_session(
+        &self,
+        log_level: i32,
+        command_json: &str,
+        session_id: crate::model::received_command::SessionId,
+        session_manager: &crate::net::session_manager::SessionManager,
+        game_started: impl FnOnce(i64) -> bool,
+    ) {
+        if !self.is_logging(log_level) {
+            return;
+        }
+        let game_id = session_manager.get_game_id_for_session(session_id);
+        if game_id > 0 {
+            let mut command_flag = Self::COMMAND_SERVER_UNKNOWN;
+            if game_started(game_id) {
+                if session_manager.get_session_of_home_coach(game_id) == Some(session_id) {
+                    command_flag = Self::COMMAND_SERVER_HOME;
+                } else if session_manager.get_session_of_away_coach(game_id) == Some(session_id) {
+                    command_flag = Self::COMMAND_SERVER_AWAY;
+                } else if session_manager.get_coach_for_session(session_id).is_some() {
+                    command_flag = Self::COMMAND_SERVER_SPECTATOR;
+                }
+            }
+            self.log_internal(Some(game_id), None, Some(command_flag), command_json);
+        }
+    }
+
     /// Java `logWithOutGameId(int, String)` (:202-206).
     pub fn log_with_out_game_id(&self, log_level: i32, log_string: &str) {
         if self.is_logging(log_level) && !log_string.is_empty() {
@@ -485,6 +540,40 @@ mod tests {
         assert!(lines[0].contains(&format!(" {:08} ->HS ", game_id)), "{}", lines[0]);
         assert!(lines[1].contains(&format!(" {:08}  ->A ", game_id)), "{}", lines[1]);
         assert!(lines[2].contains(&format!(" {:08} ->AC ", game_id)) && lines[2].contains("serverSound"), "{}", lines[2]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Java logServerCommand(int, NetCommand, Session) (:179-200) and (.., Session[]) (:171-177):
+    /// a session in no game is not logged; before the start every session is ` ->?`; once the
+    /// game has started the home coach is ` ->H`, the away coach ` ->A` and a spectator with a
+    /// coach ` ->S`; the sessions variant is ALL_CLIENTS under the first session's game.
+    #[test]
+    fn per_session_server_commands_carry_the_sessions_role() {
+        use ffb_model::model::ClientMode;
+        let dir = temp_dir("session");
+        let log = DebugLog::new(dir.join("server.log"), dir.clone(), IServerLogLevel::DEBUG, false);
+        let mut sm = crate::net::session_manager::SessionManager::new();
+        for (sid, coach, mode, home) in [(1, "Home", ClientMode::PLAYER, true), (2, "Away", ClientMode::PLAYER, false),
+                                         (3, "Spec", ClientMode::SPECTATOR, false)] {
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            sm.add_session(sid, 42, coach.into(), mode, home, vec![], tx);
+        }
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.add_session(9, 0, "Lobby".into(), ClientMode::PLAYER, true, vec![], tx);
+        log.log_server_command_session(IServerLogLevel::DEBUG, "{\"c\":\"lobby\"}", 9, &sm, |_| true);
+        log.log_server_command_session(IServerLogLevel::DEBUG, "{\"c\":\"before\"}", 1, &sm, |_| false);
+        for sid in [1, 2, 3] {
+            log.log_server_command_session(IServerLogLevel::DEBUG, &format!("{{\"c\":\"s{sid}\"}}"), sid, &sm, |_| true);
+        }
+        log.log_server_command_sessions(IServerLogLevel::DEBUG, "{\"c\":\"all\"}", &[2, 1], &sm);
+        let text = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        let line = |tag: &str| text.lines().find(|l| l.contains(tag)).map(str::to_string);
+        assert_eq!(line("lobby"), None, "{text}");
+        assert!(line("before").unwrap().contains(" 00000042  ->? "), "{text}");
+        assert!(line("s1").unwrap().contains(" 00000042  ->H "), "{text}");
+        assert!(line("s2").unwrap().contains(" 00000042  ->A "), "{text}");
+        assert!(line("s3").unwrap().contains(" 00000042  ->S "), "{text}");
+        assert!(line("all").unwrap().contains(" 00000042 ->AC "), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

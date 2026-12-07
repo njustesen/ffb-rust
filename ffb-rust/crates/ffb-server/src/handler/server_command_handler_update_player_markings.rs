@@ -163,8 +163,10 @@ impl ServerCommandHandlerUpdatePlayerMarkings {
                     self.enqueue_load_player_markings(coach, sort_mode, session_id, game_id, session_manager);
                 } else {
                     // Java: getCommunication().sendUpdateLocalPlayerMarkers(session, Collections.emptyList());
+                    let gc = game_cache.lock().unwrap();
+                    let (debug_log, started) = (gc.debug_log(), crate::util::server_game_sync::started_in(&gc)(game_id));
                     let sm = session_manager.lock().unwrap();
-                    send_update_local_player_markers(&sm, session_id, &[]);
+                    send_update_local_player_markers(debug_log.as_deref(), &sm, session_id, &[], started);
                 }
             }
             _ => {}
@@ -283,7 +285,7 @@ mod tests {
         assert!(h.handle_command(&command, 1, &cache, &sm).await);
 
         let sent = rx.try_recv().expect("expected an empty markers message");
-        assert!(sent.contains("\"markers\":[]"));
+        assert!(sent.contains("\"playerMarkerArray\":[]") && sent.contains("serverUpdateLocalPlayerMarkers"), "{sent}");
     }
 
     #[tokio::test]
@@ -330,7 +332,7 @@ mod tests {
         let command = ClientCommandUpdatePlayerMarkings { entropy: None, auto: false, sort_mode_name: None };
         assert!(h.handle_command(&command, 2, &cache, &sm).await);
         let sent = rx2.try_recv().expect("spectator branch should send markers");
-        assert!(sent.contains("\"markers\":[]"));
+        assert!(sent.contains("\"playerMarkerArray\":[]") && sent.contains("serverUpdateLocalPlayerMarkers"), "{sent}");
     }
 
     /// Without a live DB pool configured, the PLAYER + non-auto branch's DB step is skipped

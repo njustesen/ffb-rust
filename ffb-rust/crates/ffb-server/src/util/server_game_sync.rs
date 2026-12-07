@@ -90,8 +90,49 @@ pub fn log_sent(game_state: &GameState, text: &str) {
 /// (HOME_SPECTATORS, :384-392) and `sendAwaySession` (AWAY, :396-403) log the command they send.
 pub fn log_server_command(game_state: &GameState, flag: &str, text: &str) {
     if let Some(log) = &game_state.debug_log {
-        log.log_flag(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, game_state.get_id(), flag, text);
+        // Java DebugLog.logServerCommand(int, long, NetCommand, String) :165-169 (level only).
+        log.log_server_command(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, game_state.get_id(), text, flag);
     }
+}
+
+/// Java `ServerCommunication.send(Session, NetCommand, true)` (:300-305): the per-session
+/// `logServerCommand` (DebugLog :179-200), then the send. `game_started` answers
+/// `getGame().getStarted() != null` for the session's game; `started_in(&gc)` builds it from a
+/// held game cache guard.
+pub fn send_session_logged(
+    debug_log: Option<&crate::debug_log::DebugLog>,
+    session_manager: &SessionManager,
+    session_id: crate::model::received_command::SessionId,
+    text: &str,
+    game_started: impl FnOnce(i64) -> bool,
+) {
+    if let Some(log) = debug_log {
+        log.log_server_command_session(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, text, session_id, session_manager, game_started);
+    }
+    session_manager.send_to(session_id, text);
+}
+
+/// Java `ServerCommunication.send(Session[], NetCommand, true)` (:307-314): one
+/// `logServerCommand` over the sessions (DebugLog :171-177, ALL_CLIENTS), then each send.
+pub fn send_sessions_logged(
+    debug_log: Option<&crate::debug_log::DebugLog>,
+    session_manager: &SessionManager,
+    sessions: &[crate::model::received_command::SessionId],
+    text: &str,
+) {
+    if let Some(log) = debug_log {
+        log.log_server_command_sessions(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, text, sessions, session_manager);
+    }
+    for &s in sessions {
+        session_manager.send_to(s, text);
+    }
+}
+
+/// `gameState.getGame().getStarted() != null` for a game id, from a held game cache.
+pub fn started_in(game_cache: &crate::game_cache::GameCache) -> impl Fn(i64) -> bool + '_ {
+    move |game_id| game_cache.get_game_state_by_id(game_id)
+        .and_then(|gs| gs.get_game())
+        .is_some_and(|g| g.started.is_some())
 }
 
 /// Java `sendHomeAndSpectatorSessions` + `sendAwaySession`: both copies logged with their flags.

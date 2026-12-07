@@ -149,8 +149,12 @@ impl ServerCommandHandlerTalk {
                             self.session_manager.lock().unwrap().send_all(game_id, &text);
                             crate::util::server_game_sync::log_sent(gs, &text);
                         }
+                        // Java sendTalk(session, ..) -> send(session, command, true).
                         TalkSend::Talk(info) => {
-                            self.session_manager.lock().unwrap().send_to(session_id, &talk_json(None, &info, "REGULAR"))
+                            let started = gs.get_game().is_some_and(|g| g.started.is_some());
+                            crate::util::server_game_sync::send_session_logged(
+                                gs.debug_log.as_deref(), &self.session_manager.lock().unwrap(), session_id,
+                                &talk_json(None, &info, "REGULAR"), |_| started)
                         }
                         TalkSend::Sound(sound) => {
                             let mut command = ffb_protocol::commands::server_command_sound::ServerCommandSound::new(sound);

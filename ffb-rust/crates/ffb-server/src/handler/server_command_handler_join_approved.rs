@@ -157,12 +157,16 @@ impl ServerCommandHandlerJoinApproved {
         } else if parse_client_mode(join_approved_command.get_client_mode()) == Some(ClientMode::REPLAY) {
             // Java: `UtilServerStartGame.sendUserSettings(...)`.
             let db = self.db_connection_manager.lock().unwrap().clone();
+            // A replay session is in no game: Java's per-session log writes nothing for it.
+            let debug_log = self.game_cache.lock().unwrap().debug_log();
             send_user_settings(
                 &self.session_manager,
                 session_id,
                 join_approved_command.get_coach(),
                 &db,
                 &self.client_properties,
+                debug_log.as_deref(),
+                false,
             )
             .await;
         }
@@ -200,6 +204,11 @@ impl ServerCommandHandlerJoinApproved {
         self.close_other_session_with_this_coach(game_id, &coach, session_id);
 
         let db = self.db_connection_manager.lock().unwrap().clone();
+        let (debug_log, game_started) = {
+            let gc = self.game_cache.lock().unwrap();
+            let started = crate::util::server_game_sync::started_in(&gc)(game_id);
+            (gc.debug_log(), started)
+        };
         let _ = send_server_join(
             game_id,
             &self.session_manager,
@@ -212,6 +221,8 @@ impl ServerCommandHandlerJoinApproved {
             &db,
             &self.client_properties,
             Some(self.marker_ctx()),
+            debug_log.as_deref(),
+            game_started,
         )
         .await;
 
@@ -234,7 +245,11 @@ impl ServerCommandHandlerJoinApproved {
             };
             let command = ServerCommandGameState::new(game);
             let json = command.to_json_value().to_string();
-            self.session_manager.lock().unwrap().send_to(session_id, &json);
+            // Java sendGameState(session, gameState) -> send(session, command, true); the game
+            // has started (checked above).
+            let debug_log = self.game_cache.lock().unwrap().debug_log();
+            crate::util::server_game_sync::send_session_logged(
+                debug_log.as_deref(), &self.session_manager.lock().unwrap(), session_id, &json, |_| true);
         }
     }
 
@@ -294,7 +309,15 @@ impl ServerCommandHandlerJoinApproved {
             // SPECTATOR branch) no `add_session` has happened yet to register it with
             // `SessionManager`.
             let status_cmd = ServerCommandStatus::new(ServerStatus::ErrorGameInUse, ServerStatus::ErrorGameInUse.message());
-            let _ = sender.send(status_cmd.to_json_value().to_string());
+            let json = status_cmd.to_json_value().to_string();
+            // Java sendStatus(Session[], ..) -> send(sessions, command, true): logged under the
+            // first session's game id (0 here: the session is in no game yet).
+            let debug_log = self.game_cache.lock().unwrap().debug_log();
+            if let Some(log) = debug_log {
+                log.log_server_command_sessions(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG,
+                    &json, &[session_id], &self.session_manager.lock().unwrap());
+            }
+            let _ = sender.send(json);
         } else if requested_team_id.is_empty() {
             self.send_team_list(&coach, &sender);
         } else {
@@ -335,6 +358,7 @@ impl ServerCommandHandlerJoinApproved {
         let Some(game) = game else { return };
 
         let db = self.db_connection_manager.lock().unwrap().clone();
+        let debug_log = self.game_cache.lock().unwrap().debug_log();
         let ready = join_game_as_player_and_check_if_ready_to_start(
             &game,
             game_id,
@@ -347,6 +371,7 @@ impl ServerCommandHandlerJoinApproved {
             &db,
             &self.client_properties,
             Some(self.marker_ctx()),
+            debug_log.as_deref(),
         )
         .await;
 
@@ -419,6 +444,7 @@ impl ServerCommandHandlerJoinApproved {
         let Some(game) = game else { return };
 
         let db = self.db_connection_manager.lock().unwrap().clone();
+        let debug_log = self.game_cache.lock().unwrap().debug_log();
         let ready = join_game_as_player_and_check_if_ready_to_start(
             &game,
             game_id,
@@ -431,6 +457,7 @@ impl ServerCommandHandlerJoinApproved {
             &db,
             &self.client_properties,
             Some(self.marker_ctx()),
+            debug_log.as_deref(),
         )
         .await;
 

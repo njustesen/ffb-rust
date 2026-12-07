@@ -63,6 +63,7 @@ impl ServerCommandHandlerFumbblTeamLoaded {
         db: &DbConnectionManager,
         client_properties: &[(String, String)],
         marker_ctx: Option<MarkerContext<'_>>,
+        debug_log: Option<&crate::debug_log::DebugLog>,
     ) -> bool {
         let game = match game {
             Some(g) => g,
@@ -81,6 +82,7 @@ impl ServerCommandHandlerFumbblTeamLoaded {
             db,
             client_properties,
             marker_ctx,
+            debug_log,
         )
         .await;
 
@@ -144,7 +146,7 @@ mod tests {
         let db = DbConnectionManager::new();
         let (tx, _rx) = mpsc::unbounded_channel();
         let command = InternalServerCommandFumbblTeamLoaded::new(999, "coach".into(), true, vec![]);
-        assert!(!h.handle_command(&command, None, &sm, 1, tx, &db, &[], None).await);
+        assert!(!h.handle_command(&command, None, &sm, 1, tx, &db, &[], None, None).await);
     }
 
     #[tokio::test]
@@ -161,7 +163,7 @@ mod tests {
             false,
             vec!["DEV".into()],
         );
-        assert!(!h.handle_command(&command, None, &sm, 1, tx, &db, &[], None).await);
+        assert!(!h.handle_command(&command, None, &sm, 1, tx, &db, &[], None, None).await);
     }
 
     #[tokio::test]
@@ -179,7 +181,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let command = InternalServerCommandFumbblTeamLoaded::new(game_id, "Home".into(), true, vec![]);
 
-        let result = h.handle_command(&command, game.as_ref(), &sm, 1, tx, &db, &[], None).await;
+        let result = h.handle_command(&command, game.as_ref(), &sm, 1, tx, &db, &[], None, None).await;
         assert!(result);
         assert_eq!(sm.lock().unwrap().get_coach_for_session(1), Some("Home"));
     }

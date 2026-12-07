@@ -125,9 +125,8 @@ impl ServerCommandHandlerSocketClosed {
                 if let Some(mode) = mode {
                     let leave = ServerCommandLeave::new(coach.unwrap_or_default(), mode, spectators);
                     let text = leave.to_json_value().to_string();
-                    for &s in &sessions {
-                        sm.send_to(s, &text);
-                    }
+                    // send(sessions, command, true): the DebugLog line, then the sends.
+                    crate::util::server_game_sync::send_sessions_logged(game_state.debug_log.as_deref(), &sm, &sessions, &text);
                 }
             }
         } else {

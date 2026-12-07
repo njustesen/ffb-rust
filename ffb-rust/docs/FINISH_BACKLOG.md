@@ -1784,6 +1784,24 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     1/1. Left (R5.5b5c): the per-session variant `logServerCommand(level, command, session)`
     for the `send(session, command, true)` sites (status, join, game list, private talk),
     which needs the session's role and `game.getStarted()`.
+    **R5.5b5c done 12-07 22:50:** DebugLog's three `logServerCommand` overloads 1:1 (:165-200;
+    the game-id one checks the level only, the old helper also honoured forceLog), and
+    `send_session_logged` / `send_sessions_logged` (ServerCommunication.send(.., true)
+    :300-314) at every in-game site: private talk, team setup list, game state on a spectator
+    join, join, leave, user settings, the three statuses, markings. Pre-join sends (version,
+    password challenge, game list, team list) stay unlogged, as Java's per-session variant
+    writes nothing for a session in no game. **Found on the way (GUI bugs):** the two marking
+    handlers sent hand-built JSON (`{"id": ..}`) the Java client cannot decode; now the
+    protocol commands (`ServerCommandUpdateLocalPlayerMarkers`, `ServerCommandAutomaticPlayerMarkings`),
+    and `markForPlayer` (:77-96) writes the FIELD MODEL's markers and syncs the model as Java
+    instead of sending a local-markers command to the coach. Tests: per-session flags, the
+    field-model write + sync, the wire JSON. Workspace green.
+  - [ ] **R5.5b5d the remaining DebugLog lines** (split 12-07): Java writes ~170 more
+    `getDebugLog().log(..)` lines -- every generator's "push sequence" line, AbstractStep
+    `logCurrentStep`, the CatchScatterThrowIn traces, StepInitStartGame, and the server
+    error paths (UtilBackup, the DB serialized-game classes, the FUMBBL requests, JoinApproved
+    ×13). The engine crate has no DebugLog; a hook on the driver (step pushes, current step)
+    reaches the generator and step lines in one place. Diagnostic output only: no game state.
     `/admin/logfile` done 12-06 (handleLogfile :252-338 over getLogFiles:
     zipped bytes then the plain lines gzipped, the attachment name, 404 / 400 as setError).
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,

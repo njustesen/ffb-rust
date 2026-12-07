@@ -1127,7 +1127,11 @@ impl ServerCommandHandlerFactory {
         let json = ffb_protocol::commands::server_command_team_setup_list::ServerCommandTeamSetupList::new(names)
             .to_json_value()
             .to_string();
-        self.session_manager.lock().unwrap().send_to(session_id, &json);
+        // Java sendTeamSetupList -> send(session, command, true).
+        let gc = self.game_cache.lock().unwrap();
+        crate::util::server_game_sync::send_session_logged(
+            gc.debug_log().as_deref(), &self.session_manager.lock().unwrap(), session_id, &json,
+            crate::util::server_game_sync::started_in(&gc));
     }
 
     /// Java: `UtilServerSetup.loadTeamSetup(gameState, setupName)` while the setup step waits.
@@ -1156,7 +1160,10 @@ impl ServerCommandHandlerFactory {
                 let json = ffb_protocol::commands::server_command_team_setup_list::ServerCommandTeamSetupList::new(names)
                     .to_json_value()
                     .to_string();
-                self.session_manager.lock().unwrap().send_to(session_id, &json);
+                // Java sendTeamSetupList -> send(session, command, true).
+                let started = gs.get_game().is_some_and(|g| g.started.is_some());
+                crate::util::server_game_sync::send_session_logged(
+                    gs.debug_log.as_deref(), &self.session_manager.lock().unwrap(), session_id, &json, |_| started);
             }
         }
     }
@@ -1254,9 +1261,9 @@ impl ServerCommandHandlerFactory {
                         // below — see `ServerCommandHandlerFumbblTeamLoaded::handle_command`'s
                         // own doc comment for why it now takes an owned `Option<&Game>`
                         // instead of a `&GameCache` for exactly this reason.
-                        let game = {
+                        let (game, debug_log) = {
                             let gc = self.game_cache.lock().unwrap();
-                            gc.get_game_state_by_id(cmd.game_id).and_then(|gs| gs.get_game()).cloned()
+                            (gc.get_game_state_by_id(cmd.game_id).and_then(|gs| gs.get_game()).cloned(), gc.debug_log())
                         };
                         self.fumbbl_team_loaded_handler
                             .handle_command(
@@ -1268,6 +1275,7 @@ impl ServerCommandHandlerFactory {
                                 &db,
                                 &self.client_properties,
                                 Some(marker_ctx),
+                                debug_log.as_deref(),
                             )
                             .await;
                     }
@@ -1300,14 +1308,13 @@ impl ServerCommandHandlerFactory {
                 // handler reads the game from `game_cache` and both reads the session mode and
                 // sends the resulting markers via `session_manager`; both are held for the
                 // duration of this synchronous call (no `.await` in between).
-                let gc = self.game_cache.lock().unwrap();
-                let sm = self.session_manager.lock().unwrap();
+                let mut gc = self.game_cache.lock().unwrap();
                 self.apply_automated_player_markings_handler.handle_command(
                     &mut cmd.auto_marking_config,
                     cmd.game_id,
                     session_id,
-                    &gc,
-                    &sm,
+                    &mut gc,
+                    &self.session_manager,
                 );
             }
             AnyInternalServerCommand::CalculateAutomaticPlayerMarkings(mut cmd) => {
@@ -1315,6 +1322,7 @@ impl ServerCommandHandlerFactory {
                 // command carries the full `Game` and a real `AutoMarkingConfig`, so no
                 // `game_cache` lookup is needed — only `session_manager` (to send the computed
                 // markings back to the requesting session).
+                let debug_log = self.game_cache.lock().unwrap().debug_log();
                 let sm = self.session_manager.lock().unwrap();
                 self.calculate_automatic_player_markings_handler.handle_command(
                     &cmd.game,
@@ -1322,6 +1330,7 @@ impl ServerCommandHandlerFactory {
                     cmd.index,
                     session_id,
                     &sm,
+                    debug_log.as_deref(),
                 );
             }
             other => {
@@ -3073,7 +3082,7 @@ mod tests {
         )).await;
 
         let sent = rx.try_recv().expect("expected a real serverUpdateLocalPlayerMarkers message");
-        assert!(sent.contains("\"markers\":[]"));
+        assert!(sent.contains("\"playerMarkerArray\":[]") && sent.contains("serverUpdateLocalPlayerMarkers"), "{sent}");
     }
 
     #[tokio::test]
@@ -3319,7 +3328,9 @@ mod tests {
         factory.handle_command(ReceivedCommand::new_internal(AnyInternalServerCommand::CalculateAutomaticPlayerMarkings(cmd), 1)).await;
 
         let sent = rx.try_recv().expect("expected a markings message from the real handler");
-        assert!(sent.contains("\"index\":7"), "markings message should carry the index: {sent}");
+        // ServerCommandAutomaticPlayerMarkings.toJsonValue: SELECTED_INDEX.
+        assert!(sent.contains("\"selectedIndex\":7") && sent.contains("serverAutomaticPlayerMarkings"),
+            "markings message should carry the index: {sent}");
         assert!(sent.contains("\"B\""), "markings message should carry the Block marking: {sent}");
     }
 

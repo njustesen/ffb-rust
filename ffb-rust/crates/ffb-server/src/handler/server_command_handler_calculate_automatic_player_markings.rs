@@ -32,6 +32,7 @@ impl ServerCommandHandlerCalculateAutomaticPlayerMarkings {
         index: i32,
         session_id: SessionId,
         session_manager: &SessionManager,
+        debug_log: Option<&crate::debug_log::DebugLog>,
     ) -> bool {
         // Java: if (config.getMarkings().isEmpty()) config.getMarkings().addAll(AutoMarkingConfig.defaults(...));
         if config.get_markings().is_empty() {
@@ -41,7 +42,7 @@ impl ServerCommandHandlerCalculateAutomaticPlayerMarkings {
         let markings = self.handle_game(game, config);
 
         // Java: getServer().getCommunication().sendMarkings(receivedCommand.getSession(), index, markings);
-        send_markings(session_manager, session_id, index, &markings);
+        send_markings(debug_log, session_manager, session_id, index, &markings, game.started.is_some());
 
         true
     }
@@ -57,15 +58,23 @@ impl ServerCommandHandlerCalculateAutomaticPlayerMarkings {
     }
 }
 
-/// Java: `Communication.sendMarkings(Session, int, Map<String, String>)`.
-fn send_markings(session_manager: &SessionManager, session_id: SessionId, index: i32, markings: &HashMap<String, String>) {
-    let json = serde_json::json!({
-        "id": "internalCalculateAutomaticPlayerMarkings",
-        "index": index,
-        "markings": markings,
-    })
-    .to_string();
-    session_manager.send_to(session_id, &json);
+/// Java: `ServerCommunication.sendMarkings(Session, int, Map<String, String>)` (:616-618):
+/// `send(session, new ServerCommandAutomaticPlayerMarkings(index, markings), true)`. The
+/// command's own JSON (`netCommandId` serverAutomaticPlayerMarkings, `selectedIndex`); a
+/// hand-built `{"id": "internalCalculate..."}` object stood here before, which the Java client
+/// cannot decode.
+fn send_markings(
+    debug_log: Option<&crate::debug_log::DebugLog>,
+    session_manager: &SessionManager,
+    session_id: SessionId,
+    index: i32,
+    markings: &HashMap<String, String>,
+    game_started: bool,
+) {
+    let json = ffb_protocol::commands::server_command_automatic_player_markings::ServerCommandAutomaticPlayerMarkings::new(markings.clone(), index)
+        .to_json_value()
+        .to_string();
+    crate::util::server_game_sync::send_session_logged(debug_log, session_manager, session_id, &json, |_| game_started);
 }
 
 impl Default for ServerCommandHandlerCalculateAutomaticPlayerMarkings {
@@ -159,11 +168,13 @@ mod tests {
         let (tx, mut rx) = mpsc::unbounded_channel();
         sm.add_session(1, 100, "Spec".into(), ClientMode::SPECTATOR, false, vec![], tx);
 
-        assert!(h.handle_command(&game, &mut config, 3, 1, &sm));
+        assert!(h.handle_command(&game, &mut config, 3, 1, &sm, None));
         assert!(!config.get_markings().is_empty());
 
-        let sent = rx.try_recv().expect("expected a markings message");
-        assert!(sent.contains("\"index\":3"));
+        // ServerCommandAutomaticPlayerMarkings.toJsonValue, which the Java client decodes.
+        let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("expected a markings message")).unwrap();
+        assert_eq!(sent["netCommandId"], "serverAutomaticPlayerMarkings");
+        assert_eq!(sent["selectedIndex"], 3);
     }
 
     #[test]
@@ -176,7 +187,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         sm.add_session(1, 100, "Spec".into(), ClientMode::SPECTATOR, false, vec![], tx);
 
-        h.handle_command(&game, &mut config, 0, 1, &sm);
+        h.handle_command(&game, &mut config, 0, 1, &sm, None);
         assert_eq!(config.get_markings().len(), before_len);
     }
 }

@@ -28,7 +28,6 @@ use ffb_model::marking::sort_mode::SortMode;
 use ffb_model::model::game::Game;
 use ffb_model::model::CommonProperty;
 use ffb_model::model::ClientMode;
-use ffb_protocol::commands::server_command_game_state::ServerCommandGameState;
 use ffb_protocol::commands::server_command_join::ServerCommandJoin;
 use ffb_protocol::commands::server_command_status::ServerCommandStatus;
 use ffb_protocol::commands::server_command_user_settings::ServerCommandUserSettings;
@@ -97,6 +96,7 @@ pub async fn join_game_as_player_and_check_if_ready_to_start(
     db: &DbConnectionManager,
     client_properties: &[(String, String)],
     marker_ctx: Option<MarkerContext<'_>>,
+    debug_log: Option<&crate::debug_log::DebugLog>,
 ) -> bool {
     let team_away_id = &game.team_away.id;
     let team_home_id = &game.team_home.id;
@@ -104,7 +104,9 @@ pub async fn join_game_as_player_and_check_if_ready_to_start(
 
     if same_team {
         let status = ServerCommandStatus::new(ServerStatus::ErrorSameTeam, ServerStatus::ErrorSameTeam.message());
-        session_manager.lock().unwrap().send_to(session_id, &status.to_json_value().to_string());
+        // Java sendStatus(session, ..) -> send(Session[], command, true).
+        crate::util::server_game_sync::send_sessions_logged(
+            debug_log, &session_manager.lock().unwrap(), &[session_id], &status.to_json_value().to_string());
         return false;
     }
 
@@ -120,6 +122,8 @@ pub async fn join_game_as_player_and_check_if_ready_to_start(
         db,
         client_properties,
         marker_ctx,
+        debug_log,
+        game.started.is_some(),
     )
     .await;
 
@@ -143,6 +147,10 @@ pub async fn send_server_join(
     db: &DbConnectionManager,
     client_properties: &[(String, String)],
     marker_ctx: Option<MarkerContext<'_>>,
+    // Java getServer().getDebugLog() and `gameState.getGame().getStarted() != null`, for the
+    // logged sends (`send(.., true)`, DebugLog.logServerCommand).
+    debug_log: Option<&crate::debug_log::DebugLog>,
+    game_started: bool,
 ) -> usize {
     {
         let mut sm = session_manager.lock().unwrap();
@@ -173,16 +181,16 @@ pub async fn send_server_join(
         (player_list, visible_spectators)
     };
 
-    let settings_map = send_user_settings(session_manager, session_id, &coach, db, client_properties).await;
+    let settings_map = send_user_settings(session_manager, session_id, &coach, db, client_properties, debug_log, game_started).await;
 
     let silent_join = mode == ClientMode::SPECTATOR && account_properties.iter().any(|p| p == "ADMIN");
     if !silent_join {
         let join_command = ServerCommandJoin::new(coach.clone(), mode, player_list.clone(), visible_spectators, String::new());
         let json = join_command.to_json_value().to_string();
         let sm = session_manager.lock().unwrap();
-        for sid in sm.get_sessions_for_game_id(game_id) {
-            sm.send_to(sid, &json);
-        }
+        // Java sendJoin(Session[], ..) -> send(sessions, command, true).
+        let sessions = sm.get_sessions_for_game_id(game_id);
+        crate::util::server_game_sync::send_sessions_logged(debug_log, &sm, &sessions, &json);
     }
 
     if mode == ClientMode::SPECTATOR {
@@ -211,6 +219,8 @@ pub async fn send_user_settings(
     coach: &str,
     db: &DbConnectionManager,
     client_properties: &[(String, String)],
+    debug_log: Option<&crate::debug_log::DebugLog>,
+    game_started: bool,
 ) -> HashMap<CommonProperty, String> {
     let mut names: Vec<CommonProperty> = Vec::new();
     let mut values: Vec<String> = Vec::new();
@@ -254,7 +264,9 @@ pub async fn send_user_settings(
             command.add_user_setting(*name, value.clone());
         }
         let json = command.to_json_value().to_string();
-        session_manager.lock().unwrap().send_to(session_id, &json);
+        // Java sendUserSettings -> send(session, command, true).
+        crate::util::server_game_sync::send_session_logged(
+            debug_log, &session_manager.lock().unwrap(), session_id, &json, |_| game_started);
     }
 
     settings_map
@@ -306,18 +318,20 @@ pub async fn start_game(
         let sm = session_manager.lock().unwrap();
         let session_home = sm.get_session_of_home_coach(game_id);
         let session_away = sm.get_session_of_away_coach(game_id);
+        // Java sendStatus(session, ..) -> send(Session[], command, true).
+        let debug_log = game_state.debug_log.as_deref();
         if !sm.is_home_coach(game_id, &home_coach) {
             ownership_ok = false;
             if let Some(sid) = session_home {
                 let status = ServerCommandStatus::new(ServerStatus::ErrorNotYourTeam, ServerStatus::ErrorNotYourTeam.message());
-                sm.send_to(sid, &status.to_json_value().to_string());
+                crate::util::server_game_sync::send_sessions_logged(debug_log, &sm, &[sid], &status.to_json_value().to_string());
             }
         }
         if !sm.is_away_coach(game_id, &away_coach) {
             ownership_ok = false;
             if let Some(sid) = session_away {
                 let status = ServerCommandStatus::new(ServerStatus::ErrorNotYourTeam, ServerStatus::ErrorNotYourTeam.message());
-                sm.send_to(sid, &status.to_json_value().to_string());
+                crate::util::server_game_sync::send_sessions_logged(debug_log, &sm, &[sid], &status.to_json_value().to_string());
             }
         }
     }
@@ -485,7 +499,7 @@ mod tests {
         let (tx, mut rx) = mpsc::unbounded_channel();
         sm.lock().unwrap().add_session(1, 0, "Home".into(), ClientMode::PLAYER, true, vec![], tx.clone());
         let ready = join_game_as_player_and_check_if_ready_to_start(
-            &game, 1, &sm, 1, "Home".to_string(), true, vec![], tx, &db, &[], None,
+            &game, 1, &sm, 1, "Home".to_string(), true, vec![], tx, &db, &[], None, None,
         )
         .await;
         assert!(!ready);
@@ -500,7 +514,7 @@ mod tests {
         let db = DbConnectionManager::new();
         let (tx, mut rx) = mpsc::unbounded_channel();
         let ready = join_game_as_player_and_check_if_ready_to_start(
-            &game, 42, &sm, 1, "Home".to_string(), true, vec![], tx, &db, &[], None,
+            &game, 42, &sm, 1, "Home".to_string(), true, vec![], tx, &db, &[], None, None,
         )
         .await;
         // Only one player session registered so far -> not ready to start yet.
@@ -521,7 +535,7 @@ mod tests {
         }
         let (tx_home, mut rx_home) = mpsc::unbounded_channel();
         let count = send_server_join(
-            100, &sm, 1, "Home".to_string(), true, ClientMode::PLAYER, vec![], tx_home, &db, &[], None,
+            100, &sm, 1, "Home".to_string(), true, ClientMode::PLAYER, vec![], tx_home, &db, &[], None, None, false,
         )
         .await;
         assert_eq!(count, 2);
@@ -546,6 +560,8 @@ mod tests {
             &db,
             &[],
             None,
+            None,
+            false,
         )
         .await;
         assert_eq!(count, 0);
@@ -559,7 +575,7 @@ mod tests {
         sm.lock().unwrap().add_session(1, 100, "Coach".into(), ClientMode::PLAYER, true, vec![], tx);
         let db = DbConnectionManager::new();
         let client_properties = vec![("client.ping.interval".to_string(), "30".to_string())];
-        let settings = send_user_settings(&sm, 1, "Coach", &db, &client_properties).await;
+        let settings = send_user_settings(&sm, 1, "Coach", &db, &client_properties, None, false).await;
         assert_eq!(settings.get(&CommonProperty::CLIENT_PING_INTERVAL).map(String::as_str), Some("30"));
         let msg = rx.try_recv().expect("expected a ServerCommandUserSettings message");
         assert!(msg.contains("serverUserSettings"));
@@ -574,7 +590,7 @@ mod tests {
         }
         let db = DbConnectionManager::new();
         let client_properties = vec![("db.url".to_string(), "jdbc:...".to_string())];
-        let settings = send_user_settings(&sm, 1, "Coach", &db, &client_properties).await;
+        let settings = send_user_settings(&sm, 1, "Coach", &db, &client_properties, None, false).await;
         assert!(settings.is_empty());
         assert!(rx.try_recv().is_err(), "no settings means no broadcast");
     }
