@@ -572,9 +572,17 @@ impl CoverageReport {
 
 pub fn player_action_name(action: &PlayerAction) -> &'static str {
     match action {
-        PlayerAction::Move | PlayerAction::FoulMove | PlayerAction::GazeMove
-        | PlayerAction::KickTeamMateMove | PlayerAction::ThrowTeamMateMove
-        | PlayerAction::PuntMove | PlayerAction::PutridRegurgitationMove => "Move",
+        // The move-first declarations (FOUL_MOVE, GAZE_MOVE, TTM / KTM_MOVE, PUNT_MOVE) are NOT
+        // moves: since the GUI declarations went in (R4.2, 2026-12-02/03) StepInitSelecting
+        // reports the declaration as the *_MOVE action and no later activation names the action
+        // itself. Lumped with Move, `action Foul` read 0 in the cert16 view mirror (220 games)
+        // while the games fouled ~2.6 times each -- the BlitzMove / PassMove trap again.
+        PlayerAction::Move | PlayerAction::PutridRegurgitationMove => "Move",
+        PlayerAction::FoulMove => "Foul",
+        PlayerAction::GazeMove => "HypnoticGaze",
+        PlayerAction::ThrowTeamMateMove => "ThrowTeamMate",
+        PlayerAction::KickTeamMateMove => "KickTeamMate",
+        PlayerAction::PuntMove => "Punt",
         PlayerAction::Block | PlayerAction::PutridRegurgitationBlock
         | PlayerAction::KickEmBlock => "Block",
         // BlitzMove belongs HERE, not with Move. Java's StepInitSelecting :114 does
@@ -1061,6 +1069,19 @@ mod tests {
         assert_eq!(m.block_rolls.by_dice.get(&2), Some(&4));
     }
     use ffb_model::types::FieldCoordinate;
+
+    /// The move-first declarations count as their action, not as a Move (Java StepInitSelecting
+    /// reports FOUL_MOVE / GAZE_MOVE / TTM_MOVE / KTM_MOVE / PUNT_MOVE for the declaration and no
+    /// later activation names the action): `action Foul` read 0 in the cert16 view mirror.
+    #[test]
+    fn move_first_declarations_count_as_their_action() {
+        assert_eq!(player_action_name(&PlayerAction::FoulMove), "Foul");
+        assert_eq!(player_action_name(&PlayerAction::GazeMove), "HypnoticGaze");
+        assert_eq!(player_action_name(&PlayerAction::ThrowTeamMateMove), "ThrowTeamMate");
+        assert_eq!(player_action_name(&PlayerAction::KickTeamMateMove), "KickTeamMate");
+        assert_eq!(player_action_name(&PlayerAction::PuntMove), "Punt");
+        assert_eq!(player_action_name(&PlayerAction::Move), "Move");
+    }
 
     #[test]
     fn tally_prayer_roll_by_id() {
