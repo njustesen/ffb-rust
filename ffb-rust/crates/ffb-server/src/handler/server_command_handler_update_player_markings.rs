@@ -179,7 +179,7 @@ impl ServerCommandHandlerUpdatePlayerMarkings {
 /// First blanks the requesting side's text on every existing marker (Java re-adds each marker
 /// with `setHomeText("")`/`setAwayText("")` before applying fresh rows), then applies each
 /// `(player_id, text)` row that refers to a real player and has non-empty text.
-fn apply_player_markers(game: &mut Game, home_team: bool, rows: Vec<(String, String)>) {
+pub(crate) fn apply_player_markers(game: &mut Game, home_team: bool, rows: Vec<(String, String)>) {
     let existing: Vec<PlayerMarker> = game.field_model.get_player_markers().to_vec();
     for mut marker in existing {
         if home_team {

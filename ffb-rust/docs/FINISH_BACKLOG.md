@@ -117,8 +117,8 @@ window (`scripts/progress_window.py`); rewrite it when the task changes.
    12-06: `/gamestate/*` and `/backup/*` mounted (R5.5b2), R5.5b3 (one game status) closed.
    `/admin/backup` queues ServerRequestSaveReplay (12-06); R5.5b4 (DebugLog, forcelog,
    loglevel) closed; `/admin/logfile`; R5.7b5 (close as Java); R5.6a (request processor
-   runs); R5.6b (12-07). **Next concrete step:** R5.6c (the join's markings dispatch), then
-   the rest of R5.6; R5.5b5 command logging waits on a lock-safe "game
+   runs); R5.6b, R5.6c (12-07). **Next concrete step:** R5.6d (ServerMode, server URL
+   properties, handleInvalidTeam, the FUMBBL requests); R5.5b5 command logging waits on a lock-safe "game
    started" view (send sites hold the game cache).
 6. The GUI audit (`docs/GUI_COMMAND_AUDIT.md`): items 5, 6 (rest), 7, 9, 10, 11 are open.
 
@@ -1695,10 +1695,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     and queues the request through MarkerLoadingService with the game, session and the
     command's sort mode. Test: auto stores the config with sort mode NONE and dispatches the
     apply for the game; non-auto removes it.
-  - [ ] **R5.6c** the join's markings: `server_start_game.rs` (:177, :404) queues the
-    markings load with no dispatch (MarkerContext carries no game id / session manager), so a
-    joining coach's auto markings are loaded and dropped. Then handleInvalidTeam, ServerMode,
-    the FUMBBL requests, result upload.
+  - [x] **R5.6c The join's markings** (12-07). UtilServerStartGame queues a markings load for
+    a joining spectator (sendServerJoin :80-87) and for each coach at the start (startGame
+    :174-204) in both server modes; Rust queued them with no dispatch (loaded and dropped),
+    passed no MarkerContext at all on the standalone path (JoinApproved), and dropped the DB
+    rows of the non-auto branch. Now MarkerContext carries the dispatch channel and the
+    session manager, the load is applied for the spectator's / home / away coach's session,
+    JoinApproved passes the context (the factory's one processor, built before it), and the
+    non-auto branch puts the stored markers on the game (`apply_player_markers`, Java
+    DbPlayerMarkersQuery.execute(gameState, homeTeam)). Test: a queued join load stores the
+    session's auto marking and dispatches the apply from that session.
+  - [ ] **R5.6d** handleInvalidTeam, ServerMode, the FUMBBL requests, result upload; the
+    FUMBBL_PLAYER_MARKINGS / BACKUP_URL_LOAD URLs from server properties (empty today).
 - [ ] **R5.7 Replays and spectators.** `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:
   - [x] **R5.7a The game log and the in-game replay** (12-05). Nothing was ever added to a

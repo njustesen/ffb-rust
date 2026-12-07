@@ -261,6 +261,11 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&db_connection_manager),
             dispatch_tx.clone(),
         );
+        // Java's one `getServer().getRequestProcessor()`, started with the server (:247-248).
+        let markings_request_processor: Arc<Mutex<ServerRequestProcessor>> =
+            Arc::new(Mutex::new(ServerRequestProcessor::new()));
+        ServerRequestProcessor::start(&markings_request_processor);
+        let markings_http_client: Arc<dyn HttpClient + Send + Sync> = Arc::new(LazyReqwestHttpClient);
         let join_approved_handler = ServerCommandHandlerJoinApproved::new(
             Arc::clone(&game_cache),
             Arc::clone(&session_manager),
@@ -273,6 +278,8 @@ impl ServerCommandHandlerFactory {
                 Arc::clone(&session_manager),
                 Arc::clone(&replay_session_manager),
             ),
+            Arc::clone(&markings_request_processor),
+            Arc::clone(&markings_http_client),
         );
         let talk_handler = ServerCommandHandlerTalk::new(
             Arc::clone(&game_cache),
@@ -343,11 +350,6 @@ impl ServerCommandHandlerFactory {
         // above), so it defaults to empty — real HTTP calls built from it will simply fail
         // to fetch anything until that config is threaded through.
         let markings_url_template = String::new();
-        // Java's one `getServer().getRequestProcessor()`, started with the server (:247-248).
-        let markings_request_processor: Arc<Mutex<ServerRequestProcessor>> =
-            Arc::new(Mutex::new(ServerRequestProcessor::new()));
-        ServerRequestProcessor::start(&markings_request_processor);
-        let markings_http_client: Arc<dyn HttpClient + Send + Sync> = Arc::new(LazyReqwestHttpClient);
         let update_player_markings_handler = ServerCommandHandlerUpdatePlayerMarkings::new(
             Arc::clone(&db_connection_manager),
             Arc::clone(&markings_request_processor),
@@ -1214,6 +1216,8 @@ impl ServerCommandHandlerFactory {
                             request_processor: &self.markings_request_processor,
                             client: Arc::clone(&self.markings_http_client),
                             markings_url_template: "",
+                            dispatch_tx: self.communication_handle.sender(),
+                            session_manager: Arc::clone(&self.session_manager),
                         };
                         // `GameCache` holds `Box<dyn Step>` engine state that isn't `Sync`, so
                         // the lock is dropped (via this scoped clone) before the `.await`

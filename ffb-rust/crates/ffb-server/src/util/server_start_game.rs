@@ -57,6 +57,30 @@ pub struct MarkerContext<'a> {
     pub request_processor: &'a Arc<Mutex<ServerRequestProcessor>>,
     pub client: Arc<dyn HttpClient + Send + Sync>,
     pub markings_url_template: &'a str,
+    /// Java `getServer().getCommunication()` / `getSessionManager()` the queued
+    /// FumbblRequestLoadPlayerMarkings dispatches through and stores the auto marking on.
+    pub dispatch_tx: mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
+    pub session_manager: Arc<Mutex<SessionManager>>,
+}
+
+impl MarkerContext<'_> {
+    /// Java `new FumbblRequestLoadPlayerMarkings(gameState, session, sortMode)` on the request
+    /// processor (MarkerLoadingService's auto branch).
+    fn load_auto(&self, coach: String, sort_mode: SortMode, session_id: SessionId, game_id: i64) {
+        MarkerLoadingService::new().load_marker_auto(
+            self.request_processor,
+            Arc::clone(&self.client),
+            self.markings_url_template,
+            coach,
+            sort_mode,
+            Some(crate::util::marker_loading_service::MarkerDispatch {
+                dispatch_tx: self.dispatch_tx.clone(),
+                session_id,
+                game_id,
+                session_manager: Arc::clone(&self.session_manager),
+            }),
+        );
+    }
 }
 
 /// Java: `joinGameAsPlayerAndCheckIfReadyToStart(GameState, Session, String, boolean, List<String>)`.
@@ -170,18 +194,9 @@ pub async fn send_server_join(
             } else {
                 None
             };
+            // Java :80-87: the joining spectator's session.
             if let (Some(sort_mode), Some(ctx)) = (sort_mode, &marker_ctx) {
-                // `dispatch` is `None`: this call chain doesn't thread a
-                // `mpsc::UnboundedSender<ReceivedCommand>` through `MarkerContext` yet — see
-                // `MarkerDispatch`'s doc comment in `marker_loading_service.rs`.
-                MarkerLoadingService::new().load_marker_auto(
-                    ctx.request_processor,
-                    Arc::clone(&ctx.client),
-                    ctx.markings_url_template,
-                    coach.clone(),
-                    sort_mode,
-                    None,
-                );
+                ctx.load_auto(coach.clone(), sort_mode, session_id, game_id);
             }
         }
     }
@@ -348,7 +363,11 @@ pub async fn start_game(
     }
 
     if let Some(ctx) = marker_ctx {
-        let service = MarkerLoadingService::new();
+        // Java :174-204: per coach session, its marking setting, then loadMarker.
+        let (home_session, away_session) = {
+            let sm = session_manager.lock().unwrap();
+            (sm.get_session_of_home_coach(game_id), sm.get_session_of_away_coach(game_id))
+        };
         if db.pool_ready() {
             if let Ok(mut conn) = db.open_db_connection().await {
                 let mut query = DbUserSettingsQuery::new();
@@ -356,12 +375,12 @@ pub async fn start_game(
                 let _ = query.execute(&mut conn, &home_coach).await;
                 let (home_auto, home_sort) =
                     resolve_marking(query.get_setting_value(CommonProperty::SETTING_PLAYER_MARKING_TYPE.get_key()));
-                dispatch_marker_load(&service, &ctx, home_auto, home_sort, &home_coach, &mut conn, &home_coach_team_id(game_state)).await;
+                dispatch_marker_load(&ctx, game_state, home_session, true, home_auto, home_sort, &home_coach, &mut conn).await;
 
                 let _ = query.execute(&mut conn, &away_coach).await;
                 let (away_auto, away_sort) =
                     resolve_marking(query.get_setting_value(CommonProperty::SETTING_PLAYER_MARKING_TYPE.get_key()));
-                dispatch_marker_load(&service, &ctx, away_auto, away_sort, &away_coach, &mut conn, &away_coach_team_id(game_state)).await;
+                dispatch_marker_load(&ctx, game_state, away_session, false, away_auto, away_sort, &away_coach, &mut conn).await;
 
                 let _ = db.close_db_connection(conn).await;
             }
@@ -369,14 +388,6 @@ pub async fn start_game(
     }
 
     true
-}
-
-fn home_coach_team_id(game_state: &GameState) -> String {
-    game_state.get_game().map(|g| g.team_home.id.clone()).unwrap_or_default()
-}
-
-fn away_coach_team_id(game_state: &GameState) -> String {
-    game_state.get_game().map(|g| g.team_away.id.clone()).unwrap_or_default()
 }
 
 /// Java's per-coach `loadAuto`/`sortMode` derivation inside `startGame`, duplicated for
@@ -389,29 +400,37 @@ fn resolve_marking(setting_value: Option<&str>) -> (bool, Option<SortMode>) {
     }
 }
 
-/// Java: `loadingService.loadMarker(gameState, session, homeTeam, loadAuto, sortMode)`.
+/// Java: `loadingService.loadMarker(gameState, session, homeTeam, loadAuto, sortMode)`
+/// (MarkerLoadingService :13-23): auto queues the markings request for that session; else
+/// `DbPlayerMarkersQuery.execute(gameState, homeTeam)` puts the team's stored markers on the
+/// game.
+#[allow(clippy::too_many_arguments)]
 async fn dispatch_marker_load(
-    service: &MarkerLoadingService,
     ctx: &MarkerContext<'_>,
+    game_state: &mut GameState,
+    session: Option<SessionId>,
+    home_team: bool,
     auto: bool,
     sort_mode: Option<SortMode>,
     coach: &str,
     conn: &mut mysql_async::Conn,
-    team_id: &str,
 ) {
     if auto {
-        if let Some(sort_mode) = sort_mode {
-            service.load_marker_auto(
-                ctx.request_processor,
-                Arc::clone(&ctx.client),
-                ctx.markings_url_template,
-                coach.to_string(),
-                sort_mode,
-                None,
-            );
+        if let (Some(sort_mode), Some(session)) = (sort_mode, session) {
+            ctx.load_auto(coach.to_string(), sort_mode, session, game_state.get_id());
         }
-    } else if !team_id.is_empty() {
-        let _ = service.load_marker_from_db(conn, team_id).await;
+        return;
+    }
+    let team_id = game_state.get_game()
+        .map(|g| if home_team { g.team_home.id.clone() } else { g.team_away.id.clone() })
+        .unwrap_or_default();
+    if team_id.is_empty() {
+        return;
+    }
+    if let Ok(rows) = MarkerLoadingService::new().load_marker_from_db(conn, &team_id).await {
+        if let Some(game) = game_state.get_game_mut() {
+            crate::handler::server_command_handler_update_player_markings::apply_player_markers(game, home_team, rows);
+        }
     }
 }
 
@@ -657,10 +676,26 @@ mod tests {
         assert_eq!(resolve_marking(None), (false, None));
     }
 
+    /// Java sendServerJoin :80-87 / startGame :189, :203 -> MarkerLoadingService :14-15 ->
+    /// FumbblRequestLoadPlayerMarkings :25-37: the request queued for a session stores that
+    /// session's auto marking and dispatches ApplyAutomatedPlayerMarkings for the game, from it.
     #[test]
-    fn marker_context_construction_smoke_test() {
+    fn a_join_markings_load_is_applied_for_its_session() {
         let processor = Arc::new(Mutex::new(ServerRequestProcessor::new()));
         let client: Arc<dyn HttpClient + Send + Sync> = Arc::new(MockHttpClient { response: Ok("{}".to_string()) });
-        let _ctx = MarkerContext { request_processor: &processor, client, markings_url_template: "http://fumbbl/markings/$1" };
+        let (dispatch_tx, mut dispatch_rx) = mpsc::unbounded_channel();
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        let ctx = MarkerContext {
+            request_processor: &processor,
+            client,
+            markings_url_template: "http://fumbbl/markings/$1",
+            dispatch_tx,
+            session_manager: Arc::clone(&sm),
+        };
+        ctx.load_auto("Watcher".into(), SortMode::None, 7, 42);
+        processor.lock().unwrap().run().unwrap();
+        assert_eq!(sm.lock().unwrap().get_auto_marking(7).unwrap().get_sort_mode(), SortMode::None);
+        let received = dispatch_rx.try_recv().expect("ApplyAutomatedPlayerMarkings dispatched");
+        assert_eq!(received.session_id, 7);
     }
 }

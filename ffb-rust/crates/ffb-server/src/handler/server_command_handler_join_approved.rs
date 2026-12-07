@@ -37,9 +37,25 @@ pub struct ServerCommandHandlerJoinApproved {
     client_properties: Arc<Vec<(String, String)>>,
     /// Java: `getServer().getCommunication()` (closeOtherSessionWithThisCoach's `close`).
     communication: crate::net::server_communication::ServerCommunication,
+    /// Java `getServer().getRequestProcessor()` and the HTTP client of the markings requests
+    /// UtilServerStartGame queues (sendServerJoin :80-87, startGame :174-204).
+    request_processor: Arc<Mutex<crate::request::server_request_processor::ServerRequestProcessor>>,
+    markings_client: Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync>,
 }
 
 impl ServerCommandHandlerJoinApproved {
+    /// The markings context of UtilServerStartGame's loads. The FUMBBL_PLAYER_MARKINGS URL has
+    /// no server property yet (empty: the fetch fails and the empty config is applied, as
+    /// Java's catch does).
+    fn marker_ctx(&self) -> crate::util::server_start_game::MarkerContext<'_> {
+        crate::util::server_start_game::MarkerContext {
+            request_processor: &self.request_processor,
+            client: Arc::clone(&self.markings_client),
+            markings_url_template: "",
+            dispatch_tx: self.communication.sender(),
+            session_manager: Arc::clone(&self.session_manager),
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         game_cache: Arc<Mutex<GameCache>>,
@@ -49,8 +65,13 @@ impl ServerCommandHandlerJoinApproved {
         roster_cache: Arc<RosterCache>,
         client_properties: Arc<Vec<(String, String)>>,
         communication: crate::net::server_communication::ServerCommunication,
+        request_processor: Arc<Mutex<crate::request::server_request_processor::ServerRequestProcessor>>,
+        markings_client: Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync>,
     ) -> Self {
-        Self { game_cache, session_manager, db_connection_manager, team_cache, roster_cache, client_properties, communication }
+        Self {
+            game_cache, session_manager, db_connection_manager, team_cache, roster_cache, client_properties,
+            communication, request_processor, markings_client,
+        }
     }
 
     /// Java: `getId()` — returns `NetCommandId.INTERNAL_SERVER_JOIN_APPROVED`.
@@ -186,7 +207,7 @@ impl ServerCommandHandlerJoinApproved {
             sender,
             &db,
             &self.client_properties,
-            None,
+            Some(self.marker_ctx()),
         )
         .await;
 
@@ -321,7 +342,7 @@ impl ServerCommandHandlerJoinApproved {
             sender,
             &db,
             &self.client_properties,
-            None,
+            Some(self.marker_ctx()),
         )
         .await;
 
@@ -405,7 +426,7 @@ impl ServerCommandHandlerJoinApproved {
             sender,
             &db,
             &self.client_properties,
-            None,
+            Some(self.marker_ctx()),
         )
         .await;
 
@@ -476,7 +497,7 @@ impl ServerCommandHandlerJoinApproved {
                 let source = self.game_cache.lock().unwrap().die_source();
                 gs.start_joined_game_with_source(seed, source);
             }
-            let _ = start_game(gs, false, &self.session_manager, db, false, None).await;
+            let _ = start_game(gs, false, &self.session_manager, db, false, Some(self.marker_ctx())).await;
         }
         if let Some(gs) = taken {
             self.game_cache.lock().unwrap().add_game(gs);
@@ -560,7 +581,9 @@ mod tests {
         std::mem::forget(rx);
         let communication = crate::net::server_communication::ServerCommunication::from_parts(
             tx, Arc::clone(&sm), Arc::new(Mutex::new(crate::net::replay_session_manager::ReplaySessionManager::new())));
-        ServerCommandHandlerJoinApproved::new(gc, sm, db, tc, rc, cp, communication)
+        ServerCommandHandlerJoinApproved::new(gc, sm, db, tc, rc, cp, communication,
+            Arc::new(Mutex::new(crate::request::server_request_processor::ServerRequestProcessor::new())),
+            Arc::new(crate::request::fumbbl::util_fumbbl_request::MockHttpClient { response: Ok("{}".to_string()) }))
     }
 
     fn team(id: &str, coach: &str) -> Team {
