@@ -75,7 +75,10 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    id, as Java's steps read `getPlayerId()` (decode test).
 10. **No "is this the coach who may act" check** outside setup and Solid Defence.
 11. **Dropped fields, lower impact:** ~~`CLIENT_END_TURN.turnMode`~~ (fixed 2026-12-07: a
-    stale end turn is ignored in bb2020 / bb2025 StepInitSelecting, test), `CLIENT_FOUL.usingChainsaw`,
+    stale end turn is ignored in bb2020 / bb2025 StepInitSelecting, test), `CLIENT_FOUL.usingChainsaw`
+    (Java bb2020 / bb2025 StepInitFouling :97 overrides with the command's flag; Rust keeps the
+    step parameter; a GUI foul during FOUL_MOVE reaches it through StepInitMoving :192-197
+    `dispatchPlayerAction(FOUL)`, so the flag has to follow that path: 34 `Action::Foul` sites),
     `CLIENT_MOVE.ballAndChainRrSetting`, `CLIENT_USE_SKILL.neverUse`,
     ~~`CLIENT_USE_APOTHECARY.apothecaryType`~~ (fixed 2026-12-07: `Action::UseApothecary`
     carries an optional type, `None` from the agents; bb2025 StepApothecary keeps the coach's,
