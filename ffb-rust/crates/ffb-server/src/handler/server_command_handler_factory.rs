@@ -2135,6 +2135,37 @@ mod tests {
         assert!(matches!(r, Err(DecodeError::UnknownSkill(_))));
     }
 
+    /// The fields Java's steps read, carried into the engine's actions: StepFollowup
+    /// (`choiceFollowup`), StepHandOver (`catcherId`), StepFoul (`defenderId`), StepHypnoticGaze
+    /// (`victimId`), StepEndTurn argue the call (`playerIds`), StepBribes / inducement steps
+    /// (`inducementType`, `card`, `playerIds`), bb2025 StepTrickster (`choicePickUp`),
+    /// StepInitPunt (`puntToCrowd`), StepSelectBlitzTarget (`playerId`), StepBlockRoll
+    /// (CLIENT_USE_HATRED), any confirm dialog (CLIENT_CONFIRM).
+    #[test]
+    fn decode_carries_the_fields_java_steps_read() {
+        let d = |json: serde_json::Value| decode(json, TeamSide::Home).unwrap();
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientFollowupChoice", "choiceFollowup": true})),
+            Action::FollowUp { follow_up: true });
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientHandOver", "catcherId": "c"})),
+            Action::HandOff { receiver_id: "c".into() });
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientFoul", "defenderId": "d"})),
+            Action::Foul { target_id: "d".into() });
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientGaze", "victimId": "v"})),
+            Action::HypnoticGaze { target_id: "v".into() });
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientArgueTheCall", "playerIds": ["a", "b"]})),
+            Action::ArgueTheCall { player_ids: vec!["a".into(), "b".into()] });
+        assert!(matches!(d(serde_json::json!({"netCommandId": "clientUseInducement", "playerIds": ["p"]})),
+            Action::UseInducement { ref player_ids, .. } if player_ids == &vec!["p".to_string()]));
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientPickUpChoice", "choicePickUp": true})),
+            Action::PickUpChoice { pick_up: true });
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientPuntToCrowd", "puntToCrowd": true})),
+            Action::PuntToCrowd { punt_to_crowd: true });
+        assert_eq!(d(serde_json::json!({"netCommandId": "targetSelected", "playerId": "t"})),
+            Action::SelectPlayer { player_id: "t".into() });
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientUseHatred"})), Action::UseHatred);
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientConfirm"})), Action::Acknowledge);
+    }
+
     /// Java StepInitSelecting (bb2025 :313-316): an end turn for another turn mode is ignored
     /// there (not in bb2016, not without a turn mode, not in another step).
     #[test]
