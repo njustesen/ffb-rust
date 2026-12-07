@@ -2192,6 +2192,10 @@ mod tests {
         assert_eq!(d(serde_json::json!({"netCommandId": "clientUseConsummateReRollForBlock", "proIndex": 2})),
             Action::UseConsummateReRollForBlock { die_index: 2 });
         assert!(decode(serde_json::json!({"netCommandId": "clientUseConsummateReRollForBlock", "proIndex": -1}), TeamSide::Home).is_err());
+        // StepKickoffResultRoll CLIENT_KICK_OFF_RESULT_CHOICE: the chosen result (required).
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientKickOffResultChoice", "kickoffResult": "Blitz"})),
+            Action::KickOffResultChoice { result: ffb_model::enums::KickoffResult::Blitz });
+        assert!(decode(serde_json::json!({"netCommandId": "clientKickOffResultChoice"}), TeamSide::Home).is_err());
         // StepInitMoving CLIENT_MOVE: the path, mirrored from the away coach's view.
         let to = ffb_model::types::FieldCoordinate::new(5, 6);
         let mv = serde_json::json!({"netCommandId": "clientMove", "coordinateFrom": [4, 6], "coordinatesTo": [[5, 6]]});
