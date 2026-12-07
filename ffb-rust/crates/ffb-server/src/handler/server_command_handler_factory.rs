@@ -2198,6 +2198,12 @@ mod tests {
             "reRollSource": "Team Re-roll", "playerId": "t"})),
             Action::UseReRollForTarget { re_rolled_action: Some("block".into()),
                 re_roll_source: Some("Team Re-roll".into()), target_id: Some("t".into()) });
+        // StepBlockRollMultiple CLIENT_BLOCK_OR_RE_ROLL_CHOICE_FOR_TARGET: target (`playerId`),
+        // chosen die (`diceIndex`), Pro die, the dice to re-roll (`reRolledDice`).
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientBlockOrReRollChoiceForTarget", "playerId": "t",
+            "diceIndex": 2, "proIndex": 1, "reRolledDice": [0, 1]})),
+            Action::BlockOrReRollChoiceForTarget { target_id: "t".into(), selected_index: 2, pro_index: 1,
+                re_roll_source: None, any_dice_indexes: vec![0, 1] });
         // StepKickoffResultRoll CLIENT_KICK_OFF_RESULT_CHOICE: the chosen result (required).
         assert_eq!(d(serde_json::json!({"netCommandId": "clientKickOffResultChoice", "kickoffResult": "Blitz"})),
             Action::KickOffResultChoice { result: ffb_model::enums::KickoffResult::Blitz });
