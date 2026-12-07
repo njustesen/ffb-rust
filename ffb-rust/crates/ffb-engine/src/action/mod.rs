@@ -435,6 +435,11 @@ pub enum PlayerActionChoice {
     /// declared then answered with CLIENT_BLOCK(usingChainsaw) on an adjacent DOWNED opponent
     /// (KickEmBlockLogicModule). Rust folds the target into the declaration.
     KickEmBlock,
+    /// Java `ClientCommandActingPlayer(KICK_EM_BLITZ)` from the GUI: `PlayerAction.forceDispatch`
+    /// (:71) holds for it, so bb2025 StepInitSelecting (:128-133) dispatches KICK_EM_BLITZ at
+    /// once and StepEndSelecting (:384-391) pushes the BlitzMove sequence -- no blitz target
+    /// selection. Emitted by the server bridge only; the agents never offer it.
+    KickEmBlitz,
     /// Vicious Vines (bb2020+ star skill): Java PlayerAction.VICIOUS_VINES + CLIENT_BLOCK on an
     /// opponent TWO squares away (BlockLogicExtension). Rust folds the target in.
     ViciousVines,

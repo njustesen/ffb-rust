@@ -1830,7 +1830,10 @@ fn player_action_to_choice(action: PlayerAction) -> Option<PlayerActionChoice> {
         PlayerAction::KickEmBlock => Some(PlayerActionChoice::KickEmBlock),
 
         PlayerAction::Blitz | PlayerAction::BlitzSelect
-        | PlayerAction::PutridRegurgitationBlitz | PlayerAction::KickEmBlitz => Some(PlayerActionChoice::Blitz),
+        | PlayerAction::PutridRegurgitationBlitz => Some(PlayerActionChoice::Blitz),
+        // Java forceDispatch (PlayerAction :71): KICK_EM_BLITZ goes straight to the BlitzMove
+        // sequence, without the blitz target selection a plain Blitz declaration opens.
+        PlayerAction::KickEmBlitz => Some(PlayerActionChoice::KickEmBlitz),
         PlayerAction::StandUpBlitz => Some(PlayerActionChoice::StandUpBlitz),
 
         PlayerAction::Stab => Some(PlayerActionChoice::Stab),
@@ -2498,7 +2501,7 @@ mod tests {
             (PlayerAction::ThenIStartedBlastin, C::ThenIStartedBlastin),
             (PlayerAction::Stab, C::Stab),
             (PlayerAction::ProjectileVomit, C::ProjectileVomit),
-            (PlayerAction::KickEmBlitz, C::Blitz),
+            (PlayerAction::KickEmBlitz, C::KickEmBlitz),
         ] {
             assert_eq!(player_action_to_choice(wire), Some(choice), "{wire:?}");
         }

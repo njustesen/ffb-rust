@@ -513,6 +513,7 @@ fn choice_to_player_action(choice: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::PassMoveFired => PlayerAction::PassMove,
         PlayerActionChoice::ShotToNothing | PlayerActionChoice::ShotToNothingFired => PlayerAction::PassMove,
         PlayerActionChoice::KickEmBlock => PlayerAction::KickEmBlock,
+        PlayerActionChoice::KickEmBlitz => PlayerAction::KickEmBlitz,
         PlayerActionChoice::ViciousVines => PlayerAction::ViciousVines,
         PlayerActionChoice::Chomp => PlayerAction::Chomp,
         PlayerActionChoice::TheFlashingBlade => PlayerAction::TheFlashingBlade,

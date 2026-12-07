@@ -717,6 +717,8 @@ impl StepInitSelecting {
                 self.force_goto_on_dispatch = special_block || matches!(
                     player_action,
                     PlayerActionChoice::Block | PlayerActionChoice::Blitz
+                    // Java PlayerAction.forceDispatch (:71) includes KICK_EM_BLITZ (:128-133).
+                    | PlayerActionChoice::KickEmBlitz
                 );
                 // Java dispatch reads actingPlayer.getPlayerAction() (the DELEGATE) unless
                 // forceDispatch set the raw action; ALL_YOU_CAN_EAT therefore dispatches as
@@ -724,8 +726,14 @@ impl StepInitSelecting {
                 // A declared block alternative (STAB/CHAINSAW/PROJECTILE_VOMIT/BREATHE_FIRE) keeps
                 // that acting action, and its CLIENT_BLOCK — which Rust folds into this command —
                 // dispatches BLOCK (`StepInitSelecting:229-243`, no target selection state).
-                self.dispatch_player_action =
-                    if special_block { Some(PlayerAction::Block) } else { Some(pa.delegate().unwrap_or(pa)) };
+                self.dispatch_player_action = if special_block {
+                    Some(PlayerAction::Block)
+                } else if *player_action == PlayerActionChoice::KickEmBlitz {
+                    // forceDispatch: `fDispatchPlayerAction = playerAction` (the raw action).
+                    Some(PlayerAction::KickEmBlitz)
+                } else {
+                    Some(pa.delegate().unwrap_or(pa))
+                };
                 // A prone Blitz/Block declared with NO target: Java resolves the target BEFORE the
                 // stand-up (Blitz via SelectBlitzTarget; a plain Block reaches StepInitBlocking's
                 // no-defender branch), so a null-target block/blitz ends the turn with the player still
@@ -1494,6 +1502,7 @@ fn pac_to_player_action(pac: PlayerActionChoice) -> PlayerAction {
         PlayerActionChoice::ShotToNothing => PlayerAction::PassMove,
         PlayerActionChoice::ShotToNothingFired => PlayerAction::Pass,
         PlayerActionChoice::KickEmBlock => PlayerAction::KickEmBlock,
+        PlayerActionChoice::KickEmBlitz => PlayerAction::KickEmBlitz,
         PlayerActionChoice::ViciousVines => PlayerAction::ViciousVines,
         PlayerActionChoice::Chomp => PlayerAction::Chomp,
         PlayerActionChoice::TheFlashingBlade => PlayerAction::TheFlashingBlade,
@@ -2455,6 +2464,38 @@ mod tests {
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true))),
             "the CLIENT_BLOCK carries usingChainsaw, got {:?}", out.published);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "a1")));
+    }
+
+    /// Java StepInitSelecting :128-133 with PlayerAction.forceDispatch (:71) true for
+    /// KICK_EM_BLITZ: the GUI's ACTING_PLAYER(KICK_EM_BLITZ) keeps that acting action and
+    /// dispatches it raw (StepEndSelecting :384-391 pushes the BlitzMove sequence), not the
+    /// BLITZ_SELECT a plain Blitz declaration opens.
+    #[test]
+    fn kick_em_blitz_declaration_force_dispatches_kick_em_blitz() {
+        use ffb_model::enums::{PlayerType, PlayerGender, PlayerState, PS_STANDING, SkillId};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.team_home.players.push(Player {
+            id: "n1".into(), name: "N".into(), nr: 1, position_id: "pos".into(),
+            player_type: PlayerType::Star, gender: PlayerGender::Male,
+            movement: 6, strength: 2, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![SkillWithValue::new(SkillId::KickEmWhileTheyReDown)],
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("n1", FieldCoordinate::new(10, 7));
+        game.field_model.set_player_state("n1", PlayerState::new(PS_STANDING).change_active(true));
+        game.home_playing = true;
+        let mut step = StepInitSelecting::new("end".into());
+        step.handle_command(&Action::ActivatePlayer {
+            player_id: "n1".into(),
+            player_action: PlayerActionChoice::KickEmBlitz,
+            block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::KickEmBlitz));
+        assert_eq!(step.dispatch_player_action, Some(PlayerAction::KickEmBlitz));
+        assert!(step.force_goto_on_dispatch);
     }
 
     /// The SHOT_TO_NOTHING declaration is the client's ActingPlayer(PASS_MOVE) +
