@@ -75,7 +75,9 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
 11. **Dropped fields, lower impact:** ~~`CLIENT_END_TURN.turnMode`~~ (fixed 2026-12-07: a
     stale end turn is ignored in bb2020 / bb2025 StepInitSelecting, test), `CLIENT_FOUL.usingChainsaw`,
     `CLIENT_MOVE.ballAndChainRrSetting`, `CLIENT_USE_SKILL.neverUse`,
-    `CLIENT_USE_APOTHECARY.apothecaryType`, `CLIENT_APOTHECARY_CHOICE.playerId`,
+    `CLIENT_USE_APOTHECARY.apothecaryType` (bb2025 StepApothecary :151 keeps the coach's type;
+    the engine takes `dialog_apothecary_type(game)`, Java's fallback for a null type: needs an
+    optional field on `Action::UseApothecary`, 26 sites, `None` from the agents), `CLIENT_APOTHECARY_CHOICE.playerId`,
     `CLIENT_USE_RE_ROLL.reRolledAction`, bought stars / mercenaries, `CLIENT_CONFIRM` in
     `StepInitSelecting`.
 
