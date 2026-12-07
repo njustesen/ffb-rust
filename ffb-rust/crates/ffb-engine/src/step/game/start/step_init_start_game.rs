@@ -62,11 +62,21 @@ impl Step for StepInitStartGame {
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         let command_status = match action {
+            // Java :65-77: the coach's flag; with both set and no start date yet,
+            // `game.setStarted(new Date())`.
             Action::StartGame { home } => {
                 if *home {
                     self.started_home = true;
                 } else {
                     self.started_away = true;
+                }
+                if self.started_home && self.started_away && game.started.is_none() {
+                    let millis = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis())
+                        .unwrap_or(0);
+                    // Java writes the Date as `yyyy-MM-dd'T'HH:mm:ss.SSS` (UtilJson).
+                    game.started = Some(ffb_model::util::java_json::format_date_millis(millis as i64));
                 }
                 StepCommandStatus::ExecuteStep
             }
@@ -81,31 +91,21 @@ impl Step for StepInitStartGame {
 }
 
 impl StepInitStartGame {
-    /// Java: `executeStep()` — proceeds to `leave_step()` only once
-    /// `game.getStarted() != null`, i.e. once both coaches have sent
-    /// `CLIENT_START_GAME` (`fStartedHome && fStartedAway`). Otherwise the step
-    /// keeps waiting (`Continue`).
+    /// Java: `executeStep()` (:88-104) — leaves once `game.getStarted() != null` (set by the
+    /// second coach's CLIENT_START_GAME, or already set on a game loaded after its start);
+    /// otherwise the step keeps waiting (`Continue`). The FUMBBL-mode wait for
+    /// INTERNAL_SERVER_FUMBBL_GAME_CREATED (:94-99) belongs to FUMBBL mode, which the server does
+    /// not run (decision 2026-12-02).
     fn execute_step(&self, game: &mut Game) -> StepOutcome {
-        if self.started_home && self.started_away {
+        if game.started.is_some() {
             self.leave_step(game)
         } else {
             StepOutcome::cont()
         }
     }
 
-    /// Java: `leaveStep()` — sets the game active and advances to the next step.
-    /// Java sets `game.setStarted(new Date())` once both coaches have started
-    /// (`fStartedHome && fStartedAway && game.getStarted() == null`), which is the
-    /// same condition that reaches this point.
+    /// Java: `leaveStep()` (:106-138) — sets the game active and advances to the next step.
     fn leave_step(&self, game: &mut Game) -> StepOutcome {
-        if game.started.is_none() {
-            let millis = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0);
-            // Java writes the Date as `yyyy-MM-dd'T'HH:mm:ss.SSS` (UtilJson).
-            game.started = Some(ffb_model::util::java_json::format_date_millis(millis as i64));
-        }
         game.status = GameStatus::Active;
         StepOutcome::next()
     }
@@ -139,16 +139,25 @@ mod tests {
         assert_eq!(game.status, GameStatus::Starting);
     }
 
+    /// Java executeStep (:92) reads `game.getStarted()`, not the two coach flags: a game that
+    /// already has its start date (loaded after the start with this step on the stack) leaves
+    /// at once, and the flags alone without a date do not.
     #[test]
-    fn start_after_both_coaches_already_ready_sets_game_active_and_returns_next_step() {
+    fn start_leaves_for_a_game_with_a_start_date_and_not_on_the_flags_alone() {
+        let mut step = StepInitStartGame::new();
+        let mut game = make_game();
+        game.started = Some("2026-12-07T23:00:00.000".into());
+        let outcome = step.start(&mut game, &mut make_rng());
+        assert_eq!(outcome.action, StepAction::NextStep);
+        assert_eq!(game.status, GameStatus::Active);
+
         let mut step = StepInitStartGame::new();
         step.started_home = true;
         step.started_away = true;
         let mut game = make_game();
-        let mut rng = make_rng();
-        let outcome = step.start(&mut game, &mut rng);
-        assert_eq!(outcome.action, StepAction::NextStep);
-        assert_eq!(game.status, GameStatus::Active);
+        let outcome = step.start(&mut game, &mut make_rng());
+        assert_eq!(outcome.action, StepAction::Continue);
+        assert_eq!(game.status, GameStatus::Starting);
     }
 
     #[test]
