@@ -3224,4 +3224,5 @@ All server-side, each with tests from the Java class; workspace tests green at e
   `Action::UseSkill` (266 sites): left.
 - `gui_check.py --games 2` on the head (`771589b0a`, debug ffb-server, Java's server.ini now
   read): 2/2 games PASS (amazon v chaos, chaos dwarf v dwarf; no panic, no client exception,
-  nothing undecoded or unanswered).
+  nothing undecoded or unanswered); `--bots heuristic` 1/1 PASS (the bot path, end-game tail
+  from the bot loop).
