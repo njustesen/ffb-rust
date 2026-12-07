@@ -2455,6 +2455,46 @@ mod team_file_tests {
         assert_eq!(n, 6, "expected the 6 stat-increase squads");
     }
 
+    /// Java GameCache.updateRoster recomputes a team's value with UtilTeamValue.findTeamValue, which
+    /// adds each improvement's `Skill.getCost(player)`: +MA 30k (common); +ST 50k / 80k / 60k
+    /// (bb2016 / bb2020 / bb2025); +AG 40k (mixed bb2016, bb2020) / 30k (bb2025); +PA 30k (bb2020)
+    /// / 20k (bb2025); +AV 30k (bb2016) / 10k (mixed bb2020, bb2025). The Rust TeamResult value comes
+    /// from the squad file, so the file must carry it (cert17: all 6 squads 0/10 at step 1).
+    #[test]
+    fn stat_increase_squads_carry_the_java_team_value() {
+        let cost = |ed: &str, s: SkillId| -> i32 {
+            match (ed, s) {
+                (_, SkillId::MovementIncrease) => 30_000,
+                ("bb2016", SkillId::StrengthIncrease) => 50_000,
+                ("bb2020", SkillId::StrengthIncrease) => 80_000,
+                (_, SkillId::StrengthIncrease) => 60_000,
+                ("bb2025", SkillId::AgilityIncrease) => 30_000,
+                (_, SkillId::AgilityIncrease) => 40_000,
+                ("bb2020", SkillId::PassingIncrease) => 30_000,
+                (_, SkillId::PassingIncrease) => 20_000,
+                ("bb2016", SkillId::ArmourIncrease) => 30_000,
+                (_, SkillId::ArmourIncrease) => 10_000,
+                (_, other) => panic!("{other:?} is not a stat increase"),
+            }
+        };
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut n = 0;
+        for ed in ["bb2016", "bb2020", "bb2025"] {
+            for base in ["dwarf", "human"] {
+                let read = |p: std::path::PathBuf| -> serde_json::Value {
+                    serde_json::from_str(&std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p:?}: {e}"))).unwrap()
+                };
+                let st = read(data.join("teams_stats").join(ed).join(format!("team_{base}_st.json")));
+                let base_tv = read(data.join("teams").join(ed).join(format!("team_{base}.json")))["team_value"].as_i64().unwrap() as i32;
+                let team = make_team_from_file(&format!("{base}_st"), "home", ed).unwrap();
+                let added: i32 = team.players.iter().flat_map(|p| p.extra_skills.iter()).map(|s| cost(ed, s.skill_id)).sum();
+                assert_eq!(st["team_value"].as_i64().unwrap() as i32, base_tv + added, "{ed}/{base}_st");
+                n += 1;
+            }
+        }
+        assert_eq!(n, 6);
+    }
+
     #[test]
     fn all_hand_drafted_team_files_are_legal() {
         // All THREE editions. This used to iterate ["bb2016", "bb2025"], leaving every one of

@@ -37,6 +37,18 @@ PLAN = {
     ("bb2025", "dwarf"): {1: "+MA", 2: "+AG", 3: "+ST", 5: "+PA", 6: "+AV"},
 }
 STAT = {"+MA": "ma", "+ST": "st", "+AG": "ag", "+PA": "pa", "+AV": "av"}
+# Java `Skill.getCost(player)` of each improvement per edition, which UtilTeamValue.findTeamValue
+# adds to the team value (Java's GameCache.updateRoster recomputes the value when the team loads):
+# skill/common/MovementIncrease 30k; bb2016/StrengthIncrease 50k, bb2020/ 80k, bb2025/ 60k;
+# mixed/AgilityIncrease (bb2016, bb2020) 40k, bb2025/AgilityIncrease 30k; bb2020/PassingIncrease
+# 30k, bb2025/ 20k; bb2016/ArmourIncrease 30k, mixed/ArmourIncrease (bb2020, bb2025) 10k.
+# 2026-12-07: the squads copied the base team's value without these, so Rust's TeamResult value
+# (from this file) was 150k-190k below Java's -- the wider state hash (R2.1) showed it in cert17.
+COST = {
+    "bb2016": {"+MA": 30000, "+ST": 50000, "+AG": 40000, "+AV": 30000},
+    "bb2020": {"+MA": 30000, "+ST": 80000, "+AG": 40000, "+PA": 30000, "+AV": 10000},
+    "bb2025": {"+MA": 30000, "+ST": 60000, "+AG": 30000, "+PA": 20000, "+AV": 10000},
+}
 
 
 def legal(ed, pos, imp):
@@ -69,6 +81,7 @@ def build(ed, base, plan):
             raise SystemExit("%s %s nr %d (%s): %s is not legal" % (ed, base, pl["nr"], pl["position_id"], imp))
         pl["skills"] = [imp]
         pl["advancement"] = "characteristic"
+        team["team_value"] += COST[ed][imp]
         seen.add(pl["nr"])
     missing = set(plan) - seen
     if missing:

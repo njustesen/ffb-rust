@@ -38,6 +38,12 @@ def newest_source_mtime():
 def parse_line(line):
     m = re.search(r"seeds=(\d+)-(\d+)", line)
     seeds = (int(m.group(1)), int(m.group(2))) if m else None
+    # skill suite (sksweep.py results.txt): "<ed> <squad> parity=a/b reports=c/d rc=N seeds=S-E";
+    # the chain runs it at scale 1.0, coverage bias 0, a mirror of the squad.
+    sk = re.match(r"\s*(bb\d{4}) (\S+) parity=", line)
+    if sk:
+        return dict(home=sk.group(2), away=sk.group(2), edition=sk.group(1), scale="1.0",
+                    home_star=None, away_star=None, seeds=seeds, coverage_bias="0")
     head = line.split("#")[0].split("PARITY")[0].strip()
     stars = re.search(r"\[([^|\]]*)\|([^\]]*)\]", head)
     tokens = re.sub(r"\[.*?\]", "", head).split()
@@ -50,7 +56,7 @@ def parse_line(line):
         home = away = cell
     return dict(home=home, away=away, edition=edition, scale=scale,
                 home_star=stars.group(1) if stars else None, away_star=stars.group(2) if stars else None,
-                seeds=seeds)
+                seeds=seeds, coverage_bias=None)
 
 
 def main():
@@ -61,6 +67,9 @@ def main():
     ap.add_argument("--seeds", help="S-E, overrides the line's seeds")
     ap.add_argument("--jar", default="D:/ffb_star/bin/ffb-ai-cert17.jar")
     ap.add_argument("--drive-trace", action="store_true")
+    ap.add_argument("--state-trace", action="store_true",
+                    help="FFB_TRACE=1: every step's full state on both sides, ~0.5-1 GB per game; "
+                         "one seed only, delete the output after statediff_step.py")
     a = ap.parse_args()
 
     cell = parse_line(a.line)
@@ -74,6 +83,8 @@ def main():
         sys.exit("no seeds=S-E on the line; pass --seeds S-E")
     if seeds[1] < seeds[0] or seeds[1] - seeds[0] + 1 > MAX_SEEDS:
         sys.exit(f"refusing seeds {seeds[0]}-{seeds[1]}: at most {MAX_SEEDS} seeds per reproduction")
+    if a.state_trace and seeds[0] != seeds[1]:
+        sys.exit("--state-trace writes ~1 GB per game: pass --seeds S-S for one seed")
     if not os.path.exists(a.exe):
         sys.exit(f"no exe at {a.exe}")
     if not a.exe.replace("\\", "/").startswith("D:/ffb_star/bin/") and os.path.getmtime(a.exe) < newest_source_mtime():
@@ -87,6 +98,8 @@ def main():
         args += ["--away-star", cell["away_star"]]
     args += ["--edition", cell["edition"], "--tier", "3", "--seeds", f"{seeds[0]}-{seeds[1]}", "--no-abort",
              "--agent", "heuristic", "--heur-scale", cell["scale"], "--heur-classes", "all"]
+    if cell.get("coverage_bias") is not None:
+        args += ["--coverage-bias", cell["coverage_bias"]]
     out = a.out.replace("/", "\\")
     lines = [
         "@echo off",
@@ -98,6 +111,8 @@ def main():
     ]
     if a.drive_trace:
         lines.append("set FFB_DRIVE_TRACE=1")
+    if a.state_trace:
+        lines.append("set FFB_TRACE=1")
     lines.append(f'start "" /AFFINITY 7FF /B /WAIT {a.exe.replace("/", chr(92))} {" ".join(args)} '
                  f"> {out}\\out.log 2> {out}\\err.log")
     path = os.path.join(a.out, "run.cmd")
