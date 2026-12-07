@@ -2204,6 +2204,11 @@ mod tests {
             "diceIndex": 2, "proIndex": 1, "reRolledDice": [0, 1]})),
             Action::BlockOrReRollChoiceForTarget { target_id: "t".into(), selected_index: 2, pro_index: 1,
                 re_roll_source: None, any_dice_indexes: vec![0, 1] });
+        // StepApothecary CLIENT_APOTHECARY_CHOICE: the chosen player state (required) and serious
+        // injury (none here: the state after the apothecary's roll was kept).
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientApothecaryChoice", "playerId": "p", "playerState": 2})),
+            Action::ApothecaryChoice { player_state: 2, serious_injury: None });
+        assert!(decode(serde_json::json!({"netCommandId": "clientApothecaryChoice", "playerId": "p"}), TeamSide::Home).is_err());
         // StepInitSelecting CLIENT_SYNCHRONOUS_MULTI_BLOCK: the chosen targets; Java's initFrom
         // keeps at most two (`.limit(2)`).
         let target = |id: &str| ffb_model::model::block_target::BlockTarget::new(id, ffb_model::model::block_kind::BlockKind::BLOCK, None);

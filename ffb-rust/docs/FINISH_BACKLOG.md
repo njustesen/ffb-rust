@@ -1365,9 +1365,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   (`server_command_handler_factory.rs:1449`): SetBlockTargetSelection,
   UnsetBlockTargetSelection, ThrowKeg, UseFumblerooskie, UseTeamMatesWisdom, SkillSelection (Q4.2:
   two-command declarations). A server test names each decoded command (about 42 have none).
-  12-07: 30 of the 56 decode arms had no test naming them; 29 now do
-  (`decode_carries_the_fields_java_steps_read`, `decode_player_choice_by_mode`), leaving
-  ApothecaryChoice. Found on the way: since R5.6a the factory's processor runs, so the
+  12-07: 30 of the 56 decode arms had no test naming them; all 30 now do
+  (`decode_carries_the_fields_java_steps_read`, `decode_player_choice_by_mode`). Found on the way: since R5.6a the factory's processor runs, so the
   factory test that read `queue_len()` after a markings request raced the worker (one red
   in ~40 runs); it reads the accepted count (`added_count`) now.
   - [x] **R5.1a Multi-block target selection** (12-05). CLIENT_SET / UNSET_BLOCK_TARGET_SELECTION
