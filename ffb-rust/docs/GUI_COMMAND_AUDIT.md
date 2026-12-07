@@ -72,7 +72,8 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    INDOMITABLE / LORD_OF_CHAOS become `IndomitableChoice` / `LordOfChaosChoice` with the first
    id, as Java's steps read `getPlayerId()` (decode test).
 10. **No "is this the coach who may act" check** outside setup and Solid Defence.
-11. **Dropped fields, lower impact:** `CLIENT_END_TURN.turnMode`, `CLIENT_FOUL.usingChainsaw`,
+11. **Dropped fields, lower impact:** ~~`CLIENT_END_TURN.turnMode`~~ (fixed 2026-12-07: a
+    stale end turn is ignored in bb2020 / bb2025 StepInitSelecting, test), `CLIENT_FOUL.usingChainsaw`,
     `CLIENT_MOVE.ballAndChainRrSetting`, `CLIENT_USE_SKILL.neverUse`,
     `CLIENT_USE_APOTHECARY.apothecaryType`, `CLIENT_APOTHECARY_CHOICE.playerId`,
     `CLIENT_USE_RE_ROLL.reRolledAction`, bought stars / mercenaries, `CLIENT_CONFIRM` in

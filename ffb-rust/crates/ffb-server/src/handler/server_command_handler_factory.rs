@@ -924,6 +924,10 @@ impl ServerCommandHandlerFactory {
             },
             _ => None,
         };
+        let end_turn_mode = match &client_command {
+            AnyClientCommand::ClientEndTurn(e) => e.turn_mode,
+            _ => None,
+        };
         let decoded = decode_command(client_command, side);
 
         let mut gc = self.game_cache.lock().unwrap();
@@ -936,6 +940,10 @@ impl ServerCommandHandlerFactory {
         // menu actions `player_action_to_choice` has no declaration for (PASS, GAZE, PUNT, ...)
         // are legal here.
         let waiting_step = gs.driver.as_ref().and_then(|d| d.current_step_id());
+        if stale_end_turn(end_turn_mode, waiting_step, gs.get_game()) {
+            log::debug!("game {game_id}: end turn for {end_turn_mode:?} ignored (StepInitSelecting)");
+            return;
+        }
         let action = match acting_player_change(acting_player_command, waiting_step) {
             Some(a) => a,
             None => match decoded {
@@ -1406,6 +1414,21 @@ pub fn apply_block_target_selection(game: &mut ffb_model::model::game::Game, com
     }
     ffb_engine::util::server_util_block::ServerUtilBlock::update_dice_decorations(game);
     true
+}
+
+/// Java bb2020 / bb2025 `StepInitSelecting` CLIENT_END_TURN (bb2025 :313-316, bb2020
+/// :294-297): `turnMode != null && turnMode != game.getTurnMode()` ignores the command (an end
+/// turn sent for a turn mode that is over). bb2016's step has no such check, nor do the setup
+/// steps.
+fn stale_end_turn(
+    end_turn_mode: Option<ffb_model::enums::TurnMode>,
+    waiting_step: Option<ffb_engine::step::StepId>,
+    game: Option<&ffb_model::model::game::Game>,
+) -> bool {
+    let (Some(mode), Some(game)) = (end_turn_mode, game) else { return false };
+    waiting_step == Some(ffb_engine::step::StepId::InitSelecting)
+        && game.rules != ffb_model::enums::Rules::Bb2016
+        && mode != game.turn_mode
 }
 
 pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, DecodeError> {
@@ -2110,6 +2133,23 @@ mod tests {
             TeamSide::Home,
         );
         assert!(matches!(r, Err(DecodeError::UnknownSkill(_))));
+    }
+
+    /// Java StepInitSelecting (bb2025 :313-316): an end turn for another turn mode is ignored
+    /// there (not in bb2016, not without a turn mode, not in another step).
+    #[test]
+    fn a_stale_end_turn_is_ignored_in_init_selecting() {
+        use ffb_model::enums::{Rules, TurnMode};
+        use ffb_engine::step::StepId;
+        let mut game = ffb_model::model::game::Game::new(Default::default(), Default::default(), Rules::Bb2025);
+        game.turn_mode = TurnMode::Regular;
+        let sel = Some(StepId::InitSelecting);
+        assert!(stale_end_turn(Some(TurnMode::Blitz), sel, Some(&game)));
+        assert!(!stale_end_turn(Some(TurnMode::Regular), sel, Some(&game)));
+        assert!(!stale_end_turn(None, sel, Some(&game)));
+        assert!(!stale_end_turn(Some(TurnMode::Blitz), Some(StepId::Setup), Some(&game)));
+        game.rules = Rules::Bb2016;
+        assert!(!stale_end_turn(Some(TurnMode::Blitz), sel, Some(&game)));
     }
 
     /// Java StepDoubleStrength :81-89 and AbstractStepMultiple (LORD_OF_CHAOS) take
