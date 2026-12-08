@@ -32,11 +32,8 @@ RUST_B = ROOT / "crates/ffb-engine/src/skill_behaviour"
 
 # (behaviour class, kind, key) -> why it is not a difference / where it is tracked.
 KNOWN = {
-    ("PassBehaviour", "report", "REPORTMODIFIEDPASSRESULT"):
-        "R4.3: the canAddStrengthToPass offer on a Hail Mary Pass (getModifyingSkill) is not ported; "
-        "step_hail_mary_pass.rs says so at its two DEVIATION notes",
-    ("PassBehaviour", "report", "REPORTSKILLUSE"):
-        "R4.3: same thing, the ADD_STRENGTH_TO_ROLL report of the modifying skill on a bb2020 Hail Mary Pass",
+    # The Hail Mary modifying-skill offer (ReportModifiedPassResult, ADD_STRENGTH_TO_ROLL) was the
+    # one entry; ported in both editions 2026-12-08 (bb2020 calls the bb2025 file's helpers).
 }
 
 
