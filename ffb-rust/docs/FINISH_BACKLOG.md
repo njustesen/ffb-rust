@@ -2089,7 +2089,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
 
 ## R6 — Rules-level replay parity
 
-- [ ] **R6.0 Replays at model level on the head.** `scripts/replay_parity_check.py` was
+- [x] **R6.0 Replays at model level on the head.** **Closed 12-08 01:10:** `replay_parity_check.py`
+  DONE on the frozen cert18 jar (`ffb-ai-cert18.jar`) and the head's `ffb-replay-r60.exe`: both
+  engines process 2,224 / 2,224 replays completely, states identical 2,224 / 2,224, actions
+  identical 2,224 / 2,224 (`docs/replay_manifest.json` names run7 / rust7). Run as 3 Java + 3
+  Rust processes over hard-linked thirds of the corpus (~2h50m instead of ~8h50m sequential).
+  `scripts/replay_parity_check.py` was
   2,224 / 2,224 on 2026-11-24 and has not run since. It is one of the three tools of the test
   strategy and runs with the suites when the user approves a run.
 - [ ] **R6.1** `REPLAY_PARITY_PLAN.md` N1–N5 (Q5.1, Q5.2): Java follower, dice tape and decision

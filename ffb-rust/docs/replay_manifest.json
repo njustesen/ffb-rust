@@ -1,2 +1,2 @@
-{"java": {"tool": "D:/ffb_replay_parity/bin/ffb-ai-replay-o3.jar", "out": "D:/ffb_replay_parity/run6_java"},
- "rust": {"tool": "D:/ffb_replay_parity/bin/ffb-replay-o3b.exe", "out": "D:/ffb_replay_parity/rust6"}}
+{"java": {"tool": "D:/ffb_star/bin/ffb-ai-cert18.jar", "out": "D:/ffb_replay_parity/run7_java"},
+ "rust": {"tool": "D:/ffb_replay_parity/bin/ffb-replay-r60.exe", "out": "D:/ffb_replay_parity/rust7"}}
