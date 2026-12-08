@@ -1297,7 +1297,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   real one. 17 "Stub placeholder" step files and 32 re-export model files recorded in the tracker.
   From R4.3b: the Hail Mary offer of the modifying skill (PassBehaviour bb2020 / bb2025
   `showUseModifyingSkillDialog` / `getModifyingSkill`, ReportModifiedPassResult and the
-  ADD_STRENGTH_TO_ROLL skill use) is not ported (the DEVIATION notes in the Hail Mary body;
+  ADD_STRENGTH_TO_ROLL skill use) is not ported (**bb2025 ported 12-08 01:40**: the re-roll
+  block gated on usingModifyingSkill and its dialog-then-roll path :111-127, the modified roll
+  :132-144 with the stat in the report, the modification skill in the Pass-skill and team
+  re-roll dialogs :162-176, the re-offer after a re-rolled fumble :177-180; test; smoke 15/15,
+  elf + elf_sk bb2025 10/10; no star has both Strong Passing Game and Hail Mary Pass, so no
+  suite reaches it. bb2020 left) (the DEVIATION notes in the Hail Mary body;
   `check_skill_behaviours.py`'s 3 KNOWN entries); Take Root's cancel stubs `updateMoveSquares`.
   Done: tracker 0 ○, 0 ~, 0 dead twin outside the GUI; R4.1 allow-list empty.
   **Count 2026-12-05** (live code, before `#[cfg(test)]`): about 1,000 marker lines in 374 files

@@ -671,4 +671,30 @@ mod tests {
         // action PASS, as Java does, but with no source).
         assert!(step.re_roll_source.is_none());
     }
+
+    /// Java PassBehaviour(bb2025) :132-144: with usingModifyingSkill the stored die is kept,
+    /// ReportSkillUse(ADD_STRENGTH_TO_ROLL) is written, the pass is evaluated with Strong Passing
+    /// Game's ST modifier (so a modified 1 that was a fumble becomes a throw) and the skill is
+    /// marked used; the re-roll block (:111) is skipped.
+    #[test]
+    fn strong_passing_game_adds_strength_to_a_hail_mary_roll() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game_with_thrower(4);
+        game.team_home.players[0].starting_skills.push(SkillWithValue::new(SkillId::StrongPassingGame));
+        game.acting_player.player_id = Some("thrower".into());
+        game.thrower_action = Some(ffb_model::enums::PlayerAction::HailMaryPass);
+        let mut step = StepHailMaryPass::new("fail".into());
+        step.roll = 2;
+        step.minimum_roll = 6;
+        step.re_rolled_action = Some("PASS".into());
+        step.using_modifying_skill = Some(true);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(step.roll, 2, "the die is kept (:137-139)");
+        let reports = game.report_list.to_json_value().to_string();
+        assert!(reports.contains("addStrengthToRoll") || reports.contains("ADD_STRENGTH_TO_ROLL"), "{reports}");
+        assert!(game.acting_player.used_skills.contains(&SkillId::StrongPassingGame)
+            || game.team_home.players[0].used_skills.contains(&SkillId::StrongPassingGame));
+        // roll 2 - 3 (long bomb) + 3 (ST) = 2: not a fumble, the throw goes on.
+        assert_eq!(out.action, StepAction::NextStep, "{:?}", out.published);
+    }
 }

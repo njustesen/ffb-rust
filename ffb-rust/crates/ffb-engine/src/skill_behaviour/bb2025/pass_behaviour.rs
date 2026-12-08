@@ -24,6 +24,98 @@ use crate::step::framework::{Step, StepCommandStatus, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 
+/// The LONG_BOMB pass modifiers of the Hail Mary (Java's `PassModifierFactory.findModifiers`; Rust
+/// keeps the thrower's skill and card modifiers in their own finders).
+fn long_bomb_modifiers(game: &Game) -> Vec<ffb_mechanics::modifiers::PassModifier> {
+    let Some(t) = game.thrower_id.clone().and_then(|id| game.player(&id)).cloned() else { return Vec::new() };
+    let factory = PassModifierFactory::for_rules(game.rules);
+    let ctx = PassContext::new(game, &t, PassingDistance::LongBomb, false);
+    let mut modifiers: Vec<ffb_mechanics::modifiers::PassModifier> = factory.find_modifiers(&ctx)
+        .into_iter()
+        .map(|m| ffb_mechanics::modifiers::PassModifier::with_report(
+            m.get_name(), m.get_report_string(), m.get_modifier(), m.get_type()))
+        .collect();
+    modifiers.extend(factory.find_skill_modifiers(&ctx));
+    modifiers.extend(factory.find_card_modifiers(&ctx));
+    modifiers
+}
+
+/// Java `actingPlayer.statBasedModifier(canAddStrengthToPass)`: Strong Passing Game's
+/// StatBasedRollModifier (the player's ST) while the skill is unused, else null.
+fn unused_strength_pass_skill(game: &Game) -> Option<(SkillId, i32)> {
+    let pid = game.acting_player.player_id.as_deref()?;
+    let p = game.player(pid)?;
+    let skill = p.skill_id_with_property(NamedProperties::CAN_ADD_STRENGTH_TO_PASS)?;
+    if p.used_skills.contains(&skill) || game.acting_player.used_skills.contains(&skill) {
+        return None;
+    }
+    Some((skill, p.strength_with_modifiers() as i32))
+}
+
+fn stat_modifier(game: &Game, used: Option<(SkillId, i32)>) -> Option<ffb_mechanics::modifiers::stat_based_roll_modifier::StatBasedRollModifier> {
+    used.map(|(s, st)| ffb_mechanics::modifiers::stat_based_roll_modifier::StatBasedRollModifier::new(
+        s.category_and_name_for(game.rules).1, st))
+}
+
+/// `state.result` as Java holds it (the PassState result string the hook wrote).
+fn state_result(game: &Game) -> Option<ffb_mechanics::pass_result::PassResult> {
+    use ffb_mechanics::pass_result::PassResult as PR;
+    [PR::FUMBLE, PR::SAVED_FUMBLE, PR::WILDLY_INACCURATE, PR::INACCURATE, PR::ACCURATE]
+        .into_iter().find(|r| game.pass_result.as_deref() == Some(r.get_name()))
+}
+
+/// Java PassBehaviour(bb2025) `getModifyingSkill` (:235-248): when the thrower is the acting
+/// player and Strong Passing Game's stat modifier would change `state.result`, report
+/// `ReportModifiedPassResult(skill, modifiedResult)` and return the skill (the report is added
+/// even when the skill lookup is null, as in Java).
+fn modifying_skill(game: &mut Game, roll: i32, mods: &[ffb_mechanics::modifiers::PassModifier], is_bomb: bool) -> Option<SkillId> {
+    let thrower_id = game.thrower_id.clone()?;
+    if game.acting_player.player_id.as_deref() != Some(thrower_id.as_str()) {
+        return None;
+    }
+    let stat = stat_modifier(game, unused_strength_pass_skill(game));
+    let thrower = game.player(&thrower_id)?.clone();
+    let modified = crate::mechanic::pass_mechanic_for(game.rules)
+        .evaluate_pass(&thrower, roll, PassingDistance::LongBomb, mods, is_bomb, stat.as_ref());
+    if Some(modified) == state_result(game) {
+        return None;
+    }
+    let skill = thrower.skill_id_with_property(NamedProperties::CAN_ADD_STRENGTH_TO_PASS);
+    game.report_list.add(
+        ffb_model::report::mixed::report_modified_pass_result::ReportModifiedPassResult::new(
+            skill, modified.get_name().to_string()));
+    skill
+}
+
+/// Java `showUseModifyingSkillDialog` (:222-233): with no answer yet and a modifying skill,
+/// `DialogSkillUseParameter(throwerId, modifyingSkill, 0)` (no turn-timer stop) and wait.
+fn show_use_modifying_skill_dialog(
+    state: &StepHailMaryPassState, game: &mut Game, mods: &[ffb_mechanics::modifiers::PassModifier], is_bomb: bool,
+) -> Option<ffb_model::prompts::AgentPrompt> {
+    if state.using_modifying_skill.is_some() {
+        return None;
+    }
+    let skill = modifying_skill(game, state.roll, mods, is_bomb)?;
+    let thrower = game.thrower_id.clone();
+    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+        game,
+        ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+            ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                player_id: thrower.clone(),
+                skill: Some(skill),
+                minimum_roll: 0,
+                ..Default::default()
+            },
+        ),
+        false,
+    );
+    Some(ffb_model::prompts::AgentPrompt::SkillUse {
+        player_id: thrower.unwrap_or_default(),
+        skill_id: skill as u16,
+        skill_name: format!("{:?}", skill),
+    })
+}
+
 pub struct PassBehaviour;
 
 impl PassBehaviour {
@@ -102,21 +194,36 @@ impl StepHailMaryPassState {
         // unusable re-roll; a spent one rolls fresh and `step.setReRollSource(null)`, so the
         // second ReportPassRoll carries reRolled=false like the first (elf bb2025 seed 5).
         let mut do_roll = true;
-        if self.re_rolled_action.as_deref() == Some(REROLLED_ACTION_PASS) {
+        let bomb_action = game.thrower_action == Some(ffb_model::enums::PlayerAction::HailMaryBomb);
+        let hm_mods = long_bomb_modifiers(game);
+        // Java :111-127: the re-roll block only while Strong Passing Game is not in use.
+        if self.re_rolled_action.as_deref() == Some(REROLLED_ACTION_PASS) && self.using_modifying_skill != Some(true) {
             if let Some(source_name) = self.re_roll_source.clone() {
                 let thrower_id_for_reroll = game.thrower_id.clone().unwrap_or_default();
                 if use_reroll(game, &ReRollSource::new(source_name), &thrower_id_for_reroll, rng) {
                     self.roll = 0;
                     self.re_roll_source = None;
-                } else {
+                } else if self.using_modifying_skill.is_some()
+                    || show_use_modifying_skill_dialog(self, game, &hm_mods, bomb_action).is_none()
+                {
                     do_roll = false;
+                } else {
+                    // Java :117-121: the modifying-skill dialog was shown and `doRoll` stays true,
+                    // so the hook rolls a fresh die (`state.roll = rollSkill()`, :146).
+                    self.roll = 0;
                 }
             } else {
                 do_roll = false;
             }
         }
 
-        if self.roll == 0 {
+        let using_modifying = do_roll && self.using_modifying_skill == Some(true);
+        if using_modifying {
+            // Java :133-139: the minimum once, and the die only if there is none yet.
+            if self.roll == 0 {
+                self.roll = if self.minimum_roll > 0 { rng.d6() } else { 0 };
+            }
+        } else if self.roll == 0 {
             self.roll = rng.d6();
         }
 
@@ -132,7 +239,30 @@ impl StepHailMaryPassState {
         // (a Hail Mary always deviates); the minimum reported/offered to the reroll dialog is
         // Java :148's explicit `max(2, 2 + distance.mod2020 + sum(mods))`.
         let mut report_mods: Vec<String> = Vec::new();
-        let (raw_result, java_min) = {
+        let mut stat_used: Option<(SkillId, i32)> = None;
+        let (raw_result, java_min) = if using_modifying {
+            // Java :140-144: ReportSkillUse(ADD_STRENGTH_TO_ROLL), the stat-based modifier, the
+            // pass evaluated with it, the skill marked used; no ACCURATE -> INACCURATE (:149 is the
+            // other branch) and the minimum kept.
+            let thrower_id = game.thrower_id.clone().unwrap_or_default();
+            let skill = game.player(&thrower_id).and_then(|p| p.skill_id_with_property(NamedProperties::CAN_ADD_STRENGTH_TO_PASS));
+            if let Some(skill) = skill {
+                game.report_list.add(ffb_model::report::report_skill_use::ReportSkillUse::new(
+                    Some(thrower_id.clone()), skill, true, ffb_model::model::skill_use::SkillUse::ADD_STRENGTH_TO_ROLL));
+            }
+            stat_used = unused_strength_pass_skill(game);
+            let stat = stat_modifier(game, stat_used);
+            let result = match game.player(&thrower_id).cloned() {
+                Some(t) => crate::mechanic::pass_mechanic_for(game.rules)
+                    .evaluate_pass(&t, self.roll, PassingDistance::LongBomb, &hm_mods, bomb_action, stat.as_ref()),
+                None => ffb_mechanics::pass_result::PassResult::FUMBLE,
+            };
+            if let Some(skill) = skill {
+                crate::step::util_server_steps::mark_skill_used(game, &thrower_id, skill);
+            }
+            report_mods = hm_mods.iter().map(|m| m.get_name().to_string()).collect();
+            (result, self.minimum_roll)
+        } else {
             let thrower = game.thrower_id.clone().and_then(|id| game.player(&id)).cloned();
             match thrower {
                 Some(t) => {
@@ -184,7 +314,7 @@ impl StepHailMaryPassState {
         game.pass_thrower_coordinate = game.thrower_id.as_deref().and_then(|id| game.field_model.player_coordinate(id));
         if do_roll {
             use ffb_mechanics::pass_result::PassResult as PR;
-            let state_result = if raw_result == PR::ACCURATE { PR::INACCURATE } else { raw_result };
+            let state_result = if !using_modifying && raw_result == PR::ACCURATE { PR::INACCURATE } else { raw_result };
             // Java :152 `passState.setResult(state.result)` (R5.4d2).
             game.pass_result = Some(state_result.get_name().to_string());
             let re_rolled = self.re_rolled_action.as_deref() == Some(REROLLED_ACTION_PASS)
@@ -201,9 +331,10 @@ impl StepHailMaryPassState {
                 },
                 rerolled: re_rolled,
             });
-            game.report_list.add(ReportPassRoll::new(
+            let mut report = ReportPassRoll::new(
                 game.thrower_id.clone(),
-                state_result == PR::INACCURATE, // Java: ACCURATE || (hailMary && INACCURATE)
+                // Java ReportPassRoll: ACCURATE || (hailMary && INACCURATE)
+                matches!(state_result, PR::ACCURATE | PR::INACCURATE),
                 self.roll,
                 self.minimum_roll,
                 re_rolled,
@@ -213,7 +344,11 @@ impl StepHailMaryPassState {
                 Some(state_result.get_name().to_string()),
                 true,
                 None,
-            ));
+            );
+            if let Some((skill, st)) = stat_used {
+                report = report.with_stat_value(skill.category_and_name_for(game.rules).1.to_string(), st);
+            }
+            game.report_list.add(report);
         }
 
         // Java PassBehaviour :159-176 — fumble reroll cascade: the pass-skill re-roll is a
@@ -231,6 +366,9 @@ impl StepHailMaryPassState {
         let raw_saved = raw_result == ffb_mechanics::pass_result::PassResult::SAVED_FUMBLE;
         if is_fumble && self.re_rolled_action.is_none() {
             self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
+            // Java :162: `getModifyingSkill(...)` (its ReportModifiedPassResult is a side effect),
+            // offered with the Pass-skill and the team re-roll dialogs below.
+            let modification = modifying_skill(game, self.roll, &hm_mods, bomb_action);
             if !self.pass_skill_used {
                 if let Some(source) = crate::step::abstract_step_with_re_roll::find_skill_reroll_source(game, REROLLED_ACTION_PASS) {
                     // Java: state.passSkillUsed = true; showDialog(DialogSkillUseParameter(
@@ -241,8 +379,6 @@ impl StepHailMaryPassState {
                     let skill_id = ffb_model::enums::SkillId::from_class_name(&source.name)
                         .unwrap_or(ffb_model::enums::SkillId::Pass);
                     // Java: showDialog(..., actingTeam.hasPlayer(game.getThrower()))
-                    // DEVIATION: modificationSkill is None -- Java's getModifyingSkill adds a
-                    // ReportModifiedPassResult (a side effect) and this step does not port it.
                     let thrower = game.thrower_id.clone();
                     let stop = thrower.as_deref().map(|t| if game.home_playing {
                         game.team_home.has_player(t)
@@ -257,6 +393,7 @@ impl StepHailMaryPassState {
                                 player_id: thrower,
                                 skill: Some(skill_id),
                                 minimum_roll,
+                                modifying_skill: modification,
                                 ..Default::default()
                             },
                         ),
@@ -271,12 +408,33 @@ impl StepHailMaryPassState {
                     ), roll_event);
                 }
             }
-            // Java bb2025 PassBehaviour: askForReRollIfAvailable(gameState, actingPlayer, PASS,
-            // minimumRoll, false, modificationSkill) -- `fumble` only feeds the dialog.
-            // DEVIATION: modificationSkill not ported here (see the pass-skill dialog above).
-            if let Some(prompt) = ask_for_reroll_if_available(game, REROLLED_ACTION_PASS, self.minimum_roll, false) {
+            // Java bb2025 PassBehaviour :173-174: askForReRollIfAvailable(gameState, actingPlayer,
+            // PASS, minimumRoll, false, modificationSkill) -- `fumble` only feeds the dialog. With a
+            // modification skill the re-roll properties dialog carries it, and it is offered even
+            // without a team re-roll (the StepPass handling of the same call).
+            let mut prompt = ask_for_reroll_if_available(game, REROLLED_ACTION_PASS, self.minimum_roll, false);
+            if prompt.is_none() && modification.is_some() {
+                let team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+                prompt = Some(ffb_model::prompts::AgentPrompt::ReRollOffer {
+                    source: ReRollSource::new("TRR"),
+                    action: REROLLED_ACTION_PASS.to_owned(),
+                    re_roll_skill: None, team_re_roll_option: true,
+                    team_id,
+                });
+            }
+            if prompt.is_some() && modification.is_some() {
+                let acting = game.acting_player.player_id.clone();
+                crate::step::util_server_re_roll::show_re_roll_properties_dialog(
+                    game, acting.as_deref(), REROLLED_ACTION_PASS, self.minimum_roll, false, None, modification, Vec::new());
+            }
+            if let Some(prompt) = prompt {
                 self.re_rolled_action = Some(REROLLED_ACTION_PASS.into());
                 self.re_roll_source = Some("TRR".into());
+                return with_roll_event(StepOutcome::cont().with_prompt(prompt), roll_event);
+            }
+        } else if do_roll && is_fumble && self.using_modifying_skill.is_none() {
+            // Java :177-180: a re-rolled pass that fumbles again offers the modifying skill.
+            if let Some(prompt) = show_use_modifying_skill_dialog(self, game, &hm_mods, bomb_action) {
                 return with_roll_event(StepOutcome::cont().with_prompt(prompt), roll_event);
             }
         }
