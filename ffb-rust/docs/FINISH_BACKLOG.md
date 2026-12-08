@@ -1375,7 +1375,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     registered, the bb2025 class runs the same body, `3255a8674`); bb2025 stat_increase needed
     nothing: Java's classes register only player modifiers, which Rust registers.
 
-- [~] **R4.4 Live BB2025 stubs** *(verify each; header comments are known to be stale)*.
+- [x] **R4.4 Live BB2025 stubs** (closed 12-08: the last entries checked -- the blitz-turn
+  timer is ported (bb2025 StepBlitzTurn :73/:75 = step_blitz_turn.rs :87/:89); `skill.rs`'s
+  modifier "placeholders" are names by design (the types live in ffb-mechanics, which depends on
+  ffb-model; the engine resolves modifiers by SkillId; the struct is the Rust client's), comment
+  corrected; `InjuryTypeServerFactory` is `injury::make_injury_type`; InjuryContext's size gap is
+  getters / setters as public fields plus read_json / write_json for initFrom / toJsonValue;
+  ZappedPlayer is the replay-only known gap owned by R6) *(verify each; header comments are known to be stale)*.
   **2026-12-05 (`0c3e6235e`):** verified in code. Real: the bb2025 StepSetup /
   ApplyKickoffResult / BlitzTurn used the mixed SetupMechanic (fixed, with a Team Captain test).
   Stale notes only (corrected): DispatchScatterPlayer, EndScatterPlayer, StepSwoop, StepTakeRoot

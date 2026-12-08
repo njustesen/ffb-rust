@@ -1,15 +1,17 @@
 /// 1:1 translation of com.fumbbl.ffb.model.skill.Skill.
 ///
 /// Java `Skill` is abstract; Rust uses a concrete struct with the same fields.
-/// Types for modifiers (PassModifier, DodgeModifier, etc.) are stubbed as `String`
-/// until those crates are ported.
+/// The modifier lists hold modifier NAMES: the modifier types live in `ffb-mechanics`, which
+/// depends on this crate (not the reverse), and the engine resolves a skill's modifiers by
+/// `SkillId` there (`find_skill_modifiers`, the mechanics' modifier factories). This struct is the
+/// Rust client's view of a skill (R4.4 / R4.6c, checked 12-08).
 use std::collections::HashMap;
 use crate::enums::{SkillCategory, SkillUsageType, DeclareCondition, ReRollSource};
 use crate::model::re_rolled_action::ReRolledAction;
 use crate::model::property::i_skill_property::ISkillProperty;
 use crate::model::skill::skill_value_evaluator::SkillValueEvaluator;
 
-// TODO: replace with proper types when modifier crates are ported
+// Modifier names (see the header: the types are in ffb-mechanics, keyed by SkillId).
 pub type PassModifier = String;
 pub type PickupModifier = String;
 pub type DodgeModifier = String;
@@ -24,9 +26,9 @@ pub type GoForItModifier = String;
 pub type RightStuffModifier = String;
 pub type CasualtyModifier = String;
 pub type PlayerModifierType = String;
-/// TODO: replace with proper TemporaryEnhancements type
+/// The enhancement's name; the live enhancements are `Player` temporary skills / modifiers.
 pub type TemporaryEnhancements = String;
-/// TODO: replace with proper StatBasedRollModifierFactory type
+/// The factory's name; the live factories are in ffb-mechanics.
 pub type StatBasedRollModifierFactory = String;
 
 /// Boxed skill property (Java `ISkillProperty`).
