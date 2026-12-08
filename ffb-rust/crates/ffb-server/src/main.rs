@@ -32,7 +32,7 @@ async fn main() {
         .unwrap_or_else(|| "0.0.0.0:22222".parse().unwrap());
 
     // Java `ServerMode.fromArguments(args)` (:309). Java prints its usage without a mode; the
-    // Rust server serves standalone (FUMBBL mode is not ported) when none is given.
+    // Rust server serves standalone when none is given (`fumbbl` selects FUMBBL mode, R5.6).
     let mode_args: Vec<&str> = filter.get_filtered_args().iter().map(|s| s.as_str()).collect();
     let mode = ffb_engine::server_mode::ServerMode::from_arguments(&mode_args)
         .unwrap_or(ffb_engine::server_mode::ServerMode::Standalone);

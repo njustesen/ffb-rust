@@ -1939,8 +1939,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     loglevel the request processor (R5.6) and a debug log, redeploy and shutdown the process;
     `/gamestate/*` and `/backup/*` mounted; ~~`ClearCache`~~ (12-07: Java has no handler and
     no sender for it, a dead class there; nothing to port), `FumbblGameCreated` (consumed only
-    by StepInitStartGame's FUMBBL-mode branch :61/:94-99; FUMBBL mode is out of the server's
-    scope, so it stays unrouted; the step's start gate itself was ported 1:1 on the way).
+    by StepInitStartGame's FUMBBL-mode branch :61/:94-99; it waits for that branch, R5.6 --
+    FUMBBL mode IS in scope by the 2026-12-02 decision, the earlier "out of scope" here was
+    wrong; the step's start gate itself was ported 1:1 on the way).
     12-06: `/gamestate/*` mounted (GET challenge / get / reset, POST set): get answers the game
     state JSON (cache, else UtilBackup file / DB) with Java's includeLog (bool or log limit),
     reset is the full `GameStateService.resetStepStack` (stack cleared, the edition's Select
@@ -2115,6 +2116,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     StepEndGame's server tail (:58-65: a non-test game queues ServerRequestSaveReplay in
     standalone, FumbblRequestUploadResults in FUMBBL mode) and StepEndTurn's
     FumbblRequestUpdateGamestate; handleInvalidTeam, the FUMBBL requests, result upload.
+    **12-08 evening:** the password challenge follows the server mode (it was built with FUMBBL
+    mode hard-coded off): `password_challenge_handler_for` reads the mode at the command, as Java
+    :31, and in FUMBBL mode fetches from fumbbl.auth.challenge; test. All 17 Java FUMBBL request
+    classes have their Rust file; what is left is wiring each FUMBBL-mode branch to them.
 - [x] **R5.7 Replays and spectators.** (closed 12-08: sub-items a, b1-b5 and b all done; the
   last one leaves nothing outside FUMBBL mode, R5.6.) `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:

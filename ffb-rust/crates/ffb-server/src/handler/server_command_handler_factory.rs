@@ -318,8 +318,8 @@ impl ServerCommandHandlerFactory {
             request_version_client_properties,
             false,
         );
-        // The Rust server runs Java's `ServerMode.STANDALONE` only (no FUMBBL auth backend),
-        // so the challenge is always null, exactly as Java's standalone branch sends it.
+        // The standalone handler (challenge null, Java's standalone branch); the dispatch builds
+        // the FUMBBL-mode one when the server runs in FUMBBL mode.
         let password_challenge_handler =
             ServerCommandHandlerPasswordChallenge::with_fumbbl_mode(Arc::clone(&session_manager), false);
 
@@ -696,7 +696,15 @@ impl ServerCommandHandlerFactory {
             }
             AnyClientCommand::ClientPasswordChallenge(cmd) => {
                 let cmd = cmd.clone();
-                let handler = self.password_challenge_handler.clone();
+                // Java reads `getServer().getMode()` when the command arrives (the mode is set
+                // after the factory is built); in FUMBBL mode the challenge comes from
+                // ServerUrlProperty.FUMBBL_AUTH_CHALLENGE (R5.6d).
+                let (mode, properties) = {
+                    let gc = self.game_cache.lock().unwrap();
+                    (gc.mode(), gc.properties())
+                };
+                let handler = password_challenge_handler_for(mode, &properties,
+                    &self.session_manager, &self.password_challenge_handler);
                 // `ReqwestHttpClient` wraps `reqwest::blocking::Client`; building/dropping one
                 // from inside a live tokio runtime context panics ("Cannot drop a runtime in a
                 // context where blocking is not allowed"), so the whole synchronous handler
@@ -1389,6 +1397,24 @@ pub fn blitz_declaration(action: Action, blitz_move: bool, no_target_selected: b
             if blitz_move && no_target_selected =>
             Action::ActivatePlayer { player_id, player_action: PlayerActionChoice::Blitz, block_defender_id },
         other => other,
+    }
+}
+
+/// Java ServerCommandHandlerPasswordChallenge :31: `ServerMode.FUMBBL == getServer().getMode()`
+/// asks FUMBBL for the challenge (ServerUrlProperty.FUMBBL_AUTH_CHALLENGE); otherwise the
+/// standalone handler sends a null challenge. R5.6d.
+pub fn password_challenge_handler_for(
+    mode: Option<ffb_engine::server_mode::ServerMode>,
+    properties: &HashMap<String, String>,
+    session_manager: &Arc<Mutex<SessionManager>>,
+    standalone: &ServerCommandHandlerPasswordChallenge,
+) -> ServerCommandHandlerPasswordChallenge {
+    if mode == Some(ffb_engine::server_mode::ServerMode::Fumbbl) {
+        ServerCommandHandlerPasswordChallenge::with_challenge_url_template(
+            Arc::clone(session_manager), true,
+            crate::util::server_url_property::ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(properties))
+    } else {
+        standalone.clone()
     }
 }
 
@@ -2185,6 +2211,28 @@ mod tests {
         assert!(acting_player_change(cmd(), None).is_none());
         // a deselect (no player id) is not a change of action
         assert!(acting_player_change(None, Some(StepId::InitMoving)).is_none());
+    }
+
+    /// R5.6d. Java ServerCommandHandlerPasswordChallenge :31 asks FUMBBL only in FUMBBL mode: the
+    /// handler built for FUMBBL mode fetches the challenge from fumbbl.auth.challenge, the
+    /// standalone one sends null.
+    #[test]
+    fn the_password_challenge_follows_the_server_mode() {
+        use ffb_protocol::commands::client_command_password_challenge::ClientCommandPasswordChallenge;
+        use crate::request::fumbbl::util_fumbbl_request::MockHttpClient;
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, 100, "Coach".into(), ffb_model::model::ClientMode::PLAYER, true, vec![], tx);
+        let standalone = ServerCommandHandlerPasswordChallenge::with_fumbbl_mode(Arc::clone(&sm), false);
+        let client = MockHttpClient { response: Ok("<challenge>abc123</challenge>".to_string()) };
+        let cmd = ClientCommandPasswordChallenge::with_coach("Coach");
+        let props: HashMap<String, String> = HashMap::new();
+        let fumbbl = password_challenge_handler_for(Some(ffb_engine::server_mode::ServerMode::Fumbbl), &props, &sm, &standalone);
+        fumbbl.handle_command(&cmd, 1, &client);
+        assert!(rx.try_recv().unwrap().contains("abc123"), "FUMBBL mode asks FUMBBL");
+        let plain = password_challenge_handler_for(Some(ffb_engine::server_mode::ServerMode::Standalone), &props, &sm, &standalone);
+        plain.handle_command(&cmd, 1, &client);
+        assert!(rx.try_recv().unwrap().contains("\"challenge\":null"), "standalone sends null");
     }
 
     /// GUI audit item 5: while StepInitSelecting waits, a parking declaration (Java :107-142, not
