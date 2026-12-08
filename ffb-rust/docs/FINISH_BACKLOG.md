@@ -33,8 +33,13 @@ class. If the audit was wrong, close the item with the evidence.
 **Update 2026-12-08 07:00:** partial cert19 (mirror, skill, star on head `d0850a323`) ended:
 mirror 330 / 330, skill 115 / 116, star 4,010 / 4,012; all three reds latent and fixed on the
 head (heuristic phase-2 deselect in kick-off windows, x2; pick-up re-roll read the acting player).
-R5.5b5d: the JoinApproved lines done. **Next: cert20 frozen from the head (full chain incl. cross
-and views, when the user says go)**; then the steps listed below.
+R5.5b5d: the JoinApproved lines done. Also closed this morning: the default tier-2 lineman gate
+(synthetic team value + Java's tier-2 pick loop; 4 / 4 identical), GUI audit 11's
+`ballAndChainRrSetting`, audit items 6 and 8 re-read (only Team-Mate's Wisdom left, item 5),
+R4.6's DeferredCommandFactory `todo!()`s. **Next: cert20 frozen from the head (full chain incl.
+cross and views, when the user says go)**; then GUI audit item 5 (the declare-then-use-skill
+specials), R5.5b5d's rest, R4.6's server `todo!()`s (DB, entropy, admin), R5.1, R5.10, R6.1,
+R3.8, R8.1.
 
 **Current state, 2026-12-08 04:40 (supersedes the dated paragraphs below it, kept as history):**
 - **cert18** (frozen at `50706ee0f`, persistent-JVM fast mode): game suites all green (mirror
