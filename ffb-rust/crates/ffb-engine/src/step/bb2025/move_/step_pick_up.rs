@@ -7,7 +7,7 @@ use crate::action::Action;
 use crate::dice_interpreter::DiceInterpreter;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
-use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
+use crate::step::abstract_step_with_re_roll::{ReRollState, find_player_reroll_source};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_reroll};
 use ffb_mechanics::modifiers::pickup_modifier_factory::PickupModifierFactory;
 use ffb_mechanics::modifiers::pickup_context::PickupContext;
@@ -308,7 +308,12 @@ impl StepPickUp {
 
             // Skill re-roll (Java: UtilCards.getRerollSource) — skip if secureTheBall
             if !self.secure_the_ball {
-                let skill_source = find_skill_reroll_source(game, "PICKUP");
+                // Java :250 `UtilCards.getRerollSource(player, PICK_UP)`: the PICK-UP player, not
+                // the acting one (a Raiding Party team-mate moved onto the ball keeps his Sure
+                // Hands; bb2020 twin found on gnome v dwarf seed 1055111).
+                let skill_source = player_id.as_deref()
+                    .and_then(|id| game.player(id))
+                    .and_then(|p| find_player_reroll_source(p, "PICKUP"));
                 if let Some(source) = skill_source {
                     let pid = player_id.as_deref().unwrap_or("").to_owned();
                     use_reroll(game, &source, &pid, rng);

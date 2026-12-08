@@ -312,6 +312,29 @@ always run the test and parity runs correctly and fast in the future").
   UtilPlayer.can_gaze got Java's declareGazeActionAtStart term. Both cells green on their seeds.
 - Cross views running from 02:24 (~05:50).
 
+### 2026-12-08 early morning (partial cert19, two latent reds fixed)
+
+- Partial **cert19** (frozen `ffb-parity-cert19.exe` = head `d0850a323`, jar = cert18's;
+  `-suites mirror,skill,star`, started 05:20): mirror 330 / 330 green; skill 115 / 116; star
+  running. Both reds reproduce on the cert18 exe: latent, exposed by fresh seeds, not
+  regressions. Both fixed on the head, each seed now PARITY + REPORTS + EVENTS + STACK identical:
+  1. **bb2020 ogre_sk seed 1054135** (skill), step 38, a Kick Team-Mate declared in a Kick-off
+     Return. Java's ParityRunner phase 2 deselects in any non-REGULAR window
+     (`tier <= 2 || (turnMode != REGULAR && !kickoffBlitzPlayed)`) before `sendConcreteAction`,
+     so no thrown player is picked and no actionRng drawn; the heuristic folded the KTM target
+     anyway and Rust kicked. Agent fix: `heuristic_agent::phase2_deselects`, used by the Move
+     prompt and both activation folds (wide and deep); test
+     `phase_two_deselects_in_every_non_regular_window_without_coverage_bias`.
+  2. **bb2020 gnome v dwarf [Deeproot | Ivar] seed 1055111** (star), Raiding Party moved a Sure
+     Hands team-mate onto the ball; his failed pick-up took a team re-roll in Rust and Sure Hands
+     in Java. Java `StepPickUp` :198 / bb2025 :250 `UtilCards.getRerollSource(player, PICK_UP)`
+     reads the PICK-UP player, and :204 / :256 use the PLAYER overload of
+     `askForReRollIfAvailable`; Rust read the acting player. Engine fix in both editions' step;
+     test `a_moved_team_mate_re_rolls_his_pick_up_with_his_own_sure_hands`.
+- Gate: workspace tests green; smoke + flow gate 45 / 45 identical (parity, reports, events,
+  stack) on fresh seeds: human, orc v skaven, dwarf v elf, and vampire + ogre mirrors in all
+  three editions.
+
 ## R0 — Close what is running
 
 - [x] **R0.1 cert14.** Done 2026-12-03 evening: ledger run on the cert14 exe (8,354 + 121

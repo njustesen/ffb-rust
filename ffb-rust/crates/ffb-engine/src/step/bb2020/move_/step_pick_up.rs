@@ -7,8 +7,8 @@ use crate::action::Action;
 use crate::dice_interpreter::DiceInterpreter;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
-use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
-use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
+use crate::step::abstract_step_with_re_roll::{ReRollState, find_player_reroll_source};
+use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, use_reroll};
 use ffb_mechanics::modifiers::pickup_modifier_factory::PickupModifierFactory;
 use ffb_mechanics::modifiers::pickup_context::PickupContext;
 
@@ -265,8 +265,12 @@ impl StepPickUp {
             use ffb_model::model::re_rolled_action::ReRolledAction;
             self.re_roll_state.re_rolled_action = Some(ReRolledAction::new("PICKUP"));
 
-            // Skill re-roll (Java: UtilCards.getRerollSource)
-            let skill_source = find_skill_reroll_source(game, "PICKUP");
+            // Java :198 `UtilCards.getRerollSource(player, PICK_UP)` -- the PICK-UP player, who is
+            // not the acting player when Raiding Party moves a team-mate onto the ball (gnome v
+            // dwarf bb2020 seed 1055111: the moved player's Sure Hands was never consulted).
+            let skill_source = player_id.as_deref()
+                .and_then(|id| game.player(id))
+                .and_then(|p| find_player_reroll_source(p, "PICKUP"));
             if let Some(source) = skill_source {
                 let pid = player_id.as_deref().unwrap_or("").to_owned();
                 use_reroll(game, &source, &pid, rng);
@@ -278,8 +282,8 @@ impl StepPickUp {
                 return out;
             }
 
-            // TRR offer
-            if let Some(prompt) = ask_for_reroll_if_available(game, "PICKUP", minimum_roll, false) {
+            // Java :204 `askForReRollIfAvailable(gameState, player, …)`: the PLAYER overload.
+            if let Some(prompt) = ask_for_reroll_if_available_for(game, player_id.as_deref(), "PICKUP", minimum_roll, false) {
                 self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
                 self.roll = 0; // reset so the re-roll gets a fresh d6
                 return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);
@@ -414,6 +418,31 @@ mod tests {
         assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))), !prevent_pickup);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::FeedingAllowed(false))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::FailedPickUp))));
+    }
+
+    /// Java bb2020 `StepPickUp` :118 (`player` = THROWN_PLAYER_ID's player when provided) and
+    /// :198 `UtilCards.getRerollSource(player, PICK_UP)`: the pick-up player's own Sure Hands
+    /// re-rolls the failed pick-up even when someone else is the acting player (Raiding Party
+    /// moving a team-mate onto the ball, gnome v dwarf seed 1055111). No team re-roll is offered.
+    #[test]
+    fn a_moved_team_mate_re_rolls_his_pick_up_with_his_own_sure_hands() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Regular);
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 1;
+        add_player_at_ball_with_skill(&mut game, "p1", SkillId::SureHands);
+        game.team_home.players.push(Player { id: "raider".into(), ..game.team_home.players[0].clone() });
+        game.team_home.players.last_mut().unwrap().starting_skills.clear();
+        game.field_model.set_player_coordinate("raider", FieldCoordinate::new(7, 7));
+        game.acting_player.player_id = Some("raider".into());
+        let mut step = StepPickUp::new("fail".into());
+        step.thrown_player_id = Some("p1".into());
+        step.roll = 1;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(out.prompt.is_none(), "the skill re-roll is automatic, no team re-roll offer");
+        let source = step.re_roll_state.re_roll_source.as_ref().map(|s| s.name.clone());
+        assert_eq!(source.as_deref(), Some("SureHands"));
+        assert_eq!(game.turn_data_home.rerolls, 1, "the team re-roll is untouched");
     }
 
     #[test]

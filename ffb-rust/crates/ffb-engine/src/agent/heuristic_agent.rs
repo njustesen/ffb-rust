@@ -81,6 +81,16 @@ pub fn coverage_bias() -> f32 {
 /// table's `coverage` milli-weight: `w + (B * c) * (1 - w)`, `c = coverage / 1000`. A 0.0 pin
 /// (a path no harness can drive) stays 0.0. `c = 1.0` is exactly the old `w + B * (1 - w)`.
 /// Same f32 operation order as the Java mirror (`HeuristicDriver.coverageBiased`).
+/// Java `ParityRunner` INIT_SELECTING phase 2: `tier <= 2 || (turnMode != REGULAR &&
+/// !kickoffBlitzPlayed)` deselects the picked player BEFORE `sendConcreteAction`. Tier 3 is the
+/// only heuristic tier, so the turn-mode half is the rule: in a non-REGULAR window that is not a
+/// played kick-off window the activation is declared and then deselected, with no move, no folded
+/// target and no actionRng draw (bb2020 ogre_sk seed 1054135: a Kick Team-Mate declared in a
+/// Kick-off Return was kicked in Rust only).
+pub(crate) fn phase2_deselects(g: &Game) -> bool {
+    g.turn_mode != ffb_model::enums::TurnMode::Regular && !crate::agent::kickoff_window_played(g)
+}
+
 pub fn coverage_biased(w_use: f32, coverage_milli: i32) -> f32 {
     let b = coverage_bias() * (coverage_milli as f32 / 1000.0);
     if b > 0.0 && w_use > 0.0 { w_use + b * (1.0 - w_use) } else { w_use }
@@ -2599,7 +2609,7 @@ impl HeuristicAgent {
         // together with the `push_self` fix landing in the same gate -- and the kickoff-return
         // mover then walked four squares Java never walked (seed 33 `home_06`, (5,9) -> (9,10)),
         // which was every remaining amazon red in both editions.
-        if g.turn_mode != ffb_model::enums::TurnMode::Regular && !crate::agent::kickoff_window_played(g) {
+        if phase2_deselects(g) {
             self.just_deselected = true;
             return Action::EndPlayerAction;
         }
@@ -3251,6 +3261,12 @@ impl HeuristicAgent {
         // seeds 6/7/10/19, bb2016 seed 4). Fold the identical pick, from the identical
         // action_rng stream (the embedded parity agent's), into the taken answer.
         let mut taken = self.take(i);
+        // Java's phase 2 deselects in a non-REGULAR window that is not a played kick-off window
+        // before `sendConcreteAction` (ParityRunner INIT_SELECTING phase 2), so nothing is folded
+        // and no actionRng is drawn (bb2020 ogre_sk seed 1054135: KTM in a Kick-off Return).
+        if phase2_deselects(g) {
+            return taken;
+        }
         if let Action::ActivatePlayer {
             ref player_id,
             player_action:
@@ -3583,7 +3599,14 @@ impl HeuristicAgent {
         let bb2016_multi_block = c.pac == PlayerActionChoice::MultipleBlock
             && g.rules == ffb_model::enums::Rules::Bb2016
             && c.target.is_none();
-        let target = if bb2016_multi_block {
+        // Java's phase 2 deselects in any non-REGULAR window that is not a played kick-off window
+        // (`ParityRunner.java` INIT_SELECTING phase 2, `tier <= 2 || (turnMode != REGULAR &&
+        // !kickoffBlitzPlayed)`) BEFORE `sendConcreteAction`, so none of the folded picks below
+        // is drawn: no actionRng, no target. bb2020 ogre_sk seed 1054135 (cert19): a Kick
+        // Team-Mate declared in a Kick-off Return was kicked in Rust and deselected in Java.
+        let target = if phase2_deselects(g) {
+            c.target
+        } else if bb2016_multi_block {
             self.parity.fold_block_target(g, &c.player)
         } else if (matches!(c.pac, PlayerActionChoice::ThrowTeamMate | PlayerActionChoice::KickTeamMate
             | PlayerActionChoice::ThrowKeg | PlayerActionChoice::HypnoticGaze)
@@ -8787,6 +8810,23 @@ mod tests {
             ) || a.plan.is_none(),
             "the deselect must not leak into a regular turn"
         );
+    }
+
+    /// Java `ParityRunner` INIT_SELECTING phase 2 (`turnMode != REGULAR && !kickoffBlitzPlayed`
+    /// → deselect before `sendConcreteAction`): every non-REGULAR window deselects without the
+    /// coverage bias, a REGULAR turn never does. The activation folds (TTM/KTM thrown player,
+    /// keg, gaze, pass receiver) are skipped under this rule, so they draw no actionRng.
+    #[test]
+    fn phase_two_deselects_in_every_non_regular_window_without_coverage_bias() {
+        use ffb_model::enums::TurnMode;
+        let mut g = tie_game(3, 3);
+        assert_eq!(coverage_bias(), 0.0, "test runs without FFB_COVERAGE_BIAS");
+        for mode in [TurnMode::KickoffReturn, TurnMode::PassBlock, TurnMode::Blitz, TurnMode::Kickoff] {
+            g.turn_mode = mode;
+            assert!(phase2_deselects(&g), "{mode:?} must deselect at phase 2");
+        }
+        g.turn_mode = TurnMode::Regular;
+        assert!(!phase2_deselects(&g), "a regular turn plays its activation");
     }
 
     /// Java's board for the heuristic (`ActivationDriver.foes`) keeps an opponent only while
