@@ -1588,6 +1588,36 @@ mod tests {
         assert_eq!(game.turn_data_away.reroll_show_star_one_drive, 0);
     }
 
+    /// R7.3 (the cert20 census never saw `showStarReRollLost`). Java bb2025 StepEndTurn
+    /// removeReRollsLastingForDrive :661-672: each expiring source is reported for its team with
+    /// its count, Brilliant Coaching, then Pump Up the Crowd, then Star of the Show.
+    #[test]
+    fn each_expiring_one_drive_re_roll_is_reported_in_java_s_order() {
+        use ffb_model::report::report_id::ReportId;
+        let mut game = make_game();
+        game.half = 2;
+        game.turn_data_away.rerolls = 5;
+        game.turn_data_away.rerolls_brilliant_coaching_one_drive = 1;
+        game.turn_data_away.rerolls_pump_up_the_crowd_one_drive = 2;
+        game.turn_data_away.reroll_show_star_one_drive = 1;
+        StepEndTurn::remove_rerolls_lasting_for_drive(&mut game, false, false);
+        let reports: Vec<serde_json::Value> = game.report_list.get_reports().iter()
+            .map(|r| r.to_json().expect("these reports have Java JSON")).collect();
+        let ids: Vec<ReportId> = game.report_list.get_reports().iter().map(|r| r.get_id()).collect();
+        assert_eq!(ids, vec![ReportId::BRILLIANT_COACHING_RE_ROLLS_LOST, ReportId::PUMP_UP_THE_CROWD_RE_ROLLS_LOST,
+            ReportId::SHOW_STAR_RE_ROLLS_LOST]);
+        let away = game.team_away.id.clone();
+        let keys = ["rerollBrilliantCoachingOneDrive", "rerollPumpUpTheCrowdOneDrive", "rerollShowStarOneDrive"];
+        for ((report, key), amount) in reports.iter().zip(keys).zip([1, 2, 1]) {
+            assert_eq!(report["teamId"], away.as_str());
+            assert_eq!(report[key], amount);
+        }
+        // Nothing expires, nothing is reported.
+        let mut game = make_game();
+        StepEndTurn::remove_rerolls_lasting_for_drive(&mut game, true, false);
+        assert!(game.report_list.is_empty());
+    }
+
     /// Java's guard: on the transition INTO half 1 the pool was just refilled from the team sheet,
     /// so the counters clear but nothing is subtracted.
     #[test]

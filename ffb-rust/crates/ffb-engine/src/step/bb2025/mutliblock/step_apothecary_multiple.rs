@@ -932,6 +932,34 @@ mod tests {
         ir
     }
 
+    /// R7.3 (the cert20 census never saw `apothecaryChoice`). Java rollApothecary (:565-602): a
+    /// KO'd or badly hurt defender gets no second roll; the injury becomes STUNNED for a KO whose
+    /// injury type `canApoKoIntoStun`, else RESERVE, the serious injury is cleared, and
+    /// ReportApothecaryChoice(defender, that state, null) is added.
+    #[test]
+    fn a_knocked_out_or_badly_hurt_defender_is_cured_without_a_choice() {
+        use ffb_model::report::report_apothecary_choice::ReportApothecaryChoice;
+        let cure = |state: u32, injury_type: &str| {
+            let mut game = make_game();
+            let mut result = make_injury("a1", ApothecaryMode::Defender, ApothecaryStatus::DoRequest);
+            result.injury_context_mut().injury = Some(PlayerState::new(state));
+            result.injury_context_mut().injury_type_name = Some(injury_type.to_string());
+            let mut events = Vec::new();
+            let prompt = roll_apothecary_for_injury(&mut result, &mut GameRng::new(1), &mut game, &mut events);
+            assert!(prompt.is_none(), "no choice to make");
+            let report = game.report_list.get_reports().iter()
+                .find_map(|r| (r.as_ref() as &dyn std::any::Any).downcast_ref::<ReportApothecaryChoice>())
+                .map(|r| (r.player_id.clone(), r.player_state.base(), r.serious_injury.clone()))
+                .expect("ReportApothecaryChoice");
+            (result.injury_context().injury.map(|s| s.base()), report)
+        };
+        let (state, report) = cure(PS_KNOCKED_OUT, "InjuryTypeBlock");
+        assert_eq!(state, Some(PS_STUNNED));
+        assert_eq!(report, ("a1".to_string(), PS_STUNNED, None));
+        assert_eq!(cure(PS_KNOCKED_OUT, "InjuryTypeCrowdPush").0, Some(PS_RESERVE));
+        assert_eq!(cure(PS_BADLY_HURT, "InjuryTypeBlock").0, Some(PS_RESERVE));
+    }
+
     #[test]
     fn acting_team_resolution_applies_attacker_ko() {
         // dark_elf bb2020 seed 53 i=8: the driver constructed this step with

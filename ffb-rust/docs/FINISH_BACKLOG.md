@@ -2459,8 +2459,18 @@ traced to the Java method, line by line.
   `ffb-server/src/net/server_communication.rs`, handlers join, fumbbl_team_loaded, close_game,
   user_settings. Thin: `server_command_handler_join_approved.rs`, `util/server_start_game.rs`,
   `model_change_processor.rs`, `dialog_parameter_factory.rs`.
-- [ ] **R7.3** For every step whose branches R1's census shows unreached and Java-reachable only
-  by rare dice: a Java-derived unit test per branch.
+- [x] **R7.3** For every step whose branches R1's census shows unreached and Java-reachable only
+  by rare dice: a Java-derived unit test per branch. **Closed 12-08 night** over R1.3's list
+  (`docs/NEVER_REACHED.md`, the report kinds the census records): `scripts/never_reached_tests.py`
+  checks, per edition, that an engine test names each reachable report (class or ReportId). It
+  found five without one; now each has its Java-derived test: showStarReRollLost (bb2025
+  StepEndTurn :661-672, the three one-drive losses in order with their counts),
+  apothecaryChoice (bb2025 StepApothecaryMultiple :565-602, KO -> STUNNED / RESERVE by injury
+  type, BH -> RESERVE), cardEffectRoll (bb2016 WitchBrewHandler :24-34; the effect now written
+  by `name()` as Java's JSON, not the Debug text that happened to equal it),
+  modifiedDodgeResultSuccessful (bb2020 + bb2025 StepMoveDodge :463-468, asserted in the
+  Incorporeal and Swift As The Breeze offers). All three editions: every reachable report tested
+  but the two Java cannot reach headless (fumbblResultUpload, timeoutEnforced). Workspace green.
 - [x] **R7.4** Rust unit tests for the fixes of 2026-12-03 / 12-04 that were closed by a gate
   alone. Done 2026-12-04, each test derived from the Java class and shown to fail with the fix
   removed: StepStandUp, StepPushback, StepTakeRoot, StepEndTurn (Star of the Show), bb2025

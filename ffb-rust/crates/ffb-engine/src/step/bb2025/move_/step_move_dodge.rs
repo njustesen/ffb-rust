@@ -1089,6 +1089,8 @@ mod tests {
                 assert_eq!(skill_id, SkillId::SwiftAsTheBreeze as u16),
             other => panic!("expected the Swift As The Breeze dialog, got {other:?}"),
         }
+        // R7.3: Java writes ReportModifiedDodgeResultSuccessful(skill) with the offer (:463-468).
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::MODIFIED_DODGE_RESULT_SUCCESSFUL));
         let out = step.handle_command(
             &Action::UseSkill { skill_id: SkillId::SwiftAsTheBreeze, use_skill: true }, &mut game, &mut rng);
         assert_eq!(out.action, StepAction::NextStep);
@@ -1574,6 +1576,8 @@ mod tests {
         let out = step.start(&mut game, &mut rng);
         assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { .. })),
             "Incorporeal must be offered, not the Dodge re-roll: {:?}", out.prompt);
+        // R7.3: Java writes ReportModifiedDodgeResultSuccessful(skill) with the offer (:463-468).
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::MODIFIED_DODGE_RESULT_SUCCESSFUL));
         assert_eq!(rng.call_count, 0);
 
         let out = step.handle_command(

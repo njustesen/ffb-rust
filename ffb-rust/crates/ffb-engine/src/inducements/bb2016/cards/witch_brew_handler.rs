@@ -33,7 +33,8 @@ impl CardHandler for WitchBrewHandler {
         let mut report = ffb_model::report::report_card_effect_roll::ReportCardEffectRoll::new(
             card.name.clone(), roll,
         );
-        report.set_card_effect(effect.map(|e| format!("{:?}", e)));
+        // Java CARD_EFFECT (JsonEnumWithNameOption): the effect's getName().
+        report.set_card_effect(effect.map(|e| e.name().to_string()));
         game.report_list.add(report);
         true
     }
@@ -123,6 +124,26 @@ mod tests {
         assert!(game.player("p1").unwrap().has_skill(ffb_model::enums::SkillId::ReallyStupid));
         h.deactivate_on_game(&mut game, &card, "p1");
         assert!(!game.player("p1").unwrap().has_skill(ffb_model::enums::SkillId::ReallyStupid));
+    }
+
+    /// R7.3 (the cert20 census never saw `cardEffectRoll`). Java WitchBrewHandler.activate
+    /// (:24-34): ReportCardEffectRoll(card, roll) with the interpreted effect's name, none for a
+    /// roll without one.
+    #[test]
+    fn activate_reports_the_card_roll_and_its_effect() {
+        use ffb_model::report::report_card_effect_roll::ReportCardEffectRoll;
+        let report = |target: i32| {
+            let mut game = make_game();
+            let card = Card::new("Witch Brew", Some("WITCH_BREW"));
+            WitchBrewHandler.activate_on_game(&mut game, &card, "p1", &mut GameRng::new(seed_for_d6(target)));
+            game.report_list.get_reports().iter()
+                .find_map(|r| (r.as_ref() as &dyn std::any::Any).downcast_ref::<ReportCardEffectRoll>())
+                .map(|r| (r.get_card().to_string(), r.get_roll(), r.get_card_effect().map(str::to_string)))
+                .expect("ReportCardEffectRoll")
+        };
+        assert_eq!(report(3), ("Witch Brew".to_string(), 3, Some("Sedative".to_string())));
+        assert_eq!(report(1), ("Witch Brew".to_string(), 1, Some("MadCapMushroomPotion".to_string())));
+        assert_eq!(report(2), ("Witch Brew".to_string(), 2, None));
     }
 
     #[test]
