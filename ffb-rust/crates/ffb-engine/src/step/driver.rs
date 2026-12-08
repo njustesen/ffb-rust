@@ -1863,6 +1863,19 @@ impl DriverGameState {
                         });
                     }
                 }
+                // One event per ReportFoulAppearanceRoll, wherever it is written: the single
+                // StepFoulAppearance hooks emitted theirs by hand and the multi-block hook
+                // (AbstractStepModifierMultipleBlock.addReport) emitted none (cert18 star view:
+                // bb2020 Grim Ironjaw, 5 reports / 4 events).
+                ReportId::FOUL_APPEARANCE_ROLL => {
+                    if let Some(r) = any.downcast_ref::<ffb_model::report::report_foul_appearance_roll::ReportFoulAppearanceRoll>() {
+                        out.push(GameEvent::FoulAppearanceRoll {
+                            player_id: r.base.player_id.clone().unwrap_or_default(),
+                            roll: r.base.roll,
+                            failed: !r.base.successful,
+                        });
+                    }
+                }
                 ReportId::WEEPING_DAGGER_ROLL => {
                     if let Some(r) = any.downcast_ref::<ReportWeepingDaggerRoll>() {
                         out.push(GameEvent::WeepingDaggerRoll {
@@ -2518,6 +2531,13 @@ mod tests {
 
         // The watermark is monotonic: a second drain over the same reports yields nothing.
         assert!(gs.drain_report_events().is_empty());
+
+        // Every ReportFoulAppearanceRoll bridges to one event, the multi-block form (with the
+        // target id) included (cert18 star view: Grim Ironjaw, 5 reports / 4 events).
+        gs.game.report_list.add(ffb_model::report::report_foul_appearance_roll::ReportFoulAppearanceRoll::new(
+            Some("home_04".into()), false, 1, 2, false, vec![], Some("away_09".into())));
+        let evs = gs.drain_report_events();
+        assert_eq!(evs, vec![GameEvent::FoulAppearanceRoll { player_id: "home_04".into(), roll: 1, failed: true }]);
     }
 
     /// R2.2b: two reports that bridge to EQUAL events (an interception roll and its re-roll on

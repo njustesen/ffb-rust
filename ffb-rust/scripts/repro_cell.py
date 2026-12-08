@@ -44,10 +44,17 @@ def parse_line(line):
     if sk:
         return dict(home=sk.group(2), away=sk.group(2), edition=sk.group(1), scale="1.0",
                     home_star=None, away_star=None, seeds=seeds, coverage_bias="0")
+    # view suite (view_suite.py summary.txt): "OK|BAD <ed>_<home>_vs_<away>[__<hs>__<as>] | ... seeds=S-E";
+    # the star / cross view chains run at scale 1.0. Stars carry their "star." prefix back.
+    vw = re.match(r"\s*(?:OK|BAD)\s+(bb\d{4})_(\S+?)_vs_(\S+?)(?:__(\S+?)__(\S+?))?\s*\|", line)
+    if vw:
+        star = lambda s: None if s is None else (s if s.startswith("star.") else "star." + s)
+        return dict(home=vw.group(2), away=vw.group(3), edition=vw.group(1), scale="1.0",
+                    home_star=star(vw.group(4)), away_star=star(vw.group(5)), seeds=seeds, coverage_bias=None)
     head = line.split("#")[0].split("PARITY")[0].strip()
     stars = re.search(r"\[([^|\]]*)\|([^\]]*)\]", head)
     tokens = re.sub(r"\[.*?\]", "", head).split()
-    if len(tokens) < 3:
+    if len(tokens) < 3 or not re.fullmatch(r"bb\d{4}", tokens[1]):
         raise ValueError(f"cannot read the cell from {line!r}")
     cell, edition, scale = tokens[0], tokens[1], tokens[2].lstrip("@")
     if "_vs_" in cell:
@@ -65,7 +72,7 @@ def main():
     ap.add_argument("--exe", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--seeds", help="S-E, overrides the line's seeds")
-    ap.add_argument("--jar", default="D:/ffb_star/bin/ffb-ai-cert17.jar")
+    ap.add_argument("--jar", default="D:/ffb_star/bin/ffb-ai-cert18.jar")
     ap.add_argument("--drive-trace", action="store_true")
     ap.add_argument("--state-trace", action="store_true",
                     help="FFB_TRACE=1: every step's full state on both sides, ~0.5-1 GB per game; "

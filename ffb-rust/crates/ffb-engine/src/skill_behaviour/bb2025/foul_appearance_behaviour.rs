@@ -245,11 +245,7 @@ pub fn execute(game: &mut Game, rng: &mut GameRng, hs: &mut StepFoulAppearanceHo
         Vec::new(),
         None,
     ));
-    let roll_event = GameEvent::FoulAppearanceRoll {
-        player_id: game.acting_player.player_id.clone().unwrap_or_default(),
-        roll: hs.roll,
-        failed: !may_block,
-    };
+    // The GameEvent::FoulAppearanceRoll is bridged from this report (driver drain_report_events).
     // Java FoulAppearanceBehaviour:83-85 `if (!mayBlock && !reRolled) setSound(SoundId.EW)`.
     if !may_block && !(already_rerolled && hs.re_roll_state.re_roll_source.is_some()) {
         game.step_sound = Some(ffb_model::model::SoundId::EW);
@@ -260,7 +256,7 @@ pub fn execute(game: &mut Game, rng: &mut GameRng, hs: &mut StepFoulAppearanceHo
         if let Some(ref mut ts) = game.field_model.target_selection_state {
             ts.commit();
         }
-        return StepOutcome::next().with_event(roll_event);
+        return StepOutcome::next();
     }
 
     // Failure — try re-roll if first failure
@@ -282,11 +278,11 @@ pub fn execute(game: &mut Game, rng: &mut GameRng, hs: &mut StepFoulAppearanceHo
         if let Some(prompt) = ask_for_reroll_if_available(game, "FOUL_APPEARANCE", minimum_roll, false) {
             hs.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
             hs.roll = 0;
-            return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);
+            return StepOutcome::cont().with_prompt(prompt);
         }
     }
 
-    fail_fa(game, hs, ed).with_event(roll_event)
+    fail_fa(game, hs, ed)
 }
 
 pub fn fail_fa(game: &mut Game, hs: &mut StepFoulAppearanceHookState, ed: FoulAppearanceEdition) -> StepOutcome {

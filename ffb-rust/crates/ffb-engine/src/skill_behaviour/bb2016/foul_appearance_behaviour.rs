@@ -173,18 +173,14 @@ impl StepFoulAppearanceState {
             Vec::new(),
             None,
         ));
-        let roll_event = GameEvent::FoulAppearanceRoll {
-            player_id: game.acting_player.player_id.clone().unwrap_or_default(),
-            roll: self.roll,
-            failed: !may_block,
-        };
+        // The GameEvent::FoulAppearanceRoll is bridged from this report (driver drain_report_events).
 
         if may_block {
             // Java: step.commitTargetSelection() — calls targetSelectionState.commit() if not null
             if let Some(ref mut ts) = game.field_model.target_selection_state {
                 ts.commit();
             }
-            return StepOutcome::next().with_event(roll_event);
+            return StepOutcome::next();
         }
 
         // Failure — try re-roll if first failure
@@ -206,11 +202,11 @@ impl StepFoulAppearanceState {
             if let Some(prompt) = ask_for_reroll_if_available(game, "FOUL_APPEARANCE", minimum_roll, false) {
                 self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
                 self.roll = 0;
-                return StepOutcome::cont().with_prompt(prompt).with_event(roll_event);
+                return StepOutcome::cont().with_prompt(prompt);
             }
         }
 
-        self.fail_fa(game).with_event(roll_event)
+        self.fail_fa(game)
     }
 
     pub(crate) fn fail_fa(&mut self, game: &mut Game) -> StepOutcome {
