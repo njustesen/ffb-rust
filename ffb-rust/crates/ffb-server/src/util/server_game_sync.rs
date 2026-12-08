@@ -50,12 +50,25 @@ pub async fn run_end_game_tail(
     tail: EndGameTail,
     game_cache: &Mutex<crate::game_cache::GameCache>,
     db: &crate::db::db_connection_manager::DbConnectionManager,
+    session_manager: &Mutex<SessionManager>,
 ) {
-    let _ = crate::game_cache::GameCache::queue_db_update(db, &tail.game, true, tail.game_state_json).await;
+    let _ = crate::game_cache::GameCache::queue_db_update(db, &tail.game, true, tail.game_state_json.clone()).await;
     let (fumbbl, properties) = {
         let cache = game_cache.lock().unwrap();
         (cache.mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl), cache.properties())
     };
+    // Java :60-61: in FUMBBL mode a non-test game uploads its result (FumbblRequestUploadResults).
+    if !tail.testing && fumbbl {
+        let (props, game) = (std::sync::Arc::clone(&properties), tail.game.clone());
+        // The blocking HTTP client may not be built or dropped inside the runtime.
+        let request = tokio::task::spawn_blocking(move || {
+            let client = crate::request::fumbbl::util_fumbbl_request::ReqwestHttpClient::new();
+            fumbbl_upload_exchange(&client, &props, &game)
+        }).await;
+        if let Ok(request) = request {
+            fumbbl_upload_tail(&request, tail.game_id, game_cache, db, session_manager, &properties).await;
+        }
+    }
     if !tail.testing && !fumbbl {
         // R5.6e: Java BACKUP_DIR / BACKUP_EXTENSION from the server properties, FFB_* overriding.
         use crate::util::server_setting::setting;
@@ -64,6 +77,88 @@ pub async fn run_end_game_tail(
         let ext = setting(&properties, P::BACKUP_EXTENSION, "FFB_BACKUP_EXTENSION").unwrap_or_else(|| "json".into());
         crate::request::server_request_save_replay::ServerRequestSaveReplay::new(tail.game_id)
             .process_on_server(game_cache, db, &dir, &ext).await;
+    }
+}
+
+/// Java FumbblRequestUploadResults.process, the exchange (:55-81): the FUMBBL user's challenge
+/// response (UtilFumbblRequest :70-78 over `fumbbl.user` / `fumbbl.password`), the result XML
+/// (`FumbblResult.toXml(true)`) POSTed to ServerUrlProperty.FUMBBL_RESULT, and the `<result>` /
+/// `<description>` of the answer. Java turns an I/O failure into a FantasyFootballException;
+/// here it is logged and the upload counts as unsuccessful.
+pub fn fumbbl_upload_exchange(
+    client: &dyn crate::request::fumbbl::util_fumbbl_request::HttpClient,
+    properties: &std::collections::HashMap<String, String>,
+    game: &ffb_model::model::game::Game,
+) -> crate::request::fumbbl::fumbbl_request_upload_results::FumbblRequestUploadResults {
+    use crate::request::fumbbl::util_fumbbl_request::UtilFumbblRequest;
+    use crate::util::server_url_property::ServerUrlProperty;
+    use ffb_engine::i_server_property::IServerProperty as P;
+    let user = properties.get(P::FUMBBL_USER).cloned().unwrap_or_default();
+    let password = properties.get(P::FUMBBL_PASSWORD).cloned().unwrap_or_default();
+    let challenge_response = UtilFumbblRequest::get_fumbbl_auth_challenge_response_for_fumbbl_user(
+        client, &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(properties), &user, &password)
+        .ok().flatten().unwrap_or_default();
+    let mut request = crate::request::fumbbl::fumbbl_request_upload_results::FumbblRequestUploadResults::new();
+    if let Err(e) = request.process(client, &ServerUrlProperty::FUMBBL_RESULT.url(properties), &challenge_response, game) {
+        log::warn!("game {}: FUMBBL result upload failed: {e}", game.id);
+    }
+    request
+}
+
+/// Java FumbblRequestUploadResults.process, after the exchange (:83-93): an accepted upload
+/// marks the game UPLOADED, queues it for the DB, logs "GAME UPLOADED", saves the replay and
+/// removes the FUMBBL gamestate; either way the clients get ReportFumbblResultUpload in a sync.
+async fn fumbbl_upload_tail(
+    request: &crate::request::fumbbl::fumbbl_request_upload_results::FumbblRequestUploadResults,
+    game_id: i64,
+    game_cache: &Mutex<crate::game_cache::GameCache>,
+    db: &crate::db::db_connection_manager::DbConnectionManager,
+    session_manager: &Mutex<SessionManager>,
+    properties: &std::sync::Arc<std::collections::HashMap<String, String>>,
+) {
+    if request.is_upload_successful() {
+        let game = {
+            let mut cache = game_cache.lock().unwrap();
+            cache.get_game_state_by_id_mut(game_id).and_then(|gs| {
+                gs.set_status(ffb_model::enums::GameStatus::Uploaded);
+                if let Some(log) = &gs.debug_log {
+                    log.log(ffb_engine::i_server_log_level::IServerLogLevel::WARN, game_id, "GAME UPLOADED");
+                }
+                gs.get_game().cloned()
+            })
+        };
+        if let Some(game) = game {
+            let _ = crate::game_cache::GameCache::queue_db_update(db, &game, false, None).await;
+        }
+        use crate::util::server_setting::setting;
+        use ffb_engine::i_server_property::IServerProperty as P;
+        let dir = setting(properties, P::BACKUP_DIR, "FFB_BACKUP_DIR").unwrap_or_default();
+        let ext = setting(properties, P::BACKUP_EXTENSION, "FFB_BACKUP_EXTENSION").unwrap_or_else(|| "json".into());
+        crate::request::server_request_save_replay::ServerRequestSaveReplay::new(game_id)
+            .process_on_server(game_cache, db, &dir, &ext).await;
+        // FumbblRequestRemoveGamestate (its own challenge response, FUMBBL_GAMESTATE_REMOVE).
+        let props = std::sync::Arc::clone(properties);
+        let _ = tokio::task::spawn_blocking(move || {
+            use crate::request::fumbbl::util_fumbbl_request::UtilFumbblRequest;
+            use crate::util::server_url_property::ServerUrlProperty;
+            let client = crate::request::fumbbl::util_fumbbl_request::ReqwestHttpClient::new();
+            let challenge_response = UtilFumbblRequest::get_fumbbl_auth_challenge_response_for_fumbbl_user(
+                &client, &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(&props),
+                props.get(P::FUMBBL_USER).map(String::as_str).unwrap_or(""),
+                props.get(P::FUMBBL_PASSWORD).map(String::as_str).unwrap_or(""))
+                .ok().flatten().unwrap_or_default();
+            let _ = crate::request::fumbbl::fumbbl_request_remove_gamestate::FumbblRequestRemoveGamestate::new()
+                .process(&client, &ServerUrlProperty::FUMBBL_GAMESTATE_REMOVE.url(&props), &challenge_response, &game_id.to_string());
+        }).await;
+    }
+    // `UtilServerGame.syncGameModel(gameState, reportList, null, null)` with the upload report.
+    let mut cache = game_cache.lock().unwrap();
+    if let Some(gs) = cache.get_game_state_by_id_mut(game_id) {
+        if let Some(game) = gs.get_game_mut() {
+            game.report_list.add(ffb_model::report::report_fumbbl_result_upload::ReportFumbblResultUpload::new(
+                request.is_upload_successful(), request.get_upload_status().to_string()));
+        }
+        sync_game(gs, session_manager);
     }
 }
 
@@ -635,7 +730,26 @@ mod tests {
         assert!(take_end_game_tail(&mut loaded).is_none(), "loaded after its end");
         // A test game: the DB update only (no DB here), no backup.
         let cache = Mutex::new(crate::game_cache::GameCache::new());
-        run_end_game_tail(tail, &cache, &crate::db::db_connection_manager::DbConnectionManager::new()).await;
+        run_end_game_tail(tail, &cache, &crate::db::db_connection_manager::DbConnectionManager::new(),
+            &Mutex::new(SessionManager::new())).await;
+    }
+
+    /// R5.6d. Java FumbblRequestUploadResults.process (:55-81): the challenge is fetched for the
+    /// FUMBBL user, the result XML is POSTed to fumbbl.result, and `<result>success</result>` /
+    /// `<description>` decide the outcome.
+    #[test]
+    fn the_fumbbl_upload_posts_the_result_and_reads_the_answer() {
+        use crate::request::fumbbl::util_fumbbl_request::MockHttpClient;
+        let mut props = std::collections::HashMap::new();
+        props.insert("fumbbl.user".to_string(), "server".to_string());
+        props.insert("fumbbl.result".to_string(), "/result".to_string());
+        let game = ffb_model::model::game::Game::new(Default::default(), Default::default(), ffb_model::enums::Rules::Bb2025);
+        let ok = MockHttpClient { response: Ok("<response><result>success</result><description>uploaded</description></response>".into()) };
+        let request = fumbbl_upload_exchange(&ok, &props, &game);
+        assert!(request.is_upload_successful());
+        assert_eq!(request.get_upload_status(), "uploaded");
+        let down = MockHttpClient { response: Err("connection refused".into()) };
+        assert!(!fumbbl_upload_exchange(&down, &props, &game).is_upload_successful(), "a failed POST is no upload");
     }
 
     #[test]

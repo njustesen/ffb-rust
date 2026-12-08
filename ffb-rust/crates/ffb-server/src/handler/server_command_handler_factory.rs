@@ -1064,8 +1064,9 @@ impl ServerCommandHandlerFactory {
         if let Some(tail) = crate::util::server_game_sync::take_end_game_tail(gs) {
             let game_cache = Arc::clone(&self.game_cache);
             let db = self.db_connection_manager.lock().unwrap().clone();
+            let session_manager = Arc::clone(&self.session_manager);
             tokio::spawn(async move {
-                crate::util::server_game_sync::run_end_game_tail(tail, &game_cache, &db).await;
+                crate::util::server_game_sync::run_end_game_tail(tail, &game_cache, &db, &session_manager).await;
             });
         }
         self.kick_bots(game_id);

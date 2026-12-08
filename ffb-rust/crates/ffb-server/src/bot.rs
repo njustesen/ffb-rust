@@ -71,7 +71,7 @@ pub async fn play(
         };
         // Java StepEndGame's server tail when a bot's command finished the game (:50-65).
         if let Some(tail) = end_game_tail {
-            crate::util::server_game_sync::run_end_game_tail(tail, &game_cache, &db).await;
+            crate::util::server_game_sync::run_end_game_tail(tail, &game_cache, &db, &session_manager).await;
         }
         if !acted {
             break;
