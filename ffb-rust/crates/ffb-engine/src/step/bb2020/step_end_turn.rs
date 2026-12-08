@@ -1284,13 +1284,13 @@ impl StepEndTurn {
                     // — increments game.half and resets both teams' turn counters. Without it
                     // the game stays in half 1 at turn 8 forever, re-running the H2 kickoff.
                     {
-                        use crate::mechanic::bb2025::state_mechanic::StateMechanic;
-                        use crate::mechanic::state_mechanic::StateMechanic as StateMechanicTrait;
+                        // Java bb2020 StepEndTurn :253 takes the edition's StateMechanic from the
+                        // factory (mixed for BB2020), not bb2025's.
                         // bb2016 already started it before ReportTurnEnd (`half_started_early`).
                         let half_events = if self.half_started_early {
                             std::mem::take(&mut self.early_half_events)
                         } else {
-                            StateMechanic::new().start_half(game, game.half + 1)
+                            crate::mechanic::state_mechanic_for(game.rules).start_half(game, game.half + 1)
                         };
                         if star_of_the_show && half_starts_below {
                             grant_star_of_the_show(game);

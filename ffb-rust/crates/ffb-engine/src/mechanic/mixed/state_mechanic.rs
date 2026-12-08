@@ -395,6 +395,27 @@ mod tests {
         assert_eq!(g.turn_data_home.apothecaries, 0);
     }
 
+    /// Java mixed StateMechanic.startHalf :64-81: ReportStartHalf, then (half 3: no
+    /// resetLeaderState) updatePlayerStateDependentProperties drops an AVAILABLE leader re-roll
+    /// with no leader on the pitch and reports it -- inside startHalf, so before the caller's
+    /// ReportTurnEnd (overtime, bb2016 human_sk seed 1097088). And `state_mechanic_for` gives
+    /// BB2016 / BB2020 this mechanic.
+    #[test]
+    fn overtime_start_half_reports_the_lost_leader_re_roll_after_start_half() {
+        use ffb_model::report::report_id::ReportId;
+        let mut g = make_game();
+        g.half = 2;
+        g.turn_data_away.leader_state = LeaderState::Available;
+        g.turn_data_away.rerolls = 2;
+        crate::mechanic::state_mechanic_for(Rules::Bb2016).start_half(&mut g, 3);
+        assert_eq!(g.turn_data_away.leader_state, LeaderState::None);
+        assert_eq!(g.turn_data_away.rerolls, 1);
+        let ids: Vec<ReportId> = g.report_list.get_reports().iter().map(|r| r.get_id()).collect();
+        let start = ids.iter().position(|id| *id == ReportId::START_HALF).expect("start half");
+        let leader = ids.iter().position(|id| *id == ReportId::LEADER).expect("leader report");
+        assert!(start < leader);
+    }
+
     #[test]
     fn update_leader_available_to_none_no_leader_on_field() {
         let m = StateMechanic::new();

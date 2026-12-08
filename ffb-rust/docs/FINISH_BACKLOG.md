@@ -1232,6 +1232,15 @@ cards, option switches), with the mechanic counted in both engines.
   cert21_more). Animal Savagery bb2016 is Java-proved (`skill/mixed/AnimalSavagery.java`
   @RulesCollection BB2020 / BB2025 only). Every remaining SKIP is Java-proved. Left: regenerate
   the census from cert21 once its chain ends.
+  **cert21 red, fixed on the head:** overtime=true bb2016 human_sk seed 1097088, REPORTS only
+  (state, events, stacks identical): at the start of overtime Java writes ReportLeader (the
+  leader re-roll lost, no leader on the pitch) before ReportTurnEnd, Rust after it. Cause: the
+  bb2016 and bb2020 StepEndTurn ports hard-coded bb2025's `StateMechanic::start_half`, where
+  Java takes the edition's from the factory (mixed for BB2016 / BB2020), whose startHalf calls
+  updatePlayerStateDependentProperties (:81) -- and the half-3 leader state is not reset first.
+  Both now use `mechanic::state_mechanic_for(rules)` (this also drops bb2025's reset_inducements
+  from their half starts, as Java). Test from the mixed StateMechanic (:64-81); the ten red seeds
+  10/10; fresh overtime bb2016 / bb2020 / bb2025 human_sk 30/30; smoke 55/55.
 
 ## R4 — Editions as Java dispatches them
 

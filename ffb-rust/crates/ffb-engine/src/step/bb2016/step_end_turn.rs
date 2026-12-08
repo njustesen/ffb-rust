@@ -317,9 +317,11 @@ impl StepEndTurn {
         // §Q3.1: bb2016 also starts half 3 here when a drawn half 2 goes to OVERTIME (line 313).
         if self.new_half && !self.half_started_early
             && (game.half == 1 || (game.half == 2 && draw_with_overtime(game))) {
-            use crate::mechanic::bb2025::state_mechanic::StateMechanic;
-            use crate::mechanic::state_mechanic::StateMechanic as StateMechanicTrait;
-            self.early_half_events = StateMechanic::new().start_half(game, game.half + 1);
+            // The edition's StateMechanic (Java @RulesCollection: mixed for BB2016 / BB2020). The
+            // bb2025 one lacks mixed startHalf's updatePlayerStateDependentProperties (:81), so at
+            // the start of OVERTIME (half 3, leader state not reset) Java's ReportLeader came
+            // after ReportTurnEnd in Rust (options suite, overtime bb2016 human_sk seed 1097088).
+            self.early_half_events = crate::mechanic::state_mechanic_for(game.rules).start_half(game, game.half + 1);
             // Java mixed startHalf: the bb2016 Master Chef rolls (half < 3).
             self.early_half_events.extend(
                 crate::step::bb2025::start::step_master_chef::StepMasterChef::chef_rolls_at_start_of_half(game, rng));
@@ -1093,13 +1095,11 @@ impl StepEndTurn {
                     // — increments game.half and resets both teams' turn counters. Without it
                     // the game stays in half 1 at turn 8 forever, re-running the H2 kickoff.
                     {
-                        use crate::mechanic::bb2025::state_mechanic::StateMechanic;
-                        use crate::mechanic::state_mechanic::StateMechanic as StateMechanicTrait;
                         // bb2016 already started it before ReportTurnEnd (`half_started_early`).
                         let half_events = if self.half_started_early {
                             std::mem::take(&mut self.early_half_events)
                         } else {
-                            StateMechanic::new().start_half(game, game.half + 1)
+                            crate::mechanic::state_mechanic_for(game.rules).start_half(game, game.half + 1)
                         };
                         for ev in half_events { outcome = outcome.with_event(ev); }
                         // Java: ReportStartHalf for the new (second) half. H1's StartHalf is
