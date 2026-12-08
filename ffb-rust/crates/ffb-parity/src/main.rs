@@ -781,6 +781,8 @@ fn main() {
         let home = args.home.clone();
         let away = args.away.clone();
         let edition = args.edition.clone();
+        // R1.1b: the step counter starts clean for each game.
+        let _ = ffb_engine::step::driver::take_step_counts();
         let panic_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             runner::run_rust_headless(seed, &home, &away, &edition, args.verbose, args.tier, agent_spec)
         }));
@@ -791,6 +793,9 @@ fn main() {
                 if let Some(cov) = t3_cov.as_mut() {
                     for ev in &events { cov.tally(ev); }
                     cov.games += 1;
+                    for (step, n) in ffb_engine::step::driver::take_step_counts() {
+                        *cov.step_ids_rust.entry(step).or_default() += n;
+                    }
                     // R1.1 census: both engines' report kinds, dialogs and choices of this game.
                     let (e, h, a) = (args.edition.as_str(), args.home.as_str(), args.away.as_str());
                     cov.tally_game_logs(

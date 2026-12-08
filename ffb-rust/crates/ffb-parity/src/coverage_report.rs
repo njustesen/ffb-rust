@@ -249,6 +249,8 @@ pub struct CoverageReport {
     pub dialogs_rust: HashMap<String, u32>,
     pub choices_java: HashMap<String, u32>,
     pub choices_rust: HashMap<String, u32>,
+    /// R1.1b: every StepId the Rust driver ran (`driver::take_step_counts`), per game summed.
+    pub step_ids_rust: HashMap<String, u32>,
 }
 
 /// The kind of a logged `chosen` value: `Activate(home_10,Block)` -> `Activate:Block`, else the

@@ -372,7 +372,12 @@ always run the test and parity runs correctly and fast in the future").
   kinds at the logged decisions, with the Java report ids never produced. cert18's views
   predate the new fields, so its census has no report columns; the next cert's will. StepIds
   are not countable from the logs (steps are logged at activations only): a driver counter
-  is the remaining piece (R1.1b).
+  is the remaining piece (R1.1b). **R1.1b done 12-08 03:30:** `driver::take_step_counts` (a
+  thread-local count of every StepId the driver runs), summed per game into
+  `step_ids_rust` and listed by the census. Checked on one fresh bb2025 game: 29 report kinds,
+  Java and Rust counts equal, 110 StepIds. Dialogs at the logged decisions are empty at tier 3
+  (decisions are logged at activations); the dialog census needs a per-prompt counter if wanted.
+  R1.1 itself closes when the next frozen cert's views are run through the script.
 - [~] **R1.2 Unhandled dialogs.** `cert_tally.py` counts `UNHANDLED` dialog lines and fails on any
   (cert13: `SELECT_KEYWORD` 273 / 164 / 89 in mirror / cross / star, `SELECT_POSITION` about 20
   per suite, `USE_APOTHECARIES` 2). Both agents get a mirrored rule for each.

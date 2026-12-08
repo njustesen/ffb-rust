@@ -1022,6 +1022,18 @@ impl Default for DriverStepStack {
 
 // ── DriverGameState ───────────────────────────────────────────────────────────
 
+thread_local! {
+    /// FINISH_BACKLOG R1.1b: how many times each StepId ran on this thread since the last
+    /// `take_step_counts` (a census counter; read by the parity harness after each game).
+    static STEP_COUNTS: std::cell::RefCell<std::collections::HashMap<String, u32>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The StepId run counts of this thread since the last call, and reset.
+pub fn take_step_counts() -> std::collections::HashMap<String, u32> {
+    STEP_COUNTS.with(|c| std::mem::take(&mut *c.borrow_mut()))
+}
+
 /// Replacement for `GameState` using `Box<dyn Step>` instead of `StepKind`.
 /// Same external API as the engine.rs `GameState` so callers only need to swap the type.
 pub struct DriverGameState {
@@ -2226,6 +2238,8 @@ impl DriverGameState {
                 }
             }
             let mut entry = self.current.take().unwrap();
+            // R1.1b census: every step the driver runs, counted per thread (`take_step_counts`).
+            STEP_COUNTS.with(|c| *c.borrow_mut().entry(format!("{:?}", entry.step.id())).or_default() += 1);
             // Step-dispatch trace, enabled via FFB_DRIVE_TRACE (companion to lib.rs's FFB_TRACE
             // dice/agent trace): one line per step the driver runs. This is the primary tool for
             // diagnosing silent stalls and premature game-ends in headless runs.

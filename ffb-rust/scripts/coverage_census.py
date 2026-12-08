@@ -23,7 +23,7 @@ REPORT_ID_JAVA = os.path.join(ROOT, '..', 'ffb-java', 'ffb', 'ffb-common', 'src'
                               'fumbbl', 'ffb', 'report', 'ReportId.java')
 MAPS = ['activations', 'event_type_counts', 'report_kinds_java', 'report_kinds_rust', 'dialogs_java',
         'dialogs_rust', 'choices_java', 'choices_rust', 'skill_used', 'skill_declined', 'kickoff_events',
-        'rerolls_by_source', 'unhandled_prompts']
+        'rerolls_by_source', 'unhandled_prompts', 'step_ids_rust']
 
 
 def java_report_ids():
@@ -104,6 +104,7 @@ def main(argv):
         table('Kick-off results', 'kickoff_events')
         table('Re-roll sources', 'rerolls_by_source')
         table('Unhandled prompts', 'unhandled_prompts')
+        table('StepIds the Rust driver ran', 'step_ids_rust')
     with open(out, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
     print('wrote %s: %s' % (out, ', '.join('%s %d games' % (ed, per_ed[ed]['games']) for ed in sorted(per_ed))))
