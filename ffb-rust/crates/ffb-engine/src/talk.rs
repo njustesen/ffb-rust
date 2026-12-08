@@ -1,21 +1,39 @@
-/// 1:1 translation of `com.fumbbl.ffb.server.Talk`.
+/// 1:1 translation of com.fumbbl.ffb.server.Talk: one chat line as FumbblRequestUploadTalk
+/// posts it.
 use crate::session_mode::SessionMode;
 
+#[derive(Debug, Clone, PartialEq)]
 pub struct Talk {
-    pub game_id: i64,
+    pub talk: String,
     pub coach: String,
     pub session_mode: SessionMode,
-    pub talk: String,
+    pub game_id: i64,
 }
 
 impl Talk {
-    pub fn new(game_id: i64, coach: &str, session_mode: SessionMode, talk: &str) -> Self {
-        Talk {
-            game_id,
-            coach: coach.to_string(),
-            session_mode,
-            talk: talk.to_string(),
-        }
+    pub fn new(game_id: i64, coach: String, session_mode: SessionMode, talk: String) -> Self {
+        Self { talk, coach, session_mode, game_id }
+    }
+
+    /// Java `toJsonValue()` (:26-33): talk, coach, sessionMode (its name), gameId.
+    pub fn to_json_value(&self) -> serde_json::Value {
+        serde_json::json!({
+            "talk": self.talk,
+            "coach": self.coach,
+            "sessionMode": self.session_mode.name(),
+            "gameId": self.game_id,
+        })
+    }
+
+    /// Java `initFrom(source, jsonValue)` (:35-42); `None` where `SessionMode.valueOf` throws.
+    pub fn from_json(json: &serde_json::Value) -> Option<Self> {
+        let s = |k: &str| json.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        Some(Self {
+            talk: s("talk").unwrap_or_default(),
+            coach: s("coach").unwrap_or_default(),
+            session_mode: SessionMode::value_of(json.get("sessionMode")?.as_str()?)?,
+            game_id: json.get("gameId").and_then(|v| v.as_i64()).unwrap_or(0),
+        })
     }
 }
 
@@ -23,62 +41,12 @@ impl Talk {
 mod tests {
     use super::*;
 
+    /// Talk.toJsonValue / initFrom (:26-42).
     #[test]
-    fn new_stores_all_fields() {
-        let t = Talk::new(42, "coach1", SessionMode::Home, "hello");
-        assert_eq!(t.game_id, 42);
-        assert_eq!(t.coach, "coach1");
-        assert_eq!(t.session_mode, SessionMode::Home);
-        assert_eq!(t.talk, "hello");
-    }
-
-    #[test]
-    fn talk_field_stored_separately_from_coach() {
-        let t = Talk::new(1, "player", SessionMode::Away, "gg");
-        assert_eq!(t.talk, "gg");
-        assert_ne!(t.coach, t.talk);
-    }
-
-    #[test]
-    fn session_mode_spec_works() {
-        let t = Talk::new(0, "spectator", SessionMode::Spec, "watching");
-        assert_eq!(t.session_mode, SessionMode::Spec);
-    }
-
-    #[test]
-    fn game_id_zero_allowed() {
-        let t = Talk::new(0, "c", SessionMode::Admin, "msg");
-        assert_eq!(t.game_id, 0);
-    }
-
-    #[test]
-    fn game_id_negative_allowed() {
-        let t = Talk::new(-1, "c", SessionMode::Dev, "msg");
-        assert_eq!(t.game_id, -1);
-    }
-
-    #[test]
-    fn admin_session_mode_stored() {
-        let t = Talk::new(5, "admin", SessionMode::Admin, "admin-talk");
-        assert_eq!(t.session_mode, SessionMode::Admin);
-        assert_eq!(t.coach, "admin");
-    }
-
-    #[test]
-    fn empty_talk_string_allowed() {
-        let t = Talk::new(99, "silent", SessionMode::Home, "");
-        assert_eq!(t.talk, "");
-    }
-
-    #[test]
-    fn talk_and_coach_are_owned_strings() {
-        // Verifies that Talk owns its strings (coach and talk are String, not &str).
-        let coach = String::from("dynamic_coach");
-        let msg = String::from("dynamic_msg");
-        let t = Talk::new(7, &coach, SessionMode::Away, &msg);
-        drop(coach);
-        drop(msg);
-        assert_eq!(t.coach, "dynamic_coach");
-        assert_eq!(t.talk, "dynamic_msg");
+    fn a_talk_writes_java_s_four_keys_and_reads_them_back() {
+        let talk = Talk::new(12, "Kalimar".into(), SessionMode::AWAY, "gg".into());
+        let json = talk.to_json_value();
+        assert_eq!(json, serde_json::json!({"talk": "gg", "coach": "Kalimar", "sessionMode": "AWAY", "gameId": 12}));
+        assert_eq!(Talk::from_json(&json), Some(talk));
     }
 }

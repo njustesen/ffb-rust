@@ -17,6 +17,12 @@ pub struct ServerCommandHandlerTalk {
     /// Java: `handlers` (`new Scanner<>(TalkHandler.class).getSubclassInstances()`); the
     /// commands wired so far, `talk_dispatch::handlers` (FINISH_BACKLOG R5.8).
     handlers: Vec<Box<dyn TalkCommand>>,
+    /// Java `getServer().getRequestProcessor()` and the HTTP client of the FUMBBL-mode upload
+    /// (FumbblRequestUploadTalk, :97-99).
+    fumbbl: Option<(
+        Arc<Mutex<crate::request::server_request_processor::ServerRequestProcessor>>,
+        Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync>,
+    )>,
 }
 
 impl ServerCommandHandlerTalk {
@@ -26,7 +32,17 @@ impl ServerCommandHandlerTalk {
         session_manager: Arc<Mutex<SessionManager>>,
         replay_session_manager: Arc<Mutex<ReplaySessionManager>>,
     ) -> Self {
-        Self { game_cache, session_manager, replay_session_manager, handlers: talk_dispatch::handlers() }
+        Self { game_cache, session_manager, replay_session_manager, handlers: talk_dispatch::handlers(), fumbbl: None }
+    }
+
+    /// The request processor and client for the FUMBBL-mode upload.
+    pub fn with_fumbbl_requests(
+        mut self,
+        request_processor: Arc<Mutex<crate::request::server_request_processor::ServerRequestProcessor>>,
+        client: Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync>,
+    ) -> Self {
+        self.fumbbl = Some((request_processor, client));
+        self
     }
 
     /// Java: `getId()` — returns `NetCommandId.CLIENT_TALK`.
@@ -91,8 +107,27 @@ impl ServerCommandHandlerTalk {
         let is_admin = sm.is_session_admin(session_id);
         let is_dev = sm.is_session_dev(session_id);
 
-        // Java: `if (getServer().getMode() == ServerMode.FUMBBL) { requestProcessor.add(new
-        // FumbblRequestUploadTalk(...)) }` — FUMBBL mode is R5.6.
+        // Java :84-99: the session's mode, then in FUMBBL mode the line goes to FUMBBL.
+        use ffb_engine::session_mode::SessionMode;
+        let session_mode = if is_home {
+            SessionMode::HOME
+        } else if is_away {
+            SessionMode::AWAY
+        } else if is_admin {
+            SessionMode::ADMIN
+        } else if is_dev {
+            SessionMode::DEV
+        } else {
+            SessionMode::SPEC
+        };
+        if gc.mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl) {
+            if let Some((processor, client)) = &self.fumbbl {
+                processor.lock().unwrap().add(Box::new(
+                    crate::request::fumbbl::fumbbl_request_upload_talk::QueuedFumbblRequestUploadTalk::new(
+                        ffb_engine::talk::Talk::new(game_id, coach.clone(), session_mode, talk.to_string()),
+                        Arc::clone(client), gc.properties(), gc.debug_log())));
+            }
+        }
 
         // Java: `if (handlers.stream().anyMatch(handler -> handler.handle(...))) return;`
         let active_games = active_games(&gc);
@@ -295,6 +330,27 @@ mod tests {
         let handler = ServerCommandHandlerTalk::new(gc, sm, rsm);
         let result = handler.handle_command(1, &ClientCommandTalk::new());
         assert!(result);
+    }
+
+    /// Java :84-99: in FUMBBL mode every game line is uploaded (FumbblRequestUploadTalk queued);
+    /// a standalone server uploads nothing.
+    #[test]
+    fn a_fumbbl_mode_game_talk_is_uploaded() {
+        let talk = |mode: ffb_engine::server_mode::ServerMode| {
+            let (gc, sm, rsm) = setup();
+            gc.lock().unwrap().set_mode(mode);
+            let game_id = gc.lock().unwrap().create_game_state();
+            let (tx, _rx) = mpsc::unbounded_channel();
+            sm.lock().unwrap().add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx);
+            let processor = Arc::new(Mutex::new(crate::request::server_request_processor::ServerRequestProcessor::new()));
+            let handler = ServerCommandHandlerTalk::new(gc, sm, rsm).with_fumbbl_requests(Arc::clone(&processor),
+                Arc::new(crate::request::fumbbl::util_fumbbl_request::MockHttpClient { response: Ok(String::new()) }));
+            assert!(handler.handle_command(1, &ClientCommandTalk::with_talk("hello")));
+            let added = processor.lock().unwrap().added_count();
+            added
+        };
+        assert_eq!(talk(ffb_engine::server_mode::ServerMode::Fumbbl), 1);
+        assert_eq!(talk(ffb_engine::server_mode::ServerMode::Standalone), 0);
     }
 
     #[test]

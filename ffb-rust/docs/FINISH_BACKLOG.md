@@ -2156,7 +2156,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     neither. Now `take_end_game_tail` (once per game; a game loaded after its end counts as
     done) and `run_end_game_tail` run after a coach's command and after a bot's, the DB work
     off the cache lock. Test: taken once, test flag carried, not for a loaded finished game.
-  - [ ] **R5.6d** (12-07 evening: `FumbblResult` ported 1:1 -- the full `<gameResult>` XML from
+  - [x] **R5.6d** (12-07 evening: `FumbblResult` ported 1:1 -- the full `<gameResult>` XML from
     the game, team results, casualties, inducement list with stars / mercenaries' added skill /
     staff / cards, player SPPs and statistics, injuries, gained hatred; the upload request builds
     it from the game as Java :58-59; 4 tests. Left below.) ~~the
@@ -2222,7 +2222,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     REPLAYING / LOADING -> FumbblRequestRemoveGamestate (reportFumbblError, then
     closeResources), else `DebugLog::close_resources` at once; the upload tail's inline removal
     now uses the same request (it skipped the error report and closeResources). Tests;
-    workspace green, gui_check 1/1. **Left:** the talk upload (ServerCommandHandlerTalk :98).
+    workspace green, gui_check 1/1. **Then the talk upload** (ServerCommandHandlerTalk :84-99):
+    the session mode (HOME / AWAY / ADMIN / DEV / SPEC) and, in FUMBBL mode,
+    FumbblRequestUploadTalk (`chat=<Talk JSON>` to fumbbl.talk, every step logged at DEBUG,
+    failures logged); `Talk` / `SessionMode` completed in place (ffb-engine; JSON, `name` /
+    `valueOf`, Java's variant names). **R5.6d closed 12-08 night:** every FUMBBL-mode branch of
+    the Java server is wired to its request; only the R5.6f question is open.
   - [!] **R5.6f Question for the user: Java removes a started game's name mapping.**
     StepInitStartGame :93 `gameCache.removeMappingForGameId(id)` once the game has a start date
     (both modes): afterwards a join by that name creates a NEW game. The Rust server keeps the

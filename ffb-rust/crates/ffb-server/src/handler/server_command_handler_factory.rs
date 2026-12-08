@@ -300,7 +300,8 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&game_cache),
             Arc::clone(&session_manager),
             Arc::clone(&replay_session_manager),
-        );
+        )
+        .with_fumbbl_requests(Arc::clone(&markings_request_processor), Arc::clone(&markings_http_client));
         // Reuses the same `sketch_manager` as `socket_closed_handler` above rather than
         // creating a second, disconnected `ServerSketchManager` — Java's
         // `ServerCommandHandlerCloseSession` delegates to the single shared
