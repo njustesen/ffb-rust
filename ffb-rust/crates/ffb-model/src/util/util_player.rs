@@ -676,8 +676,8 @@ impl UtilPlayer {
     ///   - is in an active player state
     ///   - either the mechanic allows gaze at start OR has an adjacent opponent with a tacklezone
     ///
-    /// Note: `declareGazeActionAtStart` is not yet wired (requires GameMechanic factory). This
-    /// implementation conservatively checks only the adjacent-opponent branch.
+    /// `GameMechanic.declareGazeActionAtStart()` is false in bb2016 and true in bb2020 / bb2025
+    /// (mechanics/bb20xx/GameMechanic), so outside bb2016 the adjacency test is never reached.
     pub fn can_gaze(game: &Game, player_id: &str) -> bool {
         use crate::model::property::named_properties::NamedProperties;
         let player = match game.player(player_id) {
@@ -685,7 +685,10 @@ impl UtilPlayer {
             None => return false,
         };
         // Java: player.getSkillWithProperty(inflictsConfusion) == null || player.isUsed(skill)
-        if !player.has_skill_property(NamedProperties::INFLICTS_CONFUSION) {
+        let Some(skill) = player.skill_id_with_property(NamedProperties::INFLICTS_CONFUSION) else {
+            return false;
+        };
+        if player.used_skills.contains(&skill) {
             return false;
         }
         // Java: !playerState.isActive()
@@ -696,8 +699,7 @@ impl UtilPlayer {
             return false;
         }
         // Java: mechanic.declareGazeActionAtStart() || hasAdjacentEnemyWithTacklezone
-        // declareGazeActionAtStart() not yet wired → conservatively use adjacent check.
-        Self::has_adjacent_gaze_target(game, player_id)
+        game.rules != crate::enums::Rules::Bb2016 || Self::has_adjacent_gaze_target(game, player_id)
     }
 
     /// Java: UtilPlayer.canHandOver(Game, Player) — BB2020+.
@@ -1174,12 +1176,20 @@ mod tests {
         assert!(!UtilPlayer::can_gaze(&game, "h1"));
     }
 
+    /// Java UtilPlayer.canGaze (:447-466): `declareGazeActionAtStart() || adjacent enemy`. The
+    /// mechanic answers false in bb2016 and true in bb2020 / bb2025, so without an adjacent
+    /// opponent only bb2016 says no; a used gaze skill says no everywhere.
     #[test]
-    fn can_gaze_false_when_no_adjacent_opponent() {
+    fn can_gaze_without_adjacent_opponent_depends_on_the_edition() {
+        use crate::enums::SkillId;
         let mut game = minimal_game();
         add_hypnotic_gaze_player(&mut game, true, "h1", FieldCoordinate::new(5, 5), ACTIVE_STANDING);
-        // no away players
-        assert!(!UtilPlayer::can_gaze(&game, "h1"));
+        assert!(UtilPlayer::can_gaze(&game, "h1"), "bb2025 declares the gaze at the start");
+        game.rules = Rules::Bb2016;
+        assert!(!UtilPlayer::can_gaze(&game, "h1"), "bb2016 needs an adjacent opponent");
+        game.rules = Rules::Bb2025;
+        game.team_home.players[0].used_skills.insert(SkillId::HypnoticGaze);
+        assert!(!UtilPlayer::can_gaze(&game, "h1"), "a used gaze skill");
     }
 
     #[test]

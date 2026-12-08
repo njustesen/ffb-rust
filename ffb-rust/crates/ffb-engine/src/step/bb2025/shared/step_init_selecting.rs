@@ -1324,12 +1324,26 @@ impl StepInitSelecting {
                 // Bone Head die Java never rolls (human bb2020 @0 seed 45 i=201: the away Ogre at
                 // (13,7) with all eight neighbours occupied — one extra d6 that shifted every
                 // later die and cost the seed).
-                if standing_up
-                    && matches!(dispatch, PlayerAction::Move)
-                    && game.acting_player.player_id.as_deref()
-                        .map(|pid| crate::legal_actions::legal_move_targets(game, pid).is_empty())
-                        .unwrap_or(false)
-                {
+                let no_step = game.acting_player.player_id.as_deref()
+                    .map(|pid| crate::legal_actions::legal_move_targets(game, pid).is_empty())
+                    .unwrap_or(false);
+                // The same deselect for a PINNED (chomped / rooted) player that can gaze: Java's
+                // StepEndSelecting (:287-291) turns a MOVE dispatch for exactly that player back
+                // into a Select sequence (waiting for the gaze), so the folded dispatch here
+                // re-entered StepInitSelecting, whose start() re-dispatched the MOVE -- an endless
+                // loop with no die and no prompt (cert18 star view: bb2025 vampire v chaos_ogre
+                // [Skrull | Guffle Pusmaw] seed 1048385, a Vampire chomped by Monstrous Mouth).
+                // Java's client never sends the CLIENT_MOVE that would dispatch it: with no square
+                // to step into the coach deselects, which is this EndPlayerAction (Java i=65: the
+                // MOVE declaration, then the next player).
+                let pinned_gazer = matches!(dispatch, PlayerAction::Move)
+                    && game.acting_player.player_id.as_deref().is_some_and(|pid|
+                        game.field_model.player_state(pid).is_some_and(|ps| ps.is_pinned())
+                        && ffb_model::util::util_player::UtilPlayer::can_gaze(game, pid));
+                // (Squares do not matter for the pinned gazer: Java's move squares ignore the pin,
+                // but whatever CLIENT_MOVE its harness sends, StepEndSelecting diverts it into the
+                // Select wait above and the coach deselects; no step, no die, either way.)
+                if matches!(dispatch, PlayerAction::Move) && ((standing_up && no_step) || pinned_gazer) {
                     return StepOutcome::goto(label)
                         .publish(StepParameter::EndPlayerAction(true));
                 }
@@ -2527,6 +2541,38 @@ mod tests {
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::KickEmBlitz));
         assert_eq!(step.dispatch_player_action, Some(PlayerAction::KickEmBlitz));
         assert!(step.force_goto_on_dispatch);
+    }
+
+    /// A chomped (pinned) Vampire that can gaze, declaring MOVE: Java's StepEndSelecting (:287-291)
+    /// turns the MOVE dispatch for that player into a Select wait and the coach deselects (the
+    /// cert18 star-view hang, vampire v chaos_ogre seed 1048385). The folded declaration ends the
+    /// action at once instead of dispatching a MOVE that start() would re-dispatch forever.
+    #[test]
+    fn a_chomped_gazer_declaring_move_ends_the_action() {
+        use ffb_model::enums::{PlayerType, PlayerGender, PlayerState, PS_STANDING, SkillId};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.team_home.players.push(Player {
+            id: "v1".into(), name: "V".into(), nr: 1, position_id: "pos".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 4, agility: 2, passing: 4, armour: 9,
+            starting_skills: vec![SkillWithValue::new(SkillId::HypnoticGaze)],
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("v1", FieldCoordinate::new(10, 7));
+        game.field_model.set_player_state("v1",
+            PlayerState::new(PS_STANDING).change_active(true).change_chomped(true));
+        game.home_playing = true;
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::ActivatePlayer {
+            player_id: "v1".into(), player_action: PlayerActionChoice::Move, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
+            "{:?}", out.published);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(_)))),
+            "no MOVE dispatch: {:?}", out.published);
     }
 
     /// GUI audit item 7. Java StepInitSelecting CLIENT_ACTING_PLAYER (:119-139) with
