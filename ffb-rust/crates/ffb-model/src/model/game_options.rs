@@ -105,6 +105,19 @@ impl GameOptions {
         self.options.insert(option.get_id().to_string(), option.get_value_as_string());
     }
 
+    /// Java `getOptions()` filtered by `option.isChanged()` (GameOptionAbstract :34-36: the value
+    /// is not the default), as `(id, getValueAsString())`, sorted by id (Java's map order is not
+    /// state). Stored ids this engine does not know are left out, as Java creates no option for them.
+    pub fn changed_options(&self) -> Vec<(String, String)> {
+        let mut keys: Vec<&String> = self.options.keys().collect();
+        keys.sort();
+        keys.into_iter()
+            .filter_map(|k| GameOptionEnum::for_name(k).map(|id| self.get_option_with_default(id)))
+            .filter(|o| o.is_changed())
+            .map(|o| (o.get_id().to_string(), o.get_value_as_string()))
+            .collect()
+    }
+
     /// The rules `Game.initializeRules()` picks from the `rulesVersion` option (`Rules.valueOf`);
     /// `Err` where `valueOf` would throw.
     pub fn rules_version(&self) -> Result<crate::enums::Rules, String> {

@@ -490,6 +490,7 @@ impl StepCatchScatterThrowIn {
         // Java: if (fCatchScatterThrowInMode != null) pushCurrentStepOnStack → NEXT_STEP
         // Rust: StepAction::Repeat re-calls start() on the same instance (equivalent)
         if self.catch_scatter_throw_in_mode.is_some() {
+            game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "pushCurrentStepOnStack()");
             return StepOutcome {
                 action: StepAction::Repeat,
                 goto_label: None,
@@ -695,6 +696,8 @@ impl StepCatchScatterThrowIn {
 
     /// Java: bounceBall() — roll 1×d8, advance ball 1 square, check player/bounds.
     fn bounce_ball(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
+        // Java: getDebugLog().log(DEBUG, gameId, "bounceBall()")
+        game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "bounceBall()");
         self.re_roll_state = ReRollState::new();
         self.catcher_id = None;
 
@@ -747,6 +750,8 @@ impl StepCatchScatterThrowIn {
 
     /// Java: scatterBall() — up to 3×d8 scatters, check OOB/player.
     fn scatter_ball(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
+        // Java: getDebugLog().log(DEBUG, gameId, "scatterBall()")
+        game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "scatterBall()");
         self.re_roll_state = ReRollState::new();
         self.catcher_id = None;
 
@@ -797,6 +802,8 @@ impl StepCatchScatterThrowIn {
 
     /// Java: scatterBomb() — up to 3×d8 scatters using bomb_coordinate.
     fn scatter_bomb(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
+        // Java: getDebugLog().log(DEBUG, gameId, "scatterBomb()")
+        game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "scatterBomb()");
         self.re_roll_state = ReRollState::new();
         self.catcher_id = None;
 
@@ -846,6 +853,8 @@ impl StepCatchScatterThrowIn {
 
     /// Java: throwInBall() — corner/sideline roll, 2d6 distance, advance step-by-step.
     fn throw_in_ball(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
+        // Java: getDebugLog().log(DEBUG, gameId, "throwInBall()")
+        game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "throwInBall()");
         // Java: `game.getMechanic(Mechanic.Type.THROW_IN)` — per-edition. BB2020 adds +1 to the
         // distance and has no corner throw-in; hard-coding the BB2025 mechanic put every BB2020
         // throw-in one square short.
@@ -1043,6 +1052,8 @@ impl StepCatchScatterThrowIn {
     /// Returns None on success (ball placed), SCATTER_BALL on preventCatch,
     /// current mode (loop) when re-roll offered, or FAILED_CATCH on final failure.
     fn catch_ball(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
+        // Java: getDebugLog().log(DEBUG, gameId, "catchBall()")
+        game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "catchBall()");
         let mode = self.catch_scatter_throw_in_mode?;
         let cid = match self.catcher_id.clone() {
             Some(id) => id,

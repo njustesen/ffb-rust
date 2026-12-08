@@ -147,6 +147,12 @@ pub struct Game {
     /// the game's JSON.
     #[serde(skip)]
     pub fumbbl_update_pending: bool,
+    /// The server's DebugLog lines a step writes itself (Java `getDebugLog().log(level, gameId,
+    /// text)` inside a step: CatchScatterThrowIn's method traces, StepInitStartGame's WARN lines),
+    /// as (level, text). `Some` only while the server collects (DriverGameState::begin_step_log);
+    /// steps push with `Game::debug_log`. Not game state: never hashed, not in the game's JSON.
+    #[serde(skip)]
+    pub debug_lines: Option<Vec<(i32, String)>>,
     /// Java: `fGameTime` (no notification for observers); see `turn_time`.
     #[serde(default)]
     pub game_time: i64,
@@ -295,6 +301,7 @@ impl Game {
             turn_time_started: 0,
             step_sound: None,
             fumbbl_update_pending: false,
+            debug_lines: None,
             game_time: 0,
             turnover: false,
             home_additional_assists: 0,
@@ -512,6 +519,14 @@ impl Game {
 
     /// Java: `Game.isTurnTimeEnabled()` (Game.java:491-494): started, not finished, and a regular
     /// or Blitz turn.
+    /// Java `getGameState().getServer().getDebugLog().log(level, game.getId(), text)` from a step:
+    /// kept only while the server collects (`debug_lines` is `Some`), else nothing.
+    pub fn debug_log(&mut self, level: i32, text: &str) {
+        if let Some(lines) = &mut self.debug_lines {
+            lines.push((level, text.to_string()));
+        }
+    }
+
     pub fn is_turn_time_enabled(&self) -> bool {
         self.started.is_some()
             && self.finished.is_none()

@@ -590,8 +590,8 @@ pub fn sync_game(game_state: &mut GameState, session_manager: &Mutex<SessionMana
     let step_lines = game_state.driver.as_mut().map(|d| d.take_step_log()).unwrap_or_default();
     if let Some(log) = game_state.debug_log.clone() {
         let game_id = game_state.get_id();
-        for line in step_lines {
-            log.log(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, game_id, &line);
+        for (level, line) in step_lines {
+            log.log(level, game_id, &line);
         }
     }
     let snapshots = game_state.driver.as_mut().map(|d| d.take_report_snapshots()).unwrap_or_default();

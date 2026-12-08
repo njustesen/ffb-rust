@@ -301,6 +301,7 @@ impl StepCatchScatterThrowIn {
         // Java: if (fCatchScatterThrowInMode != null) pushCurrentStepOnStack → NEXT_STEP
         // Rust: StepAction::Repeat re-calls start() on the same instance (equivalent)
         if self.catch_scatter_throw_in_mode.is_some() {
+            game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "pushCurrentStepOnStack()");
             self.diving_catch_choice = None;
             return StepOutcome {
                 action: StepAction::Repeat,
@@ -441,6 +442,8 @@ impl StepCatchScatterThrowIn {
     /// tacklezones returns SCATTER_BALL (continue bouncing) — NOT FAILED_CATCH; the
     /// FAILED_CATCH-on-no-tacklezones rule change was introduced in BB2020.
     fn scatter_ball(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
+        // Java: getDebugLog().log(DEBUG, gameId, "scatterBall()")
+        game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "scatterBall()");
         self.re_roll_state = ReRollState::new();
         self.catcher_id = None;
 
@@ -488,6 +491,8 @@ impl StepCatchScatterThrowIn {
     /// Java: throwInBall() — direction roll (always non-corner in BB2016), 2d6 distance,
     /// advance step-by-step.
     fn throw_in_ball(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
+        // Java: getDebugLog().log(DEBUG, gameId, "throwInBall()")
+        game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "throwInBall()");
         let mechanic = ThrowInMechanic::new();
         let start = self.throw_in_coordinate.unwrap_or(FieldCoordinate::new(0, 0));
         self.catcher_id = None;
@@ -591,6 +596,8 @@ impl StepCatchScatterThrowIn {
 
     /// Java: catchBall() — AG roll, modifier lookup, success/fail/reroll paths.
     fn catch_ball(&mut self, game: &mut Game, rng: &mut GameRng) -> Option<CatchScatterThrowInMode> {
+        // Java: getDebugLog().log(DEBUG, gameId, "catchBall()")
+        game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "catchBall()");
         let mode = self.catch_scatter_throw_in_mode?;
         let cid = match self.catcher_id.clone() {
             Some(id) => id,

@@ -164,7 +164,8 @@ impl GameState {
                 // `server_game_sync::sync_game` sends one sync per step that reported, as Java does.
                 driver.begin_report_snapshots();
                 // Java's "Current Step is .." DEBUG lines, written by `sync_game` (R5.5b5d).
-                if self.debug_log.as_ref().is_some_and(|l| l.is_logging(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG)) {
+                // (WARN is enough: StepInitStartGame writes its start lines at WARN.)
+                if self.debug_log.as_ref().is_some_and(|l| l.is_logging(ffb_engine::i_server_log_level::IServerLogLevel::WARN)) {
                     driver.begin_step_log();
                 }
                 driver.apply(side, action)

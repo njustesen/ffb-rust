@@ -107,6 +107,19 @@ impl StepInitStartGame {
     /// Java: `leaveStep()` (:106-138) — sets the game active and advances to the next step.
     fn leave_step(&self, game: &mut Game) -> StepOutcome {
         game.status = GameStatus::Active;
+        // Java :113-131, "log start game": the WARN lines naming the teams and the changed options.
+        use crate::i_server_log_level::IServerLogLevel;
+        let entry = format!("START GAME {} vs. {}", game.team_home.name, game.team_away.name);
+        game.debug_log(IServerLogLevel::WARN, &entry);
+        let option_values = game.options.changed_options().into_iter()
+            .map(|(id, value)| format!("{id}={value}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        if option_values.is_empty() {
+            game.debug_log(IServerLogLevel::WARN, "Default Options");
+        } else {
+            game.debug_log(IServerLogLevel::WARN, &format!("Options {option_values}"));
+        }
         StepOutcome::next()
     }
 }
@@ -124,6 +137,28 @@ mod tests {
 
     fn make_rng() -> GameRng {
         GameRng::new(42)
+    }
+
+    /// R5.5b5d. Java StepInitStartGame.leaveStep (:113-131) writes "START GAME <home> vs. <away>"
+    /// and then "Options a=b,..." of the changed options (or "Default Options") at WARN.
+    #[test]
+    fn leaving_writes_the_start_game_lines_at_warn() {
+        use crate::i_server_log_level::IServerLogLevel;
+        let mut game = make_game();
+        game.team_home.name = "Reavers".into();
+        game.team_away.name = "Lions".into();
+        game.options.set("overtime", "true");
+        game.debug_lines = Some(Vec::new());
+        StepInitStartGame::new().leave_step(&mut game);
+        let lines = game.debug_lines.clone().unwrap();
+        assert_eq!(lines[0], (IServerLogLevel::WARN, "START GAME Reavers vs. Lions".to_string()));
+        assert!(lines[1].1.starts_with("Options ") && lines[1].1.contains("overtime=true"), "{lines:?}");
+
+        let mut game = make_game();
+        game.options = ffb_model::model::game_options::GameOptions::new();
+        game.debug_lines = Some(Vec::new());
+        StepInitStartGame::new().leave_step(&mut game);
+        assert_eq!(game.debug_lines.unwrap()[1], (IServerLogLevel::WARN, "Default Options".to_string()));
     }
 
     #[test]

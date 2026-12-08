@@ -2051,8 +2051,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Java's 73 `pushSequence` DEBUG lines ("push blockSequence onto stack", Special Effect with its
     player) rides on its Rust generator's first `SequenceStep` (`Sequence::build_logged`, the
     `push_log` field) and the driver writes it at the push; bb2016 BlitzBlock carries its own over
-    the shared Block steps. Test; smoke 55/55. Still left: AbstractStep's skill-command modifier
-    lines, CatchScatterThrowIn, StepInitStartGame, UtilBackup, DB, FUMBBL requests.
+    the shared Block steps. Test; smoke 55/55. **Step-written lines too:** `Game::debug_lines`
+    (transient, `Some` only while the server collects) + `Game::debug_log(level, text)`; the
+    driver moves them into its step log after each step, in Java's order, each with its level.
+    Wired: CatchScatterThrowIn's traces in the three editions (catchBall / scatterBall /
+    bounceBall / scatterBomb / throwInBall / pushCurrentStepOnStack) and StepInitStartGame's
+    "START GAME a vs. b" + "Options ..." / "Default Options" at WARN (`GameOptions::changed_options`
+    = Java `isChanged`). Tests; smoke 55/55. Still left: AbstractStep's skill-command modifier
+    lines (they print Java's anonymous class names, `PassBehaviour$1`, which have no Rust
+    counterpart), UtilBackup, DB, FUMBBL requests (server side, no engine channel needed).
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430). Split 12-06:

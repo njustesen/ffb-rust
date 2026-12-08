@@ -1069,7 +1069,7 @@ pub struct DriverGameState {
     /// sends one model sync per copy. `None` (the default) costs nothing.
     report_snapshots: Option<(usize, Vec<(Game, usize)>)>,
     /// `DebugLog.logCurrentStep` lines while collecting (`begin_step_log`); None = off.
-    step_log: Option<Vec<String>>,
+    step_log: Option<Vec<(i32, String)>>,
 }
 
 impl DriverGameState {
@@ -1102,11 +1102,25 @@ impl DriverGameState {
         if self.step_log.is_none() {
             self.step_log = Some(Vec::new());
         }
+        // The lines steps write themselves (`Game::debug_log`) are collected too.
+        if self.game.debug_lines.is_none() {
+            self.game.debug_lines = Some(Vec::new());
+        }
     }
 
-    /// Stop collecting and hand over the lines.
-    pub fn take_step_log(&mut self) -> Vec<String> {
+    /// Stop collecting and hand over the lines, each with its DebugLog level.
+    pub fn take_step_log(&mut self) -> Vec<(i32, String)> {
+        self.collect_step_lines();
+        self.game.debug_lines = None;
         self.step_log.take().unwrap_or_default()
+    }
+
+    /// Moves what the last step wrote with `Game::debug_log` into the step log, after its
+    /// "Current Step is .." line, as Java writes both to the same log in that order.
+    fn collect_step_lines(&mut self) {
+        if let (Some(log), Some(lines)) = (&mut self.step_log, &mut self.game.debug_lines) {
+            log.append(lines);
+        }
     }
 
     /// Start recording a game copy after each step that adds reports (see `report_snapshots`).
@@ -2020,8 +2034,9 @@ impl DriverGameState {
     }
 
     pub fn push_sequence(&mut self, seq: Vec<SequenceStep>) {
+        self.collect_step_lines();
         if let (Some(log), Some(line)) = (&mut self.step_log, seq.first().and_then(|s| s.push_log.clone())) {
-            log.push(line);
+            log.push((crate::i_server_log_level::IServerLogLevel::DEBUG, line));
         }
         self.stack.push_sequence(seq);
     }
@@ -2138,9 +2153,11 @@ impl DriverGameState {
                 self.game.pass_thrower_coordinate = None;
                 self.game.pass_deflection_successful = false;
             }
-            // Java `pushSequence`'s DEBUG line, e.g. "push blockSequence onto stack" (R5.5b5d).
+            // Java `pushSequence`'s DEBUG line, e.g. "push blockSequence onto stack" (R5.5b5d),
+            // after what the step itself wrote while it ran.
+            self.collect_step_lines();
             if let (Some(log), Some(line)) = (&mut self.step_log, seq.first().and_then(|s| s.push_log.clone())) {
-                log.push(line);
+                log.push((crate::i_server_log_level::IServerLogLevel::DEBUG, line));
             }
             self.stack.push_sequence(seq);
         }
@@ -2262,9 +2279,10 @@ impl DriverGameState {
                     Some(s) => {
                         // Java GameState.startNextStep: progressToNextStep(), then
                         // `debugLog.logCurrentStep(DEBUG, this)` before the step starts.
+                        self.collect_step_lines();
                         if let Some(log) = &mut self.step_log {
-                            log.push(format!("Current Step is {}",
-                                crate::factory::step_id_factory::StepIdFactory::java_constant(s.step.id())));
+                            log.push((crate::i_server_log_level::IServerLogLevel::DEBUG, format!("Current Step is {}",
+                                crate::factory::step_id_factory::StepIdFactory::java_constant(s.step.id()))));
                         }
                         self.current = Some(s)
                     }
@@ -2514,7 +2532,7 @@ mod tests {
         gs.stack.push_sequence(crate::step::sequences::start_game_sequence_for(Rules::Bb2025));
         gs.run_until_prompt();
         let lines = gs.take_step_log();
-        assert_eq!(lines.first().map(String::as_str), Some("Current Step is INIT_START_GAME"), "{lines:?}");
+        assert_eq!(lines.first().map(|(_, l)| l.as_str()), Some("Current Step is INIT_START_GAME"), "{lines:?}");
         assert!(gs.take_step_log().is_empty(), "off once taken");
     }
 
@@ -2532,7 +2550,13 @@ mod tests {
         gs.begin_step_log();
         gs.push_sequence(Block::build_sequence(&BlockParams::default()));
         gs.push_sequence(vec![SequenceStep::new(StepId::NextStep)]);
-        assert_eq!(gs.take_step_log(), vec!["push blockSequence onto stack".to_string()]);
+        assert_eq!(gs.take_step_log(), vec![(crate::i_server_log_level::IServerLogLevel::DEBUG,
+            "push blockSequence onto stack".to_string())]);
+        // A line a step writes itself (Game::debug_log) is collected while the log is on, only.
+        gs.game.debug_log(crate::i_server_log_level::IServerLogLevel::DEBUG, "lost");
+        gs.begin_step_log();
+        gs.game.debug_log(crate::i_server_log_level::IServerLogLevel::WARN, "kept");
+        assert_eq!(gs.take_step_log(), vec![(crate::i_server_log_level::IServerLogLevel::WARN, "kept".to_string())]);
     }
 
     /// StepId.java: the constant is the name in SCREAMING_SNAKE_CASE but for four steps.
