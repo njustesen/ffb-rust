@@ -474,6 +474,12 @@ impl RandomAgent {
     pub fn pick_t2_activation(&mut self, n: usize) {
         let _ = self.pick(n);
     }
+
+    /// Tier 2's player pick at a turn boundary (Java ParityRunner :929, one decisionRng draw
+    /// `remainderUnsigned(next, n)`): the index into the remaining list.
+    pub fn pick_t2_index(&mut self, n: usize) -> usize {
+        self.pick(n)
+    }
 }
 
 impl Agent for RandomAgent {
@@ -2249,7 +2255,7 @@ impl Agent for RandomAgent {
 
 /// Convert a model-level `PlayerAction` (from `AgentPrompt`) back to the engine's
 /// `PlayerActionChoice` (for `Action::ActivatePlayer`). Covers the lineman-reachable set.
-pub(crate) fn player_action_to_pac(pa: &PlayerAction) -> PlayerActionChoice {
+pub fn player_action_to_pac(pa: &PlayerAction) -> PlayerActionChoice {
     match pa {
         PlayerAction::Move | PlayerAction::BlitzMove | PlayerAction::PassMove
         | PlayerAction::HandOverMove | PlayerAction::FoulMove | PlayerAction::GazeMove
@@ -3428,6 +3434,17 @@ mod tests {
         a1.pick_t2_activation(5);
         // Now their next draws should differ.
         assert_ne!(a1.decision_rng.next_u64(), a2.decision_rng.next_u64());
+    }
+
+    /// Java ParityRunner :929 (tier 2): one decisionRng draw, `remainderUnsigned(next, n)` -- the
+    /// same index and the same stream position as `pick`.
+    #[test]
+    fn pick_t2_index_is_one_decision_draw_mod_n() {
+        let mut a = RandomAgent::new(7);
+        let mut b = RandomAgent::new(7);
+        let expected = (b.decision_rng.next_u64() % 11) as usize;
+        assert_eq!(a.pick_t2_index(11), expected);
+        assert_eq!(a.decision_rng.next_u64(), b.decision_rng.next_u64(), "exactly one draw");
     }
 
     #[test]

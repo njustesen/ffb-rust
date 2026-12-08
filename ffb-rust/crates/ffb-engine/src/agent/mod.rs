@@ -23,7 +23,7 @@ pub use heuristic_agent::{
     ClassMask, HeuristicAgent, Mode, PromptClass, ScoredOption, SkillPolicy, SkillPolicyRow,
     block_skill_reroll_answer, prompt_class_of,
 };
-pub use random_agent::RandomAgent;
+pub use random_agent::{player_action_to_pac, RandomAgent};
 pub use uniform_agent::UniformAgent;
 
 use crate::action::Action;

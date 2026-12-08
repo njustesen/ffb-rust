@@ -739,6 +739,16 @@ impl Driver {
             }
         }
     }
+
+    /// Tier 2's turn-boundary pick: the index drawn (see `RandomAgent::pick_t2_index`).
+    fn pick_t2_index(&mut self, n: usize) -> usize {
+        match self {
+            Driver::Random(a) => a.pick_t2_index(n),
+            Driver::Heuristic(_) => {
+                panic!("--agent heuristic requires --tier 3 or higher; tier 2 has no heuristic contract")
+            }
+        }
+    }
 }
 
 /// R3.5d: the hands `FFB_CARDS=<home cards>;<away cards>` names (each comma-separated, in that
@@ -891,6 +901,9 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
     let mut end_reason = "max_iterations";
     // True once `reset_current_team` ran for the setup attempt now being answered.
     let mut setup_reset_done = false;
+    // Tier 2: the accepted pick was activated and is waiting for its phase-2 deselect, after
+    // which the next activation prompt ends the turn (Java's justDeselected latch).
+    let mut t2_deselect_pending = false;
     // FFB_RESUME_CHECK: the Game paths already reported as changed by a reload.
     let mut resume_seen: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -1068,13 +1081,54 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
         }
 
         let side = engine.active_side();
+        // Tier 2's logged picks at a turn boundary (Java ParityRunner :928-993 with tier 2): each
+        // pick is recorded as `Activate(pid,actions[0])` BEFORE its CLIENT_ACTING_PLAYER, which
+        // StepInitSelecting (:111-112) refuses for an inactive player -- the acting player stays
+        // unset and the next phase 1 picks again from the shrunk list -- and accepts for an active
+        // one, whose phase-2 deselect then ends the turn (:1215, unlogged). A turn whose list runs
+        // out ends without a step.
+        let mut t2_labels: Vec<String> = Vec::new();
         let action = if tier >= 3 {
             agent.act(&engine)
         } else {
-            // T2: consume exactly 1 decisionRng for the player pick (matching Java T2's
-            // pick-one-then-deselect-then-EndTurn pattern), then return EndTurn.
             // Pre-activation prompts (coin, receive, kick) still go through the agent.
             match engine.current_prompt() {
+                // Java's justDeselected latch: the activation prompt after the deselect ends the turn.
+                Some(AgentPrompt::ActivatePlayer { .. }) if t2_deselect_pending => {
+                    t2_deselect_pending = false;
+                    ffb_engine::action::Action::EndTurn
+                }
+                // The accepted pick's phase-2 deselect (:1215), on whatever its activation prompts.
+                _ if t2_deselect_pending => ffb_engine::action::Action::EndPlayerAction,
+                Some(AgentPrompt::ActivatePlayer { eligible_players }) if is_turn_boundary => {
+                    let mut remaining = eligible_players.clone();
+                    let mut accepted = None;
+                    while !remaining.is_empty() {
+                        let idx = agent.pick_t2_index(remaining.len());
+                        let (pid, acts) = remaining.remove(idx);
+                        let Some(first) = acts.first().copied() else { continue };
+                        // `action_label`'s Activate shape, over the listed PlayerAction.
+                        t2_labels.push(format!("Activate({pid},{first:?})"));
+                        let active = engine.game.field_model.player_state(&pid).is_some_and(|s| s.is_active());
+                        if active {
+                            accepted = Some((pid, first));
+                            break;
+                        }
+                    }
+                    match accepted {
+                        // Java injects CLIENT_ACTING_PLAYER(pid, actions[0]) (:1201): a real
+                        // activation (its playerAction report), deselected on the next prompt.
+                        Some((pid, first)) => {
+                            t2_deselect_pending = true;
+                            ffb_engine::action::Action::ActivatePlayer {
+                                player_id: pid,
+                                player_action: ffb_engine::agent::player_action_to_pac(&first),
+                                block_defender_id: None,
+                            }
+                        }
+                        None => ffb_engine::action::Action::EndTurn,
+                    }
+                }
                 Some(AgentPrompt::ActivatePlayer { eligible_players }) => {
                     agent.pick_t2_activation(eligible_players.len());
                     ffb_engine::action::Action::EndTurn
@@ -1134,17 +1188,21 @@ pub fn run_rust_headless(seed: u64, home_roster: &str, away_roster: &str, editio
                     let _ = writeln!(f, "{}", serde_json::json!({ "i": step_index, "at": "act", "gameState": gs }));
                 }
             }
-            pending_steps.push(PendingStep {
-                i: step_index,
-                turn: turn_nr,
-                half,
-                active: active_str.to_string(),
-                hash: pre_hash,
-                chosen,
-                state: pre_state_str,
-                stack: pre_stack,
-            });
-            step_index += 1;
+            // Tier 2: one step per logged pick, all on the same pre-state (see `t2_labels`).
+            let labels = if tier >= 3 { vec![chosen] } else { t2_labels };
+            for label in labels {
+                pending_steps.push(PendingStep {
+                    i: step_index,
+                    turn: turn_nr,
+                    half,
+                    active: active_str.to_string(),
+                    hash: pre_hash.clone(),
+                    chosen: label,
+                    state: pre_state_str.clone(),
+                    stack: pre_stack.clone(),
+                });
+                step_index += 1;
+            }
         }
     }
 

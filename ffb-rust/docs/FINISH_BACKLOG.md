@@ -364,9 +364,14 @@ always run the test and parity runs correctly and fast in the future").
   no suite. Measured 12-08 (seed 1062848): the game states agree (Rust's post-EndTurn hashes
   run in Java's sequence 56f08e1d…, 21674b01…), but Java logs a VARYING number of picks per
   turn before its EndTurn (away turn 1: four `Activate(..,MOVE)` steps on the same pre-hash,
-  then home), Rust one `EndTurn` step. First read why Java's tier 2 picks more than once per
-  turn (the phase-2 deselect sets justDeselected, which should end the turn at the next phase
-  1), then port that loop and its decisionRng draws.
+  then home), Rust one `EndTurn` step. **Closed 12-08:** Java records each pick before its
+  CLIENT_ACTING_PLAYER, which StepInitSelecting :111-112 refuses for an INACTIVE player (the
+  kick-off's pitch invasion had stunned three), so it re-picks; the accepted pick is a real
+  activation (its playerAction report) deselected at phase 2, and the next phase 1 ends the turn.
+  Rust's T2 arm now does the same (pick loop with one decisionRng per pick, a step per pick,
+  ActivatePlayer(actions[0]) → EndPlayerAction → EndTurn). Default gate (`ffb-parity --seeds`)
+  4 / 4 fresh seeds identical (parity, reports, events, stack); test
+  `pick_t2_index_is_one_decision_draw_mod_n`; smoke 15 / 15; workspace green.
 
 ## R0 — Close what is running
 
