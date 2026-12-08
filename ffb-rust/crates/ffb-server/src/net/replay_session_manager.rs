@@ -81,7 +81,8 @@ impl ReplaySessionManager {
         client.set_control(sessions.is_empty());
         sessions.insert(session);
         self.replay_client_for_session.insert(session, client);
-        self.last_ping_by_session.insert(session, 0);
+        // Java ReplaySessionManager :39: the current time, not 0 (see SessionManager.addSession).
+        self.last_ping_by_session.insert(session, ffb_engine::util::util_server_timer::now_millis());
     }
 
     pub fn remove_session(&mut self, session: u64) {

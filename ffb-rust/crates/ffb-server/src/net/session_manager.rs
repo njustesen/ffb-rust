@@ -62,7 +62,9 @@ impl SessionManager {
         let client = JoinedClient::new(game_id, coach, mode, home_coach, account_properties);
         self.client_by_session.insert(session_id, client);
         self.sessions_by_game_id.entry(game_id).or_default().insert(session_id);
-        self.last_ping_by_session.insert(session_id, 0);
+        // Java :193 `fLastPingBySession.put(pSession, System.currentTimeMillis())`: a 0 here let
+        // SessionTimeoutTask close a coach who had not pinged yet.
+        self.last_ping_by_session.insert(session_id, ffb_engine::util::util_server_timer::now_millis());
         self.senders.insert(session_id, sender);
     }
 
@@ -140,19 +142,19 @@ impl SessionManager {
         }).copied()
     }
 
-    /// Java: `isHomeCoach(long, String)`
+    /// Java: `isHomeCoach(long, String)` (:134-137): `getCoach().equals(pCoach)`, case-sensitive.
     pub fn is_home_coach(&self, game_id: i64, coach: &str) -> bool {
         self.get_session_of_home_coach(game_id)
             .and_then(|sid| self.client_by_session.get(&sid))
-            .map(|c| c.get_coach().eq_ignore_ascii_case(coach))
+            .map(|c| c.get_coach() == coach)
             .unwrap_or(false)
     }
 
-    /// Java: `isAwayCoach(long, String)`
+    /// Java: `isAwayCoach(long, String)` (:154-157): `getCoach().equals(pCoach)`, case-sensitive.
     pub fn is_away_coach(&self, game_id: i64, coach: &str) -> bool {
         self.get_session_of_away_coach(game_id)
             .and_then(|sid| self.client_by_session.get(&sid))
-            .map(|c| c.get_coach().eq_ignore_ascii_case(coach))
+            .map(|c| c.get_coach() == coach)
             .unwrap_or(false)
     }
 
@@ -251,6 +253,27 @@ impl ffb_engine::server_replayer::ReplaySender for SessionManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java SessionManager.addSession :193: the last ping starts at the join time, so the
+    /// timeout task (`lastPing + timeout < now`) does not close a fresh session.
+    #[test]
+    fn a_new_session_starts_with_the_current_time_as_last_ping() {
+        let mut sm = SessionManager::new();
+        let (tx, _rx) = make_sender();
+        let before = ffb_engine::util::util_server_timer::now_millis();
+        sm.add_session(1, 7, "Kalimar".into(), ClientMode::PLAYER, true, vec![], tx);
+        assert!(sm.get_last_ping(1) >= before);
+    }
+
+    /// Java isHomeCoach / isAwayCoach (:134-137, :154-157) compare with `equals`.
+    #[test]
+    fn coach_names_compare_case_sensitively() {
+        let mut sm = SessionManager::new();
+        let (tx, _rx) = make_sender();
+        sm.add_session(1, 7, "Kalimar".into(), ClientMode::PLAYER, true, vec![], tx);
+        assert!(sm.is_home_coach(7, "Kalimar"));
+        assert!(!sm.is_home_coach(7, "kalimar"));
+    }
 
     fn make_sender() -> (mpsc::UnboundedSender<String>, mpsc::UnboundedReceiver<String>) {
         mpsc::unbounded_channel()

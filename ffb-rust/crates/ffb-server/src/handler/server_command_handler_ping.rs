@@ -95,8 +95,9 @@ mod tests {
     fn handle_command_updates_last_ping_and_returns_true() {
         let (sm, rsm, _rx) = setup();
         let handler = ServerCommandHandlerPing::new(Arc::clone(&sm), rsm);
-        let before = sm.lock().unwrap().get_last_ping(1);
-        assert_eq!(before, 0);
+        // The join stamps the current time (SessionManager.addSession :193); clear it to see
+        // the ping's own stamp.
+        sm.lock().unwrap().set_last_ping(1, 0);
 
         let ok = handler.handle_command(1, 4242);
         assert!(ok);

@@ -882,9 +882,12 @@ fn apply_admin_effects(
             // Java `redeployHandler.redeploy(getServer(), branch)`: ends the process unless the
             // redeploy properties are missing or wrong (then Java's handler throws; logged).
             AdminEffect::Redeploy(branch) => {
-                let properties = game_cache.lock().unwrap().properties();
+                let (properties, debug_log) = {
+                    let gc = game_cache.lock().unwrap();
+                    (gc.properties(), gc.debug_log())
+                };
                 if let Err(e) = crate::handler::redeploy_handler::RedeployHandler::new()
-                    .redeploy_with_properties(&properties, branch.as_deref())
+                    .redeploy_logged(&properties, branch.as_deref(), debug_log.as_deref())
                 {
                     log::error!("admin redeploy: {e}");
                 }

@@ -43,6 +43,15 @@ impl ServerCommandHandlerDeleteGame {
     /// `DbConnectionManager` pool (see `db_connection_manager.rs::pool_ready` for why this
     /// degrades to a no-op when no DB is configured, e.g. in tests).
     pub async fn handle_command(&self, delete_game_command: &InternalServerCommandDeleteGame) -> bool {
+        self.handle_command_logged(delete_game_command, None).await
+    }
+
+    /// `handleCommand` with the server's DebugLog (Java :26 writes the WARN line there).
+    pub async fn handle_command_logged(
+        &self,
+        delete_game_command: &InternalServerCommandDeleteGame,
+        debug_log: Option<&crate::debug_log::DebugLog>,
+    ) -> bool {
         let game_id = delete_game_command.get_game_id();
         let with_games_info = delete_game_command.is_with_games_info();
         if game_id > 0 {
@@ -62,7 +71,11 @@ impl ServerCommandHandlerDeleteGame {
                 }
             }
         }
-        log::warn!("game {}: GameState deleted from db", game_id);
+        // Java :26 `getDebugLog().log(IServerLogLevel.WARN, gameId, "GameState deleted from db")`.
+        match debug_log {
+            Some(log) => log.log(ffb_engine::i_server_log_level::IServerLogLevel::WARN, game_id, "GameState deleted from db"),
+            None => log::warn!("game {}: GameState deleted from db", game_id),
+        }
         true
     }
 }

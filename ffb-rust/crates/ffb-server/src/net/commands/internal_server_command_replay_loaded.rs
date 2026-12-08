@@ -23,7 +23,8 @@ impl InternalServerCommandReplayLoaded {
 
 impl InternalServerCommand for InternalServerCommandReplayLoaded {
     fn get_id(&self) -> &'static str {
-        "internalServerReplayLoaded"
+        // Java NetCommandId.java:43 INTERNAL_SERVER_REPLAY_LOADED("internalServerReplayGameLoaded").
+        "internalServerReplayGameLoaded"
     }
 
     fn get_game_id(&self) -> i64 {

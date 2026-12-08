@@ -1315,7 +1315,8 @@ impl ServerCommandHandlerFactory {
                 self.apply_socket_closed_effects(effects).await;
             }
             AnyInternalServerCommand::DeleteGame(cmd) => {
-                self.delete_game_handler.handle_command(&cmd).await;
+                let debug_log = self.game_cache.lock().unwrap().debug_log();
+                self.delete_game_handler.handle_command_logged(&cmd, debug_log.as_deref()).await;
             }
             AnyInternalServerCommand::JoinApproved(cmd) => {
                 // Java re-uses the already-connected Jetty `Session` object it was handed;
@@ -3718,6 +3719,9 @@ mod tests {
             sm.add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
             sm.add_session(2, game_id, "Away".into(), ClientMode::PLAYER, false, vec![], tx2);
             sm.add_session(3, game_id, "Watcher".into(), ClientMode::SPECTATOR, false, vec![], tx3);
+            // The join stamps the current time (addSession :193); clear it to see the stamps.
+            sm.set_last_ping(2, 0);
+            sm.set_last_ping(3, 0);
         }
         let factory = ServerCommandHandlerFactory::new(Arc::clone(&gc), Arc::clone(&sm_arc), db());
         let illegal = || AnyClientCommand::ClientIllegalProcedure(Default::default());

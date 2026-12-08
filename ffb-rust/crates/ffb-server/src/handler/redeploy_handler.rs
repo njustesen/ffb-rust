@@ -20,6 +20,17 @@ impl RedeployHandler {
         properties: &std::collections::HashMap<String, String>,
         branch: Option<&str>,
     ) -> Result<(), String> {
+        self.redeploy_logged(properties, branch, None)
+    }
+
+    /// `redeploy` with the server's DebugLog: Java :33-34 `server.getDebugLog().logWithOutGameId(e)`
+    /// for the IOException (ERROR level, no game id).
+    pub fn redeploy_logged(
+        &self,
+        properties: &std::collections::HashMap<String, String>,
+        branch: Option<&str>,
+        debug_log: Option<&crate::debug_log::DebugLog>,
+    ) -> Result<(), String> {
         use ffb_engine::i_server_property::IServerProperty;
         let branch = match branch {
             Some(b) if !b.is_empty() && self.is_valid_branch(b) => b.to_string(),
@@ -28,7 +39,10 @@ impl RedeployHandler {
         };
         let file = properties.get(IServerProperty::SERVER_REDEPLOY_FILE).ok_or("SERVER_REDEPLOY_FILE is null")?;
         if let Err(e) = self.write_redeploy_file(file, &branch) {
-            log::error!("RedeployHandler: {file}: {e}");
+            match debug_log {
+                Some(log) => log.log_with_out_game_id(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, &e.to_string()),
+                None => log::error!("RedeployHandler: {file}: {e}"),
+            }
             return Ok(());
         }
         let exit_code = properties.get(IServerProperty::SERVER_REDEPLOY_EXIT_CODE)
