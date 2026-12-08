@@ -1995,6 +1995,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     FUMBBL-mode lines (:161 "Kick starting", :170 "Check gamestate") wait for that branch (R5.6).
     Left: the generator / AbstractStep lines (driver hook), CatchScatterThrowIn, StepInitStartGame,
     UtilBackup, the DB serialized-game classes, the FUMBBL requests.
+    **12-08 evening, the driver hook:** `DriverGameState::begin_step_log` / `take_step_log` collect
+    Java's `logCurrentStep` line ("Current Step is <STEP_ID>", GameState.startNextStep, DebugLog
+    :276-281) for every step the driver pops; the server turns it on when its DebugLog logs DEBUG
+    and writes the lines in `sync_game`. `StepIdFactory::java_constant` prints Java's enum constant
+    (four differ from the name). Tests; smoke 55/55. Still left: the generators' "push xSequence
+    onto stack" lines (each push would carry its generator's name), AbstractStep's skill-command
+    modifier lines, CatchScatterThrowIn, StepInitStartGame, UtilBackup, DB, FUMBBL requests.
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430). Split 12-06:

@@ -213,6 +213,30 @@ impl StepIdFactory {
         }
     }
 
+    /// Java `StepId.toString()`: the enum CONSTANT (`INIT_SELECTING`), as `DebugLog.logCurrentStep`
+    /// writes it ("Current Step is " + getId()). It is the camelCase name in SCREAMING_SNAKE_CASE,
+    /// except four constants whose name differs (StepId.java: DROP_ACTING_PLAYER
+    /// "dropPileDriverPlayer", JUMP "leap", KICK_TM_DOUBLE_ROLLED "kickTeamMateDoubleRolled",
+    /// REPORT_STAB_INJURY "reportInjury").
+    pub fn java_constant(id: StepId) -> String {
+        match Self::name_for(id) {
+            "dropPileDriverPlayer" => "DROP_ACTING_PLAYER".to_string(),
+            "leap" => "JUMP".to_string(),
+            "kickTeamMateDoubleRolled" => "KICK_TM_DOUBLE_ROLLED".to_string(),
+            "reportInjury" => "REPORT_STAB_INJURY".to_string(),
+            name => {
+                let mut out = String::with_capacity(name.len() + 8);
+                for c in name.chars() {
+                    if c.is_ascii_uppercase() {
+                        out.push('_');
+                    }
+                    out.push(c.to_ascii_uppercase());
+                }
+                out
+            }
+        }
+    }
+
     /// Reverse mapping: Java step name for a given `StepId`.
     /// Used for serialization (save/restore game state).
     pub fn name_for(id: StepId) -> &'static str {

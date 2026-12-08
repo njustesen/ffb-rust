@@ -1068,6 +1068,8 @@ pub struct DriverGameState {
     /// copy of the game, with the report count, after each step that added reports; the server
     /// sends one model sync per copy. `None` (the default) costs nothing.
     report_snapshots: Option<(usize, Vec<(Game, usize)>)>,
+    /// `DebugLog.logCurrentStep` lines while collecting (`begin_step_log`); None = off.
+    step_log: Option<Vec<String>>,
 }
 
 impl DriverGameState {
@@ -1089,7 +1091,22 @@ impl DriverGameState {
             waiting_for_command: false, events: Vec::new(),
             initial_hash: String::new(),
             report_snapshots: None,
+            step_log: None,
         }
+    }
+
+    /// Start collecting Java's `DebugLog.logCurrentStep` lines ("Current Step is <STEP_ID>",
+    /// GameState.startNextStep :256 / :265): one per step the driver pops and starts. The server
+    /// drains them into its DebugLog (`take_step_log`); diagnostics only, off unless asked for.
+    pub fn begin_step_log(&mut self) {
+        if self.step_log.is_none() {
+            self.step_log = Some(Vec::new());
+        }
+    }
+
+    /// Stop collecting and hand over the lines.
+    pub fn take_step_log(&mut self) -> Vec<String> {
+        self.step_log.take().unwrap_or_default()
     }
 
     /// Start recording a game copy after each step that adds reports (see `report_snapshots`).
@@ -2233,7 +2250,15 @@ impl DriverGameState {
             if self.current.is_some() && (self.pending_prompt.is_some() || self.waiting_for_command) { return; }
             if self.current.is_none() {
                 match self.stack.pop() {
-                    Some(s) => self.current = Some(s),
+                    Some(s) => {
+                        // Java GameState.startNextStep: progressToNextStep(), then
+                        // `debugLog.logCurrentStep(DEBUG, this)` before the step starts.
+                        if let Some(log) = &mut self.step_log {
+                            log.push(format!("Current Step is {}",
+                                crate::factory::step_id_factory::StepIdFactory::java_constant(s.step.id())));
+                        }
+                        self.current = Some(s)
+                    }
                     None => { self.pending_prompt = None; self.waiting_for_command = false; return; }
                 }
             }
@@ -2466,6 +2491,35 @@ pub(crate) fn new_game(seed: u64) -> DriverGameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R5.5b5d. Java GameState.startNextStep (:254-257, :263-266) writes
+    /// `DebugLog.logCurrentStep` ("Current Step is " + StepId, DebugLog :276-281) for each step it
+    /// pops and starts. The start-game sequence begins with INIT_START_GAME, which then waits for
+    /// the two CLIENT_START_GAME commands; taking the lines switches the collection off.
+    #[test]
+    fn the_step_log_names_each_started_step_as_java_does() {
+        use crate::step::framework::test_team;
+        let game = Game::new(test_team("home", 5), test_team("away", 7), Rules::Bb2025);
+        let mut gs = DriverGameState::from_game(game, 5);
+        gs.begin_step_log();
+        gs.stack.push_sequence(crate::step::sequences::start_game_sequence_for(Rules::Bb2025));
+        gs.run_until_prompt();
+        let lines = gs.take_step_log();
+        assert_eq!(lines.first().map(String::as_str), Some("Current Step is INIT_START_GAME"), "{lines:?}");
+        assert!(gs.take_step_log().is_empty(), "off once taken");
+    }
+
+    /// StepId.java: the constant is the name in SCREAMING_SNAKE_CASE but for four steps.
+    #[test]
+    fn step_ids_print_as_their_java_constants() {
+        use crate::factory::step_id_factory::StepIdFactory as F;
+        assert_eq!(F::java_constant(StepId::InitSelecting), "INIT_SELECTING");
+        assert_eq!(F::java_constant(StepId::ApplyKickoffResult), "APPLY_KICKOFF_RESULT");
+        assert_eq!(F::java_constant(StepId::Jump), "JUMP");
+        assert_eq!(F::java_constant(StepId::DropActingPlayer), "DROP_ACTING_PLAYER");
+        assert_eq!(F::java_constant(StepId::KickTeamMateDoubleRolled), "KICK_TM_DOUBLE_ROLLED");
+        assert_eq!(F::java_constant(StepId::ReportStabInjury), "REPORT_STAB_INJURY");
+    }
 
     /// Java holds one InjuryResult by reference in every step it was published to: once the
     /// first DEFENDER StepApothecary has passed regeneration and reported, the second one (the
