@@ -98,7 +98,11 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
     follows the squares' `homeChoice` (PushbackLogicModule :61/:83; Side Step hands it to the
     defender's coach), which also seats the right bot. Tests; gui_check 2/2 + bots 1/1.
 11. **Dropped fields, lower impact:** ~~`CLIENT_END_TURN.turnMode`~~ (fixed 2026-12-07: a
-    stale end turn is ignored in bb2020 / bb2025 StepInitSelecting, test), `CLIENT_FOUL.usingChainsaw`
+    stale end turn is ignored in bb2020 / bb2025 StepInitSelecting, test), ~~`CLIENT_FOUL.usingChainsaw`~~
+    (fixed 2026-12-08: decoded to `Action::FoulWithChainsaw`, which bb2025 StepInitMoving
+    dispatches with USING_CHAINSAW, StepEndMoving hands to the Foul sequence with the target and
+    StepInitFouling takes directly, as Java's StepInitFouling reads the command at :97; decode +
+    EndMoving tests, smoke + goblin 25/25)
     (Java bb2020 / bb2025 StepInitFouling :97 overrides with the command's flag; Rust keeps the
     step parameter; a GUI foul during FOUL_MOVE reaches it through StepInitMoving :192-197
     `dispatchPlayerAction(FOUL)`, so the flag has to follow that path: 34 `Action::Foul` sites),

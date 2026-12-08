@@ -247,6 +247,16 @@ impl Step for StepInitMoving {
                         .publish(StepParameter::BlockDefenderId(target_id.clone()));
                 }
             }
+            // The GUI's chainsaw foul: the same dispatch, and the command's usingChainsaw reaches
+            // StepInitFouling as USING_CHAINSAW (Java: StepInitFouling reads it from the
+            // CLIENT_FOUL, :97, and publishes it, :150).
+            Action::FoulWithChainsaw { target_id } => {
+                if player_action == Some(PlayerAction::FoulMove) && !has_fouled {
+                    return self.dispatch_player_action(PlayerAction::Foul)
+                        .publish(StepParameter::BlockDefenderId(target_id.clone()))
+                        .publish(StepParameter::UsingChainsaw(true));
+                }
+            }
 
             // Java: CLIENT_HAND_OVER → dispatchPlayerAction(HAND_OVER)
             // Guard: HAND_OVER_MOVE || HAND_OVER

@@ -1532,9 +1532,11 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
         AnyClientCommand::ClientHandOver(h) => Ok(Action::HandOff {
             receiver_id: h.catcher_id.ok_or_else(|| missing("catcherId"))?,
         }),
-        AnyClientCommand::ClientFoul(f) => Ok(Action::Foul {
-            target_id: f.defender_id.ok_or_else(|| missing("defenderId"))?,
-        }),
+        // GUI audit item 11: Java bb2025 StepInitFouling :97 reads usingChainsaw from the command.
+        AnyClientCommand::ClientFoul(f) => {
+            let target_id = f.defender_id.ok_or_else(|| missing("defenderId"))?;
+            Ok(if f.using_chainsaw { Action::FoulWithChainsaw { target_id } } else { Action::Foul { target_id } })
+        }
 
         // Java StepIntercept CLIENT_INTERCEPTOR_CHOICE: `interceptorId` (null = no interception) and
         // `interceptionSkill`. §Q4.1: this decoded to a bare yes/no, and the step then took the
@@ -2484,6 +2486,19 @@ mod tests {
     fn hail_mary_actions_map_to_their_own_declarations() {
         assert_eq!(player_action_to_choice(PlayerAction::HailMaryBomb), Some(PlayerActionChoice::HailMaryBombDeclare));
         assert_eq!(player_action_to_choice(PlayerAction::HailMaryPass), Some(PlayerActionChoice::HailMaryPassDeclare));
+    }
+
+    /// GUI audit 11: a CLIENT_FOUL with usingChainsaw keeps the flag (bb2025 StepInitFouling :97);
+    /// without it the foul decodes as before.
+    #[test]
+    fn client_foul_keeps_its_chainsaw_flag() {
+        let mut foul = ffb_protocol::commands::client_command_foul::ClientCommandFoul::default();
+        foul.defender_id = Some("away_2".into());
+        assert_eq!(decode_command(AnyClientCommand::ClientFoul(foul.clone()), TeamSide::Home).unwrap(),
+            Action::Foul { target_id: "away_2".into() });
+        foul.using_chainsaw = true;
+        assert_eq!(decode_command(AnyClientCommand::ClientFoul(foul), TeamSide::Home).unwrap(),
+            Action::FoulWithChainsaw { target_id: "away_2".into() });
     }
 
     /// R5.1b: CLIENT_THROW_KEG carries the keg's target (StepInitSelecting :430-434).

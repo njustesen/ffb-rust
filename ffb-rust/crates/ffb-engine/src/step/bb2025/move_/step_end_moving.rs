@@ -461,7 +461,10 @@ impl StepEndMoving {
             // time (found 2026-11-29: every model foul made from the move prompt ended this way).
             // `rules` as for BlitzBlock above (the edition-gated default).
             PlayerAction::Foul | PlayerAction::FoulMove => {
-                Some(Foul::build_sequence(&FoulParams { fouled_defender_id: block_defender_id, rules, ..Default::default() }))
+                // The chainsaw flag rides with the target (the GUI's CLIENT_FOUL(usingChainsaw),
+                // which Java's StepInitFouling reads at :97, arrives here as USING_CHAINSAW).
+                Some(Foul::build_sequence(&FoulParams {
+                    fouled_defender_id: block_defender_id, using_chainsaw: self.using_chainsaw, rules }))
             }
             // Java: HAND_OVER | HAND_OVER_MOVE | PASS | PASS_MOVE | HAIL_MARY_PASS → Pass
             PlayerAction::HandOver
@@ -753,6 +756,22 @@ mod tests {
         let init = out.pushes.iter().flatten().find(|s| s.step_id == StepId::InitFouling).expect("InitFouling pushed");
         assert!(init.params.iter().any(|p| matches!(p, StepParameter::FoulDefenderId(d) if d == "def1")),
                 "InitFouling must get the foul's target: {:?}", init.params);
+    }
+
+    /// GUI audit 11: the CLIENT_FOUL's usingChainsaw (published by StepInitMoving as
+    /// USING_CHAINSAW) reaches StepInitFouling with the target, as Java's StepInitFouling reads
+    /// it from the command (:97).
+    #[test]
+    fn a_chainsaw_foul_passes_the_flag_to_init_fouling() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(PlayerAction::FoulMove);
+        let mut step = StepEndMoving::new();
+        step.dispatch_player_action = Some(PlayerAction::Foul);
+        step.set_parameter(&StepParameter::UsingChainsaw(true));
+        let out = step.handle_command(&crate::action::Action::Foul { target_id: "def1".into() }, &mut game, &mut GameRng::new(0));
+        let init = out.pushes.iter().flatten().find(|s| s.step_id == StepId::InitFouling).expect("InitFouling pushed");
+        assert!(init.params.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true))), "{:?}", init.params);
     }
 
     #[test]

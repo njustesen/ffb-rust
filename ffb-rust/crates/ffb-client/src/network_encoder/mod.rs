@@ -280,6 +280,8 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
         // CLIENT_THROW_KEG has no `client_commands` form in this encoder (the server bridge
         // decodes the ffb-protocol command into this action); nothing to send.
         Action::ThrowKegAt { .. } => None,
+        // Bridge-only (a decoded CLIENT_FOUL with usingChainsaw); nothing to send from here.
+        Action::FoulWithChainsaw { .. } => None,
         Action::CatchOfTheDay => Some(ClientCommand::ClientConfirm(ClientConfirm)),
 
         // Java's ClientCommandSwoop has no ffb-protocol port yet; the parity harness drives the

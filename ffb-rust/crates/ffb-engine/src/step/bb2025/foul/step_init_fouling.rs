@@ -70,6 +70,11 @@ impl Step for StepInitFouling {
             Action::Foul { target_id } => {
                 self.foul_defender_id = Some(target_id.clone());
             }
+            // Java :93-99 with the GUI's usingChainsaw.
+            Action::FoulWithChainsaw { target_id } => {
+                self.foul_defender_id = Some(target_id.clone());
+                self.using_chainsaw = true;
+            }
             // Java CLIENT_ACTING_PLAYER :101-110: with a player id `changePlayerAction(id,
             // action, isJumping())`, without one `fEndPlayerAction = true`; EXECUTE_STEP.
             Action::ChangePlayerAction { player_id, player_action, jumping } => {

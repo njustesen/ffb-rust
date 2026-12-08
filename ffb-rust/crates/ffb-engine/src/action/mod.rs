@@ -141,6 +141,11 @@ pub enum Action {
 
     // ── Foul ─────────────────────────────────────────────────────────────────
     Foul { target_id: PlayerId },
+    /// Java `ClientCommandFoul(defenderId, usingChainsaw=true)` from the GUI: the foul's target
+    /// and the chainsaw flag bb2025 StepInitFouling reads from the command (:97) / StepInitSelecting
+    /// publishes as USING_CHAINSAW (:223). Emitted by the server bridge only (a CLIENT_FOUL without
+    /// the flag stays `Foul`); the agents carry the flag as a step parameter.
+    FoulWithChainsaw { target_id: PlayerId },
 
     // ── Special actions ───────────────────────────────────────────────────────
     /// Throw a team-mate to this coordinate.
