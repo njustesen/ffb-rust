@@ -70,8 +70,11 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    path is unchanged (smoke + flow gate 55/55). `StepSelectBlitzTarget` done the same evening:
    the seven specials' CLIENT_USE_SKILL and CLIENT_USE_TEAM_MATES_WISDOM push the step back under
    their sequence (Java :104-164), CLIENT_CONFIRM (:165-168) and the confirm-end-action dialog on
-   deselecting an acted blitzer (:223-226); 3 tests, smoke + flow gate 55/55. Left: playing it
-   through the GUI (R5.10).
+   deselecting an acted blitzer (:223-226); 3 tests, smoke + flow gate 55/55. **gui_check 2/2**
+   on the parking build (amazon v chaos, chaos dwarf v dwarf: 0 panics, 0 client exceptions,
+   0 undecoded, 0 missing dialogs, 0 ignored commands) -- the AiMain clients declare every
+   activation with CLIENT_ACTING_PLAYER, so each one now parks and dispatches on the follow-up.
+   The specials and Wisdom themselves are not reached by AiMain (R5.10's scenarios).
 6. **Dropped although a BB2025 step waits:** `CLIENT_THROW_KEG` (and the `THROW_KEG` declaration
    deselects at once), `CLIENT_USE_FUMBLEROOSKIE`, `CLIENT_USE_TEAM_MATES_WISDOM`,
    `CLIENT_SET/UNSET_BLOCK_TARGET_SELECTION`, `CLIENT_WIZARD_SPELL` with a null spell (cancel),
