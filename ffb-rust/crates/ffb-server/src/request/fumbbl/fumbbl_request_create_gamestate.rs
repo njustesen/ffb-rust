@@ -84,7 +84,7 @@ impl crate::request::server_request::ServerRequest for QueuedFumbblRequestCreate
             self.client.as_ref(), &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(&properties),
             properties.get(P::FUMBBL_USER).map(String::as_str).unwrap_or(""),
             properties.get(P::FUMBBL_PASSWORD).map(String::as_str).unwrap_or(""),
-        ).ok().flatten().unwrap_or_default();
+        )?.unwrap_or_else(|| "null".to_string()); // Java: an IOException retries (processor); a null challenge binds "null"
         if testing {
             // Java :47-50.
             self.created();

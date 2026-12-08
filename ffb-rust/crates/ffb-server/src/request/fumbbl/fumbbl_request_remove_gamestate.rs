@@ -68,7 +68,7 @@ impl crate::request::server_request::ServerRequest for QueuedFumbblRequestRemove
             self.client.as_ref(), &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(&self.properties),
             self.properties.get(P::FUMBBL_USER).map(String::as_str).unwrap_or(""),
             self.properties.get(P::FUMBBL_PASSWORD).map(String::as_str).unwrap_or(""),
-        ).ok().flatten().unwrap_or_default();
+        )?.unwrap_or_else(|| "null".to_string()); // Java: an IOException retries (processor); a null challenge binds "null"
         let template = ServerUrlProperty::FUMBBL_GAMESTATE_REMOVE.url(&self.properties);
         let game_id = self.game_id.to_string();
         if let Some(log) = &self.debug_log {
@@ -113,5 +113,20 @@ mod tests {
         let state = r.process(&client, "http://fumbbl/remove/$1/$2", "chal", "5").unwrap().unwrap();
         assert_eq!(r.get_request_url(), "http://fumbbl/remove/chal/5");
         assert!(state.is_ok());
+    }
+
+    /// Java UtilFumbblRequest.getFumbblAuthChallengeFor :116-117: an IOException becomes a
+    /// FantasyFootballException, so the request fails and the processor tries it again; the
+    /// game's resources are not closed yet.
+    #[test]
+    fn an_io_failure_on_the_challenge_fails_the_request_for_a_retry() {
+        use crate::request::server_request::ServerRequest;
+        let client: std::sync::Arc<dyn super::super::util_fumbbl_request::HttpClient + Send + Sync> =
+            std::sync::Arc::new(MockHttpClient { response: Err("connection refused".to_string()) });
+        let mut properties = std::collections::HashMap::new();
+        properties.insert(ffb_engine::i_server_property::IServerProperty::FUMBBL_USER.to_string(), "ffb".to_string());
+        let queued = QueuedFumbblRequestRemoveGamestate::new(5, client, std::sync::Arc::new(properties),
+            std::sync::Arc::new(std::sync::Mutex::new(crate::net::session_manager::SessionManager::new())), None);
+        assert!(queued.process().is_err());
     }
 }

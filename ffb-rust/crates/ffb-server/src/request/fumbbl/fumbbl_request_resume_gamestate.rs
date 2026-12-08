@@ -117,7 +117,7 @@ impl crate::request::server_request::ServerRequest for QueuedFumbblRequestResume
             self.client.as_ref(), &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(&self.properties),
             self.properties.get(P::FUMBBL_USER).map(String::as_str).unwrap_or(""),
             self.properties.get(P::FUMBBL_PASSWORD).map(String::as_str).unwrap_or(""),
-        ).ok().flatten().unwrap_or_default();
+        )?.unwrap_or_else(|| "null".to_string()); // Java: an IOException retries (processor); a null challenge binds "null"
         if s.testing {
             return Ok(());
         }
@@ -198,7 +198,8 @@ mod tests {
             (urls, rx)
         };
         let (urls, mut rx) = run(snapshot.clone(), "<gamestate><result>ok</result></gamestate>");
-        assert_eq!(urls, vec!["http://f/r//8/h/a/2/5/1/0/1".to_string()]);
+        // No FUMBBL user: a null challenge response, which StringTool.bind (:67) writes as "null".
+        assert_eq!(urls, vec!["http://f/r/null/8/h/a/2/5/1/0/1".to_string()]);
         assert!(rx.try_recv().is_err());
         let (_, mut rx) = run(snapshot.clone(), "<gamestate><result>no</result><description>gone</description></gamestate>");
         let status: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
