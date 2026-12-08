@@ -60,6 +60,8 @@ pub struct MarkerContext<'a> {
     /// FumbblRequestLoadPlayerMarkings dispatches through and stores the auto marking on.
     pub dispatch_tx: mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
     pub session_manager: Arc<Mutex<SessionManager>>,
+    /// Java `server.getProperties()`: the FUMBBL URLs and user of the requests `startGame` queues.
+    pub properties: Arc<std::collections::HashMap<String, String>>,
 }
 
 impl MarkerContext<'_> {
@@ -341,9 +343,13 @@ pub async fn start_game(
     }
 
     if resumed && fumbbl_mode {
-        // Java: `server.getRequestProcessor().add(new FumbblRequestResumeGamestate(gameState))`.
-        // No `FumbblRequestResumeGamestate` exists in this crate — documented gap.
-        log::debug!("game {}: resumed in FUMBBL mode — FumbblRequestResumeGamestate not ported", game_id);
+        // Java :147-150: `requestProcessor.add(new FumbblRequestResumeGamestate(gameState))`.
+        if let (Some(ctx), Some(game)) = (&marker_ctx, game_state.get_game()) {
+            use crate::request::fumbbl::fumbbl_request_resume_gamestate as resume;
+            ctx.request_processor.lock().unwrap().add(Box::new(resume::QueuedFumbblRequestResumeGamestate::new(
+                resume::ResumeSnapshot::of(game_id, game), Arc::clone(&ctx.client), Arc::clone(&ctx.properties),
+                Arc::clone(&ctx.session_manager), game_state.debug_log.clone())));
+        }
     }
 
     if is_paused {
@@ -707,6 +713,7 @@ mod tests {
             markings_url_template: "http://fumbbl/markings/$1",
             dispatch_tx,
             session_manager: Arc::clone(&sm),
+            properties: Arc::new(std::collections::HashMap::new()),
         };
         ctx.load_auto("Watcher".into(), SortMode::None, 7, 42);
         processor.lock().unwrap().run().unwrap();

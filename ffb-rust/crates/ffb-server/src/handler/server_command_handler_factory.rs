@@ -421,7 +421,8 @@ impl ServerCommandHandlerFactory {
             Arc::clone(&roster_cache),
         );
         let close_game_handler =
-            ServerCommandHandlerCloseGame::new(Arc::clone(&game_cache), Arc::clone(&session_manager));
+            ServerCommandHandlerCloseGame::new(Arc::clone(&game_cache), Arc::clone(&session_manager))
+                .with_fumbbl_requests(Arc::clone(&markings_request_processor), Arc::clone(&markings_http_client));
         // See `communication_handle`'s own doc comment on the struct above for why this uses
         // `from_parts` rather than `ServerCommunication::new`.
         let communication_handle = ServerCommunication::from_parts(
@@ -1365,6 +1366,7 @@ impl ServerCommandHandlerFactory {
                             markings_url_template: &markings_url,
                             dispatch_tx: self.communication_handle.sender(),
                             session_manager: Arc::clone(&self.session_manager),
+                            properties: self.game_cache.lock().unwrap().properties(),
                         };
                         // `GameCache` holds `Box<dyn Step>` engine state that isn't `Sync`, so
                         // the lock is dropped (via this scoped clone) before the `.await`

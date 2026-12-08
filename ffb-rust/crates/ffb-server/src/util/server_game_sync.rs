@@ -209,7 +209,7 @@ pub async fn run_end_game_tail(
     tail: EndGameTail,
     game_cache: &Mutex<crate::game_cache::GameCache>,
     db: &crate::db::db_connection_manager::DbConnectionManager,
-    session_manager: &Mutex<SessionManager>,
+    session_manager: &std::sync::Arc<Mutex<SessionManager>>,
 ) {
     let _ = crate::game_cache::GameCache::queue_db_update(db, &tail.game, true, tail.game_state_json.clone()).await;
     let (fumbbl, properties) = {
@@ -272,7 +272,7 @@ async fn fumbbl_upload_tail(
     game_id: i64,
     game_cache: &Mutex<crate::game_cache::GameCache>,
     db: &crate::db::db_connection_manager::DbConnectionManager,
-    session_manager: &Mutex<SessionManager>,
+    session_manager: &std::sync::Arc<Mutex<SessionManager>>,
     properties: &std::sync::Arc<std::collections::HashMap<String, String>>,
 ) {
     if request.is_upload_successful() {
@@ -295,19 +295,17 @@ async fn fumbbl_upload_tail(
         let ext = setting(properties, P::BACKUP_EXTENSION, "FFB_BACKUP_EXTENSION").unwrap_or_else(|| "json".into());
         crate::request::server_request_save_replay::ServerRequestSaveReplay::new(game_id)
             .process_on_server(game_cache, db, &dir, &ext).await;
-        // FumbblRequestRemoveGamestate (its own challenge response, FUMBBL_GAMESTATE_REMOVE).
+        // FumbblRequestUploadResults :88: FumbblRequestRemoveGamestate (challenge response,
+        // FUMBBL_GAMESTATE_REMOVE, reportFumbblError, closeResources).
         let props = std::sync::Arc::clone(properties);
+        let debug_log = game_cache.lock().unwrap().debug_log();
+        let sessions = std::sync::Arc::clone(session_manager);
         let _ = tokio::task::spawn_blocking(move || {
-            use crate::request::fumbbl::util_fumbbl_request::UtilFumbblRequest;
-            use crate::util::server_url_property::ServerUrlProperty;
-            let client = crate::request::fumbbl::util_fumbbl_request::ReqwestHttpClient::new();
-            let challenge_response = UtilFumbblRequest::get_fumbbl_auth_challenge_response_for_fumbbl_user(
-                &client, &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(&props),
-                props.get(P::FUMBBL_USER).map(String::as_str).unwrap_or(""),
-                props.get(P::FUMBBL_PASSWORD).map(String::as_str).unwrap_or(""))
-                .ok().flatten().unwrap_or_default();
-            let _ = crate::request::fumbbl::fumbbl_request_remove_gamestate::FumbblRequestRemoveGamestate::new()
-                .process(&client, &ServerUrlProperty::FUMBBL_GAMESTATE_REMOVE.url(&props), &challenge_response, &game_id.to_string());
+            use crate::request::server_request::ServerRequest;
+            let client: std::sync::Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync> =
+                std::sync::Arc::new(crate::request::fumbbl::util_fumbbl_request::LazyReqwestHttpClient);
+            let _ = crate::request::fumbbl::fumbbl_request_remove_gamestate::QueuedFumbblRequestRemoveGamestate::new(
+                game_id, client, props, sessions, debug_log).process();
         }).await;
     }
     // `UtilServerGame.syncGameModel(gameState, reportList, null, null)` with the upload report.
@@ -890,12 +888,9 @@ mod tests {
         // A test game: the DB update only (no DB here), no backup.
         let cache = Mutex::new(crate::game_cache::GameCache::new());
         run_end_game_tail(tail, &cache, &crate::db::db_connection_manager::DbConnectionManager::new(),
-            &Mutex::new(SessionManager::new())).await;
+            &std::sync::Arc::new(Mutex::new(SessionManager::new()))).await;
     }
 
-    /// R5.6d. Java FumbblRequestUpdateGamestate (:31-46): the flag StepEndTurn raised is taken
-    /// once with the half, the playing team's turn and the score; a `<result>ok` answer is fine,
-    /// anything else is a FUMBBL error with the answer's description (UtilFumbblRequest :121-134).
     /// StepInitStartGame's FumbblRequestCreateGamestate ask (Java :98) is taken once.
     #[test]
     fn the_fumbbl_create_request_is_taken_once() {
@@ -909,6 +904,9 @@ mod tests {
         assert_eq!(take_fumbbl_create(&mut gs), None);
     }
 
+    /// R5.6d. Java FumbblRequestUpdateGamestate (:31-46): the flag StepEndTurn raised is taken
+    /// once with the half, the playing team's turn and the score; a `<result>ok` answer is fine,
+    /// anything else is a FUMBBL error with the answer's description (UtilFumbblRequest :121-134).
     #[test]
     fn the_fumbbl_gamestate_update_is_taken_once_and_reads_the_answer() {
         use crate::request::fumbbl::util_fumbbl_request::MockHttpClient;

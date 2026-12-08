@@ -18,9 +18,8 @@ impl FumbblRequestRemoveGamestate {
     }
 
     /// Builds the FUMBBL_GAMESTATE_REMOVE URL with the challenge response and game id bound in,
-    /// fetches it, and returns the parsed gamestate response. Java always calls
-    /// `server.closeResources(gameId)` after this regardless of outcome; that resource cleanup
-    /// has no equivalent yet in this simplified server crate.
+    /// fetches it, and returns the parsed gamestate response (the rest of Java's `process` is
+    /// [`QueuedFumbblRequestRemoveGamestate`]).
     pub fn process(
         &mut self,
         client: &dyn super::util_fumbbl_request::HttpClient,
@@ -35,6 +34,63 @@ impl FumbblRequestRemoveGamestate {
             self.get_request_url(),
         )
     }
+}
+
+/// Java `FumbblRequestRemoveGamestate.process(ServerRequestProcessor)` (:28-43): the FUMBBL
+/// user's challenge response, FUMBBL_GAMESTATE_REMOVE (challenge, game id), reportFumbblError on a
+/// bad answer, then `server.closeResources(gameId)` (the game's debug-log files) either way.
+pub struct QueuedFumbblRequestRemoveGamestate {
+    game_id: i64,
+    client: std::sync::Arc<dyn super::util_fumbbl_request::HttpClient + Send + Sync>,
+    properties: std::sync::Arc<std::collections::HashMap<String, String>>,
+    session_manager: std::sync::Arc<std::sync::Mutex<crate::net::session_manager::SessionManager>>,
+    debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
+}
+
+impl QueuedFumbblRequestRemoveGamestate {
+    pub fn new(
+        game_id: i64,
+        client: std::sync::Arc<dyn super::util_fumbbl_request::HttpClient + Send + Sync>,
+        properties: std::sync::Arc<std::collections::HashMap<String, String>>,
+        session_manager: std::sync::Arc<std::sync::Mutex<crate::net::session_manager::SessionManager>>,
+        debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
+    ) -> Self {
+        Self { game_id, client, properties, session_manager, debug_log }
+    }
+}
+
+impl crate::request::server_request::ServerRequest for QueuedFumbblRequestRemoveGamestate {
+    fn process(&self) -> Result<(), String> {
+        use super::util_fumbbl_request::UtilFumbblRequest;
+        use crate::util::server_url_property::ServerUrlProperty;
+        use ffb_engine::i_server_property::IServerProperty as P;
+        let challenge_response = UtilFumbblRequest::get_fumbbl_auth_challenge_response_for_fumbbl_user(
+            self.client.as_ref(), &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(&self.properties),
+            self.properties.get(P::FUMBBL_USER).map(String::as_str).unwrap_or(""),
+            self.properties.get(P::FUMBBL_PASSWORD).map(String::as_str).unwrap_or(""),
+        ).ok().flatten().unwrap_or_default();
+        let template = ServerUrlProperty::FUMBBL_GAMESTATE_REMOVE.url(&self.properties);
+        let game_id = self.game_id.to_string();
+        if let Some(log) = &self.debug_log {
+            log.log_flag(ffb_engine::i_server_log_level::IServerLogLevel::INFO, self.game_id,
+                crate::debug_log::DebugLog::FUMBBL_REQUEST, &UtilFumbblRequest::bind(&template, &[&challenge_response, &game_id]));
+        }
+        let state = FumbblRequestRemoveGamestate::new().process(self.client.as_ref(), &template, &challenge_response, &game_id)?;
+        if !state.as_ref().is_some_and(|s| s.is_ok()) {
+            crate::util::server_game_sync::report_fumbbl_error(
+                self.game_id, state.as_ref(), self.debug_log.as_deref(), &self.session_manager);
+        }
+        if let Some(log) = &self.debug_log {
+            log.close_resources(self.game_id);
+        }
+        Ok(())
+    }
+
+    fn get_request_url(&self) -> &str {
+        ""
+    }
+
+    fn set_request_url(&mut self, _url: String) {}
 }
 
 impl Default for FumbblRequestRemoveGamestate {

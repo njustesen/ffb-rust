@@ -55,6 +55,7 @@ impl ServerCommandHandlerJoinApproved {
             markings_url_template: &self.markings_url_template,
             dispatch_tx: self.communication.sender(),
             session_manager: Arc::clone(&self.session_manager),
+            properties: self.game_cache.lock().unwrap().properties(),
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -593,8 +594,12 @@ impl ServerCommandHandlerJoinApproved {
     /// `net::server_communication::dispatch_loop`'s `tokio::spawn`ed future to stay `Send`.
     pub(crate) async fn run_start_game(&self, game_id: i64, db: &DbConnectionManager) {
         let mut taken = { self.game_cache.lock().unwrap().take_game_state(game_id) };
+        let fumbbl_mode = self.is_fumbbl_mode();
         if let Some(gs) = taken.as_mut() {
-            if !gs.is_started() {
+            // Java startGame :141-150: a game with a step stack (or finished) is resumed -- no
+            // StartGame push, the FUMBBL resume request, and no marker reload (:163-168).
+            let resumed = gs.is_started();
+            if !resumed {
                 // Java: `startGame` on a fresh game pushes the `StartGame` sequence and runs
                 // `startNextStep()` (the dice come from the server's own `DiceRoller`, i.e. the
                 // server's Fortuna; the clock seed only matters for a cache with no server).
@@ -605,7 +610,7 @@ impl ServerCommandHandlerJoinApproved {
                 let source = self.game_cache.lock().unwrap().die_source();
                 gs.start_joined_game_with_source(seed, source);
             }
-            let _ = start_game(gs, false, &self.session_manager, db, false, Some(self.marker_ctx())).await;
+            let _ = start_game(gs, resumed, &self.session_manager, db, fumbbl_mode, Some(self.marker_ctx())).await;
         }
         if let Some(gs) = taken {
             self.game_cache.lock().unwrap().add_game(gs);

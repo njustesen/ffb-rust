@@ -2214,8 +2214,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     once, else FUMBBL_GAMESTATE_CREATE, reportFumbblError on a bad answer), whose
     InternalServerCommandFumbblGameCreated reaches the step as `Action::FumbblGameCreated`.
     Tests (step, take-once, request); smoke 55/55 incl. vampire / ogre x3.
-    **Left:** resume gamestate (UtilServerStartGame :149), remove gamestate (GameCache.closeGame
-    :360-364, UploadResults :88), the talk upload (ServerCommandHandlerTalk :98).
+    **Then resume and remove:** `run_start_game` passes Java's `resumed` (the game already had
+    its step stack -- it was always false, so a resumed game reloaded every coach's markers,
+    which Java skips, :163-168) and the server mode; a resumed FUMBBL game queues
+    FumbblRequestResumeGamestate (challenge, id, teams, half, turn, score, spectators;
+    reportFumbblError). GameCache.closeGame's tail (:360-366): FUMBBL mode and not
+    REPLAYING / LOADING -> FumbblRequestRemoveGamestate (reportFumbblError, then
+    closeResources), else `DebugLog::close_resources` at once; the upload tail's inline removal
+    now uses the same request (it skipped the error report and closeResources). Tests;
+    workspace green, gui_check 1/1. **Left:** the talk upload (ServerCommandHandlerTalk :98).
   - [!] **R5.6f Question for the user: Java removes a started game's name mapping.**
     StepInitStartGame :93 `gameCache.removeMappingForGameId(id)` once the game has a start date
     (both modes): afterwards a join by that name creates a NEW game. The Rust server keeps the
