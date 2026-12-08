@@ -62,7 +62,11 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    `CLIENT_SET/UNSET_BLOCK_TARGET_SELECTION`, `CLIENT_WIZARD_SPELL` with a null spell (cancel),
    `CLIENT_USE_RE_ROLL` with "Bribery and Corruption" and the Mascot / Pro sources (Mascot /
    Pro fixed in R5.2b; Bribery and Corruption fixed 2026-12-07: the accepted re-roll that
-   StepEndTurn / StepBribes take at their dialog, decode test).
+   StepEndTurn / StepBribes take at their dialog, decode test). Re-read 2026-12-08: THROW_KEG
+   (R5.1b, `ThrowKegDeclare` / `ThrowKegAt`), USE_FUMBLEROOSKIE (decoded to the step's
+   `UseSkill { Fumblerooskie }` arm), SET / UNSET_BLOCK_TARGET_SELECTION (applied to the field
+   model while StepInitSelecting waits, tests) and the null wizard spell (StepWizard's cancel)
+   are all handled now; **only `CLIENT_USE_TEAM_MATES_WISDOM` is left**, owned by item 5.
 7. **Still wrong in `player_action_to_choice`:** `ALL_YOU_CAN_EAT` and `HAIL_MARY_BOMB` end the
    action instead of waiting for `CLIENT_PASS`; ~~`KICK_EM_BLITZ` starts a normal blitz-target
    selection~~ (fixed 2026-12-07: `PlayerActionChoice::KickEmBlitz`, force-dispatched raw as
