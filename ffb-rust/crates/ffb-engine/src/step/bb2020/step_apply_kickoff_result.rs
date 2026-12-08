@@ -255,11 +255,16 @@ impl StepApplyKickoffResult {
             // BB2020 roll 10. Java `bb2020/StepApplyKickoffResult.handleBlitz`:
             //   setAnimation(KICKOFF_BLITZ); getResult().setNextAction(GOTO_LABEL, fGotoLabelOnBlitz)
             KickoffResult::Blitz => {
+                // Java :644.
+                Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_BLITZ);
                 StepOutcome::goto(&self.goto_label_on_blitz.clone())
             }
             // BB2020 roll 11. Java `bb2020/StepApplyKickoffResult.handleOfficiousRef`.
-            KickoffResult::OficiousRef =>
-                self.handle_officious_ref(game, rng),
+            KickoffResult::OficiousRef => {
+                // Java :650, the handler's first statement.
+                Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_OFFICIOUS_REF);
+                self.handle_officious_ref(game, rng)
+            }
             // Java's switch has no case for the results the BB2020 table cannot roll (Charge and
             // Dodgy Snack are BB2025's).
             KickoffResult::Charge           |
@@ -418,6 +423,11 @@ impl StepApplyKickoffResult {
     // ── GetTheRef ──────────────────────────────────────────────────────────────
 
 
+    /// Java `getResult().setAnimation(new Animation(type))`.
+    fn animate(game: &mut Game, animation_type: ffb_model::model::animation_type::AnimationType) {
+        game.step_animation = Some(ffb_model::model::animation::Animation::of(animation_type));
+    }
+
     fn handle_get_the_ref(&self, game: &mut Game) -> StepOutcome {
         // Java: InducementTypeFactory.allTypes() → filter AVOID_BAN → computeIfAbsent + setValue+1
         // Both teams gain +1 bribe regardless of whether they had any before.
@@ -432,7 +442,8 @@ impl StepApplyKickoffResult {
             ind.value += 1;
             set.add_inducement(ind);
         }
-        // client-only: setAnimation(KICKOFF_GET_THE_REF)
+        // Java bb2020 :270.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_GET_THE_REF);
         StepOutcome::next()
     }
 
@@ -458,6 +469,8 @@ impl StepApplyKickoffResult {
                 modifier, kicking_turn,
             ),
         );
+        // Java bb2020 :347.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_TIMEOUT);
         StepOutcome::next().with_event(GameEvent::KickoffTimeout { turn_number: kicking_turn, turn_modifier: modifier })
     }
 
@@ -487,6 +500,8 @@ impl StepApplyKickoffResult {
             .get_option_with_default(ffb_model::option::game_option_id::GameOptionId::INDUCEMENT_PRAYERS_USE_LEAGUE_TABLE)
             .get_value_as_string() == "true";
         let max_prayer_roll = if use_league { 16 } else { 8 };
+        // Java bb2020 :437.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_CHEERING_FANS);
         // Java: `prayerFactory.availablePrayerRolls(ownInducements, opponentInducements)`
         // (`PrayerFactory.java:35-41`) — the shuffled list EXCLUDES prayers the team already
         // holds, and also any `affectsBothTeams()` prayer the OPPONENT holds. Rust shuffled the
@@ -544,6 +559,8 @@ impl StepApplyKickoffResult {
     fn handle_brilliant_coaching(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let roll_home = rng.d6();
         let roll_away = rng.d6();
+        // Java bb2020 :399.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_BRILLIANT_COACHING);
 
         // BB2020 differs from BB2025 twice over, and this shared step runs for BOTH editions
         // (`step/bb2020/step_apply_kickoff_result.rs` states the rules correctly but is not the file
@@ -646,7 +663,7 @@ impl StepApplyKickoffResult {
             let roll = rng.d3();
             self.nr_of_players_allowed = roll + 3;
             let acting_team_id = game.active_team().id.clone();
-            // client-only: setAnimation; pin players in tacklezones is impl below
+            // (the animation is set below, after the roll report)
             let acting_team_ids: Vec<String> = game.active_team().players.iter()
                 .map(|p| p.id.clone())
                 .collect();
@@ -668,7 +685,8 @@ impl StepApplyKickoffResult {
                 roll,
                 self.nr_of_players_allowed,
             ));
-            // client-only: setAnimation(KICKOFF_SOLID_DEFENSE)
+            // Java bb2020 :299.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_SOLID_DEFENSE);
             // bb2016/bb2020: free re-setup, no selection dialog (Java shows
             // DialogPlayerChoiceParameter(SOLID_DEFENCE) in bb2025 only -- see handle_solid_defence_bb2025).
             StepOutcome::cont().with_event(GameEvent::SolidDefenceRoll {
@@ -694,6 +712,8 @@ impl StepApplyKickoffResult {
             let catcher_exists = game.field_model.ball_coordinate
                 .and_then(|bc| game.field_model.player_at(bc))
                 .is_some();
+            // Java bb2020 :375: set in this branch whatever follows.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_HIGH_KICK);
 
             if self.touchback || catcher_exists {
                 StepOutcome::next()
@@ -735,7 +755,22 @@ impl StepApplyKickoffResult {
         // Java: getResult().addReport(new ReportWeather(weather, weatherRoll)) — the bb2016 port
         // had it, this one did not (H.50).
         game.report_list.add(ReportWeather::new(weather, weather_roll.to_vec()));
-        // client-only: setAnimation based on weather
+        // Java bb2020 :494-515: the new weather's picture.
+        {
+            use ffb_model::model::animation_type::AnimationType as A;
+            let animation = match weather {
+                Weather::Blizzard => Some(A::KICKOFF_BLIZZARD),
+                Weather::PouringRain => Some(A::KICKOFF_POURING_RAIN),
+                Weather::SwelteringHeat => Some(A::KICKOFF_SWELTERING_HEAT),
+                Weather::VerySunny => Some(A::KICKOFF_VERY_SUNNY),
+                Weather::Nice => Some(A::KICKOFF_NICE),
+                #[allow(unreachable_patterns)]
+                _ => None,
+            };
+            if let Some(animation) = animation {
+                Self::animate(game, animation);
+            }
+        }
 
         if weather == Weather::SwelteringHeat {
             // Java: `for (Player player : game.getPlayers())` -- every player of both teams; an
@@ -868,7 +903,8 @@ impl StepApplyKickoffResult {
             game.report_list.add(ReportQuickSnapRoll::new(
                 Some(active_team_id.clone()), roll, self.nr_of_players_allowed,
             ));
-            // client-only: setAnimation(KICKOFF_QUICK_SNAP)
+            // Java bb2020 :617.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_QUICK_SNAP);
 
             // Java: deactivate acting-team players adjacent to opposing tacklers
             let other_is_home = !game.home_playing;
@@ -946,7 +982,8 @@ impl StepApplyKickoffResult {
         game.report_list.add(ffb_model::report::mixed::report_kickoff_pitch_invasion::ReportKickoffPitchInvasion::new(
             roll_home, roll_away, affected.len() as i32, affected,
         ));
-        // client-only: setAnimation(KICKOFF_PITCH_INVASION)
+        // Java bb2020 :745.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_PITCH_INVASION);
         // The KickoffPitchInvasion event is bridged from the report (FINISH_BACKLOG R2.2b).
         let mut out = StepOutcome::next();
         for ev in stun_events { out = out.with_event(ev); }

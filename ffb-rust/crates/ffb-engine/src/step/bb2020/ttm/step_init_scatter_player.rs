@@ -110,7 +110,11 @@ impl StepInitScatterPlayer {
         if let Some(ev) = scatter_result.event(Some(&thrown_player_id)) {
             outcome = outcome.with_event(ev);
         }
-        // Java: getResult().setAnimation(..); UtilServerGame.syncGameModel(this) -- client only.
+        // Java bb2020 :205-206: the flight, from startCoordinate for a swoop else the thrown
+        // player's square, set before the landing changes his coordinate and state.
+        game.step_animation = Some(ffb_model::model::animation::Animation::thrown(
+            Some(if self.swoop_direction.is_some() { start_coordinate } else { thrown_player_coordinate }),
+            Some(end_coordinate), Some(thrown_player_id.clone()), self.thrown_player_has_ball));
 
         let mut player_landed_upon: Option<String> = None;
         if scatter_result.in_bounds {

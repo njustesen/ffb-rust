@@ -281,6 +281,9 @@ impl StepInitBomb {
             let mut exploded = false;
             if let Some(bomb_coord) = self.bomb_coordinate {
                 game.field_model.bomb_coordinate = None;
+                // Java bb2020 :201: setAnimation(new Animation(BOMB_EXPLOSION, fBombCoordinate)).
+                game.step_animation = Some(ffb_model::model::animation::Animation::at(
+                    ffb_model::model::animation_type::AnimationType::BOMB_EXPLOSION, Some(bomb_coord)));
                 game.field_model.bloodspots.push(ffb_model::model::blood_spot::BloodSpot::new(
                     bomb_coord, ffb_model::enums::PlayerState::new(ffb_model::enums::PS_HIT_BY_BOMB)));
                 let mut target_coords: Vec<FieldCoordinate> = Vec::new();

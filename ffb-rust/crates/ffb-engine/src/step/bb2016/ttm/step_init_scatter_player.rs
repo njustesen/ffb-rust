@@ -82,7 +82,10 @@ impl StepInitScatterPlayer {
 
         let end_coord = scatter_result.last_valid_coordinate;
 
-        // client-only: setAnimation, syncGameModel
+        // Java bb2016 :172-173: setAnimation(new Animation(fThrownPlayerCoordinate, endCoordinate,
+        // fThrownPlayerId, fThrownPlayerHasBall)) before the landing; syncGameModel.
+        game.step_animation = Some(ffb_model::model::animation::Animation::thrown(
+            Some(thrown_player_coord), Some(end_coord), Some(thrown_player_id.clone()), self.thrown_player_has_ball));
 
         let mut outcome = StepOutcome::next();
         // FINISH_BACKLOG R2.2b: one ScatterPlayer event per ReportScatterPlayer.

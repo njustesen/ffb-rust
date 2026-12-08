@@ -120,7 +120,24 @@ impl StepResolvePass {
         // Java: AnimationType animationType = getAnimationType(throwerAction)
         // Java: getResult().setAnimation(new Animation(animationType, throwerCoord, passCoord, interceptorCoord))
         // Java: UtilServerGame.syncGameModel(this)
-        // client-only: Animation + syncGameModel infrastructure — client-side
+        {
+            // Java bb2020 :36-40 + getAnimationType (:114-124) + interceptorCoordinate (:126-134),
+            // which opens on isDeflectionSuccessful here.
+            use ffb_model::model::animation_type::AnimationType as A;
+            let animation_type = match game.thrower_action {
+                Some(PlayerAction::HailMaryPass) => A::HAIL_MARY_PASS,
+                Some(PlayerAction::HailMaryBomb) => A::HAIL_MARY_BOMB,
+                Some(PlayerAction::ThrowBomb) => A::THROW_BOMB,
+                _ => A::PASS,
+            };
+            let interceptor_coordinate = if self.deflection_successful {
+                self.interceptor_id.as_deref().and_then(|id| game.field_model.player_coordinate(id))
+            } else {
+                None
+            };
+            game.step_animation = Some(ffb_model::model::animation::Animation::intercepted(
+                animation_type, game.pass_thrower_coordinate, game.pass_coordinate, interceptor_coordinate));
+        }
 
         let is_bomb = matches!(
             game.thrower_action,

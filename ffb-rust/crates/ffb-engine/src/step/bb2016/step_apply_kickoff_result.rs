@@ -177,6 +177,21 @@ impl StepApplyKickoffResult {
         outcome
     }
 
+    /// Java `getResult().setAnimation(new Animation(type))`.
+    fn animate(game: &mut Game, animation_type: ffb_model::model::animation_type::AnimationType) {
+        game.step_animation = Some(ffb_model::model::animation::Animation::of(animation_type));
+    }
+
+    /// Java handleThrowARock's per-hit `new Animation(THROW_A_ROCK, startCoordinate,
+    /// playerCoordinate)`: the start on the player's half (UPPER_HALF (0,0)..(25,7) → y 0, else 14)
+    /// at the rolled x. Java syncs the model after each one; the Rust driver sends the step's last.
+    fn animate_rock(game: &mut Game, x: i32, player_coordinate: Option<FieldCoordinate>) {
+        let upper = player_coordinate.is_some_and(|c| (0..=25).contains(&c.x) && (0..=7).contains(&c.y));
+        game.step_animation = Some(ffb_model::model::animation::Animation::between(
+            ffb_model::model::animation_type::AnimationType::THROW_A_ROCK,
+            Some(FieldCoordinate::new(x, if upper { 0 } else { 14 })), player_coordinate));
+    }
+
     fn handle_get_the_ref(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
         // Java: InducementTypeFactory.allTypes() → filter AVOID_BAN → computeIfAbsent + setValue+1
         use ffb_model::inducement::inducement::Inducement;
@@ -191,6 +206,8 @@ impl StepApplyKickoffResult {
             ind.value += 1;
             set.add_inducement(ind);
         }
+        // Java bb2016 :232.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_GET_THE_REF);
         StepOutcome::next()
     }
 
@@ -217,6 +234,8 @@ impl StepApplyKickoffResult {
 
         // Java: getResult().addReport(new ReportKickoffRiot(turnModifier, riotRoll))
         game.report_list.add(ReportKickoffRiot::new(riot_roll, turn_modifier));
+        // Java bb2016 :288.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_RIOT);
         let riot_event = GameEvent::KickoffRiot { turn_modifier, roll: riot_roll };
 
         if game.turn_data_home.turn_nr > 8 || game.turn_data_away.turn_nr > 8 {
@@ -242,9 +261,9 @@ impl StepApplyKickoffResult {
                 StepOutcome::cont()
             }
         } else {
-            // Java: setAnimation(KICKOFF_PERFECT_DEFENSE); setTurnMode(PERFECT_DEFENCE)
+            // Java bb2016 :251: setAnimation(KICKOFF_PERFECT_DEFENSE); setTurnMode(PERFECT_DEFENCE)
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_PERFECT_DEFENSE);
             game.set_turn_mode(TurnMode::PerfectDefence);
-            // Animation is client-side only; no server state change.
             StepOutcome::cont()
         }
     }
@@ -261,7 +280,9 @@ impl StepApplyKickoffResult {
         } else {
             // Java: check if catcher is on ball; if so skip (or touchback) else flip and wait
             let catcher = game.field_model.ball_coordinate
-                .and_then(|c| game.field_model.player_at(c));
+                .and_then(|c| game.field_model.player_at(c)).cloned();
+            // Java bb2016 :321: set in this branch whatever follows.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_HIGH_KICK);
             if self.touchback || catcher.is_some() {
                 StepOutcome::next()
             } else {
@@ -306,8 +327,12 @@ impl StepApplyKickoffResult {
         if result.is_fan_reroll() {
             total_home += game.team_home.cheerleaders;
             total_away += game.team_away.cheerleaders;
+            // Java bb2016 :341.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_CHEERING_FANS);
         }
         if result.is_coach_reroll() {
+            // Java bb2016 :353.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_BRILLIANT_COACHING);
             total_home += game.team_home.assistant_coaches;
             total_away += game.team_away.assistant_coaches;
             if game.turn_data_home.coach_banned { total_home -= 1; }
@@ -357,6 +382,22 @@ impl StepApplyKickoffResult {
         game.field_model.weather = weather;
         // Java: getResult().addReport(new ReportWeather(weather, weatherRoll))
         game.report_list.add(ReportWeather::new(weather, weather_roll.to_vec()));
+        // Java bb2016 :389-410: the new weather's picture.
+        {
+            use ffb_model::model::animation_type::AnimationType as A;
+            let animation = match weather {
+                Weather::Blizzard => Some(A::KICKOFF_BLIZZARD),
+                Weather::PouringRain => Some(A::KICKOFF_POURING_RAIN),
+                Weather::SwelteringHeat => Some(A::KICKOFF_SWELTERING_HEAT),
+                Weather::VerySunny => Some(A::KICKOFF_VERY_SUNNY),
+                Weather::Nice => Some(A::KICKOFF_NICE),
+                #[allow(unreachable_patterns)]
+                _ => None,
+            };
+            if let Some(animation) = animation {
+                Self::animate(game, animation);
+            }
+        }
 
         // Java: SWELTERING_HEAT → `for (Player player : game.getPlayers())` EXHAUSTED → RESERVE.
         // Every player of both teams: an exhausted player sits in the reserve box, so walking only
@@ -416,17 +457,22 @@ impl StepApplyKickoffResult {
         } else {
             game.home_playing = !game.home_playing;
             game.set_turn_mode(TurnMode::QuickSnap);
-            // Animation is client-side only; no server state change.
+            // Java bb2016 :446.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_QUICK_SNAP);
             StepOutcome::cont()
         }
     }
 
-    fn handle_blitz(&self, _game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+    fn handle_blitz(&self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Java bb2016 :451.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_BLITZ);
         let label = self.goto_label_on_blitz.clone();
         StepOutcome::goto(&label)
     }
 
     fn handle_throw_a_rock(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java bb2016 :457: setAnimation(KICKOFF_THROW_A_ROCK); syncGameModel.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_THROW_A_ROCK);
         // Java: rollThrowARock (d6) + fame + fan_favourites per team.
         // Team with lower total has a random on-field player hit by injury.
         let fan_favs_home = players_on_field_with_property(game, true, NamedProperties::INCREASES_TEAMS_FAME);
@@ -467,7 +513,9 @@ impl StepApplyKickoffResult {
             // THROW_A_ROCK animation (rollXCoordinate = rollDice(26)-1). The animation is for the
             // client (bb2016 is not served to the GUI), but the d26 roll MUST be consumed to keep the RNG stream aligned
             // (amazon bb2016 seed9 pregame: Rust was 1 die short here → later pass desync).
-            let _ = rng.die(26);
+            let x = rng.die(26) - 1;
+            // Java bb2016 :512.
+            Self::animate_rock(game, x, game.field_model.player_coordinate(hit_id));
             // Java: `UtilServerInjury.dropPlayer(this, player, ApothecaryMode.HOME|AWAY)` -- the
             // 3-arg overload, which routes to the FULL dropPlayer including the
             // `placedProneCausesInjuryRoll` branch. The rng-less `drop_player` skips that branch,
@@ -494,7 +542,9 @@ impl StepApplyKickoffResult {
             let coord = game.field_model.player_coordinate(hit_id)
                 .unwrap_or(FieldCoordinate::new(0, 0));
             // Java: rollXCoordinate() for the THROW_A_ROCK animation start (see hit_home above).
-            let _ = rng.die(26);
+            let x = rng.die(26) - 1;
+            // Java bb2016 :532.
+            Self::animate_rock(game, x, game.field_model.player_coordinate(hit_id));
             // Java: `UtilServerInjury.dropPlayer(this, player, ApothecaryMode.HOME|AWAY)` -- the
             // 3-arg overload, which routes to the FULL dropPlayer including the
             // `placedProneCausesInjuryRoll` branch. The rng-less `drop_player` skips that branch,
@@ -597,6 +647,8 @@ impl StepApplyKickoffResult {
             rolls_away.clone(),
             affected_away.clone(),
         ));
+        // Java bb2016 :585.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_PITCH_INVASION);
         let mut out = StepOutcome::next().with_event(GameEvent::KickoffPitchInvasionBb2016 {
             rolls_home,
             affected_home,

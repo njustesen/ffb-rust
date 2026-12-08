@@ -338,6 +338,14 @@ impl StepThenIStartedBlastin {
                 return StepOutcome::next();
             }
         };
+        // Java bb2020 :207-209: setAnimation(new Animation(THEN_I_STARTED_BLASTIN, startCoordinate,
+        // targetCoordinate)), the last setAnimation of every path (it replaces THROW_KEG :74 and
+        // FUMBLED_KEG :184).
+        let start_coordinate = game.acting_player.player_id.clone()
+            .and_then(|id| game.field_model.player_coordinate(&id));
+        game.step_animation = Some(ffb_model::model::animation::Animation::between(
+            ffb_model::model::animation_type::AnimationType::THEN_I_STARTED_BLASTIN,
+            start_coordinate, Some(target_coord)));
 
         let mut injury_type = InjuryTypeThenIStartedBlastin::new();
         let injury_result = handle_injury(

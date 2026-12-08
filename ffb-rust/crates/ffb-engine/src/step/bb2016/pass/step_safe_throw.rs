@@ -152,6 +152,18 @@ impl StepSafeThrow {
     fn fail_safe_throw(&self, game: &mut Game, interceptor_id: &str) -> StepOutcome {
         // Java: fieldModel.setRangeRuler(null)
         game.field_model.range_ruler = None;
+        // Java bb2016 :145-154: THROW_BOMB or PASS from the thrower's square to the pass square,
+        // caught at the interceptor's.
+        {
+            let start = game.thrower_id.as_deref().and_then(|id| game.field_model.player_coordinate(id));
+            let animation_type = if game.thrower_action == Some(ffb_model::enums::PlayerAction::ThrowBomb) {
+                ffb_model::model::animation_type::AnimationType::THROW_BOMB
+            } else {
+                ffb_model::model::animation_type::AnimationType::PASS
+            };
+            game.step_animation = Some(ffb_model::model::animation::Animation::intercepted(
+                animation_type, start, game.pass_coordinate, game.field_model.player_coordinate(interceptor_id)));
+        }
         // Java: if (PlayerAction.THROW_BOMB == game.getThrowerAction()) {
         //   fieldModel.setBombCoordinate(interceptorCoordinate); fieldModel.setBombMoving(false);
         // } else {

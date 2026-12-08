@@ -128,13 +128,16 @@ impl StepStallingPlayer {
             // client-side, so the value is discarded in both engines. This is a 1:1 fidelity fix,
             // not a bug fix for an observable divergence.
             let x = rng.roll_x_coordinate();
-            let _start_coord = if in_upper_half {
+            let start_coord = if in_upper_half {
                 FieldCoordinate::new(x, 0)
             } else {
                 FieldCoordinate::new(x, 14)
             };
 
-            // Animation and syncGameModel are client-side only; no server state change.
+            // Java bb2020 :72: setAnimation(new Animation(THROW_A_ROCK, startCoordinate, playerCoordinate)).
+            game.step_animation = Some(ffb_model::model::animation::Animation::between(
+                ffb_model::model::animation_type::AnimationType::THROW_A_ROCK, Some(start_coord),
+                game.field_model.player_coordinate(&player_id)));
 
             // Java: StepParameterSet pParameterSet = UtilServerInjury.dropPlayer(this, player, ApothecaryMode.HIT_PLAYER, true)
             // Java: pParameterSet.remove(StepParameterKey.END_TURN)

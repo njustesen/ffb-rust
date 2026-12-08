@@ -607,6 +607,18 @@ impl StepPass {
         // Java result routing:
         let outcome = match result {
             PassResult::ACCURATE => {
+                // Java bb2016 :184-191: THROW_BOMB or PASS from the thrower's square to the pass
+                // square, before the ball (bomb) moves.
+                {
+                    let start = game.thrower_id.as_deref().and_then(|id| game.field_model.player_coordinate(id));
+                    let animation_type = if is_bomb {
+                        ffb_model::model::animation_type::AnimationType::THROW_BOMB
+                    } else {
+                        ffb_model::model::animation_type::AnimationType::PASS
+                    };
+                    game.step_animation = Some(ffb_model::model::animation::Animation::between(
+                        animation_type, start, game.pass_coordinate));
+                }
                 // Java: fieldModel.setBallCoordinate(game.getPassCoordinate()) [or setBombCoordinate]
                 if let Some(pass_coord) = game.pass_coordinate {
                     if is_bomb {

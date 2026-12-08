@@ -133,8 +133,22 @@ impl StepMissedPass {
 
         // Java: game.getFieldModel().setRangeRuler(null)
         game.field_model.range_ruler = None;
-        // Java: getResult().setAnimation(...) — skip (animation not translated)
-        // Java: UtilServerGame.syncGameModel(this) — skip (server sync not translated)
+        // Java bb2016 :123-133: the flight from the thrower's square (:89) to the last valid
+        // square, typed by the thrower's action.
+        {
+            use ffb_model::model::animation_type::AnimationType as A;
+            use ffb_model::enums::PlayerAction;
+            let animation_type = match game.thrower_action {
+                Some(PlayerAction::HailMaryPass) => A::HAIL_MARY_PASS,
+                Some(PlayerAction::HailMaryBomb) => A::HAIL_MARY_BOMB,
+                Some(PlayerAction::ThrowBomb) => A::THROW_BOMB,
+                _ => A::PASS,
+            };
+            let thrower_coordinate = game.thrower_id.as_deref().and_then(|id| game.field_model.player_coordinate(id));
+            game.step_animation = Some(ffb_model::model::animation::Animation::between(
+                animation_type, thrower_coordinate, Some(last_valid_coordinate)));
+        }
+        // Java: UtilServerGame.syncGameModel(this) — the driver's snapshot.
 
         // Java: out-of-bounds dispatch
         let mut outcome = StepOutcome::next().with_event(roll_event);

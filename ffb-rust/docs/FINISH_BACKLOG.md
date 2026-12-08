@@ -2429,7 +2429,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   `/roll` wired, so R5.8's Roll is done. Smoke 15/15 on the four verdicts, seeds
   1000036-1000050. Left as Java leaves it: `NetworkEntropySource`'s reachability probes stay
   no-ops in the entropy task (their only effect is timing jitter).
-- [~] **R5.11 Animations** (found 12-08 night by R5.1's server capture). Java's steps set a
+- [x] **R5.11 Animations** (closed 12-08 night: R5.11a `fdbeb6d56`, R5.11b next commit; found 12-08 night by R5.1's server capture). Java's steps set a
   `StepResult` animation in 35 files (kick, pass, kick-off results, bomb, TTM / KTM, wizard,
   breathe fire, keg, swoop, punt, trickster, blastin, furious outburst, stalling throw);
   `UtilServerGame.syncGameModel` sends it in the model sync and the GUI plays it (ball and player
@@ -2446,8 +2446,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     StepInitScatterPlayer (both) and StepSwoop; mixed StepThrowKeg, StepWizard, First/Second
     MoveFuriousOutburst; PrayerHandler.initEffect (bb2025 + bb2020 StepPrayer). Tests from the
     Java: kick, kick-off results, pass (type, squares, interceptor), server away transform.
-  - [ ] **R5.11b** the bb2020 / bb2016 twins (server hosts BB2025, so GUI-invisible; ported for
-    1:1): bb2020 StepApplyKickoffResult, StepResolvePass, shared StepCatchScatterThrowIn,
+  - [x] **R5.11b** (smoke 55/55, workspace green) the bb2020 / bb2016 twins the driver routes
+    (server hosts BB2025, so GUI-invisible; ported for 1:1). Known limit: Java syncs the model
+    several times inside one step in bb2016 Throw a Rock (kick-off picture, then one rock per
+    hit); the Rust driver sends one sync per step, so the step's last animation is what goes out: bb2020 StepApplyKickoffResult, StepResolvePass, shared StepCatchScatterThrowIn,
     special StepInitBomb, StepBreatheFire, block StepTrickster, StepStallingPlayer,
     StepThenIStartedBlastin, ttm StepInitScatterPlayer; mixed ttm StepSwoop; bb2016
     StepApplyKickoffResult, StepCatchScatterThrowIn, StepWizard, pass StepPass / StepMissedPass /
