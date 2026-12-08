@@ -350,6 +350,18 @@ always run the test and parity runs correctly and fast in the future").
      renegades bb2016).
   Cross and the views were not in this partial chain; the next full cert (cert20, frozen from
   the head) certifies all three fixes.
+- **Default tier-2 lineman gate, half done.** (a) Fixed: the harness's synthetic lineman team
+  hard-coded team value 1,000,000; Java's `GameCache.updateRoster` → `UtilTeamValue.findTeamValue`
+  gives 800,000 (3 x 50k re-rolls + FF 5 x 10k + apothecary 50k + 11 x 50k), so every tier-2
+  game split at step 1 on the state hash. Now `lineman_team_value`, test
+  `the_synthetic_lineman_team_carries_the_java_team_value`; step-1 state identical; tier-3
+  lineman x3 editions + human 20 / 20 identical. (b) Left: the step-record shape. Java tier 2
+  records one `Activate(pid,ACTION)` step per turn at the pick (`ParityRunner` :992-993, post
+  hash = pre hash, then phase-2 deselect :1215 and EndTurn unlogged); Rust tier 2
+  (`runner.rs` T2 arm, `pick_t2_activation` + EndTurn) logs the turn boundary as `EndTurn` with
+  the post-EndTurn hash. Port Java's tier-2 recording (pick, action draw incl. the
+  `isHandledActingAction` / foul-target skips, label, hash) into the Rust T2 arm. Tier 2 is in
+  no suite.
 
 ## R0 — Close what is running
 

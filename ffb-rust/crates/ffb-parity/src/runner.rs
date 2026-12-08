@@ -1538,13 +1538,24 @@ fn make_lineman_team(side: &str, roster_id: &str) -> Team {
         // → away only). Invisible until re-rolls entered the state hash.
         fan_factor: 5,
         dedicated_fans: 0,
-        team_value: 1_000_000,
+        // Java GameCache.updateRoster recomputes the value with UtilTeamValue.findTeamValue
+        // (:15-33): reRolls * reRollCost (roster_lineman_parity.xml 50000) + fanFactor * 10000
+        // + apothecaries * 50000 + each player's position cost (50000, no skills) = 800,000 for
+        // 11 linemen. The hard-coded 1,000,000 split every default tier-2 gate at step 1.
+        team_value: lineman_team_value(players.len() as i32),
         treasury: 0,
         special_rules: vec![],
         players,
         vampire_lord: false, roster: None, base_icon_path: None, logo_url: None,
         necromancer: false,
     }
+}
+
+/// Java `UtilTeamValue.findTeamValue` for the synthetic lineman team: 3 re-rolls at the roster's
+/// 50,000, fan factor 5, one apothecary, `players` linemen at 50,000 with no skills.
+fn lineman_team_value(players: i32) -> i32 {
+    let (rerolls, reroll_cost, fan_factor, apothecaries, position_cost) = (3, 50_000, 5, 1, 50_000);
+    rerolls * reroll_cost + fan_factor * 10_000 + apothecaries * 50_000 + players * position_cost
 }
 
 /// Build a 11-player team from a named roster (e.g. "human", "orc") for the given edition.
@@ -2611,6 +2622,16 @@ mod team_file_tests {
             }
         }
         assert_eq!(n, 6, "expected the 6 stat-increase squads");
+    }
+
+    /// Java UtilTeamValue.findTeamValue (:15-33) over `team_lineman_parity_{home,away}.xml` +
+    /// `roster_lineman_parity.xml`: 3 x 50,000 re-rolls + fan factor 5 x 10,000 + 1 apothecary x
+    /// 50,000 + 11 linemen x 50,000 = 800,000 (Java's state hash for the default tier-2 gate).
+    #[test]
+    fn the_synthetic_lineman_team_carries_the_java_team_value() {
+        let team = make_lineman_team("home", "lineman");
+        assert_eq!(team.players.len(), 11);
+        assert_eq!(team.team_value, 800_000);
     }
 
     /// Java GameCache.updateRoster recomputes a team's value with UtilTeamValue.findTeamValue, which
