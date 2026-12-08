@@ -1,17 +1,11 @@
 use crate::request::fumbbl::util_fumbbl_request::{HttpClient, UtilFumbblRequest};
+use crate::util::server_url_property::ServerUrlProperty;
 use std::collections::HashMap;
 
-/// 1:1 translation of com.fumbbl.ffb.server.admin.AdminConnector.
-/// Command-line admin tool that connects to the admin servlet via HTTP.
-///
-/// Supported commands: backup, block, cache, stats, close, concede, delete, forcelog,
-/// list, logfile, loglevel, message, portrait, purgetest, redeploy, refresh,
-/// shutdown, schedule, unblock, upload.
-///
-/// Java reads the challenge/command URL templates (`ServerUrlProperty`) from an ini file; no
-/// property-file loader exists here, so [`Self::run`] takes the resolved challenge URL and a map
-/// of per-command URL templates as parameters. The response is Java's
-/// (`PasswordChallenge.createResponse`, [`super::admin_response`]).
+/// 1:1 translation of com.fumbbl.ffb.server.admin.AdminConnector: the command-line admin tool
+/// that drives a server's `/admin` servlet over HTTP. `main` (:58-281) is
+/// [`AdminConnector::run`] plus the `ffb-admin` binary (`src/bin/admin_connector.rs`), which
+/// filters `-inifile` / `-override` and loads the properties as Java does.
 pub struct AdminConnector;
 
 pub const USAGE: &str = "java com.fumbbl.ffb.server.admin.AdminConnector backup <gameId>\n\
@@ -41,61 +35,74 @@ impl AdminConnector {
         Self
     }
 
-    /// `args[0]` is the subcommand; the rest are its own parameters. `url_templates` maps
-    /// subcommand name to its resolved `ServerUrlProperty` template (`$1` = challenge response,
-    /// `$2..` = the subcommand's own args), except `list` which is looked up under `list_id`
-    /// (when `args[1]` parses as a positive game id) or `list_status` otherwise, matching
-    /// `ADMIN_URL_LIST_ID`/`ADMIN_URL_LIST_STATUS` in Java.
+    /// Java `main` after the properties are loaded (:64-279): without a command the usage;
+    /// else the ADMIN_URL_CHALLENGE page, the response `createResponse(challenge,
+    /// fromHexString(ADMIN_PASSWORD))`, then the command's URL (its ServerUrlProperty bound with
+    /// the response and the command's arguments) fetched -- `logfile` downloaded with
+    /// `loadFile`. Returns the lines Java prints (each URL, then what it answered). `Err` where
+    /// Java throws (a missing argument, a failed request).
     pub fn run(
         &self,
         args: &[String],
         client: &dyn HttpClient,
-        challenge_url: &str,
-        admin_password: &str,
-        url_templates: &HashMap<String, String>,
-    ) -> Result<String, String> {
+        properties: &HashMap<String, String>,
+    ) -> Result<Vec<String>, String> {
         if args.is_empty() || args[0].is_empty() {
-            return Ok(USAGE.to_string());
+            return Ok(vec![USAGE.to_string()]);
         }
-        let command = args[0].as_str();
-
-        let challenge_xml = client.fetch_page(challenge_url)?;
+        let mut printed = Vec::new();
+        let challenge_url = ServerUrlProperty::ADMIN_URL_CHALLENGE.url(properties);
+        printed.push(challenge_url.clone());
+        let challenge_xml = client.fetch_page(&challenge_url)?;
+        printed.push(challenge_xml.clone());
         let challenge = UtilFumbblRequest::extract_xml_tag_first(&challenge_xml, "challenge").unwrap_or_default();
-        // Java :99-101: `createResponse(challenge, fromHexString(ADMIN_PASSWORD))`.
-        let response = super::admin_response(&challenge, admin_password).unwrap_or_default();
+        let password = properties.get(ffb_engine::i_server_property::IServerProperty::ADMIN_PASSWORD).cloned().unwrap_or_default();
+        let response = super::admin_response(&challenge, &password).unwrap_or_default();
 
-        let (template_key, extra_args): (&str, Vec<String>) = match command {
+        let arg = |i: usize| args.get(i).cloned().ok_or_else(|| format!("{}: argument {i} missing", args[0]));
+        let or_false = |i: usize| args.get(i).cloned().unwrap_or_else(|| "false".to_string());
+        use ServerUrlProperty as U;
+        let (property, values): (ServerUrlProperty, Vec<String>) = match args[0].as_str() {
+            "shutdown" => (U::ADMIN_URL_SHUTDOWN, vec![]),
+            "refresh" => (U::ADMIN_URL_REFRESH, vec![]),
+            "block" => (U::ADMIN_URL_BLOCK, vec![]),
+            "unblock" => (U::ADMIN_URL_UNBLOCK, vec![]),
+            "loglevel" => (U::ADMIN_URL_LOGLEVEL, vec![arg(1)?]),
+            "logfile" => (U::ADMIN_URL_LOGFILE, vec![arg(1)?]),
             "list" => {
-                let game_id: i64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
-                if game_id > 0 {
-                    ("list_id", vec![args[1].clone()])
+                // Java :149-160: a positive game id lists by id, anything else by status.
+                let list_by = arg(1)?;
+                let property = if list_by.trim().parse::<i64>().is_ok_and(|id| id > 0) {
+                    U::ADMIN_URL_LIST_ID
                 } else {
-                    ("list_status", vec![args.get(1).cloned().unwrap_or_default()])
-                }
+                    U::ADMIN_URL_LIST_STATUS
+                };
+                (property, vec![list_by])
             }
-            "purgetest" => {
-                let perform = args.get(2).cloned().unwrap_or_else(|| "false".to_string());
-                ("purgetest", vec![args.get(1).cloned().unwrap_or_default(), perform])
-            }
-            "redeploy" => {
-                let force = args.get(2).cloned().unwrap_or_else(|| "false".to_string());
-                ("redeploy", vec![args.get(1).cloned().unwrap_or_default(), force])
-            }
-            other => (other, args[1..].to_vec()),
+            "cache" => (U::ADMIN_URL_CACHE, vec![]),
+            "stats" => (U::ADMIN_URL_STATS, vec![arg(1)?]),
+            "close" => (U::ADMIN_URL_CLOSE, vec![arg(1)?]),
+            "forcelog" => (U::ADMIN_URL_FORCELOG, vec![arg(1)?]),
+            "concede" => (U::ADMIN_URL_CONCEDE, vec![arg(1)?, arg(2)?]),
+            "upload" => (U::ADMIN_URL_UPLOAD, vec![arg(1)?]),
+            "backup" => (U::ADMIN_URL_BACKUP, vec![arg(1)?]),
+            "delete" => (U::ADMIN_URL_DELETE, vec![arg(1)?]),
+            // Java :232: the message URL-encoded.
+            "message" => (U::ADMIN_URL_MESSAGE, vec![UtilFumbblRequest::url_encode(&arg(1)?)]),
+            "schedule" => (U::ADMIN_URL_SCHEDULE, vec![arg(1)?, arg(2)?]),
+            "portrait" => (U::ADMIN_URL_PORTRAIT, vec![arg(1)?]),
+            "purgetest" => (U::ADMIN_URL_PURGE_TEST, vec![arg(1)?, or_false(2)]),
+            "redeploy" => (U::ADMIN_URL_REDEPLOY, vec![arg(1)?, or_false(2)]),
+            // Java: no command matches -- only the challenge was asked for.
+            _ => return Ok(printed),
         };
-
-        let template = url_templates
-            .get(template_key)
-            .ok_or_else(|| format!("no url template configured for '{}'", template_key))?;
-        let mut bind_params: Vec<&str> = vec![response.as_str()];
-        bind_params.extend(extra_args.iter().map(|s| s.as_str()));
-        let url = UtilFumbblRequest::bind(template, &bind_params);
-
-        if command == "logfile" {
-            client.load_file(&url)
-        } else {
-            client.fetch_page(&url)
-        }
+        let mut bind: Vec<&str> = vec![response.as_str()];
+        bind.extend(values.iter().map(String::as_str));
+        let url = UtilFumbblRequest::bind(&property.url(properties), &bind);
+        printed.push(url.clone());
+        let answer = if args[0] == "logfile" { client.load_file(&url)? } else { client.fetch_page(&url)? };
+        printed.push(answer);
+        Ok(printed)
     }
 }
 
@@ -144,111 +151,96 @@ mod tests {
         }
     }
 
-    fn templates() -> HashMap<String, String> {
-        let mut map = HashMap::new();
-        map.insert("close".to_string(), "http://x/close/$1/$2".to_string());
-        map.insert("list_id".to_string(), "http://x/list/id/$1/$2".to_string());
-        map.insert("list_status".to_string(), "http://x/list/status/$1/$2".to_string());
-        map.insert("purgetest".to_string(), "http://x/purgetest/$1/$2/$3".to_string());
-        map.insert("shutdown".to_string(), "http://x/shutdown/$1".to_string());
-        map.insert("logfile".to_string(), "http://x/logfile/$1/$2".to_string());
-        map
+    /// The admin URLs as a server.ini names them (ServerUrlProperty keys).
+    fn properties() -> HashMap<String, String> {
+        [
+            ("admin.password", "5ebe2294ecd0e0f08eab7690d2a6ee69"),
+            ("admin.url.challenge", "http://x/challenge"),
+            ("admin.url.close", "http://x/close/$1/$2"),
+            ("admin.url.list.id", "http://x/list/id/$1/$2"),
+            ("admin.url.list.status", "http://x/list/status/$1/$2"),
+            ("admin.url.purgetest", "http://x/purgetest/$1/$2/$3"),
+            ("admin.url.shutdown", "http://x/shutdown/$1"),
+            ("admin.url.logfile", "http://x/logfile/$1/$2"),
+            ("admin.url.message", "http://x/message/$1/$2"),
+        ].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    fn client(result: &str) -> RecordingClient {
+        RecordingClient {
+            urls: RefCell::new(Vec::new()),
+            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
+            result_response: result.to_string(),
+        }
+    }
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
     }
 
     #[test]
     fn run_with_no_args_returns_usage() {
-        let client = RecordingClient {
-            urls: RefCell::new(Vec::new()),
-            challenge_response: String::new(),
-            result_response: String::new(),
-        };
-        let result = AdminConnector::new()
-            .run(&[], &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
-            .unwrap();
-        assert!(result.contains("AdminConnector"));
+        let printed = AdminConnector::new().run(&[], &client(""), &properties()).unwrap();
+        assert!(printed[0].contains("AdminConnector"));
     }
 
+    /// Java :94-101 and :183-189: the challenge URL and page, then the command URL (the
+    /// response and the game id bound in) and its answer, each printed.
     #[test]
-    fn run_close_binds_response_and_game_id() {
-        let client = RecordingClient {
-            urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
-            result_response: "<status>ok</status>".to_string(),
-        };
-        let args = vec!["close".to_string(), "42".to_string()];
-        let result = AdminConnector::new()
-            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
-            .unwrap();
-        assert_eq!(result, "<status>ok</status>");
-        assert_eq!(client.urls.borrow()[1], "http://x/close/cc7a424f69dd990404bd529958f3d465/42");
+    fn run_close_prints_the_challenge_and_the_command() {
+        let c = client("<status>ok</status>");
+        let printed = AdminConnector::new().run(&args(&["close", "42"]), &c, &properties()).unwrap();
+        assert_eq!(printed, vec![
+            "http://x/challenge".to_string(),
+            "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
+            "http://x/close/cc7a424f69dd990404bd529958f3d465/42".to_string(),
+            "<status>ok</status>".to_string(),
+        ]);
     }
 
     #[test]
     fn run_list_with_positive_game_id_uses_list_by_id_template() {
-        let client = RecordingClient {
-            urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
-            result_response: String::new(),
-        };
-        let args = vec!["list".to_string(), "7".to_string()];
-        AdminConnector::new()
-            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
-            .unwrap();
-        assert_eq!(client.urls.borrow()[1], "http://x/list/id/cc7a424f69dd990404bd529958f3d465/7");
+        let c = client("");
+        AdminConnector::new().run(&args(&["list", "7"]), &c, &properties()).unwrap();
+        assert_eq!(c.urls.borrow()[1], "http://x/list/id/cc7a424f69dd990404bd529958f3d465/7");
     }
 
     #[test]
     fn run_list_with_status_uses_list_by_status_template() {
-        let client = RecordingClient {
-            urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
-            result_response: String::new(),
-        };
-        let args = vec!["list".to_string(), "active".to_string()];
-        AdminConnector::new()
-            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
-            .unwrap();
-        assert_eq!(client.urls.borrow()[1], "http://x/list/status/cc7a424f69dd990404bd529958f3d465/active");
+        let c = client("");
+        AdminConnector::new().run(&args(&["list", "active"]), &c, &properties()).unwrap();
+        assert_eq!(c.urls.borrow()[1], "http://x/list/status/cc7a424f69dd990404bd529958f3d465/active");
     }
 
     #[test]
     fn run_purgetest_defaults_perform_to_false() {
-        let client = RecordingClient {
-            urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
-            result_response: String::new(),
-        };
-        let args = vec!["purgetest".to_string(), "10".to_string()];
-        AdminConnector::new()
-            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
-            .unwrap();
-        assert_eq!(client.urls.borrow()[1], "http://x/purgetest/cc7a424f69dd990404bd529958f3d465/10/false");
+        let c = client("");
+        AdminConnector::new().run(&args(&["purgetest", "10"]), &c, &properties()).unwrap();
+        assert_eq!(c.urls.borrow()[1], "http://x/purgetest/cc7a424f69dd990404bd529958f3d465/10/false");
     }
 
     #[test]
     fn run_logfile_uses_load_file_not_fetch_page() {
-        let client = RecordingClient {
-            urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
-            result_response: "app.log".to_string(),
-        };
-        let args = vec!["logfile".to_string(), "42".to_string()];
-        let result = AdminConnector::new()
-            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates())
-            .unwrap();
-        assert_eq!(result, "Stored in: app.log");
-        assert_eq!(client.urls.borrow()[1], "http://x/logfile/cc7a424f69dd990404bd529958f3d465/42");
+        let c = client("app.log");
+        let printed = AdminConnector::new().run(&args(&["logfile", "42"]), &c, &properties()).unwrap();
+        assert_eq!(printed.last().unwrap(), "Stored in: app.log");
+        assert_eq!(c.urls.borrow()[1], "http://x/logfile/cc7a424f69dd990404bd529958f3d465/42");
     }
 
+    /// Java :231-238: the message URL-encoded into its URL.
     #[test]
-    fn run_unknown_template_errors() {
-        let client = RecordingClient {
-            urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
-            result_response: String::new(),
-        };
-        let args = vec!["backup".to_string(), "1".to_string()];
-        let result = AdminConnector::new().run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", &templates());
-        assert!(result.is_err());
+    fn run_message_url_encodes_the_text() {
+        let c = client("");
+        AdminConnector::new().run(&args(&["message", "server going down"]), &c, &properties()).unwrap();
+        assert_eq!(c.urls.borrow()[1], "http://x/message/cc7a424f69dd990404bd529958f3d465/server+going+down");
+    }
+
+    /// Java throws on a missing argument (`args[1]`); an unknown command asks only the challenge.
+    #[test]
+    fn run_missing_argument_errors_and_unknown_command_stops_after_the_challenge() {
+        assert!(AdminConnector::new().run(&args(&["close"]), &client(""), &properties()).is_err());
+        let c = client("");
+        assert_eq!(AdminConnector::new().run(&args(&["nosuch"]), &c, &properties()).unwrap().len(), 2);
+        assert_eq!(c.urls.borrow().len(), 1);
     }
 }

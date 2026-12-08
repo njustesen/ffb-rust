@@ -1947,7 +1947,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       `deleteTeamSetup`: the cache that stands in for the table takes them, the DB statements run
       when a pool is configured; they were ignored). DB login was already ported (the join's
       `DbPasswordForCoachQuery` with a DB, BACKLOG §P deviation without one).
-- [ ] **R5.5 Admin.** `/admin`, `/gamestate`, `/backup` servlets mounted (only `/command` and a
+- [x] **R5.5 Admin.** (closed 12-08 night: every sub-item done; the two command-line tools
+  completed -- AdminConnector and GameStateConnector read their URLs from the server
+  properties by ServerUrlProperty (they took hand-made template maps), print Java's lines, the
+  message URL-encoded, a missing argument an error, and run as the `ffb-admin` /
+  `ffb-gamestate` binaries with Java's `-inifile` / `-override`; tests.) `/admin`, `/gamestate`, `/backup` servlets mounted (only `/command` and a
   file route are, `fantasy_football_server.rs:117,131`) and complete (`AdminServlet` 186 / 673,
   `GameStateServlet` 73 / 224, `AdminConnector` 78 / 222); internal commands `ClearCache`,
   `FumbblGameCreated`. Split 12-05:
@@ -1968,7 +1972,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     GameCache as Java's server holds it; JoinApproved:77 creates no game while it is set).
     The game-id commands write their element before the error, as Java. Tests: each effect,
     the element order, the flag at the join, the route merge.
-  - [ ] **R5.5b2** what is left of the admin commands: ~~list~~ (done 12-05: the route runs
+  - [x] **R5.5b2** (closed 12-08 night: the backup's follow-up -- "Replay stored in file
+    system" and ServerRequestLoadReplay(DELETE_GAME) on the request processor, which the server
+    code reaches through `GameCache::request_context` (Java's `getServer()`); test -- and
+    FumbblGameCreated, wired with R5.6d.) what is left of the admin commands: ~~list~~ (done 12-05: the route runs
     DbAdminListByStatusQuery / ByIdQuery when the DB is configured; `gameStatus` / `gameId` /
     `size` on the element) / ~~cache~~ / ~~stats~~ / ~~portrait~~ (done 12-05: the coach's
     SETTING_UI_LAYOUT from DbUserSettingsQuery; stats from Fortuna, the cache and the sessions,

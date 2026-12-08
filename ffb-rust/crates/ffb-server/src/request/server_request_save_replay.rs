@@ -61,6 +61,7 @@ impl ServerRequestSaveReplay {
             Some(Some(json)) => {
                 let mut gs = crate::game_state::GameState::new(self.game_id);
                 if gs.init_from(&json.to_string()).is_err() {
+                    self.stored(game_cache);
                     return true;
                 }
                 gs
@@ -77,11 +78,36 @@ impl ServerRequestSaveReplay {
             }
         };
         // Only the Game crosses the awaits (a GameState is not Sync).
-        let Some(game) = game_state.get_game().cloned() else { return true };
+        let Some(game) = game_state.get_game().cloned() else {
+            self.stored(game_cache);
+            return true;
+        };
         drop(game_state);
         let _ = crate::game_cache::GameCache::queue_db_update(db, &game, false, None).await;
         let _ = crate::game_cache::GameCache::queue_db_player_markers_update_for_game(db, &game).await;
+        self.stored(game_cache);
         true
+    }
+
+    /// Java :44-47 after a written backup: "Replay stored in file system" at WARN, then
+    /// `ServerRequestLoadReplay(gameId, 0, null, DELETE_GAME, null, null)` on the request
+    /// processor -- the backup is read back through BACKUP_URL_LOAD and, when it loads, the game
+    /// is deleted from the database.
+    fn stored(&self, game_cache: &std::sync::Mutex<crate::game_cache::GameCache>) {
+        let (debug_log, context, properties) = {
+            let gc = game_cache.lock().unwrap();
+            (gc.debug_log(), gc.request_context(), gc.properties())
+        };
+        if let Some(log) = debug_log {
+            log.log(ffb_engine::i_server_log_level::IServerLogLevel::WARN, self.game_id, "Replay stored in file system");
+        }
+        let Some(context) = context else { return };
+        let Some(cache) = context.game_cache.upgrade() else { return };
+        use crate::request::server_request_load_replay::{QueuedServerRequestLoadReplay, ServerRequestLoadReplay};
+        let request = ServerRequestLoadReplay::new(self.game_id, 0, ServerRequestLoadReplay::DELETE_GAME, String::new(), String::new());
+        context.request_processor.lock().unwrap().add(Box::new(QueuedServerRequestLoadReplay::new(
+            request, context.client, crate::util::server_url_property::ServerUrlProperty::BACKUP_URL_LOAD.url(&properties),
+            cache, context.dispatch_tx, 0)));
     }
 
     /// `UtilBackup.save(gameState)` and, when it wrote the backup, `setStatus(BACKUPED)`
@@ -144,6 +170,29 @@ mod tests {
             Some(ffb_model::enums::GameStatus::Backuped));
         assert!(crate::admin::util_backup::UtilBackup::load(&dir_str, "json", 42).is_some());
         assert!(!ServerRequestSaveReplay::new(7).process_on_server(&cache, &db, &dir_str, "json").await);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Java :44-47: a written backup queues ServerRequestLoadReplay(DELETE_GAME) on the server's
+    /// request processor (the backup read back, then the DB copy deleted).
+    #[tokio::test]
+    async fn a_written_backup_queues_the_delete_check() {
+        use std::sync::{Arc, Mutex};
+        let dir = std::env::temp_dir().join(format!("ffb_save_replay_followup_{}", std::process::id()));
+        let dir_str = dir.to_string_lossy().to_string();
+        let cache = Arc::new(Mutex::new(crate::game_cache::GameCache::new()));
+        let processor = Arc::new(Mutex::new(crate::request::server_request_processor::ServerRequestProcessor::new()));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        cache.lock().unwrap().set_request_context(crate::game_cache::RequestContext {
+            request_processor: Arc::clone(&processor),
+            client: Arc::new(crate::request::fumbbl::util_fumbbl_request::MockHttpClient { response: Ok(String::new()) }),
+            dispatch_tx: tx,
+            game_cache: Arc::downgrade(&cache),
+        });
+        cache.lock().unwrap().add_game(started_game_state(42));
+        let db = crate::db::db_connection_manager::DbConnectionManager::new();
+        assert!(ServerRequestSaveReplay::new(42).process_on_server(&cache, &db, &dir_str, "json").await);
+        assert_eq!(processor.lock().unwrap().added_count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

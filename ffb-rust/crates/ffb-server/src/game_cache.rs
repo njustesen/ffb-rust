@@ -54,6 +54,20 @@ pub struct GameCache {
     mode: Option<ffb_engine::server_mode::ServerMode>,
     /// Java `fServer.getDebugLog()`; `None` without one.
     debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
+    /// Java `fServer.getRequestProcessor()` and what a request queued from server code needs
+    /// (the HTTP client, the dispatch queue, this cache); `None` for a cache without a server.
+    request_context: Option<RequestContext>,
+}
+
+/// The server parts a request queued from inside the server needs (Java reaches them all
+/// through `getServer()`): set by the command dispatcher when it is built.
+#[derive(Clone)]
+pub struct RequestContext {
+    pub request_processor: std::sync::Arc<std::sync::Mutex<crate::request::server_request_processor::ServerRequestProcessor>>,
+    pub client: std::sync::Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync>,
+    pub dispatch_tx: tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
+    /// This cache (weak: the cache holds the context).
+    pub game_cache: std::sync::Weak<std::sync::Mutex<GameCache>>,
 }
 
 impl GameCache {
@@ -67,7 +81,18 @@ impl GameCache {
             properties: std::sync::Arc::new(HashMap::new()),
             mode: None,
             debug_log: None,
+            request_context: None,
         }
+    }
+
+    /// The server's request processor and its companions.
+    pub fn set_request_context(&mut self, context: RequestContext) {
+        self.request_context = Some(context);
+    }
+
+    /// Java `getServer().getRequestProcessor()` and friends.
+    pub fn request_context(&self) -> Option<RequestContext> {
+        self.request_context.clone()
     }
 
     /// The server's DebugLog (`new GameCache(server)` keeps the server).

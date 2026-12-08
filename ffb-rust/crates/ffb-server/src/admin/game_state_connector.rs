@@ -1,12 +1,10 @@
 use crate::request::fumbbl::util_fumbbl_request::{HttpClient, UtilFumbblRequest};
+use crate::util::server_url_property::ServerUrlProperty;
+use std::collections::HashMap;
 
-/// 1:1 translation of com.fumbbl.ffb.server.admin.GameStateConnector.
-/// Command-line tool for gamestate operations (behaviours, get, result, reset, set).
-///
-/// Java reads server properties from an ini file to resolve `ServerUrlProperty` URL templates;
-/// no property-file loader exists here, so [`Self::run`] takes the resolved challenge URL /
-/// per-subcommand URL template / admin password as parameters. The response is Java's
-/// (`PasswordChallenge.createResponse`, [`super::admin_response`]).
+/// 1:1 translation of com.fumbbl.ffb.server.admin.GameStateConnector: the command-line tool for
+/// a server's `/gamestate` servlet (behaviours, get, set, result, reset). `main` (:38-117) is
+/// [`GameStateConnector::run`] plus the `ffb-gamestate` binary (`src/bin/game_state_connector.rs`).
 pub struct GameStateConnector;
 
 pub const USAGE: &str = "java com.fumbbl.ffb.server.admin.GameStateConnector behaviours <gameId>\n\
@@ -20,43 +18,52 @@ impl GameStateConnector {
         Self
     }
 
-    /// Java :79-81: `createResponse(challenge, fromHexString(ADMIN_PASSWORD))`.
-    fn create_response(challenge: &str, admin_password: &str) -> String {
-        super::admin_response(challenge, admin_password).unwrap_or_default()
-    }
-
-    /// `args[0]` is the subcommand (`behaviours`/`get`/`set`/`result`/`reset`); the rest are its
-    /// parameters. `url_template` is the resolved `ServerUrlProperty` template for that
-    /// subcommand (`$1` = challenge response, `$2..` = the subcommand's own args).
+    /// Java `main` after the properties are loaded (:45-115): without a command the usage;
+    /// else the GAMESTATE_URL_CHALLENGE page, the response `createResponse(challenge,
+    /// fromHexString(ADMIN_PASSWORD))`, then the command's URL fetched (`set` posts the file
+    /// `args[1]`). Returns the lines Java prints. `Err` where Java throws (a missing argument, a
+    /// failed request).
     pub fn run(
         &self,
         args: &[String],
         client: &dyn HttpClient,
-        challenge_url: &str,
-        admin_password: &str,
-        url_template: &str,
-    ) -> Result<String, String> {
+        properties: &HashMap<String, String>,
+    ) -> Result<Vec<String>, String> {
         if args.is_empty() || args[0].is_empty() {
-            return Ok(USAGE.to_string());
+            return Ok(vec![USAGE.to_string()]);
         }
-
-        let challenge_xml = client.fetch_page(challenge_url)?;
+        let mut printed = Vec::new();
+        let challenge_url = ServerUrlProperty::GAMESTATE_URL_CHALLENGE.url(properties);
+        printed.push(challenge_url.clone());
+        let challenge_xml = client.fetch_page(&challenge_url)?;
+        printed.push(challenge_xml.clone());
         let challenge = UtilFumbblRequest::extract_xml_tag_first(&challenge_xml, "challenge").unwrap_or_default();
-        let response = Self::create_response(&challenge, admin_password);
+        let password = properties.get(ffb_engine::i_server_property::IServerProperty::ADMIN_PASSWORD).cloned().unwrap_or_default();
+        let response = super::admin_response(&challenge, &password).unwrap_or_default();
 
-        if args[0] == "set" {
-            // Java's SET binds only the challenge response into the URL (`args[1]` is a local
-            // file path, not a URL parameter) and posts the file's raw bytes.
-            let url = UtilFumbblRequest::bind(url_template, &[response.as_str()]);
-            let file_path = args.get(1).map(String::as_str).unwrap_or_default();
-            return client.post_file(&url, std::path::Path::new(file_path));
-        }
-
-        let mut bind_params: Vec<&str> = vec![response.as_str()];
-        bind_params.extend(args[1..].iter().map(|s| s.as_str()));
-        let url = UtilFumbblRequest::bind(url_template, &bind_params);
-
-        client.fetch_page(&url)
+        let arg = |i: usize| args.get(i).cloned().ok_or_else(|| format!("{}: argument {i} missing", args[0]));
+        use ServerUrlProperty as U;
+        let (property, values): (ServerUrlProperty, Vec<String>) = match args[0].as_str() {
+            "behaviours" => (U::GAMESTATE_URL_BEHAVIORS, vec![arg(1)?]),
+            "get" => (U::GAMESTATE_URL_GET, vec![arg(1)?, arg(2)?, arg(3)?]),
+            "set" => (U::GAMESTATE_URL_SET, vec![]),
+            "result" => (U::GAMESTATE_URL_RESULT, vec![arg(1)?]),
+            "reset" => (U::GAMESTATE_URL_RESET, vec![arg(1)?]),
+            // Java: no command matches -- only the challenge was asked for.
+            _ => return Ok(printed),
+        };
+        let mut bind: Vec<&str> = vec![response.as_str()];
+        bind.extend(values.iter().map(String::as_str));
+        let url = UtilFumbblRequest::bind(&property.url(properties), &bind);
+        printed.push(url.clone());
+        let answer = if args[0] == "set" {
+            // Java :99: `UtilServerHttpClient.post(url, new File(args[1]))`.
+            client.post_file(&url, std::path::Path::new(&arg(1)?))?
+        } else {
+            client.fetch_page(&url)?
+        };
+        printed.push(answer);
+        Ok(printed)
     }
 }
 
@@ -106,51 +113,57 @@ mod tests {
         }
     }
 
+    fn properties() -> HashMap<String, String> {
+        [
+            ("admin.password", "5ebe2294ecd0e0f08eab7690d2a6ee69"),
+            ("gamestate.url.challenge", "http://x/challenge"),
+            ("gamestate.url.get", "http://x/get/$1/$2/$3/$4"),
+            ("gamestate.url.set", "http://x/set/$1"),
+        ].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    fn client(result: &str) -> RecordingClient {
+        RecordingClient {
+            urls: RefCell::new(Vec::new()),
+            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
+            result_response: result.to_string(),
+        }
+    }
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
     fn run_with_no_args_returns_usage() {
-        let client = RecordingClient {
-            urls: RefCell::new(Vec::new()),
-            challenge_response: String::new(),
-            result_response: String::new(),
-        };
-        let result = GameStateConnector::new()
-            .run(&[], &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", "http://x/get/$1/$2")
-            .unwrap();
-        assert!(result.contains("GameStateConnector"));
-        assert!(client.urls.borrow().is_empty());
+        let c = client("");
+        let printed = GameStateConnector::new().run(&[], &c, &properties()).unwrap();
+        assert!(printed[0].contains("GameStateConnector"));
+        assert!(c.urls.borrow().is_empty());
     }
 
+    /// Java :62-93: the challenge, then GAMESTATE_URL_GET with (response, gameId, fromDb,
+    /// includeLog); every URL and answer printed.
     #[test]
-    fn run_fetches_challenge_then_binds_response_into_command_url() {
-        let client = RecordingClient {
-            urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
-            result_response: "{\"half\":1}".to_string(),
-        };
-        let args = vec!["get".to_string(), "42".to_string()];
-        let result = GameStateConnector::new()
-            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", "http://x/get/$1/$2")
-            .unwrap();
-        assert_eq!(result, "{\"half\":1}");
-        let urls = client.urls.borrow();
-        assert_eq!(urls[0], "http://x/challenge");
-        assert_eq!(urls[1], "http://x/get/cc7a424f69dd990404bd529958f3d465/42");
+    fn run_get_binds_the_response_and_three_arguments() {
+        let c = client("{\"half\":1}");
+        let printed = GameStateConnector::new().run(&args(&["get", "42", "false", "true"]), &c, &properties()).unwrap();
+        assert_eq!(printed, vec![
+            "http://x/challenge".to_string(),
+            "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
+            "http://x/get/cc7a424f69dd990404bd529958f3d465/42/false/true".to_string(),
+            "{\"half\":1}".to_string(),
+        ]);
+        assert!(GameStateConnector::new().run(&args(&["get", "42"]), &client(""), &properties()).is_err());
     }
 
+    /// Java :95-100: SET binds only the response and posts the file.
     #[test]
     fn run_set_binds_only_response_and_posts_the_file() {
-        let client = RecordingClient {
-            urls: RefCell::new(Vec::new()),
-            challenge_response: "<challenge>0a1b2c3d4e5f</challenge>".to_string(),
-            result_response: "{\"stored\":true}".to_string(),
-        };
-        let args = vec!["set".to_string(), "/tmp/state.json".to_string()];
-        let result = GameStateConnector::new()
-            .run(&args, &client, "http://x/challenge", "5ebe2294ecd0e0f08eab7690d2a6ee69", "http://x/set/$1")
-            .unwrap();
-        assert_eq!(result, "{\"stored\":true}");
-        let urls = client.urls.borrow();
-        assert_eq!(urls[0], "http://x/challenge");
+        let c = client("{\"stored\":true}");
+        let printed = GameStateConnector::new().run(&args(&["set", "/tmp/state.json"]), &c, &properties()).unwrap();
+        assert_eq!(printed.last().unwrap(), "{\"stored\":true}");
+        let urls = c.urls.borrow();
         assert_eq!(urls[1], "http://x/set/cc7a424f69dd990404bd529958f3d465");
         assert_eq!(urls[2], "/tmp/state.json");
     }

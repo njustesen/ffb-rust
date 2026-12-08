@@ -270,6 +270,13 @@ impl ServerCommandHandlerFactory {
         ServerRequestProcessor::start(&markings_request_processor);
         let markings_http_client: Arc<dyn HttpClient + Send + Sync> =
             crate::request::fumbbl::util_fumbbl_request::server_client(game_cache.lock().unwrap().debug_log());
+        // What server code reaches through Java's `getServer()` to queue a request.
+        game_cache.lock().unwrap().set_request_context(crate::game_cache::RequestContext {
+            request_processor: Arc::clone(&markings_request_processor),
+            client: Arc::clone(&markings_http_client),
+            dispatch_tx: dispatch_tx.clone(),
+            game_cache: Arc::downgrade(&game_cache),
+        });
         let join_handler = ServerCommandHandlerJoin::new(
             Arc::clone(&game_cache),
             Arc::clone(&session_manager),

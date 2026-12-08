@@ -7,6 +7,16 @@ edition = "2021"
 name = "ffb-server"
 path = "src/main.rs"
 
+# Java `com.fumbbl.ffb.server.admin.AdminConnector.main`: the command-line admin tool.
+[[bin]]
+name = "ffb-admin"
+path = "src/bin/admin_connector.rs"
+
+# Java `com.fumbbl.ffb.server.admin.GameStateConnector.main`.
+[[bin]]
+name = "ffb-gamestate"
+path = "src/bin/game_state_connector.rs"
+
 [dependencies]
 ffb-model = { path = "../ffb-model" }
 ffb-engine = { path = "../ffb-engine" }
