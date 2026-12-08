@@ -264,17 +264,23 @@ impl ServerCommandHandlerFactory {
                     AnyInternalServerCommand::JoinApproved(command), crate::bot::HOST_SESSION));
             }
         }
-        let join_handler = ServerCommandHandlerJoin::new(
-            Arc::clone(&game_cache),
-            Arc::clone(&session_manager),
-            Arc::clone(&db_connection_manager),
-            dispatch_tx.clone(),
-        );
         // Java's one `getServer().getRequestProcessor()`, started with the server (:247-248).
         let markings_request_processor: Arc<Mutex<ServerRequestProcessor>> =
             Arc::new(Mutex::new(ServerRequestProcessor::new()));
         ServerRequestProcessor::start(&markings_request_processor);
         let markings_http_client: Arc<dyn HttpClient + Send + Sync> = Arc::new(LazyReqwestHttpClient);
+        let join_handler = ServerCommandHandlerJoin::new(
+            Arc::clone(&game_cache),
+            Arc::clone(&session_manager),
+            Arc::clone(&db_connection_manager),
+            dispatch_tx.clone(),
+        )
+        .with_fumbbl_requests(crate::handler::server_command_handler_join::FumbblParts {
+            request_processor: Arc::clone(&markings_request_processor),
+            client: Arc::clone(&markings_http_client),
+            communication: ServerCommunication::from_parts(
+                dispatch_tx.clone(), Arc::clone(&session_manager), Arc::clone(&replay_session_manager)),
+        });
         let join_approved_handler = ServerCommandHandlerJoinApproved::new(
             Arc::clone(&game_cache),
             Arc::clone(&session_manager),

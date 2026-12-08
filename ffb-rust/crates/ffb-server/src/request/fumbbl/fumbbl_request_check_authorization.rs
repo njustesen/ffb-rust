@@ -70,6 +70,64 @@ impl FumbblRequestCheckAuthorization {
     }
 }
 
+/// The request on the processor, Java `process` (:83-131) end to end: on an OK answer
+/// `InternalServerCommandJoinApproved(gameId, gameName, coach, teamId, mode, accountProperties)`
+/// goes back to the dispatch queue with the session, otherwise the session gets
+/// ERROR_WRONG_PASSWORD. (Java's null coach / password -- no request -- is the empty string here.)
+pub struct QueuedFumbblRequestCheckAuthorization {
+    request: std::sync::Mutex<FumbblRequestCheckAuthorization>,
+    /// Java `fMode` (`ClientMode` name).
+    client_mode: String,
+    client: std::sync::Arc<dyn super::util_fumbbl_request::HttpClient + Send + Sync>,
+    auth_url_template: String,
+    communication: crate::net::server_communication::ServerCommunication,
+    session_id: crate::model::received_command::SessionId,
+}
+
+impl QueuedFumbblRequestCheckAuthorization {
+    pub fn new(
+        request: FumbblRequestCheckAuthorization,
+        client_mode: String,
+        client: std::sync::Arc<dyn super::util_fumbbl_request::HttpClient + Send + Sync>,
+        auth_url_template: impl Into<String>,
+        communication: crate::net::server_communication::ServerCommunication,
+        session_id: crate::model::received_command::SessionId,
+    ) -> Self {
+        Self {
+            request: std::sync::Mutex::new(request), client_mode, client,
+            auth_url_template: auth_url_template.into(), communication, session_id,
+        }
+    }
+}
+
+impl crate::request::server_request::ServerRequest for QueuedFumbblRequestCheckAuthorization {
+    fn process(&self) -> Result<(), String> {
+        let mut request = self.request.lock().unwrap();
+        // Java :116-118: an I/O failure is a FantasyFootballException.
+        let (password_ok, account_properties) = request.process(self.client.as_ref(), &self.auth_url_template)?;
+        if password_ok {
+            let approved = crate::net::commands::internal_server_command_join_approved::InternalServerCommandJoinApproved::new(
+                request.game_id, request.game_name.clone(), request.coach.clone(), request.team_id.clone(),
+                self.client_mode.clone(), account_properties);
+            self.communication.receive_internal(
+                crate::net::commands::any_internal_server_command::AnyInternalServerCommand::JoinApproved(approved),
+                self.session_id,
+            );
+        } else {
+            let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
+                ffb_model::enums::ServerStatus::ErrorWrongPassword, ffb_model::enums::ServerStatus::ErrorWrongPassword.message());
+            self.communication.session_manager().lock().unwrap().send_to(self.session_id, &status.to_json_value().to_string());
+        }
+        Ok(())
+    }
+
+    fn get_request_url(&self) -> &str {
+        ""
+    }
+
+    fn set_request_url(&mut self, _url: String) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +180,43 @@ mod tests {
         );
         let (ok, _) = r.process(&client, "http://fumbbl/auth/$1/$2").unwrap();
         assert!(!ok);
+    }
+
+    /// Java :119-130: OK -> JoinApproved (game, name, coach, team, mode, the account properties
+    /// after "OK") with the session; anything else -> ERROR_WRONG_PASSWORD to the session.
+    #[test]
+    fn the_queued_check_approves_or_rejects_the_join() {
+        use crate::request::server_request::ServerRequest;
+        use std::sync::{Arc, Mutex};
+        let run = |answer: &str| {
+            let sm = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
+            let (session_tx, session_rx) = tokio::sync::mpsc::unbounded_channel();
+            sm.lock().unwrap().register_socket(5, session_tx);
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let communication = crate::net::server_communication::ServerCommunication::from_parts(
+                tx, sm, Arc::new(Mutex::new(crate::net::replay_session_manager::ReplaySessionManager::new())));
+            let request = FumbblRequestCheckAuthorization::new("Lord Crunchy".into(), "pw".into(), 0, "G1".into(), "t7".into());
+            let client: Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync> =
+                Arc::new(MockHttpClient { response: Ok(answer.to_string()) });
+            QueuedFumbblRequestCheckAuthorization::new(request, "PLAYER".into(), client, "a/$1/$2", communication, 5)
+                .process().unwrap();
+            (rx, session_rx)
+        };
+        let (mut rx, mut session_rx) = run("<response>OK DEV</response>");
+        match rx.try_recv().unwrap() {
+            crate::model::received_command::ReceivedCommand { session_id: 5, command: crate::model::received_command::ReceivedNetCommand::Internal(
+                crate::net::commands::any_internal_server_command::AnyInternalServerCommand::JoinApproved(cmd)), .. } => {
+                assert_eq!((cmd.get_game_name(), cmd.get_coach(), cmd.get_team_id(), cmd.get_client_mode()), ("G1", "Lord Crunchy", "t7", "PLAYER"));
+                assert_eq!(cmd.get_account_properties(), &["DEV".to_string()]);
+            }
+            _ => panic!("expected JoinApproved for session 5"),
+        }
+        assert!(session_rx.try_recv().is_err());
+
+        let (mut rx, mut session_rx) = run("<response>FAIL</response>");
+        assert!(rx.try_recv().is_err());
+        let status: serde_json::Value = serde_json::from_str(&session_rx.try_recv().unwrap()).unwrap();
+        assert_eq!(status["serverStatus"], ffb_model::enums::ServerStatus::ErrorWrongPassword.name());
     }
 
     #[test]

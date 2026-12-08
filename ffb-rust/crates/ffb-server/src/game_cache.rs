@@ -225,6 +225,43 @@ impl GameCache {
         self.game_state_by_id.keys().copied().collect()
     }
 
+    /// Java `findActiveGames()` (:189-199): an entry (`GameListEntry.init(game)`) for every
+    /// cached game whose status is ACTIVE. (Java walks a HashMap; here by game id.)
+    pub fn find_active_games(&self) -> ffb_model::model::game_list::GameList {
+        let mut ids = self.all_game_ids();
+        ids.sort();
+        let mut list = ffb_model::model::game_list::GameList::new();
+        for id in ids {
+            let game_state = &self.game_state_by_id[&id];
+            if game_state.get_status() == Some(ffb_model::enums::GameStatus::Active) {
+                let mut entry = ffb_model::model::game_list_entry::GameListEntry::new();
+                entry.init(game_state.get_game());
+                list.add(entry);
+            }
+        }
+        list
+    }
+
+    /// Java `findOpenGamesForCoach(coach)` (:201-212): DbGameListQueryOpenGamesByCoach, the
+    /// unfinished games the coach plays in, from the database (none without one).
+    pub async fn find_open_games_for_coach(
+        db: &DbConnectionManager,
+        coach: &str,
+    ) -> ffb_model::model::game_list::GameList {
+        let mut list = ffb_model::model::game_list::GameList::new();
+        if !db.pool_ready() {
+            return list;
+        }
+        let Ok(mut conn) = db.open_db_connection().await else { return list };
+        let rows = crate::db::query::db_game_list_query_open_games_by_coach::DbGameListQueryOpenGamesByCoach::new()
+            .execute(&mut conn, coach).await;
+        let _ = db.close_db_connection(conn).await;
+        for row in rows.unwrap_or_default() {
+            list.add(row.to_game_list_entry());
+        }
+        list
+    }
+
     /// Java: `removeMappingForGameId(long)`.
     fn remove_mapping_for_game_id(&mut self, game_id: i64) {
         let game_name = self

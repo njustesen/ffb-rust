@@ -2201,9 +2201,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     the FUMBBL gamestate answer was read by a line scanner that dropped `<options>`
     (now XmlHandler, `GameOptions` reads `<option name value>`); the coach (and password) were
     never URL-encoded into the four FUMBBL URLs Java encodes (`url_encode` = URLEncoder). Tests
-    for each step; workspace green, gui_check 1/1. **Left:** the authorization branch of
-    ServerCommandHandlerJoin (FumbblRequestCheckAuthorization), create / resume gamestate, the
-    talk upload.
+    for each step; workspace green, gui_check 1/1. **Then the Join handler:** FUMBBL mode
+    queues FumbblRequestCheckAuthorization (OK -> JoinApproved with FUMBBL's account
+    properties, else ERROR_WRONG_PASSWORD), and the lobby list is Java's (a player: the coach's
+    open games from the database, DbGameListQueryOpenGamesByCoach; anyone else: the ACTIVE games
+    of the cache) sent as Java's ServerCommandGameList -- it was every cached game id in a
+    serde shape the GUI cannot read; `GameListEntry` / `GameList` ported with Java's 8 keys.
+    **Left:** create / resume gamestate, the talk upload.
 - [x] **R5.7 Replays and spectators.** (closed 12-08: sub-items a, b1-b5 and b all done; the
   last one leaves nothing outside FUMBBL mode, R5.6.) `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:

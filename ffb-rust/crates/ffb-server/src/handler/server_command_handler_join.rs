@@ -5,7 +5,6 @@ use ffb_model::enums::{NetCommandId, ServerStatus};
 use ffb_model::model::ClientMode;
 use ffb_protocol::commands::client_command_join::ClientCommandJoin;
 use ffb_protocol::commands::server_command_status::ServerCommandStatus;
-use ffb_protocol::server_commands::{GameListEntry, ServerCommand, ServerGameList};
 use crate::db::db_connection_manager::DbConnectionManager;
 use crate::db::query::db_password_for_coach_query::DbPasswordForCoachQuery;
 use crate::game_cache::GameCache;
@@ -26,6 +25,17 @@ pub struct ServerCommandHandlerJoin {
     /// redispatched command lands back on the same single-consumer dispatch queue Java's
     /// `BlockingQueue` models.
     dispatch_tx: mpsc::UnboundedSender<ReceivedCommand>,
+    /// Java `getServer().getRequestProcessor()`, the HTTP client and the communication the
+    /// FUMBBL-mode branch (:43-48) hands `FumbblRequestCheckAuthorization`. `None`: no FUMBBL
+    /// requests can be made (the standalone path is unaffected).
+    fumbbl: Option<FumbblParts>,
+}
+
+/// What the FUMBBL-mode join needs from the server.
+pub struct FumbblParts {
+    pub request_processor: Arc<Mutex<crate::request::server_request_processor::ServerRequestProcessor>>,
+    pub client: Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync>,
+    pub communication: crate::net::server_communication::ServerCommunication,
 }
 
 impl ServerCommandHandlerJoin {
@@ -35,7 +45,13 @@ impl ServerCommandHandlerJoin {
         db_connection_manager: Arc<Mutex<DbConnectionManager>>,
         dispatch_tx: mpsc::UnboundedSender<ReceivedCommand>,
     ) -> Self {
-        Self { game_cache, session_manager, db_connection_manager, dispatch_tx }
+        Self { game_cache, session_manager, db_connection_manager, dispatch_tx, fumbbl: None }
+    }
+
+    /// The server parts for the FUMBBL-mode branch.
+    pub fn with_fumbbl_requests(mut self, parts: FumbblParts) -> Self {
+        self.fumbbl = Some(parts);
+        self
     }
 
     /// Java: `getId()` — returns `NetCommandId.CLIENT_JOIN`.
@@ -66,15 +82,34 @@ impl ServerCommandHandlerJoin {
     /// return true;
     /// ```
     ///
-    /// Java's `ServerMode.FUMBBL` branch (`FumbblRequestCheckAuthorization`, an HTTP
-    /// dispatch through `getServer().getRequestProcessor()`) has no `ServerMode`/
-    /// request-processor plumbing threaded into this handler — same documented,
-    /// separately-scoped gap as `ServerCommandHandlerScheduleGame`'s own FUMBBL branch —
-    /// so only the standalone `DbPasswordForCoachQuery` path is translated here.
     pub async fn handle_command(&self, join_command: &ClientCommandJoin, session_id: SessionId) -> bool {
         let has_target = join_command.get_game_id() > 0
             || join_command.get_game_name().map(|n| !n.is_empty()).unwrap_or(false)
             || join_command.get_client_mode() == Some(&ClientMode::REPLAY);
+
+        let fumbbl_mode = self.game_cache.lock().unwrap().mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl);
+        if has_target && fumbbl_mode {
+            // Java :43-48: FumbblRequestCheckAuthorization on the request processor.
+            if let Some(parts) = &self.fumbbl {
+                let template = crate::util::server_url_property::ServerUrlProperty::FUMBBL_AUTH_RESPONSE
+                    .url(&self.game_cache.lock().unwrap().properties());
+                let request = crate::request::fumbbl::fumbbl_request_check_authorization::FumbblRequestCheckAuthorization::new(
+                    join_command.get_coach().unwrap_or_default().to_string(),
+                    join_command.get_password().unwrap_or_default().to_string(),
+                    join_command.get_game_id(),
+                    join_command.get_game_name().unwrap_or_default().to_string(),
+                    join_command.get_team_id().unwrap_or_default().to_string(),
+                );
+                parts.request_processor.lock().unwrap().add(Box::new(
+                    crate::request::fumbbl::fumbbl_request_check_authorization::QueuedFumbblRequestCheckAuthorization::new(
+                        request,
+                        join_command.get_client_mode().map(|m| m.get_name().to_string()).unwrap_or_default(),
+                        Arc::clone(&parts.client), template, parts.communication.clone(), session_id)));
+            } else {
+                log::error!("session {session_id}: FUMBBL-mode join without the request processor");
+            }
+            return true;
+        }
 
         if has_target {
             let coach = join_command.get_coach().unwrap_or_default().to_string();
@@ -115,25 +150,16 @@ impl ServerCommandHandlerJoin {
             return true;
         }
 
-        // Java: `gameCache.findOpenGamesForCoach` / `findActiveGames` — the Rust
-        // in-memory GameCache has no per-coach/status filtering yet, so every
-        // known game id is listed (best-effort stand-in for `findActiveGames`).
-        let games: Vec<GameListEntry> = {
-            let gc = self.game_cache.lock().unwrap();
-            gc.all_game_ids()
-                .into_iter()
-                .map(|id| GameListEntry {
-                    game_id: id.to_string(),
-                    home_team: String::new(),
-                    away_team: String::new(),
-                    status: String::new(),
-                })
-                .collect()
+        // Java :73-80: a player gets the open games of the coach (database), anyone else the
+        // active games of the cache; `sendGameList(session, gameList)`.
+        let game_list = if join_command.get_client_mode() == Some(&ClientMode::PLAYER) {
+            let db = self.db_connection_manager.lock().unwrap().clone();
+            GameCache::find_open_games_for_coach(&db, join_command.get_coach().unwrap_or_default()).await
+        } else {
+            self.game_cache.lock().unwrap().find_active_games()
         };
-        let command = ServerCommand::ServerGameList(ServerGameList { games });
-        if let Ok(json) = serde_json::to_string(&command) {
-            self.session_manager.lock().unwrap().send_to(session_id, &json);
-        }
+        let command = ffb_protocol::commands::server_command_game_list::ServerCommandGameList::new(game_list);
+        self.session_manager.lock().unwrap().send_to(session_id, &command.to_json_value().to_string());
 
         true
     }
@@ -180,15 +206,49 @@ mod tests {
         (ServerCommandHandlerJoin::new(gc, sm, db, dispatch_tx), dispatch_rx)
     }
 
+    /// Java :77-80 + GameCache.findActiveGames (:189-199): a non-player gets the ACTIVE games of
+    /// the cache, each entry `init(game)`; a game that is not active is left out.
     #[tokio::test]
-    async fn lobby_join_sends_game_list_of_known_games() {
+    async fn lobby_join_sends_the_active_games() {
         let (gc, sm, db, mut rx) = setup_session();
-        gc.lock().unwrap().create_game_state();
+        let (active, idle) = {
+            let mut gc = gc.lock().unwrap();
+            (gc.create_game_state(), gc.create_game_state())
+        };
+        gc.lock().unwrap().get_game_state_by_id_mut(active).unwrap().set_status(ffb_model::enums::GameStatus::Active);
         let (handler, _drx) = handler_with_dispatch(gc, sm, db);
-        let join = ClientCommandJoin { coach: Some("Coach".into()), ..Default::default() };
+        let join = ClientCommandJoin { coach: Some("Coach".into()), client_mode: Some(ClientMode::SPECTATOR), ..Default::default() };
         assert!(handler.handle_command(&join, 1).await);
-        let msg = rx.try_recv().expect("expected a ServerGameList message");
-        assert!(msg.contains("serverGameList"));
+        let msg: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("expected a ServerGameList message")).unwrap();
+        assert_eq!(msg["netCommandId"], "serverGameList");
+        let entries = msg["gameList"]["gameListEntries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_ne!(active, idle);
+    }
+
+    /// Java :41-48: in FUMBBL mode a join with a game target becomes FumbblRequestCheckAuthorization
+    /// on the request processor -- no DB password check, no JoinApproved yet.
+    #[tokio::test]
+    async fn a_fumbbl_mode_join_is_authorized_by_fumbbl() {
+        let (gc, sm, db, mut rx) = setup_session();
+        gc.lock().unwrap().set_mode(ffb_engine::server_mode::ServerMode::Fumbbl);
+        let processor = Arc::new(Mutex::new(crate::request::server_request_processor::ServerRequestProcessor::new()));
+        let (dispatch_tx, mut drx) = mpsc::unbounded_channel();
+        let communication = crate::net::server_communication::ServerCommunication::from_parts(
+            dispatch_tx.clone(), Arc::clone(&sm),
+            Arc::new(Mutex::new(crate::net::replay_session_manager::ReplaySessionManager::new())));
+        let handler = ServerCommandHandlerJoin::new(gc, sm, db, dispatch_tx).with_fumbbl_requests(FumbblParts {
+            request_processor: Arc::clone(&processor),
+            client: Arc::new(crate::request::fumbbl::util_fumbbl_request::MockHttpClient { response: Ok(String::new()) }),
+            communication,
+        });
+        let join = ClientCommandJoin {
+            coach: Some("Coach".into()), password: Some("pw".into()), game_name: Some("G".into()), ..Default::default()
+        };
+        assert!(handler.handle_command(&join, 1).await);
+        assert_eq!(processor.lock().unwrap().added_count(), 1);
+        assert!(drx.try_recv().is_err());
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -198,7 +258,7 @@ mod tests {
         let join = ClientCommandJoin::new();
         assert!(handler.handle_command(&join, 1).await);
         let msg = rx.try_recv().expect("expected a ServerGameList message");
-        assert!(msg.contains("\"games\":[]"));
+        assert!(msg.contains("\"gameListEntries\":[]"));
     }
 
     /// Asserts the handler took the approved branch: nothing sent to the session, and an

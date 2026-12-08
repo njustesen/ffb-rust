@@ -7,10 +7,8 @@ pub const SQL: &str = "SELECT id, started, team_home_id, team_home_name, coach_h
     FROM ffb_games_info \
     WHERE finished IS NULL AND (coach_home=? OR coach_away=?)";
 
-// NOTE: ffb-model's GameListEntry (crate::model::game_list_entry) does not carry the
-// per-team id/name/coach columns that Java's GameListEntry does, so a dedicated row
-// struct mirrors the Java ResultSet column reads 1:1 until that model is widened.
-/// 1:1 translation of the row shape built by DbGameListQueryOpenGamesByCoach.execute().
+/// The columns DbGameListQueryOpenGamesByCoach.execute() reads (:60-70); `to_game_list_entry`
+/// is the `GameListEntry` Java fills from them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenGameByCoachRow {
     pub game_id: i64,
@@ -21,6 +19,22 @@ pub struct OpenGameByCoachRow {
     pub team_away_id: String,
     pub team_away_name: String,
     pub team_away_coach: String,
+}
+
+impl OpenGameByCoachRow {
+    /// Java execute (:60-70): `setGameId`, `setStarted(getTimestamp)`, the six team columns.
+    pub fn to_game_list_entry(&self) -> ffb_model::model::game_list_entry::GameListEntry {
+        ffb_model::model::game_list_entry::GameListEntry {
+            game_id: self.game_id,
+            started: self.started.map(ffb_model::util::java_json::format_date_millis),
+            team_home_id: Some(self.team_home_id.clone()),
+            team_home_name: Some(self.team_home_name.clone()),
+            team_home_coach: Some(self.team_home_coach.clone()),
+            team_away_id: Some(self.team_away_id.clone()),
+            team_away_name: Some(self.team_away_name.clone()),
+            team_away_coach: Some(self.team_away_coach.clone()),
+        }
+    }
 }
 
 /// Manual MySQL DATETIME/TIMESTAMP -> epoch-millis conversion (mysql_common has no

@@ -22,24 +22,18 @@ impl ServerCommandGameList {
         false
     }
 
-    /// Java: `ServerCommandGameList.toJsonValue()`. `GameList` has no
-    /// Java-matching `to_json_value()` of its own yet, so its serde derive
-    /// is used for the nested `gameList` object — this keeps every field
-    /// but with Rust field names rather than Java's `gameListEntries` shape.
+    /// Java: `ServerCommandGameList.toJsonValue()` -- the list as `GameList.toJsonValue()`.
     pub fn to_json_value(&self) -> serde_json::Value {
         let base = ServerCommand { command_nr: self.command_nr };
         let mut map = base.base_json_fields(self.get_id());
-        map.insert("gameList".to_string(), serde_json::to_value(&self.game_list).unwrap_or(serde_json::Value::Null));
+        map.insert("gameList".to_string(), self.game_list.to_json_value());
         serde_json::Value::Object(map)
     }
 
     /// Java: `ServerCommandGameList.initFrom(source, jsonValue)`.
     pub fn from_json(json: &serde_json::Value) -> Self {
         let base = ServerCommand::base_from_json(json);
-        let game_list = json
-            .get("gameList")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
+        let game_list = json.get("gameList").map(GameList::from_json).unwrap_or_default();
         Self { command_nr: base.command_nr, game_list }
     }
 }
