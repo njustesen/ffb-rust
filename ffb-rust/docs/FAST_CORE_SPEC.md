@@ -8,7 +8,8 @@ This document specifies `ffb-fast`, a second BB2025 game simulation written for 
 the same game as the existing Rust engine, die for die, and is built so that an AlphaGo-style
 algorithm can fork, step and evaluate millions of positions per second.
 
-Sections 1–13 are the specification. Section 14 is the ordered backlog, in the form of
+Sections 1–13 are the specification. Section 14 is an optional later step: how the fast core
+attaches to the rest of the pipeline, so a full BB2025 server can be hosted on it. Section 15 is the ordered backlog, in the form of
 `FINISH_BACKLOG.md`, so a `/loop` can work it.
 
 ---
@@ -32,6 +33,7 @@ commit (§11.6).
 | D6 | The plan is exhaustive and the engine is to be **as fast as possible**; parity is the constraint. |
 | D7 | Bermell's `botbowl_rust` is inspiration only; it is not fully rule compliant. |
 | D8 | The engine is designed for parallel search (AlphaGo style). |
+| D9 | (2026-12-08) The specification includes an **optional** step that makes the fast core **attachable** to the rest of the pipeline (server, GUI connection, agents, replay tools), so a full BB2025 server can be hosted on it (§14, backlog F14). This is not a replacement: the existing engine stays. It is not part of the main plan and starts only on the user's word. |
 
 ---
 
@@ -58,7 +60,9 @@ commit (§11.6).
 | A recorder that can reproduce the event and report *kinds* for parity runs | A simulation on the GPU (§9.8 gives the reason) |
 
 The existing engine stays the reference implementation and the only engine behind the server.
-The fast core never replaces it; it is a second implementation certified against it.
+The fast core does not replace it; it is a second implementation certified against it. In the
+main plan (F0–F13) it serves search only. §14 describes the optional step that lets the server
+and the other tools run on it as well, as a choice of engine.
 
 **Relation to the 1:1 rule in `CLAUDE.md`.** The existing engine is a file-for-file port of Java
 and stays that way. The fast core is deliberately not 1:1 in structure. Its rule is different:
@@ -788,7 +792,131 @@ rollouts, endgame solving of a turn, data generation, and tests.
 
 ---
 
-## 14. Backlog (§F)
+## 14. Optional: attaching the fast core to the rest of the pipeline
+
+This section is optional (D9). Nothing in F0–F13 depends on it. Its aim is that the fast core
+can be **plugged in wherever the existing engine sits today** (the server and its GUI
+connection, the agents, the parity and replay tools), so a complete BB2025 server can be hosted
+on the fast core. It is a choice of engine per game, not a replacement:
+
+- The existing engine stays, stays the default, and stays the file-for-file port of Java.
+- BB2016 and BB2020 games always run on the existing engine.
+- Nothing is deleted, no test is moved, and the 1:1 rule of `CLAUDE.md` is untouched.
+- D4 still holds for the simulation itself: nothing server-related enters `ffb-fast`.
+
+### 14.1 What the pipeline needs that the fast core does not have
+
+After F13 the fast core plays every BB2025 game, but the rest of the pipeline speaks to the
+existing engine through things the fast core does not keep.
+
+| Consumer | What it uses today | What the fast core lacks |
+|---|---|---|
+| `ffb-server` and the Java GUI | The `Game` model, model changes, dialogs, full reports, sounds, timers | No `Game` model, no report fields beyond the key ones, no text |
+| Server persistence | Save and resume in Java's JSON format | No serialised form |
+| Agents | `RandomAgent`, `HeuristicAgent`, `ModelAgent` read `Game` | They cannot read the fast state |
+| Parity harness against Java | State hash, step-stack digest, report stream | Certified against the Rust engine, one step removed from Java |
+| Replay tools | `ffb-replay`, the decision records | Same as the agents |
+
+### 14.2 Principle: one simulation, an adapter, and views
+
+The simulation stays exactly as specified. A new crate, `ffb-fast-host`, sits beside it and
+makes it look like the existing engine to everything else. It has three parts.
+
+**The engine seam.** One trait that the server, the agents and the tools talk to, in place of
+the concrete `DriverGameState`:
+
+```rust
+trait GameEngine {
+    fn game(&self) -> &Game;                      // the model the GUI and agents read
+    fn current_prompt(&self) -> Option<&AgentPrompt>;
+    fn apply(&mut self, side: TeamSide, action: Action) -> Result<Vec<GameEvent>, String>;
+    fn take_reports(&mut self) -> ReportList;
+    fn state_hash(&self) -> String;
+    fn step_stack_digest(&self) -> String;
+    fn save(&self) -> Vec<u8>;
+    // plus the constructors: new game from two teams and a seed, load from a save
+}
+```
+
+The existing `DriverGameState` implements it by forwarding to the methods it already has
+(`ffb-engine/src/step/driver.rs:1239`, `:1497`). Introducing the trait changes no behaviour of
+the existing engine.
+
+**The adapter.** `FastEngine` implements the same trait on top of a fast `State`. Incoming
+actions are mapped to fast actions (§7.1); outgoing prompts are mapped back (§7.2).
+
+**The views.** What the fast core does not keep is computed from it, outside the hot path:
+
+- The **model view** is a `Game` kept in step with the fast state. The bridge already converts a
+  fast state to a `Game` (F2.4). The first version rebuilds it after each action; a later one
+  updates only what the recorder says changed.
+- The **full recorder** is a third `Sink` that keeps every field of every report and event, so
+  the existing report and event types are rebuilt exactly, with their text.
+- **Model changes** for the GUI are produced as today, by comparing two `Game` values
+  (`ffb-server/src/util/server_game_sync.rs`). The server code does not change.
+- **Save and resume** use a versioned binary form of the fast state. The GUI never sees it.
+
+The views cost time only where they are attached. Search uses the bare `State` with `NoSink`
+and pays nothing.
+
+### 14.3 What this gives
+
+| Use | How |
+|---|---|
+| A full BB2025 server on the fast core | `ffb-server` started with `engine = fast`; the unmodified Java GUI connects as today |
+| A search bot in a server seat | The bot searches from the very state the server holds. No conversion, no second engine in the process |
+| Analysis during a game | Evaluate or search the live position from the server's own state |
+| The same agents everywhere | The three agents run on either engine through the seam, so an arena result on one can be checked on the other |
+| A stronger certificate | The fast core can be compared with Java directly, not only through the Rust engine |
+
+### 14.4 Stages
+
+Each stage ends in a state that works and can be kept. None removes anything.
+
+| Stage | Change | Proof |
+|---|---|---|
+| A. Seam | The `GameEngine` trait; the existing engine implements it; server, agents, parity runner and replay tools use the trait | Unit tests and the smoke unchanged; a pure refactor |
+| B. Views | Model view and full recorder in `ffb-fast-host` | In the differential runner, the views equal the existing engine's own `Game`, reports, events and prompts at every decision |
+| C. Adapter | `FastEngine` implements the trait | The differential runner now compares the two engines **through the trait**, as the server will see them |
+| D. Agents on the fast core | The three agents run against `FastEngine` | Each returns the same action and draws the same agent dice on both engines, over the suites |
+| E. Server switch | `engine = classic` (default) or `fast`, per server and per game; save and resume for the fast engine | GUI integration tests and the client-view check pass on both settings; a game saved at each phase of a match resumes to the same canonical form |
+| F. Shadow check | An optional server mode runs both engines in step and logs any difference in canonical form, prompt or view | A period the user sets, with zero differences |
+| G. Java-direct certificate (optional) | The Java parity harness runs Java against `FastEngine` | The BB2025 cells of the mirror, cross, star and skill groups, at their fixed sizes, on one frozen build |
+| H. Replays (optional) | Replay tools and decision records can run on `FastEngine` | `scripts/replay_parity_check.py` green on all 2,224 replays |
+
+Stage A is worth doing early and on its own: it is small, it is neutral, and it also lets the
+differential runner of F3.5 be written once against the trait.
+
+### 14.5 Speed on the server path
+
+With the views attached, the fast core is slower than bare: rebuilding a `Game` and the reports
+costs far more than the simulation step. This does not matter. A server game has a few hundred
+decisions and waits on people and the network. The speed that matters is the search running
+beside it, and that uses the bare state.
+
+### 14.6 Risks particular to this step
+
+| Risk | Mitigation |
+|---|---|
+| The views drift from what the GUI expects | Stage B compares them with the existing engine's own output at every decision; stage F repeats it on live games |
+| Report fields the key-field recorder never carried | The full recorder is built from an inventory of every report kind live under BB2025 and every field |
+| The seam leaks: some server code reaches past the trait into `DriverGameState` | Stage A is closed by a source check that no consumer names the concrete type |
+| Two save formats | The format is tagged with its engine; a game resumes on the engine that saved it. Converting a saved game between engines goes through the bridge and is a later, separate item |
+| FUMBBL mode expects Java's JSON | The `fast` setting is offered for standalone servers first; FUMBBL mode stays on the existing engine until a converter is asked for |
+| An engine change (§R) lands in one engine only | The sync rule of §11.7 already reopens the affected cells; the shadow mode shows any drift on real games |
+
+### 14.7 When this step is worth taking
+
+- When a search-based bot should play people through the Java GUI, or the live position should
+  be analysed during a game.
+- When the fast core should be certified against Java directly.
+- Stage A alone: as soon as F3 starts, because it simplifies the differential runner.
+
+Until one of these is wanted, the main plan is complete without this section.
+
+---
+
+## 15. Backlog (§F)
 
 ### Ground rules (every item)
 
@@ -979,6 +1107,45 @@ F1.10, unit tests, the skill-squad cells that field them.
   engine's item check. (S)
 - [ ] **F13.3** Replay parity on the fast core once the rules-level follower exists. (L)
 
+### F14 — Optional: attach the fast core to the rest of the pipeline (§14)
+
+Not part of the main plan. Starts only on the user's word. Nothing here removes or replaces the
+existing engine; it stays the default. F14.1 may be taken early, with F3.
+
+- [ ] **F14.1 Engine seam (stage A).** The `GameEngine` trait; `DriverGameState` implements
+  it; `ffb-server`, the agents, the parity runner and the replay tools use the trait. Done when
+  the unit tests and the smoke are unchanged and a source check finds no consumer naming the
+  concrete type. (M)
+- [ ] **F14.2 Report and event inventory.** Every report kind and event kind live under
+  BB2025 with all fields; the full recorder's record types are derived from it. (M)
+- [ ] **F14.3 Views (stage B).** `ffb-fast-host`: model view and full recorder. Done when each
+  equals the existing engine's own `Game`, reports, events and prompts at every decision of the
+  differential suites. (L)
+- [ ] **F14.4 Adapter (stage C).** `FastEngine` implements `GameEngine`; the differential
+  runner compares the two engines through the trait. (M)
+- [ ] **F14.5 Agents (stage D).** `RandomAgent`, `HeuristicAgent` and `ModelAgent` on
+  `FastEngine`: same action and same agent dice on both engines. (M)
+- [ ] **F14.6 Server switch (stage E).** `engine = classic | fast` per server and per game,
+  default `classic`; BB2016 and BB2020 always `classic`. GUI integration tests and client-view
+  check on both settings. (L)
+- [ ] **F14.7 Save and resume.** Versioned binary form of the fast state, tagged with its
+  engine; resume at each phase of a match gives the same canonical form. (M)
+- [ ] **F14.8 Search bot in a seat.** The server's bot seat can hold a search agent that reads
+  the server's own fast state. Done when a person can play a full game against it through the
+  Java GUI. (M)
+- [ ] **F14.9 Shadow check (stage F).** Optional server mode with both engines in step; zero
+  differences over the period the user sets. (M)
+- [ ] **F14.10 Java-direct certificate (stage G, optional).** The Java harness against
+  `FastEngine`; the BB2025 cells of the four groups green on one frozen build. **Run only with
+  the user's word.** (L)
+- [ ] **F14.11 Replays (stage H, optional).** Replay tools and decision records on
+  `FastEngine`; replay parity green on all 2,224. (L)
+- [ ] **F14.12 Model view kept incrementally (optional).** Update the `Game` view from the
+  recorder's changes, not by rebuilding. Only if a profile of the server path asks for it. (M)
+
 ### Log
 
 - 2026-12-07 — Specification written. Nothing implemented.
+- 2026-12-08 — §14 and F14 added, then reframed on the user's word: the optional step makes
+  the fast core attachable to the server, agents and tools as a choice of engine. It does not
+  replace the existing engine.
