@@ -89,10 +89,13 @@ impl ServerGameTimeTask {
             };
 
             if timeout_possible_before != timeout_possible_after {
-                // Java: `UtilServerGame.syncGameModel(gameState, null, null, SoundId.WHISTLE)`.
-                // The server's model sync sends no sounds yet (R5.2), so the whistle is missing.
+                // Java :34 `UtilServerGame.syncGameModel(gameState, null, null, SoundId.WHISTLE)`:
+                // the sync carries the whistle (the model sync's `sound`).
                 let mut gc = game_cache.lock().unwrap();
                 if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
+                    if let Some(game) = gs.get_game_mut() {
+                        game.step_sound = Some(ffb_model::model::SoundId::WHISTLE);
+                    }
                     crate::util::server_game_sync::sync_game(gs, session_manager);
                 }
             }
@@ -222,13 +225,27 @@ mod tests {
         };
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         sm.lock().unwrap().add_session(1, game_id, "Coach".into(), ffb_model::model::ClientMode::PLAYER, true, vec![], tx);
+        // The clients hold the game already (the first sync sends it whole).
+        crate::util::server_game_sync::sync_game(gc.lock().unwrap().get_game_state_by_id_mut(game_id).unwrap(), &sm);
+        while rx.try_recv().is_ok() {}
+        {
+            // That sync ran the clock on the wall time; back to the test's clock.
+            let mut cache = gc.lock().unwrap();
+            let g = cache.get_game_state_by_id_mut(game_id).unwrap().get_game_mut().unwrap();
+            g.timeout_possible = false;
+            g.turn_time_started = 5_000;
+        }
 
         ServerGameTimeTask::tick(&gc, &sm, 8_000);
 
         assert!(gc.lock().unwrap().get_game_state_by_id(game_id).unwrap().get_game().unwrap().timeout_possible);
         let first: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
         assert_eq!(first["netCommandId"], "serverGameTime");
-        assert!(rx.try_recv().is_ok(), "a model sync follows the game time");
+        // Java ServerGameTimeTask :34: the sync carries SoundId.WHISTLE.
+        let mut syncs = Vec::new();
+        while let Ok(m) = rx.try_recv() { syncs.push(m); }
+        assert!(!syncs.is_empty(), "a model sync follows the game time");
+        assert!(syncs.iter().any(|m| m.contains("\"sound\":\"whistle\"")), "{syncs:?}");
     }
 
     #[test]

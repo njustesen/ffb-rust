@@ -61,9 +61,10 @@ impl ReportList {
         &self.reports
     }
 
-    /// Java `ReportList.toJsonValue()`: `{"reports": [IReport.toJsonValue() ...]}`. A Java
-    /// `toJsonValue` leaves an unset field out (`IJsonOption.addTo` skips null); the Rust forms
-    /// write null, removed here. A report with no JSON form yet is left out, as the server does.
+    /// Java `ReportList.toJsonValue()`: `{"reports": [IReport.toJsonValue() ...]}`. Null-valued
+    /// keys are removed here; Java's `JsonAbstractOption.addValueTo` (:36-45) writes them as
+    /// `"key":null` (the client reads both alike; open in FINISH_BACKLOG R4.6g (f)). A report with
+    /// no JSON form yet is left out.
     pub fn to_json_value(&self) -> serde_json::Value {
         let reports: Vec<serde_json::Value> = self
             .reports

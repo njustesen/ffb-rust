@@ -35,7 +35,7 @@ impl ReportKickTeamMateRoll {
         serde_json::json!({
             "reportId": self.get_id().get_name(),
             "playerId": self.kicking_player_id,
-            "kickedPlayerId": self.kicked_player_id,
+            "defenderId": self.kicked_player_id,
             "distance": self.kick_distance,
             "successful": self.successful,
             "reRolled": self.re_rolled,
@@ -46,7 +46,7 @@ impl ReportKickTeamMateRoll {
     pub fn from_json(json: &serde_json::Value) -> Self {
         Self {
             kicking_player_id: json["playerId"].as_str().unwrap_or("").to_string(),
-            kicked_player_id: json["kickedPlayerId"].as_str().unwrap_or("").to_string(),
+            kicked_player_id: json["defenderId"].as_str().unwrap_or("").to_string(),
             kick_distance: json["distance"].as_i64().unwrap_or(0) as i32,
             successful: json["successful"].as_bool().unwrap_or(false),
             re_rolled: json["reRolled"].as_bool().unwrap_or(false),
@@ -66,6 +66,15 @@ mod tests {
 
     fn make() -> ReportKickTeamMateRoll {
         ReportKickTeamMateRoll::new("kicker".into(), "kicked".into(), true, vec![3, 4], false, 3)
+    }
+
+    /// Java ReportKickTeamMateRoll.toJsonValue :93 writes the kicked player as
+    /// IJsonOption.DEFENDER_ID ("defenderId"), which the client reads back (:106).
+    #[test]
+    fn the_kicked_player_is_written_as_defender_id() {
+        let json = make().to_json_value();
+        assert_eq!(json["defenderId"], "kicked");
+        assert!(json.get("kickedPlayerId").is_none());
     }
 
     #[test]
