@@ -18,6 +18,9 @@ pub struct DbConnectionManager {
     pub db_password: String,
     pub db_type: String,
     pool: Option<Pool>,
+    /// Java's DB statements reach `getServer().getDebugLog()`; here the server hands its log to
+    /// the manager every statement runs through (`set_debug_log`).
+    pub debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
 }
 
 impl DbConnectionManager {
@@ -28,6 +31,21 @@ impl DbConnectionManager {
             db_password: String::new(),
             db_type: String::new(),
             pool: None,
+            debug_log: None,
+        }
+    }
+
+    /// The server's debug log for the statements' lines.
+    pub fn set_debug_log(&mut self, debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>) {
+        self.debug_log = debug_log;
+    }
+
+    /// `getServer().getDebugLog().log(level, id, text)` when it logs at `level`.
+    pub fn log(&self, level: i32, id: i64, text: impl FnOnce() -> String) {
+        if let Some(log) = &self.debug_log {
+            if log.is_logging(level) {
+                log.log(level, id, &text());
+            }
         }
     }
 

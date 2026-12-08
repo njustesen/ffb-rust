@@ -1,10 +1,10 @@
 /// 1:1 translation of com.fumbbl.ffb.server.db.DbTransaction.
 ///
-/// Java's `executeUpdate(FantasyFootballServer)` needs a live server to log SQL exceptions
-/// and to reach `server.getDbUpdateFactory()` for commit/rollback. There is no
-/// `FantasyFootballServer` struct in this phase, so this takes the `DbUpdateFactory`
-/// directly instead (same object Java would reach via the server) and drops the
-/// debug-log-on-error side effect (no DebugLog wiring yet in this phase).
+/// Java's `executeUpdate(FantasyFootballServer)` reaches `server.getDbUpdateFactory()` for
+/// commit/rollback and the server's log for a failure; this takes the `DbUpdateFactory`, whose
+/// connection manager carries the log. Java's per-statement ERROR lines print the JDBC driver's
+/// `PreparedStatement.toString()`, driver text with no counterpart here; the exception and the
+/// "*** DbTransaction Content ***" header are written.
 use super::db_update_factory::DbUpdateFactory;
 
 pub struct DbTransaction {
@@ -44,24 +44,31 @@ impl DbTransaction {
                 Ok(()) => {
                     self.updated_rows += parameter.get_updated_rows();
                 }
-                Err(_err) => {
+                Err(err) => {
                     do_commit = false;
+                    // Java :54-56: the exception, then the content header, at ERROR.
+                    if let Some(log) = &update_factory.get_db_connection_manager().debug_log {
+                        use ffb_engine::i_server_log_level::IServerLogLevel;
+                        log.log_with_out_game_id(IServerLogLevel::ERROR, &err);
+                        log.log_with_out_game_id(IServerLogLevel::ERROR, "*** DbTransaction Content ***");
+                    }
                     break;
                 }
             }
         }
 
-        if do_commit {
-            update_factory
-                .commit()
-                .await
-                .map_err(|e| e.to_string())?;
+        let finished = if do_commit {
+            update_factory.commit().await
         } else {
             self.updated_rows = 0;
-            update_factory
-                .rollback()
-                .await
-                .map_err(|e| e.to_string())?;
+            update_factory.rollback().await
+        };
+        if let Err(e) = finished {
+            // Java :75-77: a failed commit / rollback is logged.
+            if let Some(log) = &update_factory.get_db_connection_manager().debug_log {
+                log.log_with_out_game_id(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, &e.to_string());
+            }
+            return Err(e.to_string());
         }
 
         Ok(())

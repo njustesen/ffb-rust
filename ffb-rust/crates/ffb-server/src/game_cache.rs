@@ -469,11 +469,24 @@ impl GameCache {
             let mut ser_param = DbGamesSerializedUpdateParameter::new(game.id as i64);
             ser_param.json_length = game_state_json.as_ref().map(|j| j.to_string().chars().count()).unwrap_or(0);
             ser_param.data = crate::util::util_json_gzip::gzip(game_state_json.as_ref()).unwrap_or_default();
+            // Java DbGamesSerializedUpdate.fillDbStatement :60-68, at TRACE.
+            db_connection_manager.log(ffb_engine::i_server_log_level::IServerLogLevel::TRACE, ser_param.id, || {
+                Self::serialized_update_line(ser_param.data.len() as i64, ser_param.json_length as i64)
+            });
             DbGamesSerializedUpdate::new().execute(&mut conn, &ser_param).await?;
         }
 
         db_connection_manager.close_db_connection(conn).await?;
         Ok(())
+    }
+
+    /// Java DbGamesSerializedUpdate.fillDbStatement's TRACE text (:62-66): the blob size, its
+    /// share of the JSON (`Math.round`) and the JSON size, thousands with commas.
+    pub fn serialized_update_line(new_length: i64, old_length: i64) -> String {
+        use ffb_model::util::string_tool::format_thousands;
+        let percent = if old_length > 0 { ((new_length * 100) as f64 / old_length as f64).round() as i64 } else { 0 };
+        format!("updating compressed serialized game of {} bytes ({percent}% of original {} bytes)",
+            format_thousands(new_length), format_thousands(old_length))
     }
 
     /// Java `new DbGamesInfoUpdateParameter(gameState)` (:38-60).
@@ -535,7 +548,14 @@ impl GameCache {
         let mut conn = db_connection_manager.open_db_connection().await?;
         let result = DbGamesSerializedQuery::new().execute(&mut conn, game_id).await;
         db_connection_manager.close_db_connection(conn).await?;
-        Ok(result?.and_then(|blob| Self::game_state_from_blob(game_id, &blob)))
+        let game_state = result?.and_then(|blob| Self::game_state_from_blob(game_id, &blob));
+        // Java DbGamesSerializedQuery.execute :57-62: the loaded current step, at TRACE.
+        if let Some(step) = game_state.as_ref().and_then(|gs| gs.driver.as_ref()).and_then(|d| d.current_step_id()) {
+            db_connection_manager.log(ffb_engine::i_server_log_level::IServerLogLevel::TRACE, game_id, || {
+                format!("loaded CurrentStep {}", ffb_engine::factory::step_id_factory::StepIdFactory::name_for(step))
+            });
+        }
+        Ok(game_state)
     }
 
     /// The decode half of `DbGamesSerializedQuery.execute`: gunzip the blob and read the
@@ -610,6 +630,15 @@ mod tests {
     use super::*;
     use ffb_model::enums::Rules;
     use ffb_model::model::player::Player;
+
+    /// DbGamesSerializedUpdate :62-66: Java's TRACE text (StringTool.formatThousands, Math.round).
+    #[test]
+    fn the_serialized_update_trace_line_reads_as_java_s() {
+        assert_eq!(GameCache::serialized_update_line(12_345, 1_234_567),
+            "updating compressed serialized game of 12,345 bytes (1% of original 1,234,567 bytes)");
+        assert_eq!(GameCache::serialized_update_line(150, 1000),
+            "updating compressed serialized game of 150 bytes (15% of original 1,000 bytes)");
+    }
 
     /// BACKLOG §P: every team the standalone server offers (Java's `ffb-server/teams` + `rosters`)
     /// loads against a BB2025 game -- as `joinWithTeam` re-reads them -- and the game state the

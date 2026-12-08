@@ -2023,7 +2023,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     / `FFB_LOG_LEVEL` / `FFB_LOG_FILE_SPLIT` (Java SERVER_LOG_*); `/admin/forcelog` and
     `/admin/loglevel` act on it. ClearCache: Java never sends or handles it (only its class
     and NetCommandId mention it), nothing to port. FumbblGameCreated is FUMBBL mode (R5.6).
-  - [ ] **R5.5b5 DebugLog call sites.** Java logs client / server / replay commands
+  - [x] **R5.5b5 DebugLog call sites.** (closed 12-08 night with R5.5b5d.) Java logs client / server / replay commands
     (`logClientCommand`, `logServerCommand` ×3, `logReplayCommand`, `logCurrentStep`) and
     errors through `getDebugLog()`; the Rust server writes `log::` lines at those places
     (server_communication, the timer tasks, db_transaction, redeploy, delete_game,
@@ -2050,7 +2050,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     and `markForPlayer` (:77-96) writes the FIELD MODEL's markers and syncs the model as Java
     instead of sending a local-markers command to the coach. Tests: per-session flags, the
     field-model write + sync, the wire JSON. Workspace green.
-  - [ ] **R5.5b5d the remaining DebugLog lines** (split 12-07): Java writes ~170 more
+  - [x] **R5.5b5d the remaining DebugLog lines** (split 12-07): Java writes ~170 more
     `getDebugLog().log(..)` lines -- every generator's "push sequence" line, AbstractStep
     `logCurrentStep`, the CatchScatterThrowIn traces, StepInitStartGame, and the server
     error paths (UtilBackup, the DB serialized-game classes, the FUMBBL requests, JoinApproved
@@ -2088,6 +2088,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     PasswordChallenge :51-54, UpdateGamestate :41, UploadResults :59-65; the new create / check
     / resume / remove / talk requests wrote theirs already. Test. Left: UtilBackup, the DB
     serialized-game classes, AbstractStep's modifier lines.
+    **Then UtilBackup and the DB:** `load_game_state` writes "Replay loaded from file system." /
+    "... database." to the server log (was `log::warn!`) and a failed read; a failed backup write
+    is logged (UtilBackup :63-65). `DbConnectionManager` carries the server's log (Java's
+    statements reach it through `getServer()`): DbGamesSerializedUpdate's TRACE size line
+    (`serialized_update_line`, test), DbGamesSerializedQuery's "loaded CurrentStep ..." and
+    DbTransaction's exception + "*** DbTransaction Content ***" + failed commit lines.
+    **Closed 12-08 night** with two kinds of Java line that cannot be reproduced, both
+    diagnostic only: text the JVM makes up (AbstractStep's skill-command modifier lines print
+    anonymous class names like `PassBehaviour$1`; publishParameter / consume TRACE lines print
+    each value's `toString`, `Object@hashcode` for several step parameter types) and
+    DbTransaction's per-statement lines (the JDBC driver's `PreparedStatement.toString()`).
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430). Split 12-06:

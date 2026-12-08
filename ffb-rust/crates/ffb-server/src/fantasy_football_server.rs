@@ -54,10 +54,12 @@ impl FantasyFootballServer {
         game_cache.set_properties(Arc::clone(&properties));
         let debug_log = Self::build_debug_log(&properties);
         game_cache.set_debug_log(debug_log.clone());
+        let mut db_connection_manager = Self::build_db_connection_manager(&properties);
+        db_connection_manager.set_debug_log(debug_log.clone());
         Self {
             game_cache: Arc::new(Mutex::new(game_cache)),
             session_manager: Arc::new(Mutex::new(SessionManager::new())),
-            db_connection_manager: Arc::new(Mutex::new(Self::build_db_connection_manager(&properties))),
+            db_connection_manager: Arc::new(Mutex::new(db_connection_manager)),
             fortuna,
             debug_log,
             properties,
@@ -556,7 +558,8 @@ async fn backup_get_handler(
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.contains("gzip"));
             let db = state.db.lock().unwrap().clone();
-            let json = crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db)
+            let debug_log = state.game_cache.lock().unwrap().debug_log();
+            let json = crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db, debug_log.as_deref())
                 .await.and_then(|gs| gs.to_json_value());
             let Some(json) = json else { return ([json_type], Vec::<u8>::new()).into_response() };
             if do_gzip {
@@ -625,7 +628,8 @@ async fn game_state_get_handler(
                 Some(json) => Some(json),
                 None => {
                     let db = state.db.lock().unwrap().clone();
-                    crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db)
+                    let debug_log = state.game_cache.lock().unwrap().debug_log();
+                    crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db, debug_log.as_deref())
                         .await.and_then(|gs| gs.to_json_value_with(include, log_limit))
                 }
             };
@@ -643,7 +647,8 @@ async fn game_state_get_handler(
                 Some(game) => Some(game),
                 None => {
                     let db = state.db.lock().unwrap().clone();
-                    crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db)
+                    let debug_log = state.game_cache.lock().unwrap().debug_log();
+                    crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db, debug_log.as_deref())
                         .await.and_then(|gs| gs.get_game().cloned())
                 }
             };

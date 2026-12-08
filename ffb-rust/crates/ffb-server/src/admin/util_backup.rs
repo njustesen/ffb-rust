@@ -81,20 +81,37 @@ impl UtilBackup {
     }
 
     /// Java `loadGameState(gameId, server)` (:110-129): the file system, else the DB
-    /// (`queryFromDb`); the S3 fallback is not ported (no AWS client).
+    /// (`queryFromDb`), each found one with its WARN line; a failed read is logged (:83). The
+    /// S3 fallback is not ported (no AWS client).
     pub async fn load_game_state(
         backup_dir: &str,
         backup_extension: &str,
         game_id: i64,
         db_connection_manager: &DbConnectionManager,
+        debug_log: Option<&crate::debug_log::DebugLog>,
     ) -> Option<GameState> {
-        if let Some(game_state) = Self::load(backup_dir, backup_extension, game_id) {
-            log::warn!("game {game_id}: Replay loaded from file system.");
+        use ffb_engine::i_server_log_level::IServerLogLevel;
+        let from_file = match Self::load_as_gzip(backup_dir, backup_extension, game_id) {
+            Ok(Some(gzipped)) => GameCache::game_state_from_blob(game_id, &gzipped),
+            Ok(None) => None,
+            Err(e) => {
+                if let Some(log) = debug_log {
+                    log.log_error(game_id, &e);
+                }
+                None
+            }
+        };
+        if let Some(game_state) = from_file {
+            if let Some(log) = debug_log {
+                log.log(IServerLogLevel::WARN, game_id, "Replay loaded from file system.");
+            }
             return Some(game_state);
         }
         let game_state = GameCache::query_from_db(db_connection_manager, game_id).await.ok().flatten();
         if game_state.is_some() {
-            log::warn!("game {game_id}: Replay loaded from database.");
+            if let Some(log) = debug_log {
+                log.log(IServerLogLevel::WARN, game_id, "Replay loaded from database.");
+            }
         }
         game_state
     }

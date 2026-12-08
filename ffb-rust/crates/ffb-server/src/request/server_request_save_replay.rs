@@ -92,8 +92,16 @@ impl ServerRequestSaveReplay {
         backup_dir: &str,
         backup_extension: &str,
     ) -> Option<serde_json::Value> {
-        if !matches!(self.process(game_state, backup_dir, backup_extension), Ok(true)) {
-            return None;
+        match self.process(game_state, backup_dir, backup_extension) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(e) => {
+                // UtilBackup.save :63-65: the failed write is logged under the game.
+                if let Some(log) = &game_state.debug_log {
+                    log.log_error(self.game_id, &e);
+                }
+                return None;
+            }
         }
         game_state.set_status(ffb_model::enums::GameStatus::Backuped);
         game_state.to_json_value()
