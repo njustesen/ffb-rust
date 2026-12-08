@@ -107,9 +107,10 @@ pub async fn run_fumbbl_update(
     }
     let spectators = session_manager.lock().unwrap().get_sessions_of_spectators(update.game_id).len();
     let game_id = update.game_id;
+    let log = debug_log.clone();
     let error = tokio::task::spawn_blocking(move || {
-        let client = crate::request::fumbbl::util_fumbbl_request::ReqwestHttpClient::new();
-        fumbbl_update_exchange(&client, &properties, &update, spectators)
+        let client = crate::request::fumbbl::util_fumbbl_request::server_client(log);
+        fumbbl_update_exchange(client.as_ref(), &properties, &update, spectators)
     }).await.ok().flatten();
     if let Some(message) = error {
         if let Some(log) = debug_log {
@@ -212,17 +213,17 @@ pub async fn run_end_game_tail(
     session_manager: &std::sync::Arc<Mutex<SessionManager>>,
 ) {
     let _ = crate::game_cache::GameCache::queue_db_update(db, &tail.game, true, tail.game_state_json.clone()).await;
-    let (fumbbl, properties) = {
+    let (fumbbl, properties, debug_log) = {
         let cache = game_cache.lock().unwrap();
-        (cache.mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl), cache.properties())
+        (cache.mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl), cache.properties(), cache.debug_log())
     };
     // Java :60-61: in FUMBBL mode a non-test game uploads its result (FumbblRequestUploadResults).
     if !tail.testing && fumbbl {
         let (props, game) = (std::sync::Arc::clone(&properties), tail.game.clone());
         // The blocking HTTP client may not be built or dropped inside the runtime.
         let request = tokio::task::spawn_blocking(move || {
-            let client = crate::request::fumbbl::util_fumbbl_request::ReqwestHttpClient::new();
-            fumbbl_upload_exchange(&client, &props, &game)
+            let client = crate::request::fumbbl::util_fumbbl_request::server_client(debug_log);
+            fumbbl_upload_exchange(client.as_ref(), &props, &game)
         }).await;
         if let Ok(request) = request {
             fumbbl_upload_tail(&request, tail.game_id, game_cache, db, session_manager, &properties).await;
@@ -302,8 +303,7 @@ async fn fumbbl_upload_tail(
         let sessions = std::sync::Arc::clone(session_manager);
         let _ = tokio::task::spawn_blocking(move || {
             use crate::request::server_request::ServerRequest;
-            let client: std::sync::Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync> =
-                std::sync::Arc::new(crate::request::fumbbl::util_fumbbl_request::LazyReqwestHttpClient);
+            let client = crate::request::fumbbl::util_fumbbl_request::server_client(debug_log.clone());
             let _ = crate::request::fumbbl::fumbbl_request_remove_gamestate::QueuedFumbblRequestRemoveGamestate::new(
                 game_id, client, props, sessions, debug_log).process();
         }).await;

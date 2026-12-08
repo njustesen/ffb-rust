@@ -54,7 +54,16 @@ impl FumbblRequestCheckAuthorization {
             use super::util_fumbbl_request::UtilFumbblRequest as U;
             let url = U::bind(auth_url_template, &[&U::url_encode(&self.coach), &U::url_encode(&self.password)]);
             self.set_request_url(url);
+            use crate::debug_log::DebugLog;
+            use ffb_engine::i_server_log_level::IServerLogLevel;
+            // Java :94-96: the request and the answer at DEBUG, under the game id.
+            if let Some(log) = client.debug_log() {
+                log.log_flag(IServerLogLevel::DEBUG, self.game_id, DebugLog::FUMBBL_REQUEST, self.get_request_url());
+            }
             let response_xml = client.fetch_page(self.get_request_url())?;
+            if let Some(log) = client.debug_log() {
+                log.log_flag(IServerLogLevel::DEBUG, self.game_id, DebugLog::FUMBBL_RESPONSE, &response_xml);
+            }
             if !response_xml.is_empty() {
                 if let Some(response) =
                     super::util_fumbbl_request::UtilFumbblRequest::extract_xml_tag_last(&response_xml, "response")

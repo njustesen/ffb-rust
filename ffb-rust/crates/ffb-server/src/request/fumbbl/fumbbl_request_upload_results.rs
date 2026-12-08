@@ -43,8 +43,21 @@ impl FumbblRequestUploadResults {
     ) -> Result<(), String> {
         // Java :58-59: `new FumbblResult(getGameState().getGame()).toXml(true)`.
         let result_xml = super::fumbbl_result::FumbblResult::new(Some(game)).to_xml(true);
+        use crate::debug_log::DebugLog;
+        use ffb_engine::i_server_log_level::IServerLogLevel;
+        let game_id = game.id as i64;
+        // Java :59-65: the result XML, the request and the answer at DEBUG under the game id.
+        if let Some(log) = client.debug_log() {
+            log.log(IServerLogLevel::DEBUG, game_id, &result_xml);
+        }
         self.set_request_url(result_url.to_string());
+        if let Some(log) = client.debug_log() {
+            log.log_flag(IServerLogLevel::DEBUG, game_id, DebugLog::FUMBBL_REQUEST, self.get_request_url());
+        }
         let response_xml = client.post_multipart_xml(self.get_request_url(), challenge_response, &result_xml)?;
+        if let Some(log) = client.debug_log() {
+            log.log_flag(IServerLogLevel::DEBUG, game_id, DebugLog::FUMBBL_RESPONSE, &response_xml);
+        }
         if !response_xml.is_empty() {
             if let Some(result) = super::util_fumbbl_request::UtilFumbblRequest::extract_xml_tag_first(&response_xml, "result") {
                 self.upload_successful = result.eq_ignore_ascii_case("success");

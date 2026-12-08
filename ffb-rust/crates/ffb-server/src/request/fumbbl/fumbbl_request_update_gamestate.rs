@@ -37,6 +37,11 @@ impl FumbblRequestUpdateGamestate {
             &[challenge_response, game_id, half, turn_nr, home_score, away_score, spectators],
         );
         self.set_request_url(url);
+        // Java :41: the request at DEBUG under the game id.
+        if let Some(log) = client.debug_log() {
+            log.log_flag(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, game_id.parse().unwrap_or(0),
+                crate::debug_log::DebugLog::FUMBBL_REQUEST, self.get_request_url());
+        }
         super::util_fumbbl_request::UtilFumbblRequest::process_fumbbl_game_state_request(
             client,
             self.get_request_url(),

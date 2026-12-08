@@ -2081,6 +2081,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     = Java `isChanged`). Tests; smoke 55/55. Still left: AbstractStep's skill-command modifier
     lines (they print Java's anonymous class names, `PassBehaviour$1`, which have no Rust
     counterpart), UtilBackup, DB, FUMBBL requests (server side, no engine channel needed).
+    **12-08 night, the FUMBBL requests' lines:** `HttpClient::debug_log` (Java's requests reach
+    the log through their `server`); the live server's client is `ServerHttpClient` (reqwest +
+    the server's log, `server_client`). Written now: UtilFumbblRequest :47 (every gamestate
+    answer) and :100-103 (challenge request / answer), CheckAuthorization :94-96,
+    PasswordChallenge :51-54, UpdateGamestate :41, UploadResults :59-65; the new create / check
+    / resume / remove / talk requests wrote theirs already. Test. Left: UtilBackup, the DB
+    serialized-game classes, AbstractStep's modifier lines.
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430). Split 12-06:

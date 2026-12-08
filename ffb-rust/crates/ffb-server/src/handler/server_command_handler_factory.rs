@@ -57,7 +57,7 @@ use crate::net::commands::any_internal_server_command::AnyInternalServerCommand;
 use crate::net::replay_session_manager::ReplaySessionManager;
 use crate::net::server_communication::ServerCommunication;
 use crate::net::session_manager::SessionManager;
-use crate::request::fumbbl::util_fumbbl_request::{HttpClient, LazyReqwestHttpClient, ReqwestHttpClient};
+use crate::request::fumbbl::util_fumbbl_request::HttpClient;
 use crate::request::server_request_processor::ServerRequestProcessor;
 use crate::roster_cache::RosterCache;
 use crate::team_cache::TeamCache;
@@ -268,7 +268,8 @@ impl ServerCommandHandlerFactory {
         let markings_request_processor: Arc<Mutex<ServerRequestProcessor>> =
             Arc::new(Mutex::new(ServerRequestProcessor::new()));
         ServerRequestProcessor::start(&markings_request_processor);
-        let markings_http_client: Arc<dyn HttpClient + Send + Sync> = Arc::new(LazyReqwestHttpClient);
+        let markings_http_client: Arc<dyn HttpClient + Send + Sync> =
+            crate::request::fumbbl::util_fumbbl_request::server_client(game_cache.lock().unwrap().debug_log());
         let join_handler = ServerCommandHandlerJoin::new(
             Arc::clone(&game_cache),
             Arc::clone(&session_manager),
@@ -750,9 +751,9 @@ impl ServerCommandHandlerFactory {
                 // Java reads `getServer().getMode()` when the command arrives (the mode is set
                 // after the factory is built); in FUMBBL mode the challenge comes from
                 // ServerUrlProperty.FUMBBL_AUTH_CHALLENGE (R5.6d).
-                let (mode, properties) = {
+                let (mode, properties, debug_log) = {
                     let gc = self.game_cache.lock().unwrap();
-                    (gc.mode(), gc.properties())
+                    (gc.mode(), gc.properties(), gc.debug_log())
                 };
                 let handler = password_challenge_handler_for(mode, &properties,
                     &self.session_manager, &self.password_challenge_handler);
@@ -761,8 +762,8 @@ impl ServerCommandHandlerFactory {
                 // context where blocking is not allowed"), so the whole synchronous handler
                 // call is moved onto a blocking-pool thread instead.
                 let _ = tokio::task::spawn_blocking(move || {
-                    let client = ReqwestHttpClient::new();
-                    handler.handle_command(&cmd, session_id, &client)
+                    let client = crate::request::fumbbl::util_fumbbl_request::server_client(debug_log);
+                    handler.handle_command(&cmd, session_id, client.as_ref())
                 })
                 .await;
                 return;

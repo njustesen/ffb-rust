@@ -26,6 +26,58 @@ pub trait HttpClient {
     /// Java `UtilServerHttpClient.post(String, File)`: POSTs the raw bytes of the file at
     /// `file_path` as the request body.
     fn post_file(&self, url: &str, file_path: &std::path::Path) -> Result<String, String>;
+
+    /// Java's `server.getDebugLog()` as the FUMBBL requests reach it through their `server`:
+    /// the log their ` ->F` / ` F->` lines go to. `None` (tests, a bare client): no lines.
+    fn debug_log(&self) -> Option<&crate::debug_log::DebugLog> {
+        None
+    }
+}
+
+/// The server's client: the HTTP calls of `inner`, and the server's debug log for the
+/// requests' lines (Java hands every request the server, which has both).
+pub struct ServerHttpClient {
+    pub inner: std::sync::Arc<dyn HttpClient + Send + Sync>,
+    pub log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
+}
+
+impl HttpClient for ServerHttpClient {
+    fn fetch_page(&self, url: &str) -> Result<String, String> {
+        self.inner.fetch_page(url)
+    }
+
+    fn load_file(&self, url: &str) -> Result<String, String> {
+        self.inner.load_file(url)
+    }
+
+    fn post_multipart_xml(&self, url: &str, challenge_response: &str, result_xml: &str) -> Result<String, String> {
+        self.inner.post_multipart_xml(url, challenge_response, result_xml)
+    }
+
+    fn post_authorized_form(&self, url: &str, challenge_response: &str, key: &str, payload: &str) -> Result<String, String> {
+        self.inner.post_authorized_form(url, challenge_response, key, payload)
+    }
+
+    fn post_file(&self, url: &str, file_path: &std::path::Path) -> Result<String, String> {
+        self.inner.post_file(url, file_path)
+    }
+
+    fn debug_log(&self) -> Option<&crate::debug_log::DebugLog> {
+        self.log.as_deref()
+    }
+}
+
+/// The live server's client: blocking reqwest calls made where the request runs, and the
+/// server's debug log.
+pub fn server_client(log: Option<std::sync::Arc<crate::debug_log::DebugLog>>) -> std::sync::Arc<dyn HttpClient + Send + Sync> {
+    std::sync::Arc::new(ServerHttpClient { inner: std::sync::Arc::new(LazyReqwestHttpClient), log })
+}
+
+/// `logWithOutGameId(DEBUG, flag, text)` on the client's log, as the shared request code writes it.
+fn log_without_game(client: &dyn HttpClient, flag: &str, text: &str) {
+    if let Some(log) = client.debug_log() {
+        log.log_with_out_game_id_flag(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, flag, text);
+    }
 }
 
 /// 1:1-behavior translation of `com.fumbbl.ffb.server.util.UtilServerHttpClient.fetchPage`:
@@ -265,6 +317,8 @@ impl UtilFumbblRequest {
             return Ok(None);
         }
         let response_xml = client.fetch_page(request_url)?;
+        // Java :47: every answer at DEBUG, without a game id.
+        log_without_game(client, crate::debug_log::DebugLog::FUMBBL_RESPONSE, &response_xml);
         Ok(Self::process_fumbbl_game_state_response(request_url, &response_xml))
     }
 
@@ -317,10 +371,13 @@ impl UtilFumbblRequest {
         }
         // Java :98-99: the coach URL-encoded.
         let challenge_url = Self::bind(challenge_url_template, &[&Self::url_encode(coach)]);
+        // Java :100-103: the request, and a non-empty answer, at DEBUG.
+        log_without_game(client, crate::debug_log::DebugLog::FUMBBL_REQUEST, &challenge_url);
         let response_xml = client.fetch_page(&challenge_url)?;
         if response_xml.is_empty() {
             return Ok(None);
         }
+        log_without_game(client, crate::debug_log::DebugLog::FUMBBL_RESPONSE, &response_xml);
         Ok(Self::extract_xml_tag_first(&response_xml, "challenge"))
     }
 
@@ -394,6 +451,36 @@ impl HttpClient for MockHttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UtilFumbblRequest :47 and :100-103: a client with the server's log writes the challenge
+    /// request (` ->F`), its answer and a gamestate answer (` F->`) at DEBUG without a game id;
+    /// a bare client writes nothing.
+    #[test]
+    fn the_server_client_writes_java_s_request_and_response_lines() {
+        let dir = std::env::temp_dir().join(format!("ffb_fumbbl_log_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = std::sync::Arc::new(crate::debug_log::DebugLog::new(
+            dir.join("server.log"), dir.clone(), ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, false));
+        let client = ServerHttpClient {
+            inner: std::sync::Arc::new(MockHttpClient { response: Ok("<challenge>abc</challenge>".into()) }),
+            log: Some(log),
+        };
+        let challenge = UtilFumbblRequest::get_fumbbl_auth_challenge_for(&client, "http://f/c/$1", "Lord Crunchy").unwrap();
+        assert_eq!(challenge.as_deref(), Some("abc"));
+        UtilFumbblRequest::process_fumbbl_game_state_request(&client, "http://f/g").unwrap();
+        let text = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        let tails: Vec<&str> = text.lines()
+            .filter_map(|l| l.split_once(" -------- ").map(|(_, t)| t))
+            .filter(|t| t.starts_with(" ->F") || t.starts_with(" F->"))
+            .collect();
+        assert_eq!(tails, vec![
+            " ->F http://f/c/Lord+Crunchy",
+            " F-> <challenge>abc</challenge>",
+            " F-> <challenge>abc</challenge>",
+        ]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn encoding_constant() {
