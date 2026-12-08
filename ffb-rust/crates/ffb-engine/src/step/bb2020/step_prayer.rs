@@ -167,6 +167,8 @@ impl StepPrayer {
                     } else {
                         game.turn_data_away.inducement_set.add_prayer(prayer_name);
                     }
+                    // Java `PrayerHandler.java:40-41`: setAnimation(new Animation(animationType())).
+                    game.step_animation = Some(ffb_model::model::animation::Animation::of(h.animation_type()));
                     let mut prayer_state = std::mem::take(&mut game.prayer_state);
                     let applied = h.init_effect(&mut prayer_state, game, rng, &team_id);
                     game.prayer_state = prayer_state;

@@ -103,6 +103,22 @@ impl StepWizard {
                     }
                 }
 
+                // Java :151-160: the spell's animation at fTargetCoordinate.
+                {
+                    use ffb_model::model::animation_type::AnimationType as A;
+                    let animation_type = if spell == SpecialEffect::ZAP {
+                        Some(A::SPELL_ZAP)
+                    } else if spell == SpecialEffect::LIGHTNING {
+                        Some(A::SPELL_LIGHTNING)
+                    } else if spell == SpecialEffect::FIREBALL {
+                        Some(A::SPELL_FIREBALL)
+                    } else {
+                        None
+                    };
+                    if let Some(t) = animation_type {
+                        game.step_animation = Some(ffb_model::model::animation::Animation::at(t, Some(coord)));
+                    }
+                }
                 // Java: collect affected players.
                 // ZAP adds the player at the target coordinate directly (no
                 // prone/stunned filter — see `affectedPlayers.add(...)` in

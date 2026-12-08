@@ -119,8 +119,13 @@ impl StepThrowKeg {
         };
 
         if success {
-            // Java: getResult().setAnimation(new Animation(AnimationType.THROW_KEG, throwerCoord, targetCoord))
-            // Animation is client-side only.
+            // Java :108-113: setAnimation(new Animation(THROW_KEG, throwerCoordinate, targetCoordinate)).
+            {
+                let thrower = game.field_model.player_coordinate(&acting_player_id);
+                let target = self.player_id.clone().and_then(|id| game.field_model.player_coordinate(&id));
+                game.step_animation = Some(ffb_model::model::animation::Animation::between(
+                    ffb_model::model::animation_type::AnimationType::THROW_KEG, thrower, target));
+            }
             // Java: hitPlayer(game.getPlayerById(playerId), false)
             if let Some(ref target_id) = self.player_id.clone() {
                 return self.hit_player(game, rng, target_id, false).with_event(keg_event);
@@ -154,9 +159,11 @@ impl StepThrowKeg {
     /// Java: `fail()` — if roll == 1 → animate fumbled keg + hitPlayer(thrower, true).
     fn fail(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         if self.roll == 1 {
-            // Java: getResult().setAnimation(new Animation(AnimationType.FUMBLED_KEG, throwerCoordinate))
-            // Animation is client-side only.
+            // Java :131-132: setAnimation(new Animation(FUMBLED_KEG, throwerCoordinate)).
             let thrower_id = game.acting_player.player_id.clone();
+            game.step_animation = Some(ffb_model::model::animation::Animation::at(
+                ffb_model::model::animation_type::AnimationType::FUMBLED_KEG,
+                thrower_id.as_deref().and_then(|id| game.field_model.player_coordinate(id))));
             if let Some(ref tid) = thrower_id {
                 let tid = tid.clone();
                 return self.hit_player(game, rng, &tid, true);

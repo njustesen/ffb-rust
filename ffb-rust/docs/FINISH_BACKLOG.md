@@ -2429,7 +2429,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   `/roll` wired, so R5.8's Roll is done. Smoke 15/15 on the four verdicts, seeds
   1000036-1000050. Left as Java leaves it: `NetworkEntropySource`'s reachability probes stay
   no-ops in the entropy task (their only effect is timing jitter).
-- [ ] **R5.11 Animations** (found 12-08 night by R5.1's server capture). Java's steps set a
+- [~] **R5.11 Animations** (found 12-08 night by R5.1's server capture). Java's steps set a
   `StepResult` animation in 35 files (kick, pass, kick-off results, bomb, TTM / KTM, wizard,
   breathe fire, keg, swoop, punt, trickster, blastin, furious outburst, stalling throw);
   `UtilServerGame.syncGameModel` sends it in the model sync and the GUI plays it (ball and player
@@ -2437,6 +2437,21 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   GUI shows the result without the animation. Port: a transient `Game::step_animation` like
   `step_sound`, each setAnimation site 1:1, the server's model sync writing it (and its away
   `transform`).
+  - [x] **R5.11a** the BB2025 server path: `Game::step_animation` (transient, cleared per step by
+    the driver, which snapshots on it), `model_sync_json` writes it (`transform()` for away), and
+    every site the BB2025 dispatch reaches: phase StepKickoffAnimation; bb2025
+    StepApplyKickoffResult (12 results), StepResolvePass, StepCatchScatterThrowIn throw-in,
+    StepPuntDistance, StepResolveBomb, StepBreatheFire, StepTrickster, StepThrowARock,
+    StallingExtension, StepThenIStartedBlastin (hitPlayer's last set wins, as Java), ttm
+    StepInitScatterPlayer (both) and StepSwoop; mixed StepThrowKeg, StepWizard, First/Second
+    MoveFuriousOutburst; PrayerHandler.initEffect (bb2025 + bb2020 StepPrayer). Tests from the
+    Java: kick, kick-off results, pass (type, squares, interceptor), server away transform.
+  - [ ] **R5.11b** the bb2020 / bb2016 twins (server hosts BB2025, so GUI-invisible; ported for
+    1:1): bb2020 StepApplyKickoffResult, StepResolvePass, shared StepCatchScatterThrowIn,
+    special StepInitBomb, StepBreatheFire, block StepTrickster, StepStallingPlayer,
+    StepThenIStartedBlastin, ttm StepInitScatterPlayer; mixed ttm StepSwoop; bb2016
+    StepApplyKickoffResult, StepCatchScatterThrowIn, StepWizard, pass StepPass / StepMissedPass /
+    StepSafeThrow, special StepInitBomb, ttm StepInitScatterPlayer; UtilServerCards.
 - [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved
   setups among 541 teams); scenarios for timer, resume, spectator, replay, admin, human v agent;
   the Rust server's command stream compared with the Java server's for the same seeded game.

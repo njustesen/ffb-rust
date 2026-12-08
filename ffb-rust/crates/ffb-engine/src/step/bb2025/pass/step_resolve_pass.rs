@@ -115,7 +115,23 @@ impl StepResolvePass {
         // Java: AnimationType animationType = getAnimationType(throwerAction)
         // Java: getResult().setAnimation(new Animation(animationType, throwerCoord, passCoord, interceptorCoord))
         // Java: UtilServerGame.syncGameModel(this)
-        // client-only: Animation + syncGameModel infrastructure — client-side
+        {
+            // Java :36-40 + getAnimationType (:104-114) + interceptorCoordinate (:116-124).
+            use ffb_model::model::animation_type::AnimationType as A;
+            let animation_type = match game.thrower_action {
+                Some(PlayerAction::HailMaryPass) => A::HAIL_MARY_PASS,
+                Some(PlayerAction::HailMaryBomb) => A::HAIL_MARY_BOMB,
+                Some(PlayerAction::ThrowBomb) => A::THROW_BOMB,
+                _ => A::PASS,
+            };
+            let interceptor_coordinate = if self.interception_successful {
+                self.interceptor_id.as_deref().and_then(|id| game.field_model.player_coordinate(id))
+            } else {
+                None
+            };
+            game.step_animation = Some(ffb_model::model::animation::Animation::intercepted(
+                animation_type, game.pass_thrower_coordinate, game.pass_coordinate, interceptor_coordinate));
+        }
 
         let is_bomb = matches!(
             game.thrower_action,
@@ -457,6 +473,35 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(game.field_model.ball_coordinate, Some(FieldCoordinate::new(8, 5)));
+    }
+
+    /// Java bb2025 `StepResolvePass.start` (:36-40): the animation's type follows the thrower's
+    /// action (getAnimationType :104-114), from the PassState thrower square to the pass square,
+    /// with the interceptor's square only for a successful interception (:116-124).
+    #[test]
+    fn the_pass_animation_carries_type_squares_and_interceptor() {
+        use ffb_model::model::animation_type::AnimationType;
+        for (action, successful, expected_type) in [
+            (PlayerAction::Pass, true, AnimationType::PASS),
+            (PlayerAction::HailMaryPass, false, AnimationType::HAIL_MARY_PASS),
+            (PlayerAction::ThrowBomb, false, AnimationType::THROW_BOMB),
+        ] {
+            let mut game = make_game();
+            game.thrower_action = Some(action);
+            game.pass_thrower_coordinate = Some(FieldCoordinate::new(3, 5));
+            game.pass_coordinate = Some(FieldCoordinate::new(10, 5));
+            game.field_model.set_player_coordinate("i1", FieldCoordinate::new(8, 5));
+            let mut step = StepResolvePass::new();
+            step.interceptor_id = Some("i1".into());
+            step.interception_successful = successful;
+            step.start(&mut game, &mut GameRng::new(0));
+            let animation = game.step_animation.clone().expect("pass animation");
+            assert_eq!(animation.get_animation_type(), Some(expected_type));
+            assert_eq!(animation.get_start_coordinate(), Some(FieldCoordinate::new(3, 5)));
+            assert_eq!(animation.get_end_coordinate(), Some(FieldCoordinate::new(10, 5)));
+            assert_eq!(animation.get_interceptor_coordinate(),
+                successful.then_some(FieldCoordinate::new(8, 5)), "{action:?}");
+        }
     }
 
     #[test]

@@ -104,14 +104,23 @@ impl StepThrowARock {
         let successful = roll >= 4;
         // Java: the animation's start square -- `rollXCoordinate()` = rollDice(26) - 1, one die
         // either half (the y is 0 or 14 by the target's half).
-        let _start_x = rng.die(26) - 1;
+        let start_x = rng.die(26) - 1;
 
         let throw_event = GameEvent::ThrowAtPlayer { player_id: target_id.clone(), roll, successful };
 
         // Java: getResult().addReport(new ReportThrowAtPlayer(player.getId(), roll, successful))
         game.report_list.add(ReportThrowAtPlayer::new(target_id.clone(), roll, successful));
 
-        // Java: FieldCoordinate startCoordinate (animation origin — not tracked in Rust)
+        // Java :113-121: startCoordinate on the target's half (UPPER_HALF → y 0, else 14), then
+        // setAnimation(new Animation(THROW_A_ROCK, startCoordinate, playerCoordinate)).
+        {
+            let player_coordinate = game.field_model.player_coordinate(&target_id);
+            // FieldCoordinateBounds.UPPER_HALF = (0,0)..(25,7).
+            let upper = player_coordinate.is_some_and(|c| (0..=25).contains(&c.x) && (0..=7).contains(&c.y));
+            let start = FieldCoordinate::new(start_x, if upper { 0 } else { 14 });
+            game.step_animation = Some(ffb_model::model::animation::Animation::between(
+                ffb_model::model::animation_type::AnimationType::THROW_A_ROCK, Some(start), player_coordinate));
+        }
         // Java: UtilServerGame.syncGameModel(this)
 
         if successful {

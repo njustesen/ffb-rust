@@ -418,13 +418,19 @@ fn send_game(game_state: &mut GameState, game: Option<Game>, session_manager: &M
 
 /// Java: `ServerCommandModelSync.toJsonValue()` -- netCommandId, commandNr, modelChangeList,
 /// reportList, (animation), sound, gameTime, turnTime.
-fn model_sync_json(command_nr: i64, changes: &ModelChangeList, reports: &[serde_json::Value], game: &Game) -> String {
+fn model_sync_json(command_nr: i64, changes: &ModelChangeList, reports: &[serde_json::Value], game: &Game, away: bool) -> String {
     let mut o = serde_json::Map::new();
     o.insert("netCommandId".into(), "serverModelSync".into());
     o.insert("commandNr".into(), command_nr.into());
     o.insert("modelChangeList".into(), list_to_json_value(changes));
     // ReportList.toJsonValue: {"reports": [IReport.toJsonValue ...]}.
     o.insert("reportList".into(), serde_json::json!({ "reports": reports }));
+    // The step's animation (Java `StepResult.getAnimation()`), only when there is one
+    // (ServerCommandModelSync :93-95); the away coach's copy is `Animation.transform()`.
+    if let Some(animation) = &game.step_animation {
+        let animation = if away { animation.transform() } else { animation.clone() };
+        o.insert("animation".into(), animation.to_json_value());
+    }
     // The step's sound (Java `StepResult.getSound()`), `SoundId` by name.
     o.insert("sound".into(), game.step_sound.map_or(serde_json::Value::Null, |s| s.get_name().into()));
     o.insert("gameTime".into(), game.game_time.into());
@@ -611,14 +617,14 @@ fn transform_report(mut v: serde_json::Value) -> serde_json::Value {
 fn send_reports(game_state: &mut GameState, upto: Option<usize>, game: &Game, session_manager: &Mutex<SessionManager>) {
     let reports = new_reports(game_state, upto);
     // Java syncGameModel: model changes, reports, an animation OR a sound.
-    if reports.is_empty() && game.step_sound.is_none() {
+    if reports.is_empty() && game.step_sound.is_none() && game.step_animation.is_none() {
         return;
     }
     let away_reports: Vec<serde_json::Value> = reports.iter().cloned().map(transform_report).collect();
     let command_nr = game_state.generate_command_nr();
     let empty = ModelChangeList::default();
-    let home_text = model_sync_json(command_nr, &empty, &reports, game);
-    let away_text = model_sync_json(command_nr, &empty, &away_reports, game);
+    let home_text = model_sync_json(command_nr, &empty, &reports, game, false);
+    let away_text = model_sync_json(command_nr, &empty, &away_reports, game, true);
     log_home_and_away(game_state, &home_text, &away_text);
     {
         let sm = session_manager.lock().unwrap();
@@ -667,9 +673,10 @@ pub fn sync_game(game_state: &mut GameState, session_manager: &Mutex<SessionMana
     if let Some(after) = game_state.get_game().cloned() {
         sync_to(game_state, after, None, session_manager);
     }
-    // The step the engine waits in has had its sound sent with this last sync.
+    // The step the engine waits in has had its sound and animation sent with this last sync.
     if let Some(game) = game_state.get_game_mut() {
         game.step_sound = None;
+        game.step_animation = None;
     }
 }
 
@@ -849,8 +856,8 @@ fn sync_to(game_state: &mut GameState, after: Game, upto: Option<usize>, session
     let away_reports: Vec<serde_json::Value> = reports.iter().cloned().map(transform_report).collect();
     let command_nr = game_state.generate_command_nr();
     let game_id = game_state.get_id();
-    let home_text = model_sync_json(command_nr, &home, &reports, &after);
-    let away_text = model_sync_json(command_nr, &away, &away_reports, &after);
+    let home_text = model_sync_json(command_nr, &home, &reports, &after, false);
+    let away_text = model_sync_json(command_nr, &away, &away_reports, &after, true);
     // Java sendModelSync :592-599: sendHomeAndSpectatorSessions + sendAwaySession(transform)
     log_home_and_away(game_state, &home_text, &away_text);
     {
@@ -889,6 +896,27 @@ mod tests {
         let cache = Mutex::new(crate::game_cache::GameCache::new());
         run_end_game_tail(tail, &cache, &crate::db::db_connection_manager::DbConnectionManager::new(),
             &std::sync::Arc::new(Mutex::new(SessionManager::new()))).await;
+    }
+
+    /// Java ServerCommandModelSync :93-95 writes the step's animation only when there is one, and
+    /// UtilServerGame.syncGameModel sends the away coach `animation.transform()`.
+    #[test]
+    fn the_model_sync_writes_the_animation_mirrored_for_away() {
+        use ffb_model::model::animation::Animation;
+        use ffb_model::model::animation_type::AnimationType;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = Game::new(ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() }, ffb_model::enums::Rules::Bb2025);
+        let changes = ModelChangeList::default();
+        let none: serde_json::Value = serde_json::from_str(&model_sync_json(1, &changes, &[], &game, false)).unwrap();
+        assert!(none.get("animation").is_none(), "no animation key without one");
+        let kick = Animation::between(AnimationType::KICK, Some(FieldCoordinate::new(2, 8)), Some(FieldCoordinate::new(18, 6)));
+        game.step_animation = Some(kick.clone());
+        let home: serde_json::Value = serde_json::from_str(&model_sync_json(1, &changes, &[], &game, false)).unwrap();
+        let away: serde_json::Value = serde_json::from_str(&model_sync_json(1, &changes, &[], &game, true)).unwrap();
+        assert_eq!(home["animation"], kick.to_json_value());
+        assert_eq!(away["animation"], kick.transform().to_json_value());
+        assert_eq!(home["animation"]["animationType"], json!("kick"));
     }
 
     /// StepInitStartGame's FumbblRequestCreateGamestate ask (Java :98) is taken once.
@@ -1062,7 +1090,7 @@ mod tests {
     fn sent_commands_go_to_the_game_log() {
         let gs = GameState::new(4);
         let game = Game::new(Default::default(), Default::default(), ffb_model::enums::Rules::Bb2025);
-        log_sent(&gs, &model_sync_json(7, &ModelChangeList::default(), &[], &game));
+        log_sent(&gs, &model_sync_json(7, &ModelChangeList::default(), &[], &game, false));
         log_sent(&gs, &json!({"netCommandId": "serverGameTime", "gameTime": 1, "turnTime": 2}).to_string());
         assert_eq!(gs.game_log.size(), 1);
         assert_eq!(gs.game_log.get_server_commands()[0].get_command_nr(), 7);
@@ -1081,7 +1109,7 @@ mod tests {
                    "armorRoll": [2, 2], "armorModifiers": [], "injuryModifiers": [], "casualtyModifiers": [],
                    "skipInjuryParts": "NONE"}),
         ];
-        log_sent(&gs, &model_sync_json(3, &ModelChangeList::default(), &reports, &game));
+        log_sent(&gs, &model_sync_json(3, &ModelChangeList::default(), &reports, &game, false));
         let logged = gs.game_log.get_server_commands()[0].to_json_value();
         assert_eq!(logged["reportList"]["reports"], json!(reports));
     }

@@ -82,7 +82,9 @@ impl StepResolveBomb {
             game.field_model.bomb_moving = false;
         }
         game.field_model.bomb_coordinate = None;
-        // client-only: setAnimation(AnimationType.BOMB_EXPLOSION, fBombCoordinate)
+        // Java :96: setAnimation(new Animation(BOMB_EXPLOSION, fBombCoordinate)).
+        game.step_animation = Some(ffb_model::model::animation::Animation::at(
+            ffb_model::model::animation_type::AnimationType::BOMB_EXPLOSION, Some(bomb_coordinate)));
         // Java: fieldModel.add(new BloodSpot(fBombCoordinate, new PlayerState(HIT_BY_BOMB)))
         game.field_model.bloodspots.push(ffb_model::model::blood_spot::BloodSpot::new(bomb_coordinate, ffb_model::enums::PlayerState::new(ffb_model::enums::PS_HIT_BY_BOMB)));
 

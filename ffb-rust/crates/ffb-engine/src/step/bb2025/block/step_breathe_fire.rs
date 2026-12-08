@@ -140,6 +140,20 @@ impl Step for StepBreatheFire {
 }
 
 impl StepBreatheFire {
+    /// Java :150/:176/:183 `new Animation(BREATHE_FIRE, playerCoordinate, defenderCoordinate)`,
+    /// :170 (FAILURE) `(playerCoordinate, playerCoordinate)`; playerCoordinate is the acting
+    /// player's square (:123).
+    fn animate(game: &mut Game, attacker_id: &str, at_self: bool) {
+        let player_coordinate = game.field_model.player_coordinate(attacker_id);
+        let end = if at_self {
+            player_coordinate
+        } else {
+            game.defender_id.clone().and_then(|id| game.field_model.player_coordinate(&id))
+        };
+        game.step_animation = Some(ffb_model::model::animation::Animation::between(
+            ffb_model::model::animation_type::AnimationType::BREATHE_FIRE, player_coordinate, end));
+    }
+
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let attacker_id = match game.acting_player.player_id.clone() {
             Some(id) => id,
@@ -230,6 +244,7 @@ impl StepBreatheFire {
                     ..DropPlayerContext::new()
                 };
                 let ctx = SteadyFootingContext::from_drop_player(dpc);
+                Self::animate(game, &attacker_id, false);
                 return StepOutcome::next()
                     .publish(StepParameter::SteadyFootingContext(Box::new(ctx)));
             }
@@ -259,12 +274,13 @@ impl StepBreatheFire {
                     end_turn: true,
                     eligible_for_safe_pair_of_hands: true,
                     label: if self.goto_label_on_failure.is_empty() { None } else { Some(self.goto_label_on_failure.clone()) },
-                    player_id: Some(attacker_id),
+                    player_id: Some(attacker_id.clone()),
                     apothecary_mode: Some(ApothecaryMode::Attacker),
                     requires_armour_break: false,
                     ..DropPlayerContext::new()
                 };
                 let ctx = SteadyFootingContext::from_drop_player(dpc);
+                Self::animate(game, &attacker_id, true);
                 StepOutcome::next().publish(StepParameter::SteadyFootingContext(Box::new(ctx)))
             }
             Some(BreatheFireResult::NO_EFFECT) => {
@@ -273,6 +289,7 @@ impl StepBreatheFire {
                         game.field_model.set_player_state(&def_id, st.remove_selected_blitz_target());
                     }
                 }
+                Self::animate(game, &attacker_id, false);
                 StepOutcome::goto(&self.goto_on_end.clone())
             }
             Some(BreatheFireResult::PRONE) => {
@@ -291,6 +308,7 @@ impl StepBreatheFire {
                 for p in drop_params {
                     out = out.publish(p);
                 }
+                Self::animate(game, &attacker_id, false);
                 out
             }
             None => StepOutcome::cont(),

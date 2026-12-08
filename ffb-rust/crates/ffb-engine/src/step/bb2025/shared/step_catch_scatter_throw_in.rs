@@ -884,6 +884,9 @@ impl StepCatchScatterThrowIn {
             distance,
         });
         game.report_list.add(ReportThrowIn::new(direction, direction_roll, vec![d1, d2]));
+        // Java :808: setAnimation(new Animation(PASS, ballCoordinateStart, lastValidCoordinate)).
+        game.step_animation = Some(ffb_model::model::animation::Animation::between(
+            ffb_model::model::animation_type::AnimationType::PASS, self.throw_in_coordinate, Some(last_valid)));
 
         game.field_model.ball_moving = true;
 

@@ -147,6 +147,9 @@ impl StepPrayer {
                     // Java's final `PrayerHandler.initEffect` does
                     // `inducementSet.addPrayer(handledPrayer())` before the concrete effect
                     // (`PrayerHandler.java:46-47`); `StepEndTurn.deactivatePrayers` reads that set.
+                    // Java `PrayerHandler.java:40-41`: with a step, setAnimation(new
+                    // Animation(animationType())) first.
+                    game.step_animation = Some(ffb_model::model::animation::Animation::of(h.animation_type()));
                     let prayer_name = h.handled_prayer_name();
                     if game.team_home.id == team_id {
                         game.turn_data_home.inducement_set.add_prayer(prayer_name);

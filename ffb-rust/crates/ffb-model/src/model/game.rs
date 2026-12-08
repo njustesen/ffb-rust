@@ -140,6 +140,11 @@ pub struct Game {
     /// game state: never hashed, not in the game's JSON.
     #[serde(skip)]
     pub step_sound: Option<crate::model::SoundId>,
+    /// Java `StepResult.fAnimation` (`getResult().setAnimation(..)`): the animation the step's
+    /// model sync carries for the GUI. Like `step_sound`: set by a step, sent with that step's
+    /// sync, then cleared. Not game state: never hashed, not in the game's JSON.
+    #[serde(skip)]
+    pub step_animation: Option<crate::model::animation::Animation>,
     /// Java StepEndTurn `updateFumbblGame` (bb2025 :777-785): a non-test game whose turn ended in
     /// a REGULAR turn mode, a new half or a touchdown asks for FumbblRequestUpdateGamestate. The
     /// engine raises this; the server takes it after the command and sends the request in FUMBBL
@@ -309,6 +314,7 @@ impl Game {
             turn_time: 0,
             turn_time_started: 0,
             step_sound: None,
+            step_animation: None,
             fumbbl_update_pending: false,
             fumbbl_mode: false,
             fumbbl_create_pending: false,

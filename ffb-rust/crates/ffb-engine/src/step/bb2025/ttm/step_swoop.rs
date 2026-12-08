@@ -337,6 +337,10 @@ impl StepSwoop {
         if self.throw_scatter {
             game.field_model.range_ruler = None;
             game.field_model.clear_move_squares();
+            // Java :226-228: the flying animation, thrown player's square to the pass square.
+            game.step_animation = Some(ffb_model::model::animation::Animation::thrown(
+                self.thrown_player_coordinate, game.pass_coordinate, self.thrown_player_id.clone(),
+                self.thrown_player_has_ball));
             if let Some(pass_coord) = game.pass_coordinate {
                 // Move player to the pass coordinate
                 game.field_model.set_player_coordinate(&player_id, pass_coord);

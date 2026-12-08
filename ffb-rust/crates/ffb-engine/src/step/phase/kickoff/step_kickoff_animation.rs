@@ -74,7 +74,7 @@ impl StepKickoffAnimation {
         // Java: if (fKickingPlayerCoordinate == null) {
         //   if (game.isHomePlaying()) fKickingPlayerCoordinate = new FieldCoordinate(2, 8)
         //   else fKickingPlayerCoordinate = new FieldCoordinate(27, 8)
-        let _kicking_coord = self.kicking_player_coordinate.unwrap_or_else(|| {
+        let kicking_coord = self.kicking_player_coordinate.unwrap_or_else(|| {
             if game.home_playing {
                 FieldCoordinate::new(2, 8)
             } else {
@@ -83,8 +83,9 @@ impl StepKickoffAnimation {
         });
         // Java: game.getFieldModel().setBallInPlay(true)
         game.field_model.ball_in_play = true;
-        // Java: getResult().setAnimation(new Animation(AnimationType.KICK, ...))
-        // client-only: animation reporting — no game state effect
+        // Java :89-90: setAnimation(new Animation(KICK, fKickingPlayerCoordinate, ballCoordinate)).
+        game.step_animation = Some(ffb_model::model::animation::Animation::between(
+            ffb_model::model::animation_type::AnimationType::KICK, Some(kicking_coord), game.field_model.ball_coordinate));
         // Java: if (!fTouchback) publishParameter(CATCH_SCATTER_THROW_IN_MODE, CATCH_KICKOFF)
         let mut outcome = StepOutcome::next();
         if !self.touchback {
@@ -105,6 +106,21 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+    }
+
+    /// Java `StepKickoffAnimation.executeStep` (:81-90): no kicker coordinate → (2,8) for the
+    /// home team, and the KICK animation runs from it to the ball.
+    #[test]
+    fn the_kick_animation_runs_from_the_kicker_to_the_ball() {
+        use ffb_model::model::animation_type::AnimationType;
+        let mut game = make_game();
+        game.home_playing = true;
+        game.field_model.ball_coordinate = Some(FieldCoordinate::new(18, 6));
+        StepKickoffAnimation::new().start(&mut game, &mut GameRng::new(0));
+        let animation = game.step_animation.clone().expect("KICK animation");
+        assert_eq!(animation.get_animation_type(), Some(AnimationType::KICK));
+        assert_eq!(animation.get_start_coordinate(), Some(FieldCoordinate::new(2, 8)));
+        assert_eq!(animation.get_end_coordinate(), Some(FieldCoordinate::new(18, 6)));
     }
 
     #[test]

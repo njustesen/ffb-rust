@@ -161,8 +161,12 @@ impl StepPuntDistance {
         self.leave(game)
     }
 
-    /// Java: `StepPuntDistance.leave()` (Animation set-up is client-visual only, not ported).
+    /// Java: `StepPuntDistance.leave()`.
     fn leave(&mut self, game: &mut Game) -> StepOutcome {
+        // Java :159: setAnimation(new Animation(PASS, acting player's square, ball square)).
+        let from = game.acting_player.player_id.clone().and_then(|id| game.field_model.player_coordinate(&id));
+        game.step_animation = Some(ffb_model::model::animation::Animation::between(
+            ffb_model::model::animation_type::AnimationType::PASS, from, game.field_model.ball_coordinate));
         if game.field_model.out_of_bounds {
             let ball_coord = game.field_model.ball_coordinate;
             StepOutcome::next()

@@ -129,6 +129,10 @@ impl StepSecondMoveFuriousOutburst {
         let coord = self.coordinate.unwrap();
         let acting_id = game.acting_player.player_id.clone();
         if let Some(ref pid) = acting_id {
+            // Java :165: new Animation(TRICKSTER, player's square, coordinate, player.getId()).
+            game.step_animation = Some(ffb_model::model::animation::Animation::moving(
+                ffb_model::model::animation_type::AnimationType::TRICKSTER,
+                game.field_model.player_coordinate(pid), Some(coord), Some(pid.clone())));
             game.field_model.set_player_coordinate(pid, coord);
             if self.with_ball {
                 game.field_model.ball_coordinate = Some(coord);

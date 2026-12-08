@@ -436,6 +436,12 @@ impl StepApplyKickoffResult {
     // ── GetTheRef ──────────────────────────────────────────────────────────────
 
 
+    /// Java `getResult().setAnimation(new Animation(type))`: the kick-off result's picture for the
+    /// GUI (sent with the step's model sync).
+    fn animate(game: &mut Game, animation_type: ffb_model::model::animation_type::AnimationType) {
+        game.step_animation = Some(ffb_model::model::animation::Animation::of(animation_type));
+    }
+
     fn handle_get_the_ref(&self, game: &mut Game) -> StepOutcome {
         // Java: InducementTypeFactory.allTypes() → filter AVOID_BAN → computeIfAbsent + setValue+1
         // Both teams gain +1 bribe regardless of whether they had any before.
@@ -450,7 +456,8 @@ impl StepApplyKickoffResult {
             ind.value += 1;
             set.add_inducement(ind);
         }
-        // client-only: setAnimation(KICKOFF_GET_THE_REF)
+        // Java :278.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_GET_THE_REF);
         StepOutcome::next()
     }
 
@@ -476,6 +483,8 @@ impl StepApplyKickoffResult {
                 modifier, kicking_turn,
             ),
         );
+        // Java :392.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_TIMEOUT);
         StepOutcome::next().with_event(GameEvent::KickoffTimeout { turn_number: kicking_turn, turn_modifier: modifier })
     }
 
@@ -521,6 +530,8 @@ impl StepApplyKickoffResult {
             winner_ids.push(game.team_away.id.clone());
         }
         game.report_list.add(ReportCheeringFansBb2025::new(winner_ids, roll_home, roll_away, rerolled));
+        // Java :496.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_CHEERING_FANS);
 
         StepOutcome::next().with_event(GameEvent::CheeringFans { home_roll: roll_home, away_roll: roll_away })
     }
@@ -530,6 +541,8 @@ impl StepApplyKickoffResult {
     fn handle_brilliant_coaching(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let roll_home = rng.d6();
         let roll_away = rng.d6();
+        // Java :445.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_BRILLIANT_COACHING);
 
         // BB2020 differs from BB2025 twice over, and this shared step runs for BOTH editions
         // (`step/bb2020/step_apply_kickoff_result.rs` states the rules correctly but is not the file
@@ -582,6 +595,8 @@ impl StepApplyKickoffResult {
 
     fn handle_charge(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         if self.eligible_players.is_empty() {
+            // Java :683.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_CHARGE);
             // First entry: roll D3+3 to find nr of allowed players, collect eligible players.
             let roll = rng.d3();
             let kicking_team = if game.home_playing {
@@ -738,6 +753,8 @@ impl StepApplyKickoffResult {
         if !self.eligible_players.is_empty() {
             return StepOutcome::cont();
         }
+        // Java :320.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_SOLID_DEFENSE);
         let acting_team_id = game.active_team().id.clone();
         let other = if game.home_playing { game.team_away.clone() } else { game.team_home.clone() };
         let acting_ids: Vec<String> = game.active_team().players.iter().map(|p| p.id.clone()).collect();
@@ -825,6 +842,8 @@ impl StepApplyKickoffResult {
             let catcher_exists = game.field_model.ball_coordinate
                 .and_then(|bc| game.field_model.player_at(bc))
                 .is_some();
+            // Java :418: set in this branch whatever follows.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_HIGH_KICK);
 
             if self.touchback || catcher_exists {
                 StepOutcome::next()
@@ -866,7 +885,22 @@ impl StepApplyKickoffResult {
         // Java: getResult().addReport(new ReportWeather(weather, weatherRoll)) — the bb2016 port
         // had it, this one did not (H.50).
         game.report_list.add(ReportWeather::new(weather, weather_roll.to_vec()));
-        // client-only: setAnimation based on weather
+        // Java :522-543: the new weather's picture.
+        {
+            use ffb_model::model::animation_type::AnimationType as A;
+            let animation = match weather {
+                Weather::Blizzard => Some(A::KICKOFF_BLIZZARD),
+                Weather::PouringRain => Some(A::KICKOFF_POURING_RAIN),
+                Weather::SwelteringHeat => Some(A::KICKOFF_SWELTERING_HEAT),
+                Weather::VerySunny => Some(A::KICKOFF_VERY_SUNNY),
+                Weather::Nice => Some(A::KICKOFF_NICE),
+                #[allow(unreachable_patterns)]
+                _ => None,
+            };
+            if let Some(animation) = animation {
+                Self::animate(game, animation);
+            }
+        }
 
         if weather == Weather::SwelteringHeat {
             // Java: `for (Player player : game.getPlayers())` -- every player of both teams; an
@@ -1001,7 +1035,8 @@ impl StepApplyKickoffResult {
             game.report_list.add(ReportQuickSnapRoll::new(
                 Some(active_team_id.clone()), roll, self.nr_of_players_allowed,
             ));
-            // client-only: setAnimation(KICKOFF_QUICK_SNAP)
+            // Java :647.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_QUICK_SNAP);
 
             // Java: deactivate acting-team players adjacent to opposing tacklers
             let other_is_home = !game.home_playing;
@@ -1113,7 +1148,8 @@ impl StepApplyKickoffResult {
         if let Some(id) = player_home { apply_snack(game, &id, rng, &mut pending_events); }
         if let Some(id) = player_away { apply_snack(game, &id, rng, &mut pending_events); }
 
-        // client-only: setAnimation(KICKOFF_DODGY_SNACK)
+        // Java :730.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_DODGY_SNACK);
         let mut outcome = StepOutcome::next().with_event(GameEvent::KickoffDodgySnack {
             roll_home,
             roll_away,
@@ -1160,7 +1196,8 @@ impl StepApplyKickoffResult {
         game.report_list.add(ffb_model::report::mixed::report_kickoff_pitch_invasion::ReportKickoffPitchInvasion::new(
             roll_home, roll_away, affected.len() as i32, affected,
         ));
-        // client-only: setAnimation(KICKOFF_PITCH_INVASION)
+        // Java :808.
+        Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_PITCH_INVASION);
         // The KickoffPitchInvasion event is bridged from the report (FINISH_BACKLOG R2.2b).
         let mut out = StepOutcome::next();
         for ev in stun_events { out = out.with_event(ev); }
@@ -1567,6 +1604,38 @@ mod tests {
         step.kickoff_result = Some(KickoffResult::PitchInvasion);
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java bb2025 `StepApplyKickoffResult`: each result sets its picture — handleGetTheRef :278,
+    /// handleTimeout :392, handleCheeringFans :496, handlePitchInvasion :808 — and the weather
+    /// change the new weather's one (:522-543).
+    #[test]
+    fn each_kickoff_result_sets_its_animation() {
+        use ffb_model::model::animation_type::AnimationType as A;
+        for (result, expected) in [
+            (KickoffResult::GetTheRef, A::KICKOFF_GET_THE_REF),
+            (KickoffResult::TimeOut, A::KICKOFF_TIMEOUT),
+            (KickoffResult::CheeringFans, A::KICKOFF_CHEERING_FANS),
+            (KickoffResult::PitchInvasion, A::KICKOFF_PITCH_INVASION),
+        ] {
+            let mut game = make_game();
+            let mut step = make_step();
+            step.kickoff_result = Some(result);
+            step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.step_animation.and_then(|a| a.get_animation_type()), Some(expected), "{result:?}");
+        }
+        let mut game = make_game();
+        let mut step = make_step();
+        step.kickoff_result = Some(KickoffResult::WeatherChange);
+        step.start(&mut game, &mut GameRng::new(0));
+        let expected = match game.field_model.weather {
+            Weather::Blizzard => A::KICKOFF_BLIZZARD,
+            Weather::PouringRain => A::KICKOFF_POURING_RAIN,
+            Weather::SwelteringHeat => A::KICKOFF_SWELTERING_HEAT,
+            Weather::VerySunny => A::KICKOFF_VERY_SUNNY,
+            _ => A::KICKOFF_NICE,
+        };
+        assert_eq!(game.step_animation.and_then(|a| a.get_animation_type()), Some(expected));
     }
 
     #[test]

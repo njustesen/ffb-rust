@@ -112,7 +112,11 @@ impl StepInitScatterPlayer {
 
         // Java: if usingBullseye → setRangeRuler/clearMoveSquares (deferred); endCoord = passCoord; handleLanding; return
         if self.using_bullseye {
-            // Range ruler / move squares clearing and setAnimation are client-side only.
+            // Range ruler / move squares clearing are client-side only.
+            // Java :208-210: new Animation(thrownPlayerCoordinate, passCoordinate, thrownPlayerId, hasBall).
+            game.step_animation = Some(ffb_model::model::animation::Animation::thrown(
+                Some(thrown_player_coord), game.pass_coordinate, Some(thrown_player_id.clone()),
+                self.thrown_player_has_ball));
             let end_coord = game.pass_coordinate.unwrap_or(thrown_player_coord);
             return self.handle_landing(game, rng, &thrown_player_id, end_coord);
         }
@@ -184,7 +188,11 @@ impl StepInitScatterPlayer {
         }
 
         let end_coord = scatter_result.last_valid_coordinate;
-        // Java: getResult().setAnimation(...); UtilServerGame.syncGameModel(this) — client-side only.
+        // Java :251-254: the flight from the start square (a swoop) or the thrown player's square to
+        // the landing square, set before the player's coordinate and state change.
+        game.step_animation = Some(ffb_model::model::animation::Animation::thrown(
+            Some(if self.swoop_direction.is_some() { start_coord } else { thrown_player_coord }),
+            Some(end_coord), Some(thrown_player_id.clone()), self.thrown_player_has_ball));
 
         let outcome = if scatter_result.in_bounds {
             self.handle_landing(game, rng, &thrown_player_id, end_coord)

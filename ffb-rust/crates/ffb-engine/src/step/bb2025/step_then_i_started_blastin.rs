@@ -318,6 +318,15 @@ impl StepThenIStartedBlastin {
                 return StepOutcome::next();
             }
         };
+        // Java :184-186: setAnimation(new Animation(THEN_I_STARTED_BLASTIN, startCoordinate,
+        // targetCoordinate)), the acting player's square to the hit player's. It is the last
+        // setAnimation of every path through the step, so it replaces the THROW_KEG (:74) and
+        // FUMBLED_KEG (:161) set just before hitPlayer.
+        let start_coordinate = game.acting_player.player_id.clone()
+            .and_then(|id| game.field_model.player_coordinate(&id));
+        game.step_animation = Some(ffb_model::model::animation::Animation::between(
+            ffb_model::model::animation_type::AnimationType::THEN_I_STARTED_BLASTIN,
+            start_coordinate, Some(target_coord)));
 
         let mut injury_type = InjuryTypeThenIStartedBlastin::new();
         let injury_result = handle_injury(

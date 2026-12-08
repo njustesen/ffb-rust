@@ -265,6 +265,10 @@ impl StepTrickster {
                     if let Some(old_coord) = game.field_model.player_coordinate(&def_id) {
                         game.field_model.replace_multi_block_target_coordinate(old_coord, to);
                     }
+                    // Java :197: new Animation(TRICKSTER, defCoordinate, toCoordinate, defender.getId()).
+                    game.step_animation = Some(ffb_model::model::animation::Animation::moving(
+                        ffb_model::model::animation_type::AnimationType::TRICKSTER,
+                        game.field_model.player_coordinate(&def_id), Some(to), Some(def_id.clone())));
                     self.action_status = TricksterPhase::SkillChoiceYes;
                 }
                 // Java SKILL_CHOICE_YES branch: move the defender.

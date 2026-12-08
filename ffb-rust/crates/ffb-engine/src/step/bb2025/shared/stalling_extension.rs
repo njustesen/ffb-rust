@@ -165,12 +165,14 @@ impl StallingExtension {
         // stops the two sites drifting apart again (BACKLOG D3: the bb2020 twin had `die(24)`).
         let x = rng.roll_x_coordinate();
         // Java: FieldCoordinateBounds.UPPER_HALF is (0,0)..(25,7).
-        let _start_coord = if player_coord.y <= 7 {
+        let start_coord = if player_coord.y <= 7 {
             FieldCoordinate::new(x, 0)
         } else {
             FieldCoordinate::new(x, 14)
         };
-        // The animation and syncGameModel that follow in Java are client-side only.
+        // Java :96: setAnimation(new Animation(THROW_A_ROCK, startCoordinate, playerCoordinate)).
+        game.step_animation = Some(ffb_model::model::animation::Animation::between(
+            ffb_model::model::animation_type::AnimationType::THROW_A_ROCK, Some(start_coord), Some(player_coord)));
 
         let injury_result = handle_injury_by_name(
             game,

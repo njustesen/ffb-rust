@@ -19,6 +19,44 @@ pub struct Animation {
 impl Animation {
     pub fn new() -> Self { Self::default() }
 
+    /// Java `new Animation(AnimationType)`.
+    pub fn of(animation_type: AnimationType) -> Self {
+        Self { animation_type: Some(animation_type), ..Self::default() }
+    }
+
+    /// Java `new Animation(AnimationType, FieldCoordinate)`: the coordinate is the start.
+    pub fn at(animation_type: AnimationType, coordinate: Option<FieldCoordinate>) -> Self {
+        Self { animation_type: Some(animation_type), start_coordinate: coordinate, ..Self::default() }
+    }
+
+    /// Java `new Animation(AnimationType, FieldCoordinate start, FieldCoordinate end)`.
+    pub fn between(animation_type: AnimationType, start: Option<FieldCoordinate>, end: Option<FieldCoordinate>) -> Self {
+        Self { animation_type: Some(animation_type), start_coordinate: start, end_coordinate: end, ..Self::default() }
+    }
+
+    /// Java `new Animation(AnimationType, start, end, FieldCoordinate interceptor)`.
+    pub fn intercepted(animation_type: AnimationType, start: Option<FieldCoordinate>, end: Option<FieldCoordinate>,
+                       interceptor: Option<FieldCoordinate>) -> Self {
+        Self { interceptor_coordinate: interceptor, ..Self::between(animation_type, start, end) }
+    }
+
+    /// Java `new Animation(AnimationType, start, end, String playerId)`.
+    pub fn moving(animation_type: AnimationType, start: Option<FieldCoordinate>, end: Option<FieldCoordinate>,
+                  player_id: Option<String>) -> Self {
+        Self { thrown_player_id: player_id, ..Self::between(animation_type, start, end) }
+    }
+
+    /// Java `new Animation(start, end, thrownPlayerId, withBall)`: a THROW_TEAM_MATE.
+    pub fn thrown(start: Option<FieldCoordinate>, end: Option<FieldCoordinate>, thrown_player_id: Option<String>,
+                  with_ball: bool) -> Self {
+        Self { thrown_player_id, with_ball, ..Self::between(AnimationType::THROW_TEAM_MATE, start, end) }
+    }
+
+    /// Java `new Animation(Card)`: a CARD animation.
+    pub fn card(card: impl Into<String>) -> Self {
+        Self { animation_type: Some(AnimationType::CARD), card: Some(card.into()), ..Self::default() }
+    }
+
     pub fn with_type(mut self, t: AnimationType) -> Self {
         self.animation_type = Some(t);
         self
