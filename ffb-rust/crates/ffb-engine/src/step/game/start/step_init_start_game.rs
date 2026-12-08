@@ -80,6 +80,11 @@ impl Step for StepInitStartGame {
                 }
                 StepCommandStatus::ExecuteStep
             }
+            // Java :60-63.
+            Action::FumbblGameCreated => {
+                self.fumbbl_game_created = true;
+                StepCommandStatus::ExecuteStep
+            }
             _ => StepCommandStatus::UnhandledCommand,
         };
         if command_status == StepCommandStatus::ExecuteStep {
@@ -93,15 +98,19 @@ impl Step for StepInitStartGame {
 impl StepInitStartGame {
     /// Java: `executeStep()` (:88-104) — leaves once `game.getStarted() != null` (set by the
     /// second coach's CLIENT_START_GAME, or already set on a game loaded after its start);
-    /// otherwise the step keeps waiting (`Continue`). The FUMBBL-mode wait for
-    /// INTERNAL_SERVER_FUMBBL_GAME_CREATED (:94-99) belongs to FUMBBL mode, which the server does
-    /// not run (decision 2026-12-02).
+    /// otherwise the step keeps waiting (`Continue`). In FUMBBL mode (:94-99) it first asks for
+    /// FumbblRequestCreateGamestate (`fumbbl_create_pending`, which the server takes) and leaves
+    /// once INTERNAL_SERVER_FUMBBL_GAME_CREATED arrives. (`removeMappingForGameId` :93 is the
+    /// server's: an open question, FINISH_BACKLOG R5.6d.)
     fn execute_step(&self, game: &mut Game) -> StepOutcome {
-        if game.started.is_some() {
-            self.leave_step(game)
-        } else {
-            StepOutcome::cont()
+        if game.started.is_none() {
+            return StepOutcome::cont();
         }
+        if game.fumbbl_mode && !self.fumbbl_game_created {
+            game.fumbbl_create_pending = true;
+            return StepOutcome::cont();
+        }
+        self.leave_step(game)
     }
 
     /// Java: `leaveStep()` (:106-138) — sets the game active and advances to the next step.
@@ -193,6 +202,24 @@ mod tests {
         let outcome = step.start(&mut game, &mut make_rng());
         assert_eq!(outcome.action, StepAction::Continue);
         assert_eq!(game.status, GameStatus::Starting);
+    }
+
+    /// Java executeStep :94-99 + handleCommand :60-63: in FUMBBL mode a started game asks for
+    /// FumbblRequestCreateGamestate and waits; INTERNAL_SERVER_FUMBBL_GAME_CREATED lets it leave.
+    #[test]
+    fn a_fumbbl_mode_start_waits_for_the_created_gamestate() {
+        let mut game = make_game();
+        let mut rng = make_rng();
+        game.fumbbl_mode = true;
+        game.started = Some("2026-12-08T22:00:00.000".into());
+        let mut step = StepInitStartGame::new();
+        assert_eq!(step.start(&mut game, &mut rng).action, StepAction::Continue);
+        assert!(game.fumbbl_create_pending);
+        game.fumbbl_create_pending = false;
+        let outcome = step.handle_command(&Action::FumbblGameCreated, &mut game, &mut rng);
+        assert_eq!(outcome.action, StepAction::NextStep);
+        assert!(!game.fumbbl_create_pending);
+        assert_eq!(game.status, GameStatus::Active);
     }
 
     #[test]

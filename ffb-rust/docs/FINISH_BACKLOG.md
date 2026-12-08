@@ -2207,7 +2207,20 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     open games from the database, DbGameListQueryOpenGamesByCoach; anyone else: the ACTIVE games
     of the cache) sent as Java's ServerCommandGameList -- it was every cached game id in a
     serde shape the GUI cannot read; `GameListEntry` / `GameList` ported with Java's 8 keys.
-    **Left:** create / resume gamestate, the talk upload.
+    **Then create gamestate:** StepInitStartGame in FUMBBL mode (transient `Game::fumbbl_mode`,
+    set by the server before each command) raises `fumbbl_create_pending` and waits; the server
+    takes it after the command (`after_engine_command`, now one tail for every engine command)
+    and queues FumbblRequestCreateGamestate (challenge response first; a test game is created at
+    once, else FUMBBL_GAMESTATE_CREATE, reportFumbblError on a bad answer), whose
+    InternalServerCommandFumbblGameCreated reaches the step as `Action::FumbblGameCreated`.
+    Tests (step, take-once, request); smoke 55/55 incl. vampire / ogre x3.
+    **Left:** resume gamestate (UtilServerStartGame :149), remove gamestate (GameCache.closeGame
+    :360-364, UploadResults :88), the talk upload (ServerCommandHandlerTalk :98).
+  - [!] **R5.6f Question for the user: Java removes a started game's name mapping.**
+    StepInitStartGame :93 `gameCache.removeMappingForGameId(id)` once the game has a start date
+    (both modes): afterwards a join by that name creates a NEW game. The Rust server keeps the
+    mapping, and the Rust-only bot game (`FFB_BOT_GAME`) relies on it ("spectators may join it
+    by name"). Port Java's removal (bot-game spectators then join by id), or keep the mapping?
 - [x] **R5.7 Replays and spectators.** (closed 12-08: sub-items a, b1-b5 and b all done; the
   last one leaves nothing outside FUMBBL mode, R5.6.) `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:

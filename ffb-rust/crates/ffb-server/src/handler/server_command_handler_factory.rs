@@ -987,10 +987,14 @@ impl ServerCommandHandlerFactory {
         let decoded = decode_command(client_command, side);
 
         let mut gc = self.game_cache.lock().unwrap();
+        let fumbbl_mode = gc.mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl);
         let Some(gs) = gc.get_game_state_by_id_mut(game_id) else {
             log::warn!("session {} sent command but game {} not found", session_id, game_id);
             return;
         };
+        if let Some(game) = gs.get_game_mut() {
+            game.fumbbl_mode = fumbbl_mode;
+        }
         // Java StepInitMoving :239-258 takes CLIENT_ACTING_PLAYER itself and runs
         // `changePlayerAction(id, action, isJumping())`. Checked before the decode result: the
         // menu actions `player_action_to_choice` has no declaration for (PASS, GAZE, PUNT, ...)
@@ -1107,25 +1111,7 @@ impl ServerCommandHandlerFactory {
             "game {game_id}: engine done, prompt {:?}",
             gs.driver.as_ref().and_then(|d| d.current_prompt()).map(|p| format!("{p:?}").chars().take(160).collect::<String>())
         );
-        // Java: the step's model changes reach the clients via `UtilServerGame.syncGameModel`.
-        crate::util::server_game_sync::sync_game(gs, &self.session_manager);
-        // Java StepEndTurn's updateFumbblGame (FumbblRequestUpdateGamestate, FUMBBL mode only).
-        if let Some(update) = crate::util::server_game_sync::take_fumbbl_update(gs) {
-            let game_cache = Arc::clone(&self.game_cache);
-            let session_manager = Arc::clone(&self.session_manager);
-            tokio::spawn(async move {
-                crate::util::server_game_sync::run_fumbbl_update(update, &game_cache, &session_manager).await;
-            });
-        }
-        // Java StepEndGame's server tail, once the game has finished (:50-65).
-        if let Some(tail) = crate::util::server_game_sync::take_end_game_tail(gs) {
-            let game_cache = Arc::clone(&self.game_cache);
-            let db = self.db_connection_manager.lock().unwrap().clone();
-            let session_manager = Arc::clone(&self.session_manager);
-            tokio::spawn(async move {
-                crate::util::server_game_sync::run_end_game_tail(tail, &game_cache, &db, &session_manager).await;
-            });
-        }
+        self.after_engine_command(gs);
         self.kick_bots(game_id);
         if gs.is_finished() {
             if let Some(g) = gs.get_game() {
@@ -1135,6 +1121,51 @@ impl ServerCommandHandlerFactory {
                 );
             }
         }
+    }
+
+    /// What follows every command the engine took: the model changes to the clients (Java
+    /// `UtilServerGame.syncGameModel`), then what the steps asked of the server -- StepEndTurn's
+    /// FumbblRequestUpdateGamestate, StepInitStartGame's FumbblRequestCreateGamestate (FUMBBL
+    /// mode), StepEndGame's tail (:50-65).
+    fn after_engine_command(&self, gs: &mut crate::game_state::GameState) {
+        crate::util::server_game_sync::sync_game(gs, &self.session_manager);
+        if let Some(update) = crate::util::server_game_sync::take_fumbbl_update(gs) {
+            let game_cache = Arc::clone(&self.game_cache);
+            let session_manager = Arc::clone(&self.session_manager);
+            tokio::spawn(async move {
+                crate::util::server_game_sync::run_fumbbl_update(update, &game_cache, &session_manager).await;
+            });
+        }
+        if let Some(game_id) = crate::util::server_game_sync::take_fumbbl_create(gs) {
+            self.markings_request_processor.lock().unwrap().add(Box::new(
+                crate::request::fumbbl::fumbbl_request_create_gamestate::QueuedFumbblRequestCreateGamestate::new(
+                    game_id, Arc::clone(&self.game_cache), Arc::clone(&self.markings_http_client),
+                    self.communication_handle.clone())));
+        }
+        if let Some(tail) = crate::util::server_game_sync::take_end_game_tail(gs) {
+            let game_cache = Arc::clone(&self.game_cache);
+            let db = self.db_connection_manager.lock().unwrap().clone();
+            let session_manager = Arc::clone(&self.session_manager);
+            tokio::spawn(async move {
+                crate::util::server_game_sync::run_end_game_tail(tail, &game_cache, &db, &session_manager).await;
+            });
+        }
+    }
+
+    /// Java StepInitStartGame.handleCommand(INTERNAL_SERVER_FUMBBL_GAME_CREATED) (:60-63): the
+    /// command goes to the game's step stack like a client command, then the same tail.
+    fn handle_fumbbl_game_created(&self, game_id: i64) {
+        let mut gc = self.game_cache.lock().unwrap();
+        let Some(gs) = gc.get_game_state_by_id_mut(game_id) else { return };
+        if let Some(game) = gs.get_game_mut() {
+            game.fumbbl_mode = true;
+        }
+        let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gs.handle_action(TeamSide::Home, Action::FumbblGameCreated)));
+        if !matches!(applied, Ok(Ok(_))) {
+            log::warn!("game {game_id}: the engine did not take FumbblGameCreated");
+            return;
+        }
+        self.after_engine_command(gs);
     }
 
     /// The acting team's id while the setup step waits (Java's StepSetup takes the team-setup
@@ -1376,6 +1407,10 @@ impl ServerCommandHandlerFactory {
             }
             AnyInternalServerCommand::FumbblGameChecked(cmd) => {
                 self.handle_fumbbl_game_checked(cmd.game_id).await;
+            }
+            AnyInternalServerCommand::FumbblGameCreated(cmd) => {
+                self.handle_fumbbl_game_created(cmd.game_id);
+                self.kick_bots(cmd.game_id);
             }
             AnyInternalServerCommand::ScheduleGame(cmd) => {
                 self.schedule_game_handler.handle_command(&cmd);

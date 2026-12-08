@@ -147,6 +147,15 @@ pub struct Game {
     /// the game's JSON.
     #[serde(skip)]
     pub fumbbl_update_pending: bool,
+    /// Java `server.getMode() == ServerMode.FUMBBL`, as the steps read it (StepInitStartGame
+    /// :94). The server sets it before it hands the engine a command; false everywhere else.
+    /// Not game state: never hashed, not in the game's JSON.
+    #[serde(skip)]
+    pub fumbbl_mode: bool,
+    /// Java StepInitStartGame :98 `requestProcessor.add(new FumbblRequestCreateGamestate(..))`:
+    /// raised by the step, taken by the server after the command. Not game state.
+    #[serde(skip)]
+    pub fumbbl_create_pending: bool,
     /// The server's DebugLog lines a step writes itself (Java `getDebugLog().log(level, gameId,
     /// text)` inside a step: CatchScatterThrowIn's method traces, StepInitStartGame's WARN lines),
     /// as (level, text). `Some` only while the server collects (DriverGameState::begin_step_log);
@@ -301,6 +310,8 @@ impl Game {
             turn_time_started: 0,
             step_sound: None,
             fumbbl_update_pending: false,
+            fumbbl_mode: false,
+            fumbbl_create_pending: false,
             debug_lines: None,
             game_time: 0,
             turnover: false,

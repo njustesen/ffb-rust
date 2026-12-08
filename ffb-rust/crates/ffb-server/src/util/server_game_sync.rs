@@ -53,6 +53,14 @@ pub fn take_fumbbl_update(game_state: &mut GameState) -> Option<FumbblUpdate> {
     })
 }
 
+/// Takes (and clears) StepInitStartGame's request for FumbblRequestCreateGamestate (Java :98);
+/// the game id when it was raised.
+pub fn take_fumbbl_create(game_state: &mut GameState) -> Option<i64> {
+    let game_id = game_state.get_id();
+    let game = game_state.get_game_mut()?;
+    std::mem::take(&mut game.fumbbl_create_pending).then_some(game_id)
+}
+
 /// Java FumbblRequestUpdateGamestate.process (:31-46): the FUMBBL user's challenge response, the
 /// FUMBBL_GAMESTATE_UPDATE URL bound with (challenge, game id, half, turn, home score, away
 /// score, spectators), and the gamestate answer. `Some(message)` when Java calls
@@ -888,6 +896,19 @@ mod tests {
     /// R5.6d. Java FumbblRequestUpdateGamestate (:31-46): the flag StepEndTurn raised is taken
     /// once with the half, the playing team's turn and the score; a `<result>ok` answer is fine,
     /// anything else is a FUMBBL error with the answer's description (UtilFumbblRequest :121-134).
+    /// StepInitStartGame's FumbblRequestCreateGamestate ask (Java :98) is taken once.
+    #[test]
+    fn the_fumbbl_create_request_is_taken_once() {
+        let mut gs = GameState::new(4);
+        gs.start_game(ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        assert_eq!(take_fumbbl_create(&mut gs), None);
+        gs.get_game_mut().unwrap().fumbbl_create_pending = true;
+        assert_eq!(take_fumbbl_create(&mut gs), Some(4));
+        assert_eq!(take_fumbbl_create(&mut gs), None);
+    }
+
     #[test]
     fn the_fumbbl_gamestate_update_is_taken_once_and_reads_the_answer() {
         use crate::request::fumbbl::util_fumbbl_request::MockHttpClient;

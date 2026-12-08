@@ -73,6 +73,9 @@ pub enum Action {
     /// Java `ClientCommandUseTeamMatesWisdom` (bb2025 StepInitSelecting :425-428): dispatch
     /// WISDOM_OF_THE_WHITE_DWARF for the parked player. Emitted by the server bridge only.
     UseTeamMatesWisdom,
+    /// Java `InternalServerCommandFumbblGameCreated` (StepInitStartGame :60-63): FUMBBL created
+    /// the gamestate. Emitted by the server in FUMBBL mode only.
+    FumbblGameCreated,
 
     // ── Block ────────────────────────────────────────────────────────────────
     /// Declare a block against a target.
