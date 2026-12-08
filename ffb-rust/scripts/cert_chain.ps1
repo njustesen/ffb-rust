@@ -7,6 +7,8 @@
 #   starrest the 3023 star gates cert6 did not reach (../starjobs_cert6/rest_r1-3.txt, tags r1-r3)
 #   skill    121 gates = 110 _sk + 6 _st squads + 5 seed hunts (scripts/sksweep.py, SKSWEEP_DIRS,
 #            star_hires.json, seed_hunts.json; resumable via results.txt)
+#   options  107 cells x 10 = 1,070 games (scripts/options_gate.py, one game option per cell;
+#            R3.8; resumable via D:/ffb_options/<name>/summary.txt; not in the default list)
 # Low footprint: at most $maxRun workers at once (job files queued), JVM heap capped at 1 GB.
 # Resource budget (user): <=70% of the machine (cores 0-10, mask 0x7FF), only 21:00-07:00 unless
 # the user says otherwise (-anytime). Outside the window no new suite starts and workers get
@@ -54,12 +56,21 @@ foreach ($suite in $suites) {
     "starrest" { $scratch = "$outer\starjobs_$name\scratch"; $script = "star_worker.ps1"; $root = "D:/ffb_star/$name"; $tagp = "r"
       1..3 | ForEach-Object { $jobs += "$outer\starjobs_$name\rest_r$_.txt" } }
     "skill"  { $scratch = "D:\ffb_sksweep\$name" }
+    # FINISH_BACKLOG R3.8: the options suite -- scripts/options_gate.py's 107 cells (one game
+    # option, or set, per cell on a squad that fields its skill) x 10 fresh seeds, one cell after
+    # the other; resumable; verdicts in D:/ffb_options/<name>/summary.txt (cert_tally.py).
+    "options" { $scratch = "D:\ffb_options\$name" }
     default { throw "unknown suite $suite" }
   }
   $procs = @()
   # A resumed chain (next evening) must clear the previous window's 07:00 STOP_SWEEP first, or
   # every worker sees it before its first gate and exits -- the suite then "finishes" unjudged.
-  if ($suite -ne "skill") { Remove-Item (Join-Path $scratch "STOP_SWEEP") -ErrorAction SilentlyContinue }
+  if ($suite -ne "skill" -and $suite -ne "options") { Remove-Item (Join-Path $scratch "STOP_SWEEP") -ErrorAction SilentlyContinue }
+  if ($suite -eq "options") {
+    $procs += Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @(
+      "-I","$repo\scripts\options_gate.py","--exe",$exe,"--jar",$env:PARITY_CP,
+      "--root","D:/ffb_options/$name","--n","10")
+  }
   if ($suite -eq "skill") {
     # §M 2b(h): the stat-increase squads (data/teams_stats) belong to the skill suite too.
     $env:SKSWEEP_DIRS = "teams_skills,teams_stats"
@@ -79,7 +90,7 @@ foreach ($suite in $suites) {
         $procs += $p; $running += $p; $next++
         "[" + (Get-Date) + "]   $suite $tag started"
       }
-    } elseif ($suite -ne "skill") {
+    } elseif ($suite -ne "skill" -and $suite -ne "options") {
       New-Item -ItemType Directory -Force -Path $scratch | Out-Null
       Set-Content (Join-Path $scratch "STOP_SWEEP") "07:00 budget window closed"
     } else {

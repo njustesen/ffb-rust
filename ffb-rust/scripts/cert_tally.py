@@ -13,6 +13,7 @@ Usage:
 import glob
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -59,6 +60,15 @@ def main():
     skill = os.path.join("D:/ffb_sksweep", name, "results.txt")
     # TEST_STRATEGY: 116 squads (110 _sk + 6 _st); the 5 seed-hunt extras run only on fixed seeds.
     ok &= tally("skill", [skill] if os.path.exists(skill) else [], "parity=", SKILL_GREEN, 116)
+    # R3.8: the options suite (scripts/options_gate.py, one `<cell> <squad>: <gate verdict>` line
+    # per cell). The expected count is the gate's own cell list, so adding a cell moves it.
+    options = os.path.join("D:/ffb_options", name, "summary.txt")
+    cells = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                "options_gate.py"), "--list"],
+                           capture_output=True, text=True).stdout
+    m = re.search(r"^CELLS (\d+)$", cells, re.M)
+    ok &= tally("option", [options] if os.path.exists(options) else [], "PARITY:", GREEN,
+                int(m.group(1)) if m else 0)
     # §Q1.4: the client view is part of the certification. scripts/view_suite.py writes one
     # `OK`/`BAD` line per job to <root>/summary.txt; roots D:/ffb_view_<name>_<suite>
     # (mirror = one root per heur scale: _mirror0, _mirror1.0, _mirror1e6, 110 jobs each).

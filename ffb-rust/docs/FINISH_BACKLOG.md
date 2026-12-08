@@ -487,7 +487,9 @@ always run the test and parity runs correctly and fast in the future").
   Java and Rust counts equal, 110 StepIds. Dialogs at the logged decisions are empty at tier 3
   (decisions are logged at activations); the dialog census needs a per-prompt counter if wanted.
   R1.1 itself closes when the next frozen cert's views are run through the script.
-- [~] **R1.2 Unhandled dialogs.** `cert_tally.py` counts `UNHANDLED` dialog lines and fails on any
+- [x] **R1.2 Unhandled dialogs.** **Closed 12-08:** cert20 (frozen `20dc5c4be`) mirror 330 / 330
+  with `unhandled-dialogs 0`, and 0 in skill, star and cross too (`cert_tally.py cert20`).
+  `cert_tally.py` counts `UNHANDLED` dialog lines and fails on any
   (cert13: `SELECT_KEYWORD` 273 / 164 / 89 in mirror / cross / star, `SELECT_POSITION` about 20
   per suite, `USE_APOTHECARIES` 2). Both agents get a mirrored rule for each.
   Done: 0 unhandled in the mirror suite of the next approved run. **12-05:** the three are
@@ -1170,6 +1172,13 @@ cards, option switches), with the mechanic counted in both engines.
 - [ ] **R3.8 The "options" suite joins `cert_chain`**, at about 1,000 games. The census is
   regenerated from the next approved run. Done: every zero left in the census is Java-proved
   (R1.3).
+  **12-08 evening, the suite exists:** `cert_chain.ps1 -suites options` runs
+  `options_gate.py --n 10` over its 107 cells (36 single options plus overtime, the inducement
+  options usePredefinedInducements / forceTreasuryToPettyCash / allowStarOnBothTeams /
+  allowStaffOnBothTeams, and the overtime + golden goal set; `OPTION_SETS` for multi-option
+  cells; `--list` prints the cells) = 1,070 games, resumable; `cert_tally.py` tallies it
+  ("option", expected count from `--list`). Checked on one cell, run and resumed. Not yet run:
+  the first run needs the user's word.
 
 ## R4 — Editions as Java dispatches them
 

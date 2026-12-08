@@ -57,7 +57,26 @@ OPTIONS = [
     ("pettyCashAffectsTv", "true", None),
     ("inducements", "false", None),
     ("wizardAvailable", "false", None),
+    # R3.6c / R3.4f, joined to the options suite in R3.8.
+    ("overtime", "true", None),
+    ("usePredefinedInducements", "true", None),
+    ("forceTreasuryToPettyCash", "true", None),
+    ("allowStarOnBothTeams", "true", None),
+    ("allowStaffOnBothTeams", "true", None),
 ]
+
+# Cells that set several options at once: (label, "name=value,name=value", skill or None).
+OPTION_SETS = [
+    ("overtime+overtimeGoldenGoal", "overtime=true,overtimeGoldenGoal=true", None),
+]
+
+
+def cells(options, option_sets):
+    """Every cell as (tag, FFB_GAME_OPTIONS value, skill, root-directory stem)."""
+    for name, value, skill in options:
+        yield f"{name}={value}", f"{name}={value}", skill, f"{name}_{value}"
+    for label, assignments, skill in option_sets:
+        yield label, assignments, skill, label.replace("+", "_")
 
 
 ROSTERS = os.path.join(HERE, "..", "data", "rosters")
@@ -83,38 +102,56 @@ def squad_for(edition, skill):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--exe", required=True)
-    ap.add_argument("--jar", required=True)
-    ap.add_argument("--root", required=True)
+    ap.add_argument("--exe")
+    ap.add_argument("--jar")
+    ap.add_argument("--root")
     ap.add_argument("--only", default="")
     ap.add_argument("--editions", default="bb2016,bb2020,bb2025")
     ap.add_argument("--n", default="5")
     ap.add_argument("--extra", default="", help="passed to gate.py --extra (e.g. \"--coverage-bias 1\")")
     ap.add_argument("--set", default="", help="option list replacing OPTIONS: name=value:skill,...")
+    ap.add_argument("--list", action="store_true",
+                    help="print the cells that would run (and the count) without running them")
     a = ap.parse_args()
-    options = OPTIONS
+    options, option_sets = OPTIONS, OPTION_SETS
     if a.set:
-        options = []
+        options, option_sets = [], []
         for entry in a.set.split(","):
             nv, _, skill = entry.partition(":")
             name, _, value = nv.partition("=")
             options.append((name, value, skill or None))
     only = {s for s in a.only.split(",") if s}
-    os.makedirs(a.root, exist_ok=True)
+    if not a.list and not (a.exe and a.jar and a.root):
+        ap.error("--exe, --jar and --root are required unless --list")
+    if not a.list:
+        os.makedirs(a.root, exist_ok=True)
     lines = []
-    for name, value, skill in options:
-        if only and name not in only:
+    runnable = 0
+    for tag_name, assignments, skill, stem in cells(options, option_sets):
+        if only and tag_name.split("=")[0] not in only:
             continue
         for ed in a.editions.split(","):
             squad = squad_for(ed, skill)
-            tag = f"{name}={value} {ed}"
+            tag = f"{tag_name} {ed}"
             if squad is None:
                 lines.append(f"SKIP {tag} (no {ed} squad fields {skill})")
                 print(lines[-1], flush=True)
                 continue
+            runnable += 1
+            if a.list:
+                print(f"CELL {tag} {squad}")
+                continue
             env = dict(os.environ)
-            env["FFB_GAME_OPTIONS"] = f"{name}={value}"
-            root = os.path.join(a.root, f"{name}_{value}_{ed}")
+            env["FFB_GAME_OPTIONS"] = assignments
+            root = os.path.join(a.root, f"{stem}_{ed}")
+            # Resumable: a cell already judged in an earlier, interrupted run is kept.
+            done = next((l for l in (open(os.path.join(a.root, "summary.txt"), encoding="utf-8").read().splitlines()
+                                     if os.path.exists(os.path.join(a.root, "summary.txt")) else [])
+                         if l.startswith(f"{tag} {squad}: ") and "PARITY:" in l), None)
+            if done:
+                lines.append(done)
+                print(done, flush=True)
+                continue
             cmd = [sys.executable, "-I", os.path.join(HERE, "gate.py"), "--exe", a.exe, "--root", root,
                    "--mask", "0x1F", "--n", a.n]
             if a.extra:
@@ -124,6 +161,12 @@ def main():
             verdict = next((l for l in p.stdout.splitlines() if l.startswith(("ok ", "RED "))), p.stdout.strip()[-200:])
             lines.append(f"{tag} {squad}: {verdict.strip()}")
             print(lines[-1], flush=True)
+            # Written after every cell so an interrupted run resumes (and cert_tally can read it live).
+            with open(os.path.join(a.root, "summary.txt"), "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+    if a.list:
+        print(f"CELLS {runnable}")
+        return
     with open(os.path.join(a.root, "summary.txt"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
 
