@@ -467,7 +467,9 @@ always run the test and parity runs correctly and fast in the future").
 
 ## R1 — Measure
 
-- [ ] **R1.1 One census.** From the logs of the next suite run the user approves (no run of its
+- [x] **R1.1 One census.** (closed 12-08: `docs/COVERAGE_CENSUS.md` from cert20's five view
+  roots, frozen `20dc5c4be`, 8,684 games: bb2016 1,798, bb2020 3,360, bb2025 3,526; report kinds
+  produced 62 / 102 / 103 of Java's 162, StepIds 110 / 159 / 163, unhandled prompts 0.) From the logs of the next suite run the user approves (no run of its
   own), generate `docs/COVERAGE_CENSUS.md`: report kinds, GameEvent kinds, StepIds, player actions, ModelChange kinds, dialogs, client
   commands, skills fired; per edition; both engines; with counts. It replaces the stale
   inventories and Q3.10. Known start (cert13 and older): 33 of 164 report kinds never produced
