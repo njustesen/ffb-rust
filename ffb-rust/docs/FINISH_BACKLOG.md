@@ -361,7 +361,12 @@ always run the test and parity runs correctly and fast in the future").
   (`runner.rs` T2 arm, `pick_t2_activation` + EndTurn) logs the turn boundary as `EndTurn` with
   the post-EndTurn hash. Port Java's tier-2 recording (pick, action draw incl. the
   `isHandledActingAction` / foul-target skips, label, hash) into the Rust T2 arm. Tier 2 is in
-  no suite.
+  no suite. Measured 12-08 (seed 1062848): the game states agree (Rust's post-EndTurn hashes
+  run in Java's sequence 56f08e1d…, 21674b01…), but Java logs a VARYING number of picks per
+  turn before its EndTurn (away turn 1: four `Activate(..,MOVE)` steps on the same pre-hash,
+  then home), Rust one `EndTurn` step. First read why Java's tier 2 picks more than once per
+  turn (the phase-2 deselect sets justDeselected, which should end the turn at the next phase
+  1), then port that loop and its decisionRng draws.
 
 ## R0 — Close what is running
 
