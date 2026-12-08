@@ -40,6 +40,9 @@ R4.6's DeferredCommandFactory `todo!()`s. **Next: cert20 frozen from the head (f
 cross and views, when the user says go)**; then GUI audit item 5 (the declare-then-use-skill
 specials), R5.5b5d's rest, R4.6's server `todo!()`s (DB, entropy, admin), R5.1, R5.10, R6.1,
 R3.8, R8.1.
+**Partial cert20** (frozen head `20dc5c4be` = all of the above; `D:/ffb_star/bin/*cert20*`,
+launcher `D:/ffb_scratch/cert18/cert20_chain.cmd`), 06:53-07:04: **mirror 330 / 330, skill
+116 / 116, 0 red** (fresh seeds). Owed for a full cert20: star, cross and the three views.
 
 **Current state, 2026-12-08 04:40 (supersedes the dated paragraphs below it, kept as history):**
 - **cert18** (frozen at `50706ee0f`, persistent-JVM fast mode): game suites all green (mirror
