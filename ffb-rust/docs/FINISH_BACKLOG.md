@@ -1611,6 +1611,24 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     FumbblGameChecked go to `log::`. (d6) DB: DbConnectionManager keep-alive / mariadb dialect /
     commit-on-close, DbInitializer team setups no-op, statement classes without the
     DbUpdateStatement trait, DbUserSettingsQuery `execute(coach, Map)`, DATETIME read as UTC.
+    **(e) server net (26) and requests (21)**, same method. Fixed with tests: **a joined session's
+    last ping was 0** (the timeout task could close it before its first ping; now the join time,
+    both session managers), coach names compare case-sensitively, the ReplayLoaded internal id
+    (`internalServerReplayGameLoaded`), UploadResults takes the last `<result>` line, LoadReplay
+    LOAD_GAME without a backup sends REPLAY_UNAVAILABLE. 13 marked ✓. **Open, sub-items:** (e1)
+    ServerCommunication: no game / replay shutdown ("This match has entered an invalid state...")
+    when a handler fails; handler-then-`handleByState` order (internal commands never reach the
+    game state); the `send*` family lives in handlers / server_game_sync (unreviewed there).
+    (e2) internal commands have no JSON (toJsonValue / initFrom), so the debug log lacks them.
+    (e3) CommandSocket decodes without the game's rules, no 64 KiB text limit; FileServlet has no
+    `..` guard / content type; ServerGameTimeTask's whistle; DbKeepAlive without a pool.
+    (e4) requests: I/O errors are swallowed (`.ok().flatten()`) or end the request where Java's
+    processor retries every second; non-2xx bodies are errors; Update / Upload / PasswordChallenge
+    / Remove do not run on the processor; UploadResults sends the report after Save / Remove and
+    on failure; LoadTeam builds the full team at once (no skeleton + XML); ForGameVersion lacks
+    the replay auto-marking cache and `updateSearchMode`; CheckAuthorization's wrong-password
+    message (client ignores it); FumbblGameState.toXml; processor DEBUG lines; UploadTalk body
+    charset (ISO-8859-1 in Java).
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping

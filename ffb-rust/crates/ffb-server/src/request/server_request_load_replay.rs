@@ -114,9 +114,17 @@ pub struct QueuedServerRequestLoadReplay {
     game_cache: Arc<Mutex<GameCache>>,
     dispatch_tx: mpsc::UnboundedSender<ReceivedCommand>,
     session_id: SessionId,
+    /// `server.getCommunication()` for the LOAD_GAME-not-found status (Java :79-81).
+    session_manager: Option<Arc<Mutex<crate::net::session_manager::SessionManager>>>,
 }
 
 impl QueuedServerRequestLoadReplay {
+    /// The session manager that carries Java's `sendStatus(session, REPLAY_UNAVAILABLE, "")`.
+    pub fn with_session_manager(mut self, session_manager: Arc<Mutex<crate::net::session_manager::SessionManager>>) -> Self {
+        self.session_manager = Some(session_manager);
+        self
+    }
+
     pub fn new(
         request: ServerRequestLoadReplay,
         client: Arc<dyn HttpClient + Send + Sync>,
@@ -132,6 +140,7 @@ impl QueuedServerRequestLoadReplay {
             game_cache,
             dispatch_tx,
             session_id,
+            session_manager: None,
         }
     }
 }
@@ -181,7 +190,12 @@ impl ServerRequest for QueuedServerRequestLoadReplay {
                     self.session_id,
                 ));
             }
-            // else: Java sends ServerStatus.REPLAY_UNAVAILABLE — see this struct's doc comment.
+            // Java :80-81 `sendStatus(getSession(), ServerStatus.REPLAY_UNAVAILABLE, "")`.
+            else if let Some(sm) = &self.session_manager {
+                let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
+                    ffb_model::enums::ServerStatus::ReplayUnavailable, String::new());
+                sm.lock().unwrap().send_to(self.session_id, &status.to_json_value().to_string());
+            }
             return Ok(());
         }
 
@@ -282,6 +296,25 @@ mod tests {
     fn backup_game_json() -> String {
         ffb_engine::step::driver::DriverGameState::new(team("home"), team("away"), ffb_model::enums::Rules::Bb2025, 1)
             .to_json_value().to_string()
+    }
+
+    /// Java ServerRequestLoadReplay :79-81: LOAD_GAME with no backup tells the session
+    /// REPLAY_UNAVAILABLE.
+    #[test]
+    fn queued_load_game_without_a_backup_reports_replay_unavailable() {
+        let client: Arc<dyn HttpClient + Send + Sync> = Arc::new(MockHttpClient { response: Ok(String::new()) });
+        let game_cache = Arc::new(Mutex::new(GameCache::new()));
+        let (dispatch_tx, _dispatch_rx) = mpsc::unbounded_channel();
+        let sm = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        sm.lock().unwrap().register_socket(7, tx);
+        let request = ServerRequestLoadReplay::new(42, 0, ServerRequestLoadReplay::LOAD_GAME, String::new(), "c".into());
+        let queued = QueuedServerRequestLoadReplay::new(
+            request, client, "http://backup/load/$1", Arc::clone(&game_cache), dispatch_tx, 7,
+        ).with_session_manager(sm);
+        queued.process().unwrap();
+        let sent = rx.try_recv().expect("a status");
+        assert!(sent.contains("serverStatus") && sent.contains("Replay Unavailable"), "{sent}");
     }
 
     #[test]

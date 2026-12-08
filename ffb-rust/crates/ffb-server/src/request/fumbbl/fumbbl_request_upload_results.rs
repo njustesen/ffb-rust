@@ -59,16 +59,23 @@ impl FumbblRequestUploadResults {
             log.log_flag(IServerLogLevel::DEBUG, game_id, DebugLog::FUMBBL_RESPONSE, &response_xml);
         }
         if !response_xml.is_empty() {
-            if let Some(result) = super::util_fumbbl_request::UtilFumbblRequest::extract_xml_tag_first(&response_xml, "result") {
+            self.read_response(&response_xml);
+        }
+        Ok(())
+    }
+
+    /// Java :66-79: line by line, each line's first `<result>` / `<description>` match is taken,
+    /// so the last matching line wins.
+    fn read_response(&mut self, response_xml: &str) {
+        use super::util_fumbbl_request::UtilFumbblRequest;
+        for line in response_xml.lines() {
+            if let Some(result) = UtilFumbblRequest::extract_xml_tag_first(line, "result") {
                 self.upload_successful = result.eq_ignore_ascii_case("success");
             }
-            if let Some(description) =
-                super::util_fumbbl_request::UtilFumbblRequest::extract_xml_tag_first(&response_xml, "description")
-            {
+            if let Some(description) = UtilFumbblRequest::extract_xml_tag_first(line, "description") {
                 self.upload_status = description;
             }
         }
-        Ok(())
     }
 }
 
@@ -81,6 +88,15 @@ impl Default for FumbblRequestUploadResults {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java FumbblRequestUploadResults :66-79: the last `<result>` / `<description>` line wins.
+    #[test]
+    fn the_last_result_line_wins() {
+        let mut r = FumbblRequestUploadResults::new();
+        r.read_response("<result>failure</result>\n<description>first</description>\n<result>success</result>\n<description>last</description>");
+        assert!(r.upload_successful);
+        assert_eq!(r.upload_status, "last");
+    }
     use crate::request::fumbbl::util_fumbbl_request::MockHttpClient;
 
     fn game() -> ffb_model::model::game::Game {

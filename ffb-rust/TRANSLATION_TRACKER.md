@@ -2010,18 +2010,18 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/net/commands/InternalServerCommandAddLoadedTeam.java` | `ffb-server` | `src/net/commands/internal_server_command_add_loaded_team.rs` | ~ |  |
 | `server/net/commands/InternalServerCommandApplyAutomatedPlayerMarkings.java` | `ffb-server` | `src/net/commands/internal_server_command_apply_automated_player_markings.rs` | ~ |  |
 | `server/net/commands/InternalServerCommandCalculateAutomaticPlayerMarkings.java` | `ffb-server` | `src/net/commands/internal_server_command_calculate_automatic_player_markings.rs` | ~ |  |
-| `server/net/commands/InternalServerCommandClearCache.java` | `ffb-server` | `src/net/commands/internal_server_command_clear_cache.rs` | ~ |  |
-| `server/net/commands/InternalServerCommandCloseGame.java` | `ffb-server` | `src/net/commands/internal_server_command_close_game.rs` | ~ |  |
+| `server/net/commands/InternalServerCommandClearCache.java` | `ffb-server` | `src/net/commands/internal_server_command_clear_cache.rs` | ✓ |  |
+| `server/net/commands/InternalServerCommandCloseGame.java` | `ffb-server` | `src/net/commands/internal_server_command_close_game.rs` | ✓ |  |
 | `server/net/commands/InternalServerCommandDeleteGame.java` | `ffb-server` | `src/net/commands/internal_server_command_delete_game.rs` | ~ |  |
-| `server/net/commands/InternalServerCommandFumbblGameChecked.java` | `ffb-server` | `src/net/commands/internal_server_command_fumbbl_game_checked.rs` | ~ |  |
-| `server/net/commands/InternalServerCommandFumbblGameCreated.java` | `ffb-server` | `src/net/commands/internal_server_command_fumbbl_game_created.rs` | ~ |  |
+| `server/net/commands/InternalServerCommandFumbblGameChecked.java` | `ffb-server` | `src/net/commands/internal_server_command_fumbbl_game_checked.rs` | ✓ |  |
+| `server/net/commands/InternalServerCommandFumbblGameCreated.java` | `ffb-server` | `src/net/commands/internal_server_command_fumbbl_game_created.rs` | ✓ |  |
 | `server/net/commands/InternalServerCommandFumbblTeamLoaded.java` | `ffb-server` | `src/net/commands/internal_server_command_fumbbl_team_loaded.rs` | ~ |  |
 | `server/net/commands/InternalServerCommandJoinApproved.java` | `ffb-server` | `src/net/commands/internal_server_command_join_approved.rs` | ~ |  |
 | `server/net/commands/InternalServerCommandReplayLoaded.java` | `ffb-server` | `src/net/commands/internal_server_command_replay_loaded.rs` | ~ |  |
 | `server/net/commands/InternalServerCommandScheduleGame.java` | `ffb-server` | `src/net/commands/internal_server_command_schedule_game.rs` | ~ |  |
-| `server/net/commands/InternalServerCommandSocketClosed.java` | `ffb-server` | `src/net/commands/internal_server_command_socket_closed.rs` | ~ |  |
+| `server/net/commands/InternalServerCommandSocketClosed.java` | `ffb-server` | `src/net/commands/internal_server_command_socket_closed.rs` | ✓ |  |
 | `server/net/commands/InternalServerCommandUploadGame.java` | `ffb-server` | `src/net/commands/internal_server_command_upload_game.rs` | ~ |  |
-| `server/net/CommandServlet.java` | `ffb-server` | `src/net/command_servlet.rs` | ~ |  |
+| `server/net/CommandServlet.java` | `ffb-server` | `src/net/command_servlet.rs` | ✓ |  |
 | `server/net/CommandSocket.java` | `ffb-server` | `src/net/command_socket.rs` | ~ |  |
 | `server/net/FileServlet.java` | `ffb-server` | `src/net/file_servlet.rs` | ~ |  |
 | `server/net/ReceivedCommand.java` | `ffb-server` | `src/net/received_command.rs` | ~ |  |
@@ -2029,9 +2029,9 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/net/ServerCommunication.java` | `ffb-server` | `src/net/server_communication.rs` | ~ |  |
 | `server/net/ServerDbKeepAliveTask.java` | `ffb-server` | `src/net/server_db_keep_alive_task.rs` | ~ |  |
 | `server/net/ServerGameTimeTask.java` | `ffb-server` | `src/net/server_game_time_task.rs` | ~ |  |
-| `server/net/ServerNetworkEntropyTask.java` | `ffb-server` | `src/net/server_network_entropy_task.rs` | ~ |  |
-| `server/net/SessionManager.java` | `ffb-server` | `src/net/session_manager.rs` | ~ |  |
-| `server/net/SessionTimeoutTask.java` | `ffb-server` | `src/net/session_timeout_task.rs` | ~ |  |
+| `server/net/ServerNetworkEntropyTask.java` | `ffb-server` | `src/net/server_network_entropy_task.rs` | ✓ |  |
+| `server/net/SessionManager.java` | `ffb-server` | `src/net/session_manager.rs` | ✓ |  |
+| `server/net/SessionTimeoutTask.java` | `ffb-server` | `src/net/session_timeout_task.rs` | ✓ |  |
 
 ### server/request/ (21 files)
 
@@ -2040,21 +2040,21 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/request/fumbbl/AbstractFumbblRequestLoadPlayerMarkings.java` | `ffb-server` | `src/request/fumbbl/abstract_fumbbl_request_load_player_markings.rs` | ~ |  |
 | `server/request/fumbbl/FumbblGameState.java` | `ffb-server` | `src/request/fumbbl/fumbbl_game_state.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestCheckAuthorization.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_check_authorization.rs` | ~ |  |
-| `server/request/fumbbl/FumbblRequestCheckGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_check_gamestate.rs` | ~ |  |
+| `server/request/fumbbl/FumbblRequestCheckGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_check_gamestate.rs` | ✓ |  |
 | `server/request/fumbbl/FumbblRequestCreateGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_create_gamestate.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestLoadPlayerMarkings.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_player_markings.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestLoadPlayerMarkingsForGameVersion.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_player_markings_for_game_version.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestLoadTeam.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_team.rs` | ~ |  |
-| `server/request/fumbbl/FumbblRequestLoadTeamList.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_team_list.rs` | ~ |  |
+| `server/request/fumbbl/FumbblRequestLoadTeamList.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_team_list.rs` | ✓ |  |
 | `server/request/fumbbl/FumbblRequestPasswordChallenge.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_password_challenge.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestRemoveGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_remove_gamestate.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestResumeGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_resume_gamestate.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestUpdateGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_update_gamestate.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestUploadResults.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_upload_results.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestUploadTalk.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_upload_talk.rs` | ~ |  |
-| `server/request/fumbbl/FumbblResult.java` | `ffb-server` | `src/request/fumbbl/fumbbl_result.rs` | ~ |  |
+| `server/request/fumbbl/FumbblResult.java` | `ffb-server` | `src/request/fumbbl/fumbbl_result.rs` | ✓ |  |
 | `server/request/fumbbl/UtilFumbblRequest.java` | `ffb-server` | `src/request/fumbbl/util_fumbbl_request.rs` | ~ |  |
-| `server/request/ServerRequest.java` | `ffb-server` | `src/request/server_request.rs` | ~ |  |
+| `server/request/ServerRequest.java` | `ffb-server` | `src/request/server_request.rs` | ✓ |  |
 | `server/request/ServerRequestLoadReplay.java` | `ffb-server` | `src/request/server_request_load_replay.rs` | ~ |  |
 | `server/request/ServerRequestProcessor.java` | `ffb-server` | `src/request/server_request_processor.rs` | ~ |  |
 | `server/request/ServerRequestSaveReplay.java` | `ffb-server` | `src/request/server_request_save_replay.rs` | ~ |  |

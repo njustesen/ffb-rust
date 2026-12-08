@@ -150,7 +150,7 @@ impl ServerCommandHandlerReplay {
                     Arc::clone(&self.game_cache),
                     self.dispatch_tx.clone(),
                     session_id,
-                );
+                ).with_session_manager(Arc::clone(&self.session_manager));
                 self.request_processor.lock().unwrap().add(Box::new(queued));
             }
         }
