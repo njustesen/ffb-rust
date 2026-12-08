@@ -701,6 +701,7 @@ name = "ffb-protocol"
 version = "0.1.0"
 dependencies = [
  "ffb-model",
+ "log",
  "serde",
  "serde_json",
  "thiserror 1.0.69",

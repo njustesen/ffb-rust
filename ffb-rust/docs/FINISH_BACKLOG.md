@@ -1623,6 +1623,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   (`server_command_handler_factory.rs:1449`): SetBlockTargetSelection,
   UnsetBlockTargetSelection, ThrowKeg, UseFumblerooskie, UseTeamMatesWisdom, SkillSelection (Q4.2:
   two-command declarations). A server test names each decoded command (about 42 have none).
+  **12-08 evening, the client half from the real Java client:** `FFB_CAPTURE_CLIENT_JSON=<file>`
+  makes the server append each client command's JSON as the Java client sent it; two gui_check
+  games gave 2,530 commands of 25 kinds, of which `ffb-protocol/src/commands/
+  java_client_command_fixtures.jsonl` keeps 50 (up to 3 per kind; join and password challenge
+  left out). Test `java_client_commands_decode_and_encode_back_unchanged`: decode, encode, equal
+  JSON. It found two things: (1) **a GUI bug** -- `clientBuyInducements` read and wrote the
+  inducement set through serde's snake_case derive, so Java's `inducementArray` was never read and
+  a GUI coach's bought inducements were lost; now InducementSet's Java codec (BB2025, the
+  server's edition), test `the_java_inducement_set_json_is_read`; (2) four commands omitted keys
+  Java writes as null (acting player's playerId / playerAction, move's ballAndChainReRollSetting,
+  use re-roll's reRolledAction / reRollSource, use skill's skill / playerId / reRolledAction);
+  now written as Java does. 50 / 50 equal. Left for R5.1: the server commands (need the Java
+  server's output) and the client kinds AiMain never sends.
   12-07: 30 of the 56 decode arms had no test naming them; all 30 now do
   (`decode_carries_the_fields_java_steps_read`, `decode_player_choice_by_mode`). Found on the way: since R5.6a the factory's processor runs, so the
   factory test that read `queue_len()` after a markings request raced the worker (one red
@@ -1637,7 +1650,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     CLIENT_SYNCHRONOUS_MULTI_BLOCK, Java as Rust), so parity is unaffected. Tests from
     FieldModel.java:137-159 and StepInitSelecting :514-525, and the step gate.
     UseFumblerooskie and SkillSelection (as clientPrayerSelection) decode already.
-  - [ ] **R5.1b ThrowKeg and UseTeamMatesWisdom** are the second half of a two-command
+  - [x] **R5.1b ThrowKeg and UseTeamMatesWisdom** (closed 12-08: keg 12-07, Wisdom with GUI
+    audit item 5's parking StepInitSelecting, `66f52f80a`) are the second half of a two-command
     declaration (CLIENT_ACTING_PLAYER, then the command; StepInitSelecting :425-434). The
     engine folds the pair into one `ActivatePlayer` and treats a target-less THROW_KEG
     declaration as a deselect (to match the harness, which never declares without a target).

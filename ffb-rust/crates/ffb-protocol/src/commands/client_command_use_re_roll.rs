@@ -30,12 +30,9 @@ impl ClientCommandUseReRoll {
     pub fn to_json_value(&self) -> serde_json::Value {
         let base = ClientCommand { entropy: self.entropy };
         let mut map = base.base_json_fields(self.get_id());
-        if let Some(action) = &self.re_rolled_action {
-            map.insert("reRolledAction".to_string(), serde_json::json!(action));
-        }
-        if let Some(source) = &self.re_roll_source {
-            map.insert("reRollSource".to_string(), serde_json::json!(source));
-        }
+        // Java writes both keys, null when unset (a declined re-roll: `"reRollSource":null`).
+        map.insert("reRolledAction".to_string(), serde_json::json!(self.re_rolled_action));
+        map.insert("reRollSource".to_string(), serde_json::json!(self.re_roll_source));
         serde_json::Value::Object(map)
     }
 

@@ -219,6 +219,16 @@ async fn handle_connection(mut socket: WebSocket, state: AppState) {
                     }
                     Some(AnyNetCommand::Client(cmd)) => {
                         log::debug!("session {} <- {:?}", session_id, ffb_protocol::net_command::NetCommand::get_id(&cmd));
+                        // R5.1: FFB_CAPTURE_CLIENT_JSON=<file> appends each client command's JSON
+                        // as the Java client sent it (decompressed), one per line -- the source
+                        // of `ffb-protocol`'s Java client-command fixtures. Off unless set.
+                        if let Some(path) = std::env::var_os("FFB_CAPTURE_CLIENT_JSON") {
+                            let json = if state.command_compression { decompress_from_utf16(&text) } else { Some(text.clone()) };
+                            if let (Some(json), Ok(mut f)) = (json, std::fs::OpenOptions::new().create(true).append(true).open(path)) {
+                                use std::io::Write;
+                                let _ = writeln!(f, "{json}");
+                            }
+                        }
                         let _ = state.dispatch_tx.send(ReceivedCommand::new(cmd, session_id));
                     }
                     Some(AnyNetCommand::Server(_)) => {

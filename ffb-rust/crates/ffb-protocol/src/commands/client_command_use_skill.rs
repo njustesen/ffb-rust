@@ -32,16 +32,11 @@ impl ClientCommandUseSkill {
     pub fn to_json_value(&self) -> serde_json::Value {
         let base = ClientCommand { entropy: self.entropy };
         let mut map = base.base_json_fields(self.get_id());
-        if let Some(skill) = &self.skill_name {
-            map.insert("skill".to_string(), serde_json::json!(skill));
-        }
+        // Java writes every key, null for a null field (`"reRolledAction":null` on a plain skill use).
+        map.insert("skill".to_string(), serde_json::json!(self.skill_name));
         map.insert("skillUsed".to_string(), serde_json::json!(self.skill_used));
-        if let Some(player_id) = &self.player_id {
-            map.insert("playerId".to_string(), serde_json::json!(player_id));
-        }
-        if let Some(re_rolled_action) = &self.re_rolled_action {
-            map.insert("reRolledAction".to_string(), serde_json::json!(re_rolled_action.get_name()));
-        }
+        map.insert("playerId".to_string(), serde_json::json!(self.player_id));
+        map.insert("reRolledAction".to_string(), serde_json::json!(self.re_rolled_action.as_ref().map(|a| a.get_name())));
         map.insert("skillNeverUse".to_string(), serde_json::json!(self.never_use));
         serde_json::Value::Object(map)
     }

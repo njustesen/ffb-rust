@@ -34,12 +34,10 @@ impl ClientCommandActingPlayer {
     pub fn to_json_value(&self) -> serde_json::Value {
         let base = ClientCommand { entropy: self.entropy };
         let mut map = base.base_json_fields(self.get_id());
-        if let Some(player_id) = &self.player_id {
-            map.insert("playerId".to_string(), serde_json::json!(player_id));
-        }
-        if let Some(player_action) = self.player_action {
-            map.insert("playerAction".to_string(), serde_json::json!(player_action.name()));
-        }
+        // Java `IJsonOption.X.addTo` writes the key with JSON null for a null field (the Java
+        // client's own CLIENT_ACTING_PLAYER deselect: `"playerId":null,"playerAction":null`).
+        map.insert("playerId".to_string(), serde_json::json!(self.player_id));
+        map.insert("playerAction".to_string(), serde_json::json!(self.player_action.map(|a| a.name())));
         // IJsonOption.JUMPING wire key is "leaping" (Java naming mismatch, verified in IJsonOption.java).
         map.insert("leaping".to_string(), serde_json::json!(self.jumping));
         serde_json::Value::Object(map)

@@ -54,9 +54,8 @@ impl ClientCommandMove {
             "coordinatesTo".to_string(),
             serde_json::Value::Array(self.coordinates_to.iter().map(|c| c.to_json_value()).collect()),
         );
-        if let Some(setting) = &self.ball_and_chain_rr_setting {
-            map.insert("ballAndChainReRollSetting".to_string(), serde_json::json!(setting));
-        }
+        // Java writes the key with null when no setting is chosen (the client's every move).
+        map.insert("ballAndChainReRollSetting".to_string(), serde_json::json!(self.ball_and_chain_rr_setting));
         serde_json::Value::Object(map)
     }
 

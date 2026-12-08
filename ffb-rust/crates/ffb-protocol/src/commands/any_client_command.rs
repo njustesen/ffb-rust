@@ -533,6 +533,29 @@ impl AnyClientCommand {
 mod tests {
     use super::*;
 
+    /// R5.1: the JSON the unmodified Java client sent the Rust server in two gui_check games
+    /// (`FFB_CAPTURE_CLIENT_JSON`, up to three distinct samples per kind; join and password
+    /// challenge left out), decoded and encoded back. Each must come out as the Java client wrote
+    /// it: same keys, same values (null kept as null).
+    #[test]
+    fn java_client_commands_decode_and_encode_back_unchanged() {
+        let mut differ = Vec::new();
+        let mut n = 0;
+        for line in include_str!("java_client_command_fixtures.jsonl").lines().filter(|l| !l.trim().is_empty()) {
+            let java: serde_json::Value = serde_json::from_str(line).unwrap();
+            let id = NetCommandId::from_name(java["netCommandId"].as_str().unwrap())
+                .unwrap_or_else(|| panic!("unknown id in {line}"));
+            let cmd = AnyClientCommand::from_json(id, &java).unwrap_or_else(|| panic!("no decode for {line}"));
+            let rust = cmd.to_json_value();
+            n += 1;
+            if rust != java {
+                differ.push(format!("java {java}\nrust {rust}"));
+            }
+        }
+        assert!(n >= 50, "{n} fixtures");
+        assert!(differ.is_empty(), "{} of {n} differ:\n{}", differ.len(), differ.join("\n"));
+    }
+
     #[test]
     fn get_id_matches_wrapped_variant() {
         let cmd = AnyClientCommand::ClientEndTurn(ClientCommandEndTurn::new());

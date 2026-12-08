@@ -72,10 +72,13 @@ impl ClientCommandBuyInducements {
         if let Some(team_id) = &self.team_id {
             map.insert("teamId".to_string(), serde_json::json!(team_id));
         }
+        // Java `IJsonOption.INDUCEMENT_SET.addTo(jsonObject, fInducementSet.toJsonValue())`:
+        // InducementSet's own JSON (`inducementArray`, `cardsAvailable`, ...). The server is
+        // BB2025 only (decision 2026-12-02), which names the prayers.
         if let Some(inducement_set) = &self.inducement_set {
             map.insert(
                 "inducementSet".to_string(),
-                serde_json::to_value(inducement_set).unwrap_or(serde_json::Value::Null),
+                inducement_set.to_json_value(ffb_model::enums::Rules::Bb2025).unwrap_or(serde_json::Value::Null),
             );
         }
         map.insert(
@@ -98,10 +101,15 @@ impl ClientCommandBuyInducements {
         let team_id = json.get("teamId").and_then(|v| v.as_str()).map(|s| s.to_string());
         // Java: `fInducementSet = new InducementSet();` unconditionally, then
         // `fInducementSet.initFrom(source, inducementSetObject)` only `if (inducementSetObject != null)`.
+        // `initFrom` reads Java's keys (`inducementArray` of {inducementType, value, uses, ...},
+        // the card names, `starPlayerPositionIds`, `prayers`); it was serde's derive, whose
+        // snake_case keys never matched, so a GUI coach's bought inducements were dropped. The
+        // server is BB2025 only. An element Java would turn into null stops the read there.
         let mut inducement_set = InducementSet::new();
         if let Some(v) = json.get("inducementSet").filter(|v| !v.is_null()) {
-            if let Ok(parsed) = serde_json::from_value::<InducementSet>(v.clone()) {
-                inducement_set = parsed;
+            let options = ffb_model::model::game_options::GameOptions::new();
+            if let Err(e) = inducement_set.init_from(ffb_model::enums::Rules::Bb2025, &options, v) {
+                log::warn!("clientBuyInducements: inducementSet not fully read: {e}");
             }
         }
         let inducement_set = Some(inducement_set);
@@ -199,10 +207,30 @@ mod tests {
         assert_eq!(json["teamId"], "team_home");
     }
 
+    /// R5.1 (found by the Java client fixtures): Java's InducementSet JSON (`inducementArray` of
+    /// {inducementType, value, uses}, InducementSet.toJsonValue / initFrom) is what the GUI sends;
+    /// serde's snake_case derive never read it, so a GUI coach's bought inducements were lost.
+    #[test]
+    fn the_java_inducement_set_json_is_read() {
+        let java = serde_json::json!({
+            "netCommandId": "clientBuyInducements", "teamId": "teamHuman",
+            "inducementSet": {"inducementArray": [{"inducementType": "bribes", "value": 2, "uses": 0}],
+                              "cardsAvailable": [], "cardsActive": [], "cardsDeactivated": [], "prayers": []},
+            "starPlayerPositionIds": [], "availableGold": 0, "mercenaryPositionIds": [],
+            "mercenarySkills": [], "staffPositionIds": []});
+        let cmd = ClientCommandBuyInducements::from_json(&java);
+        let bought = cmd.get_inducement_set().unwrap().get_inducements();
+        assert_eq!(bought.iter().map(|i| (i.type_id.as_str(), i.value)).collect::<Vec<_>>(), vec![("bribes", 2)]);
+        assert_eq!(cmd.to_json_value()["inducementSet"], java["inducementSet"]);
+    }
+
     #[test]
     fn round_trip_with_populated_data() {
+        // The server is BB2025 only, which has no cards; an inducement stands for the set.
         let mut inducement_set = InducementSet::new();
-        inducement_set.add_available_card("Chop Block");
+        let mut bribes = ffb_model::inducement::inducement::Inducement::default();
+        bribes.init_from(ffb_model::enums::Rules::Bb2025, &serde_json::json!({"inducementType": "bribes", "value": 1})).unwrap();
+        inducement_set.add_inducement(bribes);
         let cmd = ClientCommandBuyInducements {
             entropy: Some(7),
             team_id: Some("team_home".to_string()),
@@ -218,7 +246,7 @@ mod tests {
         assert_eq!(restored.entropy, Some(7));
         assert_eq!(restored.get_team_id(), Some("team_home"));
         assert_eq!(restored.get_available_gold(), 150000);
-        assert!(restored.get_inducement_set().unwrap().is_available("Chop Block"));
+        assert_eq!(restored.get_inducement_set().unwrap().get_inducements().len(), 1);
         assert_eq!(restored.get_star_player_position_ids(), &["pos1".to_string()]);
         assert_eq!(restored.get_mercenary_position_ids(), &["merc1".to_string()]);
         assert_eq!(restored.get_staff_position_ids(), &["staff1".to_string()]);
