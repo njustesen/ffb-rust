@@ -40,6 +40,9 @@ impl TalkHandlerSpecs {
             .filter(|&sid| !session_manager.is_session_admin(sid))
             .filter_map(|sid| session_manager.get_coach_for_session(sid).map(str::to_string))
             .collect();
+        // Java (TalkHandler.java:195, :151): `Collections.sort` (case-sensitive), then a stable
+        // sort by `compareToIgnoreCase` -- names equal ignoring case keep the case-sensitive order.
+        spectators.sort();
         spectators.sort_by_key(|s| s.to_lowercase());
 
         if spectators.is_empty() {

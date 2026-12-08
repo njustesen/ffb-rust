@@ -139,6 +139,8 @@ impl ServerCommandHandlerTalk {
             .property(ffb_engine::i_server_property::IServerProperty::SERVER_SPECTATOR_COOLDOWN)
             .filter(|v| !v.is_empty())
             .and_then(|v| v.trim().parse::<i64>().ok());
+        // Sends a handler made before it failed (Java sent them at once; the talk is then chat).
+        let mut pending: Vec<TalkSend> = Vec::new();
         if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
             let mut cooldowns = std::mem::take(&mut gs.spectator_cooldown_time);
             // The game and, once the engine runs, its dice (Java gameState.getDiceRoller()).
@@ -148,7 +150,7 @@ impl ServerCommandHandlerTalk {
             } else {
                 (gs.get_game_mut(), None)
             };
-            let handled = game.and_then(|game| {
+            let handled = game.map(|game| {
                 let mut ctx = TalkContext {
                     session_manager: &sm,
                     game_id,
@@ -164,18 +166,50 @@ impl ServerCommandHandlerTalk {
                     rng,
                     reset_step_stack: false,
                     properties,
+                    failure: None,
                 };
                 let handled = handle_talk(&self.handlers, &mut ctx, talk);
-                handled.map(|sync| (sync, ctx.sent, ctx.reset_step_stack))
+                (handled, ctx.sent, ctx.reset_step_stack)
             });
             gs.spectator_cooldown_time = cooldowns;
-            if let Some((sync_model, sent, reset_step_stack)) = handled {
+            match handled {
+                Some((Some(sync_model), sent, reset_step_stack)) => {
                 // TalkHandlerResetStateLive: the reset comes before its talk and the sync.
                 if reset_step_stack {
                     let _ = crate::admin::game_state_service::GameStateService::new().reset_step_stack(gs);
                 }
                 // The sends lock the session manager themselves (sendAddPlayer).
                 drop(sm);
+                self.deliver_talk_sends(gs, game_id, session_id, sent);
+                // Java TalkHandler.handle: `if (!requiresOnePrivilegeOf.isEmpty())
+                // UtilServerGame.syncGameModel(gameState, null, null, null)`.
+                if sync_model {
+                    crate::util::server_game_sync::sync_game(gs, &self.session_manager);
+                }
+                return;
+                }
+                Some((None, sent, _)) => pending = sent,
+                None => {}
+            }
+        }
+        let sm = if pending.is_empty() {
+            sm
+        } else {
+            drop(sm);
+            if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
+                self.deliver_talk_sends(gs, game_id, session_id, pending);
+            }
+            self.session_manager.lock().unwrap()
+        };
+
+        // Java: every talk below goes out through sendAllSessions / sendSpectatorSessions, which
+        // add it to the game log.
+        self.send_chat_talk(&gc, &sm, game_id, &coach, talk, is_home, is_away, is_admin, is_dev);
+    }
+
+    /// The handlers' sends, in order (Java's `sendPlayerTalk` / `sendTalk` / `sendSound` /
+    /// `sendAdminMessage` / `sendAddPlayer`). The session manager must not be held.
+    fn deliver_talk_sends(&self, gs: &mut crate::game_state::GameState, game_id: i64, session_id: SessionId, sent: Vec<TalkSend>) {
                 for send in sent {
                     match send {
                         TalkSend::PlayerTalk(info) => {
@@ -213,17 +247,14 @@ impl ServerCommandHandlerTalk {
                         }
                     }
                 }
-                // Java TalkHandler.handle: `if (!requiresOnePrivilegeOf.isEmpty())
-                // UtilServerGame.syncGameModel(gameState, null, null, null)`.
-                if sync_model {
-                    crate::util::server_game_sync::sync_game(gs, &self.session_manager);
-                }
-                return;
-            }
-        }
+    }
 
-        // Java: every talk below goes out through sendAllSessions / sendSpectatorSessions, which
-        // add it to the game log.
+    /// Java: the talk no handler took, as chat (`sendPlayerTalk` for a coach,
+    /// `sendSpectatorTalk` otherwise).
+    #[allow(clippy::too_many_arguments)]
+    fn send_chat_talk(&self, gc: &crate::game_cache::GameCache, sm: &crate::net::session_manager::SessionManager,
+                      game_id: i64, coach: &str, talk: &str, is_home: bool, is_away: bool, is_admin: bool, is_dev: bool) {
+        let coach = coach.to_string();
         if is_home || is_away {
             // Java: `communication.sendPlayerTalk(gameState, coach, talk)`.
             let text = talk_json(Some(&coach), &[talk.to_string()], "REGULAR");

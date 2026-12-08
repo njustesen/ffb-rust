@@ -67,6 +67,10 @@ pub struct TalkContext<'a> {
     pub reset_step_stack: bool,
     /// Java `server.getProperties()` (TalkHandlerRedeploy's RedeployHandler).
     pub properties: std::sync::Arc<HashMap<String, String>>,
+    /// A handler body threw in Java after part of its work (e.g. TalkHandlerInjuryTest's
+    /// `getName()` on the null injury, after its sendAddPlayer): `TeamCommand::run` returns it as
+    /// the failure that makes the talk chat, the sends made so far kept.
+    pub failure: Option<String>,
 }
 
 /// One concrete Java `TalkHandler`.
@@ -130,10 +134,12 @@ pub fn handlers() -> Vec<Box<dyn TalkCommand>> {
         Box::new(TeamCommand::test("/set_rerolls", 1, re_roll).without_own_sync()),
         Box::new(TeamCommand::live_identity("/set_rerolls", 1, re_roll).without_own_sync()),
         // TalkHandlerTurnTest / TalkHandlerTurnLive are separate classes, not one abstract.
-        Box::new(TeamCommand::test("/turn", 1, turn_test)),
+        // TurnTest / Weather sync themselves only on valid input (a turn >= 0, a known weather);
+        // the Live forms need a privilege, so Java's template syncs them anyway.
+        Box::new(TeamCommand::test_ctx("/turn", 1, turn_test).without_own_sync()),
         Box::new(TeamCommand::live_per_team("/turn", 1, turn_live)),
-        Box::new(TeamCommand::test("/weather", 1, weather)),
-        Box::new(TeamCommand::live_identity("/weather", 1, weather)),
+        Box::new(TeamCommand::test_ctx("/weather", 1, weather).without_own_sync()),
+        Box::new(TeamCommand::live_identity_ctx("/weather", 1, weather).without_own_sync()),
         Box::new(TeamCommand::test("/action_used", 2, used_actions).without_own_sync()),
         Box::new(TeamCommand::live_per_team("/action_used", 2, used_actions).without_own_sync()),
         // Stat and Skill send the changed player (sendAddPlayer) and do not sync themselves.
@@ -268,8 +274,15 @@ fn injury_test(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
                 ctx.sent.push(TalkSend::AddPlayer { home, player_id: player_id.clone() });
                 infos.into_iter().for_each(|info| ctx.sent.push(TalkSend::PlayerTalk(info)));
             }
-            // Java's exception ends the handler.
-            Err(_) => return,
+            // Java's exception ends the handler and the talk is chat; the AddPlayer it sent
+            // before throwing (the null injury) stays sent.
+            Err((add_player_sent, e)) => {
+                if add_player_sent {
+                    ctx.sent.push(TalkSend::AddPlayer { home, player_id: player_id.clone() });
+                }
+                ctx.failure = Some(e);
+                return;
+            }
         }
     }
 }
@@ -296,6 +309,15 @@ impl OptionCmd {
 impl TalkCommand for OptionCmd {
     fn base(&self) -> &TalkHandler { self.inner.base() }
     fn run(&self, ctx: &mut TalkContext<'_>, commands: &[String]) -> Result<(), String> {
+        // TalkHandlerOption.java:21-29: an unknown option id (or one the factory cannot create)
+        // returns before `commands[2]` is read; only then is a missing value the exception.
+        let known = commands.get(1)
+            .and_then(|name| ffb_model::factory::game_option_id_factory::GameOptionIdFactory::default().for_name(name))
+            .and_then(|id| ffb_model::factory::game_option_factory::GameOptionFactory::new().create_game_option(id))
+            .is_some();
+        if !known {
+            return Ok(());
+        }
         if commands.len() < 3 {
             return Err("commands[2]: index out of bounds".into());
         }
@@ -355,7 +377,7 @@ mod tests {
             session_manager: sm, game_id: 7, session, game, server_test_mode: false,
             spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
             now_millis: 0, sent: vec![], sync: false, rng: None, reset_step_stack: false,
-            properties: Default::default(),
+            properties: Default::default(), failure: None,
         };
         let handled = handle_talk(&handlers(), &mut ctx, text);
         (handled, ctx.sent)
@@ -375,7 +397,7 @@ mod tests {
             session_manager: &sm, game_id: 7, session: 9, game: &mut game, server_test_mode: true,
             spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
             now_millis: 0, sent: vec![], sync: false, rng: None, reset_step_stack: false,
-            properties: Default::default(),
+            properties: Default::default(), failure: None,
         };
         assert_eq!(handle_talk(&handlers(), &mut ctx, "/redeploy bad branch!"), None, "no properties: throws");
     }
@@ -392,7 +414,7 @@ mod tests {
             session_manager: &sm, game_id: 7, session: 3, game: &mut game, server_test_mode: false,
             spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
             now_millis: 0, sent: vec![], sync: false, rng: Some(&mut rng), reset_step_stack: false,
-            properties: Default::default(),
+            properties: Default::default(), failure: None,
         };
         assert_eq!(handle_talk(&handlers(), &mut ctx, "/reset_state"), Some(true));
         assert!(ctx.reset_step_stack);
@@ -475,7 +497,7 @@ mod tests {
             session_manager: &sm, game_id: 7, session: 1, game: &mut game, server_test_mode: false,
             spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
             now_millis: 0, sent: vec![], sync: false, rng: Some(&mut rng), reset_step_stack: false,
-            properties: Default::default(),
+            properties: Default::default(), failure: None,
         };
         assert_eq!(handle_talk(&handlers(), &mut ctx, "/box ko 1"), Some(true));
         assert_eq!(ctx.sent, vec![TalkSend::PlayerTalk("Player Hank moved into box Knocked Out.".into())]);
@@ -533,7 +555,9 @@ fn stat(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
     }
     let ids = super::talk_handler_skill::find_player_ids_in_command(team, commands, Stat::COMMAND_PARTS_THRESHOLD);
     for id in ids {
-        let Some(nr) = team.player(&id).map(|p| p.nr) else { continue };
+        // Java `if ((player instanceof RosterPlayer) && ...)` (TalkHandlerStat.java:27): a
+        // zapped player is not changed.
+        let Some(nr) = team.player(&id).filter(|p| !p.zapped).map(|p| p.nr) else { continue };
         let one = [commands[0].clone(), commands[1].clone(), commands[2].clone(), nr.to_string()];
         let (game_team, home) = team_in_game(ctx.game, team);
         for info in Stat::default().handle(game_team, &one) {
@@ -552,7 +576,8 @@ fn skill(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
     }
     let rules = ctx.game.rules;
     for id in Skill::player_ids(team, commands) {
-        let Some(nr) = team.player(&id).map(|p| p.nr) else { continue };
+        // Java `if (player instanceof RosterPlayer)` (TalkHandlerSkill.java:32-34).
+        let Some(nr) = team.player(&id).filter(|p| !p.zapped).map(|p| p.nr) else { continue };
         let one = [commands[0].clone(), commands[1].clone(), commands[2].clone(), nr.to_string()];
         let (game_team, home) = team_in_game(ctx.game, team);
         for info in Skill::default().handle(rules, game_team, &one) {
@@ -638,9 +663,13 @@ fn re_roll(game: &mut Game, team: &Team, commands: &[String]) -> Vec<String> {
     Vec::new()
 }
 
-/// Java `TalkHandlerTurnTest.handle`: both teams move by the same number of turns.
-fn turn_test(game: &mut Game, team: &Team, commands: &[String]) -> Vec<String> {
-    super::talk_handler_turn_test::TalkHandlerTurnTest::new().handle(game, team, commands).into_iter().collect()
+/// Java `TalkHandlerTurnTest.handle` (:24-35): both teams move by the same number of turns;
+/// the talk and `syncGameModel` only when the number parses and is >= 0.
+fn turn_test(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
+    if let Some(info) = super::talk_handler_turn_test::TalkHandlerTurnTest::new().handle(ctx.game, team, commands) {
+        ctx.sent.push(TalkSend::PlayerTalk(info));
+        ctx.sync = true;
+    }
 }
 
 /// Java `TalkHandlerTurnLive.handle`: only the named team's turn changes.
@@ -648,9 +677,13 @@ fn turn_live(game: &mut Game, team: &Team, commands: &[String]) -> Vec<String> {
     super::talk_handler_turn_live::TalkHandlerTurnLive::new().handle(game, team, commands).into_iter().collect()
 }
 
-/// Java `TalkHandlerWeather.handle`.
-fn weather(game: &mut Game, _team: &Team, commands: &[String]) -> Vec<String> {
-    super::talk_handler_weather_test::TalkHandlerWeatherTest::new().handle(game, commands).into_iter().collect()
+/// Java `TalkHandlerWeather.handle` (:22-26): the talk and `syncGameModel` only when the weather
+/// short name resolves.
+fn weather(ctx: &mut TalkContext<'_>, _team: &Team, commands: &[String]) {
+    if let Some(info) = super::talk_handler_weather_test::TalkHandlerWeatherTest::new().handle(ctx.game, commands) {
+        ctx.sent.push(TalkSend::PlayerTalk(info));
+        ctx.sync = true;
+    }
 }
 
 /// Java `TalkHandlerUsedActions.handle` (no sync of its own).
@@ -746,6 +779,9 @@ impl TalkCommand for TeamCommand {
                 }
             }
             TeamRun::Ctx(run) => run(ctx, &team, commands),
+        }
+        if let Some(failure) = ctx.failure.take() {
+            return Err(failure);
         }
         ctx.sync |= self.syncs;
         Ok(())

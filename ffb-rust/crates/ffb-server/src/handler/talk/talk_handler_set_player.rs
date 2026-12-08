@@ -56,16 +56,16 @@ impl TalkHandlerSetPlayer {
         if !FieldCoordinateBounds::FIELD.is_in_bounds(coordinate) {
             return format!("Coordinate {coordinate} is not on the pitch.");
         }
+        // Java TalkHandler.java:209-212: ANY occupant refuses the square, the player itself too
+        // (`/move_player n dir 0` reports "already occupied by <own name>").
         if let Some(occupying) = game.field_model.player_at(coordinate) {
-            if occupying != player_id {
-                let name = game
-                    .team_home
-                    .player(occupying)
-                    .or_else(|| game.team_away.player(occupying))
-                    .map(|p| p.name.clone())
-                    .unwrap_or_default();
-                return format!("Coordinate {coordinate} already occupied by {name}.");
-            }
+            let name = game
+                .team_home
+                .player(occupying)
+                .or_else(|| game.team_away.player(occupying))
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+            return format!("Coordinate {coordinate} already occupied by {name}.");
         }
         game.field_model.set_player_coordinate(player_id, coordinate);
         let player_name = game
@@ -154,6 +154,21 @@ mod tests {
         let commands = vec!["/set_player".into(), "1".into(), "5".into(), "6".into()];
         let info = h.handle(&mut g, &team, &sm, 100, 1, &commands).unwrap();
         assert!(info.contains("already occupied"));
+    }
+
+    /// Java TalkHandler.movePlayerToCoordinate :209-212: the player's own square is occupied
+    /// too (by the player itself).
+    #[test]
+    fn handle_rejects_the_players_own_square() {
+        let h = TalkHandlerSetPlayer::default();
+        let mut g = game();
+        let id = g.team_home.player_by_nr(1).unwrap().id.clone();
+        g.field_model.set_player_coordinate(&id, FieldCoordinate::new(5, 6));
+        let team = g.team_home.clone();
+        let sm = session_manager_with(1, 2);
+        let commands = vec!["/set_player".into(), "1".into(), "5".into(), "6".into()];
+        let info = h.handle(&mut g, &team, &sm, 100, 1, &commands).unwrap();
+        assert!(info.contains("already occupied by"), "{info}");
     }
 
     #[test]

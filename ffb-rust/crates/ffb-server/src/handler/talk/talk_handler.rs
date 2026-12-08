@@ -25,6 +25,32 @@ use crate::model::received_command::SessionId;
 use crate::net::session_manager::SessionManager;
 use crate::handler::talk::talk_requirements::{Client, Environment, Privilege};
 
+/// Java `talk.split(" +")` (TalkHandler.java:79): runs of spaces separate the parts; a leading
+/// space gives an empty first part (so " /prone 1" is no command and stays chat), trailing
+/// empty parts are dropped, and an empty talk is one empty part.
+pub(crate) fn java_split_on_spaces(talk: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_spaces = false;
+    for c in talk.chars() {
+        if c == ' ' {
+            if !in_spaces {
+                parts.push(std::mem::take(&mut current));
+                in_spaces = true;
+            }
+        } else {
+            in_spaces = false;
+            current.push(c);
+        }
+    }
+    parts.push(current);
+    // String.split drops trailing empty strings, but never empties the result of an empty input.
+    while parts.len() > 1 && parts.last().is_some_and(|p| p.is_empty()) {
+        parts.pop();
+    }
+    parts
+}
+
 /// Java: `TalkHandler` constructor fields (`fCommands`, `commandPartsThreshold`,
 /// `requiresOnePrivilegeOf`, `requiredClientMode`, `requiredEnvironment`).
 pub struct TalkHandler {
@@ -69,7 +95,7 @@ impl TalkHandler {
         server_test_mode: bool,
         game_is_testing: bool,
     ) -> Option<Vec<String>> {
-        let commands: Vec<String> = talk.split(' ').filter(|s| !s.is_empty()).map(String::from).collect();
+        let commands = java_split_on_spaces(talk);
         if commands.len() <= self.command_parts_threshold {
             return None;
         }
@@ -240,6 +266,16 @@ mod tests {
     use super::*;
     use ffb_model::enums::{PlayerType, PlayerGender, Rules, PS_KNOCKED_OUT};
     use std::collections::HashSet as Set;
+
+    /// Java String.split(" +") as TalkHandler.java:79 uses it.
+    #[test]
+    fn the_talk_splits_as_java_split_on_spaces() {
+        let s = |t: &str| java_split_on_spaces(t);
+        assert_eq!(s("/prone  1 2"), vec!["/prone", "1", "2"]);
+        assert_eq!(s(" /prone 1"), vec!["", "/prone", "1"], "a leading space keeps an empty first part");
+        assert_eq!(s("/prone 1  "), vec!["/prone", "1"], "trailing empties dropped");
+        assert_eq!(s(""), vec![""]);
+    }
 
     fn handler(threshold: usize) -> TalkHandler {
         let mut commands = HashSet::new();

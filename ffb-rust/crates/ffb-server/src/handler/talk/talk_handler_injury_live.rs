@@ -40,7 +40,9 @@ impl TalkHandlerInjuryLive {
         let is_home = game.team_home.player(player_id).is_some();
         // Resolved before taking the mutable `player_result` borrow below, since it needs
         // `game` immutably (Java has no such conflict — one mutable object, freely re-read).
-        let resolved = attribute.map(|attr| TalkHandlerInjury::resolve_lasting_injury(game, attr));
+        // Java: the null injury (an unknown token, or an attribute the edition has no injury
+        // for) is "Removing injuries".
+        let resolved = attribute.and_then(|attr| TalkHandlerInjury::resolve_lasting_injury(game, attr));
         let player_result = game.game_result.team_result_mut(is_home).player_result_mut(player_id);
 
         let mut info = Vec::new();

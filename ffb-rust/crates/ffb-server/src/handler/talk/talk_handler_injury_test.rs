@@ -37,20 +37,28 @@ impl TalkHandlerInjuryTest {
     /// Java `applyInjury` (TalkHandlerInjuryTest.java): `player.addLastingInjury(lastingInjury)`,
     /// `player.updatePosition(player.getPosition(), true, rules, gameId)` (stats from the position
     /// with the lasting injuries applied), then `sendAddPlayer` + `sendPlayerTalk` (the dispatch's).
-    /// An unknown attribute is Java's null injury: `updatePosition` throws on it (`Err`).
-    pub fn apply_injury(&self, game: &mut Game, player_id: &str, attribute: Option<InjuryAttribute>) -> Result<Vec<String>, String> {
-        let attr = attribute.ok_or("lastingInjury is null (NullPointerException in Java)")?;
-        let (kind, name) = TalkHandlerInjury::resolve_lasting_injury(game, attr);
+    ///
+    /// The null injury (an unknown token, or an attribute the edition lacks): Java's
+    /// `addLastingInjury(null)` adds nothing (RosterPlayer.java:182-186), `updatePosition` and
+    /// `sendAddPlayer` still run, then `lastingInjury.getName()` throws -- the talk becomes chat.
+    /// The error says whether the AddPlayer went out before the failure.
+    pub fn apply_injury(&self, game: &mut Game, player_id: &str, attribute: Option<InjuryAttribute>) -> Result<Vec<String>, (bool, String)> {
+        let resolved = attribute.and_then(|attr| TalkHandlerInjury::resolve_lasting_injury(game, attr));
         let rules = game.rules;
         let team = if game.team_home.player(player_id).is_some() { &mut game.team_home } else { &mut game.team_away };
         let Team { players, roster, .. } = team;
-        let player = players.iter_mut().find(|p| p.id == player_id).ok_or("no such player")?;
-        player.lasting_injuries.push(Some(kind));
-        player.stat_injuries.push(kind);
+        let player = players.iter_mut().find(|p| p.id == player_id).ok_or((false, "no such player".to_string()))?;
+        if let Some((kind, _)) = &resolved {
+            player.lasting_injuries.push(Some(*kind));
+            player.stat_injuries.push(*kind);
+        }
         let position_id = player.position_id.clone();
         let position = roster.as_deref_mut().and_then(|r| r.position_mut(&position_id));
-        player.update_position_with_stats(rules, position)?;
-        Ok(vec![format!("Player {} suffers injury {name}.", player.name)])
+        player.update_position_with_stats(rules, position).map_err(|e| (false, e))?;
+        match resolved {
+            Some((_, name)) => Ok(vec![format!("Player {} suffers injury {name}.", player.name)]),
+            None => Err((true, "lastingInjury is null (NullPointerException in Java)".to_string())),
+        }
     }
 }
 
@@ -86,13 +94,20 @@ mod tests {
         }
     }
 
-    /// Java: a null injury makes `updatePosition` throw; the handler fails.
+    /// Java TalkHandlerInjuryTest.applyInjury with the null injury: nothing added
+    /// (addLastingInjury skips null), the stats recomputed and the AddPlayer sent, then
+    /// `getName()` throws -- an error that says the AddPlayer went out. BB2016 has no PA injury
+    /// (forAttribute null): the same, not a panic.
     #[test]
-    fn apply_injury_without_attribute_fails_like_java() {
+    fn apply_injury_without_an_injury_fails_after_the_add_player() {
         let h = TalkHandlerInjuryTest::new();
-        let home = make_team("home", vec![make_player("p1", 1)]);
-        let mut game = Game::new(home, make_team("away", vec![]), Rules::Bb2025);
-        assert!(h.apply_injury(&mut game, "p1", None).is_err());
+        for (rules, attribute) in [(Rules::Bb2025, None), (Rules::Bb2016, Some(InjuryAttribute::PA))] {
+            let home = make_team("home", vec![make_player("p1", 1)]);
+            let mut game = Game::new(home, make_team("away", vec![]), rules);
+            let err = h.apply_injury(&mut game, "p1", attribute).unwrap_err();
+            assert!(err.0, "the AddPlayer was sent before the throw");
+            assert!(game.team_home.player("p1").unwrap().lasting_injuries.is_empty());
+        }
     }
 
     /// TalkHandlerInjuryTest.applyInjury: the lasting injury is added and `updatePosition`
@@ -123,7 +138,7 @@ mod tests {
         // stats-recalculation step exercised by the should_panic test above.
         let home = make_team("home", vec![make_player("p1", 1)]);
         let game = Game::new(home, make_team("away", vec![]), Rules::Bb2025);
-        let (kind, name) = TalkHandlerInjury::resolve_lasting_injury(&game, InjuryAttribute::NI);
+        let (kind, name) = TalkHandlerInjury::resolve_lasting_injury(&game, InjuryAttribute::NI).unwrap();
         assert_eq!(kind, ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi);
         assert_eq!(name, "Serious Injury (NI)");
     }

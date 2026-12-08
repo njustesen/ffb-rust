@@ -1571,6 +1571,21 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     line on 12-08 with tests from the Java (the nine factories but ReportFactory / the jump
     factories, IXmlWriteable, IXmlSerializable). Left: talk handlers (70), server handlers (38),
     db (55), fumbbl requests (17), server net (26), the 17 report rows, xml (3), misc.
+    **(c) the 70 talk handlers** (read Java vs Rust by a review agent, every DIFF verified in
+    code before fixing): 53 matched; 17 differed. Fixed, tests from the Java, workspace green,
+    gui_check 1/1: **BB2016 `/injury -pa` panicked the server** (`forAttribute` null was
+    `.expect`ed; now None = Live "Removing injuries", Test: recompute + AddPlayer then the
+    exception that makes the talk chat -- the sends made before a failure are now delivered,
+    `TalkContext::failure`); the zapped-player (non-RosterPlayer) filter in Injury / Stat / Skill;
+    the player's own square counts as occupied (move / set player); `/option` reads the value
+    only for a known option; the talk split is Java's `split(" +")` (a leading space is chat);
+    `/specs` ties in Java's order; the Test `/turn` and `/weather` sync only on valid input.
+    65 of 70 marked ✓. Still ~ (5): TalkHandler (a duplicate `move_player_to_coordinate` in
+    talk_handler.rs, used only by the undispatched standalone move-player file, prints the
+    occupant's id), Box / Roll / Prayer before the engine driver exists (no dice in Rust yet; Java
+    acts), Prayer in BB2016 (Java's null prayer factory makes the talk chat; Rust answers "No
+    prayer found") and its `commands[2]` index, Emote with an unparsable
+    SERVER_SPECTATOR_COOLDOWN (Java: chat).
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping

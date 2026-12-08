@@ -47,9 +47,11 @@ impl TalkHandlerInjury {
     /// `apply_injury` to actually apply.
     pub fn handle(&self, team: &Team, commands: &[String]) -> Vec<(String, Option<InjuryAttribute>)> {
         let attribute = Self::resolve_attribute(&commands[1]);
+        // Java `if (player instanceof RosterPlayer)`: a zapped player is not a RosterPlayer.
         self.base
             .find_players_in_command(team, commands)
             .into_iter()
+            .filter(|p| !p.zapped)
             .map(|p| (p.id.clone(), attribute))
             .collect()
     }
@@ -80,13 +82,15 @@ impl TalkHandlerInjury {
     /// already initialized for the game's rules version; here we build and
     /// initialize one on the fly from `game.rules` (cheap, and equivalent since the
     /// factory's contents depend only on that field).
-    pub fn resolve_lasting_injury(game: &Game, attr: InjuryAttribute) -> (SeriousInjuryKind, String) {
+    ///
+    /// `forAttribute` returns null when the edition has no injury for the attribute (BB2016 has
+    /// none for PA): `None`, which the handlers treat as Java treats the null injury (Live:
+    /// "Removing injuries"; Test: the exception that makes the talk chat). It used to `.expect`
+    /// and panicked the server on BB2016 `/injury -pa` (R4.6g review).
+    pub fn resolve_lasting_injury(game: &Game, attr: InjuryAttribute) -> Option<(SeriousInjuryKind, String)> {
         let mut factory = SeriousInjuryFactory::new();
         factory.initialize(game);
-        let injury = factory
-            .for_attribute(attr)
-            .expect("Java assumes forAttribute always finds a match here");
-        (injury.to_kind(), injury.get_name().to_string())
+        factory.for_attribute(attr).map(|injury| (injury.to_kind(), injury.get_name().to_string()))
     }
 }
 
@@ -177,9 +181,29 @@ mod tests {
             make_team(vec![]),
             ffb_model::enums::Rules::Bb2025,
         );
-        let (kind, name) = TalkHandlerInjury::resolve_lasting_injury(&game, InjuryAttribute::NI);
+        let (kind, name) = TalkHandlerInjury::resolve_lasting_injury(&game, InjuryAttribute::NI).unwrap();
         assert_eq!(kind, ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi);
         assert_eq!(name, "Serious Injury (NI)");
+    }
+
+    /// Java SeriousInjuryFactory.forAttribute returns null for an attribute the edition has no
+    /// injury for (BB2016 PA): None, not a panic.
+    #[test]
+    fn an_attribute_the_edition_lacks_resolves_to_none() {
+        let game = Game::new(make_team(vec![]), make_team(vec![]), ffb_model::enums::Rules::Bb2016);
+        assert!(TalkHandlerInjury::resolve_lasting_injury(&game, InjuryAttribute::PA).is_none());
+    }
+
+    /// Java TalkHandlerInjury.handle :43: only RosterPlayer instances (a zapped player is not).
+    #[test]
+    fn a_zapped_player_is_left_alone() {
+        let h = handler();
+        let mut zapped = make_player("p2", 2);
+        zapped.zapped = true;
+        let team = make_team(vec![make_player("p1", 1), zapped]);
+        let commands = vec!["/injury".to_string(), "-av".to_string(), "all".to_string()];
+        let ids: Vec<String> = h.handle(&team, &commands).into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, vec!["p1".to_string()]);
     }
 
     #[test]
@@ -189,7 +213,7 @@ mod tests {
             make_team(vec![]),
             ffb_model::enums::Rules::Bb2016,
         );
-        let (kind, _name) = TalkHandlerInjury::resolve_lasting_injury(&game, InjuryAttribute::MA);
+        let (kind, _name) = TalkHandlerInjury::resolve_lasting_injury(&game, InjuryAttribute::MA).unwrap();
         assert_eq!(kind, ffb_model::enums::SeriousInjuryKind::SmashedHip);
     }
 }
