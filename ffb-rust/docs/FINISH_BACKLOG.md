@@ -1211,6 +1211,15 @@ cards, option switches), with the mechanic counted in both engines.
   (`ffb-common/.../skill/{bb2016,bb2020}/PilingOn.java`, `skill/{bb2020,bb2025}/Brawler.java`
   only), bb2016 KTM is no bb2016 skill (user ruling 11-20/21, R3.7) and bb2020 Piling On is on
   no bb2020 roster or star (R3.7).
+  **Full run, 12-08 22:16:** 107 / 107 runnable cells ok (1,070 games, parity / reports / events
+  / stacks identical). Its 19 SKIPs held 5 more: `options_gate.py` matched skill names exactly,
+  and the rosters spell "Ball and Chain" and "Throw Team-mate" -- a spelling-tolerant fallback
+  (after the exact match and the star carriers, so no earlier pick moved) now fields them:
+  allowSpecialBlocksWithBallAndChain bb2016 / bb2020 / bb2025 goblin_sk and
+  endTurnWhenHittingAnyPlayerWithTtm bb2020 black_orc_sk, 10/10 each (D:/ffb_options/
+  cert21_more). Animal Savagery bb2016 is Java-proved (`skill/mixed/AnimalSavagery.java`
+  @RulesCollection BB2020 / BB2025 only). Every remaining SKIP is Java-proved. Left: regenerate
+  the census from cert21 once its chain ends.
 
 ## R4 — Editions as Java dispatches them
 

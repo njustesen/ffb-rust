@@ -92,12 +92,19 @@ STAR_CARRIERS = {
 }
 
 
-def squad_for(edition, skill):
+def squad_for(edition, skill, fuzzy=True):
     """The first skill squad whose own file (extra skills) or race roster (position skills)
     names the skill."""
     if skill is None:
         return "human_sk"
-    needle = json.dumps(skill)[1:-1]
+    # The data spells some skills differently per edition ("Ball and Chain", "Throw Team-mate"):
+    # compare case-insensitively with "&" read as "and". An exact match missed them and left
+    # allowSpecialBlocksWithBallAndChain and endTurnWhenHittingAnyPlayerWithTtm ungated (cert21).
+    # The exact match is tried first over every squad (it keeps the picks earlier runs made), the
+    # normalized one only when that finds none.
+    def norm(text):
+        return text.lower().replace("&", "and")
+    squads = []
     for path in sorted(glob.glob(os.path.join(DATA, edition, "team_*_sk.json"))):
         squad = os.path.basename(path)[len("team_"):-len(".json")]
         texts = [open(path, encoding="utf-8").read()]
@@ -105,7 +112,15 @@ def squad_for(edition, skill):
         roster = os.path.join(ROSTERS, edition, f"roster_{race}.json")
         if os.path.exists(roster):
             texts.append(open(roster, encoding="utf-8").read())
-        if any(needle in t for t in texts):
+        squads.append((squad, texts))
+    exact = json.dumps(skill)[1:-1]
+    for squad, texts in squads:
+        if any(exact in t for t in texts):
+            return squad
+    if not fuzzy:
+        return None
+    for squad, texts in squads:
+        if any(norm(skill) in norm(t) for t in texts):
             return squad
     return None
 
@@ -141,10 +156,13 @@ def main():
         if only and tag_name.split("=")[0] not in only:
             continue
         for ed in a.editions.split(","):
-            squad = squad_for(ed, skill)
+            # exact squad match, then a star carrier, then the spelling-tolerant match.
+            squad = squad_for(ed, skill, fuzzy=False)
             star = None
             if squad is None and (ed, skill) in STAR_CARRIERS:
                 squad, star = STAR_CARRIERS[(ed, skill)]
+            if squad is None:
+                squad = squad_for(ed, skill)
             tag = f"{tag_name} {ed}"
             if squad is None:
                 lines.append(f"SKIP {tag} (no {ed} squad fields {skill})")
