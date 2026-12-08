@@ -1457,7 +1457,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     **12-08 evening: the last engine `todo!()`s are gone.** `util_server_db` was six invented
     DB methods; Java's UtilServerDb is `convertRollToInt` / `convertIntToRoll`, ported with tests.
     `DbUpdater` moved to `ffb-server` on the real `DbTransaction` (queue, async runner, drain on
-    shutdown; tests); wiring `GameCache::queue_db_update` through it is R5.4. `NetworkEntropySource`
+    shutdown; tests); the server's DB writes stay inline on their async task, as R5.4f left them
+    (same updates, same order per caller, no hand-off thread). `NetworkEntropySource`
     was invented around an EntropyServer; now Java's (endpoint set, clock + probe byte), and
     `ServerNetworkEntropyTask` uses it instead of its private copy. `EntropyServer` ported 1:1
     (ring buffer with its full / empty waits, TCP accept loop; Java never instantiates it).
@@ -2114,7 +2115,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     StepEndGame's server tail (:58-65: a non-test game queues ServerRequestSaveReplay in
     standalone, FumbblRequestUploadResults in FUMBBL mode) and StepEndTurn's
     FumbblRequestUpdateGamestate; handleInvalidTeam, the FUMBBL requests, result upload.
-- [ ] **R5.7 Replays and spectators.** `ServerReplayer::run` started, `ReplayCache` on socket
+- [x] **R5.7 Replays and spectators.** (closed 12-08: sub-items a, b1-b5 and b all done; the
+  last one leaves nothing outside FUMBBL mode, R5.6.) `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:
   - [x] **R5.7a The game log and the in-game replay** (12-05). Nothing was ever added to a
     game's GameLog, so a CLIENT_REPLAY replayed nothing, and the queued replay was never sent.

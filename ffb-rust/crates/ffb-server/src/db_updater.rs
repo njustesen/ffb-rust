@@ -5,8 +5,9 @@
 /// Java's `LinkedBlockingQueue.take()` becomes a mutex-guarded queue with a `Notify`, and the
 /// runner is an async loop over the crate's `DbTransaction::execute_update`. (The engine crate
 /// held a placeholder copy with a `todo!()` runner and a fake transaction type; R4.6.)
-/// `GameCache::queue_db_update` still executes its update inline; routing it through this queue
-/// is the persistence item R5.4.
+/// The server's DB writes (`GameCache::queue_db_update`, delete game, user settings) run inline
+/// on their async task instead of through this queue (R5.4f, closed): the same updates in the
+/// same order per caller, without Java's hand-off thread.
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
