@@ -159,7 +159,7 @@ pub struct ServerCommandHandlerFactory {
     /// comment) so `close_game_handler` has a real `&ServerCommunication` to call — without
     /// the circular "factory owns a `ServerCommunication` that owns the factory" loop
     /// `ServerCommunication::new` would create.
-    communication_handle: ServerCommunication,
+    pub(crate) communication_handle: ServerCommunication,
     upload_game_handler: ServerCommandHandlerUploadGame,
     user_settings_handler: ServerCommandHandlerUserSettings,
     /// `FFB_BOT`: the built-in agent that takes the second coach's seat (see `bot.rs`).

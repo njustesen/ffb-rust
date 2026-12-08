@@ -212,18 +212,118 @@ async fn dispatch_loop(
     game_cache: Arc<Mutex<GameCache>>,
 ) {
     log::info!("ServerCommunication dispatch loop started");
+    let factory = Arc::new(factory);
     while let Some(received) = rx.recv().await {
         add_client_entropy(&game_cache, &received);
         log_client_command(&game_cache, &factory, &received);
-        factory.handle_command(received).await;
+        // Java :139-143 `try { handleCommand(command) } catch (Exception any) { shutdown(command,
+        // any) }`. A Rust handler fails by panicking: the command runs in its own task, awaited
+        // in place (the queue stays sequential), and a panic shuts down that command's game or
+        // replay only, where it would otherwise have ended the dispatch for the whole server.
+        let session_id = received.session_id;
+        let handler = Arc::clone(&factory);
+        if let Err(error) = tokio::spawn(async move { handler.handle_command(received).await }).await {
+            if error.is_panic() {
+                shutdown(&factory, session_id, &format!("{error}"));
+            }
+        }
     }
     log::info!("ServerCommunication dispatch loop ended (channel closed)");
+}
+
+/// Java `ServerCommunication.shutdown(ReceivedCommand, Exception)` (:200-226). The panic left the
+/// shared mutexes poisoned; their data is what Java's exception left behind too, so the poison is
+/// cleared before the shutdown reads them.
+fn shutdown(factory: &ServerCommandHandlerFactory, session_id: SessionId, error: &str) {
+    factory.game_cache.clear_poison();
+    factory.session_manager.clear_poison();
+    factory.replay_session_manager.clear_poison();
+    factory.replay_cache.clear_poison();
+    let debug_log = factory.game_cache.lock().unwrap().debug_log();
+    let replay_name = {
+        let rsm = factory.replay_session_manager.lock().unwrap();
+        rsm.has(session_id).then(|| rsm.replay_name_for_session(session_id))
+    };
+    match replay_name {
+        Some(name) => {
+            if let Some(log) = &debug_log {
+                log.log_replay(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, &name, None,
+                    &format!("Shutting down replay {name}: {error}"));
+            }
+            let has_state = factory.replay_cache.lock().unwrap().replay_state(&name).is_some();
+            if has_state {
+                let sessions = factory.replay_session_manager.lock().unwrap().sessions_for_replay(&name).unwrap_or_default();
+                shutdown_sessions(factory, sessions, true);
+            }
+        }
+        None => {
+            let game_id = factory.session_manager.lock().unwrap().get_game_id_for_session(session_id);
+            let known = factory.game_cache.lock().unwrap().get_game_state_by_id(game_id).is_some();
+            if let Some(log) = &debug_log {
+                log.log_error(if known { game_id } else { -1 }, &error);
+            }
+            if known {
+                let sessions = factory.session_manager.lock().unwrap().get_sessions_for_game_id(game_id);
+                shutdown_sessions(factory, sessions.into_iter().collect(), false);
+            }
+        }
+    }
+}
+
+/// Java `shutdownGame` / `shutdownReplay` (:228-277): the admin message to every session, then
+/// `close(session)` for each.
+fn shutdown_sessions(factory: &ServerCommandHandlerFactory, sessions: Vec<SessionId>, replay: bool) {
+    let text = if replay {
+        "This replay session has entered an invalid state and is shutting down."
+    } else {
+        "This match has entered an invalid state and is shutting down."
+    };
+    let message = ffb_protocol::commands::server_command_admin_message::ServerCommandAdminMessage::new(vec![text.to_string()])
+        .to_json_value().to_string();
+    for &session in &sessions {
+        if replay {
+            factory.replay_session_manager.lock().unwrap().send_to(session, &message);
+        } else {
+            factory.session_manager.lock().unwrap().send_to(session, &message);
+        }
+    }
+    for session in sessions {
+        factory.communication_handle.close(session);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ffb_protocol::client_commands::{ClientCommand, ClientPing};
+
+    /// Java ServerCommunication.shutdown / shutdownGame (:200-251): after a failed handler every
+    /// session of the game gets the admin message and is closed -- also when the failure left
+    /// the game cache's lock poisoned.
+    #[tokio::test]
+    async fn a_failed_handler_shuts_its_game_down() {
+        use ffb_model::model::ClientMode;
+        let gc = Arc::new(Mutex::new(GameCache::new()));
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        let game_id = gc.lock().unwrap().create_game_state();
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
+        sm.lock().unwrap().add_session(2, game_id, "Away".into(), ClientMode::PLAYER, false, vec![], tx2);
+        let factory = ServerCommandHandlerFactory::new(Arc::clone(&gc), Arc::clone(&sm), db());
+        let poison = Arc::clone(&gc);
+        let _ = std::thread::spawn(move || { let _guard = poison.lock().unwrap(); panic!("handler failed"); }).join();
+        assert!(gc.is_poisoned());
+
+        shutdown(&factory, 1, "handler failed");
+
+        for rx in [&mut rx1, &mut rx2] {
+            let msg = rx.try_recv().expect("the admin message");
+            assert!(msg.contains("This match has entered an invalid state and is shutting down."), "{msg}");
+        }
+        assert!(!gc.is_poisoned());
+        assert!(rx1.try_recv().is_err(), "closed: the sender is gone");
+    }
 
     fn db() -> Arc<Mutex<DbConnectionManager>> {
         Arc::new(Mutex::new(DbConnectionManager::new()))

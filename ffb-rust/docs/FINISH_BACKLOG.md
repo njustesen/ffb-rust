@@ -1615,9 +1615,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     last ping was 0** (the timeout task could close it before its first ping; now the join time,
     both session managers), coach names compare case-sensitively, the ReplayLoaded internal id
     (`internalServerReplayGameLoaded`), UploadResults takes the last `<result>` line, LoadReplay
-    LOAD_GAME without a backup sends REPLAY_UNAVAILABLE. 13 marked ✓. **Open, sub-items:** (e1)
-    ServerCommunication: no game / replay shutdown ("This match has entered an invalid state...")
-    when a handler fails; handler-then-`handleByState` order (internal commands never reach the
+    LOAD_GAME without a backup sends REPLAY_UNAVAILABLE. 13 marked ✓. **A failing handler shuts
+    down its game / replay** as Java's `shutdown` (admin message, close every session); before, a
+    panic ended the dispatch task for the whole server (each command now runs in its own task,
+    awaited in place; the poisoned locks are cleared). **Open, sub-items:** (e1)
+    ServerCommunication: handler-then-`handleByState` order (internal commands never reach the
     game state); the `send*` family lives in handlers / server_game_sync (unreviewed there).
     (e2) internal commands have no JSON (toJsonValue / initFrom), so the debug log lacks them.
     (e3) CommandSocket decodes without the game's rules, no 64 KiB text limit; FileServlet has no
