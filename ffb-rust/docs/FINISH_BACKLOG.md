@@ -276,6 +276,19 @@ always run the test and parity runs correctly and fast in the future").
     hang. Workspace 16,071 tests green. Goes into the next frozen build (cert18 runs without it;
     its workers write to files, so it is not exposed).
 
+### 2026-12-08 night (cert18 results)
+
+- cert18 game suites all green (mirror 330, cross 4,012, star 4,012, skill 116), mirror views
+  330 / 330, replays 2,224 / 2,224 (R6.0). S1, R2.4, R6.0 closed.
+- **Star views 4,012, 2 red, both fixed on the head** (cert18 keeps them; the next cert carries
+  the fixes): (1) bb2020 norse v necromantic [Grim Ironjaw | Akhorne] seed 1048290, EVENTS
+  foulAppearanceRoll 5 reports / 4 events: the multi-block Foul Appearance hook wrote no event
+  (now bridged from the report, `foulAppearanceRoll event bridged`); (2) bb2025 vampire v
+  chaos_ogre [Skrull | Guffle Pusmaw] seed 1048385, an endless Rust loop (a chomped Vampire's
+  MOVE: Java's EndSelecting Select wait, re-dispatched by StepInitSelecting.start()); fixed, and
+  UtilPlayer.can_gaze got Java's declareGazeActionAtStart term. Both cells green on their seeds.
+- Cross views running from 02:24 (~05:50).
+
 ## R0 — Close what is running
 
 - [x] **R0.1 cert14.** Done 2026-12-03 evening: ledger run on the cert14 exe (8,354 + 121
