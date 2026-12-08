@@ -1638,8 +1638,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     **12-08 evening, done in code:** a parking StepInitSelecting for the GUI coach
     (`Action::DeclarePlayer`, bridge `gui_declaration`; new arms CLIENT_FOUL, CLIENT_GAZE,
     CLIENT_BLOCK flags, CLIENT_USE_TEAM_MATES_WISDOM). 9 step / decode tests from the Java arms;
-    smoke + flow gate 55/55 (agents untouched). Left: StepSelectBlitzTarget's special arms and a
-    GUI play-through (R5.10).
+    smoke + flow gate 55/55 (agents untouched). StepSelectBlitzTarget's special, Wisdom and
+    confirm arms done too (3 tests, 55/55). Left: a GUI play-through (R5.10).
 - [x] **R5.2a Sounds.** The server's model sync sent `"sound": null` always; Java's
   `syncGameModel(step)` sends the step result's sound (141 `setSound` sites in 107 server
   files; the Rust engine had ~15, none reaching the wire). **Infrastructure done 12-05:**

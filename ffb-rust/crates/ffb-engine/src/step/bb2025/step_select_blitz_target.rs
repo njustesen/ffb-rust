@@ -7,8 +7,9 @@
 /// Init params: GOTO_LABEL_ON_END.
 /// Runtime params: END_TURN, END_PLAYER_ACTION, CHECK_FORGO.
 ///
-/// Stub: all generator dispatches (BlackInk, BalefulHex, CatchOfTheDay, LookIntoMyEyes,
-/// Treacherous, ThenIStartedBlastin, RaidingParty) not translated → NEXT_STEP immediately.
+/// The specials' CLIENT_USE_SKILL (Treacherous, Raiding Party, Baleful Hex, Look Into My Eyes,
+/// Black Ink, Then I Started Blastin', Catch of the Day), CLIENT_USE_TEAM_MATES_WISDOM and
+/// CLIENT_CONFIRM are ported (GUI audit item 5); the agents answer this step with a target.
 use ffb_model::enums::SkillId;
 use ffb_model::model::game::Game;
 use ffb_model::model::property::NamedProperties;
@@ -105,9 +106,29 @@ impl Step for StepSelectBlitzTarget {
                 self.end_turn = true;
                 self.check_forgo = true;
             }
-            // Java: CLIENT_USE_SKILL → store usedSkill for ReportSkillUse emission
+            // Java :104-156 CLIENT_USE_SKILL: a special's skill pushes this step back
+            // (pushCurrentStepOnStack) under the special's sequence, SKIP_STEP; any other skill
+            // is stored as usedSkill for executeStep's enhancement and report.
             Action::UseSkill { skill_id, use_skill: true } => {
+                if let Some(seq) = Self::special_sequence(*skill_id, &self.goto_label_on_end, game) {
+                    return StepOutcome::next().push_self().push_seq(seq);
+                }
                 self.used_skill = Some(*skill_id);
+            }
+            // Java :157-164 CLIENT_USE_TEAM_MATES_WISDOM: this step back on the stack under a
+            // one-step WISDOM_OF_THE_WHITE_DWARF sequence, SKIP_STEP.
+            Action::UseTeamMatesWisdom => {
+                let mut seq = crate::step::generator::sequence::Sequence::new();
+                seq.add(StepId::WisdomOfTheWhiteDwarf, vec![]);
+                return StepOutcome::next().push_self().push_seq(seq.build());
+            }
+            // Java :165-168 CLIENT_CONFIRM, "confirms ending blitz action". The server decodes
+            // several commands to Acknowledge; here it is the confirm only while that dialog is up.
+            Action::Acknowledge if matches!(
+                game.dialog_parameter,
+                Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(_))
+            ) => {
+                self.confirmed = true;
             }
             _ => {}
         }
@@ -131,6 +152,48 @@ impl Step for StepSelectBlitzTarget {
 }
 
 impl StepSelectBlitzTarget {
+    /// Java :108-151: the sequence a special's CLIENT_USE_SKILL pushes, in Java's property order,
+    /// with Java's labels (Treacherous / Raiding Party / Baleful Hex fail to SELECT; Look Into My
+    /// Eyes, Black Ink and Catch of the Day end at this step's gotoLabelOnEnd).
+    fn special_sequence(skill_id: SkillId, goto_label_on_end: &str, game: &Game)
+        -> Option<Vec<crate::step::generator::sequence::SequenceStep>>
+    {
+        use crate::step::generator::bb2025 as gen;
+        use crate::step::generator::sequence::labels;
+        let props = skill_id.properties();
+        let rules = game.rules;
+        if props.contains(&NamedProperties::CAN_STAB_TEAM_MATE_FOR_BALL) {
+            return Some(gen::treacherous::Treacherous::build_sequence(&gen::treacherous::TreacherousParams {
+                failure_label: labels::SELECT.into(), rules }));
+        }
+        if props.contains(&NamedProperties::CAN_MOVE_OPEN_TEAM_MATE) {
+            return Some(gen::raiding_party::RaidingParty::build_sequence(&gen::raiding_party::RaidingPartyParams {
+                failure_label: labels::SELECT.into(), success_label: labels::SELECT.into(), rules }));
+        }
+        if props.contains(&NamedProperties::CAN_MAKE_OPPONENT_MISS_TURN) {
+            return Some(gen::baleful_hex::BalefulHex::build_sequence(&gen::baleful_hex::BalefulHexParams {
+                failure_label: labels::SELECT.into(), rules }));
+        }
+        if props.contains(&NamedProperties::CAN_STEAL_BALL_FROM_OPPONENT) {
+            return Some(gen::look_into_my_eyes::LookIntoMyEyes::build_sequence(&gen::look_into_my_eyes::LookIntoMyEyesParams {
+                push_select: false, goto_on_end: goto_label_on_end.into(), rules }));
+        }
+        if props.contains(&NamedProperties::CAN_GAZE_AUTOMATICALLY) {
+            let old_player_state = game.acting_player.player_id.as_deref()
+                .and_then(|id| game.field_model.player_state(id));
+            return Some(gen::black_ink::BlackInk::build_sequence(&gen::black_ink::BlackInkParams {
+                failure_label: goto_label_on_end.into(), old_player_state, rules }));
+        }
+        if props.contains(&NamedProperties::CAN_BLAST_REMOTE_PLAYER) {
+            return Some(gen::then_i_started_blastin::ThenIStartedBlastin::build_sequence(rules));
+        }
+        if props.contains(&NamedProperties::CAN_GET_BALL_ON_GROUND) {
+            return Some(gen::catch_of_the_day::CatchOfTheDay::build_sequence(&gen::catch_of_the_day::CatchOfTheDayParams {
+                failure_label: goto_label_on_end.into(), rules }));
+        }
+        None
+    }
+
     /// Java `StepSelectBlitzTarget.executeStep`. The whole body used to be
     /// `StepOutcome::next()` under a "stub" note, which is why Rust never dispatched this step at
     /// all: the blitz target was folded into the declaration instead and the chain was skipped.
@@ -205,7 +268,22 @@ impl StepSelectBlitzTarget {
                 })
             }
             Some(selected) if selected == acting_id => {
-                // Java: selecting the acting player himself cancels the selection.
+                // Java :224-225: a player who has already acted is asked to confirm first
+                // (DialogConfirmEndActionParameter); CLIENT_CONFIRM then sets `confirmed`.
+                if game.acting_player.acted() && !self.confirmed {
+                    let team_id = game.active_team().id.clone();
+                    let parameter = ffb_model::dialog::dialog_confirm_end_action_parameter::DialogConfirmEndActionParameter {
+                        team_id: Some(team_id.clone()),
+                        player_action: game.acting_player.player_action,
+                    };
+                    crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                        game,
+                        ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(parameter),
+                        false,
+                    );
+                    return StepOutcome::cont().with_prompt(AgentPrompt::ConfirmEndAction { team_id });
+                }
+                // Java :227-229: selecting the acting player himself cancels the selection.
                 if let Some(ltm) = game.last_turn_mode { game.set_turn_mode(ltm); }
                 let mut ts = TargetSelectionState::default();
                 ts.cancel();
@@ -486,6 +564,55 @@ mod tests {
     fn skill_uses(game: &Game) -> usize {
         use ffb_model::report::report_id::ReportId;
         game.report_list.get_reports().iter().filter(|r| r.get_id() == ReportId::SKILL_USE).count()
+    }
+
+    /// GUI audit item 5. Java StepSelectBlitzTarget :104-151: a special's CLIENT_USE_SKILL pushes
+    /// this step back (pushCurrentStepOnStack) under the special's sequence and does not run
+    /// executeStep; Treacherous's sequence starts with the activation and holds TREACHEROUS.
+    #[test]
+    fn a_special_skill_pushes_its_sequence_over_this_step() {
+        let mut game = blitz_game(Rules::Bb2025, None);
+        let mut step = StepSelectBlitzTarget::new();
+        step.goto_label_on_end = "end".into();
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Treacherous, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        assert!(out.push_self, "Java pushCurrentStepOnStack()");
+        let ids: Vec<StepId> = out.pushes.iter().flatten().map(|s| s.step_id).collect();
+        assert!(ids.contains(&StepId::Treacherous), "{ids:?}");
+        assert_eq!(step.used_skill, None, "a special is not the stored usedSkill");
+        assert!(!game.report_list.has_report(ffb_model::report::report_id::ReportId::SELECT_BLITZ_TARGET));
+    }
+
+    /// Java :157-164: CLIENT_USE_TEAM_MATES_WISDOM pushes this step back under a one-step
+    /// WISDOM_OF_THE_WHITE_DWARF sequence.
+    #[test]
+    fn team_mates_wisdom_pushes_its_step_over_this_step() {
+        let mut game = blitz_game(Rules::Bb2025, None);
+        let mut step = StepSelectBlitzTarget::new();
+        let out = step.handle_command(&Action::UseTeamMatesWisdom, &mut game, &mut GameRng::new(0));
+        assert!(out.push_self);
+        let ids: Vec<StepId> = out.pushes.iter().flatten().map(|s| s.step_id).collect();
+        assert_eq!(ids, vec![StepId::WisdomOfTheWhiteDwarf]);
+    }
+
+    /// Java :223-229 and :165-168: selecting the acting player after he has acted asks to confirm
+    /// (DialogConfirmEndActionParameter); CLIENT_CONFIRM then cancels the selection and goes to
+    /// the end label.
+    #[test]
+    fn deselecting_an_acted_blitzer_asks_to_confirm_first() {
+        let mut game = blitz_game(Rules::Bb2025, None);
+        game.acting_player.has_moved = true;
+        let mut step = StepSelectBlitzTarget::new();
+        step.goto_label_on_end = "end".into();
+        let out = step.handle_command(&Action::SelectPlayer { player_id: "h1".into() },
+            &mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(AgentPrompt::ConfirmEndAction { .. })), "{:?}", out.prompt);
+        assert!(matches!(game.dialog_parameter,
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ConfirmEndAction(_))));
+        let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
+        assert!(step.confirmed);
+        assert_eq!(out.goto_label.as_deref(), Some("end"));
+        assert!(game.field_model.target_selection_state.as_ref().is_some_and(|t| t.is_canceled()));
     }
 
     #[test]
