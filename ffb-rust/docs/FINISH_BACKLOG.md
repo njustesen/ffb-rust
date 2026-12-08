@@ -1513,7 +1513,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     a NO_APOTHECARY multi-block injury yields one report and one event. Seed 1000262 green;
     40 fresh games incl. five Multiple Block squads green on the four verdicts
     (1000291-1000330).
-  - [~] **R4.6c `ffb-model` and `ffb-mechanics`** (~130), the 32 re-export model files.
+  - [x] **R4.6c `ffb-model` and `ffb-mechanics`** (closed 12-08: what was left -- the client-side
+    model-change decoders, ZappedPlayer, non-empty modifier / property sets -- is owned by R5.2 /
+    R6, as noted below; the skill modifier "String stub" notes were corrected with R4.4) (~130), the 32 re-export model files.
     **2026-12-05:** every dialog parameter's JSON is ported now (UseChainsaw, UseIgor(s),
     UseMortuaryAssistant(s), Journeymen, TeamSetup, ReRollForTargets, ReRollBlockForTargets,
     OpponentBlockSelection, with BlockRoll's codec), each with a round-trip test. Left: the
