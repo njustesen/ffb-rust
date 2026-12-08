@@ -1198,8 +1198,19 @@ cards, option switches), with the mechanic counted in both engines.
   options usePredefinedInducements / forceTreasuryToPettyCash / allowStarOnBothTeams /
   allowStaffOnBothTeams, and the overtime + golden goal set; `OPTION_SETS` for multi-option
   cells; `--list` prints the cells) = 1,070 games, resumable; `cert_tally.py` tallies it
-  ("option", expected count from `--list`). Checked on one cell, run and resumed. Not yet run:
-  the first run needs the user's word.
+  ("option", expected count from `--list`). Checked on one cell, run and resumed.
+  **12-08 night, first run (cert21, user: "of course"):** at 65 / 107 cells, 51 ok and 0 red;
+  14 SKIP because no squad of that edition fields the option's skill (Piling On x5 options in
+  bb2020 and bb2025, Brawler bb2016, Kick Team-Mate in all three). To close: per SKIP either
+  a squad that fields the skill (if the edition's Java roster or star has it) or the Java line
+  showing the edition has no such skill. **Done the same night:** Kick Team-Mate bb2020 / bb2025
+  is Grak's (with Crumbleberry): `options_gate.py` `STAR_CARRIERS` fields him (`--home-star`,
+  pairings the star suite plays); allowKtmReroll bb2020 vampire+Grak 10/10, bb2025 undead+Grak
+  10/10 on the cert21 pair, KTM in the Java report stream in 1 and 4 games, streams identical.
+  The other 12 SKIPs are Java-proved: no bb2025 PilingOn class and no bb2016 Brawler class
+  (`ffb-common/.../skill/{bb2016,bb2020}/PilingOn.java`, `skill/{bb2020,bb2025}/Brawler.java`
+  only), bb2016 KTM is no bb2016 skill (user ruling 11-20/21, R3.7) and bb2020 Piling On is on
+  no bb2020 roster or star (R3.7).
 
 ## R4 — Editions as Java dispatches them
 

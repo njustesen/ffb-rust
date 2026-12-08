@@ -81,6 +81,16 @@ def cells(options, option_sets):
 
 ROSTERS = os.path.join(HERE, "..", "data", "rosters")
 
+# A skill no skill squad fields but a star carries (data/star_players/<ed>.json): the cell is that
+# squad with the star hired, a pairing the star suite already plays (starjobs_full). Kick Team-Mate
+# bb2020 / bb2025 is Grak's (with Crumbleberry). The SKIPs left are Java-proved (R1.3): bb2016 KTM
+# is no bb2016 skill (user ruling 2026-11-20/21, R3.7), bb2020 Piling On is on no roster or star,
+# and Java has no bb2025 Piling On and no bb2016 Brawler class.
+STAR_CARRIERS = {
+    ("bb2020", "Kick Team-Mate"): ("vampire", "star.grak_and_crumbleberry"),
+    ("bb2025", "Kick Team-Mate"): ("undead", "star.grak_and_crumbleberry"),
+}
+
 
 def squad_for(edition, skill):
     """The first skill squad whose own file (extra skills) or race roster (position skills)
@@ -132,6 +142,9 @@ def main():
             continue
         for ed in a.editions.split(","):
             squad = squad_for(ed, skill)
+            star = None
+            if squad is None and (ed, skill) in STAR_CARRIERS:
+                squad, star = STAR_CARRIERS[(ed, skill)]
             tag = f"{tag_name} {ed}"
             if squad is None:
                 lines.append(f"SKIP {tag} (no {ed} squad fields {skill})")
@@ -139,7 +152,7 @@ def main():
                 continue
             runnable += 1
             if a.list:
-                print(f"CELL {tag} {squad}")
+                print(f"CELL {tag} {squad}" + (f" +{star}" if star else ""))
                 continue
             env = dict(os.environ)
             env["FFB_GAME_OPTIONS"] = assignments
@@ -154,8 +167,9 @@ def main():
                 continue
             cmd = [sys.executable, "-I", os.path.join(HERE, "gate.py"), "--exe", a.exe, "--root", root,
                    "--mask", "0x1F", "--n", a.n]
-            if a.extra:
-                cmd += ["--extra", a.extra]
+            extra = (a.extra + (f" --home-star {star}" if star else "")).strip()
+            if extra:
+                cmd += ["--extra", extra]
             cmd += [f"PARITY_CP={a.jar}", f"{ed}:{squad}"]
             p = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace")
             verdict = next((l for l in p.stdout.splitlines() if l.startswith(("ok ", "RED "))), p.stdout.strip()[-200:])
