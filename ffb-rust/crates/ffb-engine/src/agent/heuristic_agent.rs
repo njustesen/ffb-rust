@@ -3265,6 +3265,11 @@ impl HeuristicAgent {
         // before `sendConcreteAction` (ParityRunner INIT_SELECTING phase 2), so nothing is folded
         // and no actionRng is drawn (bb2020 ogre_sk seed 1054135: KTM in a Kick-off Return).
         if phase2_deselects(g) {
+            // ...and no planned target either: Java's phase 2 never reaches the code that uses
+            // one (bb2016 high_elf v renegades seed 1060600: a planned pass in a Kick-off Return).
+            if let Action::ActivatePlayer { ref mut block_defender_id, .. } = taken {
+                *block_defender_id = None;
+            }
             return taken;
         }
         if let Action::ActivatePlayer {
@@ -3605,7 +3610,7 @@ impl HeuristicAgent {
         // is drawn: no actionRng, no target. bb2020 ogre_sk seed 1054135 (cert19): a Kick
         // Team-Mate declared in a Kick-off Return was kicked in Rust and deselected in Java.
         let target = if phase2_deselects(g) {
-            c.target
+            None
         } else if bb2016_multi_block {
             self.parity.fold_block_target(g, &c.player)
         } else if (matches!(c.pac, PlayerActionChoice::ThrowTeamMate | PlayerActionChoice::KickTeamMate

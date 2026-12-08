@@ -30,6 +30,12 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-08 07:00:** partial cert19 (mirror, skill, star on head `d0850a323`) ended:
+mirror 330 / 330, skill 115 / 116, star 4,010 / 4,012; all three reds latent and fixed on the
+head (heuristic phase-2 deselect in kick-off windows, x2; pick-up re-roll read the acting player).
+R5.5b5d: the JoinApproved lines done. **Next: cert20 frozen from the head (full chain incl. cross
+and views, when the user says go)**; then the steps listed below.
+
 **Current state, 2026-12-08 04:40 (supersedes the dated paragraphs below it, kept as history):**
 - **cert18** (frozen at `50706ee0f`, persistent-JVM fast mode): game suites all green (mirror
   330, cross 4,012, star 4,012, skill 116), mirror views 330 / 330, star views 4,012 with 2 reds
@@ -334,6 +340,16 @@ always run the test and parity runs correctly and fast in the future").
 - Gate: workspace tests green; smoke + flow gate 45 / 45 identical (parity, reports, events,
   stack) on fresh seeds: human, orc v skaven, dwarf v elf, and vampire + ogre mirrors in all
   three editions.
+- **cert19 final (partial chain, ended ~06:30): mirror 330 / 330, skill 115 / 116, star
+  4,010 / 4,012.** All three reds were the cert19 exe, all latent, all fixed on the head:
+  3. **bb2016 high_elf v renegades [Soaren | Morg] seed 1060600** (star), step 37: a planned
+     pass declared in a Kick-off Return carried the heuristic's receiver, so Rust threw where
+     Java's phase 2 deselects. `phase2_deselects` now also clears any planned target (not only
+     the folded ones) at both activation sites. The three seeds re-run identical on one build;
+     workspace tests green; smoke + flow gate 50 / 50 identical (the 45 above plus high_elf v
+     renegades bb2016).
+  Cross and the views were not in this partial chain; the next full cert (cert20, frozen from
+  the head) certifies all three fixes.
 
 ## R0 — Close what is running
 
