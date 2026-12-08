@@ -227,9 +227,8 @@ impl ClientCommandHandler for ClientCommandHandlerModelSync {
             let _updates = Self::find_updates(sync_command.get_model_changes());
             let _has_block_choice = Self::has_block_choice_report(sync_command.get_report_list());
 
-            // Java's `fAnimation` is null when the command carries none; the Rust command
-            // holds a default `Animation` then, whose type is unset.
-            let animation = Some(sync_command.get_animation()).filter(|a| a.animation_type.is_some());
+            // Java's `fAnimation`: null when the command carries none.
+            let animation = sync_command.get_animation();
             let wait_for_animation = Self::should_wait_for_animation(animation, mode, false);
 
             if wait_for_animation {
@@ -382,8 +381,8 @@ mod tests {
         let cmd = AnyServerCommand::ServerModelSync(ServerCommandModelSync::new(
             ModelChangeList::default(),
             ReportList::new(),
-            Animation::new(),
-            SoundId::TOUCHDOWN,
+            None,
+            Some(SoundId::TOUCHDOWN),
             0,
             0,
         ));
@@ -405,7 +404,7 @@ mod tests {
         let mut list = ModelChangeList::default();
         list.init_from(&serde_json::json!({ "modelChangeArray": changes })).unwrap();
         AnyServerCommand::ServerModelSync(ServerCommandModelSync::new(
-            list, ReportList::new(), Animation::new(), SoundId::TOUCHDOWN, game_time, turn_time))
+            list, ReportList::new(), None, Some(SoundId::TOUCHDOWN), game_time, turn_time))
     }
 
     /// ClientCommandHandlerModelSync.java:78-88: the clock is set when queuing or playing,

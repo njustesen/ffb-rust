@@ -58,11 +58,12 @@ public class HeadlessFantasyFootballServer extends FantasyFootballServer {
         this.communication = new ServerCommunication(this) {
             @Override
             public void send(Session pSession, com.fumbbl.ffb.net.NetCommand command, boolean pLog) {
-                // No-op: no network in headless mode
+                // No network in headless mode; FFB_CAPTURE_SERVER_JSON records the command (R5.1).
+                com.fumbbl.ffb.ai.parity.ServerCommandSink.record(command);
             }
             @Override
             protected void send(Session[] pSessions, com.fumbbl.ffb.net.NetCommand command, boolean pLog) {
-                // No-op: no network in headless mode
+                com.fumbbl.ffb.ai.parity.ServerCommandSink.record(command);
             }
             @Override
             public void sendModelSync(GameState gameState,
@@ -76,6 +77,12 @@ public class HeadlessFantasyFootballServer extends FantasyFootballServer {
                 // can be compared with Rust's. Nothing is sent: the stock method would only build a
                 // ServerCommandModelSync and call the two no-op send overloads above.
                 com.fumbbl.ffb.ai.parity.ReportSink.record(pReports);
+                // R5.1: the command the stock method builds (no generateCommandNr: the game's
+                // command counter is left alone), recorded when FFB_CAPTURE_SERVER_JSON is set.
+                if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_CAPTURE_SERVER_JSON") != null) {
+                    com.fumbbl.ffb.ai.parity.ServerCommandSink.record(new com.fumbbl.ffb.net.commands.ServerCommandModelSync(
+                        pModelChanges, pReports, pAnimation, pSound, pGameTime, pTurnTime));
+                }
             }
         };
         this.dbUpdater = new DbUpdater(this);

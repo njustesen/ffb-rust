@@ -16,10 +16,10 @@ pub struct ServerCommandModelSync {
     pub model_changes: ModelChangeList,
     /// Java: `fReportList` — list of game reports to display.
     pub report_list: ReportList,
-    /// Java: `fAnimation` — animation to play on the client.
-    pub animation: Animation,
-    /// Java: `fSound` — sound to play.
-    pub sound: SoundId,
+    /// Java: `fAnimation` — animation to play on the client (null: none, and no JSON key).
+    pub animation: Option<Animation>,
+    /// Java: `fSound` — sound to play (null: none).
+    pub sound: Option<SoundId>,
     /// Java: `fGameTime` — elapsed game clock in ms.
     pub game_time: i64,
     /// Java: `fTurnTime` — elapsed turn clock in ms.
@@ -30,8 +30,8 @@ impl ServerCommandModelSync {
     pub fn new(
         model_changes: ModelChangeList,
         report_list: ReportList,
-        animation: Animation,
-        sound: SoundId,
+        animation: Option<Animation>,
+        sound: Option<SoundId>,
         game_time: i64,
         turn_time: i64,
     ) -> Self {
@@ -39,8 +39,8 @@ impl ServerCommandModelSync {
     }
     pub fn get_model_changes(&self) -> &ModelChangeList { &self.model_changes }
     pub fn get_report_list(&self) -> &ReportList { &self.report_list }
-    pub fn get_animation(&self) -> &Animation { &self.animation }
-    pub fn get_sound(&self) -> SoundId { self.sound }
+    pub fn get_animation(&self) -> Option<&Animation> { self.animation.as_ref() }
+    pub fn get_sound(&self) -> Option<SoundId> { self.sound }
     pub fn get_game_time(&self) -> i64 { self.game_time }
     pub fn get_turn_time(&self) -> i64 { self.turn_time }
 
@@ -55,11 +55,11 @@ impl ServerCommandModelSync {
             ffb_model::model::change::model_change_diff::list_to_json_value(&self.model_changes),
         );
         map.insert("reportList".to_string(), self.report_list.to_json_value());
-        map.insert(
-            "animation".to_string(),
-            serde_json::to_value(&self.animation).unwrap_or(serde_json::Value::Null),
-        );
-        map.insert("sound".to_string(), serde_json::json!(self.sound.get_name()));
+        // Java :93-96: the animation only when there is one; the sound by name, null when none.
+        if let Some(animation) = &self.animation {
+            map.insert("animation".to_string(), animation.to_json_value());
+        }
+        map.insert("sound".to_string(), serde_json::json!(self.sound.map(|s| s.get_name())));
         map.insert("gameTime".to_string(), serde_json::json!(self.game_time));
         map.insert("turnTime".to_string(), serde_json::json!(self.turn_time));
         serde_json::Value::Object(map)
@@ -87,15 +87,9 @@ impl ServerCommandModelSync {
             // error channel).
             let _ = model_changes.init_from(list);
         }
-        let animation = json
-            .get("animation")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default();
-        let sound = json
-            .get("sound")
-            .and_then(|v| v.as_str())
-            .and_then(SoundId::for_name)
-            .unwrap_or(SoundId::TOUCHDOWN);
+        // Java :116-121: an animation object when present (Animation.initFrom), the sound by name.
+        let animation = json.get("animation").filter(|v| v.is_object()).map(Animation::from_json);
+        let sound = json.get("sound").and_then(|v| v.as_str()).and_then(SoundId::for_name);
         Self {
             command_nr: base.command_nr,
             model_changes,
@@ -114,8 +108,8 @@ impl Default for ServerCommandModelSync {
             command_nr: 0,
             model_changes: ModelChangeList::default(),
             report_list: ReportList::default(),
-            animation: Animation::default(),
-            sound: SoundId::TOUCHDOWN,
+            animation: None,
+            sound: None,
             game_time: 0,
             turn_time: 0,
         }
@@ -137,12 +131,12 @@ mod tests {
         let cmd = ServerCommandModelSync::new(
             ModelChangeList::default(),
             ReportList::default(),
-            Animation::default(),
-            SoundId::TOUCHDOWN,
+            None,
+            Some(SoundId::TOUCHDOWN),
             5000,
             2000,
         );
-        assert_eq!(cmd.get_sound(), SoundId::TOUCHDOWN);
+        assert_eq!(cmd.get_sound(), Some(SoundId::TOUCHDOWN));
         assert_eq!(cmd.get_game_time(), 5000);
         assert_eq!(cmd.get_turn_time(), 2000);
     }
@@ -175,7 +169,9 @@ mod tests {
         assert_eq!(json["commandNr"], 4);
         assert_eq!(json["gameTime"], 100);
         assert_eq!(json["turnTime"], 50);
-        assert_eq!(json["sound"], "touchdown");
+        // Java :93-96: no animation key without one; a null sound.
+        assert!(json["sound"].is_null());
+        assert!(json.get("animation").is_none());
     }
 
     #[test]
@@ -183,8 +179,8 @@ mod tests {
         let mut cmd = ServerCommandModelSync::new(
             ModelChangeList::default(),
             ReportList::default(),
-            Animation::default(),
-            SoundId::BLOCK,
+            None,
+            Some(SoundId::BLOCK),
             7000,
             3000,
         );
@@ -192,7 +188,7 @@ mod tests {
         let json = cmd.to_json_value();
         let restored = ServerCommandModelSync::from_json(&json);
         assert_eq!(restored.command_nr, 9);
-        assert_eq!(restored.sound, SoundId::BLOCK);
+        assert_eq!(restored.sound, Some(SoundId::BLOCK));
         assert_eq!(restored.game_time, 7000);
         assert_eq!(restored.turn_time, 3000);
     }

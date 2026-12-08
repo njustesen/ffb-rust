@@ -296,6 +296,59 @@ impl AnyServerCommand {
 mod tests {
     use super::*;
 
+    /// The reports of a model sync as the Rust wire writes them: a report's null-valued keys left
+    /// out (`ReportList::to_json_value`, the server's `client_form`). Java's `getFrom` reads an
+    /// absent key exactly as a JSON null, and several of its options reject a null that Java
+    /// itself never writes, so the two forms decode alike in the Java client.
+    fn reports_without_nulls(mut v: serde_json::Value) -> serde_json::Value {
+        if let Some(reports) = v.pointer_mut("/reportList/reports").and_then(|r| r.as_array_mut()) {
+            for report in reports {
+                if let Some(o) = report.as_object_mut() {
+                    o.retain(|_, value| !value.is_null());
+                }
+            }
+        }
+        v
+    }
+
+    /// Decodes each Java server command JSON line (bb2025) and encodes it back; returns the
+    /// count and the lines that come out different.
+    fn round_trip(text: &str) -> (usize, Vec<String>) {
+        let mut differ = Vec::new();
+        let mut n = 0;
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let java: serde_json::Value = reports_without_nulls(serde_json::from_str(line).unwrap());
+            let id = NetCommandId::from_name(java["netCommandId"].as_str().unwrap())
+                .unwrap_or_else(|| panic!("unknown id in {line}"));
+            let Some(cmd) = AnyServerCommand::from_json_in(Some(ffb_model::enums::Rules::Bb2025), id, &java) else {
+                differ.push(format!("no decode: {line}"));
+                continue;
+            };
+            let rust = cmd.to_json_value();
+            n += 1;
+            if rust != java {
+                differ.push(format!("java {java}\nrust {rust}"));
+            }
+        }
+        (n, differ)
+    }
+
+    /// FINISH_BACKLOG R5.1, the server half: server commands as the Java server wrote them
+    /// (`java_server_command_fixtures.jsonl`, captured with the parity harness's
+    /// FFB_CAPTURE_SERVER_JSON from bb2025 games), decoded and encoded back unchanged.
+    /// FFB_SERVER_FIXTURES=<file> checks a whole capture instead.
+    #[test]
+    fn java_server_commands_decode_and_encode_back_unchanged() {
+        let (text, shown) = match std::env::var("FFB_SERVER_FIXTURES") {
+            Ok(path) => (std::fs::read_to_string(path).unwrap(), usize::MAX),
+            Err(_) => (include_str!("java_server_command_fixtures.jsonl").to_string(), 5),
+        };
+        let (n, differ) = round_trip(&text);
+        assert!(n >= 50, "{n} fixtures");
+        assert!(differ.is_empty(), "{} of {n} differ:\n{}", differ.len(),
+            differ.iter().take(shown).cloned().collect::<Vec<_>>().join("\n\n"));
+    }
+
     #[test]
     fn get_id_matches_wrapped_variant() {
         let cmd = AnyServerCommand::ServerGameTime(ServerCommandGameTime::new(1, 2));

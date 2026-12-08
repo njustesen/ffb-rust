@@ -1681,6 +1681,22 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   use re-roll's reRolledAction / reRollSource, use skill's skill / playerId / reRolledAction);
   now written as Java does. 50 / 50 equal. Left for R5.1: the server commands (need the Java
   server's output) and the client kinds AiMain never sends.
+  **12-08 night, the server half from the Java server:** the harness's headless server records
+  each command it would send with `FFB_CAPTURE_SERVER_JSON=<file>` (ffb-ai `ServerCommandSink`;
+  read-only -- the model sync is built as Java's sendModelSync does, without generateCommandNr;
+  gates with it on: parity / reports / events / stacks identical). Six bb2025 games gave 603
+  commands (model syncs and sounds: what the headless server sends);
+  `scripts/gen_server_command_fixtures.py` keeps 52 covering 97 report / model-change / command
+  kinds in `java_server_command_fixtures.jsonl`; test
+  `java_server_commands_decode_and_encode_back_unchanged` (FFB_SERVER_FIXTURES=<file> checks a
+  whole capture: 603 / 603). Found: `Animation` was half a port with a serde snake_case codec
+  (Java's seven keys now, `transform`), ServerCommandModelSync wrote `"animation": null` where Java
+  leaves the key out and turned a null sound into "touchdown" (both optional now). Reports are
+  compared with their null keys dropped, as the Rust wire writes them (`client_form`: Java's
+  `getFrom` reads an absent key as null; several options reject a null Java never writes).
+  Left for R5.1: the server commands the headless server does not send (join, leave, game state,
+  team / game list, status, talk, ...: need a live Java server), the client kinds AiMain never
+  sends, and the nine ffb-common factories R4.6 lists.
   12-07: 30 of the 56 decode arms had no test naming them; all 30 now do
   (`decode_carries_the_fields_java_steps_read`, `decode_player_choice_by_mode`). Found on the way: since R5.6a the factory's processor runs, so the
   factory test that read `queue_len()` after a markings request raced the worker (one red
@@ -2413,6 +2429,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   `/roll` wired, so R5.8's Roll is done. Smoke 15/15 on the four verdicts, seeds
   1000036-1000050. Left as Java leaves it: `NetworkEntropySource`'s reachability probes stay
   no-ops in the entropy task (their only effect is timing jitter).
+- [ ] **R5.11 Animations** (found 12-08 night by R5.1's server capture). Java's steps set a
+  `StepResult` animation in 35 files (kick, pass, kick-off results, bomb, TTM / KTM, wizard,
+  breathe fire, keg, swoop, punt, trickster, blastin, furious outburst, stalling throw);
+  `UtilServerGame.syncGameModel` sends it in the model sync and the GUI plays it (ball and player
+  flights, kick-off result pictures). The Rust engine sets none and the server sends none: the
+  GUI shows the result without the animation. Port: a transient `Game::step_animation` like
+  `step_sound`, each setAnimation site 1:1, the server's model sync writing it (and its away
+  `transform`).
 - [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved
   setups among 541 teams); scenarios for timer, resume, spectator, replay, admin, human v agent;
   the Rust server's command stream compared with the Java server's for the same seeded game.
