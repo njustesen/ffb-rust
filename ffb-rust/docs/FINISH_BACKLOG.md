@@ -1445,6 +1445,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     fields from JSON after the no-arg constructor, so it is persistence), talk injury test R5.8.
     The client's three `unimplemented!()` and bb2016 `AgilityMechanic.minimumRoll(int, Set)`
     are Java's own `UnsupportedOperationException`s.
+    **12-08 evening: the last engine `todo!()`s are gone.** `util_server_db` was six invented
+    DB methods; Java's UtilServerDb is `convertRollToInt` / `convertIntToRoll`, ported with tests.
+    `DbUpdater` moved to `ffb-server` on the real `DbTransaction` (queue, async runner, drain on
+    shutdown; tests); wiring `GameCache::queue_db_update` through it is R5.4. `NetworkEntropySource`
+    was invented around an EntropyServer; now Java's (endpoint set, clock + probe byte), and
+    `ServerNetworkEntropyTask` uses it instead of its private copy. `EntropyServer` ported 1:1
+    (ring buffer with its full / empty waits, TCP accept loop; Java never instantiates it).
+    Left in non-test code: Java's own UnsupportedOperationExceptions only.
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping

@@ -26,8 +26,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Metric | Count |
 |--------|-------|
 | Rust file found, done (✓) | 2099 |
-| Rust file found (~) | 438 |
-| No Rust file (○) | 171 |
+| Rust file found (~) | 439 |
+| No Rust file (○) | 170 |
 | Not translated (—) | 241 |
 | Step files: live / dead twin | 351 / 0 |
 
@@ -183,7 +183,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `factory/PlayerTypeFactory.java` | `ffb-model` | `src/factory/player_type_factory.rs` | ✓ |  |
 | `factory/PrayerFactory.java` | `ffb-model` | `src/factory/prayer_factory.rs` | ✓ |  |
 | `factory/PushbackModeFactory.java` | `—` | `replaced by PushbackMode::for_name (ffb-model model/pushback_mode.rs)` | — |  |
-| `factory/ReportFactory.java` | `ffb-model` | `src/factory/report_factory.rs` | ○ | R5.1: report decoding by id |
+| `factory/ReportFactory.java` | `ffb-model` | `src/report/report_factory.rs` | ~ |  |
 | `factory/ReportIdFactory.java` | `—` | `replaced by ReportId::for_name (ffb-model report/report_id.rs)` | — |  |
 | `factory/ReRolledActionFactory.java` | `ffb-model` | `src/factory/re_rolled_action_factory.rs` | ○ | R5.1: ReRolledAction is built from its name (ReRolledAction::new) |
 | `factory/ReRollPropertyFactory.java` | `—` | `replaced by ReRollProperty::from_name (ffb-model enums/reroll.rs)` | — |  |
@@ -1576,8 +1576,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/ActionStatus.java` | `ffb-engine` | `src/action_status.rs` | ✓ |  |
 | `server/ActiveEffects.java` | `ffb-engine` | `src/active_effects.rs` | ✓ |  |
 | `server/CardDeck.java` | `ffb-engine` | `src/card_deck.rs` | ✓ |  |
-| `server/DbUpdater.java` | `ffb-engine` | `src/db_updater.rs` | ✓ |  |
-| `server/DebugLog.java` | `ffb-engine` | `src/debug_log.rs` | ✓ |  |
+| `server/DbUpdater.java` | `ffb-server` | `src/db_updater.rs` | ✓ |  |
+| `server/DebugLog.java` | `ffb-server` | `src/debug_log.rs` | ✓ |  |
 | `server/DiceInterpreter.java` | `ffb-engine` | `src/dice_interpreter.rs` | ✓ |  |
 | `server/DiceRoller.java` | `ffb-engine` | `src/dice_roller.rs` | ✓ |  |
 | `server/FantasyFootballServer.java` | `ffb-server` | `src/fantasy_football_server.rs` | ✓ |  |
@@ -2780,7 +2780,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/util/UtilServerGame.java` | `ffb-engine` | `src/util/util_server_game.rs` | ✓ |  |
 | `server/util/UtilServerHttpClient.java` | `ffb-engine` | `src/util/util_server_http_client.rs` | ○ |  |
 | `server/util/UtilServerInducementUse.java` | `ffb-engine` | `src/util/util_server_inducement_use.rs` | ✓ |  |
-| `server/util/UtilServerInjury.java` | `ffb-engine` | `src/util/util_server_injury.rs` | ✓ |  |
+| `server/util/UtilServerInjury.java` | `ffb-engine` | `src/step/util_server_injury.rs` | ✓ |  |
 | `server/util/UtilServerPlayerMove.java` | `ffb-engine` | `src/util/util_server_player_move.rs` | ✓ |  |
 | `server/util/UtilServerPlayerSwoop.java` | `ffb-engine` | `src/util/util_server_player_swoop.rs` | ✓ |  |
 | `server/util/UtilServerPushback.java` | `ffb-engine` | `src/util/util_server_pushback.rs` | ✓ |  |

@@ -3,6 +3,8 @@ pub mod bot;
 pub mod commandline;
 pub mod debug_log;
 pub mod db;
+/// 1:1 translation of com.fumbbl.ffb.server.DbUpdater.
+pub mod db_updater;
 pub mod fantasy_football_server;
 pub mod game_cache;
 pub mod game_state;

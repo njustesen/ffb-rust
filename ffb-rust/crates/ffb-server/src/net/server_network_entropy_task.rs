@@ -1,23 +1,27 @@
 /// 1:1 translation of com.fumbbl.ffb.server.net.ServerNetworkEntropyTask.
-/// The Java constructor hard-codes three entropy endpoints (in addition to
-/// `NetworkEntropySource`'s own default of `InetAddress.getLocalHost()`).
+/// The Java constructor creates a `NetworkEntropySource` (whose own constructor adds the local
+/// host) and adds three more endpoints.
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
 use ffb_engine::util::rng::fortuna::Fortuna;
+use ffb_engine::util::rng::network_entropy_source::NetworkEntropySource;
 
 pub struct ServerNetworkEntropyTask {
-    pub endpoints: Vec<String>,
+    network_entropy_source: NetworkEntropySource,
 }
 
 impl ServerNetworkEntropyTask {
+    /// Java: `fNetworkEntropySource = new NetworkEntropySource();` then
+    /// `addEndpoint("www.google.com")`, `addEndpoint("slashdot.org")`, `addEndpoint("192.168.0.18")`.
     pub fn new() -> Self {
-        Self {
-            endpoints: vec![
-                "www.google.com".to_string(),
-                "slashdot.org".to_string(),
-                "192.168.0.18".to_string(),
-            ],
-        }
+        let mut network_entropy_source = NetworkEntropySource::new();
+        network_entropy_source.add_endpoint("www.google.com");
+        network_entropy_source.add_endpoint("slashdot.org");
+        network_entropy_source.add_endpoint("192.168.0.18");
+        Self { network_entropy_source }
+    }
+
+    pub fn endpoints(&self) -> &[String] {
+        self.network_entropy_source.endpoints()
     }
 
     /// Java:
@@ -27,56 +31,15 @@ impl ServerNetworkEntropyTask {
     ///         if (fNetworkEntropySource.hasEnoughEntropy()) {
     ///             getServer().getFortuna().addEntropy(fNetworkEntropySource.getEntropy());
     ///         }
-    ///     } catch (Exception anyException) {
-    ///         getServer().getDebugLog().logWithOutGameId(anyException);
-    ///         System.exit(99);
-    ///     }
+    ///     } catch (Exception anyException) { ... System.exit(99); }
     /// }
     /// ```
-    /// `NetworkEntropySource.hasEnoughEntropy()` is hard-coded `true` in Java, so
-    /// the guard always passes and this always feeds Fortuna.
     pub fn run(&self, fortuna: &Arc<Mutex<Fortuna>>) {
-        let entropy_byte = self.get_entropy();
-        // Java `Fortuna.addEntropy(byte)` picks the pool itself (it cycles through all 32).
-        fortuna.lock().unwrap().add_entropy(entropy_byte);
-    }
-
-    /// Java: `NetworkEntropySource.getEntropy()`.
-    /// ```java
-    /// public byte getEntropy() {
-    ///     byte b = 0;
-    ///     b |= System.currentTimeMillis() & 0xff;
-    ///     for (InetAddress addr : endpoints) {
-    ///         try { addr.isReachable(100); } catch (IOException ioe) {}
-    ///     }
-    ///     b |= System.currentTimeMillis() & 0xff;
-    ///     return b;
-    /// }
-    /// ```
-    /// The reachability probes are side-effecting network I/O whose only
-    /// contribution to the entropy byte is elapsed-time jitter (the return value
-    /// of `isReachable` is discarded in Java too); `probe_endpoint` is a no-op
-    /// hook so this stays unit-testable without live network access.
-    fn get_entropy(&self) -> u8 {
-        let mut b: u8 = (current_time_millis() & 0xff) as u8;
-        for endpoint in &self.endpoints {
-            Self::probe_endpoint(endpoint);
+        if self.network_entropy_source.has_enough_entropy() {
+            // Java `Fortuna.addEntropy(byte)` picks the pool itself (it cycles through all 32).
+            fortuna.lock().unwrap().add_entropy(self.network_entropy_source.get_entropy());
         }
-        b |= (current_time_millis() & 0xff) as u8;
-        b
     }
-
-    /// Java: `InetAddress.isReachable(100)` — a best-effort network reachability
-    /// probe. Not exercised in unit tests (no live network I/O per project
-    /// convention); left as a no-op hook for the real server binary.
-    fn probe_endpoint(_endpoint: &str) {}
-}
-
-fn current_time_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
 }
 
 impl Default for ServerNetworkEntropyTask {
@@ -100,16 +63,10 @@ mod tests {
         task.run(&fortuna);
     }
 
+    /// ServerNetworkEntropyTask.java :17-20: the source's local host plus the three endpoints.
     #[test]
-    fn get_entropy_does_not_panic_with_no_endpoints() {
-        let task = ServerNetworkEntropyTask { endpoints: vec![] };
-        let _ = task.get_entropy();
-    }
-
-    #[test]
-    fn get_entropy_does_not_panic_with_endpoints() {
+    fn the_task_probes_the_local_host_and_three_endpoints() {
         let task = ServerNetworkEntropyTask::new();
-        let _ = task.get_entropy();
+        assert_eq!(task.endpoints(), ["localhost", "www.google.com", "slashdot.org", "192.168.0.18"]);
     }
-
 }
