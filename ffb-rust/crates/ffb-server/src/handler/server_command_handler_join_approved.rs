@@ -515,13 +515,17 @@ impl ServerCommandHandlerJoinApproved {
             }
         }
 
-        let game = {
+        let (game, game_state_json) = {
             let gc = self.game_cache.lock().unwrap();
-            gc.get_game_state_by_id(game_id).and_then(|gs| gs.get_game().cloned())
+            let gs = gc.get_game_state_by_id(game_id);
+            (gs.and_then(|gs| gs.get_game().cloned()), gs.and_then(|gs| gs.to_json_value()))
         };
         let Some(game) = game else { return };
 
         let db = self.db_connection_manager.lock().unwrap().clone();
+        // Java GameCache.addTeamToGame ends with `queueDbUpdate(gameState, true)` (:298): the
+        // game waiting for its second coach is persisted with the team.
+        let _ = GameCache::queue_db_update(&db, &game, true, game_state_json).await;
         let debug_log = self.game_cache.lock().unwrap().debug_log();
         let ready = join_game_as_player_and_check_if_ready_to_start(
             &game,

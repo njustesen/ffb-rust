@@ -1350,10 +1350,17 @@ impl ServerCommandHandlerFactory {
                 // `ServerCommandHandlerAddLoadedTeam.handleCommand`, which needs `command.getTeam()`.
                 // The command now carries the real `Team` (parsed upstream in
                 // `FumbblRequestLoadTeam`), so it is handed straight to the handler.
-                let follow_up = {
+                let (follow_up, persisted) = {
                     let mut gc = self.game_cache.lock().unwrap();
-                    self.add_loaded_team_handler.handle_command_with_follow_up(&cmd, cmd.team.clone(), &mut gc)
+                    let follow_up = self.add_loaded_team_handler.handle_command_with_follow_up(&cmd, cmd.team.clone(), &mut gc);
+                    let gs = gc.get_game_state_by_id(cmd.game_id);
+                    (follow_up, gs.and_then(|gs| gs.get_game().cloned()).map(|g| (g, gs.and_then(|gs| gs.to_json_value()))))
                 };
+                // Java GameCache.addTeamToGame ends with `queueDbUpdate(gameState, true)` (:298).
+                if let Some((game, game_state_json)) = persisted {
+                    let db = self.db_connection_manager.lock().unwrap().clone();
+                    let _ = GameCache::queue_db_update(&db, &game, true, game_state_json).await;
+                }
                 // Java ServerCommandHandlerAddLoadedTeam :63-68: FumbblTeamLoaded with this session.
                 if let Some(home_team) = follow_up {
                     self.communication_handle.receive_internal(

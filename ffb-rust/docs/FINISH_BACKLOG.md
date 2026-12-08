@@ -1601,8 +1601,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     starts the engine at once -- needs a team-less Game in GameState. (d2) the DbTransaction /
     DbUpdater queue: parameters cannot run through it (Rust runs each statement on a connection);
     DbGamesInfoInsertQuery / DbGamesSerializedInsert have no caller (games-info rows never
-    inserted). (d3) AddLoadedTeam / JoinApproved standalone miss `addTeamToGame`'s
-    `queueDbUpdate`; AddLoadedTeam ignores `command.getGameState()`. (d4) JoinReplay sketches lose
+    inserted). (d3) ~~AddLoadedTeam / JoinApproved standalone miss `addTeamToGame`'s
+    `queueDbUpdate`~~ (both now queue it); AddLoadedTeam ignores `command.getGameState()` -- only
+    reachable for an uncached scheduled game, goes with (d1). (d4) JoinReplay sketches lose
     id/rgb/label (two Sketch types); SetPreventSketching sends without a ReplayState; SocketClosed
     queues the PAUSED update after the leave. (d5) PasswordChallenge FUMBBL path runs inline and
     sends a null challenge on failure; Join approves everyone without a DB; RequestVersion's client
