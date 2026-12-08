@@ -822,6 +822,13 @@ impl ServerCommandHandlerFactory {
                 return;
             }
             AnyClientCommand::ClientJoinReplay(cmd) => {
+                // Java's replay sends write to the joining Jetty `Session`: the replay session
+                // manager gets that socket's channel (registered at connect). Before, only tests
+                // registered one, so every replay send was dropped (R4.6g handler review). The
+                // replay branch of SocketClosed / close_socket remove it again.
+                if let Some(sender) = self.session_manager.lock().unwrap().sender_for(session_id) {
+                    self.replay_session_manager.lock().unwrap().register_sender(session_id, sender);
+                }
                 self.join_replay_handler.handle_command(cmd, session_id);
                 return;
             }
@@ -1204,14 +1211,12 @@ impl ServerCommandHandlerFactory {
         let db = self.db_connection_manager.lock().unwrap().clone();
         if db.pool_ready() {
             if let Ok(mut conn) = db.open_db_connection().await {
-                let numbers: Vec<u8> = setup.get_player_numbers().iter().map(|n| *n as u8).collect();
-                let coords = setup.get_coordinates();
-                let xs: Vec<u8> = coords.iter().map(|c| c.x as u8).collect();
-                let ys: Vec<u8> = coords.iter().map(|c| c.y as u8).collect();
+                let insert = crate::db::insert::db_team_setups_insert_parameter::DbTeamSetupsInsertParameter::new(
+                    setup.team_id.clone(), setup.name.clone(), &setup.get_player_numbers(), &setup.get_coordinates());
                 let _ = crate::db::delete::db_team_setups_delete::DbTeamSetupsDelete::new()
                     .execute(&mut conn, &setup.team_id, &setup.name).await;
                 let _ = crate::db::insert::db_team_setups_insert::DbTeamSetupsInsert::new()
-                    .execute(&mut conn, &setup.team_id, &setup.name, &numbers, &xs, &ys).await;
+                    .execute(&mut conn, &insert).await;
                 let _ = db.close_db_connection(conn).await;
             }
         }
@@ -3387,7 +3392,10 @@ mod tests {
         let sm_arc = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
         let factory = ServerCommandHandlerFactory::new(Arc::clone(&gc), Arc::clone(&sm_arc), db());
         let (tx, mut rx) = mpsc::unbounded_channel();
-        factory.replay_session_manager.lock().unwrap().register_sender(1, tx);
+        // As in production: the socket registers with the SessionManager at connect only
+        // (command_socket.rs); joining the replay must hand the channel on (Java writes the
+        // replay sends to the same Jetty Session).
+        sm_arc.lock().unwrap().register_socket(1, tx);
 
         factory.handle_command(ReceivedCommand::new(
             AnyClientCommand::ClientJoinReplay(ffb_protocol::commands::client_command_join_replay::ClientCommandJoinReplay {

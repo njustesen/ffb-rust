@@ -65,18 +65,10 @@ impl ServerCommandHandlerSketchAddCoordinate {
         )
     }
 
-    /// Java: `getServer().getCommunication().sendToReplaySession(otherSession, serverCommand)`'s
-    /// wire payload. `ServerCommandSketchAddCoordinate` has no serde impl of its own (it isn't a
-    /// `ffb_protocol::server_commands::ServerCommand` variant), so the JSON is built directly
-    /// from its fields, same as `ServerCommandHandlerReplayLoaded`'s `ServerCommandStatus`.
+    /// Java: `sendToReplaySession(otherSession, serverCommand)`'s wire payload, the command's
+    /// `toJsonValue` (`id`, `coordinate` as [x,y]; fixture-tested against Java in ffb-protocol).
     fn to_json(command: &ServerCommandSketchAddCoordinate) -> String {
-        format!(
-            "{{\"netCommandId\":\"{}\",\"coach\":{:?},\"sketchId\":{:?},\"coordinate\":{}}}",
-            NetCommandId::ServerSketchAddCoordinate.name(),
-            command.get_coach(),
-            command.get_sketch_id(),
-            serde_json::to_string(&command.get_coordinate()).unwrap_or_else(|_| "null".to_string())
-        )
+        command.to_json_value().to_string()
     }
 
     /// Java: `AbstractServerCommandHandlerSketch.handleCommand(ReceivedCommand)` (final, inherited).
@@ -188,7 +180,10 @@ mod tests {
             ClientCommandSketchAddCoordinate::with_sketch("sk-1", FieldCoordinate::new(3, 4));
         assert!(handler.handle_command(1, &command));
         let sent = rx.try_recv().expect("expected a message forwarded to session 2");
-        assert!(sent.contains("serverSketchAddCoordinate"));
-        assert!(sent.contains("\"x\":3"));
+        // Java ServerCommandSketchAddCoordinate.toJsonValue :46-49: `id`, `coordinate` as [x,y].
+        let json: serde_json::Value = serde_json::from_str(&sent).unwrap();
+        assert_eq!(json["netCommandId"], "serverSketchAddCoordinate");
+        assert_eq!(json["id"], "sk-1");
+        assert_eq!(json["coordinate"], serde_json::json!([3, 4]));
     }
 }

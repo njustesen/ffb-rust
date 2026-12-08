@@ -73,17 +73,11 @@ impl ServerCommandHandlerAddSketch {
         ServerCommandAddSketches::new(coach, vec![model_sketch])
     }
 
-    /// Java: `getServer().getCommunication().sendToReplaySession(otherSession, serverCommand)`'s
-    /// wire payload. `ServerCommandAddSketches` has no serde impl of its own (it isn't a
-    /// `ffb_protocol::server_commands::ServerCommand` variant), so the JSON is built directly
-    /// from its fields, same as `ServerCommandHandlerReplayLoaded`'s `ServerCommandStatus`.
-    fn to_json(coach: &str, command: &ServerCommandAddSketches) -> String {
-        format!(
-            "{{\"netCommandId\":\"{}\",\"coach\":{:?},\"sketches\":{}}}",
-            NetCommandId::ServerAddSketches.name(),
-            coach,
-            serde_json::to_string(command.get_sketches()).unwrap_or_else(|_| "[]".to_string())
-        )
+    /// Java: `sendToReplaySession(otherSession, serverCommand)`'s wire payload: the command's
+    /// `toJsonValue` (each sketch as `Sketch.toJsonValue`: id, rgb, `text`, `fieldCoordinates`
+    /// as [x,y]). A serde dump of the sketches used other keys (R4.6g handler review).
+    fn to_json(_coach: &str, command: &ServerCommandAddSketches) -> String {
+        command.to_json_value().to_string()
     }
 
     /// Java: `AbstractServerCommandHandlerSketch.handleCommand(ReceivedCommand)` (final, inherited).

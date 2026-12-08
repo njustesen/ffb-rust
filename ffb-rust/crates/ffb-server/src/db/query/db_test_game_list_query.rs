@@ -62,7 +62,7 @@ impl DbTestGameListQuery {
         }
         conn.exec_map(SQL, (limit,), |mut row: Row| {
             let mut col = 0usize;
-            let game_id: i64 = row.take(col).unwrap_or_default();
+            let game_id: i64 = row.take::<Option<i64>, _>(col).flatten().unwrap_or_default();
             col += 1;
             let started: Option<i64> = row.take::<Value, _>(col).and_then(value_to_millis);
             col += 1;
@@ -70,25 +70,25 @@ impl DbTestGameListQuery {
             col += 1;
             let last_updated: Option<i64> = row.take::<Value, _>(col).and_then(value_to_millis);
             col += 1;
-            let team_home_coach: String = row.take(col).unwrap_or_default();
+            let team_home_coach = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let team_home_id: String = row.take(col).unwrap_or_default();
+            let team_home_id = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let team_home_name: String = row.take(col).unwrap_or_default();
+            let team_home_name = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let team_away_coach: String = row.take(col).unwrap_or_default();
+            let team_away_coach = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let team_away_id: String = row.take(col).unwrap_or_default();
+            let team_away_id = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let team_away_name: String = row.take(col).unwrap_or_default();
+            let team_away_name = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let half: i32 = row.take(col).unwrap_or_default();
+            let half: i32 = row.take::<Option<i32>, _>(col).flatten().unwrap_or_default();
             col += 1;
-            let turn: i32 = row.take(col).unwrap_or_default();
+            let turn: i32 = row.take::<Option<i32>, _>(col).flatten().unwrap_or_default();
             col += 1;
-            let status: String = row.take(col).unwrap_or_default();
+            let status = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let test_mode: bool = row.take(col).unwrap_or_default();
+            let test_mode: bool = row.take::<Option<bool>, _>(col).flatten().unwrap_or_default();
 
             let mut entry = AdminListEntry::new(game_id);
             entry.started = started;
@@ -102,7 +102,9 @@ impl DbTestGameListQuery {
             entry.team_away_name = team_away_name;
             entry.half = half;
             entry.turn = turn;
-            entry.status = status;
+            // Java :85: `GameStatusFactory.forTypeString`; the entry writes the status's name.
+            entry.status = ffb_model::enums::GameStatus::from_type_string(&status)
+                .map(|s| s.name().to_string()).unwrap_or_default();
             entry.test_mode = test_mode;
             entry
         })

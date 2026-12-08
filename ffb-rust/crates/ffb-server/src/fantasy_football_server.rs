@@ -403,7 +403,8 @@ async fn admin_get_handler(
     };
     let admin_list = if command == crate::admin::admin_servlet::AdminServlet::LIST {
         let db = state.db.lock().unwrap().clone();
-        Some(admin_list_from_db(&db, &params).await)
+        let fumbbl_mode = state.game_cache.lock().unwrap().mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl);
+        Some(admin_list_from_db(&db, &params, fumbbl_mode).await)
     } else if command == crate::admin::admin_servlet::AdminServlet::PURGE_TEST {
         let db = state.db.lock().unwrap().clone();
         let limit = params.get(crate::admin::admin_servlet::AdminServlet::PARAMETER_LIMIT)
@@ -733,6 +734,7 @@ async fn game_state_post_handler(
 async fn admin_list_from_db(
     db: &DbConnectionManager,
     params: &std::collections::HashMap<String, String>,
+    fumbbl_mode: bool,
 ) -> crate::admin::admin_list::AdminList {
     use crate::admin::admin_servlet::AdminServlet;
     let mut list = crate::admin::admin_list::AdminList::new();
@@ -745,13 +747,13 @@ async fn admin_list_from_db(
     let Ok(mut conn) = db.open_db_connection().await else { return list };
     if let Some(status) = status {
         let query = crate::db::query::db_admin_list_by_status_query::DbAdminListByStatusQuery::new();
-        if let Ok(entries) = query.execute(&mut conn, status.type_string()).await {
+        if let Ok(entries) = query.execute(&mut conn, status.type_string(), fumbbl_mode).await {
             entries.into_iter().for_each(|e| list.add(e));
         }
     }
     if game_id > 0 {
         let query = crate::db::query::db_admin_list_by_id_query::DbAdminListByIdQuery::new();
-        if let Ok(entries) = query.execute(&mut conn, game_id).await {
+        if let Ok(entries) = query.execute(&mut conn, game_id, fumbbl_mode).await {
             entries.into_iter().for_each(|e| list.add(e));
         }
     }
@@ -1196,8 +1198,8 @@ mod tests {
         let db = DbConnectionManager::new();
         let mut params = std::collections::HashMap::new();
         params.insert("status".to_string(), "ACTIVE".to_string());
-        assert_eq!(admin_list_from_db(&db, &params).await.size(), 0);
-        assert_eq!(admin_list_from_db(&db, &std::collections::HashMap::new()).await.size(), 0);
+        assert_eq!(admin_list_from_db(&db, &params, false).await.size(), 0);
+        assert_eq!(admin_list_from_db(&db, &std::collections::HashMap::new(), false).await.size(), 0);
     }
 
     /// AdminServlet.handleCache's reads: the mapped name, players = sessions minus spectators.

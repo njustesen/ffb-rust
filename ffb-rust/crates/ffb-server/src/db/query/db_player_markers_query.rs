@@ -29,13 +29,41 @@ impl DbPlayerMarkersQuery {
         if team_id.is_empty() {
             return Ok(Vec::new());
         }
-        conn.exec_map(SQL, (team_id,), |(player_id, text): (String, String)| (player_id, text))
-            .await
+        let rows: Vec<(Option<String>, Option<String>)> = conn.exec(SQL, (team_id,)).await?;
+        Ok(Self::provided_markers(rows))
+    }
+
+    /// Java :72-74: a row applies only when both the player id and the text are provided
+    /// (`StringTool.isProvided`: not null, not empty); nullable columns decode as None.
+    fn provided_markers(rows: Vec<(Option<String>, Option<String>)>) -> Vec<(String, String)> {
+        rows.into_iter()
+            .filter_map(|(p, t)| match (p, t) {
+                (Some(p), Some(t)) if !p.is_empty() && !t.is_empty() => Some((p, t)),
+                _ => None,
+            })
+            .collect()
     }
 }
 
 impl Default for DbPlayerMarkersQuery {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod provided_tests {
+    use super::*;
+
+    /// Java DbPlayerMarkersQuery :71-74: a NULL or empty text (or no player) is skipped.
+    #[test]
+    fn rows_without_a_text_are_skipped() {
+        let rows = vec![
+            (Some("p1".to_string()), Some("A".to_string())),
+            (Some("p2".to_string()), None),
+            (Some("p3".to_string()), Some(String::new())),
+            (None, Some("B".to_string())),
+        ];
+        assert_eq!(DbPlayerMarkersQuery::provided_markers(rows), vec![("p1".to_string(), "A".to_string())]);
     }
 }

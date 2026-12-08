@@ -1,7 +1,7 @@
 /// 1:1 translation of com.fumbbl.ffb.server.db.update.DbGamesInfoUpdate.
 use crate::db::db_statement_id::DbStatementId;
 use crate::db::update::db_games_info_update_parameter::DbGamesInfoUpdateParameter;
-use mysql_async::{prelude::Queryable, Conn, Error as DbError, Value};
+use mysql_async::{prelude::Queryable, Conn, Error as DbError};
 
 pub const SQL: &str = "UPDATE ffb_games_info SET \
     scheduled=?, started=?, finished=?, \
@@ -32,25 +32,7 @@ impl DbGamesInfoUpdate {
         conn: &mut Conn,
         parameter: &DbGamesInfoUpdateParameter,
     ) -> Result<u64, DbError> {
-        let params: Vec<Value> = vec![
-            parameter.scheduled.into(),
-            parameter.started.into(),
-            parameter.finished.into(),
-            parameter.coach_home.clone().into(),
-            parameter.team_home_id.clone().into(),
-            parameter.team_home_name.clone().into(),
-            parameter.coach_away.clone().into(),
-            parameter.team_away_id.clone().into(),
-            parameter.team_away_name.clone().into(),
-            parameter.half.into(),
-            parameter.turn.into(),
-            parameter.home_playing.into(),
-            parameter.status.clone().into(),
-            parameter.testing.into(),
-            parameter.admin_mode.into(),
-            parameter.id.into(),
-        ];
-        conn.exec_drop(SQL, params).await?;
+        conn.exec_drop(SQL, parameter.bind_values()).await?;
         Ok(conn.affected_rows())
     }
 }

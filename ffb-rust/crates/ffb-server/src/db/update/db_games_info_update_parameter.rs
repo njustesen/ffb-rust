@@ -54,13 +54,39 @@ impl DbGamesInfoUpdateParameter {
         self.updated_rows
     }
 
-    /// Async execute: runs the UPDATE against the live connection.
-    /// Replaces the JDBC execute_update() pattern from DefaultDbUpdateParameter.
-    pub async fn execute(&mut self, conn: &mut Conn) -> Result<u64, DbError> {
-        let params: Vec<Value> = vec![
-            self.scheduled.into(),
-            self.started.into(),
-            self.finished.into(),
+    /// Java `DbGamesInfoUpdateParameter(GameState)` (:35-58): every column from the game. The
+    /// dates are the game's (Timestamp of `getTime()`), the turn is the lower of the two teams'
+    /// turn numbers, the status the GameState's type string.
+    pub fn from_game(game: &ffb_model::model::game::Game) -> Self {
+        use ffb_model::util::java_json::parse_date_millis;
+        let date = |d: &Option<String>| d.as_deref().and_then(parse_date_millis);
+        let mut p = Self::new(game.id as i64);
+        p.scheduled = date(&game.scheduled);
+        p.started = date(&game.started);
+        p.finished = date(&game.finished);
+        p.coach_home = game.team_home.coach.clone();
+        p.team_home_id = game.team_home.id.clone();
+        p.team_home_name = game.team_home.name.clone();
+        p.coach_away = game.team_away.coach.clone();
+        p.team_away_id = game.team_away.id.clone();
+        p.team_away_name = game.team_away.name.clone();
+        p.half = game.half as i8;
+        p.turn = game.turn_data_home.turn_nr.min(game.turn_data_away.turn_nr) as i8;
+        p.home_playing = game.home_playing;
+        p.status = game.status.type_string().to_string();
+        p.testing = game.testing;
+        p.admin_mode = game.admin_mode;
+        p
+    }
+
+    /// Java `DbGamesInfoUpdate.fillDbStatement` (:66-83): the binds in SQL column order; the
+    /// three dates via `setTimestamp` (a DATETIME or NULL), not as integers.
+    pub fn bind_values(&self) -> Vec<Value> {
+        use crate::db::query::db_games_info_insert_query::opt_millis_to_value;
+        vec![
+            opt_millis_to_value(self.scheduled),
+            opt_millis_to_value(self.started),
+            opt_millis_to_value(self.finished),
             self.coach_home.clone().into(),
             self.team_home_id.clone().into(),
             self.team_home_name.clone().into(),
@@ -74,8 +100,13 @@ impl DbGamesInfoUpdateParameter {
             self.testing.into(),
             self.admin_mode.into(),
             self.id.into(),
-        ];
-        conn.exec_drop(SQL, params).await?;
+        ]
+    }
+
+    /// Async execute: runs the UPDATE against the live connection.
+    /// Replaces the JDBC execute_update() pattern from DefaultDbUpdateParameter.
+    pub async fn execute(&mut self, conn: &mut Conn) -> Result<u64, DbError> {
+        conn.exec_drop(SQL, self.bind_values()).await?;
         let rows = conn.affected_rows();
         self.updated_rows = rows as i32;
         Ok(rows)
@@ -88,6 +119,25 @@ impl DbGamesInfoUpdateParameter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java DbGamesInfoUpdateParameter :38-49: the dates come from the game and the turn is
+    /// `Math.min(home, away)`; fillDbStatement binds the dates as timestamps (DATETIME values).
+    #[test]
+    fn from_game_takes_the_dates_and_the_lower_turn() {
+        use ffb_model::enums::Rules;
+        use ffb_model::model::{game::Game, team::Team};
+        let mut g = Game::new(Team::default(), Team::default(), Rules::Bb2025);
+        g.started = Some(ffb_model::util::java_json::format_date_millis(86_400_000));
+        g.turn_data_home.turn_nr = 5;
+        g.turn_data_away.turn_nr = 4;
+        let p = DbGamesInfoUpdateParameter::from_game(&g);
+        assert_eq!(p.started, Some(86_400_000));
+        assert_eq!(p.scheduled, None);
+        assert_eq!(p.turn, 4);
+        let binds = p.bind_values();
+        assert_eq!(binds[0], Value::NULL);
+        assert_eq!(binds[1], Value::Date(1970, 1, 2, 0, 0, 0, 0));
+    }
 
     #[test]
     fn default_fields() {

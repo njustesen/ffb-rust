@@ -534,21 +534,7 @@ impl GameCache {
 
     /// Java `new DbGamesInfoUpdateParameter(gameState)` (:38-60).
     pub fn games_info_update_parameter(game: &Game) -> DbGamesInfoUpdateParameter {
-        let mut info_param = DbGamesInfoUpdateParameter::new(game.id as i64);
-        info_param.coach_home = game.team_home.coach.clone();
-        info_param.team_home_id = game.team_home.id.clone();
-        info_param.team_home_name = game.team_home.name.clone();
-        info_param.coach_away = game.team_away.coach.clone();
-        info_param.team_away_id = game.team_away.id.clone();
-        info_param.team_away_name = game.team_away.name.clone();
-        info_param.half = game.half as i8;
-        info_param.turn = game.turn_data_home.turn_nr as i8;
-        info_param.home_playing = game.home_playing;
-        // Java DbGamesInfoUpdateParameter:51: the GameState's status by its type string.
-        info_param.status = game.status.type_string().to_string();
-        info_param.testing = game.testing;
-        info_param.admin_mode = game.admin_mode;
-        info_param
+        DbGamesInfoUpdateParameter::from_game(game)
     }
 
     /// Java: `queueDbDelete(long gameStateId, boolean withGamesInfo)`.

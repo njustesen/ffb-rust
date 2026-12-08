@@ -74,9 +74,9 @@ impl ServerCommandHandlerClearSketches {
     ) -> bool {
         let has = { self.replay_session_manager.lock().unwrap().has(session_id) };
         if has {
-            // Java: `command.requiresControl()` is always `false` for `ClientSketchCommand`
-            // subclasses, so this guard never actually returns early — translated for fidelity.
-            let requires_control = false;
+            // Java ClientCommandClearSketches.java:18-21 overrides `requiresControl()` to true:
+            // only the session holding the replay control clears everyone's sketches.
+            let requires_control = true;
             let has_control = { self.replay_session_manager.lock().unwrap().has_control(session_id) };
             if requires_control && !has_control {
                 return true;
@@ -168,6 +168,25 @@ mod tests {
         assert!(handler.handle_command(1, &ClientCommandClearSketches::new()));
         let mut mgr = handler.sketch_manager.lock().unwrap();
         assert!(mgr.get_sketches("1").is_empty());
+    }
+
+    /// Java ClientCommandClearSketches.requiresControl() = true +
+    /// AbstractServerCommandHandlerSketch :29-31: a session without the control changes nothing.
+    #[test]
+    fn a_session_without_control_cannot_clear() {
+        let handler = ServerCommandHandlerClearSketches::default();
+        {
+            let mut mgr = handler.sketch_manager.lock().unwrap();
+            mgr.add_sketch("1", ManagerSketch::new("sk-1"));
+        }
+        {
+            let mut rsm = handler.replay_session_manager.lock().unwrap();
+            rsm.add_session(1, "replay".to_string(), "Alice".to_string());
+            rsm.add_session(2, "replay".to_string(), "Bob".to_string());
+        }
+        assert!(handler.handle_command(2, &ClientCommandClearSketches::new()));
+        let mut mgr = handler.sketch_manager.lock().unwrap();
+        assert_eq!(mgr.get_sketches("1").len(), 1);
     }
 
     #[test]

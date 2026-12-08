@@ -7,10 +7,16 @@ pub const SQL: &str = "SELECT id, started, finished, last_updated, coach_home, t
     team_home_name, coach_away, team_away_id, team_away_name, half, turn, status, testing \
     FROM ffb_games_info WHERE id=?";
 
-// NOTE: Java's prepare() conditionally appends " AND testing=false" when
-// getServer().getMode() == ServerMode.FUMBBL. There is no Rust FantasyFootballServer/
-// ServerMode type wired up in this crate yet, so that conditional clause is deferred;
-// the SQL above matches the non-FUMBBL (default) branch.
+/// Java `prepare` (:39-58): `SQL`, plus " AND testing=false" when the server runs in FUMBBL mode.
+pub fn sql(fumbbl_mode: bool) -> String {
+    if fumbbl_mode { format!("{SQL} AND testing=false") } else { SQL.to_string() }
+}
+
+/// Java `ResultSet.getString` on a nullable VARCHAR: null for NULL. `Row::take::<String>` panics
+/// on NULL, so the nullable columns are read as `Option<String>` (absent = the entry's default).
+pub(crate) fn nullable_string(row: &mut Row, col: usize) -> String {
+    row.take::<Option<String>, _>(col).flatten().unwrap_or_default()
+}
 
 /// Manual MySQL DATETIME/TIMESTAMP -> epoch-millis conversion. mysql_common is not
 /// compiled with a chrono/time feature in this workspace, so `Value::Date` is decoded
@@ -58,10 +64,12 @@ impl DbAdminListByIdQuery {
     /// prepare() is a JDBC artifact — mysql_async does not need it.
     // pub fn prepare(&mut self, conn: &mut Conn) { /* no-op */ }
 
-    pub async fn execute(&self, conn: &mut Conn, game_id: i64) -> Result<Vec<AdminListEntry>, DbError> {
-        conn.exec_map(SQL, (game_id,), |mut row: Row| {
+    /// `fumbbl_mode`: Java `getServer().getMode() == ServerMode.FUMBBL` (the test games are
+    /// left out of the admin list there).
+    pub async fn execute(&self, conn: &mut Conn, game_id: i64, fumbbl_mode: bool) -> Result<Vec<AdminListEntry>, DbError> {
+        conn.exec_map(sql(fumbbl_mode), (game_id,), |mut row: Row| {
             let mut col = 0usize;
-            let game_id: i64 = row.take(col).unwrap_or_default();
+            let game_id: i64 = row.take::<Option<i64>, _>(col).flatten().unwrap_or_default();
             col += 1;
             let started: Option<i64> = row.take::<Value, _>(col).and_then(value_to_millis);
             col += 1;
@@ -69,25 +77,25 @@ impl DbAdminListByIdQuery {
             col += 1;
             let last_updated: Option<i64> = row.take::<Value, _>(col).and_then(value_to_millis);
             col += 1;
-            let team_home_coach: String = row.take(col).unwrap_or_default();
+            let team_home_coach = nullable_string(&mut row, col);
             col += 1;
-            let team_home_id: String = row.take(col).unwrap_or_default();
+            let team_home_id = nullable_string(&mut row, col);
             col += 1;
-            let team_home_name: String = row.take(col).unwrap_or_default();
+            let team_home_name = nullable_string(&mut row, col);
             col += 1;
-            let team_away_coach: String = row.take(col).unwrap_or_default();
+            let team_away_coach = nullable_string(&mut row, col);
             col += 1;
-            let team_away_id: String = row.take(col).unwrap_or_default();
+            let team_away_id = nullable_string(&mut row, col);
             col += 1;
-            let team_away_name: String = row.take(col).unwrap_or_default();
+            let team_away_name = nullable_string(&mut row, col);
             col += 1;
-            let half: i32 = row.take(col).unwrap_or_default();
+            let half: i32 = row.take::<Option<i32>, _>(col).flatten().unwrap_or_default();
             col += 1;
-            let turn: i32 = row.take(col).unwrap_or_default();
+            let turn: i32 = row.take::<Option<i32>, _>(col).flatten().unwrap_or_default();
             col += 1;
-            let status: String = row.take(col).unwrap_or_default();
+            let status = nullable_string(&mut row, col);
             col += 1;
-            let test_mode: bool = row.take(col).unwrap_or_default();
+            let test_mode: bool = row.take::<Option<bool>, _>(col).flatten().unwrap_or_default();
 
             let mut entry = AdminListEntry::new(game_id);
             entry.started = started;
@@ -120,6 +128,13 @@ impl Default for DbAdminListByIdQuery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java DbAdminListByIdQuery.prepare :56-58: FUMBBL mode leaves the test games out.
+    #[test]
+    fn fumbbl_mode_excludes_test_games() {
+        assert!(sql(true).ends_with("WHERE id=? AND testing=false"));
+        assert!(sql(false).ends_with("WHERE id=?"));
+    }
 
     #[test]
     fn value_to_millis_handles_zero_date() {

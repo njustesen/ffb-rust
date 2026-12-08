@@ -32,11 +32,14 @@ impl DbInitializer {
     pub const COACHES: &'static [&'static str] =
         &["Kalimar", "BattleLore", "LordCrunchy", "LordMisery"];
 
+    /// Java DbInitializer.java:25-26: the four coaches' 32-character MD5 password hashes. They
+    /// were truncated here (16 / 8 characters), so a freshly initialised standalone database
+    /// held hashes no login could match (R4.6g DB review).
     pub const PASSWORDS: &'static [&'static str] = &[
-        "f14bcf4b9ce4dd76",
-        "77acbde6",
-        "fb8f371e",
-        "74baf495",
+        "f14bcf4b9ce4dd76dcc324a034dcabb6",
+        "77acbde639f9676910987a94227d1192",
+        "fb8f371eb70e3ac3117aa77b6929ee0a",
+        "74baf495a667a34978097fbe81968c0a",
     ];
 
     pub fn new(db_connection_manager: DbConnectionManager) -> Self {
@@ -281,6 +284,14 @@ impl DbInitializer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java DbInitializer.java:24-26: four coaches, each with a 32-character MD5 hash.
+    #[test]
+    fn the_default_coaches_have_full_md5_hashes() {
+        assert_eq!(DbInitializer::COACHES.len(), DbInitializer::PASSWORDS.len());
+        assert!(DbInitializer::PASSWORDS.iter().all(|p| p.len() == 32 && p.chars().all(|c| c.is_ascii_hexdigit())));
+        assert_eq!(DbInitializer::PASSWORDS[0], "f14bcf4b9ce4dd76dcc324a034dcabb6");
+    }
 
     #[test]
     fn drop_table_sql_shape() {

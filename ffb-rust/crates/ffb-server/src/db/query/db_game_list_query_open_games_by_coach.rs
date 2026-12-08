@@ -89,21 +89,21 @@ impl DbGameListQueryOpenGamesByCoach {
         }
         conn.exec_map(SQL, (coach, coach), |mut row: Row| {
             let mut col = 0usize;
-            let game_id: i64 = row.take(col).unwrap_or_default();
+            let game_id: i64 = row.take::<Option<i64>, _>(col).flatten().unwrap_or_default();
             col += 1;
             let started: Option<i64> = row.take::<Value, _>(col).and_then(value_to_millis);
             col += 1;
-            let team_home_id: String = row.take(col).unwrap_or_default();
+            let team_home_id = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let team_home_name: String = row.take(col).unwrap_or_default();
+            let team_home_name = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let team_home_coach: String = row.take(col).unwrap_or_default();
+            let team_home_coach = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let team_away_id: String = row.take(col).unwrap_or_default();
+            let team_away_id = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let team_away_name: String = row.take(col).unwrap_or_default();
+            let team_away_name = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
             col += 1;
-            let team_away_coach: String = row.take(col).unwrap_or_default();
+            let team_away_coach = crate::db::query::db_admin_list_by_id_query::nullable_string(&mut row, col);
 
             OpenGameByCoachRow {
                 game_id,

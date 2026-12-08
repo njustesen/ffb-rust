@@ -44,7 +44,8 @@ fn millis_to_value(millis: i64) -> Value {
     Value::Date(y as u16, mo as u8, d as u8, h, mi, s, micro)
 }
 
-fn opt_millis_to_value(millis: Option<i64>) -> Value {
+/// Java `setTimestamp(i, ts)` with a null-able Timestamp: a DATETIME, or NULL.
+pub(crate) fn opt_millis_to_value(millis: Option<i64>) -> Value {
     match millis {
         Some(m) => millis_to_value(m),
         None => Value::NULL,

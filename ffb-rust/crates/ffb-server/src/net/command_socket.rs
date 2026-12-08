@@ -195,6 +195,8 @@ async fn handle_connection(mut socket: WebSocket, state: AppState) {
 
     // The Jetty `Session` exists from connect on: register its outgoing channel.
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    // (A replay session's channel reaches the ReplaySessionManager when it joins a replay:
+    // the factory's ClientJoinReplay arm.)
     state.session_manager.lock().unwrap().register_socket(session_id, out_tx);
 
     loop {

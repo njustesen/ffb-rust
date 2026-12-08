@@ -44,9 +44,10 @@ impl DbTeamSetupsQuery {
         let mut positions = Vec::new();
         for mut row in rows {
             for i in 0..11usize {
-                let player_nr: i8 = row.take(2 + 3 * i).unwrap_or(0);
-                let coordinate_x: i8 = row.take(3 + 3 * i).unwrap_or(0);
-                let coordinate_y: i8 = row.take(4 + 3 * i).unwrap_or(0);
+                // Java `getByte`: 0 for SQL NULL (a plain i8 decode would panic on NULL).
+                let player_nr: i8 = row.take::<Option<i8>, _>(2 + 3 * i).flatten().unwrap_or(0);
+                let coordinate_x: i8 = row.take::<Option<i8>, _>(3 + 3 * i).flatten().unwrap_or(0);
+                let coordinate_y: i8 = row.take::<Option<i8>, _>(4 + 3 * i).flatten().unwrap_or(0);
                 if player_nr > 0 {
                     positions.push(TeamSetupPosition {
                         player_nr: player_nr as i32,
