@@ -84,8 +84,11 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    Rust `PlayerAction::is_bomb` counted HAIL_MARY_BOMB, Java `isBomb` (:91-93) does not (no
    THROW_BOMB delegate); now 1:1. Step, decode and enum tests; smoke 15/15, goblin bb2025 +
    bb2020 10/10. Item 7 is closed.
-8. **Skill re-roll button** (`CLIENT_USE_SKILL` with `reRolledAction`) is emitted as `UseSkill`,
-   not `UseSkillReRoll` (effect SUSPECTED: Halfling Luck, Thinking Man's Troll).
+8. ~~**Skill re-roll button** (`CLIENT_USE_SKILL` with `reRolledAction`) is emitted as `UseSkill`,
+   not `UseSkillReRoll` (effect SUSPECTED: Halfling Luck, Thinking Man's Troll).~~ Stale, checked
+   2026-12-08: `decode_command`'s ClientUseSkill arm emits `UseSkillReRoll` for a used skill with
+   `reRolledAction` and `canRerollSingleDieOncePerPeriod` (Java AbstractStepWithReRoll :61-68),
+   test in `server_command_handler_factory.rs` (Consummate Professional, declined and plain cases).
 9. ~~**`CLIENT_PLAYER_CHOICE`** for `INDOMITABLE`, `LORD_OF_CHAOS`, `DIVING_CATCH` becomes
    `SelectPlayer` with the first id; those steps take other actions / all ids.~~ Fixed
    2026-12-07: the decode carries every id and the mode (Diving Catch takes the ids), and
