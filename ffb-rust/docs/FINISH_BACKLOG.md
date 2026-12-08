@@ -43,6 +43,13 @@ R3.8, R8.1.
 **Partial cert20** (frozen head `20dc5c4be` = all of the above; `D:/ffb_star/bin/*cert20*`,
 launcher `D:/ffb_scratch/cert18/cert20_chain.cmd`), 06:53-07:04: **mirror 330 / 330, skill
 116 / 116, 0 red** (fresh seeds). Owed for a full cert20: star, cross and the three views.
+**cert20 star** (user 12-08 "full speed": 7 workers on all 16 cores, launcher
+`D:/ffb_scratch/cert18/cert20_star_full.ps1`, 08:24-08:48): **4011 / 4012**, 1 REPORTS-only red
+(bb2016 dark elf v khemri seed 1065936: Rust reported Strip Ball `stealBall` where Java reported
+Sure Hands `cancelStripBall`). Cause: `util_block_sequence::init_pushback` used bb2025's
+`canPreventStripBall` (= hasTacklezones) in every edition; bb2016 SkillMechanic.java:34 returns
+true. Fixed on head (edition mechanic + unit test), the red cell is 2 / 2 identical on the fix,
+smoke 15 / 15. Still owed for a full cert20: cross and the three views.
 
 **Current state, 2026-12-08 04:40 (supersedes the dated paragraphs below it, kept as history):**
 - **cert18** (frozen at `50706ee0f`, persistent-JVM fast mode): game suites all green (mirror

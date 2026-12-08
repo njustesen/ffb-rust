@@ -61,10 +61,23 @@ pub fn init_pushback(game: &mut Game) -> Vec<StepParameter> {
         let cancel = defender_id.as_deref()
             .and_then(|id| game.player(id))
             .and_then(|p| UtilCards::get_skill_cancelling_property_in(p, game.rules, NamedProperties::FORCE_OPPONENT_TO_DROP_BALL_ON_PUSHBACK));
-        // bb2025 SkillMechanic.canPreventStripBall(state) == state.hasTacklezones()
+        // Java: mechanic.canPreventStripBall(defenderState), the edition's SkillMechanic:
+        // bb2016 SkillMechanic.java:34 returns true (a prone Sure Hands carrier still cancels);
+        // bb2020 :55 and bb2025 :53 return state.hasTacklezones().
         let can_prevent = defender_id.as_deref()
             .and_then(|id| game.field_model.player_state(id))
-            .map(|s| s.has_tacklezones())
+            .map(|s| {
+                use ffb_mechanics::skill_mechanic::SkillMechanic as SkillMechanicTrait;
+                let s = s.clone();
+                match game.rules {
+                    ffb_model::enums::Rules::Bb2016 =>
+                        ffb_mechanics::bb2016::skill_mechanic::SkillMechanic::new().can_prevent_strip_ball(s),
+                    ffb_model::enums::Rules::Bb2020 =>
+                        ffb_mechanics::bb2020::skill_mechanic::SkillMechanic::new().can_prevent_strip_ball(s),
+                    _ =>
+                        ffb_mechanics::bb2025::skill_mechanic::SkillMechanic::new().can_prevent_strip_ball(s),
+                }
+            })
             .unwrap_or(false);
         if let (Some(cancel_skill), true) = (cancel, can_prevent) {
             if let Some(did) = defender_id.clone() {
@@ -191,6 +204,23 @@ mod tests {
         let mut game = strip_setup(vec![SkillWithValue::new(SkillId::SureHands)], false);
         let params = init_pushback(&mut game);
         assert!(params.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::ScatterBall))));
+    }
+
+    // Java UtilBlockSequence.java:54 asks the edition's SkillMechanic; bb2016
+    // SkillMechanic.java:34 canPreventStripBall returns true, so a prone Sure Hands carrier
+    // still cancels: one CANCEL_STRIP_BALL report, no scatter (cert20 star, dark elf v khemri
+    // bb2016 seed 1065936).
+    #[test]
+    fn bb2016_sure_hands_cancels_strip_ball_even_without_tacklezones() {
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::catch_scatter_throw_in_mode::CatchScatterThrowInMode;
+        let mut game = strip_setup(vec![SkillWithValue::new(SkillId::SureHands)], false);
+        game.rules = Rules::Bb2016;
+        let params = init_pushback(&mut game);
+        assert!(!params.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::ScatterBall))),
+            "bb2016: Sure Hands cancels Strip Ball whatever the carrier's state");
+        assert!(!params.iter().any(|p| matches!(p, StepParameter::BallKnockedLoose(true))));
     }
 
     #[test]
