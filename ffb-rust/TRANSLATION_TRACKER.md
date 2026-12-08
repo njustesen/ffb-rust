@@ -27,8 +27,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 |--------|-------|
 | Rust file found, done (✓) | 2099 |
 | Rust file found (~) | 439 |
-| No Rust file (○) | 170 |
-| Not translated (—) | 241 |
+| No Rust file (○) | 137 |
+| Not translated (—) | 274 |
 | Step files: live / dead twin | 351 / 0 |
 
 ---
@@ -1693,7 +1693,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/factory/bb2025/DeferredCommandFactory.java` | `ffb-engine` | `src/factory/bb2025/deferred_command_factory.rs` | ✓ |  |
 | `server/factory/bb2025/DeferredCommandIdFactory.java` | `ffb-engine` | `src/factory/bb2025/deferred_command_id_factory.rs` | ✓ |  |
 | `server/factory/CardHandlerFactory.java` | `ffb-engine` | `src/factory/card_handler_factory.rs` | ✓ |  |
-| `server/factory/InjuryTypeServerFactory.java` | `ffb-engine` | `src/factory/injury_type_server_factory.rs` | ○ |  |
+| `server/factory/InjuryTypeServerFactory.java` | `—` | `replaced by injury::make_injury_type (ffb-engine injury.rs)` | — |  |
 | `server/factory/mixed/PrayerHandlerFactory.java` | `ffb-engine` | `src/factory/mixed/prayer_handler_factory.rs` | ✓ |  |
 | `server/factory/ObserverFactory.java` | `ffb-engine` | `src/factory/observer_factory.rs` | ✓ |  |
 | `server/factory/SequenceGeneratorFactory.java` | `ffb-engine` | `src/factory/sequence_generator_factory.rs` | ✓ |  |
@@ -2069,7 +2069,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `server/skillbehaviour/bb2016/AgilityIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/agility_increase_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2016/AgilityIncreaseBehaviour.java` | `—` | `replaced by AgilityIncreaseModifier (ffb-engine skill_behaviour/bb2016/stat_increase_behaviours.rs)` | — |  |
 | `server/skillbehaviour/bb2016/AnimosityBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/animosity_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/ArmourIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/armour_increase_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/BloodLustBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/blood_lust_behaviour.rs` | ✓ |  |
@@ -2089,13 +2089,13 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/skillbehaviour/bb2016/PassBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/pass_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/PilingOnBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/piling_on_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/ReallyStupidBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/really_stupid_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2016/SafeThrowBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/safe_throw_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2016/SafeThrowBehaviour.java` | `—` | `replaced by step_hook::hooked_steps, bb2016 PassIntercept -> SAFE_THROW (ffb-engine skill_behaviour/step_hook.rs)` | — |  |
 | `server/skillbehaviour/bb2016/ShadowingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/shadowing_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/SideStepBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/side_step_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/SneakyGitBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/sneaky_git_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/StabBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/stab_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/StandFirmBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/stand_firm_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2016/StrengthIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/strength_increase_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2016/StrengthIncreaseBehaviour.java` | `—` | `replaced by StrengthIncreaseModifier (ffb-engine skill_behaviour/bb2016/stat_increase_behaviours.rs)` | — |  |
 | `server/skillbehaviour/bb2016/SwarmingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/swarming_behaviour.rs` | ~ |  |
 | `server/skillbehaviour/bb2016/SwoopBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/swoop_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/TakeRootBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/take_root_behaviour.rs` | ✓ |  |
@@ -2108,43 +2108,43 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `server/skillbehaviour/bb2020/AbstractPassBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/abstract_pass_behaviour.rs` | ○ |  |
-| `server/skillbehaviour/bb2020/AgilityIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/agility_increase_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/AbstractPassBehaviour.java` | `—` | `replaced by the shared StepPass modifier in ffb-engine skill_behaviour/bb2020/pass_behaviour.rs (used by the_ballista_behaviour.rs)` | — |  |
+| `server/skillbehaviour/bb2020/AgilityIncreaseBehaviour.java` | `—` | `replaced by AgilityIncreaseModifier (ffb-engine skill_behaviour/bb2020/stat_increase_behaviours.rs)` | — |  |
 | `server/skillbehaviour/bb2020/AnimalSavageryBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/animal_savagery_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2020/AnimosityBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/animosity_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/AnimosityBehaviour.java` | `—` | `replaced by bb2025 AnimosityBehaviour (ffb-engine skill_behaviour/bb2025/animosity_behaviour.rs), identical Java body` | — |  |
 | `server/skillbehaviour/bb2020/BloodLustBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/blood_lust_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/BombardierBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/bombardier_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/BoneHeadBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/bone_head_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2020/BrutalBlockBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/brutal_block_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/BrutalBlockBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> BrutalBlockModification` | — |  |
 | `server/skillbehaviour/bb2020/CatchBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/catch_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2020/CloudBursterBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/cloud_burster_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/CloudBursterBehaviour.java` | `—` | `replaced by step_hook::hooked_steps, bb2020 PassIntercept -> CLOUD_BURSTER; the nested StepCloudBurster is step/bb2020/pass/step_cloud_burster.rs` | — |  |
 | `server/skillbehaviour/bb2020/DivingTackleBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/diving_tackle_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/DodgeBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/dodge_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/DumpOffBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/dump_off_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2020/DwarfenScourgeBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/dwarfen_scourge_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/DwarfenScourgeBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> AvOrInjModification` | — |  |
 | `server/skillbehaviour/bb2020/FoulAppearanceBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/foul_appearance_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2020/GhostlyFlamesBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/ghostly_flames_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/GhostlyFlamesBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> GhostlyFlamesModification` | — |  |
 | `server/skillbehaviour/bb2020/GrabBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/grab_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2020/MasterAssassinBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/master_assassin_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/MasterAssassinBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> MasterAssassinModification` | — |  |
 | `server/skillbehaviour/bb2020/MonstrousMouthBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/monstrous_mouth_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/PassBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/pass_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2020/PassingIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/passing_increase_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/PassingIncreaseBehaviour.java` | `—` | `replaced by PassingIncreaseModifier (ffb-engine skill_behaviour/bb2020/stat_increase_behaviours.rs)` | — |  |
 | `server/skillbehaviour/bb2020/PilingOnBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/piling_on_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/ReallyStupidBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/really_stupid_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/ShadowingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/shadowing_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/SideStepBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/side_step_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2020/SlayerBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/slayer_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/SlayerBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> bb2020 SlayerModification` | — |  |
 | `server/skillbehaviour/bb2020/SneakyGitBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/sneaky_git_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/StabBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/stab_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/StandFirmBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/stand_firm_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2020/StrengthIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/strength_increase_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/StrengthIncreaseBehaviour.java` | `—` | `replaced by StrengthIncreaseModifier (ffb-engine skill_behaviour/bb2020/stat_increase_behaviours.rs)` | — |  |
 | `server/skillbehaviour/bb2020/SwarmingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/swarming_behaviour.rs` | ~ |  |
 | `server/skillbehaviour/bb2020/SwoopBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/swoop_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/TakeRootBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/take_root_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/TentaclesBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/tentacles_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/TheBallistaBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/the_ballista_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/ThrowTeamMateBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/throw_team_mate_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2020/ToxinConnoisseurBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/toxin_connoisseur_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2020/ToxinConnoisseurBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> bb2020 ToxinConnoisseurModification` | — |  |
 | `server/skillbehaviour/bb2020/UnchannelledFuryBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/unchannelled_fury_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/WrestleBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/wrestle_behaviour.rs` | ✓ |  |
 
@@ -2152,8 +2152,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `server/skillbehaviour/bb2025/AbstractPassBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/abstract_pass_behaviour.rs` | ○ |  |
-| `server/skillbehaviour/bb2025/AgilityIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/agility_increase_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2025/AbstractPassBehaviour.java` | `—` | `replaced by the shared StepPass modifier in ffb-engine skill_behaviour/bb2025/pass_behaviour.rs (used by the_ballista_behaviour.rs)` | — |  |
+| `server/skillbehaviour/bb2025/AgilityIncreaseBehaviour.java` | `—` | `replaced by AgilityIncreaseModifier (ffb-engine skill_behaviour/bb2025/stat_increase_behaviours.rs)` | — |  |
 | `server/skillbehaviour/bb2025/AnimalSavageryBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/animal_savagery_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/AnimosityBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/animosity_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/BloodLustBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/blood_lust_behaviour.rs` | ✓ |  |
@@ -2164,32 +2164,32 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/skillbehaviour/bb2025/DivingTackleBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/diving_tackle_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/DodgeBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/dodge_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/DumpOffBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/dump_off_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2025/DwarvenScourgeBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/dwarven_scourge_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2025/DwarvenScourgeBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> AvOrInjModification` | — |  |
 | `server/skillbehaviour/bb2025/EyeGougeBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/eye_gouge_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/FoulAppearanceBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/foul_appearance_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/GrabBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/grab_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/JuggernautBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/juggernaut_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2025/KrumpAndSmashBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/krump_and_smash_behaviour.rs` | ○ |  |
-| `server/skillbehaviour/bb2025/LoneFoulerBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/lone_fouler_behaviour.rs` | ○ |  |
-| `server/skillbehaviour/bb2025/MasterAssassinBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/master_assassin_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2025/KrumpAndSmashBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> bb2025 KrumpAndSmashModification` | — |  |
+| `server/skillbehaviour/bb2025/LoneFoulerBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> bb2025 LoneFoulerModification` | — |  |
+| `server/skillbehaviour/bb2025/MasterAssassinBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> bb2025 MasterAssassinModification` | — |  |
 | `server/skillbehaviour/bb2025/MonstrousMouthBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/monstrous_mouth_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/PassBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/pass_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2025/PassingIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/passing_increase_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2025/PassingIncreaseBehaviour.java` | `—` | `replaced by PassingIncreaseModifier (ffb-engine skill_behaviour/bb2025/stat_increase_behaviours.rs)` | — |  |
 | `server/skillbehaviour/bb2025/ReallyStupidBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/really_stupid_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/SaboteurBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/saboteur_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/ShadowingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/shadowing_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/SidestepBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/sidestep_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2025/SlayerBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/slayer_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2025/SlayerBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> bb2025 SlayerModification` | — |  |
 | `server/skillbehaviour/bb2025/SneakyGitBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/sneaky_git_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/StabBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/stab_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/StandFirmBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/stand_firm_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2025/StrengthIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/strength_increase_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2025/StrengthIncreaseBehaviour.java` | `—` | `replaced by StrengthIncreaseModifier (ffb-engine skill_behaviour/bb2025/stat_increase_behaviours.rs)` | — |  |
 | `server/skillbehaviour/bb2025/SwoopBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/swoop_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/TakeRootBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/take_root_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/TentaclesBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/tentacles_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/TheBallistaBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/the_ballista_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/ThrowTeamMateBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/throw_team_mate_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2025/ToxinConnoisseurBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/toxin_connoisseur_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/bb2025/ToxinConnoisseurBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> bb2025 ToxinConnoisseurModification` | — |  |
 | `server/skillbehaviour/bb2025/UnchannelledFuryBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/unchannelled_fury_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2025/WrestleBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2025/wrestle_behaviour.rs` | ✓ |  |
 
@@ -2207,15 +2207,15 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java` | `ffb-engine` | `src/skill_behaviour/mixed/abstract_step_modifier_multiple_block.rs` | ~ |  |
 | `server/skillbehaviour/mixed/ArmourIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/armour_increase_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/mixed/BlindRageBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/blind_rage_behaviour.rs` | ~ |  |
-| `server/skillbehaviour/mixed/CrushingBlowBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/crushing_blow_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/mixed/CrushingBlowBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> CrushingBlowModification` | — |  |
 | `server/skillbehaviour/mixed/DauntlessBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/dauntless_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/mixed/IndomitableBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/indomitable_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/mixed/JuggernautBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/juggernaut_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/mixed/JumpUpBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/jump_up_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/mixed/MovementIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/movement_increase_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/mixed/OldProBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/old_pro_behaviour.rs` | ○ |  |
-| `server/skillbehaviour/mixed/RamBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/ram_behaviour.rs` | ○ |  |
-| `server/skillbehaviour/mixed/SavageMaulingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/savage_mauling_behaviour.rs` | ○ |  |
+| `server/skillbehaviour/mixed/OldProBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> OldProModification` | — |  |
+| `server/skillbehaviour/mixed/RamBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> AvOrInjModification` | — |  |
+| `server/skillbehaviour/mixed/SavageMaulingBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> SavageMaulingModification` | — |  |
 | `server/skillbehaviour/mixed/WatchOutBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/watch_out_behaviour.rs` | ✓ |  |
 
 ### server/step/ (23 files)
@@ -2778,18 +2778,18 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/util/UtilServerDb.java` | `ffb-engine` | `src/util/util_server_db.rs` | ✓ |  |
 | `server/util/UtilServerDialog.java` | `ffb-engine` | `src/util/util_server_dialog.rs` | ✓ |  |
 | `server/util/UtilServerGame.java` | `ffb-engine` | `src/util/util_server_game.rs` | ✓ |  |
-| `server/util/UtilServerHttpClient.java` | `ffb-engine` | `src/util/util_server_http_client.rs` | ○ |  |
+| `server/util/UtilServerHttpClient.java` | `—` | `replaced by trait HttpClient + ReqwestHttpClient, the five methods (ffb-server request/fumbbl/util_fumbbl_request.rs)` | — |  |
 | `server/util/UtilServerInducementUse.java` | `ffb-engine` | `src/util/util_server_inducement_use.rs` | ✓ |  |
 | `server/util/UtilServerInjury.java` | `ffb-engine` | `src/step/util_server_injury.rs` | ✓ |  |
 | `server/util/UtilServerPlayerMove.java` | `ffb-engine` | `src/util/util_server_player_move.rs` | ✓ |  |
 | `server/util/UtilServerPlayerSwoop.java` | `ffb-engine` | `src/util/util_server_player_swoop.rs` | ✓ |  |
 | `server/util/UtilServerPushback.java` | `ffb-engine` | `src/util/util_server_pushback.rs` | ✓ |  |
-| `server/util/UtilServerReplay.java` | `ffb-engine` | `src/util/util_server_replay.rs` | ○ |  |
+| `server/util/UtilServerReplay.java` | `—` | `replaced by ffb-server util/server_replay.rs (the server owns the replay sessions)` | — |  |
 | `server/util/UtilServerReRoll.java` | `ffb-engine` | `src/util/util_server_re_roll.rs` | ✓ |  |
 | `server/util/UtilServerSetup.java` | `ffb-engine` | `src/util/util_server_setup.rs` | ✓ |  |
 | `server/util/UtilServerStartGame.java` | `ffb-engine` | `src/util/util_server_start_game.rs` | ✓ |  |
 | `server/util/UtilServerTimer.java` | `ffb-engine` | `src/util/util_server_timer.rs` | ✓ |  |
-| `server/util/UtilSkillBehaviours.java` | `ffb-engine` | `src/util/util_skill_behaviours.rs` | ○ |  |
+| `server/util/UtilSkillBehaviours.java` | `—` | `replaced by skill_behaviour::registry::registry_for (ffb-engine skill_behaviour/registry.rs), the per-edition behaviour registry` | — |  |
 
 ## Module: ffb-client-logic
 

@@ -88,6 +88,51 @@ REPLACED_BY = {
     'factory/application/NetCommandIdFactory.java': 'NetCommandId::from_name (ffb-model enums/net.rs)',
     'inducement/InducementDuration.java': 'enum InducementDuration (ffb-model enums/card.rs, all seven variants)',
 }
+# R4.6 (checked 12-08): server skill behaviours whose whole body is `registerModifier(new
+# XModification())`. Rust keeps that registry in one place, keyed by SkillId and edition:
+# `injury::modification::modification_for_skill` (ffb-engine injury/modification/mod.rs).
+_MOD_REGISTRY = 'injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> '
+REPLACED_BY.update({
+    'server/skillbehaviour/bb2020/BrutalBlockBehaviour.java': _MOD_REGISTRY + 'BrutalBlockModification',
+    'server/skillbehaviour/bb2020/DwarfenScourgeBehaviour.java': _MOD_REGISTRY + 'AvOrInjModification',
+    'server/skillbehaviour/bb2020/GhostlyFlamesBehaviour.java': _MOD_REGISTRY + 'GhostlyFlamesModification',
+    'server/skillbehaviour/bb2020/MasterAssassinBehaviour.java': _MOD_REGISTRY + 'MasterAssassinModification',
+    'server/skillbehaviour/bb2020/SlayerBehaviour.java': _MOD_REGISTRY + 'bb2020 SlayerModification',
+    'server/skillbehaviour/bb2020/ToxinConnoisseurBehaviour.java': _MOD_REGISTRY + 'bb2020 ToxinConnoisseurModification',
+    'server/skillbehaviour/bb2025/DwarvenScourgeBehaviour.java': _MOD_REGISTRY + 'AvOrInjModification',
+    'server/skillbehaviour/bb2025/KrumpAndSmashBehaviour.java': _MOD_REGISTRY + 'bb2025 KrumpAndSmashModification',
+    'server/skillbehaviour/bb2025/LoneFoulerBehaviour.java': _MOD_REGISTRY + 'bb2025 LoneFoulerModification',
+    'server/skillbehaviour/bb2025/MasterAssassinBehaviour.java': _MOD_REGISTRY + 'bb2025 MasterAssassinModification',
+    'server/skillbehaviour/bb2025/SlayerBehaviour.java': _MOD_REGISTRY + 'bb2025 SlayerModification',
+    'server/skillbehaviour/bb2025/ToxinConnoisseurBehaviour.java': _MOD_REGISTRY + 'bb2025 ToxinConnoisseurModification',
+    'server/skillbehaviour/mixed/CrushingBlowBehaviour.java': _MOD_REGISTRY + 'CrushingBlowModification',
+    'server/skillbehaviour/mixed/OldProBehaviour.java': _MOD_REGISTRY + 'OldProModification',
+    'server/skillbehaviour/mixed/RamBehaviour.java': _MOD_REGISTRY + 'AvOrInjModification',
+    'server/skillbehaviour/mixed/SavageMaulingBehaviour.java': _MOD_REGISTRY + 'SavageMaulingModification',
+    # The stat increases register a player modifier each; Rust has one file per edition with all of them.
+    'server/skillbehaviour/bb2016/AgilityIncreaseBehaviour.java': 'AgilityIncreaseModifier (ffb-engine skill_behaviour/bb2016/stat_increase_behaviours.rs)',
+    'server/skillbehaviour/bb2016/StrengthIncreaseBehaviour.java': 'StrengthIncreaseModifier (ffb-engine skill_behaviour/bb2016/stat_increase_behaviours.rs)',
+    'server/skillbehaviour/bb2020/AgilityIncreaseBehaviour.java': 'AgilityIncreaseModifier (ffb-engine skill_behaviour/bb2020/stat_increase_behaviours.rs)',
+    'server/skillbehaviour/bb2020/PassingIncreaseBehaviour.java': 'PassingIncreaseModifier (ffb-engine skill_behaviour/bb2020/stat_increase_behaviours.rs)',
+    'server/skillbehaviour/bb2020/StrengthIncreaseBehaviour.java': 'StrengthIncreaseModifier (ffb-engine skill_behaviour/bb2020/stat_increase_behaviours.rs)',
+    'server/skillbehaviour/bb2025/AgilityIncreaseBehaviour.java': 'AgilityIncreaseModifier (ffb-engine skill_behaviour/bb2025/stat_increase_behaviours.rs)',
+    'server/skillbehaviour/bb2025/PassingIncreaseBehaviour.java': 'PassingIncreaseModifier (ffb-engine skill_behaviour/bb2025/stat_increase_behaviours.rs)',
+    'server/skillbehaviour/bb2025/StrengthIncreaseBehaviour.java': 'StrengthIncreaseModifier (ffb-engine skill_behaviour/bb2025/stat_increase_behaviours.rs)',
+    # Behaviours that only register a hook step: Rust's hook registry is step_hook::hooked_steps.
+    'server/skillbehaviour/bb2016/SafeThrowBehaviour.java': 'step_hook::hooked_steps, bb2016 PassIntercept -> SAFE_THROW (ffb-engine skill_behaviour/step_hook.rs)',
+    'server/skillbehaviour/bb2020/CloudBursterBehaviour.java': 'step_hook::hooked_steps, bb2020 PassIntercept -> CLOUD_BURSTER; the nested StepCloudBurster is step/bb2020/pass/step_cloud_burster.rs',
+    # Java bb2020 and bb2025 AnimosityBehaviour differ only in their package; one Rust file serves both
+    # (skill_behaviour/registry.rs routes bb2020 to it; test in animosity_behaviour.rs).
+    'server/skillbehaviour/bb2020/AnimosityBehaviour.java': 'bb2025 AnimosityBehaviour (ffb-engine skill_behaviour/bb2025/animosity_behaviour.rs), identical Java body',
+    # The abstract StepPass modifier base of PassBehaviour / TheBallistaBehaviour.
+    'server/skillbehaviour/bb2020/AbstractPassBehaviour.java': 'the shared StepPass modifier in ffb-engine skill_behaviour/bb2020/pass_behaviour.rs (used by the_ballista_behaviour.rs)',
+    'server/skillbehaviour/bb2025/AbstractPassBehaviour.java': 'the shared StepPass modifier in ffb-engine skill_behaviour/bb2025/pass_behaviour.rs (used by the_ballista_behaviour.rs)',
+    # Server classes whose Rust home is another crate or another name (checked 12-08).
+    'server/factory/InjuryTypeServerFactory.java': 'injury::make_injury_type (ffb-engine injury.rs)',
+    'server/util/UtilServerHttpClient.java': 'trait HttpClient + ReqwestHttpClient, the five methods (ffb-server request/fumbbl/util_fumbbl_request.rs)',
+    'server/util/UtilServerReplay.java': 'ffb-server util/server_replay.rs (the server owns the replay sessions)',
+    'server/util/UtilSkillBehaviours.java': 'skill_behaviour::registry::registry_for (ffb-engine skill_behaviour/registry.rs), the per-edition behaviour registry',
+})
 
 # Java classes nothing in ffb-java uses: not ported, with the evidence. Read `—`, "not needed: ...".
 _NO_STATS_CALLER = 'IReport.addStats, the only user, has no caller in ffb-java (dice statistics for an outside consumer)'
@@ -291,7 +336,7 @@ for module_name, java_src in modules:
             entries.append((display, "—", "—", "—", ""))
             continue
         found = locate(crate, predicted)
-        if found is None and module_name == 'ffb-common' and display in REPLACED_BY:
+        if found is None and display in REPLACED_BY:
             entries.append((display, "—", "replaced by " + REPLACED_BY[display], "—", ""))
             continue
         if found is None and module_name == 'ffb-common' and display in NOT_NEEDED:

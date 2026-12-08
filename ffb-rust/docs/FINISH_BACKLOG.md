@@ -1474,6 +1474,16 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     `ServerNetworkEntropyTask` uses it instead of its private copy. `EntropyServer` ported 1:1
     (ring buffer with its full / empty waits, TCP accept loop; Java never instantiates it).
     Left in non-test code: Java's own UnsupportedOperationExceptions only.
+    **12-08, tracker:** 33 ffb-server rows read "no Rust file" although their job is done
+    elsewhere -- 16 skill behaviours that only `registerModifier(new XModification())` (Rust's
+    registry: `injury::modification::modification_for_skill`, every one present with its edition),
+    the 8 stat-increase behaviours (one `stat_increase_behaviours.rs` per edition), Safe Throw and
+    Cloud Burster (hook steps, `step_hook::hooked_steps`), bb2020 Animosity (identical Java body,
+    the bb2025 file), the two AbstractPassBehaviours, and InjuryTypeServerFactory /
+    UtilServerHttpClient / UtilServerReplay / UtilSkillBehaviours. Each checked and recorded in the
+    generator's REPLACED_BY (now applied to every module). Tracker ○ 171 -> 137; what is left: 125
+    GUI client classes, 9 ffb-common factories owned by R5.1, ISkillBehaviour (R4.3) and the two
+    XML-writeable interfaces (R5.4 / R5.6).
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping
