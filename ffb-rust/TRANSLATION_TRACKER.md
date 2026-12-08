@@ -25,8 +25,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Metric | Count |
 |--------|-------|
-| Rust file found, done (✓) | 2099 |
-| Rust file found (~) | 449 |
+| Rust file found, done (✓) | 2273 |
+| Rust file found (~) | 275 |
 | No Rust file (○) | 125 |
 | Not translated (—) | 276 |
 | Step files: live / dead twin | 351 / 0 |
@@ -154,16 +154,16 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `factory/GameOptionFactory.java` | `ffb-model` | `src/factory/game_option_factory.rs` | ✓ |  |
 | `factory/GameOptionIdFactory.java` | `ffb-model` | `src/factory/game_option_id_factory.rs` | ✓ |  |
 | `factory/GameStatusFactory.java` | `—` | `replaced by GameStatus::from_name (ffb-model enums/game.rs)` | — |  |
-| `factory/GazeModifierFactory.java` | `ffb-mechanics` | `src/modifiers/gaze_modifier_factory.rs` | ~ |  |
+| `factory/GazeModifierFactory.java` | `ffb-mechanics` | `src/modifiers/gaze_modifier_factory.rs` | ✓ |  |
 | `factory/GenerifiedModifierFactory.java` | `—` | `replaced by no generic base: each modifier factory carries its findModifiers (ffb-mechanics modifiers/*_modifier_factory.rs)` | — |  |
 | `factory/IFactorySource.java` | `ffb-model` | `src/factory/i_factory_source.rs` | ✓ |  |
 | `factory/ILoggingFacade.java` | `ffb-model` | `src/factory/i_logging_facade.rs` | ✓ |  |
 | `factory/INamedObjectFactory.java` | `ffb-model` | `src/factory/i_named_object_factory.rs` | ✓ |  |
-| `factory/InducementPhaseFactory.java` | `ffb-model` | `src/factory/inducement_phase_factory.rs` | ~ |  |
+| `factory/InducementPhaseFactory.java` | `ffb-model` | `src/factory/inducement_phase_factory.rs` | ✓ |  |
 | `factory/InducementTypeFactory.java` | `ffb-model` | `src/factory/inducement_type_factory.rs` | ✓ |  |
 | `factory/InjuryModifierFactory.java` | `ffb-mechanics` | `src/modifiers/injury_modifier_factory.rs` | ✓ |  |
 | `factory/InjuryModifiers.java` | `ffb-mechanics` | `src/modifiers/injury_modifiers.rs` | ✓ |  |
-| `factory/InjuryTypeFactory.java` | `ffb-model` | `src/factory/injury_type_factory.rs` | ~ |  |
+| `factory/InjuryTypeFactory.java` | `ffb-model` | `src/factory/injury_type_factory.rs` | ✓ |  |
 | `factory/InterceptionModifierFactory.java` | `ffb-mechanics` | `src/modifiers/interception_modifier_factory.rs` | ✓ |  |
 | `factory/IRollModifierFactory.java` | `ffb-model` | `src/factory/i_roll_modifier_factory.rs` | ✓ |  |
 | `factory/JumpModifierFactory.java` | `ffb-mechanics` | `src/modifiers/jump_modifier_factory.rs` | ✓ |  |
@@ -175,7 +175,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `factory/ModelChangeIdFactory.java` | `—` | `replaced by ModelChangeId::for_name (ffb-model enums/model_change.rs)` | — |  |
 | `factory/PassingDistanceFactory.java` | `—` | `replaced by PassingDistance::from_name (ffb-model enums/pass.rs)` | — |  |
 | `factory/PassModifierFactory.java` | `ffb-mechanics` | `src/modifiers/pass_modifier_factory.rs` | ✓ |  |
-| `factory/PassResultFactory.java` | `ffb-mechanics` | `src/pass_result_factory.rs` | ~ |  |
+| `factory/PassResultFactory.java` | `ffb-mechanics` | `src/pass_result_factory.rs` | ✓ |  |
 | `factory/PickupModifierFactory.java` | `ffb-mechanics` | `src/modifiers/pickup_modifier_factory.rs` | ✓ |  |
 | `factory/PlayerActionFactory.java` | `—` | `replaced by PlayerAction::from_name (ffb-model enums/player.rs)` | — |  |
 | `factory/PlayerChoiceModeFactory.java` | `—` | `replaced by PlayerChoiceMode::for_name (ffb-model model/player_choice_mode.rs)` | — |  |
@@ -185,21 +185,21 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `factory/PushbackModeFactory.java` | `—` | `replaced by PushbackMode::for_name (ffb-model model/pushback_mode.rs)` | — |  |
 | `factory/ReportFactory.java` | `ffb-model` | `src/report/report_factory.rs` | ~ |  |
 | `factory/ReportIdFactory.java` | `—` | `replaced by ReportId::for_name (ffb-model report/report_id.rs)` | — |  |
-| `factory/ReRolledActionFactory.java` | `ffb-model` | `src/factory/re_rolled_action_factory.rs` | ~ |  |
+| `factory/ReRolledActionFactory.java` | `ffb-model` | `src/factory/re_rolled_action_factory.rs` | ✓ |  |
 | `factory/ReRollPropertyFactory.java` | `—` | `replaced by ReRollProperty::from_name (ffb-model enums/reroll.rs)` | — |  |
 | `factory/ReRollSourceFactory.java` | `ffb-model` | `src/factory/re_roll_source_factory.rs` | ✓ |  |
 | `factory/RightStuffModifierFactory.java` | `ffb-mechanics` | `src/modifiers/right_stuff_modifier_factory.rs` | ✓ |  |
 | `factory/SendToBoxReasonFactory.java` | `—` | `replaced by SendToBoxReason::for_name (ffb-model model/send_to_box_reason.rs)` | — |  |
 | `factory/SeriousInjuryFactory.java` | `ffb-model` | `src/factory/serious_injury_factory.rs` | ✓ |  |
-| `factory/ServerStatusFactory.java` | `ffb-protocol` | `src/server_status_factory.rs` | ~ |  |
+| `factory/ServerStatusFactory.java` | `ffb-protocol` | `src/server_status_factory.rs` | ✓ |  |
 | `factory/SkillCategoryFactory.java` | `ffb-model` | `src/factory/skill_category_factory.rs` | ✓ |  |
 | `factory/SkillFactory.java` | `ffb-model` | `src/factory/skill_factory.rs` | ✓ |  |
-| `factory/SkillPropertiesFactory.java` | `ffb-model` | `src/factory/skill_properties_factory.rs` | ~ |  |
+| `factory/SkillPropertiesFactory.java` | `ffb-model` | `src/factory/skill_properties_factory.rs` | ✓ |  |
 | `factory/SkillUseFactory.java` | `—` | `replaced by SkillUse::for_name (ffb-model model/skill_use.rs)` | — |  |
 | `factory/SoundIdFactory.java` | `ffb-model` | `src/factory/sound_id_factory.rs` | ✓ |  |
 | `factory/SpecialEffectFactory.java` | `—` | `replaced by SpecialEffect::for_name (ffb-model model/special_effect.rs)` | — |  |
 | `factory/TeamStatusFactory.java` | `—` | `replaced by TeamStatus::from_name / from_id (ffb-model enums/team.rs)` | — |  |
-| `factory/TemporaryStatModifierFactory.java` | `ffb-model` | `src/factory/temporary_stat_modifier_factory.rs` | ~ |  |
+| `factory/TemporaryStatModifierFactory.java` | `ffb-model` | `src/factory/temporary_stat_modifier_factory.rs` | ✓ |  |
 | `factory/TurnModeFactory.java` | `—` | `replaced by TurnMode::for_name (ffb-model model/turn_mode.rs)` | — |  |
 | `factory/WeatherFactory.java` | `ffb-model` | `src/factory/weather_factory.rs` | ✓ |  |
 
@@ -872,141 +872,141 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 |-----------|-----------|-------------|--------|--------|
 | `report/IReport.java` | `ffb-model` | `src/report/i_report.rs` | ~ |  |
 | `report/NoDiceReport.java` | `ffb-model` | `src/report/no_dice_report.rs` | ~ |  |
-| `report/ReportAlwaysHungryRoll.java` | `ffb-model` | `src/report/report_always_hungry_roll.rs` | ~ |  |
-| `report/ReportAnimosityRoll.java` | `ffb-model` | `src/report/report_animosity_roll.rs` | ~ |  |
-| `report/ReportApothecaryChoice.java` | `ffb-model` | `src/report/report_apothecary_choice.rs` | ~ |  |
-| `report/ReportBiteSpectator.java` | `ffb-model` | `src/report/report_bite_spectator.rs` | ~ |  |
-| `report/ReportBlock.java` | `ffb-model` | `src/report/report_block.rs` | ~ |  |
-| `report/ReportBlockChoice.java` | `ffb-model` | `src/report/report_block_choice.rs` | ~ |  |
-| `report/ReportBlockRoll.java` | `ffb-model` | `src/report/report_block_roll.rs` | ~ |  |
-| `report/ReportBloodLustRoll.java` | `ffb-model` | `src/report/report_blood_lust_roll.rs` | ~ |  |
-| `report/ReportBombExplodesAfterCatch.java` | `ffb-model` | `src/report/report_bomb_explodes_after_catch.rs` | ~ |  |
-| `report/ReportBombOutOfBounds.java` | `ffb-model` | `src/report/report_bomb_out_of_bounds.rs` | ~ |  |
-| `report/ReportBribesRoll.java` | `ffb-model` | `src/report/report_bribes_roll.rs` | ~ |  |
-| `report/ReportCardDeactivated.java` | `ffb-model` | `src/report/report_card_deactivated.rs` | ~ |  |
-| `report/ReportCardEffectRoll.java` | `ffb-model` | `src/report/report_card_effect_roll.rs` | ~ |  |
-| `report/ReportCatchRoll.java` | `ffb-model` | `src/report/report_catch_roll.rs` | ~ |  |
-| `report/ReportChainsawRoll.java` | `ffb-model` | `src/report/report_chainsaw_roll.rs` | ~ |  |
-| `report/ReportCoinThrow.java` | `ffb-model` | `src/report/report_coin_throw.rs` | ~ |  |
-| `report/ReportConfusionRoll.java` | `ffb-model` | `src/report/report_confusion_roll.rs` | ~ |  |
-| `report/ReportDauntlessRoll.java` | `ffb-model` | `src/report/report_dauntless_roll.rs` | ~ |  |
-| `report/ReportDefectingPlayers.java` | `ffb-model` | `src/report/report_defecting_players.rs` | ~ |  |
-| `report/ReportDoubleHiredStarPlayer.java` | `ffb-model` | `src/report/report_double_hired_star_player.rs` | ~ |  |
-| `report/ReportEscapeRoll.java` | `ffb-model` | `src/report/report_escape_roll.rs` | ~ |  |
-| `report/ReportFoul.java` | `ffb-model` | `src/report/report_foul.rs` | ~ |  |
-| `report/ReportFoulAppearanceRoll.java` | `ffb-model` | `src/report/report_foul_appearance_roll.rs` | ~ |  |
+| `report/ReportAlwaysHungryRoll.java` | `ffb-model` | `src/report/report_always_hungry_roll.rs` | ✓ |  |
+| `report/ReportAnimosityRoll.java` | `ffb-model` | `src/report/report_animosity_roll.rs` | ✓ |  |
+| `report/ReportApothecaryChoice.java` | `ffb-model` | `src/report/report_apothecary_choice.rs` | ✓ |  |
+| `report/ReportBiteSpectator.java` | `ffb-model` | `src/report/report_bite_spectator.rs` | ✓ |  |
+| `report/ReportBlock.java` | `ffb-model` | `src/report/report_block.rs` | ✓ |  |
+| `report/ReportBlockChoice.java` | `ffb-model` | `src/report/report_block_choice.rs` | ✓ |  |
+| `report/ReportBlockRoll.java` | `ffb-model` | `src/report/report_block_roll.rs` | ✓ |  |
+| `report/ReportBloodLustRoll.java` | `ffb-model` | `src/report/report_blood_lust_roll.rs` | ✓ |  |
+| `report/ReportBombExplodesAfterCatch.java` | `ffb-model` | `src/report/report_bomb_explodes_after_catch.rs` | ✓ |  |
+| `report/ReportBombOutOfBounds.java` | `ffb-model` | `src/report/report_bomb_out_of_bounds.rs` | ✓ |  |
+| `report/ReportBribesRoll.java` | `ffb-model` | `src/report/report_bribes_roll.rs` | ✓ |  |
+| `report/ReportCardDeactivated.java` | `ffb-model` | `src/report/report_card_deactivated.rs` | ✓ |  |
+| `report/ReportCardEffectRoll.java` | `ffb-model` | `src/report/report_card_effect_roll.rs` | ✓ |  |
+| `report/ReportCatchRoll.java` | `ffb-model` | `src/report/report_catch_roll.rs` | ✓ |  |
+| `report/ReportChainsawRoll.java` | `ffb-model` | `src/report/report_chainsaw_roll.rs` | ✓ |  |
+| `report/ReportCoinThrow.java` | `ffb-model` | `src/report/report_coin_throw.rs` | ✓ |  |
+| `report/ReportConfusionRoll.java` | `ffb-model` | `src/report/report_confusion_roll.rs` | ✓ |  |
+| `report/ReportDauntlessRoll.java` | `ffb-model` | `src/report/report_dauntless_roll.rs` | ✓ |  |
+| `report/ReportDefectingPlayers.java` | `ffb-model` | `src/report/report_defecting_players.rs` | ✓ |  |
+| `report/ReportDoubleHiredStarPlayer.java` | `ffb-model` | `src/report/report_double_hired_star_player.rs` | ✓ |  |
+| `report/ReportEscapeRoll.java` | `ffb-model` | `src/report/report_escape_roll.rs` | ✓ |  |
+| `report/ReportFoul.java` | `ffb-model` | `src/report/report_foul.rs` | ✓ |  |
+| `report/ReportFoulAppearanceRoll.java` | `ffb-model` | `src/report/report_foul_appearance_roll.rs` | ✓ |  |
 | `report/ReportFumbblResultUpload.java` | `ffb-model` | `src/report/report_fumbbl_result_upload.rs` | ~ |  |
 | `report/ReportGameOptions.java` | `ffb-model` | `src/report/report_game_options.rs` | ~ |  |
-| `report/ReportGoForItRoll.java` | `ffb-model` | `src/report/report_go_for_it_roll.rs` | ~ |  |
-| `report/ReportHandOver.java` | `ffb-model` | `src/report/report_hand_over.rs` | ~ |  |
+| `report/ReportGoForItRoll.java` | `ffb-model` | `src/report/report_go_for_it_roll.rs` | ✓ |  |
+| `report/ReportHandOver.java` | `ffb-model` | `src/report/report_hand_over.rs` | ✓ |  |
 | `report/ReportId.java` | `ffb-model` | `src/report/report_id.rs` | ~ |  |
-| `report/ReportInducement.java` | `ffb-model` | `src/report/report_inducement.rs` | ~ |  |
+| `report/ReportInducement.java` | `ffb-model` | `src/report/report_inducement.rs` | ✓ |  |
 | `report/ReportInjury.java` | `ffb-model` | `src/report/report_injury.rs` | ~ |  |
-| `report/ReportInterceptionRoll.java` | `ffb-model` | `src/report/report_interception_roll.rs` | ~ |  |
-| `report/ReportJumpRoll.java` | `ffb-model` | `src/report/report_jump_roll.rs` | ~ |  |
-| `report/ReportJumpUpRoll.java` | `ffb-model` | `src/report/report_jump_up_roll.rs` | ~ |  |
-| `report/ReportKickoffResult.java` | `ffb-model` | `src/report/report_kickoff_result.rs` | ~ |  |
-| `report/ReportKickoffScatter.java` | `ffb-model` | `src/report/report_kickoff_scatter.rs` | ~ |  |
-| `report/ReportLeader.java` | `ffb-model` | `src/report/report_leader.rs` | ~ |  |
+| `report/ReportInterceptionRoll.java` | `ffb-model` | `src/report/report_interception_roll.rs` | ✓ |  |
+| `report/ReportJumpRoll.java` | `ffb-model` | `src/report/report_jump_roll.rs` | ✓ |  |
+| `report/ReportJumpUpRoll.java` | `ffb-model` | `src/report/report_jump_up_roll.rs` | ✓ |  |
+| `report/ReportKickoffResult.java` | `ffb-model` | `src/report/report_kickoff_result.rs` | ✓ |  |
+| `report/ReportKickoffScatter.java` | `ffb-model` | `src/report/report_kickoff_scatter.rs` | ✓ |  |
+| `report/ReportLeader.java` | `ffb-model` | `src/report/report_leader.rs` | ✓ |  |
 | `report/ReportList.java` | `ffb-model` | `src/report/report_list.rs` | ~ |  |
-| `report/ReportMasterChefRoll.java` | `ffb-model` | `src/report/report_master_chef_roll.rs` | ~ |  |
-| `report/ReportMostValuablePlayers.java` | `ffb-model` | `src/report/report_most_valuable_players.rs` | ~ |  |
-| `report/ReportPassBlock.java` | `ffb-model` | `src/report/report_pass_block.rs` | ~ |  |
-| `report/ReportPassDeviate.java` | `ffb-model` | `src/report/report_pass_deviate.rs` | ~ |  |
-| `report/ReportPettyCash.java` | `ffb-model` | `src/report/report_petty_cash.rs` | ~ |  |
-| `report/ReportPickupRoll.java` | `ffb-model` | `src/report/report_pickup_roll.rs` | ~ |  |
-| `report/ReportPilingOn.java` | `ffb-model` | `src/report/report_piling_on.rs` | ~ |  |
-| `report/ReportPlayCard.java` | `ffb-model` | `src/report/report_play_card.rs` | ~ |  |
-| `report/ReportPlayerAction.java` | `ffb-model` | `src/report/report_player_action.rs` | ~ |  |
-| `report/ReportPushback.java` | `ffb-model` | `src/report/report_pushback.rs` | ~ |  |
-| `report/ReportRaiseDead.java` | `ffb-model` | `src/report/report_raise_dead.rs` | ~ |  |
-| `report/ReportReceiveChoice.java` | `ffb-model` | `src/report/report_receive_choice.rs` | ~ |  |
-| `report/ReportRegenerationRoll.java` | `ffb-model` | `src/report/report_regeneration_roll.rs` | ~ |  |
-| `report/ReportReRoll.java` | `ffb-model` | `src/report/report_re_roll.rs` | ~ |  |
-| `report/ReportRightStuffRoll.java` | `ffb-model` | `src/report/report_right_stuff_roll.rs` | ~ |  |
-| `report/ReportRiotousRookies.java` | `ffb-model` | `src/report/report_riotous_rookies.rs` | ~ |  |
-| `report/ReportSafeThrowRoll.java` | `ffb-model` | `src/report/report_safe_throw_roll.rs` | ~ |  |
-| `report/ReportScatterBall.java` | `ffb-model` | `src/report/report_scatter_ball.rs` | ~ |  |
-| `report/ReportScatterPlayer.java` | `ffb-model` | `src/report/report_scatter_player.rs` | ~ |  |
-| `report/ReportSecretWeaponBan.java` | `ffb-model` | `src/report/report_secret_weapon_ban.rs` | ~ |  |
+| `report/ReportMasterChefRoll.java` | `ffb-model` | `src/report/report_master_chef_roll.rs` | ✓ |  |
+| `report/ReportMostValuablePlayers.java` | `ffb-model` | `src/report/report_most_valuable_players.rs` | ✓ |  |
+| `report/ReportPassBlock.java` | `ffb-model` | `src/report/report_pass_block.rs` | ✓ |  |
+| `report/ReportPassDeviate.java` | `ffb-model` | `src/report/report_pass_deviate.rs` | ✓ |  |
+| `report/ReportPettyCash.java` | `ffb-model` | `src/report/report_petty_cash.rs` | ✓ |  |
+| `report/ReportPickupRoll.java` | `ffb-model` | `src/report/report_pickup_roll.rs` | ✓ |  |
+| `report/ReportPilingOn.java` | `ffb-model` | `src/report/report_piling_on.rs` | ✓ |  |
+| `report/ReportPlayCard.java` | `ffb-model` | `src/report/report_play_card.rs` | ✓ |  |
+| `report/ReportPlayerAction.java` | `ffb-model` | `src/report/report_player_action.rs` | ✓ |  |
+| `report/ReportPushback.java` | `ffb-model` | `src/report/report_pushback.rs` | ✓ |  |
+| `report/ReportRaiseDead.java` | `ffb-model` | `src/report/report_raise_dead.rs` | ✓ |  |
+| `report/ReportReceiveChoice.java` | `ffb-model` | `src/report/report_receive_choice.rs` | ✓ |  |
+| `report/ReportRegenerationRoll.java` | `ffb-model` | `src/report/report_regeneration_roll.rs` | ✓ |  |
+| `report/ReportReRoll.java` | `ffb-model` | `src/report/report_re_roll.rs` | ✓ |  |
+| `report/ReportRightStuffRoll.java` | `ffb-model` | `src/report/report_right_stuff_roll.rs` | ✓ |  |
+| `report/ReportRiotousRookies.java` | `ffb-model` | `src/report/report_riotous_rookies.rs` | ✓ |  |
+| `report/ReportSafeThrowRoll.java` | `ffb-model` | `src/report/report_safe_throw_roll.rs` | ✓ |  |
+| `report/ReportScatterBall.java` | `ffb-model` | `src/report/report_scatter_ball.rs` | ✓ |  |
+| `report/ReportScatterPlayer.java` | `ffb-model` | `src/report/report_scatter_player.rs` | ✓ |  |
+| `report/ReportSecretWeaponBan.java` | `ffb-model` | `src/report/report_secret_weapon_ban.rs` | ✓ |  |
 | `report/ReportSkillRoll.java` | `ffb-model` | `src/report/report_skill_roll.rs` | ~ |  |
-| `report/ReportSkillUse.java` | `ffb-model` | `src/report/report_skill_use.rs` | ~ |  |
-| `report/ReportSpecialEffectRoll.java` | `ffb-model` | `src/report/report_special_effect_roll.rs` | ~ |  |
-| `report/ReportStandUpRoll.java` | `ffb-model` | `src/report/report_stand_up_roll.rs` | ~ |  |
-| `report/ReportStartHalf.java` | `ffb-model` | `src/report/report_start_half.rs` | ~ |  |
-| `report/ReportThrowIn.java` | `ffb-model` | `src/report/report_throw_in.rs` | ~ |  |
+| `report/ReportSkillUse.java` | `ffb-model` | `src/report/report_skill_use.rs` | ✓ |  |
+| `report/ReportSpecialEffectRoll.java` | `ffb-model` | `src/report/report_special_effect_roll.rs` | ✓ |  |
+| `report/ReportStandUpRoll.java` | `ffb-model` | `src/report/report_stand_up_roll.rs` | ✓ |  |
+| `report/ReportStartHalf.java` | `ffb-model` | `src/report/report_start_half.rs` | ✓ |  |
+| `report/ReportThrowIn.java` | `ffb-model` | `src/report/report_throw_in.rs` | ✓ |  |
 | `report/ReportTimeoutEnforced.java` | `ffb-model` | `src/report/report_timeout_enforced.rs` | ~ |  |
-| `report/ReportWeather.java` | `ffb-model` | `src/report/report_weather.rs` | ~ |  |
-| `report/ReportWeepingDaggerRoll.java` | `ffb-model` | `src/report/report_weeping_dagger_roll.rs` | ~ |  |
-| `report/ReportWizardUse.java` | `ffb-model` | `src/report/report_wizard_use.rs` | ~ |  |
+| `report/ReportWeather.java` | `ffb-model` | `src/report/report_weather.rs` | ✓ |  |
+| `report/ReportWeepingDaggerRoll.java` | `ffb-model` | `src/report/report_weeping_dagger_roll.rs` | ✓ |  |
+| `report/ReportWizardUse.java` | `ffb-model` | `src/report/report_wizard_use.rs` | ✓ |  |
 | `report/UtilReport.java` | `ffb-model` | `src/report/util_report.rs` | ~ |  |
 
 ### report/bb2016/ (24 files)
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `report/bb2016/ReportApothecaryRoll.java` | `ffb-model` | `src/report/bb2016/report_apothecary_roll.rs` | ~ |  |
-| `report/bb2016/ReportArgueTheCallRoll.java` | `ffb-model` | `src/report/bb2016/report_argue_the_call_roll.rs` | ~ |  |
-| `report/bb2016/ReportCardsBought.java` | `ffb-model` | `src/report/bb2016/report_cards_bought.rs` | ~ |  |
-| `report/bb2016/ReportDodgeRoll.java` | `ffb-model` | `src/report/bb2016/report_dodge_roll.rs` | ~ |  |
-| `report/bb2016/ReportFanFactorRollPostMatch.java` | `ffb-model` | `src/report/bb2016/report_fan_factor_roll_post_match.rs` | ~ |  |
-| `report/bb2016/ReportHypnoticGazeRoll.java` | `ffb-model` | `src/report/bb2016/report_hypnotic_gaze_roll.rs` | ~ |  |
-| `report/bb2016/ReportInducementsBought.java` | `ffb-model` | `src/report/bb2016/report_inducements_bought.rs` | ~ |  |
-| `report/bb2016/ReportInjury.java` | `ffb-model` | `src/report/bb2016/report_injury.rs` | ~ |  |
-| `report/bb2016/ReportKickoffExtraReRoll.java` | `ffb-model` | `src/report/bb2016/report_kickoff_extra_re_roll.rs` | ~ |  |
-| `report/bb2016/ReportKickoffPitchInvasion.java` | `ffb-model` | `src/report/bb2016/report_kickoff_pitch_invasion.rs` | ~ |  |
-| `report/bb2016/ReportKickoffRiot.java` | `ffb-model` | `src/report/bb2016/report_kickoff_riot.rs` | ~ |  |
-| `report/bb2016/ReportKickoffThrowARock.java` | `ffb-model` | `src/report/bb2016/report_kickoff_throw_a_rock.rs` | ~ |  |
+| `report/bb2016/ReportApothecaryRoll.java` | `ffb-model` | `src/report/bb2016/report_apothecary_roll.rs` | ✓ |  |
+| `report/bb2016/ReportArgueTheCallRoll.java` | `ffb-model` | `src/report/bb2016/report_argue_the_call_roll.rs` | ✓ |  |
+| `report/bb2016/ReportCardsBought.java` | `ffb-model` | `src/report/bb2016/report_cards_bought.rs` | ✓ |  |
+| `report/bb2016/ReportDodgeRoll.java` | `ffb-model` | `src/report/bb2016/report_dodge_roll.rs` | ✓ |  |
+| `report/bb2016/ReportFanFactorRollPostMatch.java` | `ffb-model` | `src/report/bb2016/report_fan_factor_roll_post_match.rs` | ✓ |  |
+| `report/bb2016/ReportHypnoticGazeRoll.java` | `ffb-model` | `src/report/bb2016/report_hypnotic_gaze_roll.rs` | ✓ |  |
+| `report/bb2016/ReportInducementsBought.java` | `ffb-model` | `src/report/bb2016/report_inducements_bought.rs` | ✓ |  |
+| `report/bb2016/ReportInjury.java` | `ffb-model` | `src/report/bb2016/report_injury.rs` | ✓ |  |
+| `report/bb2016/ReportKickoffExtraReRoll.java` | `ffb-model` | `src/report/bb2016/report_kickoff_extra_re_roll.rs` | ✓ |  |
+| `report/bb2016/ReportKickoffPitchInvasion.java` | `ffb-model` | `src/report/bb2016/report_kickoff_pitch_invasion.rs` | ✓ |  |
+| `report/bb2016/ReportKickoffRiot.java` | `ffb-model` | `src/report/bb2016/report_kickoff_riot.rs` | ✓ |  |
+| `report/bb2016/ReportKickoffThrowARock.java` | `ffb-model` | `src/report/bb2016/report_kickoff_throw_a_rock.rs` | ✓ |  |
 | `report/bb2016/ReportKickTeamMateRoll.java` | `ffb-model` | `src/report/bb2016/report_kick_team_mate_roll.rs` | ~ |  |
 | `report/bb2016/ReportNervesOfSteel.java` | `ffb-model` | `src/report/bb2016/report_nerves_of_steel.rs` | ~ |  |
-| `report/bb2016/ReportNoPlayersToField.java` | `ffb-model` | `src/report/bb2016/report_no_players_to_field.rs` | ~ |  |
-| `report/bb2016/ReportPassRoll.java` | `ffb-model` | `src/report/bb2016/report_pass_roll.rs` | ~ |  |
-| `report/bb2016/ReportPenaltyShootout.java` | `ffb-model` | `src/report/bb2016/report_penalty_shootout.rs` | ~ |  |
-| `report/bb2016/ReportReferee.java` | `ffb-model` | `src/report/bb2016/report_referee.rs` | ~ |  |
-| `report/bb2016/ReportSpectators.java` | `ffb-model` | `src/report/bb2016/report_spectators.rs` | ~ |  |
-| `report/bb2016/ReportSwoopPlayer.java` | `ffb-model` | `src/report/bb2016/report_swoop_player.rs` | ~ |  |
-| `report/bb2016/ReportTentaclesShadowingRoll.java` | `ffb-model` | `src/report/bb2016/report_tentacles_shadowing_roll.rs` | ~ |  |
-| `report/bb2016/ReportThrowTeamMateRoll.java` | `ffb-model` | `src/report/bb2016/report_throw_team_mate_roll.rs` | ~ |  |
-| `report/bb2016/ReportTurnEnd.java` | `ffb-model` | `src/report/bb2016/report_turn_end.rs` | ~ |  |
-| `report/bb2016/ReportWinningsRoll.java` | `ffb-model` | `src/report/bb2016/report_winnings_roll.rs` | ~ |  |
+| `report/bb2016/ReportNoPlayersToField.java` | `ffb-model` | `src/report/bb2016/report_no_players_to_field.rs` | ✓ |  |
+| `report/bb2016/ReportPassRoll.java` | `ffb-model` | `src/report/bb2016/report_pass_roll.rs` | ✓ |  |
+| `report/bb2016/ReportPenaltyShootout.java` | `ffb-model` | `src/report/bb2016/report_penalty_shootout.rs` | ✓ |  |
+| `report/bb2016/ReportReferee.java` | `ffb-model` | `src/report/bb2016/report_referee.rs` | ✓ |  |
+| `report/bb2016/ReportSpectators.java` | `ffb-model` | `src/report/bb2016/report_spectators.rs` | ✓ |  |
+| `report/bb2016/ReportSwoopPlayer.java` | `ffb-model` | `src/report/bb2016/report_swoop_player.rs` | ✓ |  |
+| `report/bb2016/ReportTentaclesShadowingRoll.java` | `ffb-model` | `src/report/bb2016/report_tentacles_shadowing_roll.rs` | ✓ |  |
+| `report/bb2016/ReportThrowTeamMateRoll.java` | `ffb-model` | `src/report/bb2016/report_throw_team_mate_roll.rs` | ✓ |  |
+| `report/bb2016/ReportTurnEnd.java` | `ffb-model` | `src/report/bb2016/report_turn_end.rs` | ✓ |  |
+| `report/bb2016/ReportWinningsRoll.java` | `ffb-model` | `src/report/bb2016/report_winnings_roll.rs` | ✓ |  |
 
 ### report/bb2020/ (8 files)
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `report/bb2020/ReportCardsAndInducementsBought.java` | `ffb-model` | `src/report/bb2020/report_cards_and_inducements_bought.rs` | ~ |  |
-| `report/bb2020/ReportCheeringFans.java` | `ffb-model` | `src/report/bb2020/report_cheering_fans.rs` | ~ |  |
-| `report/bb2020/ReportKickoffOfficiousRef.java` | `ffb-model` | `src/report/bb2020/report_kickoff_officious_ref.rs` | ~ |  |
-| `report/bb2020/ReportOfficiousRefRoll.java` | `ffb-model` | `src/report/bb2020/report_officious_ref_roll.rs` | ~ |  |
-| `report/bb2020/ReportPrayerRoll.java` | `ffb-model` | `src/report/bb2020/report_prayer_roll.rs` | ~ |  |
-| `report/bb2020/ReportSkillUseOtherPlayer.java` | `ffb-model` | `src/report/bb2020/report_skill_use_other_player.rs` | ~ |  |
-| `report/bb2020/ReportSwoopPlayer.java` | `ffb-model` | `src/report/bb2020/report_swoop_player.rs` | ~ |  |
-| `report/bb2020/ReportTwoForOne.java` | `ffb-model` | `src/report/bb2020/report_two_for_one.rs` | ~ |  |
+| `report/bb2020/ReportCardsAndInducementsBought.java` | `ffb-model` | `src/report/bb2020/report_cards_and_inducements_bought.rs` | ✓ |  |
+| `report/bb2020/ReportCheeringFans.java` | `ffb-model` | `src/report/bb2020/report_cheering_fans.rs` | ✓ |  |
+| `report/bb2020/ReportKickoffOfficiousRef.java` | `ffb-model` | `src/report/bb2020/report_kickoff_officious_ref.rs` | ✓ |  |
+| `report/bb2020/ReportOfficiousRefRoll.java` | `ffb-model` | `src/report/bb2020/report_officious_ref_roll.rs` | ✓ |  |
+| `report/bb2020/ReportPrayerRoll.java` | `ffb-model` | `src/report/bb2020/report_prayer_roll.rs` | ✓ |  |
+| `report/bb2020/ReportSkillUseOtherPlayer.java` | `ffb-model` | `src/report/bb2020/report_skill_use_other_player.rs` | ✓ |  |
+| `report/bb2020/ReportSwoopPlayer.java` | `ffb-model` | `src/report/bb2020/report_swoop_player.rs` | ✓ |  |
+| `report/bb2020/ReportTwoForOne.java` | `ffb-model` | `src/report/bb2020/report_two_for_one.rs` | ✓ |  |
 
 ### report/bb2025/ (20 files)
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `report/bb2025/ReportCheeringFans.java` | `ffb-model` | `src/report/bb2025/report_cheering_fans.rs` | ~ |  |
-| `report/bb2025/ReportChompRemoved.java` | `ffb-model` | `src/report/bb2025/report_chomp_removed.rs` | ~ |  |
-| `report/bb2025/ReportChompRoll.java` | `ffb-model` | `src/report/bb2025/report_chomp_roll.rs` | ~ |  |
-| `report/bb2025/ReportDodgySnackRoll.java` | `ffb-model` | `src/report/bb2025/report_dodgy_snack_roll.rs` | ~ |  |
-| `report/bb2025/ReportGettingEvenRoll.java` | `ffb-model` | `src/report/bb2025/report_getting_even_roll.rs` | ~ |  |
-| `report/bb2025/ReportKickoffDodgySnack.java` | `ffb-model` | `src/report/bb2025/report_kickoff_dodgy_snack.rs` | ~ |  |
-| `report/bb2025/ReportMascotUsed.java` | `ffb-model` | `src/report/bb2025/report_mascot_used.rs` | ~ |  |
+| `report/bb2025/ReportCheeringFans.java` | `ffb-model` | `src/report/bb2025/report_cheering_fans.rs` | ✓ |  |
+| `report/bb2025/ReportChompRemoved.java` | `ffb-model` | `src/report/bb2025/report_chomp_removed.rs` | ✓ |  |
+| `report/bb2025/ReportChompRoll.java` | `ffb-model` | `src/report/bb2025/report_chomp_roll.rs` | ✓ |  |
+| `report/bb2025/ReportDodgySnackRoll.java` | `ffb-model` | `src/report/bb2025/report_dodgy_snack_roll.rs` | ✓ |  |
+| `report/bb2025/ReportGettingEvenRoll.java` | `ffb-model` | `src/report/bb2025/report_getting_even_roll.rs` | ✓ |  |
+| `report/bb2025/ReportKickoffDodgySnack.java` | `ffb-model` | `src/report/bb2025/report_kickoff_dodgy_snack.rs` | ✓ |  |
+| `report/bb2025/ReportMascotUsed.java` | `ffb-model` | `src/report/bb2025/report_mascot_used.rs` | ✓ |  |
 | `report/bb2025/ReportPickupRoll.java` | `ffb-model` | `src/report/bb2025/report_pickup_roll.rs` | ~ |  |
-| `report/bb2025/ReportPrayerRoll.java` | `ffb-model` | `src/report/bb2025/report_prayer_roll.rs` | ~ |  |
-| `report/bb2025/ReportPrayersAndInducementsBought.java` | `ffb-model` | `src/report/bb2025/report_prayers_and_inducements_bought.rs` | ~ |  |
-| `report/bb2025/ReportPuntDirection.java` | `ffb-model` | `src/report/bb2025/report_punt_direction.rs` | ~ |  |
-| `report/bb2025/ReportPuntDistance.java` | `ffb-model` | `src/report/bb2025/report_punt_distance.rs` | ~ |  |
-| `report/bb2025/ReportSaboteurRoll.java` | `ffb-model` | `src/report/bb2025/report_saboteur_roll.rs` | ~ |  |
-| `report/bb2025/ReportSteadyFootingRoll.java` | `ffb-model` | `src/report/bb2025/report_steady_footing_roll.rs` | ~ |  |
-| `report/bb2025/ReportSwarmingRoll.java` | `ffb-model` | `src/report/bb2025/report_swarming_roll.rs` | ~ |  |
-| `report/bb2025/ReportSwoopDirection.java` | `ffb-model` | `src/report/bb2025/report_swoop_direction.rs` | ~ |  |
-| `report/bb2025/ReportSwoopPlayer.java` | `ffb-model` | `src/report/bb2025/report_swoop_player.rs` | ~ |  |
-| `report/bb2025/ReportTeamCaptainRoll.java` | `ffb-model` | `src/report/bb2025/report_team_captain_roll.rs` | ~ |  |
+| `report/bb2025/ReportPrayerRoll.java` | `ffb-model` | `src/report/bb2025/report_prayer_roll.rs` | ✓ |  |
+| `report/bb2025/ReportPrayersAndInducementsBought.java` | `ffb-model` | `src/report/bb2025/report_prayers_and_inducements_bought.rs` | ✓ |  |
+| `report/bb2025/ReportPuntDirection.java` | `ffb-model` | `src/report/bb2025/report_punt_direction.rs` | ✓ |  |
+| `report/bb2025/ReportPuntDistance.java` | `ffb-model` | `src/report/bb2025/report_punt_distance.rs` | ✓ |  |
+| `report/bb2025/ReportSaboteurRoll.java` | `ffb-model` | `src/report/bb2025/report_saboteur_roll.rs` | ✓ |  |
+| `report/bb2025/ReportSteadyFootingRoll.java` | `ffb-model` | `src/report/bb2025/report_steady_footing_roll.rs` | ✓ |  |
+| `report/bb2025/ReportSwarmingRoll.java` | `ffb-model` | `src/report/bb2025/report_swarming_roll.rs` | ✓ |  |
+| `report/bb2025/ReportSwoopDirection.java` | `ffb-model` | `src/report/bb2025/report_swoop_direction.rs` | ✓ |  |
+| `report/bb2025/ReportSwoopPlayer.java` | `ffb-model` | `src/report/bb2025/report_swoop_player.rs` | ✓ |  |
+| `report/bb2025/ReportTeamCaptainRoll.java` | `ffb-model` | `src/report/bb2025/report_team_captain_roll.rs` | ✓ |  |
 | `report/bb2025/ReportTeamEvent.java` | `ffb-model` | `src/report/bb2025/report_team_event.rs` | ~ |  |
-| `report/bb2025/ReportThrowAtPlayer.java` | `ffb-model` | `src/report/bb2025/report_throw_at_player.rs` | ~ |  |
+| `report/bb2025/ReportThrowAtPlayer.java` | `ffb-model` | `src/report/bb2025/report_throw_at_player.rs` | ✓ |  |
 
 ### report/logcontrol/ (1 files)
 
@@ -1018,74 +1018,74 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `report/mixed/ReportAllYouCanEatRoll.java` | `ffb-model` | `src/report/mixed/report_all_you_can_eat_roll.rs` | ~ |  |
-| `report/mixed/ReportAnimalSavagery.java` | `ffb-model` | `src/report/mixed/report_animal_savagery.rs` | ~ |  |
-| `report/mixed/ReportApothecaryRoll.java` | `ffb-model` | `src/report/mixed/report_apothecary_roll.rs` | ~ |  |
-| `report/mixed/ReportArgueTheCallRoll.java` | `ffb-model` | `src/report/mixed/report_argue_the_call_roll.rs` | ~ |  |
-| `report/mixed/ReportBalefulHexRoll.java` | `ffb-model` | `src/report/mixed/report_baleful_hex_roll.rs` | ~ |  |
-| `report/mixed/ReportBiasedRef.java` | `ffb-model` | `src/report/mixed/report_biased_ref.rs` | ~ |  |
-| `report/mixed/ReportBlitzRoll.java` | `ffb-model` | `src/report/mixed/report_blitz_roll.rs` | ~ |  |
-| `report/mixed/ReportBlockReRoll.java` | `ffb-model` | `src/report/mixed/report_block_re_roll.rs` | ~ |  |
-| `report/mixed/ReportBreatheFire.java` | `ffb-model` | `src/report/mixed/report_breathe_fire.rs` | ~ |  |
-| `report/mixed/ReportBriberyAndCorruptionReRoll.java` | `ffb-model` | `src/report/mixed/report_bribery_and_corruption_re_roll.rs` | ~ |  |
-| `report/mixed/ReportBrilliantCoachingReRollsLost.java` | `ffb-model` | `src/report/mixed/report_brilliant_coaching_re_rolls_lost.rs` | ~ |  |
-| `report/mixed/ReportCatchOfTheDayRoll.java` | `ffb-model` | `src/report/mixed/report_catch_of_the_day_roll.rs` | ~ |  |
-| `report/mixed/ReportCloudBurster.java` | `ffb-model` | `src/report/mixed/report_cloud_burster.rs` | ~ |  |
-| `report/mixed/ReportDedicatedFans.java` | `ffb-model` | `src/report/mixed/report_dedicated_fans.rs` | ~ |  |
-| `report/mixed/ReportDodgeRoll.java` | `ffb-model` | `src/report/mixed/report_dodge_roll.rs` | ~ |  |
-| `report/mixed/ReportDoubleHiredStaff.java` | `ffb-model` | `src/report/mixed/report_double_hired_staff.rs` | ~ |  |
-| `report/mixed/ReportEvent.java` | `ffb-model` | `src/report/mixed/report_event.rs` | ~ |  |
-| `report/mixed/ReportFanFactor.java` | `ffb-model` | `src/report/mixed/report_fan_factor.rs` | ~ |  |
-| `report/mixed/ReportFreePettyCash.java` | `ffb-model` | `src/report/mixed/report_free_petty_cash.rs` | ~ |  |
-| `report/mixed/ReportFumblerooskie.java` | `ffb-model` | `src/report/mixed/report_fumblerooskie.rs` | ~ |  |
-| `report/mixed/ReportHitAndRun.java` | `ffb-model` | `src/report/mixed/report_hit_and_run.rs` | ~ |  |
-| `report/mixed/ReportHypnoticGazeRoll.java` | `ffb-model` | `src/report/mixed/report_hypnotic_gaze_roll.rs` | ~ |  |
-| `report/mixed/ReportIndomitable.java` | `ffb-model` | `src/report/mixed/report_indomitable.rs` | ~ |  |
-| `report/mixed/ReportInjury.java` | `ffb-model` | `src/report/mixed/report_injury.rs` | ~ |  |
-| `report/mixed/ReportKickoffExtraReRoll.java` | `ffb-model` | `src/report/mixed/report_kickoff_extra_re_roll.rs` | ~ |  |
-| `report/mixed/ReportKickoffPitchInvasion.java` | `ffb-model` | `src/report/mixed/report_kickoff_pitch_invasion.rs` | ~ |  |
-| `report/mixed/ReportKickoffSequenceActivationsCount.java` | `ffb-model` | `src/report/mixed/report_kickoff_sequence_activations_count.rs` | ~ |  |
-| `report/mixed/ReportKickoffSequenceActivationsExhausted.java` | `ffb-model` | `src/report/mixed/report_kickoff_sequence_activations_exhausted.rs` | ~ |  |
-| `report/mixed/ReportKickoffTimeout.java` | `ffb-model` | `src/report/mixed/report_kickoff_timeout.rs` | ~ |  |
-| `report/mixed/ReportKickTeamMateFumble.java` | `ffb-model` | `src/report/mixed/report_kick_team_mate_fumble.rs` | ~ |  |
-| `report/mixed/ReportLookIntoMyEyesRoll.java` | `ffb-model` | `src/report/mixed/report_look_into_my_eyes_roll.rs` | ~ |  |
-| `report/mixed/ReportModifiedDodgeResultSuccessful.java` | `ffb-model` | `src/report/mixed/report_modified_dodge_result_successful.rs` | ~ |  |
-| `report/mixed/ReportModifiedPassResult.java` | `ffb-model` | `src/report/mixed/report_modified_pass_result.rs` | ~ |  |
+| `report/mixed/ReportAllYouCanEatRoll.java` | `ffb-model` | `src/report/mixed/report_all_you_can_eat_roll.rs` | ✓ |  |
+| `report/mixed/ReportAnimalSavagery.java` | `ffb-model` | `src/report/mixed/report_animal_savagery.rs` | ✓ |  |
+| `report/mixed/ReportApothecaryRoll.java` | `ffb-model` | `src/report/mixed/report_apothecary_roll.rs` | ✓ |  |
+| `report/mixed/ReportArgueTheCallRoll.java` | `ffb-model` | `src/report/mixed/report_argue_the_call_roll.rs` | ✓ |  |
+| `report/mixed/ReportBalefulHexRoll.java` | `ffb-model` | `src/report/mixed/report_baleful_hex_roll.rs` | ✓ |  |
+| `report/mixed/ReportBiasedRef.java` | `ffb-model` | `src/report/mixed/report_biased_ref.rs` | ✓ |  |
+| `report/mixed/ReportBlitzRoll.java` | `ffb-model` | `src/report/mixed/report_blitz_roll.rs` | ✓ |  |
+| `report/mixed/ReportBlockReRoll.java` | `ffb-model` | `src/report/mixed/report_block_re_roll.rs` | ✓ |  |
+| `report/mixed/ReportBreatheFire.java` | `ffb-model` | `src/report/mixed/report_breathe_fire.rs` | ✓ |  |
+| `report/mixed/ReportBriberyAndCorruptionReRoll.java` | `ffb-model` | `src/report/mixed/report_bribery_and_corruption_re_roll.rs` | ✓ |  |
+| `report/mixed/ReportBrilliantCoachingReRollsLost.java` | `ffb-model` | `src/report/mixed/report_brilliant_coaching_re_rolls_lost.rs` | ✓ |  |
+| `report/mixed/ReportCatchOfTheDayRoll.java` | `ffb-model` | `src/report/mixed/report_catch_of_the_day_roll.rs` | ✓ |  |
+| `report/mixed/ReportCloudBurster.java` | `ffb-model` | `src/report/mixed/report_cloud_burster.rs` | ✓ |  |
+| `report/mixed/ReportDedicatedFans.java` | `ffb-model` | `src/report/mixed/report_dedicated_fans.rs` | ✓ |  |
+| `report/mixed/ReportDodgeRoll.java` | `ffb-model` | `src/report/mixed/report_dodge_roll.rs` | ✓ |  |
+| `report/mixed/ReportDoubleHiredStaff.java` | `ffb-model` | `src/report/mixed/report_double_hired_staff.rs` | ✓ |  |
+| `report/mixed/ReportEvent.java` | `ffb-model` | `src/report/mixed/report_event.rs` | ✓ |  |
+| `report/mixed/ReportFanFactor.java` | `ffb-model` | `src/report/mixed/report_fan_factor.rs` | ✓ |  |
+| `report/mixed/ReportFreePettyCash.java` | `ffb-model` | `src/report/mixed/report_free_petty_cash.rs` | ✓ |  |
+| `report/mixed/ReportFumblerooskie.java` | `ffb-model` | `src/report/mixed/report_fumblerooskie.rs` | ✓ |  |
+| `report/mixed/ReportHitAndRun.java` | `ffb-model` | `src/report/mixed/report_hit_and_run.rs` | ✓ |  |
+| `report/mixed/ReportHypnoticGazeRoll.java` | `ffb-model` | `src/report/mixed/report_hypnotic_gaze_roll.rs` | ✓ |  |
+| `report/mixed/ReportIndomitable.java` | `ffb-model` | `src/report/mixed/report_indomitable.rs` | ✓ |  |
+| `report/mixed/ReportInjury.java` | `ffb-model` | `src/report/mixed/report_injury.rs` | ✓ |  |
+| `report/mixed/ReportKickoffExtraReRoll.java` | `ffb-model` | `src/report/mixed/report_kickoff_extra_re_roll.rs` | ✓ |  |
+| `report/mixed/ReportKickoffPitchInvasion.java` | `ffb-model` | `src/report/mixed/report_kickoff_pitch_invasion.rs` | ✓ |  |
+| `report/mixed/ReportKickoffSequenceActivationsCount.java` | `ffb-model` | `src/report/mixed/report_kickoff_sequence_activations_count.rs` | ✓ |  |
+| `report/mixed/ReportKickoffSequenceActivationsExhausted.java` | `ffb-model` | `src/report/mixed/report_kickoff_sequence_activations_exhausted.rs` | ✓ |  |
+| `report/mixed/ReportKickoffTimeout.java` | `ffb-model` | `src/report/mixed/report_kickoff_timeout.rs` | ✓ |  |
+| `report/mixed/ReportKickTeamMateFumble.java` | `ffb-model` | `src/report/mixed/report_kick_team_mate_fumble.rs` | ✓ |  |
+| `report/mixed/ReportLookIntoMyEyesRoll.java` | `ffb-model` | `src/report/mixed/report_look_into_my_eyes_roll.rs` | ✓ |  |
+| `report/mixed/ReportModifiedDodgeResultSuccessful.java` | `ffb-model` | `src/report/mixed/report_modified_dodge_result_successful.rs` | ✓ |  |
+| `report/mixed/ReportModifiedPassResult.java` | `ffb-model` | `src/report/mixed/report_modified_pass_result.rs` | ✓ |  |
 | `report/mixed/ReportNervesOfSteel.java` | `ffb-model` | `src/report/mixed/report_nerves_of_steel.rs` | ~ |  |
-| `report/mixed/ReportOldPro.java` | `ffb-model` | `src/report/mixed/report_old_pro.rs` | ~ |  |
-| `report/mixed/ReportPassRoll.java` | `ffb-model` | `src/report/mixed/report_pass_roll.rs` | ~ |  |
-| `report/mixed/ReportPenaltyShootout.java` | `ffb-model` | `src/report/mixed/report_penalty_shootout.rs` | ~ |  |
-| `report/mixed/ReportPickMeUp.java` | `ffb-model` | `src/report/mixed/report_pick_me_up.rs` | ~ |  |
+| `report/mixed/ReportOldPro.java` | `ffb-model` | `src/report/mixed/report_old_pro.rs` | ✓ |  |
+| `report/mixed/ReportPassRoll.java` | `ffb-model` | `src/report/mixed/report_pass_roll.rs` | ✓ |  |
+| `report/mixed/ReportPenaltyShootout.java` | `ffb-model` | `src/report/mixed/report_penalty_shootout.rs` | ✓ |  |
+| `report/mixed/ReportPickMeUp.java` | `ffb-model` | `src/report/mixed/report_pick_me_up.rs` | ✓ |  |
 | `report/mixed/ReportPickupRoll.java` | `ffb-model` | `src/report/mixed/report_pickup_roll.rs` | ~ |  |
-| `report/mixed/ReportPlaceBallDirection.java` | `ffb-model` | `src/report/mixed/report_place_ball_direction.rs` | ~ |  |
-| `report/mixed/ReportPlayerEvent.java` | `ffb-model` | `src/report/mixed/report_player_event.rs` | ~ |  |
-| `report/mixed/ReportPrayerAmount.java` | `ffb-model` | `src/report/mixed/report_prayer_amount.rs` | ~ |  |
-| `report/mixed/ReportPrayerEnd.java` | `ffb-model` | `src/report/mixed/report_prayer_end.rs` | ~ |  |
-| `report/mixed/ReportPrayerWasted.java` | `ffb-model` | `src/report/mixed/report_prayer_wasted.rs` | ~ |  |
-| `report/mixed/ReportProjectileVomit.java` | `ffb-model` | `src/report/mixed/report_projectile_vomit.rs` | ~ |  |
-| `report/mixed/ReportPumpUpTheCrowdReRoll.java` | `ffb-model` | `src/report/mixed/report_pump_up_the_crowd_re_roll.rs` | ~ |  |
-| `report/mixed/ReportPumpUpTheCrowdReRollsLost.java` | `ffb-model` | `src/report/mixed/report_pump_up_the_crowd_re_rolls_lost.rs` | ~ |  |
-| `report/mixed/ReportQuickSnapRoll.java` | `ffb-model` | `src/report/mixed/report_quick_snap_roll.rs` | ~ |  |
-| `report/mixed/ReportRaidingParty.java` | `ffb-model` | `src/report/mixed/report_raiding_party.rs` | ~ |  |
-| `report/mixed/ReportReferee.java` | `ffb-model` | `src/report/mixed/report_referee.rs` | ~ |  |
-| `report/mixed/ReportSelectBlitzTarget.java` | `ffb-model` | `src/report/mixed/report_select_blitz_target.rs` | ~ |  |
-| `report/mixed/ReportSelectGazeTarget.java` | `ffb-model` | `src/report/mixed/report_select_gaze_target.rs` | ~ |  |
-| `report/mixed/ReportShowStarReRoll.java` | `ffb-model` | `src/report/mixed/report_show_star_re_roll.rs` | ~ |  |
-| `report/mixed/ReportShowStarReRollsLost.java` | `ffb-model` | `src/report/mixed/report_show_star_re_rolls_lost.rs` | ~ |  |
-| `report/mixed/ReportSkillWasted.java` | `ffb-model` | `src/report/mixed/report_skill_wasted.rs` | ~ |  |
-| `report/mixed/ReportSolidDefenceRoll.java` | `ffb-model` | `src/report/mixed/report_solid_defence_roll.rs` | ~ |  |
-| `report/mixed/ReportStallerDetected.java` | `ffb-model` | `src/report/mixed/report_staller_detected.rs` | ~ |  |
-| `report/mixed/ReportSwarmingRoll.java` | `ffb-model` | `src/report/mixed/report_swarming_roll.rs` | ~ |  |
-| `report/mixed/ReportTentaclesShadowingRoll.java` | `ffb-model` | `src/report/mixed/report_tentacles_shadowing_roll.rs` | ~ |  |
-| `report/mixed/ReportThenIStartedBlastin.java` | `ffb-model` | `src/report/mixed/report_then_i_started_blastin.rs` | ~ |  |
-| `report/mixed/ReportThrowAtStallingPlayer.java` | `ffb-model` | `src/report/mixed/report_throw_at_stalling_player.rs` | ~ |  |
-| `report/mixed/ReportThrownKeg.java` | `ffb-model` | `src/report/mixed/report_thrown_keg.rs` | ~ |  |
-| `report/mixed/ReportThrowTeamMateRoll.java` | `ffb-model` | `src/report/mixed/report_throw_team_mate_roll.rs` | ~ |  |
-| `report/mixed/ReportTrapDoor.java` | `ffb-model` | `src/report/mixed/report_trap_door.rs` | ~ |  |
-| `report/mixed/ReportTurnEnd.java` | `ffb-model` | `src/report/mixed/report_turn_end.rs` | ~ |  |
-| `report/mixed/ReportWeatherMageResult.java` | `ffb-model` | `src/report/mixed/report_weather_mage_result.rs` | ~ |  |
-| `report/mixed/ReportWeatherMageRoll.java` | `ffb-model` | `src/report/mixed/report_weather_mage_roll.rs` | ~ |  |
-| `report/mixed/ReportWinnings.java` | `ffb-model` | `src/report/mixed/report_winnings.rs` | ~ |  |
+| `report/mixed/ReportPlaceBallDirection.java` | `ffb-model` | `src/report/mixed/report_place_ball_direction.rs` | ✓ |  |
+| `report/mixed/ReportPlayerEvent.java` | `ffb-model` | `src/report/mixed/report_player_event.rs` | ✓ |  |
+| `report/mixed/ReportPrayerAmount.java` | `ffb-model` | `src/report/mixed/report_prayer_amount.rs` | ✓ |  |
+| `report/mixed/ReportPrayerEnd.java` | `ffb-model` | `src/report/mixed/report_prayer_end.rs` | ✓ |  |
+| `report/mixed/ReportPrayerWasted.java` | `ffb-model` | `src/report/mixed/report_prayer_wasted.rs` | ✓ |  |
+| `report/mixed/ReportProjectileVomit.java` | `ffb-model` | `src/report/mixed/report_projectile_vomit.rs` | ✓ |  |
+| `report/mixed/ReportPumpUpTheCrowdReRoll.java` | `ffb-model` | `src/report/mixed/report_pump_up_the_crowd_re_roll.rs` | ✓ |  |
+| `report/mixed/ReportPumpUpTheCrowdReRollsLost.java` | `ffb-model` | `src/report/mixed/report_pump_up_the_crowd_re_rolls_lost.rs` | ✓ |  |
+| `report/mixed/ReportQuickSnapRoll.java` | `ffb-model` | `src/report/mixed/report_quick_snap_roll.rs` | ✓ |  |
+| `report/mixed/ReportRaidingParty.java` | `ffb-model` | `src/report/mixed/report_raiding_party.rs` | ✓ |  |
+| `report/mixed/ReportReferee.java` | `ffb-model` | `src/report/mixed/report_referee.rs` | ✓ |  |
+| `report/mixed/ReportSelectBlitzTarget.java` | `ffb-model` | `src/report/mixed/report_select_blitz_target.rs` | ✓ |  |
+| `report/mixed/ReportSelectGazeTarget.java` | `ffb-model` | `src/report/mixed/report_select_gaze_target.rs` | ✓ |  |
+| `report/mixed/ReportShowStarReRoll.java` | `ffb-model` | `src/report/mixed/report_show_star_re_roll.rs` | ✓ |  |
+| `report/mixed/ReportShowStarReRollsLost.java` | `ffb-model` | `src/report/mixed/report_show_star_re_rolls_lost.rs` | ✓ |  |
+| `report/mixed/ReportSkillWasted.java` | `ffb-model` | `src/report/mixed/report_skill_wasted.rs` | ✓ |  |
+| `report/mixed/ReportSolidDefenceRoll.java` | `ffb-model` | `src/report/mixed/report_solid_defence_roll.rs` | ✓ |  |
+| `report/mixed/ReportStallerDetected.java` | `ffb-model` | `src/report/mixed/report_staller_detected.rs` | ✓ |  |
+| `report/mixed/ReportSwarmingRoll.java` | `ffb-model` | `src/report/mixed/report_swarming_roll.rs` | ✓ |  |
+| `report/mixed/ReportTentaclesShadowingRoll.java` | `ffb-model` | `src/report/mixed/report_tentacles_shadowing_roll.rs` | ✓ |  |
+| `report/mixed/ReportThenIStartedBlastin.java` | `ffb-model` | `src/report/mixed/report_then_i_started_blastin.rs` | ✓ |  |
+| `report/mixed/ReportThrowAtStallingPlayer.java` | `ffb-model` | `src/report/mixed/report_throw_at_stalling_player.rs` | ✓ |  |
+| `report/mixed/ReportThrownKeg.java` | `ffb-model` | `src/report/mixed/report_thrown_keg.rs` | ✓ |  |
+| `report/mixed/ReportThrowTeamMateRoll.java` | `ffb-model` | `src/report/mixed/report_throw_team_mate_roll.rs` | ✓ |  |
+| `report/mixed/ReportTrapDoor.java` | `ffb-model` | `src/report/mixed/report_trap_door.rs` | ✓ |  |
+| `report/mixed/ReportTurnEnd.java` | `ffb-model` | `src/report/mixed/report_turn_end.rs` | ✓ |  |
+| `report/mixed/ReportWeatherMageResult.java` | `ffb-model` | `src/report/mixed/report_weather_mage_result.rs` | ✓ |  |
+| `report/mixed/ReportWeatherMageRoll.java` | `ffb-model` | `src/report/mixed/report_weather_mage_roll.rs` | ✓ |  |
+| `report/mixed/ReportWinnings.java` | `ffb-model` | `src/report/mixed/report_winnings.rs` | ✓ |  |
 
 ### root/ (85 files)
 
@@ -1562,8 +1562,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
 | `xml/IXmlReadable.java` | `ffb-model` | `src/xml/i_xml_readable.rs` | ~ |  |
-| `xml/IXmlSerializable.java` | `ffb-model` | `src/xml/i_xml_serializable.rs` | ~ |  |
-| `xml/IXmlWriteable.java` | `ffb-model` | `src/xml/i_xml_writeable.rs` | ~ |  |
+| `xml/IXmlSerializable.java` | `ffb-model` | `src/xml/i_xml_serializable.rs` | ✓ |  |
+| `xml/IXmlWriteable.java` | `ffb-model` | `src/xml/i_xml_writeable.rs` | ✓ |  |
 | `xml/UtilXml.java` | `ffb-model` | `src/xml/util_xml.rs` | ~ |  |
 | `xml/XmlHandler.java` | `ffb-model` | `src/xml/xml_handler.rs` | ~ |  |
 

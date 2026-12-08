@@ -1559,9 +1559,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     implements IXmlWriteable); ISkillBehaviour recorded as replaced (its methods on the engine's
     SkillBehaviour, its caller in registry.rs). Tracker ○ outside the GUI: 0 (missing 137 ->
     125, all GUI client classes). Workspace green.
-  - [ ] **R4.6g The "~" review**: 449 rows have a Rust file not yet marked ✓ (439 outside the
+  - [~] **R4.6g The "~" review**: 449 rows have a Rust file not yet marked ✓ (439 outside the
     GUI); each is read against its Java class and marked ✓ by hand, or fixed. Day-sized in
-    batches by package.
+    batches by package. **12-08 night, 439 -> 255:** (a) 174 report classes, by evidence: the
+    class's kind (Java `getId()`) is reached in the cert20 census with Java and Rust counts
+    equal and every report compared field by field identical, or is named by a Java-derived
+    test of R7.3 (`never_reached_tests.py` tested=Y); 17 report rows without either stay ~
+    (IReport, ReportList, ReportId, UtilReport, SkipInjuryParts, ReportInjury, ReportSkillRoll,
+    NoDiceReport, fumbblResultUpload, gameOptions, timeoutEnforced, nervesOfSteel x2,
+    teamEvent, the KTM roll and the two PickupRoll classes); (b) the ten classes ported line by
+    line on 12-08 with tests from the Java (the nine factories but ReportFactory / the jump
+    factories, IXmlWriteable, IXmlSerializable). Left: talk handlers (70), server handlers (38),
+    db (55), fumbbl requests (17), server net (26), the 17 report rows, xml (3), misc.
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping
