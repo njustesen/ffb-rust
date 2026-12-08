@@ -503,7 +503,13 @@ always run the test and parity runs correctly and fast in the future").
   itself without its BLITZ_TURN label (STACK, amazon bb2020 seed 1000178), and the bb2016 rock
   report bridged to one event per victim (EVENTS, dwarf bb2016 seed 1000206). Left: the count in
   the next approved mirror run.
-- [ ] **R1.3 Classify the never-reached.** Every zero in the census gets one of: the R3 item that
+- [x] **R1.3 Classify the never-reached.** (closed 12-08: `docs/NEVER_REACHED.md` classifies all
+  219 never-produced report kinds of the cert20 census -- 113 not registered for the edition
+  (ReportFactory / `report_factory_table.rs`), 21 with no producer in the edition (every
+  `new ReportX(` is in another edition's class, or none exists: gameOptions, nervesOfSteel), 85
+  with an owner (R3.2 / R3.3 / R3.4 / R3.5 / R3.6 / R3.7 / R7.3) or a Java-headless reason
+  (fumbblResultUpload: FUMBBL mode only; timeoutEnforced: wall-clock timer). The census lists
+  never-reached items for report kinds; those are what is classified.) Every zero in the census gets one of: the R3 item that
   will reach it, or "Java cannot reach it" with the Java line that proves it (vestigial steps,
   rosters that field nothing, client-only kinds).
   Done: no unclassified zero.
