@@ -14,6 +14,42 @@ impl GameOptionId {
     }
 }
 
+/// Java `GameOptions.XML_TAG`.
+pub const XML_TAG: &str = "options";
+
+impl crate::xml::i_xml_readable::IXmlReadable for GameOptions {
+    /// Java `startXmlElement` (:162-167) + GameOptionFactory.fromXmlElement (:418-430): an
+    /// `<option name=".." value=".."/>` adds that option (an unknown name adds nothing).
+    fn start_xml_element(
+        &mut self,
+        _game: Option<&crate::model::game::Game>,
+        tag: &str,
+        atts: &crate::xml::util_xml::XmlAttributes,
+    ) -> Option<Box<dyn crate::xml::i_xml_readable::IXmlReadable>> {
+        use crate::xml::util_xml::get_string_attribute;
+        if tag == "option" {
+            let name = get_string_attribute(atts, "name").unwrap_or_default();
+            if let Some(id) = GameOptionEnum::for_name(&name) {
+                let mut option = GameOptionFactory::new().create_game_option(id);
+                if let (Some(o), Some(value)) = (option.as_mut(), get_string_attribute(atts, "value")) {
+                    o.set_value(&value);
+                }
+                self.add_option(option);
+            }
+        }
+        None
+    }
+
+    /// Java `endXmlElement` (:169-171).
+    fn end_xml_element(&mut self, _game: Option<&crate::model::game::Game>, tag: &str, _value: &str) -> bool {
+        tag == XML_TAG
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> { self }
+}
+
 /// All configuration options for a game (edition, house rules, etc.).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GameOptions {
@@ -116,6 +152,24 @@ impl GameOptions {
             .filter(|o| o.is_changed())
             .map(|o| (o.get_id().to_string(), o.get_value_as_string()))
             .collect()
+    }
+
+    /// Java `init(GameOptions other)` (:128-137): each of the other's options re-created by id
+    /// with its value as string and added (`addOption`, so mutual exclusions apply). Java walks
+    /// a HashMap; here the ids go in sorted order.
+    pub fn init(&mut self, other: Option<&GameOptions>) {
+        let Some(other) = other else { return };
+        let factory = GameOptionFactory::new();
+        let mut keys: Vec<&String> = other.options.keys().collect();
+        keys.sort();
+        for key in keys {
+            let Some(id) = GameOptionEnum::for_name(key) else { continue };
+            let mut option = factory.create_game_option(id);
+            if let Some(o) = option.as_mut() {
+                o.set_value(&other.options[key]);
+            }
+            self.add_option(option);
+        }
     }
 
     /// The rules `Game.initializeRules()` picks from the `rulesVersion` option (`Rules.valueOf`);

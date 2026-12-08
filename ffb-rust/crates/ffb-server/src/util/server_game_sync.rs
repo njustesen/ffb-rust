@@ -116,6 +116,66 @@ pub async fn run_fumbbl_update(
     }
 }
 
+/// Java `UtilFumbblRequest.reportFumbblError(gameState, fumbblState)` (:121-134): the answer's
+/// XML (or "Unknown problem accessing Fumbbl.") at ERROR, and a FUMBBL_ERROR status with its
+/// description (or that text) to every session of the game. (`toXml` here writes the five
+/// value elements; Java's also carries the options.)
+pub fn report_fumbbl_error(
+    game_id: i64,
+    state: Option<&crate::request::fumbbl::fumbbl_game_state::FumbblGameState>,
+    debug_log: Option<&crate::debug_log::DebugLog>,
+    session_manager: &Mutex<SessionManager>,
+) {
+    let message = crate::request::fumbbl::util_fumbbl_request::UtilFumbblRequest::report_fumbbl_error(state);
+    if let Some(log) = debug_log {
+        let line = state.map(|s| s.to_xml()).unwrap_or_else(|| message.clone());
+        log.log(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, game_id, &line);
+    }
+    let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
+        ffb_model::enums::ServerStatus::FumbblError, message);
+    let sm = session_manager.lock().unwrap();
+    for session in sm.get_sessions_for_game_id(game_id) {
+        sm.send_to(session, &status.to_json_value().to_string());
+    }
+}
+
+/// Java `UtilServerGame.closeGame(GameState)` (:215-224): every session of the game is closed.
+pub fn close_game(game_id: i64, communication: &crate::net::server_communication::ServerCommunication) {
+    let sessions = communication.session_manager().lock().unwrap().get_sessions_for_game_id(game_id);
+    for session in sessions {
+        communication.close(session);
+    }
+}
+
+/// Java `UtilServerGame.handleInvalidTeam(teamId, gameState, server, throwable)` (:227-233): an
+/// ERROR line, the error itself, a FUMBBL_ERROR status to every session of the game, then
+/// `closeGame`.
+pub fn handle_invalid_team(
+    team_id: &str,
+    game_id: i64,
+    error: Option<&str>,
+    debug_log: Option<&crate::debug_log::DebugLog>,
+    communication: &crate::net::server_communication::ServerCommunication,
+) {
+    if let Some(log) = debug_log {
+        log.log(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, game_id,
+            &format!("Error loading Team {team_id}."));
+        if let Some(error) = error {
+            log.log_error(game_id, &error);
+        }
+    }
+    let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
+        ffb_model::enums::ServerStatus::FumbblError, format!("Unable to load Team with id {team_id}."));
+    {
+        let sm = communication.session_manager();
+        let sm = sm.lock().unwrap();
+        for session in sm.get_sessions_for_game_id(game_id) {
+            sm.send_to(session, &status.to_json_value().to_string());
+        }
+    }
+    close_game(game_id, communication);
+}
+
 /// Java StepEndGame :50-65 runs once, when the game first finishes: the finished game state
 /// for the DB, and (not testing) the replay backup. The engine sets `finished` and the status;
 /// the server takes the rest here, once per game, under the cache lock.

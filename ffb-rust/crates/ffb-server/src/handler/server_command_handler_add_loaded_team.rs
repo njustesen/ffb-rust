@@ -30,22 +30,30 @@ impl ServerCommandHandlerAddLoadedTeam {
     /// wrapper instead of `Game` itself) now exist, so the real business logic —
     /// resolving `homeTeam`, swapping the team into the game/field model, and the
     /// `GameStatus::Scheduled` branch (log "GAME SCHEDULED") — is ported for real below.
-    /// What remains unported is Java's `else` tail: dispatching a fresh
-    /// `InternalServerCommandFumbblTeamLoaded` back through
-    /// `getServer().getCommunication().handleCommand(...)`. This whole `handler/` module
-    /// family is not yet wired into the live `ServerCommunication` dispatch loop at all
-    /// (see `ServerCommandHandlerFactory`'s own "Known gap" doc comment — its
-    /// `handle_command` only recognizes `ffb_protocol::client_commands::ClientCommand`,
-    /// which has no internal-command variants), so there is no dispatch sink to hand the
-    /// built `InternalServerCommandFumbblTeamLoaded` off to yet; that remains a narrow,
-    /// clearly-scoped gap rather than a fabricated stand-in.
+    /// Java's `else` tail, `InternalServerCommandFumbblTeamLoaded` handed back to the
+    /// dispatch queue, is sent by the dispatcher from `handle_command_with_follow_up`'s result.
     pub fn handle_command(
         &self,
         command: &InternalServerCommandAddLoadedTeam,
         team: Team,
         game_cache: &mut GameCache,
     ) -> bool {
+        self.handle_command_with_follow_up(command, team, game_cache);
+        true
+    }
+
+    /// `handle_command`, returning the follow-up Java hands back to the dispatch queue
+    /// (:63-69): `Some(homeTeam)` when `InternalServerCommandFumbblTeamLoaded(gameId, coach,
+    /// homeTeam, accountProperties)` is to be dispatched with this command's session (a game
+    /// that is not SCHEDULED), `None` otherwise.
+    pub fn handle_command_with_follow_up(
+        &self,
+        command: &InternalServerCommandAddLoadedTeam,
+        team: Team,
+        game_cache: &mut GameCache,
+    ) -> Option<bool> {
         let game_id = command.get_game_id();
+        let debug_log = game_cache.debug_log();
 
         let game_state = match game_cache.get_game_state_by_id_mut(game_id) {
             Some(gs) => gs,
@@ -58,7 +66,7 @@ impl ServerCommandHandlerAddLoadedTeam {
                      command was created during scheduling a game and has been serialized",
                     game_id
                 );
-                return true;
+                return None;
             }
         };
 
@@ -70,7 +78,7 @@ impl ServerCommandHandlerAddLoadedTeam {
                      command was created during scheduling a game and has been serialized",
                     game_id
                 );
-                return true;
+                return None;
             }
         };
 
@@ -89,31 +97,19 @@ impl ServerCommandHandlerAddLoadedTeam {
         GameCache::add_team_to_game(game, team, home_team);
 
         if GameStatus::Scheduled == game.status {
-            // Java: if (StringTool.isProvided(game.getTeamHome().getId()) &&
-            //           StringTool.isProvided(game.getTeamAway().getId())) { ... log GAME SCHEDULED ... }
+            // Java :53-61: "GAME SCHEDULED <home> vs. <away>" at WARN once both teams are in.
             if !game.team_home.id.is_empty() && !game.team_away.id.is_empty() {
-                log::warn!(
-                    "GAME SCHEDULED {:?} vs. {:?} (game {})",
-                    game.team_home.name,
-                    game.team_away.name,
-                    game_id
-                );
+                let line = format!("GAME SCHEDULED {} vs. {}", game.team_home.name, game.team_away.name);
+                if let Some(log) = debug_log {
+                    log.log(ffb_engine::i_server_log_level::IServerLogLevel::WARN, game_id, &line);
+                }
             }
+            None
         } else {
-            // Java: `getServer().getCommunication().handleCommand(new ReceivedCommand(
-            //           new InternalServerCommandFumbblTeamLoaded(gameState.getId(), coach, homeTeam,
-            //           command.getAccountProperties()), session))`.
-            // No internal-command redispatch sink exists in this crate yet (see doc comment above).
-            log::debug!(
-                "game {}: team loaded for coach {} (home={}) — InternalServerCommandFumbblTeamLoaded \
-                 redispatch not wired (no internal-command dispatch sink exists yet)",
-                game_id,
-                command.get_coach(),
-                home_team
-            );
+            // Java :63-68: `InternalServerCommandFumbblTeamLoaded(gameState.getId(), coach,
+            // homeTeam, accountProperties)` with this session, sent by the dispatcher.
+            Some(home_team)
         }
-
-        true
     }
 }
 
@@ -223,6 +219,24 @@ mod tests {
 
         let game = cache.get_game_state_by_id(game_id).unwrap().get_game().unwrap();
         assert_eq!(game.team_home.id, "newhome");
+    }
+
+    /// Java :51-68: a SCHEDULED game only logs; any other game hands FumbblTeamLoaded back
+    /// with the resolved home flag (here inferred: the team's id is the home team's).
+    #[test]
+    fn only_a_game_that_is_not_scheduled_follows_up_with_team_loaded() {
+        use ffb_model::enums::Rules;
+        let h = ServerCommandHandlerAddLoadedTeam::new();
+        let mut cache = GameCache::new();
+        let game_id = cache.create_game_state();
+        cache.get_game_state_by_id_mut(game_id).unwrap().start_game(team("h"), team("a"), Rules::Bb2025, 0);
+        let command = InternalServerCommandAddLoadedTeam::new(game_id, "coach".into(), None, team("h"), vec![]);
+        assert_eq!(h.handle_command_with_follow_up(&command, team("h"), &mut cache), Some(true));
+        let command = InternalServerCommandAddLoadedTeam::new(game_id, "coach".into(), Some(false), team("a"), vec![]);
+        assert_eq!(h.handle_command_with_follow_up(&command, team("a"), &mut cache), Some(false));
+        cache.get_game_state_by_id_mut(game_id).unwrap().get_game_mut().unwrap().status = GameStatus::Scheduled;
+        assert_eq!(h.handle_command_with_follow_up(&command, team("a"), &mut cache), None);
+        assert_eq!(h.handle_command_with_follow_up(&command, team("a"), &mut GameCache::new()), None);
     }
 
     #[test]

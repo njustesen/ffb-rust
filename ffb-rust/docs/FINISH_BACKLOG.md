@@ -2184,6 +2184,26 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     to the game's sessions). Tests (engine flag, take-once, exchange); smoke 55/55. Left: the
     join flow's FUMBBL branches (authorization, team list / team load, create / resume / check
     gamestate), handleInvalidTeam, the talk upload.
+    **12-08 night: the join flow's team half wired, 1:1 with Java.** JoinApproved in FUMBBL mode:
+    sendTeamList queues FumbblRequestLoadTeamList (the FUMBBL teams XML read into `TeamList`
+    and sent to the session), joinWithTeam queues FumbblRequestLoadTeam (invalid team ->
+    UtilServerGame.handleInvalidTeam: ERROR line, FUMBBL_ERROR status, closeGame), joinWithoutTeam
+    kick-starts a started game or queues FumbblRequestCheckGamestate (and, standalone, now runs
+    `addDefaultGameOptions` as Java :176). The chain behind it: AddLoadedTeam hands
+    FumbblTeamLoaded back (non-SCHEDULED game; "GAME SCHEDULED" now a WARN debug-log line),
+    FumbblTeamLoaded queues CheckGamestate when both coaches are in, CheckGamestate (OPTIONS URL
+    for a test game, CHECK otherwise; reportFumbblError on a bad answer) copies the FUMBBL
+    options into the game (`GameOptions::init`, TEST_MODE -> testing) and queues GameChecked,
+    GameChecked (rules from the options, FUMBBL_ROSTER_TEAM rosters on a blocking thread --
+    its URL was "" before -- handleInvalidRoster, rosters applied) queues the DB update and
+    starts the game. Found on the way: `TeamListEntry` was half a port (status, division, team
+    value, treasury missing; JSON and XML now Java's 7 keys; `Team` still drops `<division>`);
+    the FUMBBL gamestate answer was read by a line scanner that dropped `<options>`
+    (now XmlHandler, `GameOptions` reads `<option name value>`); the coach (and password) were
+    never URL-encoded into the four FUMBBL URLs Java encodes (`url_encode` = URLEncoder). Tests
+    for each step; workspace green, gui_check 1/1. **Left:** the authorization branch of
+    ServerCommandHandlerJoin (FumbblRequestCheckAuthorization), create / resume gamestate, the
+    talk upload.
 - [x] **R5.7 Replays and spectators.** (closed 12-08: sub-items a, b1-b5 and b all done; the
   last one leaves nothing outside FUMBBL mode, R5.6.) `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:

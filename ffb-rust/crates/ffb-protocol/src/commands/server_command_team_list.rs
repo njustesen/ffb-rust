@@ -70,7 +70,9 @@ mod tests {
         use ffb_model::model::team_list_entry::TeamListEntry;
         let mut tl = TeamList::default();
         tl.coach = Some("Alice".to_string());
-        tl.add(TeamListEntry { team_id: "t1".into(), team_name: "Orcs".into(), coach: String::new(), race: "Orc".into() });
+        tl.add(TeamListEntry {
+            team_id: Some("t1".into()), team_name: Some("Orcs".into()), race: Some("Orc".into()), ..Default::default()
+        });
         let mut cmd = ServerCommandTeamList::new(tl);
         cmd.command_nr = 2;
         let json = cmd.to_json_value();
@@ -79,7 +81,7 @@ mod tests {
         let restored_list = restored.get_team_list().unwrap();
         assert_eq!(restored_list.coach, Some("Alice".to_string()));
         assert_eq!(restored_list.entries.len(), 1);
-        assert_eq!(restored_list.entries[0].team_name, "Orcs");
+        assert_eq!(restored_list.entries[0].get_team_name(), "Orcs");
     }
 
     #[test]

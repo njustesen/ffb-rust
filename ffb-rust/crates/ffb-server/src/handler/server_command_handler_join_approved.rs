@@ -411,16 +411,41 @@ impl ServerCommandHandlerJoinApproved {
         .await;
 
         if ready {
-            // Java: FUMBBL-mode kickstart / `FumbblRequestCheckGamestate` dispatch — no
-            // `ServerMode`/request-processor plumbing threaded into this handler (same
-            // documented gap as `ServerCommandHandlerJoin`'s FUMBBL branch); only the
-            // standalone tail is translated:
-            // Java: `UtilServerStartGame.addDefaultGameOptions(gameState)` /
-            // `UtilSkillBehaviours.registerBehaviours(...)` — no `GameOptions`/
-            // skill-behaviour-registry subsystem exists in this crate to call into
-            // (documented gap).
-            self.run_start_game(game_id, &db).await;
+            // (`UtilSkillBehaviours.registerBehaviours` has no Rust counterpart: skill behaviour
+            // is static in the engine.)
+            if self.is_fumbbl_mode() {
+                let started = {
+                    let gc = self.game_cache.lock().unwrap();
+                    gc.get_game_state_by_id(game_id).and_then(|gs| gs.get_game()).is_some_and(|g| g.started.is_some())
+                };
+                if started {
+                    // Java :160-168: a game already initialized is kick-started.
+                    self.warn(game_id, "Kick starting");
+                    self.run_start_game(game_id, &db).await;
+                } else {
+                    // Java :170-173: a new game gets its options from FUMBBL first.
+                    self.warn(game_id, "Check gamestate");
+                    self.request_processor.lock().unwrap().add(Box::new(
+                        crate::request::fumbbl::fumbbl_request_check_gamestate::QueuedFumbblRequestCheckGamestate::new(
+                            game_id, Arc::clone(&self.game_cache), Arc::clone(&self.markings_client),
+                            self.communication.clone())));
+                }
+            } else {
+                // Java :176-178: `addDefaultGameOptions(gameState)`, then startGame.
+                {
+                    let mut gc = self.game_cache.lock().unwrap();
+                    if let Some(game) = gc.get_game_state_by_id_mut(game_id).and_then(|gs| gs.get_game_mut()) {
+                        ffb_engine::util::util_server_start_game::UtilServerStartGame::add_default_game_options(game);
+                    }
+                }
+                self.run_start_game(game_id, &db).await;
+            }
         }
+    }
+
+    /// Java `getServer().getMode() == ServerMode.FUMBBL`.
+    fn is_fumbbl_mode(&self) -> bool {
+        self.game_cache.lock().unwrap().mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl)
     }
 
     /// Java: `private void joinWithTeam(GameState, InternalServerCommandJoinApproved, Session)`.
@@ -446,6 +471,23 @@ impl ServerCommandHandlerJoinApproved {
     ) {
         if !testing {
             self.close_other_session_with_this_coach(game_id, coach, session_id);
+        }
+
+        if self.is_fumbbl_mode() {
+            // Java :191-193: `FumbblRequestLoadTeam(gameState, coach, teamId, null, session,
+            // accountProperties)` on the request processor; the loaded team comes back as
+            // InternalServerCommandAddLoadedTeam with this session.
+            let template = crate::util::server_url_property::ServerUrlProperty::FUMBBL_TEAM
+                .url(&self.game_cache.lock().unwrap().properties());
+            let request = crate::request::fumbbl::fumbbl_request_load_team::FumbblRequestLoadTeam::new(
+                game_id, coach.to_string(), team_id.to_string(), None,
+                join_approved_command.get_account_properties().to_vec());
+            let debug_log = self.game_cache.lock().unwrap().debug_log();
+            self.request_processor.lock().unwrap().add(Box::new(
+                crate::request::fumbbl::fumbbl_request_load_team::QueuedFumbblRequestLoadTeam::new(
+                    request, Arc::clone(&self.markings_client), template, self.communication.sender(), session_id)
+                    .with_invalid_team_handling(self.communication.clone(), debug_log)));
+            return;
         }
 
         // Java: `boolean homeTeam = (!StringTool.isProvided(game.getTeamHome().getId())
@@ -549,7 +591,7 @@ impl ServerCommandHandlerJoinApproved {
     /// `GameCache::take_game_state`'s doc comment) so the `Mutex` guard isn't held across
     /// `start_game`'s internal `.await` points — required for
     /// `net::server_communication::dispatch_loop`'s `tokio::spawn`ed future to stay `Send`.
-    async fn run_start_game(&self, game_id: i64, db: &DbConnectionManager) {
+    pub(crate) async fn run_start_game(&self, game_id: i64, db: &DbConnectionManager) {
         let mut taken = { self.game_cache.lock().unwrap().take_game_state(game_id) };
         if let Some(gs) = taken.as_mut() {
             if !gs.is_started() {
@@ -581,16 +623,24 @@ impl ServerCommandHandlerJoinApproved {
     /// through `SessionManager::send_to`, since — unlike the SPECTATOR branch — no
     /// `add_session` call has registered this session yet at this point in the flow.
     fn send_team_list(&self, coach: &str, sender: &mpsc::UnboundedSender<String>) {
+        if self.is_fumbbl_mode() {
+            // Java :252-254: `FumbblRequestLoadTeamList(gameState, coach, session)`.
+            let template = crate::util::server_url_property::ServerUrlProperty::FUMBBL_TEAMS
+                .url(&self.game_cache.lock().unwrap().properties());
+            self.request_processor.lock().unwrap().add(Box::new(
+                crate::request::fumbbl::fumbbl_request_load_team_list::QueuedFumbblRequestLoadTeamList::new(
+                    crate::request::fumbbl::fumbbl_request_load_team_list::FumbblRequestLoadTeamList::new(coach.to_string()),
+                    Arc::clone(&self.markings_client), template, sender.clone())));
+            return;
+        }
         let teams = GameCache::get_teams_for_coach(coach, &self.team_cache, &self.roster_cache).unwrap_or_default();
+        // Java :256 `new TeamList()`: the coach stays unset.
         let mut team_list = TeamList::new();
-        team_list.coach = Some(coach.to_string());
         for team in teams {
-            team_list.add(TeamListEntry {
-                team_id: team.id,
-                team_name: team.name,
-                coach: team.coach,
-                race: team.race,
-            });
+            // Java :262-264 `teamEntry.init(team)`.
+            let mut entry = TeamListEntry::new();
+            entry.init(Some(&team));
+            team_list.add(entry);
         }
         let command = ServerCommandTeamList::new(team_list);
         let json = command.to_json_value().to_string();
@@ -682,6 +732,29 @@ mod tests {
         }
         let msg = rx.try_recv().expect("expected a real serverJoin broadcast");
         assert!(msg.contains("serverJoin"));
+    }
+
+    /// Java sendTeamList :252-254 and joinWithTeam :191-193: in FUMBBL mode the team list and
+    /// the team come from FUMBBL requests on the processor; the session gets nothing directly.
+    #[tokio::test]
+    async fn fumbbl_mode_joins_go_through_fumbbl_requests() {
+        let (gc, sm, db, tc, rc, cp) = setup();
+        gc.lock().unwrap().set_mode(ffb_engine::server_mode::ServerMode::Fumbbl);
+        let (tx, rx) = mpsc::unbounded_channel();
+        std::mem::forget(rx);
+        let communication = crate::net::server_communication::ServerCommunication::from_parts(
+            tx, Arc::clone(&sm), Arc::new(Mutex::new(crate::net::replay_session_manager::ReplaySessionManager::new())));
+        let processor = Arc::new(Mutex::new(crate::request::server_request_processor::ServerRequestProcessor::new()));
+        let h = ServerCommandHandlerJoinApproved::new(Arc::clone(&gc), sm, db, tc, rc, cp, communication, Arc::clone(&processor),
+            Arc::new(crate::request::fumbbl::util_fumbbl_request::MockHttpClient { response: Ok(String::new()) }));
+        let join = |team: &str| InternalServerCommandJoinApproved::new(
+            0, "FumbblGame".to_string(), "Kalimar".to_string(), team.to_string(), "PLAYER".to_string(), vec![]);
+        let (session, mut session_rx) = mpsc::unbounded_channel();
+        assert!(h.handle_command(&join(""), 7, session.clone()).await);
+        assert_eq!(processor.lock().unwrap().added_count(), 1);
+        assert!(h.handle_command(&join("team12"), 7, session).await);
+        assert_eq!(processor.lock().unwrap().added_count(), 2);
+        assert!(session_rx.try_recv().is_err());
     }
 
     /// Java :78-80 + GameCache.createGameState (:217): a game created by name on a standalone

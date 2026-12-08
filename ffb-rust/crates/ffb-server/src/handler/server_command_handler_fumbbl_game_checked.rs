@@ -1,7 +1,18 @@
 /// 1:1 translation of com.fumbbl.ffb.server.handler.ServerCommandHandlerFumbblGameChecked.
+///
+/// Java's `handleCommand` (:40-73) runs under `synchronized (gameState)` with the roster loads
+/// (blocking HTTP) in the middle. Here the dispatcher runs it in three parts so that neither the
+/// cache lock nor the async dispatch loop is held across the HTTP calls: [`prepare`] (:44-55),
+/// [`load_roster`] for each team (:57-58, on a blocking thread), then [`apply`] (:63-67); the
+/// dispatcher finishes with `queueDbUpdate` + `UtilServerStartGame.startGame` (:68-70).
+///
+/// [`prepare`]: ServerCommandHandlerFumbblGameChecked::prepare
+/// [`load_roster`]: ServerCommandHandlerFumbblGameChecked::load_roster
+/// [`apply`]: ServerCommandHandlerFumbblGameChecked::apply
+use ffb_engine::i_server_log_level::IServerLogLevel;
 use ffb_model::enums::NetCommandId;
 use ffb_model::model::roster::Roster;
-use ffb_model::xml::{IXmlReadable, XmlHandler};
+use ffb_model::xml::XmlHandler;
 use crate::game_cache::GameCache;
 use crate::request::fumbbl::util_fumbbl_request::{HttpClient, UtilFumbblRequest};
 
@@ -17,117 +28,90 @@ impl ServerCommandHandlerFumbblGameChecked {
         NetCommandId::InternalServerFumbblGameChecked
     }
 
-    /// Java: handleCommand(ReceivedCommand) — handles FUMBBL game-checked notification.
-    ///
-    /// Java: inflates each `TeamSkeleton` into a full `Team` via `XmlHandler.parse`, fetches each
-    /// team's `Roster` over HTTP (`UtilFumbblRequest.loadFumbblRosterForTeam`), applies the
-    /// roster (`Team.updateRoster`), re-registers both teams in the `GameCache`
-    /// (`addTeamToGame`), marks the teams inflated, queues a DB update, and finally starts the
-    /// game (`UtilServerStartGame.startGame`).
-    ///
-    /// The Rust model has no `TeamSkeleton`/`Team` duality — a `GameState`'s `team_home`/
-    /// `team_away` are always fully-formed `Team`s, never skeletons — so `inflateIfNeeded` is a
-    /// genuine no-op here (there is no skeleton state to inflate from). Phase ZY.2's
-    /// `ffb_model::xml::XmlHandler` now lets the roster HTTP response be parsed into a real
-    /// `Roster` and applied via `Team::update_roster`, and `GameCache::add_team_to_game`
-    /// re-registers both sides exactly as Java does. What remains unported is the tail —
-    /// `Game.teamsAreInflated()` (no skeleton/inflated distinction to mark, see above — an
-    /// intentional no-op, not a gap), `GameCache.queueDbUpdate` and `UtilServerStartGame.startGame`
-    /// (both require the async DB/SessionManager plumbing `util::server_start_game::start_game`
-    /// already threads through at its own call sites — wiring an async DB call into this
-    /// currently-sync handler is a larger, separately-scoped change, not "just needs a real Team").
-    pub fn handle_command(
+    /// Java :44-55: `initRulesDependentMembers()` / `initializeRules()` (the rules from the
+    /// `rulesVersion` option the FUMBBL check put in), then `inflateIfNeeded` for both teams.
+    /// A Rust team is never a skeleton, so each logs Java's "already inflated" line (:96).
+    /// `None` when the game is not there. (`registerBehaviours` has no Rust counterpart: skill
+    /// behaviour is static in the engine.)
+    pub fn prepare(
         &self,
         game_id: i64,
         game_cache: &mut GameCache,
-        client: &dyn HttpClient,
-        roster_url_template: &str,
-    ) -> bool {
-        let (home_id, away_id) = {
-            let game_state = match game_cache.get_game_state_by_id(game_id) {
-                Some(gs) => gs,
-                None => {
-                    log::error!("game {}: gamestate not found for FumbblGameChecked", game_id);
-                    return false;
-                }
-            };
-            let game = match game_state.get_game() {
-                Some(g) => g,
-                None => {
-                    log::error!("game {}: game not started for FumbblGameChecked", game_id);
-                    return false;
-                }
-            };
-            (game.team_home.id.clone(), game.team_away.id.clone())
-        };
-
-        // Java: Roster rosterHome = getRoster(gameState, home.getId());
-        //       Roster rosterAway = getRoster(gameState, away.getId());
-        //       if (rosterHome == null || rosterAway == null) return false;
-        let roster_home = self.get_roster(client, roster_url_template, &home_id, game_id);
-        let roster_away = self.get_roster(client, roster_url_template, &away_id, game_id);
-        let (Some(roster_home), Some(roster_away)) = (roster_home, roster_away) else {
-            return false;
-        };
-
-        let game_state = game_cache.get_game_state_by_id_mut(game_id).expect("checked above");
-        let game = game_state.get_game_mut().expect("checked above");
-
-        // Java: home.updateRoster(rosterHome, ...); away.updateRoster(rosterAway, ...);
-        //       getServer().getGameCache().addTeamToGame(gameState, home, true);
-        //       getServer().getGameCache().addTeamToGame(gameState, away, false);
-        let mut home = game.team_home.clone();
-        home.update_roster(&roster_home);
-        GameCache::add_team_to_game(game, home, true);
-
-        let mut away = game.team_away.clone();
-        away.update_roster(&roster_away);
-        GameCache::add_team_to_game(game, away, false);
-
-        // Java: `gameState.getGame().teamsAreInflated()` — no-op, see doc comment above.
-        // Java: `getServer().getGameCache().queueDbUpdate(gameState, true);
-        //        UtilServerStartGame.startGame(gameState);` — async DB/SessionManager plumbing,
-        // out of scope for this sub-phase (see doc comment above).
-        log::debug!(
-            "game {}: rosters resolved for home={}/away={} — queueDbUpdate/startGame not wired \
-             (async DB/SessionManager plumbing, separate from roster resolution)",
-            game_id, home_id, away_id
-        );
-        true
+    ) -> Option<(String, String)> {
+        let debug_log = game_cache.debug_log();
+        let game = game_cache.get_game_state_by_id_mut(game_id)?.get_game_mut()?;
+        match game.options.rules_version() {
+            Ok(rules) => game.rules = rules,
+            Err(e) => log::error!("game {game_id}: {e}; keeping {:?}", game.rules),
+        }
+        let ids = (game.team_home.id.clone(), game.team_away.id.clone());
+        if let Some(log) = debug_log {
+            for id in [&ids.0, &ids.1] {
+                log.log(IServerLogLevel::DEBUG, game_id, &format!("Team '{id}' already inflated"));
+            }
+        }
+        Some(ids)
     }
 
-    /// Java: `private Roster getRoster(GameState gameState, String teamId)`.
-    ///
-    /// Java rejects both a failed fetch and a fetched-but-unparseable roster (checked via
-    /// `!StringTool.isProvided(roster.getName())` — a roster XML without even a `<name>`
-    /// tag is treated the same as no roster at all).
-    fn get_roster(
-        &self,
-        client: &dyn HttpClient,
-        roster_url_template: &str,
-        team_id: &str,
-        game_id: i64,
-    ) -> Option<Roster> {
+    /// Java `getRoster(gameState, teamId)` (:100-114) over UtilFumbblRequest.loadFumbblRosterForTeam
+    /// (:158-177): the FUMBBL_ROSTER_TEAM page read into a `Roster`. `Err(Some(e))` where Java
+    /// catches a FantasyFootballException, `Err(None)` for no roster or one without a name --
+    /// both go to `handleInvalidRoster`.
+    pub fn load_roster(client: &dyn HttpClient, roster_url_template: &str, team_id: &str) -> Result<Roster, Option<String>> {
         let xml = match UtilFumbblRequest::load_fumbbl_roster_for_team(client, roster_url_template, team_id) {
             Ok(Some(xml)) => xml,
-            Ok(None) => {
-                // Java: handleInvalidRoster(teamId, gameState, getServer(), null);
-                log::error!("game {}: unable to load Roster for Team {}", game_id, team_id);
-                return None;
-            }
-            Err(e) => {
-                // Java: handleInvalidRoster(teamId, gameState, getServer(), pFantasyFootballException);
-                log::error!("game {}: error loading Roster for Team {}: {}", game_id, team_id, e);
-                return None;
-            }
+            Ok(None) => return Err(None),
+            Err(e) => return Err(Some(e)),
         };
         let roster = parse_roster(&xml);
         if roster.name.is_empty() {
-            log::error!("game {}: unable to load Roster for Team {}", game_id, team_id);
-            return None;
+            return Err(None);
         }
-        Some(roster)
+        Ok(roster)
     }
+
+    /// Java :63-67: `updateRoster` on both teams and both re-added (`addTeamToGame`);
+    /// `teamsAreInflated()` has nothing to mark here. `false` when the game is gone.
+    pub fn apply(&self, game_id: i64, game_cache: &mut GameCache, roster_home: &Roster, roster_away: &Roster) -> bool {
+        let Some(game) = game_cache.get_game_state_by_id_mut(game_id).and_then(|gs| gs.get_game_mut()) else {
+            return false;
+        };
+        let mut home = game.team_home.clone();
+        home.update_roster(roster_home);
+        GameCache::add_team_to_game(game, home, true);
+        let mut away = game.team_away.clone();
+        away.update_roster(roster_away);
+        GameCache::add_team_to_game(game, away, false);
+        true
+    }
+}
+
+/// Java `handleInvalidRoster(teamId, gameState, server, throwable)` (:116-122): an ERROR line,
+/// the error, FUMBBL_ERROR "Unable to load Roster with for Team .." to the game's sessions, then
+/// `UtilServerGame.closeGame`.
+pub fn handle_invalid_roster(
+    team_id: &str,
+    game_id: i64,
+    error: Option<&str>,
+    debug_log: Option<&crate::debug_log::DebugLog>,
+    communication: &crate::net::server_communication::ServerCommunication,
+) {
+    if let Some(log) = debug_log {
+        log.log(IServerLogLevel::ERROR, game_id, &format!("Error loading Roster for Team {team_id}."));
+        if let Some(error) = error {
+            log.log_error(game_id, &error);
+        }
+    }
+    let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
+        ffb_model::enums::ServerStatus::FumbblError, format!("Unable to load Roster with for Team {team_id}."));
+    {
+        let sm = communication.session_manager();
+        let sm = sm.lock().unwrap();
+        for session in sm.get_sessions_for_game_id(game_id) {
+            sm.send_to(session, &status.to_json_value().to_string());
+        }
+    }
+    crate::util::server_game_sync::close_game(game_id, communication);
 }
 
 /// Java: `XmlHandler.parse(gameState.getGame(), xmlSource, new Roster())`.
@@ -155,145 +139,84 @@ mod tests {
     use super::*;
     use crate::request::fumbbl::util_fumbbl_request::MockHttpClient;
     use ffb_model::enums::Rules;
-    use ffb_model::model::game::Game;
     use ffb_model::model::team::Team;
 
     fn team(id: &str) -> Team {
-        Team {
-            id: id.into(),
-            name: id.into(),
-            race: "Human".into(),
-            roster_id: "human".into(),
-            coach: "coach".into(),
-            rerolls: 0,
-            apothecaries: 0,
-            bribes: 0,
-            master_chefs: 0,
-            prayers_to_nuffle: 0,
-            bloodweiser_kegs: 0,
-            riotous_rookies: 0,
-            cheerleaders: 0,
-            assistant_coaches: 0,
-            fan_factor: 0,
-            dedicated_fans: 0,
-            team_value: 0,
-            treasury: 0,
-            special_rules: vec![],
-            players: vec![],
-            vampire_lord: false, roster: None, base_icon_path: None, logo_url: None,
-            necromancer: false,
-        }
+        Team { id: id.into(), name: id.into(), race: "Human".into(), roster_id: "human".into(), coach: "coach".into(), ..Default::default() }
     }
 
     fn roster_xml(name: &str) -> String {
         format!("<roster id=\"human\"><name>{}</name></roster>", name)
     }
 
-    #[test]
-    fn handle_command_missing_gamestate_returns_false() {
-        let h = ServerCommandHandlerFumbblGameChecked::new();
-        let mut cache = GameCache::new();
-        let client = MockHttpClient { response: Ok(String::new()) };
-        assert!(!h.handle_command(999, &mut cache, &client, "http://fumbbl/roster/$1"));
-    }
-
-    #[test]
-    fn handle_command_missing_roster_returns_false() {
-        let h = ServerCommandHandlerFumbblGameChecked::new();
+    fn cache_with_game() -> (GameCache, i64) {
         let mut cache = GameCache::new();
         let game_id = cache.create_game_state();
-        cache
-            .get_game_state_by_id_mut(game_id)
-            .unwrap()
-            .start_game(team("home"), team("away"), Rules::Bb2025, 0);
-        let client = MockHttpClient { response: Ok(String::new()) };
-        assert!(!h.handle_command(game_id, &mut cache, &client, "http://fumbbl/roster/$1"));
+        cache.get_game_state_by_id_mut(game_id).unwrap().start_game(team("home"), team("away"), Rules::Bb2025, 0);
+        (cache, game_id)
     }
 
     #[test]
-    fn handle_command_http_error_returns_false() {
-        let h = ServerCommandHandlerFumbblGameChecked::new();
+    fn prepare_without_a_game_is_none() {
         let mut cache = GameCache::new();
-        let game_id = cache.create_game_state();
-        cache
-            .get_game_state_by_id_mut(game_id)
-            .unwrap()
-            .start_game(team("home"), team("away"), Rules::Bb2025, 0);
-        let client = MockHttpClient { response: Err("connection refused".to_string()) };
-        assert!(!h.handle_command(game_id, &mut cache, &client, "http://fumbbl/roster/$1"));
+        assert!(ServerCommandHandlerFumbblGameChecked::new().prepare(999, &mut cache).is_none());
     }
 
+    /// Java :45-46: the rules follow the rulesVersion option the FUMBBL check set.
     #[test]
-    fn handle_command_unnamed_roster_returns_false() {
-        // Java: `!StringTool.isProvided(roster.getName())` rejects a fetched-but-nameless roster.
-        let h = ServerCommandHandlerFumbblGameChecked::new();
-        let mut cache = GameCache::new();
-        let game_id = cache.create_game_state();
-        cache
-            .get_game_state_by_id_mut(game_id)
-            .unwrap()
-            .start_game(team("home"), team("away"), Rules::Bb2025, 0);
-        let client = MockHttpClient { response: Ok(r#"<roster id="human"/>"#.to_string()) };
-        assert!(!h.handle_command(game_id, &mut cache, &client, "http://fumbbl/roster/$1"));
+    fn prepare_takes_the_rules_from_the_options() {
+        let (mut cache, game_id) = cache_with_game();
+        let game = cache.get_game_state_by_id_mut(game_id).unwrap().get_game_mut().unwrap();
+        game.options.set("rulesVersion", "BB2020");
+        let ids = ServerCommandHandlerFumbblGameChecked::new().prepare(game_id, &mut cache);
+        assert_eq!(ids, Some(("home".to_string(), "away".to_string())));
+        assert_eq!(cache.get_game_state_by_id(game_id).unwrap().get_game().unwrap().rules, Rules::Bb2020);
     }
 
+    /// Java getRoster (:100-114): a failed fetch carries its error, an empty page or a roster
+    /// without a name carries none; an empty team id loads nothing.
     #[test]
-    fn get_roster_returns_parsed_roster_on_success() {
-        let h = ServerCommandHandlerFumbblGameChecked::new();
-        let client = MockHttpClient { response: Ok(roster_xml("Human")) };
-        let roster = h.get_roster(&client, "http://fumbbl/roster/$1", "t1", 1);
-        assert_eq!(roster.map(|r| r.name), Some("Human".to_string()));
+    fn load_roster_failures_are_invalid_rosters() {
+        let load = |response: Result<String, String>, id: &str| {
+            ServerCommandHandlerFumbblGameChecked::load_roster(&MockHttpClient { response }, "http://f/roster/$1", id)
+        };
+        assert_eq!(load(Ok(String::new()), "t").err(), Some(None));
+        assert_eq!(load(Err("refused".into()), "t").err(), Some(Some("refused".to_string())));
+        assert_eq!(load(Ok(r#"<roster id="human"/>"#.into()), "t").err(), Some(None));
+        assert_eq!(load(Ok(roster_xml("Human")), "").err(), Some(None));
+        assert_eq!(load(Ok(roster_xml("Human")), "t").map(|r| r.name).ok(), Some("Human".to_string()));
     }
 
+    /// Java :63-66: each team gets its roster and is re-added.
     #[test]
-    fn get_roster_none_on_empty_team_id() {
+    fn apply_updates_both_rosters() {
+        let (mut cache, game_id) = cache_with_game();
         let h = ServerCommandHandlerFumbblGameChecked::new();
-        let client = MockHttpClient { response: Ok(roster_xml("Human")) };
-        let roster = h.get_roster(&client, "http://fumbbl/roster/$1", "", 1);
-        assert!(roster.is_none());
-    }
-
-    #[test]
-    fn handle_command_resolves_rosters_and_reregisters_both_teams() {
-        let h = ServerCommandHandlerFumbblGameChecked::new();
-        let mut cache = GameCache::new();
-        let game_id = cache.create_game_state();
-        cache
-            .get_game_state_by_id_mut(game_id)
-            .unwrap()
-            .start_game(team("home"), team("away"), Rules::Bb2025, 0);
-
-        let responses = std::cell::RefCell::new(vec![roster_xml("Away Roster"), roster_xml("Home Roster")]);
-        struct SequencedClient(std::cell::RefCell<Vec<String>>);
-        impl HttpClient for SequencedClient {
-            fn fetch_page(&self, _url: &str) -> Result<String, String> {
-                Ok(self.0.borrow_mut().pop().unwrap_or_default())
-            }
-
-            fn load_file(&self, _url: &str) -> Result<String, String> {
-                unimplemented!("not exercised by this test")
-            }
-
-            fn post_multipart_xml(&self, _url: &str, _challenge_response: &str, _result_xml: &str) -> Result<String, String> {
-                unimplemented!("not exercised by this test")
-            }
-
-            fn post_authorized_form(&self, _url: &str, _challenge_response: &str, _key: &str, _payload: &str) -> Result<String, String> {
-                unimplemented!("not exercised by this test")
-            }
-
-            fn post_file(&self, _url: &str, _file_path: &std::path::Path) -> Result<String, String> {
-                unimplemented!("not exercised by this test")
-            }
-        }
-        let client = SequencedClient(responses);
-
-        assert!(h.handle_command(game_id, &mut cache, &client, "http://fumbbl/roster/$1"));
-
-        let gs = cache.get_game_state_by_id(game_id).unwrap();
-        let game = gs.get_game().unwrap();
-        assert_eq!(game.team_home.roster_id, "human");
+        let home = ServerCommandHandlerFumbblGameChecked::load_roster(
+            &MockHttpClient { response: Ok(roster_xml("Home Roster")) }, "u/$1", "home").unwrap();
+        let away = ServerCommandHandlerFumbblGameChecked::load_roster(
+            &MockHttpClient { response: Ok(roster_xml("Away Roster")) }, "u/$1", "away").unwrap();
+        assert!(h.apply(game_id, &mut cache, &home, &away));
+        let game = cache.get_game_state_by_id(game_id).unwrap().get_game().unwrap();
         assert_eq!(game.team_home.race, "Home Roster");
         assert_eq!(game.team_away.race, "Away Roster");
+        assert!(!h.apply(999, &mut cache, &home, &away));
+    }
+
+    /// Java handleInvalidRoster (:116-122): FUMBBL_ERROR to the game's session, then closeGame.
+    #[test]
+    fn an_invalid_roster_reports_and_closes_the_game() {
+        use std::sync::{Arc, Mutex};
+        let sm = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
+        let (session_tx, mut session_rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(4, 11, "c".into(), ffb_model::model::ClientMode::PLAYER, true, vec![], session_tx);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let communication = crate::net::server_communication::ServerCommunication::from_parts(
+            tx, sm, Arc::new(Mutex::new(crate::net::replay_session_manager::ReplaySessionManager::new())));
+        handle_invalid_roster("t9", 11, None, None, &communication);
+        let status: serde_json::Value = serde_json::from_str(&session_rx.try_recv().unwrap()).unwrap();
+        assert_eq!(status["message"], "Unable to load Roster with for Team t9.");
+        assert!(session_rx.try_recv().is_err());
+        assert!(rx.try_recv().is_ok(), "closeGame queues SocketClosed");
     }
 }

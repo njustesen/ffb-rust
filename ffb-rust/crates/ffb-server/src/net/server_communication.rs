@@ -12,7 +12,8 @@ use crate::net::commands::any_internal_server_command::AnyInternalServerCommand;
 use crate::net::replay_session_manager::ReplaySessionManager;
 use crate::net::session_manager::SessionManager;
 
-/// Java: `ServerCommunication`
+/// Java: `ServerCommunication` (one per server; a clone shares the same queue and managers).
+#[derive(Clone)]
 pub struct ServerCommunication {
     /// Java: the Jetty server reference (here we keep the sender to enqueue commands)
     tx: mpsc::UnboundedSender<ReceivedCommand>,

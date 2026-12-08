@@ -185,6 +185,20 @@ impl UtilFumbblRequest {
 
     const UNKNOWN_FUMBBL_ERROR: &'static str = "Unknown problem accessing Fumbbl.";
 
+    /// Java `URLEncoder.encode(value, CHARACTER_ENCODING)` (java.net.URLEncoder): ASCII letters,
+    /// digits and `.-*_` stay, a space becomes `+`, every other UTF-8 byte `%XX` (upper hex).
+    pub fn url_encode(value: &str) -> String {
+        let mut out = String::with_capacity(value.len());
+        for byte in value.bytes() {
+            match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-' | b'*' | b'_' => out.push(byte as char),
+                b' ' => out.push('+'),
+                _ => out.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        out
+    }
+
     /// Port of `StringTool.bind(String, Object[])`: replaces `$1`, `$2`, ... (1-indexed)
     /// placeholders in `template` with the corresponding entry of `params`.
     pub fn bind(template: &str, params: &[&str]) -> String {
@@ -258,23 +272,13 @@ impl UtilFumbblRequest {
         request_url: &str,
         response_xml: &str,
     ) -> Option<super::fumbbl_game_state::FumbblGameState> {
+        // Java :54-67: `new FumbblGameState(url)` read by XmlHandler (options included).
         if response_xml.is_empty() {
             return None;
         }
-        let mut state = super::fumbbl_game_state::FumbblGameState::new(request_url.to_string());
-        if let Some(result) = Self::extract_xml_tag_first(response_xml, "result") {
-            state.result = result;
-        }
-        if let Some(reason) = Self::extract_xml_tag_first(response_xml, "reason") {
-            state.reason = reason;
-        }
-        if let Some(description) = Self::extract_xml_tag_first(response_xml, "description") {
-            state.description = description;
-        }
-        if let Some(game_id) = Self::extract_xml_tag_first(response_xml, "gameid") {
-            state.game_id = game_id;
-        }
-        Some(state)
+        let state = super::fumbbl_game_state::FumbblGameState::new(request_url.to_string());
+        let parsed = ffb_model::xml::XmlHandler::parse(None, response_xml, Box::new(state));
+        parsed.into_any().downcast::<super::fumbbl_game_state::FumbblGameState>().ok().map(|s| *s)
     }
 
     /// Fetches the auth challenge for the given coach and turns it into a challenge response.
@@ -311,7 +315,8 @@ impl UtilFumbblRequest {
         if coach.is_empty() {
             return Ok(None);
         }
-        let challenge_url = Self::bind(challenge_url_template, &[coach]);
+        // Java :98-99: the coach URL-encoded.
+        let challenge_url = Self::bind(challenge_url_template, &[&Self::url_encode(coach)]);
         let response_xml = client.fetch_page(&challenge_url)?;
         if response_xml.is_empty() {
             return Ok(None);

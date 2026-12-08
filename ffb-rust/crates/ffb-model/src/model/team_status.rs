@@ -26,6 +26,22 @@ impl TeamStatus {
         }
     }
 
+    /// Java `TeamStatusFactory.forId(int)` (:17-35): `None` for an unknown id.
+    pub fn for_id(id: i32) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.get_id() == id)
+    }
+
+    /// Java `TeamStatusFactory.forName(String)` (:38-45): case-insensitive on the name.
+    pub fn for_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.get_name().eq_ignore_ascii_case(name))
+    }
+
+    /// Java `TeamStatus.values()`.
+    pub const ALL: [TeamStatus; 7] = [
+        TeamStatus::NEW, TeamStatus::ACTIVE, TeamStatus::PENDING_APPROVAL, TeamStatus::BLOCKED,
+        TeamStatus::RETIRED, TeamStatus::WAITING_FOR_OPPONENT, TeamStatus::SKILL_ROLLS_PENDING,
+    ];
+
     pub fn get_name(self) -> &'static str {
         match self {
             TeamStatus::NEW => "New",

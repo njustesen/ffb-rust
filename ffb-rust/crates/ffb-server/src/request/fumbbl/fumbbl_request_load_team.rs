@@ -106,18 +106,31 @@ fn parse_team_xml(xml: &str) -> Option<Team> {
 /// `Mutex`-wrapped-request + explicit dispatch-channel pattern as
 /// `server_request_load_replay.rs`'s `QueuedServerRequestLoadReplay`. On a successfully
 /// parsed team, redispatches the real, already-wired
-/// `InternalServerCommandAddLoadedTeam`; on a missing/invalid team, Java calls
-/// `handleInvalidTeam` (logs + reports to the coach), which has no wired equivalent here yet,
-/// so that branch is a documented no-op rather than fabricated logic.
+/// `InternalServerCommandAddLoadedTeam`; on a missing/invalid team it runs
+/// `UtilServerGame.handleInvalidTeam` when the server parts are given
+/// (`with_invalid_team_handling`).
 pub struct QueuedFumbblRequestLoadTeam {
     request: std::sync::Mutex<FumbblRequestLoadTeam>,
     client: std::sync::Arc<dyn super::util_fumbbl_request::HttpClient + Send + Sync>,
     team_url_template: String,
     dispatch_tx: tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
     session_id: crate::model::received_command::SessionId,
+    /// Java's `server` in `handleInvalidTeam(teamId, gameState, server, ..)`: the communication
+    /// (status + closeGame) and the debug log. `None` leaves an invalid team unreported.
+    invalid_team: Option<(crate::net::server_communication::ServerCommunication, Option<std::sync::Arc<crate::debug_log::DebugLog>>)>,
 }
 
 impl QueuedFumbblRequestLoadTeam {
+    /// The server parts `UtilServerGame.handleInvalidTeam` needs (FumbblRequestLoadTeam :64-75).
+    pub fn with_invalid_team_handling(
+        mut self,
+        communication: crate::net::server_communication::ServerCommunication,
+        debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
+    ) -> Self {
+        self.invalid_team = Some((communication, debug_log));
+        self
+    }
+
     pub fn new(
         request: FumbblRequestLoadTeam,
         client: std::sync::Arc<dyn super::util_fumbbl_request::HttpClient + Send + Sync>,
@@ -131,17 +144,30 @@ impl QueuedFumbblRequestLoadTeam {
             team_url_template: team_url_template.into(),
             dispatch_tx,
             session_id,
+            invalid_team: None,
         }
     }
 }
 
 impl crate::request::server_request::ServerRequest for QueuedFumbblRequestLoadTeam {
     fn process(&self) -> Result<(), String> {
-        let (game_id, coach, home_team, account_properties, team) = {
+        let (game_id, coach, home_team, account_properties, team_id, loaded) = {
             let mut request = self.request.lock().unwrap();
             // Java :66-71: a failed load is caught -> handleInvalidTeam, no retry.
-            let team = request.process(self.client.as_ref(), &self.team_url_template).ok().flatten();
-            (request.game_id, request.coach.clone(), request.home_team, request.account_properties.clone(), team)
+            let loaded = request.process(self.client.as_ref(), &self.team_url_template);
+            (request.game_id, request.coach.clone(), request.home_team, request.account_properties.clone(),
+             request.team_id.clone(), loaded)
+        };
+        let team = match loaded {
+            Ok(Some(team)) => Some(team),
+            // Java :69-70 (the exception) and :72-75 (no team, or no name).
+            failed => {
+                if let Some((communication, debug_log)) = &self.invalid_team {
+                    crate::util::server_game_sync::handle_invalid_team(
+                        &team_id, game_id, failed.err().as_deref(), debug_log.as_deref(), communication);
+                }
+                None
+            }
         };
         if let Some(team) = team {
             let cmd = crate::net::commands::internal_server_command_add_loaded_team::InternalServerCommandAddLoadedTeam::new(
@@ -152,7 +178,6 @@ impl crate::request::server_request::ServerRequest for QueuedFumbblRequestLoadTe
                 self.session_id,
             ));
         }
-        // else: Java's `handleInvalidTeam` — see struct doc comment.
         Ok(())
     }
 
@@ -240,6 +265,41 @@ mod tests {
 
         queued.process().unwrap();
 
+        assert!(dispatch_rx.try_recv().is_err());
+    }
+
+    /// Java FumbblRequestLoadTeam.process (:72-75) -> UtilServerGame.handleInvalidTeam (:227-233)
+    /// and closeGame (:215-224): every session of the game gets FUMBBL_ERROR "Unable to load
+    /// Team with id ..", then is closed (sender dropped, SocketClosed queued).
+    #[test]
+    fn an_invalid_team_reports_fumbbl_error_and_closes_the_game() {
+        use crate::net::session_manager::SessionManager;
+        use std::sync::Mutex;
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        let (session_tx, mut session_rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(3, 9, "Kalimar".into(), ffb_model::model::ClientMode::PLAYER, true, vec![], session_tx);
+        let (dispatch_tx, mut dispatch_rx) = tokio::sync::mpsc::unbounded_channel();
+        let communication = crate::net::server_communication::ServerCommunication::from_parts(
+            dispatch_tx.clone(), Arc::clone(&sm),
+            Arc::new(Mutex::new(crate::net::replay_session_manager::ReplaySessionManager::new())));
+        let client: Arc<dyn super::super::util_fumbbl_request::HttpClient + Send + Sync> =
+            Arc::new(MockHttpClient { response: Ok(r#"<team id="77"><coach>c</coach></team>"#.to_string()) });
+        let request = FumbblRequestLoadTeam::new(9, "Kalimar".into(), "77".into(), None, vec![]);
+        QueuedFumbblRequestLoadTeam::new(request, client, "http://fumbbl/team/$1", dispatch_tx, 3)
+            .with_invalid_team_handling(communication, None)
+            .process().unwrap();
+
+        let status: serde_json::Value = serde_json::from_str(&session_rx.try_recv().unwrap()).unwrap();
+        assert_eq!(status["netCommandId"], "serverStatus");
+        assert_eq!(status["serverStatus"], ffb_model::enums::ServerStatus::FumbblError.name());
+        assert_eq!(status["message"], "Unable to load Team with id 77.");
+        // closeGame: the sender is gone and SocketClosed is queued; no AddLoadedTeam.
+        assert!(session_rx.try_recv().is_err());
+        match dispatch_rx.try_recv().unwrap().command {
+            crate::model::received_command::ReceivedNetCommand::Internal(
+                crate::net::commands::any_internal_server_command::AnyInternalServerCommand::SocketClosed(_)) => {}
+            _ => panic!("expected SocketClosed"),
+        }
         assert!(dispatch_rx.try_recv().is_err());
     }
 

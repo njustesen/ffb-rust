@@ -42,8 +42,9 @@ impl ServerCommandHandlerFumbblTeamLoaded {
     /// below. `session_id`/`sender` stand in for Java's `pReceivedCommand.getSession()`
     /// (per this crate's convention of threading the session explicitly rather than a
     /// Jetty `Session` object — see `server_command_handler_join_approved.rs`).
-    /// `FumbblRequestCheckGamestate` has no Rust translation anywhere in this crate, so
-    /// that enqueue remains a documented, logged gap rather than a fabricated stand-in.
+    /// Returns whether the game is ready to start: the dispatcher then queues
+    /// `QueuedFumbblRequestCheckGamestate` (Java's `requestProcessor.add(..)`). Java returns
+    /// `true` either way; `false` here also covers its missing-game `return false`.
     ///
     /// Takes the already-looked-up `game` (an owned clone, `Game: Clone`) rather than a
     /// `&GameCache` to look it up from directly: `GameCache` holds `Box<dyn Step>` engine
@@ -86,16 +87,9 @@ impl ServerCommandHandlerFumbblTeamLoaded {
         )
         .await;
 
-        if ready_to_start {
-            // Java: `getServer().getRequestProcessor().add(new FumbblRequestCheckGamestate(gameState))`.
-            // No `FumbblRequestCheckGamestate` exists in this crate — documented gap.
-            log::debug!(
-                "game {}: ready to start — FumbblRequestCheckGamestate not ported",
-                command.get_game_id()
-            );
-        }
-
-        true
+        // Java :35-36: when both coaches are in, `FumbblRequestCheckGamestate(gameState)` goes on
+        // the request processor -- the dispatcher queues it on this result.
+        ready_to_start
     }
 }
 
@@ -181,8 +175,12 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let command = InternalServerCommandFumbblTeamLoaded::new(game_id, "Home".into(), true, vec![]);
 
+        // Java :33-36: one coach in is not ready; the second makes it ready (CheckGamestate).
         let result = h.handle_command(&command, game.as_ref(), &sm, 1, tx, &db, &[], None, None).await;
-        assert!(result);
+        assert!(!result);
         assert_eq!(sm.lock().unwrap().get_coach_for_session(1), Some("Home"));
+        let (tx, _rx2) = mpsc::unbounded_channel();
+        let command = InternalServerCommandFumbblTeamLoaded::new(game_id, "Away".into(), false, vec![]);
+        assert!(h.handle_command(&command, game.as_ref(), &sm, 2, tx, &db, &[], None, None).await);
     }
 }

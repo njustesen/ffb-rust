@@ -50,10 +50,9 @@ impl FumbblRequestCheckAuthorization {
         let mut account_properties = Vec::new();
 
         if !self.coach.is_empty() && !self.password.is_empty() {
-            let url = super::util_fumbbl_request::UtilFumbblRequest::bind(
-                auth_url_template,
-                &[self.coach.as_str(), self.password.as_str()],
-            );
+            // Java :91-93: coach and password URL-encoded.
+            use super::util_fumbbl_request::UtilFumbblRequest as U;
+            let url = U::bind(auth_url_template, &[&U::url_encode(&self.coach), &U::url_encode(&self.password)]);
             self.set_request_url(url);
             let response_xml = client.fetch_page(self.get_request_url())?;
             if !response_xml.is_empty() {

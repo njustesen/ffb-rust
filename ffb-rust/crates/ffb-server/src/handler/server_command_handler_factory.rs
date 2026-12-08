@@ -576,6 +576,49 @@ impl ServerCommandHandlerFactory {
         self.kick_bots(game_id);
     }
 
+    /// Java `ServerCommandHandlerFumbblGameChecked.handleCommand` (:40-73), in the handler's three
+    /// parts: rules + inflate under the cache lock, both FUMBBL_ROSTER_TEAM loads on a blocking
+    /// thread (each failure is `handleInvalidRoster`), the rosters applied, then
+    /// `queueDbUpdate(gameState, true)` and `UtilServerStartGame.startGame(gameState)`.
+    async fn handle_fumbbl_game_checked(&self, game_id: i64) {
+        use crate::handler::server_command_handler_fumbbl_game_checked as checked;
+        let (ids, properties, debug_log) = {
+            let mut gc = self.game_cache.lock().unwrap();
+            (self.fumbbl_game_checked_handler.prepare(game_id, &mut gc), gc.properties(), gc.debug_log())
+        };
+        let Some((home_id, away_id)) = ids else { return };
+        let template = crate::util::server_url_property::ServerUrlProperty::FUMBBL_ROSTER_TEAM.url(&properties);
+        let client = Arc::clone(&self.markings_http_client);
+        let (h, a) = (home_id.clone(), away_id.clone());
+        let Ok((roster_home, roster_away)) = tokio::task::spawn_blocking(move || {
+            (checked::ServerCommandHandlerFumbblGameChecked::load_roster(client.as_ref(), &template, &h),
+             checked::ServerCommandHandlerFumbblGameChecked::load_roster(client.as_ref(), &template, &a))
+        }).await else { return };
+        let (roster_home, roster_away) = match (roster_home, roster_away) {
+            (Ok(home), Ok(away)) => (home, away),
+            (home, away) => {
+                for (team_id, result) in [(&home_id, home.err()), (&away_id, away.err())] {
+                    if let Some(error) = result {
+                        checked::handle_invalid_roster(team_id, game_id, error.as_deref(), debug_log.as_deref(), &self.communication_handle);
+                    }
+                }
+                return;
+            }
+        };
+        let snapshot = {
+            let mut gc = self.game_cache.lock().unwrap();
+            if !self.fumbbl_game_checked_handler.apply(game_id, &mut gc, &roster_home, &roster_away) {
+                return;
+            }
+            gc.get_game_state_by_id(game_id).and_then(|gs| gs.get_game().cloned().map(|g| (g, gs.to_json_value())))
+        };
+        let db = self.db_connection_manager.lock().unwrap().clone();
+        if let Some((game, json)) = snapshot {
+            let _ = GameCache::queue_db_update(&db, &game, true, json).await;
+        }
+        self.join_approved_handler.run_start_game(game_id, &db).await;
+    }
+
     /// `FFB_BOT_GAME=<name>` with two agents configured: a game of that name is created at start-up
     /// and the agents play it (spectators may join it by name).
     async fn start_bot_game(&self, command: &crate::net::commands::internal_server_command_join_approved::InternalServerCommandJoinApproved) {
@@ -1251,8 +1294,19 @@ impl ServerCommandHandlerFactory {
                 // `ServerCommandHandlerAddLoadedTeam.handleCommand`, which needs `command.getTeam()`.
                 // The command now carries the real `Team` (parsed upstream in
                 // `FumbblRequestLoadTeam`), so it is handed straight to the handler.
-                let mut gc = self.game_cache.lock().unwrap();
-                self.add_loaded_team_handler.handle_command(&cmd, cmd.team.clone(), &mut gc);
+                let follow_up = {
+                    let mut gc = self.game_cache.lock().unwrap();
+                    self.add_loaded_team_handler.handle_command_with_follow_up(&cmd, cmd.team.clone(), &mut gc)
+                };
+                // Java ServerCommandHandlerAddLoadedTeam :63-68: FumbblTeamLoaded with this session.
+                if let Some(home_team) = follow_up {
+                    self.communication_handle.receive_internal(
+                        AnyInternalServerCommand::FumbblTeamLoaded(
+                            crate::net::commands::internal_server_command_fumbbl_team_loaded::InternalServerCommandFumbblTeamLoaded::new(
+                                cmd.game_id, cmd.get_coach().to_string(), home_team, cmd.get_account_properties().to_vec())),
+                        session_id,
+                    );
+                }
             }
             AnyInternalServerCommand::FumbblTeamLoaded(cmd) => {
                 // Java re-uses the already-connected Jetty `Session`; this crate needs the
@@ -1284,7 +1338,7 @@ impl ServerCommandHandlerFactory {
                             let gc = self.game_cache.lock().unwrap();
                             (gc.get_game_state_by_id(cmd.game_id).and_then(|gs| gs.get_game()).cloned(), gc.debug_log())
                         };
-                        self.fumbbl_team_loaded_handler
+                        let ready = self.fumbbl_team_loaded_handler
                             .handle_command(
                                 &cmd,
                                 game.as_ref(),
@@ -1297,6 +1351,13 @@ impl ServerCommandHandlerFactory {
                                 debug_log.as_deref(),
                             )
                             .await;
+                        // Java ServerCommandHandlerFumbblTeamLoaded :35-36.
+                        if ready {
+                            self.markings_request_processor.lock().unwrap().add(Box::new(
+                                crate::request::fumbbl::fumbbl_request_check_gamestate::QueuedFumbblRequestCheckGamestate::new(
+                                    cmd.game_id, Arc::clone(&self.game_cache), Arc::clone(&self.markings_http_client),
+                                    self.communication_handle.clone())));
+                        }
                     }
                     None => {
                         log::warn!(
@@ -1308,8 +1369,7 @@ impl ServerCommandHandlerFactory {
                 }
             }
             AnyInternalServerCommand::FumbblGameChecked(cmd) => {
-                let mut gc = self.game_cache.lock().unwrap();
-                self.fumbbl_game_checked_handler.handle_command(cmd.game_id, &mut gc, self.markings_http_client.as_ref(), "");
+                self.handle_fumbbl_game_checked(cmd.game_id).await;
             }
             AnyInternalServerCommand::ScheduleGame(cmd) => {
                 self.schedule_game_handler.handle_command(&cmd);
@@ -3602,7 +3662,7 @@ mod tests {
         let factory = ServerCommandHandlerFactory::new(Arc::clone(&gc), sm, db());
 
         let mut gc_guard = gc.lock().unwrap();
-        assert!(!factory.fumbbl_game_checked_handler.handle_command(999, &mut gc_guard, factory.markings_http_client.as_ref(), ""));
+        assert!(factory.fumbbl_game_checked_handler.prepare(999, &mut gc_guard).is_none());
     }
 
     #[tokio::test]

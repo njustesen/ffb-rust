@@ -29,7 +29,9 @@ impl FumbblRequestPasswordChallenge {
         client: &dyn super::util_fumbbl_request::HttpClient,
         challenge_url_template: &str,
     ) -> Result<Option<String>, String> {
-        let url = super::util_fumbbl_request::UtilFumbblRequest::bind(challenge_url_template, &[self.coach.as_str()]);
+        // Java :49-50: the coach URL-encoded.
+        use super::util_fumbbl_request::UtilFumbblRequest as U;
+        let url = U::bind(challenge_url_template, &[&U::url_encode(&self.coach)]);
         self.set_request_url(url);
         let response_xml = client.fetch_page(self.get_request_url())?;
         if response_xml.is_empty() {
