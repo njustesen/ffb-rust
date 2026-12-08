@@ -30,7 +30,19 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**Update 2026-12-08 evening (supersedes the paragraphs below):** **cert20 complete** (frozen
+**Update 2026-12-08 night (supersedes the paragraphs below):** the user answered the open
+questions (R5.6f: Java's behaviour plus extras on top; suites and certs at night need no asking).
+Closed tonight: R5.11 animations (a `fdbeb6d56`, b `cfcbb361e`), R5.6 (R5.6f name mapping),
+R5.1 (R5.1b: Java JSON for every command; the GUI's clientFieldCoordinate square and
+serverAddPlayer's player were broken), R4.6f (nine factories, IXml traits; tracker 0 non-GUI ○).
+**cert21** frozen from `cfcbb361e` (`D:/ffb_star/bin/*cert21*`, launcher `D:/ffb_scratch/
+cert21.cmd`, log `../cert21_chain.log`): options 107/107 + the 6 cells the squad-match fixes
+added (resuming into D:/ffb_options/cert21), mirror 330/330 (one verdict line was lost by the
+worker with no `.lost` file -- the cell was re-run by its worker, green; cause not found yet),
+skill 116/116, star and cross running. Next: tally cert21 + views; R3.8's census from cert21;
+R4.6g ~-review batches; R5.10; R6.1; R8.1.
+
+**Update 2026-12-08 evening:** **cert20 complete** (frozen
 `20dc5c4be`, run at full speed by the user's word): mirror 330/330, skill 116/116, star
 4,011/4,012, cross 4,011/4,012, views mirror 3x330, star 4,012, cross 4,012 all green, coverage
 complete. The two game reds are fixed on the head (Strip Ball per edition `cc5345869`; the agent's
