@@ -308,7 +308,7 @@ impl DeferredCommand for DeferredCommandFromJson {
 }
 
 /// Java `DeferredCommandFactory.forName` (`forId` over the no-arg constructors).
-fn deferred_command_for_java_name(name: &str) -> Option<Arc<dyn DeferredCommand>> {
+pub(crate) fn deferred_command_for_java_name(name: &str) -> Option<Arc<dyn DeferredCommand>> {
     use crate::step::bb2025::command::*;
     use crate::step::framework::DeferredCommandId as D;
     Some(match name {

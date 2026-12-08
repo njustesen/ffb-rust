@@ -1,21 +1,22 @@
 /// Factory for BB2025 deferred commands — 1:1 translation of Java DeferredCommandFactory (bb2025).
-pub struct DeferredCommandFactory {
-    commands: Vec<Box<dyn std::any::Any>>,
-}
+///
+/// Java registers every `DeferredCommand` subclass's no-arg constructor by id (`initialize`,
+/// :50-60, through a class scan) and builds one by name (`forName` :63-65 over `forId` :26-47).
+/// Rust has no class scan: the registry is the match in
+/// `drop_player_context::deferred_command_for_java_name`, which this factory serves.
+pub struct DeferredCommandFactory;
 
 impl DeferredCommandFactory {
     pub fn new() -> Self {
-        Self { commands: Vec::new() }
+        Self
     }
 
-    pub fn create(&self, command_id: &str) -> Option<Box<dyn std::any::Any>> {
-        // FINISH_BACKLOG R5.4: construct the correct DeferredCommand variant by ID
-        todo!("FINISH_BACKLOG R5.4: deferred command construction by ID")
-    }
-
-    pub fn all_ids(&self) -> Vec<&str> {
-        // FINISH_BACKLOG R5.4: return all registered deferred command IDs
-        todo!("FINISH_BACKLOG R5.4: deferred command ID registry")
+    /// Java `forName(String)` (:63-65): the command whose id name is `name`, built empty as Java's
+    /// no-arg constructor builds it; `None` for a name no command carries. (Java's `forId` throws
+    /// `StepException` for an id with no registered class; every `DeferredCommandId` the Rust
+    /// engine defines has one, so the name lookup is the whole contract here.)
+    pub fn for_name(&self, name: &str) -> Option<std::sync::Arc<dyn crate::step::framework::DeferredCommand>> {
+        crate::drop_player_context::deferred_command_for_java_name(name)
     }
 }
 
@@ -29,14 +30,13 @@ impl Default for DeferredCommandFactory {
 mod tests {
     use super::*;
 
+    /// Java forName (:63-65) over forId (:26-47): a known id name builds that command, an
+    /// unknown name gives null.
     #[test]
-    fn test_new_factory_empty() {
+    fn for_name_builds_the_command_with_that_id() {
         let factory = DeferredCommandFactory::new();
-        assert!(factory.commands.is_empty());
-    }
-
-    #[test]
-    fn test_default_same_as_new() {
-        let _factory: DeferredCommandFactory = Default::default();
+        let cmd = factory.for_name("STAND_UP").expect("STAND_UP is registered");
+        assert_eq!(cmd.id(), crate::step::framework::DeferredCommandId::StandUp);
+        assert!(factory.for_name("NO_SUCH_COMMAND").is_none());
     }
 }
