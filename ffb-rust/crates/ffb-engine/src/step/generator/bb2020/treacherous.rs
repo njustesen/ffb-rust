@@ -45,7 +45,7 @@ impl Treacherous {
         // APOTHECARY (defender)
         seq.add(StepId::Apothecary, vec![StepParameter::ApothecaryMode(ApothecaryMode::Defender)]);
 
-        seq.build()
+        seq.build_logged("push treacherousSequence onto stack")
     }
 }
 

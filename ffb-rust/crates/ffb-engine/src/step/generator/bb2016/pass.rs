@@ -84,7 +84,7 @@ impl Pass {
         // 19 END_PASSING [END_PASSING]
         seq.add_labelled(StepId::EndPassing, fl, vec![]);
 
-        seq.build()
+        seq.build_logged("push passSequence onto stack")
     }
 }
 

@@ -78,7 +78,7 @@ impl ScatterPlayer {
         // END_SCATTER_PLAYER (no label — Java has no label here)
         seq.add(StepId::EndScatterPlayer, vec![]);
 
-        seq.build()
+        seq.build_logged("push scatterPlayerSequence onto stack")
     }
 }
 

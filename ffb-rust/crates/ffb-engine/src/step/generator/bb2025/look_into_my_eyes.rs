@@ -56,7 +56,7 @@ impl LookIntoMyEyes {
             StepParameter::PushSelect(params.push_select),
             StepParameter::GotoLabelOnEnd(params.goto_on_end.clone()),
         ]);
-        seq.build()
+        seq.build_logged("push lookIntoMyEyesSequence onto stack")
     }
 }
 

@@ -37,7 +37,7 @@ impl CatchOfTheDay {
             StepParameter::GotoLabelOnFailure(params.failure_label.clone()),
         ]);
 
-        seq.build()
+        seq.build_logged("push catchOfTheDaySequence onto stack")
     }
 }
 

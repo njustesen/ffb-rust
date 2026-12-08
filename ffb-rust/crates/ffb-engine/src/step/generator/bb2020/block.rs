@@ -184,7 +184,7 @@ impl Block {
         // 59 END_BLOCKING [END_BLOCKING]
         seq.add_labelled(StepId::EndBlocking, fl, vec![]);
 
-        seq.build()
+        seq.build_logged("push blockSequence onto stack")
     }
 }
 

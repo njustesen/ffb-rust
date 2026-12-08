@@ -66,7 +66,7 @@ impl Foul {
         // 16 END_FOULING
         seq.add(StepId::EndFouling, vec![]);
 
-        seq.build()
+        seq.build_logged("push foulSequence onto stack")
     }
 }
 

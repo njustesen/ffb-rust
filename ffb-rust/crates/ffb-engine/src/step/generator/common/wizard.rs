@@ -15,7 +15,7 @@ impl Wizard {
         seq.add(StepId::Wizard, vec![]);
         // 2 CATCH_SCATTER_THROW_IN
         seq.add(StepId::CatchScatterThrowIn, vec![]);
-        seq.build()
+        seq.build_logged("push wizardSequence onto stack")
     }
 }
 

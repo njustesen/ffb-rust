@@ -14,7 +14,7 @@ impl SpikedBallApo {
         let mut seq = Sequence::new();
         // 1 APOTHECARY (CATCHER)
         seq.add(StepId::Apothecary, vec![StepParameter::ApothecaryMode(ApothecaryMode::Catcher)]);
-        seq.build()
+        seq.build_logged("push spikedBallApoSequence onto stack")
     }
 }
 

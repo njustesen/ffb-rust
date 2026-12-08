@@ -38,7 +38,7 @@ impl EndTurn {
         // 6 END_TURN
         seq.add(StepId::EndTurn, vec![]);
 
-        seq.build()
+        seq.build_logged("push endTurnSequence onto stack")
     }
 }
 

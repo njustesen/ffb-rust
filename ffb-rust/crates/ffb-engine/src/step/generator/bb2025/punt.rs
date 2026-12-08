@@ -31,7 +31,7 @@ impl Punt {
         seq.add_labelled(StepId::CatchScatterThrowIn, labels::SCATTER_BALL, vec![]);
         // 5 END_PUNT [END]
         seq.add_labelled(StepId::EndPunt, labels::END, vec![]);
-        seq.build()
+        seq.build_logged("push puntSequence onto stack")
     }
 }
 

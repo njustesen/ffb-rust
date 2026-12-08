@@ -13,7 +13,7 @@ impl EndTurn {
         let mut seq = Sequence::new();
         // 1 END_TURN (new sequence may be inserted at this point at runtime)
         seq.add(StepId::EndTurn, vec![]);
-        seq.build()
+        seq.build_logged("push endTurnSequence onto stack")
     }
 }
 

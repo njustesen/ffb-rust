@@ -24,12 +24,12 @@ impl Sequence {
 
     /// Add a step without a label (Java `sequence.add(stepId, params...)`).
     pub fn add(&mut self, step_id: StepId, params: Vec<StepParameter>) {
-        self.steps.push(SequenceStep { step_id, label: None, params });
+        self.steps.push(SequenceStep { push_log: None, step_id, label: None, params });
     }
 
     /// Add a step with a goto-target label (Java `sequence.add(stepId, label, params...)`).
     pub fn add_labelled(&mut self, step_id: StepId, label: impl Into<String>, params: Vec<StepParameter>) {
-        self.steps.push(SequenceStep { step_id, label: Some(label.into()), params });
+        self.steps.push(SequenceStep { push_log: None, step_id, label: Some(label.into()), params });
     }
 
     /// Push a `GOTO_LABEL` step targeting `target_label` (Java `sequence.jump(label)`).
@@ -49,6 +49,16 @@ impl Sequence {
 
     /// Consume the builder and return the accumulated steps in authored order.
     pub fn build(self) -> Vec<SequenceStep> {
+        self.steps
+    }
+
+    /// `build()` for a generator whose Java `pushSequence` writes a DEBUG line first
+    /// (`debugLog.log(DEBUG, gameId, line)`): the line rides on the sequence's first step and the
+    /// driver writes it at the push (R5.5b5d).
+    pub fn build_logged(mut self, line: impl Into<String>) -> Vec<SequenceStep> {
+        if let Some(first) = self.steps.first_mut() {
+            first.push_log = Some(line.into());
+        }
         self.steps
     }
 }

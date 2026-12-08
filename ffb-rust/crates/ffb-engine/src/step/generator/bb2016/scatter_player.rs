@@ -69,7 +69,7 @@ impl ScatterPlayer {
         // END_SCATTER_PLAYER
         seq.add(StepId::EndScatterPlayer, vec![]);
 
-        seq.build()
+        seq.build_logged("push scatterPlayerSequence onto stack")
     }
 }
 

@@ -153,7 +153,7 @@ impl StepMultipleBlockFork {
                         vec![StepParameter::GotoLabelOnSuccess("NEXT".into())],
                     ),
                     SequenceStep::new(StepId::HandleDropPlayerContext),
-                    SequenceStep {
+                    SequenceStep { push_log: None,
                         step_id: StepId::ReportStabInjury,
                         label: Some("NEXT".into()),
                         params: vec![StepParameter::PlayerId(id.clone())],

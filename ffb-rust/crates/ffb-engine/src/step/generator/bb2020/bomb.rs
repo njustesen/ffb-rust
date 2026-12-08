@@ -31,7 +31,7 @@ impl Bomb {
         seq.add(StepId::CatchScatterThrowIn, vec![]);
         // 3 END_BOMB [END_BOMB]
         seq.add_labelled(StepId::EndBomb, labels::END_BOMB, vec![]);
-        seq.build()
+        seq.build_logged("push bombSequence onto stack")
     }
 }
 

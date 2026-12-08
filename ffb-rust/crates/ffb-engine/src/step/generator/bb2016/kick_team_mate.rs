@@ -64,7 +64,7 @@ impl KickTeamMate {
         // 15 END_KICK_TEAM_MATE [END_KICK_TEAM_MATE]
         seq.add_labelled(StepId::EndKickTeamMate, fl, vec![]);
 
-        seq.build()
+        seq.build_logged("push kickTeamMateSequence onto stack")
     }
 }
 

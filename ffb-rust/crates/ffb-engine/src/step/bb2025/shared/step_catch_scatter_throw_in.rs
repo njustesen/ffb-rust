@@ -476,7 +476,7 @@ impl StepCatchScatterThrowIn {
             self.pending_spiked_ball = false;
             let next_mode = self.catch_scatter_throw_in_mode.take()
                 .unwrap_or(CatchScatterThrowInMode::ScatterBall);
-            let scatter_seq = vec![SequenceStep {
+            let scatter_seq = vec![SequenceStep { push_log: None,
                 step_id: StepId::CatchScatterThrowIn,
                 params: vec![StepParameter::CatchScatterThrowInMode(next_mode)],
                 label: None,

@@ -42,7 +42,7 @@ impl AutoGazeZoat {
             p.push(StepParameter::OldPlayerState(state));
         }
         seq.add_labelled(StepId::AutoGazeZoat, labels::END, p);
-        seq.build()
+        seq.build_logged("push autoGazeZoat onto stack")
     }
 }
 

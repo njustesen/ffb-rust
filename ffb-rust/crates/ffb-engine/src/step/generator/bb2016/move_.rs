@@ -102,7 +102,7 @@ impl Move {
         // 28 END_MOVING [END_MOVING]
         seq.add_labelled(StepId::EndMoving, fl, vec![]);
 
-        seq.build()
+        seq.build_logged("push moveSequence onto stack")
     }
 }
 

@@ -20,7 +20,7 @@ impl StartGame {
         seq.add(StepId::PettyCash, vec![]);
         // 5 BUY_CARDS_AND_INDUCEMENTS (BB2020-specific, not BuyInducements)
         seq.add(StepId::BuyCardsAndInducements, vec![]);
-        seq.build()
+        seq.build_logged("push startGameSequence onto stack")
     }
 }
 

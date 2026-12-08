@@ -47,7 +47,7 @@ impl ThrowKeg {
         // END_THROW_KEG [END]
         seq.add_labelled(StepId::EndThrowKeg, labels::END, vec![]);
 
-        seq.build()
+        seq.build_logged("push throwKeg onto stack")
     }
 }
 

@@ -33,7 +33,8 @@ impl SpecialEffect {
         ]);
         // 4 NEXT_STEP [END_SPECIAL_EFFECT]
         seq.add_labelled(StepId::NextStep, labels::END_SPECIAL_EFFECT, vec![]);
-        seq.build()
+        // Java: "push specialEffectSequence onto stack (player " + params.getPlayerId() + ")"
+        seq.build_logged(format!("push specialEffectSequence onto stack (player {})", params.player_id))
     }
 }
 

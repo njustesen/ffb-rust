@@ -34,7 +34,7 @@ impl EndGame {
         seq.add(StepId::PlayerLoss, vec![]);
         // 8 END_GAME [END_GAME]
         seq.add_labelled(StepId::EndGame, labels::END_GAME, vec![]);
-        seq.build()
+        seq.build_logged("push endGameSequence onto stack")
     }
 }
 

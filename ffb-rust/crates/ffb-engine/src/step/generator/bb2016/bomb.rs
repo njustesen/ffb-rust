@@ -40,7 +40,7 @@ impl Bomb {
             StepParameter::AllowMoveAfterPass(params.allow_move_after_pass),
         ]);
 
-        seq.build()
+        seq.build_logged("push bombSequence onto stack")
     }
 }
 

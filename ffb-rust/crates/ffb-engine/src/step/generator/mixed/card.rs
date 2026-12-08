@@ -26,7 +26,7 @@ impl Card {
             StepParameter::CardId(params.card_id.clone()),
             StepParameter::HomeTeam(params.home_team),
         ]);
-        seq.build()
+        seq.build_logged("push cardSequence onto stack")
     }
 }
 

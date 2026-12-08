@@ -107,7 +107,7 @@ impl Step for StepSelectGazeTarget {
                 // Java: getGameState().pushCurrentStepOnStack() + push generator sequence + NEXT_STEP.
                 // Rust: push a fresh SelectGazeTarget (labeled SELECT, same goto_label_on_end) below
                 //       the sub-sequence so the driver returns here after the sub-sequence finishes.
-                let self_return_seq = vec![SequenceStep {
+                let self_return_seq = vec![SequenceStep { push_log: None,
                     step_id: StepId::SelectGazeTarget,
                     label: Some(labels::SELECT.to_string()),
                     params: vec![StepParameter::GotoLabelOnEnd(self.goto_label_on_end.clone())],

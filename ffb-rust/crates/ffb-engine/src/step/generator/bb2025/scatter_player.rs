@@ -93,7 +93,7 @@ impl ScatterPlayer {
         seq.add(StepId::CatchScatterThrowIn, vec![]);
         // END_SCATTER_PLAYER [END]
         seq.add_labelled(StepId::EndScatterPlayer, labels::END, vec![]);
-        seq.build()
+        seq.build_logged("push scatterPlayerSequence onto stack")
     }
 }
 

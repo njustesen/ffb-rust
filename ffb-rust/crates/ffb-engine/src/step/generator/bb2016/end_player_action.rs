@@ -37,7 +37,7 @@ impl EndPlayerAction {
         // 4 END_FEEDING [END_FEEDING]
         seq.add_labelled(StepId::EndFeeding, labels::END_FEEDING, vec![]);
 
-        seq.build()
+        seq.build_logged("push endPlayerActionSequence onto stack")
     }
 }
 

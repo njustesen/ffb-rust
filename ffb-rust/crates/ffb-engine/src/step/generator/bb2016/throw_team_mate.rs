@@ -70,7 +70,7 @@ impl ThrowTeamMate {
         // 16 END_THROW_TEAM_MATE [END_THROW_TEAM_MATE]
         seq.add_labelled(StepId::EndThrowTeamMate, fl, vec![]);
 
-        seq.build()
+        seq.build_logged("push throwTeamMateSequence onto stack")
     }
 }
 

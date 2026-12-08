@@ -18,7 +18,7 @@ impl QuickBite {
         seq.add(StepId::HandleDropPlayerContext, vec![]);
         // 3 APOTHECARY (QUICK_BITE)
         seq.add(StepId::Apothecary, vec![StepParameter::ApothecaryMode(ApothecaryMode::QuickBite)]);
-        seq.build()
+        seq.build_logged("push quickBite onto stack")
     }
 }
 

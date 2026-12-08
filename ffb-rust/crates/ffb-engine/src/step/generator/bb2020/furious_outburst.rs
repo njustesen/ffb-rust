@@ -63,7 +63,7 @@ impl FuriousOutburst {
         // END_FURIOUS_OUTBURST [END]
         seq.add_labelled(StepId::EndFuriousOutburst, labels::END, vec![]);
 
-        seq.build()
+        seq.build_logged("push furiousOutburstSequence onto stack")
     }
 }
 

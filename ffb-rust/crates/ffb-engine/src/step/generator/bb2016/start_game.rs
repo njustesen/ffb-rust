@@ -30,7 +30,7 @@ impl StartGame {
         seq.add(StepId::Spectators, vec![]);
         // continues with kickoffSequence at runtime
 
-        seq.build()
+        seq.build_logged("push startGameSequence onto stack")
     }
 }
 

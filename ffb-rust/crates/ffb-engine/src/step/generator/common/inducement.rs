@@ -41,7 +41,7 @@ impl Inducement {
             StepParameter::CheckForgo(params.check_forgo),
         ]);
 
-        seq.build()
+        seq.build_logged("push inducementSequence onto stack")
     }
 }
 

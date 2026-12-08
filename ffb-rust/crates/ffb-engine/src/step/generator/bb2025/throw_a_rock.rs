@@ -34,7 +34,7 @@ impl ThrowARock {
         ]);
         // 6 CATCH_SCATTER_THROW_IN
         seq.add(StepId::CatchScatterThrowIn, vec![]);
-        seq.build()
+        seq.build_logged("push throw a rock onto stack")
     }
 }
 

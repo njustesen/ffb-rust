@@ -274,7 +274,7 @@ impl BlitzBlock {
         // 51 END_BLOCKING
         seq.add(StepId::EndBlocking, vec![]);
 
-        seq.build()
+        seq.build_logged("push blitzBlockSequence onto stack")
     }
 }
 

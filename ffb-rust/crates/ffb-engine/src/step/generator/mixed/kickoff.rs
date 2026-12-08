@@ -68,7 +68,7 @@ impl Kickoff {
         // [END_KICKOFF] END_KICKOFF (end-turn sequence continues after)
         seq.add_labelled(StepId::EndKickoff, labels::END_KICKOFF, vec![]);
 
-        seq.build()
+        seq.build_logged("push kickoffSequence onto stack")
     }
 }
 

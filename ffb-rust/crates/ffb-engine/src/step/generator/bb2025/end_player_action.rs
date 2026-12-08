@@ -115,7 +115,7 @@ impl EndPlayerAction {
             StepParameter::CheckForgo(params.check_forgo),
         ]);
 
-        seq.build()
+        seq.build_logged("push endPlayerActionSequence onto stack")
     }
 }
 

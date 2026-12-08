@@ -13,7 +13,12 @@ impl BlitzBlock {
     pub fn new() -> Self { Self }
 
     pub fn build_sequence(params: &BlitzBlockParams) -> Vec<SequenceStep> {
-        Block::build_sequence(params)
+        // Java bb2016 BlitzBlock.pushSequence logs its own line before the shared block steps.
+        let mut seq = Block::build_sequence(params);
+        if let Some(first) = seq.first_mut() {
+            first.push_log = Some("push blitzBlockSequence onto stack".to_string());
+        }
+        seq
     }
 }
 

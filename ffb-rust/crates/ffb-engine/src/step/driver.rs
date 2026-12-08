@@ -2019,7 +2019,12 @@ impl DriverGameState {
         out
     }
 
-    pub fn push_sequence(&mut self, seq: Vec<SequenceStep>) { self.stack.push_sequence(seq); }
+    pub fn push_sequence(&mut self, seq: Vec<SequenceStep>) {
+        if let (Some(log), Some(line)) = (&mut self.step_log, seq.first().and_then(|s| s.push_log.clone())) {
+            log.push(line);
+        }
+        self.stack.push_sequence(seq);
+    }
 
     /// Java: `gameState.getStepStack().clear()`. Also drops the separately-held
     /// running step — Java's `StepStack` has no split "current step" concept, so a
@@ -2132,6 +2137,10 @@ impl DriverGameState {
                 self.game.pass_skill_used = false;
                 self.game.pass_thrower_coordinate = None;
                 self.game.pass_deflection_successful = false;
+            }
+            // Java `pushSequence`'s DEBUG line, e.g. "push blockSequence onto stack" (R5.5b5d).
+            if let (Some(log), Some(line)) = (&mut self.step_log, seq.first().and_then(|s| s.push_log.clone())) {
+                log.push(line);
             }
             self.stack.push_sequence(seq);
         }
@@ -2507,6 +2516,23 @@ mod tests {
         let lines = gs.take_step_log();
         assert_eq!(lines.first().map(String::as_str), Some("Current Step is INIT_START_GAME"), "{lines:?}");
         assert!(gs.take_step_log().is_empty(), "off once taken");
+    }
+
+    /// R5.5b5d. Java bb2025 Block.pushSequence (:20) writes "push blockSequence onto stack" before
+    /// it pushes; the Rust generator tags its sequence and the driver writes the line at the push.
+    /// Untagged sequences (and a closed log) write nothing.
+    #[test]
+    fn a_generator_push_writes_java_s_push_line() {
+        use crate::step::framework::test_team;
+        use crate::step::generator::bb2025::block::{Block, BlockParams};
+        let game = Game::new(test_team("home", 5), test_team("away", 7), Rules::Bb2025);
+        let mut gs = DriverGameState::from_game(game, 5);
+        gs.push_sequence(Block::build_sequence(&BlockParams::default()));
+        assert!(gs.take_step_log().is_empty(), "nothing is collected unless asked");
+        gs.begin_step_log();
+        gs.push_sequence(Block::build_sequence(&BlockParams::default()));
+        gs.push_sequence(vec![SequenceStep::new(StepId::NextStep)]);
+        assert_eq!(gs.take_step_log(), vec!["push blockSequence onto stack".to_string()]);
     }
 
     /// StepId.java: the constant is the name in SCREAMING_SNAKE_CASE but for four steps.

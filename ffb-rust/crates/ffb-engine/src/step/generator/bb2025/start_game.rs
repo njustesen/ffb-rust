@@ -24,7 +24,7 @@ impl StartGame {
         // 5 BUY_INDUCEMENTS → continues with Kickoff sequence after this
         seq.add(StepId::BuyInducements, vec![]);
 
-        seq.build()
+        seq.build_logged("push startGameSequence onto stack")
     }
 }
 

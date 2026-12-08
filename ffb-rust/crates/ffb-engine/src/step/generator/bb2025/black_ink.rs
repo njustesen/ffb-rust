@@ -42,7 +42,7 @@ impl BlackInk {
             p.push(StepParameter::OldPlayerState(state));
         }
         seq.add_labelled(StepId::BlackInk, labels::END, p);
-        seq.build()
+        seq.build_logged("push blackInkSequence onto stack")
     }
 }
 

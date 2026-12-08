@@ -64,7 +64,7 @@ impl MultiBlock {
         // END_BLOCKING [END_BLOCKING]
         seq.add_labelled(StepId::EndBlocking, labels::END_BLOCKING, vec![]);
 
-        seq.build()
+        seq.build_logged("push multiBlockSequence onto stack")
     }
 }
 

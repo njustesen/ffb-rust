@@ -38,7 +38,7 @@ impl BalefulHex {
         seq.add_labelled(StepId::BalefulHex, labels::END, vec![
             StepParameter::GotoLabelOnFailure(params.failure_label.clone()),
         ]);
-        seq.build()
+        seq.build_logged("push balefulHexSequence onto stack")
     }
 }
 

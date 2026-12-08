@@ -1999,9 +1999,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Java's `logCurrentStep` line ("Current Step is <STEP_ID>", GameState.startNextStep, DebugLog
     :276-281) for every step the driver pops; the server turns it on when its DebugLog logs DEBUG
     and writes the lines in `sync_game`. `StepIdFactory::java_constant` prints Java's enum constant
-    (four differ from the name). Tests; smoke 55/55. Still left: the generators' "push xSequence
-    onto stack" lines (each push would carry its generator's name), AbstractStep's skill-command
-    modifier lines, CatchScatterThrowIn, StepInitStartGame, UtilBackup, DB, FUMBBL requests.
+    (four differ from the name). Tests; smoke 55/55. **The generators' lines too:** every one of
+    Java's 73 `pushSequence` DEBUG lines ("push blockSequence onto stack", Special Effect with its
+    player) rides on its Rust generator's first `SequenceStep` (`Sequence::build_logged`, the
+    `push_log` field) and the driver writes it at the push; bb2016 BlitzBlock carries its own over
+    the shared Block steps. Test; smoke 55/55. Still left: AbstractStep's skill-command modifier
+    lines, CatchScatterThrowIn, StepInitStartGame, UtilBackup, DB, FUMBBL requests.
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430). Split 12-06:

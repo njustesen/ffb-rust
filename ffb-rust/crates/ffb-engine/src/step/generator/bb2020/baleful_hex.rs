@@ -38,7 +38,7 @@ impl BalefulHex {
             StepParameter::GotoLabelOnFailure(params.failure_label.clone()),
         ]);
 
-        seq.build()
+        seq.build_logged("push balefulHexSequence onto stack")
     }
 }
 

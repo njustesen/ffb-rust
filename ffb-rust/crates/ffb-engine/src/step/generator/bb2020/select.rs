@@ -65,7 +65,7 @@ impl Select {
             StepParameter::BlockTargets(params.block_targets.clone()),
         ]);
 
-        seq.build()
+        seq.build_logged("push selectSequence onto stack")
     }
 }
 

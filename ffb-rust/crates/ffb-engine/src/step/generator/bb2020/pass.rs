@@ -97,7 +97,7 @@ impl Pass {
         // 28 END_PASSING
         seq.add(StepId::EndPassing, vec![]);
 
-        seq.build()
+        seq.build_logged("push passSequence onto stack")
     }
 }
 

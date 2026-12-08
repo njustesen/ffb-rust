@@ -194,7 +194,7 @@ impl StepSelectBlitzTargetEnd {
                 // ever set the state to FAILED. Once the negatrait behaviours started marking it
                 // (Java does this in every negatrait FAILURE branch) the dead branch went live and
                 // goblin collapsed to 1/20, which is how it was found.
-                let seq = vec![crate::step::framework::SequenceStep {
+                let seq = vec![crate::step::framework::SequenceStep { push_log: None,
                     step_id: StepId::EndMoving,
                     label: None,
                     params: vec![StepParameter::EndPlayerAction(true)],

@@ -642,20 +642,24 @@ pub struct SequenceStep {
     pub step_id: StepId,
     pub label: Option<String>,
     pub params: Vec<StepParameter>,
+    /// On the FIRST step of a generator's sequence: the DEBUG line Java's `pushSequence` writes
+    /// ("push blockSequence onto stack"; `Sequence::build_logged`). The driver logs it when it
+    /// pushes the sequence (R5.5b5d); diagnostics only.
+    pub push_log: Option<String>,
 }
 
 impl SequenceStep {
     /// Create a step entry with no label and no parameters.
     pub fn new(step_id: StepId) -> Self {
-        Self { step_id, label: None, params: Vec::new() }
+        Self { step_id, label: None, params: Vec::new(), push_log: None }
     }
     /// Create a step entry with parameters but no label.
     pub fn with_params(step_id: StepId, params: Vec<StepParameter>) -> Self {
-        Self { step_id, label: None, params }
+        Self { step_id, label: None, params, push_log: None }
     }
     /// Create a step entry with a label (goto-target) and parameters.
     pub fn labelled(step_id: StepId, label: impl Into<String>, params: Vec<StepParameter>) -> Self {
-        Self { step_id, label: Some(label.into()), params }
+        Self { step_id, label: Some(label.into()), params, push_log: None }
     }
 }
 

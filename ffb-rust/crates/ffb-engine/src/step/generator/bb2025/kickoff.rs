@@ -78,7 +78,7 @@ impl Kickoff {
         // 20 END_KICKOFF [END_KICKOFF]
         seq.add_labelled(StepId::EndKickoff, end_kickoff, vec![]);
 
-        seq.build()
+        seq.build_logged("push kickoffSequence onto stack")
     }
 }
 

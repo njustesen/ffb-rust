@@ -47,7 +47,7 @@ impl BlackInk {
         }
         seq.add_labelled(StepId::BlackInk, labels::END, ink_params);
 
-        seq.build()
+        seq.build_logged("push blackInkSequence onto stack")
     }
 }
 

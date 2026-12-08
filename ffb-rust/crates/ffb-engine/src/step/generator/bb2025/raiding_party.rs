@@ -40,7 +40,7 @@ impl RaidingParty {
             StepParameter::GotoLabelOnFailure(params.failure_label.clone()),
             StepParameter::GotoLabelOnSuccess(params.success_label.clone()),
         ]);
-        seq.build()
+        seq.build_logged("push raidingPartySequence onto stack")
     }
 }
 

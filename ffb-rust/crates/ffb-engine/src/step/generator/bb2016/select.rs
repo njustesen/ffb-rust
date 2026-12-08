@@ -41,7 +41,7 @@ impl Select {
         // 9 END_SELECTING [END_SELECTING]
         seq.add_labelled(StepId::EndSelecting, fl, vec![]);
 
-        seq.build()
+        seq.build_logged("push selectSequence onto stack")
     }
 }
 

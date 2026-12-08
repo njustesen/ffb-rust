@@ -14,7 +14,7 @@ impl RiotousRookies {
         let mut seq = Sequence::new();
         // 1 RIOTOUS_ROOKIES (single step — Java pushes StepRiotousRookies directly)
         seq.add(StepId::RiotousRookies, vec![]);
-        seq.build()
+        seq.build_logged("push riotous rookies step onto stack")
     }
 }
 

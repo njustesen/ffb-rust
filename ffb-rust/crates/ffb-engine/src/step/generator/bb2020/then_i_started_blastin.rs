@@ -38,7 +38,7 @@ impl ThenIStartedBlastin {
         // END_THEN_I_STARTED_BLASTIN [END]
         seq.add_labelled(StepId::EndThenIStartedBlastin, labels::END, vec![]);
 
-        seq.build()
+        seq.build_logged("push started blastin onto stack")
     }
 }
 
