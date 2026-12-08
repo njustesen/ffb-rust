@@ -1200,7 +1200,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   by a file in `bb2025/`.** After routing a step:
   `python -I scripts/cargo_quiet.py FFB_WRITE_DISPATCH_OPEN=1 test -p ffb-engine --lib -- make_step_for`
   and read the diff of the open file.
-- [ ] **R4.2 Route one step family per item**, bb2020 first, then bb2016. Families: kickoff ·
+- [x] **R4.2 Route one step family per item** (closed 12-08: every sub-item done, the R4.1
+  allow-list empty, the twin worklist empty), bb2020 first, then bb2016. Families: kickoff ·
   move · block · pass · foul · ttm · multiblock · end (end turn, end game, MVP, player loss) ·
   shared (apothecary, select, blitz target) · inducement / bomb / feeding / special. Split into
   R4.2a… when started. Per family:
@@ -1239,7 +1240,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     class; WEATHER_MAGE: Java `mixed/` for bb2020 + bb2025). For each: is the Rust `bb2025/` file
     a port of the shared Java class or of the bb2025 one, and does a Rust `action/` or `mixed/`
     twin exist (`action/pass/step_hand_over.rs` does)? Diff, port, route.
-  - [~] **R4.2c…** the 104 edition rows: **all routed 2026-12-03, allow-list empty** (Log
+  - [x] **R4.2c…** (closed 12-08: `twin_similarity.py` shows no twin left -- its last entry,
+    bb2016 StepEndTurn, carried bb2025's resetStalling, prayer deactivation, Dodgy Snack removal
+    and removeReRollsLastingForDrive, none of which Java bb2016 has; removed, the bb2025-copied
+    Dodgy Snack test replaced by `a_bb2016_drive_end_keeps_the_one_drive_re_rolls`; smoke 55/55)
+    the 104 edition rows: **all routed 2026-12-03, allow-list empty** (Log
     03:40). Left under this item: the "gate-resolved only" twins listed there are the
     edition's certified behaviour in the shared step's structure, not yet read line by line
     against their Java class; that reading belongs with R4.2g, because what still differs is

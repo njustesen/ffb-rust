@@ -182,50 +182,6 @@ impl StepEndTurn {
     /// three halftime dice are 4, 6, 3 — Java spends 4 on the KO recovery (recovers) then 6/3
     /// on the away/home argues; the bb2025 order spent 4/6 on the argues and 3 on the KO
     /// recovery, so the KO'd player stayed down and the wrong team's Deathroller was banned).
-    /// 1:1 port of Java `StepEndTurn.removeReRollsLastingForDrive(boolean)` (`:634-668`).
-    ///
-    /// Brilliant Coaching, Pump Up The Crowd and Show Star each grant a re-roll that lasts ONE
-    /// DRIVE. Java grants them into the main pool AND records them in a per-source one-drive
-    /// counter, then subtracts the sum back out of the pool here, at end of drive.
-    ///
-    /// Rust granted Brilliant Coaching straight into `turn_data.rerolls` and left the mirrored
-    /// `rerolls_brilliant_coaching_one_drive` field permanently 0, so the re-roll NEVER EXPIRED —
-    /// the team kept it for the rest of the half. Invisible until re-roll counts entered the state
-    /// hash (human bb2025 seeds 1/6/10: Java `r3,3` at the final whistle, Rust `r3,4`).
-    ///
-    /// The `!new_half || half > 1` guard is Java's: on the transition INTO half 1 the pool was just
-    /// refilled from the team sheet, so there is nothing to subtract.
-    fn remove_rerolls_lasting_for_drive(game: &mut Game, home_team: bool, new_half: bool) {
-        let half = game.half;
-        let turn_data = if home_team { &mut game.turn_data_home } else { &mut game.turn_data_away };
-
-        let brilliant_coaching = turn_data.rerolls_brilliant_coaching_one_drive;
-        let pump_up_the_crowd = turn_data.rerolls_pump_up_the_crowd_one_drive;
-        let show_star = turn_data.reroll_show_star_one_drive;
-        let sum = brilliant_coaching + pump_up_the_crowd + show_star;
-        if sum <= 0 {
-            return;
-        }
-        // Java reports each lost source separately, in this order, as it zeroes the counter.
-        let team_id = Some(if home_team { game.team_home.id.clone() } else { game.team_away.id.clone() });
-        let turn_data = if home_team { &mut game.turn_data_home } else { &mut game.turn_data_away };
-        turn_data.rerolls_brilliant_coaching_one_drive = 0;
-        turn_data.rerolls_pump_up_the_crowd_one_drive = 0;
-        turn_data.reroll_show_star_one_drive = 0;
-        if !new_half || half > 1 {
-            turn_data.rerolls = (turn_data.rerolls - sum).max(0);
-        }
-        if brilliant_coaching > 0 {
-            game.report_list.add(ffb_model::report::mixed::report_brilliant_coaching_re_rolls_lost::ReportBrilliantCoachingReRollsLost::new(team_id.clone(), brilliant_coaching));
-        }
-        if pump_up_the_crowd > 0 {
-            game.report_list.add(ffb_model::report::mixed::report_pump_up_the_crowd_re_rolls_lost::ReportPumpUpTheCrowdReRollsLost::new(team_id.clone(), pump_up_the_crowd));
-        }
-        if show_star > 0 {
-            game.report_list.add(ffb_model::report::mixed::report_show_star_re_rolls_lost::ReportShowStarReRollsLost::new(team_id, show_star));
-        }
-    }
-
     /// Java bb2016 `executeStep` :359-365, right after the ReportTurnEnd (:351): the cards lasting
     /// this turn and the opponent's turn are deactivated, and at a drive end (`fNewHalf ||
     /// fTouchdown`) those lasting the drive -- all BEFORE `reportSecretWeaponsUsed` (:364) and the
@@ -858,11 +814,7 @@ impl StepEndTurn {
             // home turn 1 was a lone deselecting TTM → home_02's turn-2 blitz kept a stale +1 → a 2-dice
             // block where Java rolled 1). The correct discriminator is the ACTING team's turn_nr: it is 0
             // at the pre-turn-1 handoff (preserve) and ≥1 once that team has actually taken a turn (clear).
-            // Java StepEndTurn: `getGameState().resetStalling()` in the same REGULAR/BLITZ block
-            // (no turn_nr guard: a cleared flag before turn 1 is the flag's initial state anyway).
-            if matches!(game.turn_mode, TurnMode::Regular | TurnMode::Blitz) {
-                game.stalling = false;
-            }
+            // (Java bb2016 StepEndTurn has no `resetStalling()`: stalling is BB2025's, R4.2c.)
             if matches!(game.turn_mode, TurnMode::Regular | TurnMode::Blitz)
                 && game.turn_data().turn_nr >= 1
             {
@@ -1074,57 +1026,12 @@ impl StepEndTurn {
                 self.recover_knockouts_and_fainting(game, rng, touchdown);
                 self.deactivate_turn_cards(game, touchdown);
             }
-            // Java: deactivateEffectsAndPrayers (the cards are deactivated with the turn end, see
-            // `deactivate_turn_cards`)
-            {
-                use ffb_model::enums::InducementDuration;
-                let is_home = self.is_home_turn_ending.unwrap_or(game.home_playing);
-                use crate::factory::mixed::prayer_handler_factory::PrayerHandlerFactory;
-                PrayerHandlerFactory::deactivate_prayers_for_duration(
-                    game, InducementDuration::UntilEndOfTurn, is_home);
-                PrayerHandlerFactory::deactivate_prayers_for_duration(
-                    game, InducementDuration::UntilEndOfOpponentsTurn, is_home);
-                if self.new_half || touchdown {
-                    PrayerHandlerFactory::deactivate_prayers_for_duration(
-                        game, InducementDuration::UntilEndOfDrive, is_home);
-                    // Java StepEndTurn (fNewHalf || fTouchdown): remove the Dodgy Snack kickoff
-                    // enhancement from every player — it lasts UNTIL_END_OF_DRIVE. Rust stores it as a
-                    // "Dodgy Snack" temporary stat-mod (-1 MA / -1 AV); without this the -AV persisted
-                    // across drives, so a player snacked in an earlier drive kept AV-1 forever and its
-                    // armour broke on a roll Java's (restored) AV survives (elf seed 38 i=265: away_03
-                    // eff_av 6 vs Java 7 → Rust breaks armour 6 & casualties where Java stays Prone).
-                    // Java: filter(hasActiveEnhancement(DODGY_SNACK)) -> fieldModel.removeSkillEnhancements
-                    // = player.removeEnhancements(name): all three client-visible maps, not just the
-                    // modifiers (Rust left empty skill/property keys behind).
-                    for p in game.team_home.players.iter_mut()
-                        .chain(game.team_away.players.iter_mut())
-                        .filter(|p| p.has_active_enhancement("Dodgy Snack"))
-                    {
-                        p.remove_enhancements("Dodgy Snack");
-                    }
-                    // Java: removeReRollsLastingForDrive(true); removeReRollsLastingForDrive(false)
-                    // — `StepEndTurn.java:497-498`, inside this same (fNewHalf || fTouchdown) block.
-                    // Both teams every time, not just the one whose turn ended.
-                    //
-                    // BB2016 ONLY: `bb2016/StepEndTurn.java` has no such method — grep it for
-                    // `OneDrive` or `setReRolls` and there is nothing. That edition never takes a
-                    // one-drive re-roll back. Rust routes every edition's EndTurn to this shared
-                    // step, and the mixed `handle_pump_up` (which BB2016 uses) DOES fill the
-                    // pump-up counter, so without this gate BB2016 would lose a re-roll Java keeps.
-                }
-                // Java gates UNTIL_END_OF_HALF on `if (fNewHalf)` ALONE (`StepEndTurn.java:502-506`),
-                // NOT on `fNewHalf || fTouchdown` like the drive-duration block above. (The
-                // `deactivate_cards(UntilEndOfHalf)` call sits in the wider block — a pre-existing
-                // deviation left untouched, since BB2025 is 30/30 with it.)
-                if self.new_half {
-                    // Java bb2025/StepEndTurn:511-514 — `if (game.getHalf() <= 1)
-                    // updatePlayerStateDependentProperties(this)` before the UNTIL_END_OF_HALF
-                    // deactivation: the boxed leader drops the team's Leader re-roll and reports
-                    // `leader: none` (Lord Borak, chaos_dwarf vs elf bb2025 seed 2).
-                    PrayerHandlerFactory::deactivate_prayers_for_duration(
-                        game, InducementDuration::UntilEndOfHalf, is_home);
-                }
-            }
+            // Java bb2016 StepEndTurn (:359-364) deactivates CARDS only at the turn end
+            // (`deactivate_turn_cards`, run with the KO recovery above). It has no
+            // deactivateEffectsAndPrayers, no Dodgy Snack removal and no removeReRollsLastingForDrive
+            // -- those are the later editions' (bb2016 has no prayers, no Dodgy Snack kick-off, and
+            // keeps a one-drive re-roll). The bb2025-shaped block that stood here was inert in
+            // bb2016 games and is gone (R4.2c).
             // bb2025 order: the KO recovery / fainting block runs AFTER the Secret Weapon
             // send-off. bb2016 runs it BEFORE (see recover_knockouts_and_fainting) and has
             // already done so above, so skip it here.
@@ -1470,42 +1377,6 @@ mod tests {
         assert!(out.pushes.iter().flatten().any(|s| s.step_id == StepId::InitKickoff), "a kick-off follows");
     }
 
-    /// Java `removeReRollsLastingForDrive` zeroes the one-drive counters and subtracts their sum
-    /// from the main pool at end of drive. Rust never did, so a Brilliant Coaching re-roll survived
-    /// to the final whistle (human bb2025 seeds 1/6/10: Java `r3,3`, Rust `r3,4`).
-    #[test]
-    fn one_drive_rerolls_are_taken_back_out_of_the_pool_at_end_of_drive() {
-        let mut game = make_game();
-        game.half = 2;
-        game.turn_data_home.rerolls = 4;
-        game.turn_data_home.rerolls_brilliant_coaching_one_drive = 1;
-        game.turn_data_away.rerolls = 5;
-        game.turn_data_away.rerolls_pump_up_the_crowd_one_drive = 1;
-        game.turn_data_away.reroll_show_star_one_drive = 1;
-
-        StepEndTurn::remove_rerolls_lasting_for_drive(&mut game, true, false);
-        StepEndTurn::remove_rerolls_lasting_for_drive(&mut game, false, false);
-
-        assert_eq!(game.turn_data_home.rerolls, 3, "the Brilliant Coaching re-roll expires");
-        assert_eq!(game.turn_data_home.rerolls_brilliant_coaching_one_drive, 0);
-        assert_eq!(game.turn_data_away.rerolls, 3, "both one-drive sources expire together");
-        assert_eq!(game.turn_data_away.rerolls_pump_up_the_crowd_one_drive, 0);
-        assert_eq!(game.turn_data_away.reroll_show_star_one_drive, 0);
-    }
-
-    /// Java's guard: on the transition INTO half 1 the pool was just refilled from the team sheet,
-    /// so the counters clear but nothing is subtracted.
-    #[test]
-    fn one_drive_rerolls_clear_without_subtracting_on_the_half_one_transition() {
-        let mut game = make_game();
-        game.half = 1;
-        game.turn_data_home.rerolls = 3;
-        game.turn_data_home.rerolls_brilliant_coaching_one_drive = 1;
-        StepEndTurn::remove_rerolls_lasting_for_drive(&mut game, true, true);
-        assert_eq!(game.turn_data_home.rerolls, 3, "nothing to subtract after the half-1 refill");
-        assert_eq!(game.turn_data_home.rerolls_brilliant_coaching_one_drive, 0);
-    }
-
     /// Regression: end-of-drive Secret Weapon send-off with argue-the-call. A played Secret Weapon
     /// (getsSentOffAtEndOfDrive) is banned unless its coach argues successfully (roll 6). On a failed
     /// argue the player is removed to the box (PS_BANNED, off-field → state string "-1,-1,Reserve");
@@ -1739,31 +1610,20 @@ mod tests {
         assert!(deactivated < ban, "{ids:?}");
     }
 
+    /// R4.2c. Java bb2016 StepEndTurn (:359-364) deactivates only cards at a drive end: it has no
+    /// removeReRollsLastingForDrive, so a one-drive re-roll (Pump Up the Crowd, which bb2016's
+    /// mixed kick-off fills) stays in the pool, and no Dodgy Snack (a bb2025 kick-off) to undo.
     #[test]
-    fn dodgy_snack_enhancement_cleared_at_end_of_drive() {
-        use ffb_model::model::player::{STAT_MA, STAT_AV};
-        // Java StepEndTurn (fNewHalf || fTouchdown) removes the Dodgy Snack enhancement (lasts
-        // UNTIL_END_OF_DRIVE). A player snacked in an earlier drive must have base AV/MA restored at
-        // the drive break — else the -AV lingers and its armour breaks on a roll Java survives
-        // (elf seed 38 i=265). turn_nr 8 makes this end-of-turn a new half (end of drive).
+    fn a_bb2016_drive_end_keeps_the_one_drive_re_rolls() {
         let mut game = make_game();
-        game.team_home.players.push(make_player("snacked"));
-        game.field_model.set_player_coordinate("snacked", FieldCoordinate::new(5, 5));
-        game.field_model.set_player_state("snacked", PlayerState::new(PS_STANDING));
-        {
-            let p = game.player_mut("snacked").unwrap();
-            p.add_temporary_stat_mod("Dodgy Snack", STAT_MA, -1);
-            p.add_temporary_stat_mod("Dodgy Snack", STAT_AV, -1);
-            assert_eq!(p.armour_with_modifiers(), p.armour - 1);
-        }
+        game.rules = Rules::Bb2016;
         game.turn_data_home.turn_nr = 8;
         game.turn_data_away.turn_nr = 8;
-        let mut step = StepEndTurn::new();
-        step.start(&mut game, &mut GameRng::new(0));
-        let p = game.player("snacked").unwrap();
-        assert_eq!(p.armour_with_modifiers(), p.armour, "Dodgy Snack -AV must be cleared at drive end");
-        assert!(p.temporary_stat_mods.iter().all(|(s, _, _, _, _)| s != "Dodgy Snack"),
-            "Dodgy Snack stat-mods must be removed at drive end");
+        game.turn_data_home.rerolls = 4;
+        game.turn_data_home.rerolls_pump_up_the_crowd_one_drive = 1;
+        StepEndTurn::new().start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.turn_data_home.rerolls_pump_up_the_crowd_one_drive, 1, "bb2016 never takes it back");
+        assert!(!game.report_list.has_report(ffb_model::report::report_id::ReportId::PUMP_UP_THE_CROWD_RE_ROLLS_LOST));
     }
 
     #[test]
