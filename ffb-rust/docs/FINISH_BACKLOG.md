@@ -30,6 +30,19 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-08 evening (supersedes the paragraphs below):** **cert20 complete** (frozen
+`20dc5c4be`, run at full speed by the user's word): mirror 330/330, skill 116/116, star
+4,011/4,012, cross 4,011/4,012, views mirror 3x330, star 4,012, cross 4,012 all green, coverage
+complete. The two game reds are fixed on the head (Strip Ball per edition `cc5345869`; the agent's
+plan cleared on a new turn key `8d9555397`), so a cert21 frozen from the head would be the
+all-green one. Closed today besides: GUI audit item 5 (parking StepInitSelecting +
+StepSelectBlitzTarget, gui_check 2/2 + 1/1), R4.6 engine todo!()s, R5.5b5d step / generator /
+step-written lines, R1.1 census, R1.2, R1.3, R4.2, R4.4, R5.1b, R5.7, R4.6c; R5.1 client fixtures
+(found the GUI inducement-purchase bug); R5.6d FUMBBL: password challenge by mode, result upload,
+gamestate updates; R3.8's options suite built (`cert_chain.ps1 -suites options`, 1,070 games) --
+**its first run needs the user's word**. Next: R5.6d's join-flow FUMBBL branches, R5.5b5d's
+server-side lines, R5.10 scenarios, R6.1, then cert21 + R8.1 when the user says go.
+
 **Update 2026-12-08 07:00:** partial cert19 (mirror, skill, star on head `d0850a323`) ended:
 mirror 330 / 330, skill 115 / 116, star 4,010 / 4,012; all three reds latent and fixed on the
 head (heuristic phase-2 deselect in kick-off windows, x2; pick-up re-roll read the acting player).
