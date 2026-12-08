@@ -107,7 +107,9 @@ impl ClientCommandHandlerAddPlayer {
             &mut game.team_away
         };
 
-        let incoming = command.get_player().clone();
+        // Java dereferences the command's player unconditionally; a command without one is not
+        // applied.
+        let Some(incoming) = command.get_player().cloned() else { return false };
         if let Some(old_player) = team.player_mut(&incoming.id) {
             // java: oldPlayer.init(addPlayerCommand.getPlayer(), game.getRules());
             *old_player = incoming.clone();
@@ -118,7 +120,9 @@ impl ClientCommandHandlerAddPlayer {
             // java: addPlayerCommand.getPlayer().updatePosition(rosterPosition, game.getRules(), game.getId());
         }
 
-        game.field_model.set_player_state(&incoming.id, *command.get_player_state());
+        if let Some(state) = command.get_player_state() {
+            game.field_model.set_player_state(&incoming.id, state);
+        }
 
         // java: UtilBox.putPlayerIntoBox(game, addPlayerCommand.getPlayer());
 

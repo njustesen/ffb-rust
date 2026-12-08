@@ -81,6 +81,8 @@ impl ClientCommandBlockOrReRollChoiceForTarget {
         if !self.any_dice_indexes.is_empty() {
             map.insert("reRolledDice".to_string(), serde_json::json!(self.any_dice_indexes));
         }
+        // Java addTo writes an unset value as null; the key is never left out.
+        map.entry("reRollSource".to_string()).or_insert(serde_json::Value::Null);
         serde_json::Value::Object(map)
     }
 

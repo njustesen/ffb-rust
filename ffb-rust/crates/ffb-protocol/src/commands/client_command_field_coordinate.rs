@@ -24,23 +24,32 @@ impl ClientCommandFieldCoordinate {
         self.field_coordinate
     }
 
-    /// Java: `ClientCommandFieldCoordinate.toJsonValue()`.
+    /// Java: `ClientCommandFieldCoordinate.toJsonValue()`: `FIELD_COORDINATE.addTo(json,
+    /// fieldCoordinate.toJsonValue())`, i.e. the coordinate's OWN codec, an object
+    /// `{"x": .., "y": ..}` (`FieldCoordinate.java:271-276`), not the `[x, y]` array the option
+    /// writes for a FieldCoordinate.
     pub fn to_json_value(&self) -> serde_json::Value {
         let base = ClientCommand { entropy: self.entropy };
         let mut map = base.base_json_fields(self.get_id());
         if let Some(fc) = self.field_coordinate {
-            map.insert("fieldCoordinate".to_string(), fc.to_json_value());
+            map.insert("fieldCoordinate".to_string(), serde_json::json!({"x": fc.x, "y": fc.y}));
         }
         serde_json::Value::Object(map)
     }
 
-    /// Java: `ClientCommandFieldCoordinate.initFrom(source, jsonValue)`.
+    /// Java: `ClientCommandFieldCoordinate.initFrom(source, jsonValue)`:
+    /// `new FieldCoordinate().initFrom(FIELD_COORDINATE.getFrom(..))`, which reads the `x` / `y`
+    /// keys (`FieldCoordinate.java:263-268`). The array form is still accepted.
     pub fn from_json(json: &serde_json::Value) -> Self {
         let base = ClientCommand::base_from_json(json);
-        Self {
-            entropy: base.entropy,
-            field_coordinate: json.get("fieldCoordinate").and_then(FieldCoordinate::from_json),
-        }
+        let field_coordinate = json.get("fieldCoordinate").and_then(|v| match v {
+            serde_json::Value::Object(o) => Some(FieldCoordinate::new(
+                o.get("x").and_then(|x| x.as_i64())? as i32,
+                o.get("y").and_then(|y| y.as_i64())? as i32,
+            )),
+            other => FieldCoordinate::from_json(other),
+        });
+        Self { entropy: base.entropy, field_coordinate }
     }
 }
 
@@ -78,7 +87,14 @@ mod tests {
         let cmd = ClientCommandFieldCoordinate::with_coordinate(FieldCoordinate::new(4, 8));
         let json = cmd.to_json_value();
         assert_eq!(json["netCommandId"], "clientFieldCoordinate");
-        assert_eq!(json["fieldCoordinate"], serde_json::json!([4, 8]));
+        assert_eq!(json["fieldCoordinate"], serde_json::json!({"x": 4, "y": 8}));
+    }
+
+    /// Java FieldCoordinate.initFrom (:263-268): the GUI's `{"x", "y"}` object is read.
+    #[test]
+    fn the_java_object_form_is_read() {
+        let json = serde_json::json!({"netCommandId": "clientFieldCoordinate", "fieldCoordinate": {"x": 4, "y": 5}});
+        assert_eq!(ClientCommandFieldCoordinate::from_json(&json).field_coordinate, Some(FieldCoordinate::new(4, 5)));
     }
 
     #[test]

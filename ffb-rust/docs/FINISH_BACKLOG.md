@@ -1673,7 +1673,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
 
 *(verify)* for all "not connected" claims: they come from call-site scans.
 
-- [ ] **R5.1 Protocol fixtures.** Record the JSON the Java server and client produce for every
+- [x] **R5.1 Protocol fixtures.** (closed 12-08 night by R5.1b below) Record the JSON the Java server and client produce for every
   one of the 128 net commands; `ffb-protocol` tests decode and re-encode them byte-equal (today:
   Rust round-trips only). Decode the client commands BB2025 needs that fall to `NotImplemented`
   (`server_command_handler_factory.rs:1449`): SetBlockTargetSelection,
@@ -1708,6 +1708,24 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   Left for R5.1: the server commands the headless server does not send (join, leave, game state,
   team / game list, status, talk, ...: need a live Java server), the client kinds AiMain never
   sends, and the nine ffb-common factories R4.6 lists.
+  **R5.1b, 12-08 night, every command Java can create:** the harness's `CommandFixtureDump`
+  (ffb-ai, compiled with javac against the frozen jar; no Maven during the cert) builds each
+  non-internal NetCommandId's command, fills its fields by type (strings, numbers, booleans,
+  coordinates, first enum constant, one-element lists, a String map, a Sketch), and writes Java's
+  toJsonValue (decoded and re-encoded by Java first where initFrom works without a factory
+  source): `java_generated_command_fixtures.jsonl`, 124 commands. Test
+  `every_java_command_decodes_and_encodes_back_unchanged`: 119 decode and encode back equal; 3
+  kinds are skipped as not a Java fixed point (filler states Java's own initFrom rewrites, Java
+  lines cited in the test); `clientPushback` (covered by the real GUI capture) and
+  `clientLoadPlayerMarkings` (carries a whole Game; server handler tests) throw in the filler.
+  Found and fixed: **`clientFieldCoordinate` lost its square** -- Java writes it with the
+  coordinate's own `{"x","y"}` codec (`FieldCoordinate.java:263-276`), Rust read only `[x,y]`,
+  and the GUI sends this command for Trickster, punt, keg, Furious Outburst, Hit and Run,
+  Raiding Party and ball placement; **`serverAddPlayer`'s player in serde snake_case** -- now
+  `RosterPlayer.toJsonValue` / `initFrom` (BB2025), player and state optional as Java;
+  `serverGameList` leaves the key out without a list (:46-48); seven client commands wrote
+  nothing where Java writes null (re-roll / apothecary / inducement / card / kick-off choice).
+  Workspace green, gui_check 1/1.
   12-07: 30 of the 56 decode arms had no test naming them; all 30 now do
   (`decode_carries_the_fields_java_steps_read`, `decode_player_choice_by_mode`). Found on the way: since R5.6a the factory's processor runs, so the
   factory test that read `queue_len()` after a markings request raced the worker (one red

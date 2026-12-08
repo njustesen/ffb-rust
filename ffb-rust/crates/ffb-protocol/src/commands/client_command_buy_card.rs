@@ -32,6 +32,8 @@ impl ClientCommandBuyCard {
         if let Some(card_type) = &self.card_type_name {
             map.insert("cardType".to_string(), serde_json::json!(card_type));
         }
+        // Java addTo writes an unset value as null; the key is never left out.
+        map.entry("cardType".to_string()).or_insert(serde_json::Value::Null);
         serde_json::Value::Object(map)
     }
 

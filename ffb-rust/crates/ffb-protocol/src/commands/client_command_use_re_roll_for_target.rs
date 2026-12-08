@@ -36,6 +36,10 @@ impl ClientCommandUseReRollForTarget {
         if let Some(target_id) = &self.target_id {
             map.insert("playerId".to_string(), serde_json::json!(target_id));
         }
+        // Java addTo writes an unset value as null; the key is never left out.
+        for key in ["reRolledAction", "reRollSource"] {
+            map.entry(key.to_string()).or_insert(serde_json::Value::Null);
+        }
         serde_json::Value::Object(map)
     }
 

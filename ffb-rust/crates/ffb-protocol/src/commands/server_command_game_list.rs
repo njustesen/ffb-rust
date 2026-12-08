@@ -9,31 +9,34 @@ use crate::net_command::NetCommand;
 pub struct ServerCommandGameList {
     /// Java: base-class `ServerCommand.fCommandNr`.
     pub command_nr: i32,
-    /// Java: `fGameList` — the list of available games.
-    pub game_list: GameList,
+    /// Java: `fGameList` — the list of available games (`null` when unset: no key).
+    pub game_list: Option<GameList>,
 }
 
 impl ServerCommandGameList {
-    pub fn new(game_list: GameList) -> Self { Self { command_nr: 0, game_list } }
-    pub fn get_game_list(&self) -> &GameList { &self.game_list }
+    pub fn new(game_list: GameList) -> Self { Self { command_nr: 0, game_list: Some(game_list) } }
+    pub fn get_game_list(&self) -> Option<&GameList> { self.game_list.as_ref() }
 
     /// Java: `isReplayable()`.
     pub fn is_replayable(&self) -> bool {
         false
     }
 
-    /// Java: `ServerCommandGameList.toJsonValue()` -- the list as `GameList.toJsonValue()`.
+    /// Java: `ServerCommandGameList.toJsonValue()` (:46-48) -- the list as `GameList.toJsonValue()`
+    /// when there is one.
     pub fn to_json_value(&self) -> serde_json::Value {
         let base = ServerCommand { command_nr: self.command_nr };
         let mut map = base.base_json_fields(self.get_id());
-        map.insert("gameList".to_string(), self.game_list.to_json_value());
+        if let Some(game_list) = &self.game_list {
+            map.insert("gameList".to_string(), game_list.to_json_value());
+        }
         serde_json::Value::Object(map)
     }
 
-    /// Java: `ServerCommandGameList.initFrom(source, jsonValue)`.
+    /// Java: `ServerCommandGameList.initFrom(source, jsonValue)` (:56-60): absent → null.
     pub fn from_json(json: &serde_json::Value) -> Self {
         let base = ServerCommand::base_from_json(json);
-        let game_list = json.get("gameList").map(GameList::from_json).unwrap_or_default();
+        let game_list = json.get("gameList").filter(|v| v.is_object()).map(GameList::from_json);
         Self { command_nr: base.command_nr, game_list }
     }
 }
@@ -79,14 +82,15 @@ mod tests {
         let json = cmd.to_json_value();
         let restored = ServerCommandGameList::from_json(&json);
         assert_eq!(restored.command_nr, 9);
-        assert_eq!(restored.game_list.len(), 1);
+        assert_eq!(restored.game_list.map(|l| l.len()), Some(1));
     }
 
+    /// Java :46-48 / :56-60: no list, no key; read back as none.
     #[test]
-    fn round_trip_with_empty_game_list() {
+    fn round_trip_without_a_game_list() {
         let cmd = ServerCommandGameList::default();
         let json = cmd.to_json_value();
-        let restored = ServerCommandGameList::from_json(&json);
-        assert!(restored.game_list.is_empty());
+        assert!(json.get("gameList").is_none());
+        assert!(ServerCommandGameList::from_json(&json).game_list.is_none());
     }
 }

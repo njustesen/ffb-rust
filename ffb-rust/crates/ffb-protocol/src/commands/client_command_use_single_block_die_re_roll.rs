@@ -29,6 +29,8 @@ impl ClientCommandUseSingleBlockDieReRoll {
         if let Some(source) = &self.re_roll_source {
             map.insert("reRollSource".to_string(), serde_json::json!(source.name));
         }
+        // Java addTo writes an unset value as null; the key is never left out.
+        map.entry("reRollSource".to_string()).or_insert(serde_json::Value::Null);
         serde_json::Value::Object(map)
     }
 

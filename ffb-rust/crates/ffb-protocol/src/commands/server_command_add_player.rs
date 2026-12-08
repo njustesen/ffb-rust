@@ -13,10 +13,10 @@ pub struct ServerCommandAddPlayer {
     pub command_nr: i32,
     /// Java: `fTeamId` — team this player belongs to.
     pub team_id: String,
-    /// Java: `fPlayer` — the roster player being added.
-    pub player: RosterPlayer,
-    /// Java: `fPlayerState` — initial player state.
-    pub player_state: PlayerState,
+    /// Java: `fPlayer` — the roster player being added (`null` when unset: the key is left out).
+    pub player: Option<RosterPlayer>,
+    /// Java: `fPlayerState` — initial player state (`null` when unset).
+    pub player_state: Option<PlayerState>,
     /// Java: `fSendToBoxReason` — reason for box placement (if any).
     pub send_to_box_reason: Option<SendToBoxReason>,
     /// Java: `fSendToBoxTurn` — turn number when sent to box.
@@ -36,29 +36,34 @@ impl ServerCommandAddPlayer {
         Self {
             command_nr: 0,
             team_id: team_id.into(),
-            player,
-            player_state,
+            player: Some(player),
+            player_state: Some(player_state),
             send_to_box_reason,
             send_to_box_turn,
             send_to_box_half: 0,
         }
     }
     pub fn get_team_id(&self) -> &str { &self.team_id }
-    pub fn get_player(&self) -> &RosterPlayer { &self.player }
-    pub fn get_player_state(&self) -> &PlayerState { &self.player_state }
+    pub fn get_player(&self) -> Option<&RosterPlayer> { self.player.as_ref() }
+    pub fn get_player_state(&self) -> Option<PlayerState> { self.player_state }
     pub fn get_send_to_box_reason(&self) -> Option<SendToBoxReason> { self.send_to_box_reason }
     pub fn get_send_to_box_turn(&self) -> i32 { self.send_to_box_turn }
     pub fn get_send_to_box_half(&self) -> i32 { self.send_to_box_half }
 
-    /// Java: `ServerCommandAddPlayer.toJsonValue()`.
+    /// Java: `ServerCommandAddPlayer.toJsonValue()` (:77-90): the player by
+    /// `RosterPlayer.toJsonValue()` only when set (BB2025, the server's edition), the player
+    /// state as its int id or null.
     pub fn to_json_value(&self) -> serde_json::Value {
         let base = ServerCommand { command_nr: self.command_nr };
         let mut map = base.base_json_fields(self.get_id());
         map.insert("teamId".to_string(), serde_json::json!(self.team_id));
-        // Java's RosterPlayer.toJsonValue() has no Rust-side equivalent yet;
-        // fall back to the struct's own serde derive so no field is dropped.
-        map.insert("player".to_string(), serde_json::to_value(&self.player).unwrap_or(serde_json::Value::Null));
-        map.insert("playerState".to_string(), serde_json::to_value(self.player_state).unwrap_or(serde_json::Value::Null));
+        if let Some(player) = &self.player {
+            if let Ok(json) = player.to_json_value(ffb_model::enums::Rules::Bb2025) {
+                map.insert("player".to_string(), json);
+            }
+        }
+        map.insert("playerState".to_string(),
+            self.player_state.map_or(serde_json::Value::Null, |s| serde_json::json!(s.0 as i64)));
         if let Some(reason) = self.send_to_box_reason {
             map.insert("sendToBoxReason".to_string(), serde_json::json!(reason.get_name()));
         }
@@ -73,8 +78,12 @@ impl ServerCommandAddPlayer {
         Self {
             command_nr: base.command_nr,
             team_id: json.get("teamId").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-            player: json.get("player").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
-            player_state: json.get("playerState").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+            // Java :98-101: `new RosterPlayer().initFrom(source, playerObject)` when present.
+            player: json.get("player").filter(|v| v.is_object()).and_then(|v| {
+                let mut player = RosterPlayer::default();
+                player.init_from(ffb_model::enums::Rules::Bb2025, v).ok().map(|_| player)
+            }),
+            player_state: json.get("playerState").and_then(|v| v.as_i64()).map(|s| PlayerState::new(s as _)),
             send_to_box_reason: json.get("sendToBoxReason").and_then(|v| v.as_str()).and_then(SendToBoxReason::for_name),
             send_to_box_turn: json.get("sendToBoxTurn").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
             send_to_box_half: json.get("sendToBoxHalf").and_then(|v| v.as_i64()).unwrap_or(0) as i32,

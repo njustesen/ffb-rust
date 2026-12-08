@@ -64,6 +64,10 @@ impl ClientCommandApothecaryChoice {
         if let Some(old_player_state) = self.old_player_state {
             map.insert("playerStateOld".to_string(), serde_json::json!(old_player_state.id()));
         }
+        // Java addTo writes an unset value as null; the key is never left out.
+        for key in ["playerState", "seriousInjury", "playerStateOld"] {
+            map.entry(key.to_string()).or_insert(serde_json::Value::Null);
+        }
         serde_json::Value::Object(map)
     }
 

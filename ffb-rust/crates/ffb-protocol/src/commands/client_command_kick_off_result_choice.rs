@@ -28,6 +28,8 @@ impl ClientCommandKickOffResultChoice {
         if let Some(kickoff_result) = self.kickoff_result {
             map.insert("kickoffResult".to_string(), serde_json::json!(kickoff_result.name()));
         }
+        // Java addTo writes an unset value as null; the key is never left out.
+        map.entry("kickoffResult".to_string()).or_insert(serde_json::Value::Null);
         serde_json::Value::Object(map)
     }
 

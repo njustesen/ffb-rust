@@ -349,6 +349,53 @@ mod tests {
             differ.iter().take(shown).cloned().collect::<Vec<_>>().join("\n\n"));
     }
 
+    /// FINISH_BACKLOG R5.1b: every net command Java can create (internal ones aside), its fields
+    /// filled by type and written by Java's own toJsonValue (the harness's CommandFixtureDump,
+    /// `java_generated_command_fixtures.jsonl`); a line whose toJsonValue threw is marked "error"
+    /// and skipped. Server ids decode through AnyServerCommand, client ids through
+    /// AnyClientCommand; each must encode back to Java's JSON.
+    #[test]
+    fn every_java_command_decodes_and_encodes_back_unchanged() {
+        // The filler can build a state Java's own initFrom would not reproduce; for these the
+        // Java decode of the line differs from the line itself, exactly as Rust's does:
+        // ServerCommandJoin :117-118 / ServerCommandLeave :88-89 recompute `spectators` from the
+        // names; ClientCommandBuyInducements :128-130 fills its always-present inducement set and
+        // :144 keeps mercenaries only when both arrays are provided. (The real GUI capture,
+        // java_client_command_fixtures.jsonl, covers clientBuyInducements.)
+        const NOT_A_JAVA_FIXED_POINT: &[&str] = &["serverJoin", "serverLeave", "clientBuyInducements"];
+        let mut problems = Vec::new();
+        let mut n = 0;
+        for line in include_str!("java_generated_command_fixtures.jsonl").lines().filter(|l| !l.trim().is_empty()) {
+            let java: serde_json::Value = serde_json::from_str(line).unwrap();
+            if java.get("error").is_some() {
+                continue;
+            }
+            let name = java["netCommandId"].as_str().unwrap();
+            if NOT_A_JAVA_FIXED_POINT.contains(&name) {
+                continue;
+            }
+            let Some(id) = NetCommandId::from_name(name) else {
+                problems.push(format!("unknown id: {name}"));
+                continue;
+            };
+            n += 1;
+            let rust = match AnyServerCommand::from_json_in(Some(ffb_model::enums::Rules::Bb2025), id, &java) {
+                Some(cmd) => Some(reports_without_nulls(cmd.to_json_value())),
+                None => crate::commands::any_client_command::AnyClientCommand::from_json(id, &java)
+                    .map(|cmd| cmd.to_json_value()),
+            };
+            match rust {
+                None => problems.push(format!("no decode: {name}")),
+                Some(rust) if rust != reports_without_nulls(java.clone()) => {
+                    problems.push(format!("{name}\n  java {java}\n  rust {rust}"))
+                }
+                Some(_) => {}
+            }
+        }
+        assert!(n >= 100, "{n} fixtures");
+        assert!(problems.is_empty(), "{} of {n}:\n{}", problems.len(), problems.join("\n"));
+    }
+
     #[test]
     fn get_id_matches_wrapped_variant() {
         let cmd = AnyServerCommand::ServerGameTime(ServerCommandGameTime::new(1, 2));
