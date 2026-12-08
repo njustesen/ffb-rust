@@ -3,10 +3,10 @@
 /// casualties suffered, the inducement list (inducements, star players, mercenaries with their
 /// added skill, infamous staff, cards) and every player's result.
 ///
-/// Java writes it through `UtilXml` over a JDK SAX TransformerHandler; [`XmlWriter`] below gives
-/// the same document: the XML declaration, escaped attributes and text, an empty element as
-/// `<tag/>`, and with `indent` one element per line (the whitespace of the JDK serializer's
-/// indentation is not part of the document's content).
+/// Java writes it through `UtilXml` over a JDK SAX TransformerHandler; `ffb_model::xml::util_xml::
+/// XmlWriter` gives the same document. It is an `IXmlWriteable` as in Java.
+use ffb_model::xml::util_xml::XmlWriter;
+use ffb_model::xml::i_xml_writeable::IXmlWriteable;
 use ffb_model::enums::{PlayerGender, PlayerType, Rules};
 use ffb_model::model::game::Game;
 use ffb_model::model::game_result::{PlayerResult, TeamResult};
@@ -98,11 +98,11 @@ impl<'a> FumbblResult<'a> {
 
     /// Java `toXml(boolean pIndent)` (`UtilXml.toXml(this, pIndent)`).
     pub fn to_xml(&self, indent: bool) -> String {
-        let mut w = XmlWriter::new(indent);
-        self.add_to_xml(&mut w);
-        w.finish()
+        IXmlWriteable::to_xml(self, indent)
     }
+}
 
+impl IXmlWriteable for FumbblResult<'_> {
     /// Java `addToXml(TransformerHandler)` (:134-152).
     fn add_to_xml(&self, w: &mut XmlWriter) {
         let Some(game) = self.game else { return };
@@ -115,7 +115,9 @@ impl<'a> FumbblResult<'a> {
         self.add_team_result(w, game, &game.game_result.away, &game.team_away, false);
         w.end_element(Self::XML_TAG_GAME_RESULT);
     }
+}
 
+impl<'a> FumbblResult<'a> {
     /// Java `addToXml(TransformerHandler, TeamResult)` (:158-232).
     fn add_team_result(&self, w: &mut XmlWriter, game: &Game, team_result: &TeamResult, team: &Team, home: bool) {
         w.start_element(Self::XML_TAG_TEAM_RESULT, &[(Self::XML_ATTRIBUTE_TEAM_ID, team.id.clone())]);
@@ -336,105 +338,6 @@ fn card_inducement_name_single(card_type: &str) -> &'static str {
     }
 }
 
-/// The part of `UtilXml` over a JDK TransformerHandler that FumbblResult uses.
-struct XmlWriter {
-    out: String,
-    indent: bool,
-    depth: usize,
-    /// An element opened but not yet given content: closed as `<tag/>` if nothing follows.
-    open_pending: bool,
-    /// Whether the current element got text (its end tag then stays on the line).
-    had_text: bool,
-}
-
-impl XmlWriter {
-    fn new(indent: bool) -> Self {
-        Self { out: String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"), indent, depth: 0, open_pending: false, had_text: false }
-    }
-
-    fn newline(&mut self) {
-        if self.indent {
-            self.out.push('\n');
-            for _ in 0..self.depth {
-                self.out.push_str("    ");
-            }
-        }
-    }
-
-    fn close_pending(&mut self) {
-        if self.open_pending {
-            self.out.push('>');
-            self.open_pending = false;
-        }
-    }
-
-    fn start_element(&mut self, name: &str, attributes: &[(&str, String)]) {
-        self.close_pending();
-        self.newline();
-        self.out.push('<');
-        self.out.push_str(name);
-        for (key, value) in attributes {
-            self.out.push(' ');
-            self.out.push_str(key);
-            self.out.push_str("=\"");
-            self.out.push_str(&escape(value, true));
-            self.out.push('"');
-        }
-        self.open_pending = true;
-        self.had_text = false;
-        self.depth += 1;
-    }
-
-    fn end_element(&mut self, name: &str) {
-        self.depth -= 1;
-        if self.open_pending {
-            self.out.push_str("/>");
-            self.open_pending = false;
-        } else {
-            if !self.had_text {
-                self.newline();
-            }
-            self.out.push_str("</");
-            self.out.push_str(name);
-            self.out.push('>');
-        }
-        self.had_text = false;
-    }
-
-    fn add_empty_element(&mut self, name: &str, attributes: &[(&str, String)]) {
-        self.start_element(name, attributes);
-        self.end_element(name);
-    }
-
-    /// `addValueElement`: `addCharacters` writes nothing for an empty value.
-    fn add_value_element(&mut self, name: &str, value: &str) {
-        self.start_element(name, &[]);
-        if !value.is_empty() {
-            self.close_pending();
-            self.out.push_str(&escape(value, false));
-            self.had_text = true;
-        }
-        self.end_element(name);
-    }
-
-    fn finish(self) -> String {
-        self.out
-    }
-}
-
-fn escape(s: &str, attribute: bool) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' if attribute => out.push_str("&quot;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
 
 #[cfg(test)]
 mod tests {

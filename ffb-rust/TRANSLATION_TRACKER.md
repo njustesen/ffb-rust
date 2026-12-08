@@ -26,9 +26,9 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Metric | Count |
 |--------|-------|
 | Rust file found, done (✓) | 2099 |
-| Rust file found (~) | 439 |
-| No Rust file (○) | 137 |
-| Not translated (—) | 274 |
+| Rust file found (~) | 449 |
+| No Rust file (○) | 125 |
+| Not translated (—) | 276 |
 | Step files: live / dead twin | 351 / 0 |
 
 ---
@@ -154,16 +154,16 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `factory/GameOptionFactory.java` | `ffb-model` | `src/factory/game_option_factory.rs` | ✓ |  |
 | `factory/GameOptionIdFactory.java` | `ffb-model` | `src/factory/game_option_id_factory.rs` | ✓ |  |
 | `factory/GameStatusFactory.java` | `—` | `replaced by GameStatus::from_name (ffb-model enums/game.rs)` | — |  |
-| `factory/GazeModifierFactory.java` | `ffb-model` | `src/factory/gaze_modifier_factory.rs` | ○ | R5.1: no name lookup for gaze modifiers |
-| `factory/GenerifiedModifierFactory.java` | `ffb-model` | `src/factory/generified_modifier_factory.rs` | ○ | R5.1: base of the modifier factories, no Rust counterpart |
+| `factory/GazeModifierFactory.java` | `ffb-mechanics` | `src/modifiers/gaze_modifier_factory.rs` | ~ |  |
+| `factory/GenerifiedModifierFactory.java` | `—` | `replaced by no generic base: each modifier factory carries its findModifiers (ffb-mechanics modifiers/*_modifier_factory.rs)` | — |  |
 | `factory/IFactorySource.java` | `ffb-model` | `src/factory/i_factory_source.rs` | ✓ |  |
 | `factory/ILoggingFacade.java` | `ffb-model` | `src/factory/i_logging_facade.rs` | ✓ |  |
 | `factory/INamedObjectFactory.java` | `ffb-model` | `src/factory/i_named_object_factory.rs` | ✓ |  |
-| `factory/InducementPhaseFactory.java` | `ffb-model` | `src/factory/inducement_phase_factory.rs` | ○ | R5.1: no InducementPhase name lookup |
+| `factory/InducementPhaseFactory.java` | `ffb-model` | `src/factory/inducement_phase_factory.rs` | ~ |  |
 | `factory/InducementTypeFactory.java` | `ffb-model` | `src/factory/inducement_type_factory.rs` | ✓ |  |
 | `factory/InjuryModifierFactory.java` | `ffb-mechanics` | `src/modifiers/injury_modifier_factory.rs` | ✓ |  |
 | `factory/InjuryModifiers.java` | `ffb-mechanics` | `src/modifiers/injury_modifiers.rs` | ✓ |  |
-| `factory/InjuryTypeFactory.java` | `ffb-model` | `src/factory/injury_type_factory.rs` | ○ | R5.1: no InjuryType name lookup |
+| `factory/InjuryTypeFactory.java` | `ffb-model` | `src/factory/injury_type_factory.rs` | ~ |  |
 | `factory/InterceptionModifierFactory.java` | `ffb-mechanics` | `src/modifiers/interception_modifier_factory.rs` | ✓ |  |
 | `factory/IRollModifierFactory.java` | `ffb-model` | `src/factory/i_roll_modifier_factory.rs` | ✓ |  |
 | `factory/JumpModifierFactory.java` | `ffb-mechanics` | `src/modifiers/jump_modifier_factory.rs` | ✓ |  |
@@ -175,7 +175,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `factory/ModelChangeIdFactory.java` | `—` | `replaced by ModelChangeId::for_name (ffb-model enums/model_change.rs)` | — |  |
 | `factory/PassingDistanceFactory.java` | `—` | `replaced by PassingDistance::from_name (ffb-model enums/pass.rs)` | — |  |
 | `factory/PassModifierFactory.java` | `ffb-mechanics` | `src/modifiers/pass_modifier_factory.rs` | ✓ |  |
-| `factory/PassResultFactory.java` | `ffb-model` | `src/factory/pass_result_factory.rs` | ○ | R5.1: no PassResult name lookup |
+| `factory/PassResultFactory.java` | `ffb-mechanics` | `src/pass_result_factory.rs` | ~ |  |
 | `factory/PickupModifierFactory.java` | `ffb-mechanics` | `src/modifiers/pickup_modifier_factory.rs` | ✓ |  |
 | `factory/PlayerActionFactory.java` | `—` | `replaced by PlayerAction::from_name (ffb-model enums/player.rs)` | — |  |
 | `factory/PlayerChoiceModeFactory.java` | `—` | `replaced by PlayerChoiceMode::for_name (ffb-model model/player_choice_mode.rs)` | — |  |
@@ -185,21 +185,21 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `factory/PushbackModeFactory.java` | `—` | `replaced by PushbackMode::for_name (ffb-model model/pushback_mode.rs)` | — |  |
 | `factory/ReportFactory.java` | `ffb-model` | `src/report/report_factory.rs` | ~ |  |
 | `factory/ReportIdFactory.java` | `—` | `replaced by ReportId::for_name (ffb-model report/report_id.rs)` | — |  |
-| `factory/ReRolledActionFactory.java` | `ffb-model` | `src/factory/re_rolled_action_factory.rs` | ○ | R5.1: ReRolledAction is built from its name (ReRolledAction::new) |
+| `factory/ReRolledActionFactory.java` | `ffb-model` | `src/factory/re_rolled_action_factory.rs` | ~ |  |
 | `factory/ReRollPropertyFactory.java` | `—` | `replaced by ReRollProperty::from_name (ffb-model enums/reroll.rs)` | — |  |
 | `factory/ReRollSourceFactory.java` | `ffb-model` | `src/factory/re_roll_source_factory.rs` | ✓ |  |
 | `factory/RightStuffModifierFactory.java` | `ffb-mechanics` | `src/modifiers/right_stuff_modifier_factory.rs` | ✓ |  |
 | `factory/SendToBoxReasonFactory.java` | `—` | `replaced by SendToBoxReason::for_name (ffb-model model/send_to_box_reason.rs)` | — |  |
 | `factory/SeriousInjuryFactory.java` | `ffb-model` | `src/factory/serious_injury_factory.rs` | ✓ |  |
-| `factory/ServerStatusFactory.java` | `ffb-model` | `src/factory/server_status_factory.rs` | ○ | R5.1: no ServerStatus name lookup |
+| `factory/ServerStatusFactory.java` | `ffb-protocol` | `src/server_status_factory.rs` | ~ |  |
 | `factory/SkillCategoryFactory.java` | `ffb-model` | `src/factory/skill_category_factory.rs` | ✓ |  |
 | `factory/SkillFactory.java` | `ffb-model` | `src/factory/skill_factory.rs` | ✓ |  |
-| `factory/SkillPropertiesFactory.java` | `ffb-model` | `src/factory/skill_properties_factory.rs` | ○ | R5.1: no skill-property name lookup |
+| `factory/SkillPropertiesFactory.java` | `ffb-model` | `src/factory/skill_properties_factory.rs` | ~ |  |
 | `factory/SkillUseFactory.java` | `—` | `replaced by SkillUse::for_name (ffb-model model/skill_use.rs)` | — |  |
 | `factory/SoundIdFactory.java` | `ffb-model` | `src/factory/sound_id_factory.rs` | ✓ |  |
 | `factory/SpecialEffectFactory.java` | `—` | `replaced by SpecialEffect::for_name (ffb-model model/special_effect.rs)` | — |  |
 | `factory/TeamStatusFactory.java` | `—` | `replaced by TeamStatus::from_name / from_id (ffb-model enums/team.rs)` | — |  |
-| `factory/TemporaryStatModifierFactory.java` | `ffb-model` | `src/factory/temporary_stat_modifier_factory.rs` | ○ | R5.1: no TemporaryStatModifier name lookup |
+| `factory/TemporaryStatModifierFactory.java` | `ffb-model` | `src/factory/temporary_stat_modifier_factory.rs` | ~ |  |
 | `factory/TurnModeFactory.java` | `—` | `replaced by TurnMode::for_name (ffb-model model/turn_mode.rs)` | — |  |
 | `factory/WeatherFactory.java` | `ffb-model` | `src/factory/weather_factory.rs` | ✓ |  |
 
@@ -529,7 +529,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `model/GameRules.java` | `ffb-model` | `src/model/game_rules.rs` | ✓ |  |
 | `model/InducementSet.java` | `ffb-model` | `src/model/inducement_set.rs` | ✓ |  |
 | `model/InjuryTypeConstants.java` | `ffb-model` | `src/model/injury_type_constants.rs` | ✓ |  |
-| `model/ISkillBehaviour.java` | `ffb-model` | `src/model/i_skill_behaviour.rs` | ○ | R4.3: Rust dispatches behaviours through skill_behaviour/dispatch.rs, no common interface |
+| `model/ISkillBehaviour.java` | `—` | `replaced by its three methods on ffb-engine model/skill_behaviour.rs SkillBehaviour; its one common-code caller (RosterPlayer.applyPlayerModifiersFromBehaviours) is skill_behaviour/registry.rs apply_player_modifiers_from_behaviours (behaviours sit above the model in the crate order)` | — |  |
 | `model/Keyword.java` | `ffb-model` | `src/model/keyword.rs` | ✓ |  |
 | `model/KickTeamMateRange.java` | `ffb-model` | `src/model/kick_team_mate_range.rs` | ✓ |  |
 | `model/Player.java` | `ffb-model` | `src/model/player.rs` | ✓ |  |
@@ -1562,8 +1562,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
 | `xml/IXmlReadable.java` | `ffb-model` | `src/xml/i_xml_readable.rs` | ~ |  |
-| `xml/IXmlSerializable.java` | `ffb-model` | `src/xml/i_xml_serializable.rs` | ○ | R5.4 / R5.6: the readable half exists (xml/i_xml_readable.rs), the writeable half does not |
-| `xml/IXmlWriteable.java` | `ffb-model` | `src/xml/i_xml_writeable.rs` | ○ | R5.4 / R5.6: Rust reads roster and team XML (IXmlReadable) but writes none |
+| `xml/IXmlSerializable.java` | `ffb-model` | `src/xml/i_xml_serializable.rs` | ~ |  |
+| `xml/IXmlWriteable.java` | `ffb-model` | `src/xml/i_xml_writeable.rs` | ~ |  |
 | `xml/UtilXml.java` | `ffb-model` | `src/xml/util_xml.rs` | ~ |  |
 | `xml/XmlHandler.java` | `ffb-model` | `src/xml/xml_handler.rs` | ~ |  |
 

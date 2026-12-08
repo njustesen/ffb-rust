@@ -9,4 +9,5 @@ pub mod net_command_factory;
 pub mod net_command_id;
 pub mod net_command_log;
 pub mod server_status;
+pub mod server_status_factory;
 pub mod socket_change_request;

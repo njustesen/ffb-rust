@@ -12,6 +12,7 @@ pub mod mixed;
 pub mod wording;
 pub mod stats_drawing_modifier;
 pub mod pass_result;
+pub mod pass_result_factory;
 pub mod agility_mechanic;
 pub mod apothecary_mechanic;
 pub mod game_mechanic;

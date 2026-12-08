@@ -129,6 +129,12 @@ REPLACED_BY.update({
     'server/skillbehaviour/bb2025/AbstractPassBehaviour.java': 'the shared StepPass modifier in ffb-engine skill_behaviour/bb2025/pass_behaviour.rs (used by the_ballista_behaviour.rs)',
     # Server classes whose Rust home is another crate or another name (checked 12-08).
     'server/factory/InjuryTypeServerFactory.java': 'injury::make_injury_type (ffb-engine injury.rs)',
+    # R4.6, 12-08: factories ported beside their type in another crate.
+    'factory/PassResultFactory.java': 'ffb-mechanics pass_result_factory.rs (PassResult is a mechanics type)',
+    'factory/ServerStatusFactory.java': 'ffb-protocol server_status_factory.rs (ServerStatus is a protocol type)',
+    'factory/GazeModifierFactory.java': 'ffb-mechanics modifiers/gaze_modifier_factory.rs (beside the gaze modifiers)',
+    'model/ISkillBehaviour.java': 'its three methods on ffb-engine model/skill_behaviour.rs SkillBehaviour; its one common-code caller (RosterPlayer.applyPlayerModifiersFromBehaviours) is skill_behaviour/registry.rs apply_player_modifiers_from_behaviours (behaviours sit above the model in the crate order)',
+    'factory/GenerifiedModifierFactory.java': 'no generic base: each modifier factory carries its findModifiers (ffb-mechanics modifiers/*_modifier_factory.rs)',
     'server/util/UtilServerHttpClient.java': 'trait HttpClient + ReqwestHttpClient, the five methods (ffb-server request/fumbbl/util_fumbbl_request.rs)',
     'server/util/UtilServerReplay.java': 'ffb-server util/server_replay.rs (the server owns the replay sessions)',
     'server/util/UtilSkillBehaviours.java': 'skill_behaviour::registry::registry_for (ffb-engine skill_behaviour/registry.rs), the per-edition behaviour registry',
@@ -148,19 +154,7 @@ NOT_NEEDED = {
 # Java classes with no Rust file and no Rust item doing their job yet: the backlog item that owns
 # them (shown in the Driver column of the ○ row).
 OWNED_BY = {
-    'factory/GazeModifierFactory.java': 'R5.1: no name lookup for gaze modifiers',
-    'factory/GenerifiedModifierFactory.java': 'R5.1: base of the modifier factories, no Rust counterpart',
-    'factory/InducementPhaseFactory.java': 'R5.1: no InducementPhase name lookup',
-    'factory/InjuryTypeFactory.java': 'R5.1: no InjuryType name lookup',
-    'factory/PassResultFactory.java': 'R5.1: no PassResult name lookup',
     'factory/ReportFactory.java': 'R5.1: report decoding by id',
-    'factory/ReRolledActionFactory.java': 'R5.1: ReRolledAction is built from its name (ReRolledAction::new)',
-    'factory/ServerStatusFactory.java': 'R5.1: no ServerStatus name lookup',
-    'factory/SkillPropertiesFactory.java': 'R5.1: no skill-property name lookup',
-    'factory/TemporaryStatModifierFactory.java': 'R5.1: no TemporaryStatModifier name lookup',
-    'model/ISkillBehaviour.java': 'R4.3: Rust dispatches behaviours through skill_behaviour/dispatch.rs, no common interface',
-    'xml/IXmlWriteable.java': 'R5.4 / R5.6: Rust reads roster and team XML (IXmlReadable) but writes none',
-    'xml/IXmlSerializable.java': 'R5.4 / R5.6: the readable half exists (xml/i_xml_readable.rs), the writeable half does not',
 }
 
 

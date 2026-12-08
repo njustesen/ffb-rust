@@ -1525,6 +1525,22 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     generator's REPLACED_BY (now applied to every module). Tracker ○ 171 -> 137; what is left: 125
     GUI client classes, 9 ffb-common factories owned by R5.1, ISkillBehaviour (R4.3) and the two
     XML-writeable interfaces (R5.4 / R5.6).
+  - [x] **R4.6f The last non-GUI ○ rows** (12-08 night): the nine ffb-common factories ported
+    with tests from the Java -- InducementPhaseFactory (case-insensitive + the old name,
+    getDescription), ReRolledActionFactory (forName, forSkill by name or class),
+    SkillPropertiesFactory (the 223 ISkillProperty fields of NamedProperties.java by display
+    name, generated; the PassingProperty field left out as Java's type filter does; a test
+    checks each has its Rust constant), TemporaryStatModifierFactory (on the model's existing
+    decoder), InjuryTypeFactory (the 47 InjuryTypeConstants, generated), and beside their types
+    PassResultFactory (ffb-mechanics), ServerStatusFactory (ffb-protocol), GazeModifierFactory
+    (ffb-mechanics, with GenerifiedModifierFactory's findModifiers for gaze); IXmlWriteable /
+    IXmlSerializable as traits over `util_xml::XmlWriter` (moved from FumbblResult, which now
+    implements IXmlWriteable); ISkillBehaviour recorded as replaced (its methods on the engine's
+    SkillBehaviour, its caller in registry.rs). Tracker ○ outside the GUI: 0 (missing 137 ->
+    125, all GUI client classes). Workspace green.
+  - [ ] **R4.6g The "~" review**: 449 rows have a Rust file not yet marked ✓ (439 outside the
+    GUI); each is read against its Java class and marked ✓ by hand, or fixed. Day-sized in
+    batches by package.
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping

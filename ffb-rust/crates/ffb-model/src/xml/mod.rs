@@ -1,7 +1,9 @@
-/// 1:1 translation of the read-side of com.fumbbl.ffb.xml (the standalone-server's
-/// disk roster/team XML pipeline). The write side (`IXmlSerializable`/`addToXml`) is
-/// out of scope — nothing in this crate needs to produce this XML format.
+/// 1:1 translation of com.fumbbl.ffb.xml: reading (the standalone-server's disk roster / team
+/// XML) and writing (`IXmlWriteable` over `util_xml::XmlWriter`, used by the FUMBBL result
+/// upload).
 pub mod i_xml_readable;
+pub mod i_xml_serializable;
+pub mod i_xml_writeable;
 pub mod util_xml;
 pub mod xml_handler;
 

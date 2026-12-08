@@ -20,6 +20,7 @@ pub mod dodge_modifier_factory;
 pub mod gaze_modifier;
 pub mod gaze_modifier_context;
 pub mod gaze_modifier_collection;
+pub mod gaze_modifier_factory;
 pub mod go_for_it_context;
 pub mod go_for_it_modifier;
 pub mod go_for_it_modifier_collection;
