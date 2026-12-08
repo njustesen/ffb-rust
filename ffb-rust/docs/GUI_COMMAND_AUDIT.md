@@ -57,6 +57,18 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
    Catch of the Day, Zoat auto-gaze, Putrid Regurgitation, Shot to Nothing, the Incorporeal
    toggle. The engine has a folded `PlayerActionChoice` for each; the bridge emits none.
    `StepSelectBlitzTarget` lacks the same arms plus `CLIENT_CONFIRM`.
+   **Fixed 2026-12-08 (parking StepInitSelecting for the GUI, unit tests; not played through the
+   GUI yet):** while bb2025 StepInitSelecting waits, the bridge turns a GUI CLIENT_ACTING_PLAYER
+   for MOVE, BLOCK, FOUL(_MOVE), PASS(_MOVE), HAND_OVER(_MOVE), GAZE(_MOVE) or PUNT_MOVE into
+   `Action::DeclarePlayer` (`gui_declaration`): Java :107-142 then the no-dispatch tail
+   :479-486 (`prepareStandingUp`, park). The follow-up command dispatches in the same step: the
+   existing CLIENT_MOVE / CLIENT_PASS / CLIENT_HAND_OVER / CLIENT_USE_SKILL (the specials,
+   :347-416) arms, and new arms for CLIENT_FOUL (:218-227), CLIENT_GAZE (:247-254), CLIENT_BLOCK
+   with its flags (:229-246) and CLIENT_USE_TEAM_MATES_WISDOM (:425-428, `Action::UseTeamMatesWisdom`,
+   decoded). forceDispatch actions, the target-opening BLITZ_MOVE, stand-up / remove-confusion and
+   the specials with an engine choice of their own keep their folded declaration; the agents'
+   path is unchanged (smoke + flow gate 55/55). Left: `StepSelectBlitzTarget`'s arms, and
+   playing it through the GUI (R5.10).
 6. **Dropped although a BB2025 step waits:** `CLIENT_THROW_KEG` (and the `THROW_KEG` declaration
    deselects at once), `CLIENT_USE_FUMBLEROOSKIE`, `CLIENT_USE_TEAM_MATES_WISDOM`,
    `CLIENT_SET/UNSET_BLOCK_TARGET_SELECTION`, `CLIENT_WIZARD_SPELL` with a null spell (cancel),

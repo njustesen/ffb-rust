@@ -189,16 +189,80 @@ impl StepInitSelecting {
     /// GOTO_LABEL(goto=NEXT, alternate=END_SELECTING) skip the negatraits already rolled on the
     /// first pass (goblin seed 1 i=47 rolled Bone Head / Really Stupid twice without it).
     fn client_block(&mut self, defender_id: String, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.client_block_with([false; 5], defender_id, game, rng)
+    }
+
+    /// Java CLIENT_BLOCK (bb2025 :229-246) with the command's five flags, in Java's order:
+    /// usingStab, usingChainsaw, usingVomit, usingBreatheFire, usingChomp.
+    fn client_block_with(&mut self, flags: [bool; 5], defender_id: String, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let blitz = game.field_model.target_selection_state.is_some();
         self.dispatch_player_action = Some(if blitz { PlayerAction::Blitz } else { PlayerAction::Block });
         self.execute_step(game, rng)
             .publish(StepParameter::BlockDefenderId(defender_id))
-            .publish(StepParameter::UsingStab(false))
-            .publish(StepParameter::UsingChainsaw(false))
-            .publish(StepParameter::UsingVomit(false))
-            .publish(StepParameter::UsingBreatheFire(false))
-            .publish(StepParameter::UsingChomp(false))
+            .publish(StepParameter::UsingStab(flags[0]))
+            .publish(StepParameter::UsingChainsaw(flags[1]))
+            .publish(StepParameter::UsingVomit(flags[2]))
+            .publish(StepParameter::UsingBreatheFire(flags[3]))
+            .publish(StepParameter::UsingChomp(flags[4]))
             .publish(StepParameter::UseAlternateLabel(true))
+    }
+
+    /// Java bb2025 StepInitSelecting CLIENT_ACTING_PLAYER (:107-142) as a GUI coach sends it: the
+    /// declaration alone. Then `executeStep` (:454-487): with no dispatch it runs
+    /// `prepareStandingUp()` and parks, except REMOVE_CONFUSION / STAND_UP / STAND_UP_BLITZ, which
+    /// go on to the next step. The concrete command that follows (CLIENT_MOVE, CLIENT_BLOCK,
+    /// CLIENT_FOUL, CLIENT_PASS, CLIENT_HAND_OVER, CLIENT_GAZE, CLIENT_USE_SKILL,
+    /// CLIENT_USE_TEAM_MATES_WISDOM, ...) reaches this step and dispatches through its own arm.
+    /// The agents' folded `ActivatePlayer` is not touched by this.
+    fn declare_player(&mut self, player_id: &str, pa: PlayerAction, jumping: bool,
+                      game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // :111-112 the selection gate, else SKIP_STEP.
+        let selectable = game.is_active_team_player(player_id)
+            && game.field_model.player_state(player_id).map_or(false, |ps| ps.is_active());
+        if !selectable {
+            return self.skip_inactive_selection(game);
+        }
+        // :119-121
+        if pa.is_standing_up() {
+            game.acting_player.standing_up = true;
+        }
+        // :122-130 PassState: a bomb declaration names the bombardier (ALL_YOU_CAN_EAT throws
+        // two), anything else resets it.
+        if pa.is_bomb() {
+            game.original_bombardier = Some(player_id.to_string());
+            if pa == PlayerAction::AllYouCanEat {
+                game.throw_two_bombs = Some(true);
+            }
+        } else {
+            game.original_bombardier = None;
+            game.throw_two_bombs = None;
+        }
+        // :132-135
+        self.force_goto_on_dispatch = pa.force_dispatch();
+        if self.force_goto_on_dispatch {
+            self.dispatch_player_action = Some(pa);
+        }
+        // :137-138
+        util_server_steps::change_player_action(game, player_id, pa, jumping);
+        game.defender_id = None;
+        // :141
+        Self::check_for_staller(game);
+        // :142 EXECUTE_STEP
+        if self.dispatch_player_action.is_some() {
+            return self.execute_step(game, rng);
+        }
+        // :479-486 no dispatch: prepareStandingUp() (:489-512), NEXT_STEP only for these three.
+        if pa == PlayerAction::Blitz || pa == PlayerAction::BlitzMove || pa == PlayerAction::KickEmBlitz
+            || pa.is_block_action() || pa == PlayerAction::MultipleBlock
+        {
+            crate::util::server_util_block::ServerUtilBlock::update_dice_decorations(game);
+        }
+        Self::apply_moving_activation_updates(game, player_id, pa);
+        if matches!(pa, PlayerAction::RemoveConfusion | PlayerAction::StandUp | PlayerAction::StandUpBlitz) {
+            return StepOutcome::next();
+        }
+        let eligible = crate::legal_actions::eligible_players_for_activation(game);
+        StepOutcome::cont().with_prompt(AgentPrompt::ActivatePlayer { eligible_players: eligible })
     }
 
     /// Java's SKIP_STEP for a CLIENT_ACTING_PLAYER naming a player that cannot be selected (not on
@@ -399,6 +463,54 @@ impl StepInitSelecting {
         match action {
             Action::Block { defender_id } => {
                 return self.client_block(defender_id.clone(), game, rng);
+            }
+            // Java CLIENT_BLOCK (:229-246) with a block-kind flag, as the GUI sends it for a
+            // parked player (`Action::DeclarePlayer`).
+            Action::BlockKind { defender_id, using_stab, using_chainsaw, using_vomit, using_breathe_fire, using_chomp } => {
+                return self.client_block_with(
+                    [*using_stab, *using_chainsaw, *using_vomit, *using_breathe_fire, *using_chomp],
+                    defender_id.clone(), game, rng);
+            }
+            Action::DeclarePlayer { player_id, player_action, jumping } => {
+                return self.declare_player(player_id, *player_action, *jumping, game, rng);
+            }
+            // Java CLIENT_USE_TEAM_MATES_WISDOM (:425-428): dispatch WISDOM_OF_THE_WHITE_DWARF,
+            // forceGotoOnDispatch, EXECUTE_STEP. The declared action is not changed.
+            Action::UseTeamMatesWisdom => {
+                self.dispatch_player_action = Some(PlayerAction::WisdomOfTheWhiteDwarf);
+                self.force_goto_on_dispatch = true;
+                return self.execute_step(game, rng);
+            }
+            // Java CLIENT_FOUL (:218-227): with an acting player and the foul unused this turn (or
+            // an allowsAdditionalFoul player), publish FOUL_DEFENDER_ID and USING_CHAINSAW, change
+            // the action to FOUL and dispatch it. Reached by a GUI coach's parked player.
+            Action::Foul { target_id } | Action::FoulWithChainsaw { target_id } => {
+                let chainsaw = matches!(action, Action::FoulWithChainsaw { .. });
+                let Some(pid) = game.acting_player.player_id.clone() else {
+                    return self.skip_inactive_selection(game);
+                };
+                let foul_used = if game.home_playing { game.turn_data_home.foul_used } else { game.turn_data_away.foul_used };
+                let additional = game.player(&pid)
+                    .map_or(false, |p| p.has_skill_property(NamedProperties::ALLOWS_ADDITIONAL_FOUL));
+                if foul_used && !additional {
+                    return self.skip_inactive_selection(game);
+                }
+                util_server_steps::change_player_action(game, &pid, PlayerAction::Foul, false);
+                self.dispatch_player_action = Some(PlayerAction::Foul);
+                return self.execute_step(game, rng)
+                    .publish(StepParameter::FoulDefenderId(target_id.clone()))
+                    .publish(StepParameter::UsingChainsaw(chainsaw));
+            }
+            // Java CLIENT_GAZE (:247-254): publish GAZE_VICTIM_ID, change the action to GAZE and
+            // dispatch it. Reached by a GUI coach's parked player.
+            Action::HypnoticGaze { target_id } => {
+                let Some(pid) = game.acting_player.player_id.clone() else {
+                    return self.skip_inactive_selection(game);
+                };
+                util_server_steps::change_player_action(game, &pid, PlayerAction::Gaze, false);
+                self.dispatch_player_action = Some(PlayerAction::Gaze);
+                return self.execute_step(game, rng)
+                    .publish(StepParameter::GazeVictimId(Some(target_id.clone())));
             }
             Action::EndTurn => {
                 self.end_turn = true;
@@ -2664,6 +2776,128 @@ mod tests {
             "{:?}", out.published);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::TargetPlayerId(Some(t)) if t == "away_1")),
             "{:?}", out.published);
+    }
+
+    /// A GUI declaration on p1 at (10,7); returns the step parked after it.
+    fn declared(pa: PlayerAction) -> (Game, StepInitSelecting, StepOutcome) {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(10, 7));
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::DeclarePlayer {
+            player_id: "p1".into(), player_action: pa, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        (game, step, out)
+    }
+
+    fn dispatches(out: &StepOutcome, pa: PlayerAction) -> bool {
+        out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(a)) if *a == pa))
+    }
+
+    /// GUI audit item 5. Java bb2025 StepInitSelecting CLIENT_ACTING_PLAYER (:107-142) changes the
+    /// action and dispatches nothing for an action that is not forceDispatch; executeStep
+    /// (:479-486) then parks. Every declaration the GUI parks behaves this way, PASS and
+    /// HAND_OVER included (the folded form with no receiver ends the action instead).
+    #[test]
+    fn a_gui_declaration_parks_without_dispatching() {
+        for pa in [PlayerAction::Move, PlayerAction::Block, PlayerAction::Foul, PlayerAction::FoulMove,
+                   PlayerAction::Pass, PlayerAction::PassMove, PlayerAction::HandOver,
+                   PlayerAction::HandOverMove, PlayerAction::Gaze, PlayerAction::GazeMove,
+                   PlayerAction::PuntMove] {
+            let (game, step, out) = declared(pa);
+            assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"), "{pa:?}");
+            assert_eq!(game.acting_player.player_action, Some(pa), "{pa:?}");
+            assert_eq!(step.dispatch_player_action, None, "{pa:?}");
+            assert!(out.published.is_empty(), "{pa:?}: {:?}", out.published);
+            assert!(matches!(out.prompt, Some(AgentPrompt::ActivatePlayer { .. })), "{pa:?} parks");
+        }
+    }
+
+    /// Java :132-135: a forceDispatch declaration (PUNT, FORGO, FURIOUS_OUTBURST) dispatches itself.
+    #[test]
+    fn a_force_dispatch_declaration_dispatches_at_once() {
+        let (game, step, out) = declared(PlayerAction::Punt);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Punt));
+        assert_eq!(step.dispatch_player_action, Some(PlayerAction::Punt));
+        assert!(dispatches(&out, PlayerAction::Punt), "{:?}", out.published);
+    }
+
+    /// Java :195-205: CLIENT_MOVE dispatches MOVE for the parked player and leaves a *_MOVE
+    /// declaration as it is.
+    #[test]
+    fn a_parked_declaration_dispatches_move_on_the_move_command() {
+        use ffb_model::types::FieldCoordinate;
+        let (mut game, mut step, _) = declared(PlayerAction::PassMove);
+        let out = step.handle_command(&Action::Move { path: vec![FieldCoordinate::new(11, 7)] },
+            &mut game, &mut GameRng::new(0));
+        assert!(dispatches(&out, PlayerAction::Move), "{:?}", out.published);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::PassMove));
+    }
+
+    /// Java :347-378: the declare-then-use-skill specials. A parked MOVE followed by
+    /// CLIENT_USE_SKILL(Treacherous, canStabTeamMateForBall) dispatches TREACHEROUS.
+    #[test]
+    fn a_parked_declaration_takes_a_special_skill() {
+        use ffb_model::enums::SkillId;
+        let (mut game, mut step, _) = declared(PlayerAction::Move);
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Treacherous, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        assert!(dispatches(&out, PlayerAction::Treacherous), "{:?}", out.published);
+    }
+
+    /// Java :425-428: CLIENT_USE_TEAM_MATES_WISDOM dispatches WISDOM_OF_THE_WHITE_DWARF with
+    /// forceGotoOnDispatch and does not change the declared action (here BLOCK).
+    #[test]
+    fn team_mates_wisdom_dispatches_from_a_parked_declaration() {
+        let (mut game, mut step, _) = declared(PlayerAction::Block);
+        let out = step.handle_command(&Action::UseTeamMatesWisdom, &mut game, &mut GameRng::new(0));
+        assert!(dispatches(&out, PlayerAction::WisdomOfTheWhiteDwarf), "{:?}", out.published);
+        assert!(step.force_goto_on_dispatch);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Block));
+    }
+
+    /// Java :218-227: CLIENT_FOUL publishes FOUL_DEFENDER_ID and USING_CHAINSAW and dispatches
+    /// FOUL; with the team's foul already used (and no allowsAdditionalFoul) it is ignored.
+    #[test]
+    fn a_parked_foul_takes_the_foul_command_once_per_turn() {
+        let (mut game, mut step, _) = declared(PlayerAction::FoulMove);
+        let out = step.handle_command(&Action::FoulWithChainsaw { target_id: "a1".into() },
+            &mut game, &mut GameRng::new(0));
+        assert!(dispatches(&out, PlayerAction::Foul), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::FoulDefenderId(d) if d == "a1")));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(true))));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Foul));
+
+        let (mut game, mut step, _) = declared(PlayerAction::Foul);
+        game.turn_data_home.foul_used = true;
+        let out = step.handle_command(&Action::Foul { target_id: "a1".into() }, &mut game, &mut GameRng::new(0));
+        assert!(!dispatches(&out, PlayerAction::Foul), "{:?}", out.published);
+        assert_eq!(step.dispatch_player_action, None);
+    }
+
+    /// Java :247-254: CLIENT_GAZE publishes GAZE_VICTIM_ID, changes the action to GAZE, dispatches.
+    #[test]
+    fn a_parked_gaze_takes_the_gaze_command() {
+        let (mut game, mut step, _) = declared(PlayerAction::GazeMove);
+        let out = step.handle_command(&Action::HypnoticGaze { target_id: "a1".into() },
+            &mut game, &mut GameRng::new(0));
+        assert!(dispatches(&out, PlayerAction::Gaze), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::GazeVictimId(Some(d)) if d == "a1")));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Gaze));
+    }
+
+    /// Java :229-246: CLIENT_BLOCK carries its five flags into the dispatch.
+    #[test]
+    fn a_parked_block_carries_the_block_kind_flags() {
+        let (mut game, mut step, _) = declared(PlayerAction::Block);
+        let out = step.handle_command(&Action::BlockKind {
+            defender_id: "a1".into(), using_stab: false, using_chainsaw: false,
+            using_vomit: true, using_breathe_fire: false, using_chomp: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(dispatches(&out, PlayerAction::Block), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingVomit(true))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingStab(false))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "a1")));
     }
 
     /// The SHOT_TO_NOTHING declaration is the client's ActingPlayer(PASS_MOVE) +

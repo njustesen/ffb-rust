@@ -943,7 +943,9 @@ impl ServerCommandHandlerFactory {
             log::debug!("game {game_id}: end turn for {end_turn_mode:?} ignored (StepInitSelecting)");
             return;
         }
-        let action = match acting_player_change(acting_player_command, waiting_step) {
+        let no_target_selected = gs.get_game().is_some_and(|g| g.field_model.target_selection_state.is_none());
+        let declaration = gui_declaration(acting_player_command.clone(), waiting_step, no_target_selected);
+        let action = match declaration.or_else(|| acting_player_change(acting_player_command, waiting_step)) {
             Some(a) => a,
             None => match decoded {
                 Ok(a) => a,
@@ -1390,6 +1392,32 @@ pub fn blitz_declaration(action: Action, blitz_move: bool, no_target_selected: b
     }
 }
 
+/// GUI audit item 5. Java bb2025 `StepInitSelecting` :107-142 PARKS a declared player and takes
+/// the concrete command that follows (CLIENT_MOVE, CLIENT_BLOCK, CLIENT_USE_SKILL for the
+/// declare-then-use specials, CLIENT_USE_TEAM_MATES_WISDOM, ...) in the same step. While that
+/// step waits, a CLIENT_ACTING_PLAYER naming one of the declarations below is the declaration
+/// alone (`Action::DeclarePlayer`); the rest keep their folded engine declaration (the
+/// forceDispatch actions, a BLITZ_MOVE that opens the target selection (:114), the stand-up and
+/// remove-confusion activations, and the special actions with an engine choice of their own).
+pub fn gui_declaration(
+    command: Option<(String, ffb_model::enums::PlayerAction, bool)>,
+    waiting_step: Option<ffb_engine::step::StepId>,
+    no_target_selected: bool,
+) -> Option<Action> {
+    use ffb_model::enums::PlayerAction as PA;
+    if waiting_step != Some(ffb_engine::step::StepId::InitSelecting) {
+        return None;
+    }
+    let (player_id, player_action, jumping) = command?;
+    if player_action == PA::BlitzMove && no_target_selected {
+        return None;
+    }
+    let parks = matches!(player_action,
+        PA::Move | PA::Block | PA::Foul | PA::FoulMove | PA::Pass | PA::PassMove
+        | PA::HandOver | PA::HandOverMove | PA::Gaze | PA::GazeMove | PA::PuntMove);
+    parks.then(|| Action::DeclarePlayer { player_id, player_action, jumping })
+}
+
 /// Java bb2025 `StepInitMoving` :239-258: while that step waits, CLIENT_ACTING_PLAYER with a
 /// player id is `changePlayerAction(id, action, isJumping())`, not a new activation. `command`
 /// is the wire command's (playerId, playerAction, jumping); `None` leaves the decoded action.
@@ -1673,6 +1701,8 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
         AnyClientCommand::ClientGaze(g) => Ok(Action::HypnoticGaze {
             target_id: g.victim_id.ok_or_else(|| missing("victimId"))?,
         }),
+        // GUI audit item 5: bb2025 StepInitSelecting :425-428, taken by the parked player.
+        AnyClientCommand::ClientUseTeamMatesWisdom(_) => Ok(Action::UseTeamMatesWisdom),
         AnyClientCommand::ClientConfirm(_) => Ok(Action::Acknowledge),
         AnyClientCommand::ClientArgueTheCall(a) => Ok(Action::ArgueTheCall { player_ids: a.player_ids }),
         // Java CLIENT_USE_INDUCEMENT: StepBribes / StepEndTurn read the AVOID_BAN type and the
@@ -2155,6 +2185,30 @@ mod tests {
         assert!(acting_player_change(cmd(), None).is_none());
         // a deselect (no player id) is not a change of action
         assert!(acting_player_change(None, Some(StepId::InitMoving)).is_none());
+    }
+
+    /// GUI audit item 5: while StepInitSelecting waits, a parking declaration (Java :107-142, not
+    /// forceDispatch) is `DeclarePlayer`; forceDispatch actions, a target-opening BLITZ_MOVE (:114)
+    /// and other waiting steps keep their existing routes. CLIENT_USE_TEAM_MATES_WISDOM decodes.
+    #[test]
+    fn a_gui_acting_player_parks_while_init_selecting_waits() {
+        use ffb_engine::step::StepId;
+        use ffb_model::enums::PlayerAction;
+        let cmd = |pa| Some(("p".to_string(), pa, false));
+        for pa in [PlayerAction::Move, PlayerAction::Block, PlayerAction::Pass, PlayerAction::HandOver,
+                   PlayerAction::FoulMove, PlayerAction::GazeMove, PlayerAction::PuntMove] {
+            assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true),
+                Some(Action::DeclarePlayer { ref player_id, player_action, jumping: false })
+                    if player_id == "p" && player_action == pa), "{pa:?}");
+        }
+        assert!(gui_declaration(cmd(PlayerAction::Punt), Some(StepId::InitSelecting), true).is_none());
+        assert!(gui_declaration(cmd(PlayerAction::BlitzMove), Some(StepId::InitSelecting), true).is_none());
+        assert!(gui_declaration(cmd(PlayerAction::StandUp), Some(StepId::InitSelecting), true).is_none());
+        assert!(gui_declaration(cmd(PlayerAction::Move), Some(StepId::InitMoving), true).is_none());
+        assert!(gui_declaration(None, Some(StepId::InitSelecting), true).is_none());
+        let wisdom = decode(
+            serde_json::json!({"netCommandId": "clientUseTeamMatesWisdom"}), TeamSide::Home);
+        assert!(matches!(wisdom, Ok(Action::UseTeamMatesWisdom)), "{wisdom:?}");
     }
 
     #[test]

@@ -64,6 +64,15 @@ pub enum Action {
     /// `UtilServerSteps.changePlayerAction(this, id, action, isJumping())`. The GUI's Jump,
     /// Gaze, Punt, Pass / Hand-over / Throw Team-Mate toggles and the way back to `*_MOVE`.
     ChangePlayerAction { player_id: PlayerId, player_action: ffb_model::enums::PlayerAction, jumping: bool },
+    /// Java `ClientCommandActingPlayer(playerId, playerAction, jumping)` from a GUI coach while
+    /// `StepInitSelecting` waits: the declaration ALONE (bb2025 StepInitSelecting :107-142). The
+    /// action changes, nothing dispatches (unless `forceDispatch`), and the step parks until the
+    /// concrete command (CLIENT_MOVE, CLIENT_BLOCK, CLIENT_USE_SKILL, ...) arrives. Emitted by
+    /// the server bridge only; the agents send the folded `ActivatePlayer`.
+    DeclarePlayer { player_id: PlayerId, player_action: ffb_model::enums::PlayerAction, jumping: bool },
+    /// Java `ClientCommandUseTeamMatesWisdom` (bb2025 StepInitSelecting :425-428): dispatch
+    /// WISDOM_OF_THE_WHITE_DWARF for the parked player. Emitted by the server bridge only.
+    UseTeamMatesWisdom,
 
     // ── Block ────────────────────────────────────────────────────────────────
     /// Declare a block against a target.

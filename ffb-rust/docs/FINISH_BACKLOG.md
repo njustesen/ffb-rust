@@ -1635,6 +1635,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Hand-over, Punt, Keg and multi-block modules, i.e. while the player is parked in
     StepInitSelecting in Java but already dispatched in Rust: that half is item 5's parking
     question (GUI_COMMAND_AUDIT, "a decision of design").
+    **12-08 evening, done in code:** a parking StepInitSelecting for the GUI coach
+    (`Action::DeclarePlayer`, bridge `gui_declaration`; new arms CLIENT_FOUL, CLIENT_GAZE,
+    CLIENT_BLOCK flags, CLIENT_USE_TEAM_MATES_WISDOM). 9 step / decode tests from the Java arms;
+    smoke + flow gate 55/55 (agents untouched). Left: StepSelectBlitzTarget's special arms and a
+    GUI play-through (R5.10).
 - [x] **R5.2a Sounds.** The server's model sync sent `"sound": null` always; Java's
   `syncGameModel(step)` sends the step result's sound (141 `setSound` sites in 107 server
   files; the Rust engine had ~15, none reaching the wire). **Infrastructure done 12-05:**
