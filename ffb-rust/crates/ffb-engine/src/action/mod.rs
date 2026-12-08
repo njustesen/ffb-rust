@@ -39,6 +39,11 @@ pub enum Action {
     // ── Movement ────────────────────────────────────────────────────────────
     /// Move the active player along the given path.
     Move { path: Vec<FieldCoordinate> },
+    /// A CLIENT_MOVE that carries `ballAndChainRrSetting`: bb2025 / bb2020 StepInitMoving :172 /
+    /// :169 store it (published to StepMoveBallAndChain), StepInitSelecting :202 / :184 publish
+    /// it as BALL_AND_CHAIN_RE_ROLL_SETTING. Otherwise the move is `Move`. Emitted by the server
+    /// bridge only (a CLIENT_MOVE without the setting stays `Move`); the agents never send it.
+    MoveWithBallAndChainRr { path: Vec<FieldCoordinate>, setting: String },
     /// Java `ClientCommandBlitzMove` (CLIENT_BLITZ_MOVE): the move of a blitzer, which Java
     /// dispatches as BLITZ_MOVE where a CLIENT_MOVE dispatches MOVE (bb2016
     /// StepInitSelecting.java:132-141, bb2020 :189-198, bb2025 :207-216). The path may be empty:

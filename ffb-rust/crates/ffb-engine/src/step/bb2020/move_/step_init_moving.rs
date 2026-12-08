@@ -89,6 +89,14 @@ impl Step for StepInitMoving {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java bb2020 CLIENT_MOVE :169 `ballAndChainRrSetting = moveCommand.getBallAndChainRrSetting()`,
+        // then the ordinary move.
+        if let Action::MoveWithBallAndChainRr { path, setting } = action {
+            if !path.is_empty() {
+                self.ball_and_chain_rr_setting = Some(setting.clone());
+            }
+            return self.handle_command(&Action::Move { path: path.clone() }, game, rng);
+        }
         let player_action = game.acting_player.player_action;
         let has_blocked = game.acting_player.has_blocked;
         let has_fouled = game.acting_player.has_fouled;

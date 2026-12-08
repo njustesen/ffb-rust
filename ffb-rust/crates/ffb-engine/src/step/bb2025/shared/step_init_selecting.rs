@@ -831,6 +831,11 @@ impl StepInitSelecting {
             // heuristic's `sendConcreteAction` does exactly that); nothing else sends
             // `Action::Move` to this step. Mirrors the bb2016 twin's CLIENT_MOVE arm
             // (`step/bb2016/move_/step_init_selecting.rs:111`).
+            // Java :202: the same CLIENT_MOVE also publishes BALL_AND_CHAIN_RE_ROLL_SETTING.
+            Action::MoveWithBallAndChainRr { path, setting } if !path.is_empty() => {
+                return self.handle_command(&Action::Move { path: path.clone() }, game, rng)
+                    .publish(StepParameter::BallAndChainRrSetting(Some(setting.clone())));
+            }
             Action::Move { path } if !path.is_empty() => {
                 let from = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
@@ -1828,6 +1833,15 @@ mod tests {
             "Java publishes MOVE_START = fetchFromSquare(command)");
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::PassMove),
             "the CLIENT_MOVE arm never rewrites the acting player's declared action");
+
+        // Java :202: a CLIENT_MOVE carrying ballAndChainRrSetting also publishes it.
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(
+            &Action::MoveWithBallAndChainRr { path: vec![dest], setting: "NEVER".into() },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(step.dispatch_player_action, Some(PlayerAction::Move));
+        assert!(out.published.iter().any(|p| matches!(p,
+            StepParameter::BallAndChainRrSetting(Some(s)) if s == "NEVER")), "{:?}", out.published);
     }
 
     /// The activation pre-stand writes MOVING, not STANDING. Java's `changeActingPlayer` puts the

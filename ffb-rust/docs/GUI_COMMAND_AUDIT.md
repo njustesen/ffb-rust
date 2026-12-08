@@ -106,7 +106,12 @@ anything else is a bridge that replays or rewinds an activation. Owner: R5.2.
     (Java bb2020 / bb2025 StepInitFouling :97 overrides with the command's flag; Rust keeps the
     step parameter; a GUI foul during FOUL_MOVE reaches it through StepInitMoving :192-197
     `dispatchPlayerAction(FOUL)`, so the flag has to follow that path: 34 `Action::Foul` sites),
-    `CLIENT_MOVE.ballAndChainRrSetting`, ~~`CLIENT_USE_SKILL.neverUse`~~ (fixed 2026-12-07:
+    ~~`CLIENT_MOVE.ballAndChainRrSetting`~~ (fixed 2026-12-08: a CLIENT_MOVE that carries it
+    decodes to `Action::MoveWithBallAndChainRr`; bb2025 / bb2020 StepInitMoving store it
+    (:172 / :169) and publish it with the move (:339 / :318), StepInitSelecting publishes
+    BALL_AND_CHAIN_RE_ROLL_SETTING (:202 / :184); a move without it stays `Move`, so a stored
+    setting is not cleared by a later setting-less GUI move as Java's null would; decode + step
+    tests, smoke 15/15), ~~`CLIENT_USE_SKILL.neverUse`~~ (fixed 2026-12-07:
     Java reads it only in bb2020 / bb2025 StepMissedPass for a canReRollHmpScatter skill, so
     a declined Blast It! with neverUse decodes to `Action::UseSkillNeverUse`, which sets
     usingBlastIt false; step + decode tests, smoke 15/15),

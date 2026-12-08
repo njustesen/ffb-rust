@@ -282,6 +282,8 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
         Action::ThrowKegAt { .. } => None,
         // Bridge-only (a decoded CLIENT_FOUL with usingChainsaw); nothing to send from here.
         Action::FoulWithChainsaw { .. } => None,
+        // Bridge-only (a decoded CLIENT_MOVE with ballAndChainRrSetting); nothing to send from here.
+        Action::MoveWithBallAndChainRr { .. } => None,
         Action::CatchOfTheDay => Some(ClientCommand::ClientConfirm(ClientConfirm)),
 
         // Java's ClientCommandSwoop has no ffb-protocol port yet; the parity harness drives the

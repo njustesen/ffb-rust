@@ -88,6 +88,14 @@ impl Step for StepInitMoving {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java CLIENT_MOVE :172 `ballAndChainRrSetting = moveCommand.getBallAndChainRrSetting()`,
+        // then the ordinary move (the server bridge checked isValidMove, so the path is non-empty).
+        if let Action::MoveWithBallAndChainRr { path, setting } = action {
+            if !path.is_empty() {
+                self.ball_and_chain_rr_setting = Some(setting.clone());
+            }
+            return self.handle_command(&Action::Move { path: path.clone() }, game, rng);
+        }
         let player_action = game.acting_player.player_action;
         let has_blocked = game.acting_player.has_blocked;
         let has_fouled = game.acting_player.has_fouled;
@@ -973,6 +981,22 @@ mod tests {
     }
 
     // ── handle_command dispatch tests ────────────────────────────────────────
+
+    /// Java bb2025 StepInitMoving CLIENT_MOVE :172 stores the command's ballAndChainRrSetting and
+    /// executeStep :339 publishes it (to StepMoveBallAndChain) with the move.
+    #[test]
+    fn a_gui_move_carries_its_ball_and_chain_re_roll_setting() {
+        let mut game = make_game();
+        let mut step = StepInitMoving::new("end".into());
+        let action = crate::action::Action::MoveWithBallAndChainRr {
+            path: vec![FieldCoordinate::new(5, 5), FieldCoordinate::new(6, 5)], setting: "ALWAYS".into() };
+        let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        assert_eq!(step.ball_and_chain_rr_setting.as_deref(), Some("ALWAYS"));
+        assert!(out.published.iter().any(|p| matches!(p,
+            StepParameter::BallAndChainRrSetting(Some(s)) if s == "ALWAYS")), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CoordinateTo(_))),
+            "the move itself runs as an ordinary CLIENT_MOVE");
+    }
 
     #[test]
     fn handle_command_move_sets_move_stack_and_executes() {

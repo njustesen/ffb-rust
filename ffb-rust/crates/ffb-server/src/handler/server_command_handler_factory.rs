@@ -1482,7 +1482,13 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
     match cmd {
         AnyClientCommand::ClientEndTurn(_) => Ok(Action::EndTurn),
 
-        AnyClientCommand::ClientMove(c) => Ok(Action::Move { path: c.coordinates_to.into_iter().map(m).collect() }),
+        AnyClientCommand::ClientMove(c) => {
+            let path = c.coordinates_to.into_iter().map(m).collect();
+            Ok(match c.ball_and_chain_rr_setting {
+                Some(setting) => Action::MoveWithBallAndChainRr { path, setting },
+                None => Action::Move { path },
+            })
+        }
         // Java dispatches CLIENT_BLITZ_MOVE as BLITZ_MOVE where CLIENT_MOVE dispatches MOVE
         // (StepInitSelecting, all editions), so the two stay apart (FINISH_BACKLOG R4.2h).
         AnyClientCommand::ClientBlitzMove(c) => Ok(Action::BlitzMove { path: c.coordinates_to.into_iter().map(m).collect() }),
@@ -2333,6 +2339,10 @@ mod tests {
         let mv = serde_json::json!({"netCommandId": "clientMove", "coordinateFrom": [4, 6], "coordinatesTo": [[5, 6]]});
         assert_eq!(d(mv.clone()), Action::Move { path: vec![to] });
         assert_eq!(decode(mv, TeamSide::Away).unwrap(), Action::Move { path: vec![to.transform()] });
+        // ... and with `ballAndChainReRollSetting` (StepInitMoving :172, StepInitSelecting :202).
+        let mv_rr = serde_json::json!({"netCommandId": "clientMove", "coordinateFrom": [4, 6],
+            "coordinatesTo": [[5, 6]], "ballAndChainReRollSetting": "ALWAYS"});
+        assert_eq!(d(mv_rr), Action::MoveWithBallAndChainRr { path: vec![to], setting: "ALWAYS".into() });
         // StepBlockRoll CLIENT_USE_SINGLE_BLOCK_DIE_RE_ROLL: the source and the die.
         assert_eq!(d(serde_json::json!({"netCommandId": "clientUseSingleBlockDieReRoll",
             "reRollSource": "Team Re-roll", "blockDieIndex": 1})),
