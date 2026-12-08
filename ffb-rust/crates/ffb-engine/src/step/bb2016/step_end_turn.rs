@@ -1233,7 +1233,11 @@ impl StepEndTurn {
             if !end_game && game.is_turn_time_enabled() {
                 UtilServerTimer::start_turn_timer(game, now_millis());
             }
-            // Java: updateFumbblGame → stub
+            // Java :418 updateFumbblGame(gameState, fNewHalf, fTouchdown) (:516-524): the server
+            // sends FumbblRequestUpdateGamestate for it in FUMBBL mode (`fumbbl_update_pending`).
+            if !game.testing && (game.turn_mode == TurnMode::Regular || self.new_half || touchdown) {
+                game.fumbbl_update_pending = true;
+            }
             return outcome;
         }
 

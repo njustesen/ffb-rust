@@ -25,6 +25,97 @@ pub struct EndGameTail {
     pub testing: bool,
 }
 
+/// What Java's FumbblRequestUpdateGamestate reads from the game (:35-38), taken when StepEndTurn
+/// raised `fumbbl_update_pending` (its `updateFumbblGame`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FumbblUpdate {
+    pub game_id: i64,
+    pub half: i32,
+    pub turn_nr: i32,
+    pub home_score: i32,
+    pub away_score: i32,
+}
+
+/// Takes (and clears) StepEndTurn's request for a FUMBBL gamestate update; `None` for a test game
+/// (FumbblRequestUpdateGamestate :34 `if (!game.isTesting())`). Called after every command in
+/// every mode, so the flag never outlives its turn; only FUMBBL mode sends it (`run_fumbbl_update`).
+pub fn take_fumbbl_update(game_state: &mut GameState) -> Option<FumbblUpdate> {
+    let game_id = game_state.get_id();
+    let game = game_state.get_game_mut()?;
+    if !std::mem::take(&mut game.fumbbl_update_pending) || game.testing {
+        return None;
+    }
+    // Java `game.getTurnData()`: the turn data of the team now playing.
+    let turn_nr = if game.home_playing { game.turn_data_home.turn_nr } else { game.turn_data_away.turn_nr };
+    Some(FumbblUpdate {
+        game_id, half: game.half, turn_nr,
+        home_score: game.game_result.home.score, away_score: game.game_result.away.score,
+    })
+}
+
+/// Java FumbblRequestUpdateGamestate.process (:31-46): the FUMBBL user's challenge response, the
+/// FUMBBL_GAMESTATE_UPDATE URL bound with (challenge, game id, half, turn, home score, away
+/// score, spectators), and the gamestate answer. `Some(message)` when Java calls
+/// `reportFumbblError` (no answer, or not ok).
+pub fn fumbbl_update_exchange(
+    client: &dyn crate::request::fumbbl::util_fumbbl_request::HttpClient,
+    properties: &std::collections::HashMap<String, String>,
+    update: &FumbblUpdate,
+    spectators: usize,
+) -> Option<String> {
+    use crate::request::fumbbl::util_fumbbl_request::UtilFumbblRequest;
+    use crate::util::server_url_property::ServerUrlProperty;
+    use ffb_engine::i_server_property::IServerProperty as P;
+    let challenge_response = UtilFumbblRequest::get_fumbbl_auth_challenge_response_for_fumbbl_user(
+        client, &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(properties),
+        properties.get(P::FUMBBL_USER).map(String::as_str).unwrap_or(""),
+        properties.get(P::FUMBBL_PASSWORD).map(String::as_str).unwrap_or(""))
+        .ok().flatten().unwrap_or_default();
+    let state = crate::request::fumbbl::fumbbl_request_update_gamestate::FumbblRequestUpdateGamestate::new().process(
+        client, &ServerUrlProperty::FUMBBL_GAMESTATE_UPDATE.url(properties), &challenge_response,
+        &update.game_id.to_string(), &update.half.to_string(), &update.turn_nr.to_string(),
+        &update.home_score.to_string(), &update.away_score.to_string(), &spectators.to_string(),
+    ).ok().flatten();
+    match &state {
+        Some(s) if s.is_ok() => None,
+        _ => Some(UtilFumbblRequest::report_fumbbl_error(state.as_ref())),
+    }
+}
+
+/// Sends the update in FUMBBL mode (Java's `server.getMode() == FUMBBL` gate in updateFumbblGame);
+/// a failure is UtilFumbblRequest.reportFumbblError (:121-134): an ERROR line and a FUMBBL_ERROR
+/// status to every session of the game.
+pub async fn run_fumbbl_update(
+    update: FumbblUpdate,
+    game_cache: &Mutex<crate::game_cache::GameCache>,
+    session_manager: &Mutex<SessionManager>,
+) {
+    let (fumbbl, properties, debug_log) = {
+        let cache = game_cache.lock().unwrap();
+        (cache.mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl), cache.properties(), cache.debug_log())
+    };
+    if !fumbbl {
+        return;
+    }
+    let spectators = session_manager.lock().unwrap().get_sessions_of_spectators(update.game_id).len();
+    let game_id = update.game_id;
+    let error = tokio::task::spawn_blocking(move || {
+        let client = crate::request::fumbbl::util_fumbbl_request::ReqwestHttpClient::new();
+        fumbbl_update_exchange(&client, &properties, &update, spectators)
+    }).await.ok().flatten();
+    if let Some(message) = error {
+        if let Some(log) = debug_log {
+            log.log(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, game_id, &message);
+        }
+        let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
+            ffb_model::enums::ServerStatus::FumbblError, message);
+        let sm = session_manager.lock().unwrap();
+        for session in sm.get_sessions_for_game_id(game_id) {
+            sm.send_to(session, &status.to_json_value().to_string());
+        }
+    }
+}
+
 /// Java StepEndGame :50-65 runs once, when the game first finishes: the finished game state
 /// for the DB, and (not testing) the replay backup. The engine sets `finished` and the status;
 /// the server takes the rest here, once per game, under the cache lock.
@@ -732,6 +823,38 @@ mod tests {
         let cache = Mutex::new(crate::game_cache::GameCache::new());
         run_end_game_tail(tail, &cache, &crate::db::db_connection_manager::DbConnectionManager::new(),
             &Mutex::new(SessionManager::new())).await;
+    }
+
+    /// R5.6d. Java FumbblRequestUpdateGamestate (:31-46): the flag StepEndTurn raised is taken
+    /// once with the half, the playing team's turn and the score; a `<result>ok` answer is fine,
+    /// anything else is a FUMBBL error with the answer's description (UtilFumbblRequest :121-134).
+    #[test]
+    fn the_fumbbl_gamestate_update_is_taken_once_and_reads_the_answer() {
+        use crate::request::fumbbl::util_fumbbl_request::MockHttpClient;
+        let mut gs = GameState::new(9);
+        gs.start_game(ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        gs.get_game_mut().unwrap().fumbbl_update_pending = false;
+        assert_eq!(take_fumbbl_update(&mut gs), None, "nothing asked");
+        {
+            let game = gs.get_game_mut().unwrap();
+            game.fumbbl_update_pending = true;
+            game.half = 2;
+            game.home_playing = false;
+            game.turn_data_away.turn_nr = 5;
+            game.game_result.home.score = 1;
+            game.game_result.away.score = 2;
+        }
+        let update = take_fumbbl_update(&mut gs).expect("asked");
+        assert_eq!(update, FumbblUpdate { game_id: 9, half: 2, turn_nr: 5, home_score: 1, away_score: 2 });
+        assert_eq!(take_fumbbl_update(&mut gs), None, "taken once");
+        let mut props = std::collections::HashMap::new();
+        props.insert("fumbbl.gamestate.update".to_string(), "/update/$1/$2/$3/$4/$5/$6/$7".to_string());
+        let ok = MockHttpClient { response: Ok("<gamestate><result>ok</result></gamestate>".into()) };
+        assert_eq!(fumbbl_update_exchange(&ok, &props, &update, 0), None);
+        let bad = MockHttpClient { response: Ok("<gamestate><result>error</result><description>no such game</description></gamestate>".into()) };
+        assert_eq!(fumbbl_update_exchange(&bad, &props, &update, 0).as_deref(), Some("no such game"));
     }
 
     /// R5.6d. Java FumbblRequestUploadResults.process (:55-81): the challenge is fetched for the

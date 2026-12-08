@@ -1060,6 +1060,14 @@ impl ServerCommandHandlerFactory {
         );
         // Java: the step's model changes reach the clients via `UtilServerGame.syncGameModel`.
         crate::util::server_game_sync::sync_game(gs, &self.session_manager);
+        // Java StepEndTurn's updateFumbblGame (FumbblRequestUpdateGamestate, FUMBBL mode only).
+        if let Some(update) = crate::util::server_game_sync::take_fumbbl_update(gs) {
+            let game_cache = Arc::clone(&self.game_cache);
+            let session_manager = Arc::clone(&self.session_manager);
+            tokio::spawn(async move {
+                crate::util::server_game_sync::run_fumbbl_update(update, &game_cache, &session_manager).await;
+            });
+        }
         // Java StepEndGame's server tail, once the game has finished (:50-65).
         if let Some(tail) = crate::util::server_game_sync::take_end_game_tail(gs) {
             let game_cache = Arc::clone(&self.game_cache);

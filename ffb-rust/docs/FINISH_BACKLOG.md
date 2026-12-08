@@ -2125,9 +2125,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     response, the result XML POSTed to fumbbl.result, `<result>` / `<description>`) and on
     success marks the game UPLOADED, queues the DB update, logs "GAME UPLOADED", saves the replay
     and removes the FUMBBL gamestate; the clients get ReportFumbblResultUpload in a sync. Test of
-    the exchange (mock HTTP). Left: StepEndTurn's FumbblRequestUpdateGamestate, the join flow's
-    FUMBBL branches (authorization, team list / team load, create / resume / check gamestate),
-    handleInvalidTeam, the talk upload.
+    the exchange (mock HTTP). **StepEndTurn's gamestate update wired:** the three StepEndTurn
+    editions raise `Game::fumbbl_update_pending` where Java calls `updateFumbblGame` (non-test,
+    REGULAR / new half / touchdown; transient, unhashed); the server takes it after every coach and
+    bot command and, in FUMBBL mode, sends FumbblRequestUpdateGamestate (challenge, id, half,
+    turn, score, spectators), a failure being reportFumbblError (ERROR line, FUMBBL_ERROR status
+    to the game's sessions). Tests (engine flag, take-once, exchange); smoke 55/55. Left: the
+    join flow's FUMBBL branches (authorization, team list / team load, create / resume / check
+    gamestate), handleInvalidTeam, the talk upload.
 - [x] **R5.7 Replays and spectators.** (closed 12-08: sub-items a, b1-b5 and b all done; the
   last one leaves nothing outside FUMBBL mode, R5.6.) `ServerReplayer::run` started, `ReplayCache` on socket
   close, `UtilServerReplay`, spectator join and sync, `ClientReplayer`. Split 12-05:

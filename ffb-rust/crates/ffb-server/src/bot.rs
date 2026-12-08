@@ -52,23 +52,28 @@ pub async fn play(
     db: crate::db::db_connection_manager::DbConnectionManager,
 ) {
     loop {
-        let (acted, end_game_tail) = {
+        let (acted, end_game_tail, fumbbl_update) = {
             // lock order: game cache, then bots (as the command handler)
             let mut gc = game_cache.lock().unwrap();
             let mut table = bots.lock().unwrap();
-            let (acted, tail) = match gc.get_game_state_by_id_mut(game_id) {
+            let (acted, tail, update) = match gc.get_game_state_by_id_mut(game_id) {
                 Some(gs) => {
                     let acted = step(gs, &mut table, &session_manager);
-                    (acted, crate::util::server_game_sync::take_end_game_tail(gs))
+                    let update = crate::util::server_game_sync::take_fumbbl_update(gs);
+                    (acted, crate::util::server_game_sync::take_end_game_tail(gs), update)
                 }
-                None => (false, None),
+                None => (false, None, None),
             };
             if !acted {
                 // cleared under the cache lock: a coach command that arrives later starts a new task
                 table.running.remove(&game_id);
             }
-            (acted, tail)
+            (acted, tail, update)
         };
+        // Java StepEndTurn's updateFumbblGame when a bot's command ended the turn (FUMBBL mode).
+        if let Some(update) = fumbbl_update {
+            crate::util::server_game_sync::run_fumbbl_update(update, &game_cache, &session_manager).await;
+        }
         // Java StepEndGame's server tail when a bot's command finished the game (:50-65).
         if let Some(tail) = end_game_tail {
             crate::util::server_game_sync::run_end_game_tail(tail, &game_cache, &db, &session_manager).await;

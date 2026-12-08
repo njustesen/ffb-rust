@@ -1335,7 +1335,11 @@ impl StepEndTurn {
             if !end_game && game.is_turn_time_enabled() {
                 UtilServerTimer::start_turn_timer(game, now_millis());
             }
-            // Java: updateFumbblGame → stub
+            // Java :541 updateFumbblGame(gameState, fNewHalf, fTouchdown) (:777-785): the server
+            // sends FumbblRequestUpdateGamestate for it in FUMBBL mode (`fumbbl_update_pending`).
+            if !game.testing && (game.turn_mode == TurnMode::Regular || self.new_half || touchdown) {
+                game.fumbbl_update_pending = true;
+            }
             return outcome;
         }
 
@@ -1885,6 +1889,23 @@ mod tests {
         // Away's turn_nr was 3, now 4
         assert_eq!(game.turn_data_away.turn_nr, 4);
         assert_eq!(game.turn_data_home.turn_nr, 3);
+    }
+
+    /// R5.6d. Java StepEndTurn :541 updateFumbblGame (:777-785): a non-test game's regular turn
+    /// end asks for FumbblRequestUpdateGamestate (the server sends it in FUMBBL mode); a test game
+    /// never does.
+    #[test]
+    fn a_regular_turn_end_asks_for_the_fumbbl_gamestate_update() {
+        let mut game = make_game();
+        game.turn_mode = TurnMode::Regular;
+        StepEndTurn::new().start(&mut game, &mut GameRng::new(0));
+        assert!(game.fumbbl_update_pending);
+
+        let mut game = make_game();
+        game.turn_mode = TurnMode::Regular;
+        game.testing = true;
+        StepEndTurn::new().start(&mut game, &mut GameRng::new(0));
+        assert!(!game.fumbbl_update_pending, "a test game updates nothing");
     }
 
     #[test]
