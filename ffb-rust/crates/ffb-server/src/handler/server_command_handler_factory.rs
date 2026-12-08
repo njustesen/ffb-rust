@@ -751,7 +751,9 @@ impl ServerCommandHandlerFactory {
                 return;
             }
             AnyClientCommand::ClientRequestVersion(_) => {
-                self.request_version_handler.handle_command(session_id);
+                // Java ServerCommandHandlerRequestVersion :37 `isServerInTestMode()` (SERVER_TEST).
+                let test_mode = self.game_cache.lock().unwrap().is_in_test_mode();
+                self.request_version_handler.handle_command_in_mode(session_id, test_mode);
                 return;
             }
             AnyClientCommand::ClientPasswordChallenge(cmd) => {
@@ -1439,6 +1441,12 @@ impl ServerCommandHandlerFactory {
             }
             AnyInternalServerCommand::UploadGame(cmd) => {
                 self.upload_game_handler.handle_command(&cmd, session_id);
+                // Java :49-52 pushes EndGame and `startNextStep()`: StepEndGame's server work
+                // (model sync, DB update, FUMBBL result upload) runs as after any engine command.
+                let mut gc = self.game_cache.lock().unwrap();
+                if let Some(gs) = gc.get_game_state_by_id_mut(cmd.game_id) {
+                    self.after_engine_command(gs);
+                }
             }
             AnyInternalServerCommand::ApplyAutomatedPlayerMarkings(mut cmd) => {
                 // Java: `ServerCommandHandlerApplyAutomatedPlayerMarkings.handleCommand`. The
@@ -3778,6 +3786,8 @@ mod tests {
             gm_team("home"), gm_team("away"), ffb_model::enums::Rules::Bb2025, 0,
         );
 
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Home".into(), ffb_model::model::ClientMode::PLAYER, true, vec![], tx);
         let factory = ServerCommandHandlerFactory::new(Arc::clone(&gc), sm, db());
         let cmd = InternalServerCommandUploadGame::new(game_id);
         factory.handle_command(ReceivedCommand::new_internal(AnyInternalServerCommand::UploadGame(cmd), 1)).await;
@@ -3785,6 +3795,9 @@ mod tests {
         let guard = gc.lock().unwrap();
         let gs = guard.get_game_state_by_id(game_id).unwrap();
         assert!(gs.is_finished(), "known game should be driven to finished by the real UploadGame handler");
+        // Java ServerCommandHandlerUploadGame :49-52: StepEndGame runs with the server's
+        // post-step work, so the coach gets the end-of-game model.
+        assert!(rx.try_recv().is_ok(), "the end of the game reaches the coach");
     }
 
     #[tokio::test]

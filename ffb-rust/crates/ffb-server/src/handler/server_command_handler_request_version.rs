@@ -42,10 +42,16 @@ impl ServerCommandHandlerRequestVersion {
 
     /// Java: `handleCommand(ReceivedCommand)`.
     pub fn handle_command(&self, session_id: SessionId) -> bool {
+        self.handle_command_in_mode(session_id, self.is_test_server)
+    }
+
+    /// `handleCommand` with Java's `isServerInTestMode()` read when the command arrives (the
+    /// dispatch passes the GameCache's test mode; it was hard-coded false).
+    pub fn handle_command_in_mode(&self, session_id: SessionId, is_test_server: bool) -> bool {
         // Java iterates `getServer().getPropertyKeys()` collecting the ones prefixed
         // `"client."`; `self.client_properties` already holds exactly that filtered set.
         // Java: `sendVersion(session, VERSION, VERSION, names, values, isServerInTestMode())`.
-        let version_msg = ServerCommandVersion::new(VERSION, VERSION, self.client_properties.clone(), self.is_test_server)
+        let version_msg = ServerCommandVersion::new(VERSION, VERSION, self.client_properties.clone(), is_test_server)
             .to_json_value();
 
         self.session_manager

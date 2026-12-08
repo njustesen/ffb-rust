@@ -1586,6 +1586,30 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     acts), Prayer in BB2016 (Java's null prayer factory makes the talk chat; Rust answers "No
     prayer found") and its `commands[2]` index, Emote with an unparsable
     SERVER_SPECTATOR_COOLDOWN (Java: chat).
+    **(d) server handlers (38) and db (55)**, same method (12-09 night). Handlers: 13 matched; fixed
+    with tests: **replay sends were dropped in production** (only tests registered a replay
+    sender; the joining session's socket now reaches the ReplaySessionManager), the sketch
+    commands' wire JSON (protocol encoders, Java keys `ids`/`text`/`rgb`/`id`, [x,y]), Clear
+    Sketches requires control, SetMarker syncs the model (and counts UTF-16 units), Request
+    Version reads the test mode, UploadGame runs the post-step work (sync, end-game tail). 22
+    marked ✓. DB: 13 matched; fixed with tests: **the four standalone coach password hashes were
+    truncated**, FUMBBL admin lists leave out test games, games-info update binds DATETIMEs from
+    the game and `min(turnHome, turnAway)`, user settings in enum order with aligned values, team
+    setups as 11 signed padded slots, NULL columns no longer panic, test list status by name. 18
+    marked ✓. **Open, sub-items:** (d1) ScheduleGame: Java creates a SCHEDULED game outside the
+    cache (DB insert), adds the teams to the empty game, FUMBBL branch loads them by request; Rust
+    starts the engine at once -- needs a team-less Game in GameState. (d2) the DbTransaction /
+    DbUpdater queue: parameters cannot run through it (Rust runs each statement on a connection);
+    DbGamesInfoInsertQuery / DbGamesSerializedInsert have no caller (games-info rows never
+    inserted). (d3) AddLoadedTeam / JoinApproved standalone miss `addTeamToGame`'s
+    `queueDbUpdate`; AddLoadedTeam ignores `command.getGameState()`. (d4) JoinReplay sketches lose
+    id/rgb/label (two Sketch types); SetPreventSketching sends without a ReplayState; SocketClosed
+    queues the PAUSED update after the leave. (d5) PasswordChallenge FUMBBL path runs inline and
+    sends a null challenge on failure; Join approves everyone without a DB; RequestVersion's client
+    properties are a construction snapshot; DebugLog lines in DeleteGame / RedeployHandler /
+    FumbblGameChecked go to `log::`. (d6) DB: DbConnectionManager keep-alive / mariadb dialect /
+    commit-on-close, DbInitializer team setups no-op, statement classes without the
+    DbUpdateStatement trait, DbUserSettingsQuery `execute(coach, Map)`, DATETIME read as UTC.
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping

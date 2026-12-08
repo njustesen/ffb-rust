@@ -47,10 +47,12 @@ impl ServerCommandHandlerSetMarker {
             };
 
             // Java: truncate text to IDbTablePlayerMarkers.MAX_TEXT_LENGTH.
+            // Java `text.length()` / `substring` count UTF-16 units, not bytes.
             let mut text = set_marker_command.get_text().map(|t| t.to_string());
             if let Some(t) = &text {
-                if t.len() > MAX_TEXT_LENGTH {
-                    text = Some(t.chars().take(MAX_TEXT_LENGTH).collect());
+                let units: Vec<u16> = t.encode_utf16().collect();
+                if units.len() > MAX_TEXT_LENGTH {
+                    text = Some(String::from_utf16_lossy(&units[..MAX_TEXT_LENGTH]));
                 }
             }
 
@@ -100,11 +102,9 @@ impl ServerCommandHandlerSetMarker {
                 }
             }
 
-            // Java: `UtilServerGame.syncGameModel(gameState, null, null, null)` — pushes the
-            // updated model to connected clients over the WebSocket. `ServerCommunication` has
-            // no model-sync broadcast wired yet in this crate (net/ phase), so this is a no-op
-            // here; the field/player marker mutation above (the actual game-state change) is
-            // applied for real.
+            // Java :86 `UtilServerGame.syncGameModel(gameState, null, null, null)`: the marker
+            // changes go to the clients (they were never sent; R4.6g handler review).
+            crate::util::server_game_sync::sync_game(game_state, &self.session_manager);
         }
 
         true
@@ -212,6 +212,36 @@ mod tests {
         let marker = game.field_model.get_player_marker("p1").unwrap();
         assert_eq!(marker.get_home_text(), Some("Nice job"));
         assert_eq!(marker.get_away_text(), None);
+    }
+
+    /// Java ServerCommandHandlerSetMarker :86: `syncGameModel` sends the change to the clients.
+    #[test]
+    fn the_marker_change_is_synced_to_the_coach() {
+        let (gc, sm) = setup();
+        let game_id = gc.lock().unwrap().create_game_state();
+        gc.lock().unwrap().get_game_state_by_id_mut(game_id).unwrap()
+            .start_game(team("home"), team("away"), ffb_model::enums::Rules::Bb2025, 0);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx);
+        while rx.try_recv().is_ok() {}
+        let handler = ServerCommandHandlerSetMarker::new(Arc::clone(&gc), sm);
+        assert!(handler.handle_command(1, &ClientCommandSetMarker::with_marker("p1", FieldCoordinate::new(5, 5), "Trap")));
+        let mut sent = Vec::new();
+        while let Ok(m) = rx.try_recv() { sent.push(m); }
+        assert!(sent.iter().any(|m| m.contains("Trap")), "{sent:?}");
+    }
+
+    /// Java `text.length()` counts UTF-16 units: a multi-byte text at the limit is kept whole.
+    #[test]
+    fn the_length_limit_counts_characters_not_bytes() {
+        let (gc, sm, game_id) = setup_started_game_with_home_session();
+        let handler = ServerCommandHandlerSetMarker::new(Arc::clone(&gc), sm);
+        let text = "é".repeat(MAX_TEXT_LENGTH);
+        let cmd = ClientCommandSetMarker { player_id: Some("p1".into()), coordinate: None, text: Some(text.clone()), entropy: None };
+        assert!(handler.handle_command(1, &cmd));
+        let gc = gc.lock().unwrap();
+        let game = gc.get_game_state_by_id(game_id).unwrap().get_game().unwrap();
+        assert_eq!(game.field_model.get_player_marker("p1").unwrap().get_home_text(), Some(text.as_str()));
     }
 
     #[test]
