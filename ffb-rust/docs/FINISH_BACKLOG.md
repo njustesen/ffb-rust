@@ -50,6 +50,16 @@ Sure Hands `cancelStripBall`). Cause: `util_block_sequence::init_pushback` used 
 `canPreventStripBall` (= hasTacklezones) in every edition; bb2016 SkillMechanic.java:34 returns
 true. Fixed on head (edition mechanic + unit test), the red cell is 2 / 2 identical on the fix,
 smoke 15 / 15. Still owed for a full cert20: cross and the three views.
+**cert20 cross** (full speed, 6 workers, `cert20_cross_full.ps1`, 16:00-16:33): **4011 / 4012**,
+1 red: bb2020 lizardman v imperial nobility seed 1078616 step 117, a STATE red with identical
+reports. Not an engine bug: the Running Pass thrower's post-pass Move prompt. Java's harness
+`ActivationDriver.refreshTurn` (:89) sets `plan = null` on a new turn key, and the Pass Block
+window's defending-team prompt changes the key, so Java re-planned a move (3 squares); Rust's
+`refresh_turn` kept the fired pass plan and ended the action. Fixed in the Rust agent (test
+`a_new_turn_key_drops_the_plan`); the red cell is identical on the fix; smoke + flow gate 55 / 55
+(human, orc v skaven, dwarf v elf, vampire + ogre mirrors × 3 editions, lizardman v imperial
+nobility, imperial nobility mirror). **cert20 mirror views** (full speed): mirror1.0, mirror0,
+mirror1e6 each 330 / 330, coverage all present. Star and cross views running.
 
 **Current state, 2026-12-08 04:40 (supersedes the dated paragraphs below it, kept as history):**
 - **cert18** (frozen at `50706ee0f`, persistent-JVM fast mode): game suites all green (mirror

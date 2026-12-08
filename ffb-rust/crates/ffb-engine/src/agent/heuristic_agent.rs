@@ -2518,6 +2518,12 @@ impl HeuristicAgent {
             self.last_turn_key = Some(key);
             self.used_this_turn.clear();
             self.awaiting_run = None;
+            // ActivationDriver.java:89 `plan = null`. A defending team's window inside the
+            // thrower's activation (a bb2020 Pass Block prompt) changes the key, so Java comes
+            // back to the Running Pass thrower's post-pass Move prompt with NO plan and re-plans a
+            // move; Rust kept the fired pass plan and ended the action (cert20 cross, lizardman v
+            // imperial nobility bb2020 seed 1078616 step 117).
+            self.plan = None;
             return true;
         }
         false
@@ -8679,6 +8685,31 @@ mod tests {
         assert_eq!(a.act(&gs), Action::Block { defender_id: "away_01".into() });
         assert!(!a.plan.as_ref().unwrap().fired, "the phase-2 block does not fire the plan");
         assert!(!a.bb2016_blitz_phase2, "only the first move prompt is phase 2");
+    }
+
+    /// ActivationDriver.java:83-90 `refreshTurn`: a new (half, turn, homePlaying) key clears the
+    /// per-turn memory AND the plan (`plan = null`, :89). A fired pass plan must not survive a
+    /// defending team's window, or the Running Pass thrower's post-pass Move prompt ends the
+    /// action where Java re-plans (cert20 cross, lizardman v imperial nobility bb2020 seed 1078616).
+    #[test]
+    fn a_new_turn_key_drops_the_plan() {
+        use crate::step::new_game;
+        let mut gs = new_game(5);
+        let mut a = HeuristicAgent::new(5, 1.0);
+        gs.game.home_playing = false;
+        a.refresh_turn(&gs.game);
+        a.plan = Some(Plan {
+            player: "away_02".into(),
+            kind: PlanKind::Pass { receiver: "away_03".into() },
+            path: Vec::new(),
+            delivered: true,
+            fired: true,
+        });
+        assert!(!a.refresh_turn(&gs.game), "same key: nothing changes");
+        assert!(a.plan.is_some(), "the plan survives within the same turn key");
+        gs.game.home_playing = true; // the defending team's window
+        assert!(a.refresh_turn(&gs.game));
+        assert!(a.plan.is_none(), "a new turn key drops the plan, as Java's refreshTurn does");
     }
 
     /// An empty blitz-target list ends the TURN, not the action.
