@@ -161,6 +161,10 @@ pub struct Game {
     /// raised by the step, taken by the server after the command. Not game state.
     #[serde(skip)]
     pub fumbbl_create_pending: bool,
+    /// Java StepInitStartGame :93 `gameCache.removeMappingForGameId(id)` once the game has
+    /// started: raised by the step, taken by the server after the command. Not game state.
+    #[serde(skip)]
+    pub remove_name_mapping_pending: bool,
     /// The server's DebugLog lines a step writes itself (Java `getDebugLog().log(level, gameId,
     /// text)` inside a step: CatchScatterThrowIn's method traces, StepInitStartGame's WARN lines),
     /// as (level, text). `Some` only while the server collects (DriverGameState::begin_step_log);
@@ -318,6 +322,7 @@ impl Game {
             fumbbl_update_pending: false,
             fumbbl_mode: false,
             fumbbl_create_pending: false,
+            remove_name_mapping_pending: false,
             debug_lines: None,
             game_time: 0,
             turnover: false,

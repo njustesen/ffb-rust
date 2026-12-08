@@ -56,14 +56,19 @@ pub async fn play(
             // lock order: game cache, then bots (as the command handler)
             let mut gc = game_cache.lock().unwrap();
             let mut table = bots.lock().unwrap();
-            let (acted, tail, update) = match gc.get_game_state_by_id_mut(game_id) {
+            let (acted, tail, update, unmap) = match gc.get_game_state_by_id_mut(game_id) {
                 Some(gs) => {
                     let acted = step(gs, &mut table, &session_manager);
                     let update = crate::util::server_game_sync::take_fumbbl_update(gs);
-                    (acted, crate::util::server_game_sync::take_end_game_tail(gs), update)
+                    let unmap = crate::util::server_game_sync::take_remove_name_mapping(gs);
+                    (acted, crate::util::server_game_sync::take_end_game_tail(gs), update, unmap)
                 }
-                None => (false, None, None),
+                None => (false, None, None, None),
             };
+            // Java StepInitStartGame :93 when a bot's command started the game.
+            if let Some(started) = unmap {
+                gc.remove_mapping_after_start(started);
+            }
             if !acted {
                 // cleared under the cache lock: a coach command that arrives later starts a new task
                 table.running.remove(&game_id);

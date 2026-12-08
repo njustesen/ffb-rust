@@ -2122,7 +2122,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     anonymous class names like `PassBehaviour$1`; publishParameter / consume TRACE lines print
     each value's `toString`, `Object@hashcode` for several step parameter types) and
     DbTransaction's per-statement lines (the JDBC driver's `PreparedStatement.toString()`).
-- [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
+- [x] **R5.6 FUMBBL mode.** (closed 12-08 night with R5.6f) `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430). Split 12-06:
   - [x] **R5.6a The request processor runs** (12-06). Java starts one processor with the
@@ -2269,7 +2269,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     failures logged); `Talk` / `SessionMode` completed in place (ffb-engine; JSON, `name` /
     `valueOf`, Java's variant names). **R5.6d closed 12-08 night:** every FUMBBL-mode branch of
     the Java server is wired to its request; only the R5.6f question is open.
-  - [!] **R5.6f Question for the user: Java removes a started game's name mapping.**
+  - [x] **R5.6f Java removes a started game's name mapping.** Answered 12-08 (user: "As long
+    as you support everything Java does, you can add this feature on top"). Done: StepInitStartGame
+    raises `remove_name_mapping_pending` once started; the server (command handler via a task
+    after the cache lock, bot loop under it) calls `GameCache::remove_mapping_after_start`, which
+    drops the mapping as Java does for every game except the Rust-only bot game, whose name stays
+    for spectators. Tests: step (Java :92-93) and cache; gui_check 1/1. Question as asked:
     StepInitStartGame :93 `gameCache.removeMappingForGameId(id)` once the game has a start date
     (both modes): afterwards a join by that name creates a NEW game. The Rust server keeps the
     mapping, and the Rust-only bot game (`FFB_BOT_GAME`) relies on it ("spectators may join it

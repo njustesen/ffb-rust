@@ -61,6 +61,26 @@ pub fn take_fumbbl_create(game_state: &mut GameState) -> Option<i64> {
     std::mem::take(&mut game.fumbbl_create_pending).then_some(game_id)
 }
 
+/// Takes (and clears) StepInitStartGame's `removeMappingForGameId` ask (Java :93); the game id
+/// when it was raised.
+pub fn take_remove_name_mapping(game_state: &mut GameState) -> Option<i64> {
+    let game_id = game_state.get_id();
+    let game = game_state.get_game_mut()?;
+    std::mem::take(&mut game.remove_name_mapping_pending).then_some(game_id)
+}
+
+/// Carries out the ask once the caller's hold on the game cache (the guard `game_state` is
+/// borrowed from) is released: a task that locks the cache and drops the mapping
+/// (`GameCache::remove_mapping_after_start`).
+pub fn after_start_name_mapping(game_state: &mut GameState, game_cache: &std::sync::Arc<Mutex<crate::game_cache::GameCache>>) {
+    if let Some(game_id) = take_remove_name_mapping(game_state) {
+        let game_cache = std::sync::Arc::clone(game_cache);
+        tokio::spawn(async move {
+            game_cache.lock().unwrap().remove_mapping_after_start(game_id);
+        });
+    }
+}
+
 /// Java FumbblRequestUpdateGamestate.process (:31-46): the FUMBBL user's challenge response, the
 /// FUMBBL_GAMESTATE_UPDATE URL bound with (challenge, game id, half, turn, home score, away
 /// score, spectators), and the gamestate answer. `Some(message)` when Java calls

@@ -100,12 +100,13 @@ impl StepInitStartGame {
     /// second coach's CLIENT_START_GAME, or already set on a game loaded after its start);
     /// otherwise the step keeps waiting (`Continue`). In FUMBBL mode (:94-99) it first asks for
     /// FumbblRequestCreateGamestate (`fumbbl_create_pending`, which the server takes) and leaves
-    /// once INTERNAL_SERVER_FUMBBL_GAME_CREATED arrives. (`removeMappingForGameId` :93 is the
-    /// server's: an open question, FINISH_BACKLOG R5.6d.)
+    /// once INTERNAL_SERVER_FUMBBL_GAME_CREATED arrives. :93 `removeMappingForGameId` is asked of
+    /// the server (`remove_name_mapping_pending`, which it takes) on every pass once started.
     fn execute_step(&self, game: &mut Game) -> StepOutcome {
         if game.started.is_none() {
             return StepOutcome::cont();
         }
+        game.remove_name_mapping_pending = true;
         if game.fumbbl_mode && !self.fumbbl_game_created {
             game.fumbbl_create_pending = true;
             return StepOutcome::cont();
@@ -220,6 +221,20 @@ mod tests {
         assert_eq!(outcome.action, StepAction::NextStep);
         assert!(!game.fumbbl_create_pending);
         assert_eq!(game.status, GameStatus::Active);
+    }
+
+    /// Java executeStep :92-93: once the game has a start date the server is asked to drop the
+    /// game's name mapping (both modes); before it, nothing is asked.
+    #[test]
+    fn a_started_game_asks_to_drop_its_name_mapping() {
+        let mut game = make_game();
+        let mut rng = make_rng();
+        let mut step = StepInitStartGame::new();
+        step.start(&mut game, &mut rng);
+        assert!(!game.remove_name_mapping_pending, "not started yet");
+        game.started = Some("2026-12-08T22:00:00.000".into());
+        step.start(&mut game, &mut rng);
+        assert!(game.remove_name_mapping_pending);
     }
 
     #[test]

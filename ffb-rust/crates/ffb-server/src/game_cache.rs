@@ -40,6 +40,9 @@ pub struct GameCache {
     game_state_by_id: HashMap<i64, GameState>,
     /// Java: `fGameIdByName`
     game_id_by_name: HashMap<String, i64>,
+    /// The Rust-only `FFB_BOT_GAME` (no Java counterpart): its name stays mapped after the start
+    /// so spectators can join it by name (user 12-08: Java's behaviour plus this on top).
+    bot_game_id: Option<i64>,
     /// Java: `fServer.getFortuna()` -- the server's one Fortuna behind every game's
     /// `DiceRoller`. `None` for a cache built without a server (tests): the engine's seeded
     /// stream then rolls.
@@ -76,6 +79,7 @@ impl GameCache {
         Self {
             game_state_by_id: HashMap::new(),
             game_id_by_name: HashMap::new(),
+            bot_game_id: None,
             fortuna: None,
             blocking_new_games: false,
             properties: std::sync::Arc::new(HashMap::new()),
@@ -285,6 +289,20 @@ impl GameCache {
             list.add(row.to_game_list_entry());
         }
         list
+    }
+
+    /// Marks `FFB_BOT_GAME`'s game, whose name stays mapped after its start.
+    pub fn set_bot_game_id(&mut self, game_id: i64) {
+        self.bot_game_id = Some(game_id);
+    }
+
+    /// Java StepInitStartGame :93 `gameCache.removeMappingForGameId(id)`, asked once the game
+    /// has started: afterwards a join by that name creates a new game. The Rust-only bot game
+    /// keeps its name (spectators join it by name).
+    pub fn remove_mapping_after_start(&mut self, game_id: i64) {
+        if self.bot_game_id != Some(game_id) {
+            self.remove_mapping_for_game_id(game_id);
+        }
     }
 
     /// Java: `removeMappingForGameId(long)`.
@@ -655,6 +673,24 @@ mod tests {
     use super::*;
     use ffb_model::enums::Rules;
     use ffb_model::model::player::Player;
+
+    /// Java StepInitStartGame :93 + GameCache.removeMappingForGameId: a started game can no
+    /// longer be found by its name (a join by that name then creates a new game); the Rust-only
+    /// bot game keeps its name for spectators.
+    #[test]
+    fn a_started_game_loses_its_name_but_the_bot_game_keeps_it() {
+        let mut gc = GameCache::new();
+        let game = gc.create_game_state();
+        gc.map_game_name_to_id("Game".into(), game);
+        let bot = gc.create_game_state();
+        gc.map_game_name_to_id("BotGame".into(), bot);
+        gc.set_bot_game_id(bot);
+        gc.remove_mapping_after_start(game);
+        gc.remove_mapping_after_start(bot);
+        assert!(gc.get_game_state_by_name("Game").is_none());
+        assert!(gc.get_game_state_by_id(game).is_some(), "the game itself stays cached");
+        assert_eq!(gc.get_game_state_by_name("BotGame").map(|gs| gs.get_id()), Some(bot));
+    }
 
     /// DbGamesSerializedUpdate :62-66: Java's TRACE text (StringTool.formatThousands, Math.round).
     #[test]

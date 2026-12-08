@@ -643,6 +643,7 @@ impl ServerCommandHandlerFactory {
             if gc.get_game_state_by_name(command.get_game_name()).is_none() {
                 let id = gc.create_game_state();
                 gc.map_game_name_to_id(command.get_game_name().to_string(), id);
+                gc.set_bot_game_id(id);
             }
         }
         self.seat_bots(command).await;
@@ -1139,6 +1140,7 @@ impl ServerCommandHandlerFactory {
     /// mode), StepEndGame's tail (:50-65).
     fn after_engine_command(&self, gs: &mut crate::game_state::GameState) {
         crate::util::server_game_sync::sync_game(gs, &self.session_manager);
+        crate::util::server_game_sync::after_start_name_mapping(gs, &self.game_cache);
         if let Some(update) = crate::util::server_game_sync::take_fumbbl_update(gs) {
             let game_cache = Arc::clone(&self.game_cache);
             let session_manager = Arc::clone(&self.session_manager);
