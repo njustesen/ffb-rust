@@ -26,7 +26,7 @@ use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 
 /// The LONG_BOMB pass modifiers of the Hail Mary (Java's `PassModifierFactory.findModifiers`; Rust
 /// keeps the thrower's skill and card modifiers in their own finders).
-fn long_bomb_modifiers(game: &Game) -> Vec<ffb_mechanics::modifiers::PassModifier> {
+pub(crate) fn long_bomb_modifiers(game: &Game) -> Vec<ffb_mechanics::modifiers::PassModifier> {
     let Some(t) = game.thrower_id.clone().and_then(|id| game.player(&id)).cloned() else { return Vec::new() };
     let factory = PassModifierFactory::for_rules(game.rules);
     let ctx = PassContext::new(game, &t, PassingDistance::LongBomb, false);
@@ -42,7 +42,7 @@ fn long_bomb_modifiers(game: &Game) -> Vec<ffb_mechanics::modifiers::PassModifie
 
 /// Java `actingPlayer.statBasedModifier(canAddStrengthToPass)`: Strong Passing Game's
 /// StatBasedRollModifier (the player's ST) while the skill is unused, else null.
-fn unused_strength_pass_skill(game: &Game) -> Option<(SkillId, i32)> {
+pub(crate) fn unused_strength_pass_skill(game: &Game) -> Option<(SkillId, i32)> {
     let pid = game.acting_player.player_id.as_deref()?;
     let p = game.player(pid)?;
     let skill = p.skill_id_with_property(NamedProperties::CAN_ADD_STRENGTH_TO_PASS)?;
@@ -52,7 +52,7 @@ fn unused_strength_pass_skill(game: &Game) -> Option<(SkillId, i32)> {
     Some((skill, p.strength_with_modifiers() as i32))
 }
 
-fn stat_modifier(game: &Game, used: Option<(SkillId, i32)>) -> Option<ffb_mechanics::modifiers::stat_based_roll_modifier::StatBasedRollModifier> {
+pub(crate) fn stat_modifier(game: &Game, used: Option<(SkillId, i32)>) -> Option<ffb_mechanics::modifiers::stat_based_roll_modifier::StatBasedRollModifier> {
     used.map(|(s, st)| ffb_mechanics::modifiers::stat_based_roll_modifier::StatBasedRollModifier::new(
         s.category_and_name_for(game.rules).1, st))
 }
@@ -68,7 +68,7 @@ fn state_result(game: &Game) -> Option<ffb_mechanics::pass_result::PassResult> {
 /// player and Strong Passing Game's stat modifier would change `state.result`, report
 /// `ReportModifiedPassResult(skill, modifiedResult)` and return the skill (the report is added
 /// even when the skill lookup is null, as in Java).
-fn modifying_skill(game: &mut Game, roll: i32, mods: &[ffb_mechanics::modifiers::PassModifier], is_bomb: bool) -> Option<SkillId> {
+pub(crate) fn modifying_skill(game: &mut Game, roll: i32, mods: &[ffb_mechanics::modifiers::PassModifier], is_bomb: bool) -> Option<SkillId> {
     let thrower_id = game.thrower_id.clone()?;
     if game.acting_player.player_id.as_deref() != Some(thrower_id.as_str()) {
         return None;
@@ -89,13 +89,13 @@ fn modifying_skill(game: &mut Game, roll: i32, mods: &[ffb_mechanics::modifiers:
 
 /// Java `showUseModifyingSkillDialog` (:222-233): with no answer yet and a modifying skill,
 /// `DialogSkillUseParameter(throwerId, modifyingSkill, 0)` (no turn-timer stop) and wait.
-fn show_use_modifying_skill_dialog(
-    state: &StepHailMaryPassState, game: &mut Game, mods: &[ffb_mechanics::modifiers::PassModifier], is_bomb: bool,
+pub(crate) fn show_use_modifying_skill_dialog(
+    using_modifying_skill: Option<bool>, roll: i32, game: &mut Game, mods: &[ffb_mechanics::modifiers::PassModifier], is_bomb: bool,
 ) -> Option<ffb_model::prompts::AgentPrompt> {
-    if state.using_modifying_skill.is_some() {
+    if using_modifying_skill.is_some() {
         return None;
     }
-    let skill = modifying_skill(game, state.roll, mods, is_bomb)?;
+    let skill = modifying_skill(game, roll, mods, is_bomb)?;
     let thrower = game.thrower_id.clone();
     crate::util::util_server_dialog::UtilServerDialog::show_dialog(
         game,
@@ -204,7 +204,7 @@ impl StepHailMaryPassState {
                     self.roll = 0;
                     self.re_roll_source = None;
                 } else if self.using_modifying_skill.is_some()
-                    || show_use_modifying_skill_dialog(self, game, &hm_mods, bomb_action).is_none()
+                    || show_use_modifying_skill_dialog(self.using_modifying_skill, self.roll, game, &hm_mods, bomb_action).is_none()
                 {
                     do_roll = false;
                 } else {
@@ -434,7 +434,7 @@ impl StepHailMaryPassState {
             }
         } else if do_roll && is_fumble && self.using_modifying_skill.is_none() {
             // Java :177-180: a re-rolled pass that fumbles again offers the modifying skill.
-            if let Some(prompt) = show_use_modifying_skill_dialog(self, game, &hm_mods, bomb_action) {
+            if let Some(prompt) = show_use_modifying_skill_dialog(self.using_modifying_skill, self.roll, game, &hm_mods, bomb_action) {
                 return with_roll_event(StepOutcome::cont().with_prompt(prompt), roll_event);
             }
         }

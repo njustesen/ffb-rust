@@ -1302,7 +1302,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   :132-144 with the stat in the report, the modification skill in the Pass-skill and team
   re-roll dialogs :162-176, the re-offer after a re-rolled fumble :177-180; test; smoke 15/15,
   elf + elf_sk bb2025 10/10; no star has both Strong Passing Game and Hail Mary Pass, so no
-  suite reaches it. bb2020 left) (the DEVIATION notes in the Hail Mary body;
+  suite reaches it. **bb2020 ported 12-08 02:00** the same way, its cascade also for
+  WILDLY_INACCURATE (:148), sharing the helpers; test; smoke + elf / elf_sk bb2020 + elf
+  bb2025 30/30. `check_skill_behaviours.py`'s Hail Mary KNOWN entries can go) (the DEVIATION notes in the Hail Mary body;
   `check_skill_behaviours.py`'s 3 KNOWN entries); Take Root's cancel stubs `updateMoveSquares`.
   Done: tracker 0 ○, 0 ~, 0 dead twin outside the GUI; R4.1 allow-list empty.
   **Count 2026-12-05** (live code, before `#[cfg(test)]`): about 1,000 marker lines in 374 files
