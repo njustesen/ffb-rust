@@ -77,6 +77,15 @@ impl ServerCommandHandlerJoinApproved {
         }
     }
 
+    /// Java `getServer().getDebugLog().log(IServerLogLevel.WARN, gameId, text)`: the handler's
+    /// trace lines (R5.5b5d).
+    fn warn(&self, game_id: i64, text: &str) {
+        let debug_log = self.game_cache.lock().unwrap().debug_log();
+        if let Some(log) = debug_log {
+            log.log(ffb_engine::i_server_log_level::IServerLogLevel::WARN, game_id, text);
+        }
+    }
+
     /// Java: `getId()` — returns `NetCommandId.INTERNAL_SERVER_JOIN_APPROVED`.
     pub fn get_id(&self) -> NetCommandId {
         NetCommandId::InternalServerJoinApproved
@@ -87,12 +96,16 @@ impl ServerCommandHandlerJoinApproved {
     /// `queueDbUpdate(gameState, true)` persists its status (R5.4f).
     async fn load_game_state_by_id(&self, game_id: i64) -> bool {
         if self.game_cache.lock().unwrap().get_game_state_by_id(game_id).is_some() {
+            self.warn(game_id, "GameState found in cache");
             return true;
         }
+        self.warn(game_id, "GameState not found in cache, checking database");
         let db = self.db_connection_manager.lock().unwrap().clone();
         let Some(loaded) = GameCache::query_from_db(&db, game_id).await.ok().flatten() else {
+            self.warn(game_id, "GameState not found in database returning null");
             return false;
         };
+        self.warn(game_id, "GameState found in database");
         let game = loaded.get_game().cloned();
         let game_state_json = loaded.to_json_value();
         self.game_cache.lock().unwrap().add_game(loaded);
@@ -119,13 +132,18 @@ impl ServerCommandHandlerJoinApproved {
 
         if join_approved_command.get_game_id() > 0 {
             game_id = join_approved_command.get_game_id();
+            self.warn(game_id, "Loading GameState by id");
             game_found = self.load_game_state_by_id(game_id).await;
         } else if !join_approved_command.get_game_name().is_empty() {
             let game_name = join_approved_command.get_game_name();
+            self.warn(join_approved_command.get_game_id(), &format!("Loading GameState by name: {game_name}"));
             let existing_id = {
                 let gc = self.game_cache.lock().unwrap();
                 gc.get_game_state_by_name(game_name).map(|gs| gs.get_id())
             };
+            // Java :67-75: "GameState found by name" under its id, else "not found" under 0.
+            let info = if existing_id.is_none() { "not " } else { "" };
+            self.warn(existing_id.unwrap_or(0), &format!("GameState {info}found by name: {game_name}"));
             match existing_id {
                 Some(id) => {
                     game_id = id;
@@ -146,6 +164,10 @@ impl ServerCommandHandlerJoinApproved {
                         game_id = id;
                         game_found = true;
                     }
+                    drop(gc);
+                    if game_found {
+                        self.warn(game_id, &format!("GameState created by name: {game_name}"));
+                    }
                 }
             }
         }
@@ -153,11 +175,19 @@ impl ServerCommandHandlerJoinApproved {
         if game_found {
             let client_mode = parse_client_mode(join_approved_command.get_client_mode());
             if client_mode == Some(ClientMode::PLAYER) {
+                self.warn(game_id, "Joining as player");
                 self.handle_player_join(join_approved_command, session_id, sender, game_id).await;
             } else {
+                self.warn(game_id, "Joining as spectator");
                 self.handle_spectator_join(join_approved_command, session_id, sender, game_id).await;
             }
         } else if parse_client_mode(join_approved_command.get_client_mode()) == Some(ClientMode::REPLAY) {
+            // Java :136-137.
+            let debug_log = self.game_cache.lock().unwrap().debug_log();
+            if let Some(log) = debug_log {
+                log.log_with_out_game_id(ffb_engine::i_server_log_level::IServerLogLevel::WARN,
+                    &format!("Authenticating coach {} for replay", join_approved_command.get_coach()));
+            }
             // Java: `UtilServerStartGame.sendUserSettings(...)`.
             let db = self.db_connection_manager.lock().unwrap().clone();
             // A replay session is in no game: Java's per-session log writes nothing for it.
@@ -350,6 +380,8 @@ impl ServerCommandHandlerJoinApproved {
         session_id: SessionId,
         sender: mpsc::UnboundedSender<String>,
     ) {
+        // Java :151-152, inside the coach check (the only way this method is reached here).
+        self.warn(game_id, "Joining without team");
         if !testing {
             self.close_other_session_with_this_coach(game_id, coach, session_id);
         }
@@ -669,6 +701,42 @@ mod tests {
         gc.lock().unwrap().set_mode(ffb_engine::server_mode::ServerMode::Standalone);
         assert!(h.handle_command(&join("Standalone"), 9, mpsc::unbounded_channel().0).await);
         assert!(testing("Standalone"));
+    }
+
+    /// Java handleCommand :57-120 and loadGameStateById :230-232: the WARN trace lines, in order,
+    /// each under the game id Java passes (0 before a game is known).
+    #[tokio::test]
+    async fn the_join_trace_lines_are_logged_as_java_writes_them() {
+        let (gc, sm, db, tc, rc, cp) = setup();
+        let dir = std::env::temp_dir().join(format!("ffb_join_log_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        gc.lock().unwrap().set_debug_log(Some(Arc::new(crate::debug_log::DebugLog::new(
+            dir.join("server.log"), dir.clone(), ffb_engine::i_server_log_level::IServerLogLevel::WARN, false))));
+        let h = handler(Arc::clone(&gc), Arc::clone(&sm), db, tc, rc, cp);
+        let by_name = InternalServerCommandJoinApproved::new(
+            0, "Traced".to_string(), "Watcher".to_string(), String::new(), "SPECTATOR".to_string(), vec![]);
+        assert!(h.handle_command(&by_name, 7, mpsc::unbounded_channel().0).await);
+        let id = gc.lock().unwrap().get_game_state_by_name("Traced").unwrap().get_id();
+        let by_id = InternalServerCommandJoinApproved::new(
+            id, String::new(), "Other".to_string(), String::new(), "SPECTATOR".to_string(), vec![]);
+        assert!(h.handle_command(&by_id, 8, mpsc::unbounded_channel().0).await);
+        let text = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        let tails: Vec<String> = text.lines()
+            .filter_map(|l| l.split_once(" ---- ").map(|(head, t)| format!("{} {t}", &head[head.len() - 8..])))
+            .collect();
+        let g = format!("{id:08}");
+        assert_eq!(tails, vec![
+            // id 0 is written as dashes (DebugLog.logInternal's header for no game).
+            "-------- Loading GameState by name: Traced".to_string(),
+            "-------- GameState not found by name: Traced".to_string(),
+            format!("{g} GameState created by name: Traced"),
+            format!("{g} Joining as spectator"),
+            format!("{g} Loading GameState by id"),
+            format!("{g} GameState found in cache"),
+            format!("{g} Joining as spectator"),
+        ], "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Java :77 `(gameState == null) && !getServer().isBlockingNewGames()`: while blocked, a

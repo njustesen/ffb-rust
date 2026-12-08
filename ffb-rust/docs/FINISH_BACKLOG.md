@@ -1913,6 +1913,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     reaches the generator and step lines in one place. Diagnostic output only: no game state.
     `/admin/logfile` done 12-06 (handleLogfile :252-338 over getLogFiles:
     zipped bytes then the plain lines gzipped, the attachment name, 404 / 400 as setError).
+    **JoinApproved done 12-08:** the eleven standalone WARN lines of
+    ServerCommandHandlerJoinApproved (:57-151, :230-242, incl. the logWithOutGameId replay line)
+    under Java's game ids; test `the_join_trace_lines_are_logged_as_java_writes_them`. The two
+    FUMBBL-mode lines (:161 "Kick starting", :170 "Check gamestate") wait for that branch (R5.6).
+    Left: the generator / AbstractStep lines (driver hook), CatchScatterThrowIn, StepInitStartGame,
+    UtilBackup, the DB serialized-game classes, the FUMBBL requests.
 - [ ] **R5.6 FUMBBL mode.** `ServerRequestProcessor::run()` started outside tests, `ServerMode`,
   the request classes (`FumbblResult` 38 / 319), result upload, `UtilServerHttpClient`,
   `ServerCommunication` (75 / 430). Split 12-06:
