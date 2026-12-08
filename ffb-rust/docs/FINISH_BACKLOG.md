@@ -30,6 +30,29 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Current state, 2026-12-08 04:40 (supersedes the dated paragraphs below it, kept as history):**
+- **cert18** (frozen at `50706ee0f`, persistent-JVM fast mode): game suites all green (mirror
+  330, cross 4,012, star 4,012, skill 116), mirror views 330 / 330, star views 4,012 with 2 reds
+  both fixed on the head (Foul Appearance multi-block event; the chomped-gazer endless loop),
+  cross views running from 02:24. Replays at model level 2,224 / 2,224 on the head
+  (`docs/replay_manifest.json`). S1, R2.4, R6.0 closed.
+- **The head is ahead of cert18** by about 20 commits: GUI fixes (Hail Mary / keg declarations,
+  chainsaw foul, marking commands, per-session logging, server URLs, /gamestate/result), the
+  Hail Mary Strong Passing Game port (both editions), the start-game gate, the two star-view
+  fixes, can_gaze 1:1, the census counters. The next cert (cert19) certifies them; the census
+  (`scripts/coverage_census.py` over its views) closes R1.1.
+- Answered questions: suite sizes are the TEST_STRATEGY ones (skill **116**); the machine is the
+  user's 16:00-08:00 at <= 70 % (mask 7FF); JD-011 (mirrored Java hang = match) and R5.6e
+  (server.ini settings) decided 12-07 (Decisions).
+- **Next concrete steps:** cert19 when the user says go (launchers as `D:/ffb_scratch/cert18/`,
+  freeze a new pair); GUI audit item 5 (a parking StepInitSelecting for the GUI: Team-Mate's
+  Wisdom and the declare-then-use-skill specials; a flow change, gate vampire + negatrait in all
+  three editions); `CLIENT_MOVE.ballAndChainRrSetting` (bridge variant routed only while
+  StepInitMoving waits); R5.5b5d DebugLog lines; the default tier-2 lineman gate (0/2 on cert18
+  and head: a harness logging mismatch in the unused tier-2 mode); R4.6 marker sweep; R5.1
+  protocol fixtures; R5.10 gui_check over every team; R6.1 rules-level replays; R3.8 options
+  suite; R8.1.
+
 Rewritten 2026-12-04 23:30 after the user's decisions of that evening. The Log has the history;
 this section says only what holds now.
 
