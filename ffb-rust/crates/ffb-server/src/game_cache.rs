@@ -214,13 +214,70 @@ impl GameCache {
     /// `setTesting(mode == START_TEST_GAME)`, status STARTING.
     pub fn create_game_state_testing(&mut self, testing: bool) -> i64 {
         let game_id = self.create_game_state();
-        if let Some(game) = self.game_state_by_id.get_mut(&game_id).and_then(|gs| gs.get_game_mut()) {
-            game.testing = testing;
-        }
-        if let Some(gs) = self.game_state_by_id.get_mut(&game_id) {
+        Self::init_started_game(self.game_state_by_id.get_mut(&game_id), testing);
+        game_id
+    }
+
+    fn init_started_game(game_state: Option<&mut GameState>, testing: bool) {
+        if let Some(gs) = game_state {
+            if let Some(game) = gs.get_game_mut() {
+                game.testing = testing;
+            }
             gs.set_status(ffb_model::enums::GameStatus::Starting);
         }
-        game_id
+    }
+
+    /// Java `createGameState(START_TEST_GAME / START_GAME)` with the database (:214-238): the
+    /// games-info row is inserted from the new game (DbGamesInfoInsertQuery) and its generated
+    /// key is the game's id; the game goes into the cache; the serialized game is inserted
+    /// (DbGamesSerializedInsertParameter). Without a database the id comes from the counter, as
+    /// [`Self::create_game_state_testing`]. (The first blob: a Rust GameState has no JSON form
+    /// before its engine starts, so it is empty -- `UtilJson.gunzip` reads it as null -- until the
+    /// first update replaces it.)
+    pub async fn create_game_state_persisted(
+        game_cache: &std::sync::Mutex<GameCache>,
+        db_connection_manager: &DbConnectionManager,
+        testing: bool,
+    ) -> i64 {
+        if !db_connection_manager.pool_ready() {
+            return game_cache.lock().unwrap().create_game_state_testing(testing);
+        }
+        let mut template = GameState::new(0);
+        Self::init_started_game(Some(&mut template), testing);
+        let game = template.get_game().cloned();
+        let inserted = async {
+            let mut conn = db_connection_manager.open_db_connection().await?;
+            let id = match &game {
+                Some(game) => crate::db::query::db_games_info_insert_query::DbGamesInfoInsertQuery::new()
+                    .execute_for_game(&mut conn, game).await?,
+                None => 0,
+            };
+            if id > 0 {
+                let blob = crate::util::util_json_gzip::gzip(None).unwrap_or_default();
+                crate::db::insert::db_games_serialized_insert::DbGamesSerializedInsert::new()
+                    .execute(&mut conn, id, &blob).await?;
+            }
+            db_connection_manager.close_db_connection(conn).await?;
+            Ok::<i64, DbError>(id)
+        }.await;
+        let mut gc = game_cache.lock().unwrap();
+        match inserted {
+            Ok(id) if id > 0 => {
+                let mut gs = GameState::new(id);
+                gs.debug_log = gc.debug_log.clone();
+                Self::init_started_game(Some(&mut gs), testing);
+                gc.game_state_by_id.insert(id, gs);
+                id
+            }
+            // Java throws (FantasyFootballException); the Rust server logs it and keeps going
+            // with a counter id.
+            other => {
+                if let (Err(e), Some(log)) = (&other, &gc.debug_log) {
+                    log.log_error(0, e);
+                }
+                gc.create_game_state_testing(testing)
+            }
+        }
     }
 
     /// Java: `mapGameNameToId(String, long)`
@@ -917,6 +974,19 @@ mod tests {
         let mut game = game_with_teams(&[], &[]);
         game.status = ffb_model::enums::GameStatus::Backuped;
         assert_eq!(GameCache::games_info_update_parameter(&game).status, "B");
+    }
+
+    /// Java GameCache.createGameState(START_TEST_GAME) (:214-238) without a database here: the
+    /// game is cached, STARTING, testing set; with one, its id would be the insert's key.
+    #[tokio::test]
+    async fn create_game_state_persisted_without_a_database_uses_the_counter() {
+        let gc = std::sync::Mutex::new(GameCache::new());
+        let db = DbConnectionManager::new();
+        let id = GameCache::create_game_state_persisted(&gc, &db, true).await;
+        let cache = gc.lock().unwrap();
+        let game = cache.get_game_state_by_id(id).unwrap().get_game().unwrap();
+        assert!(game.testing);
+        assert_eq!(game.status, ffb_model::enums::GameStatus::Starting);
     }
 
     #[tokio::test]

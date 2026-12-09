@@ -116,6 +116,29 @@ impl DbGamesInfoInsertQuery {
         conn.exec_drop(SQL, params).await?;
         Ok(conn.last_insert_id().unwrap_or(0) as i64)
     }
+
+    /// Java `execute(GameState)` (:60-89): the columns from the game (a team not set yet is
+    /// null; the turn the lower of the two; the status by its type string), then the generated
+    /// key -- Java sets it as the game's id; it is returned for the caller to do so.
+    pub async fn execute_for_game(&self, conn: &mut Conn, game: &ffb_model::model::game::Game) -> Result<i64, DbError> {
+        use ffb_model::util::java_json::parse_date_millis;
+        let date = |d: &Option<String>| d.as_deref().and_then(parse_date_millis);
+        let provided = |s: &str| (!s.is_empty()).then_some(s.to_string());
+        let (home, away) = (&game.team_home, &game.team_away);
+        let (ch, hi, hn) = (provided(&home.coach), provided(&home.id), provided(&home.name));
+        let (ca, ai, an) = (provided(&away.coach), provided(&away.id), provided(&away.name));
+        self.execute(
+            conn,
+            date(&game.scheduled), date(&game.started), date(&game.finished),
+            ch.as_deref(), hi.as_deref(), hn.as_deref(), ca.as_deref(), ai.as_deref(), an.as_deref(),
+            game.half as i8,
+            game.turn_data_home.turn_nr.min(game.turn_data_away.turn_nr) as i8,
+            game.home_playing,
+            game.status.type_string(),
+            game.testing,
+            game.admin_mode,
+        ).await
+    }
 }
 
 impl Default for DbGamesInfoInsertQuery {

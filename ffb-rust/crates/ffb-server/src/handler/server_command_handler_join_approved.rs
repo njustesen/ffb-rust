@@ -153,19 +153,23 @@ impl ServerCommandHandlerJoinApproved {
                 None => {
                     // Java :77 `(gameState == null) && !getServer().isBlockingNewGames()`: no
                     // new game while `/admin/block` is in force.
-                    let mut gc = self.game_cache.lock().unwrap();
-                    if !gc.is_blocking_new_games() {
+                    let testing = {
+                        let gc = self.game_cache.lock().unwrap();
                         // Java :78-80: a test game for a `test:` name, a standalone server or
                         // a server in test mode.
-                        let testing = game_name.starts_with(TEST_PREFIX)
+                        (!gc.is_blocking_new_games()).then(|| game_name.starts_with(TEST_PREFIX)
                             || gc.mode() == Some(ffb_engine::server_mode::ServerMode::Standalone)
-                            || gc.is_in_test_mode();
-                        let id = gc.create_game_state_testing(testing);
-                        gc.map_game_name_to_id(game_name.to_string(), id);
+                            || gc.is_in_test_mode())
+                    };
+                    if let Some(testing) = testing {
+                        // Java :81 `gameCache.createGameState(..)`: with a database the id is the
+                        // games-info row's generated key.
+                        let db = self.db_connection_manager.lock().unwrap().clone();
+                        let id = GameCache::create_game_state_persisted(&self.game_cache, &db, testing).await;
+                        self.game_cache.lock().unwrap().map_game_name_to_id(game_name.to_string(), id);
                         game_id = id;
                         game_found = true;
                     }
-                    drop(gc);
                     if game_found {
                         self.warn(game_id, &format!("GameState created by name: {game_name}"));
                     }
