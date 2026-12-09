@@ -50,7 +50,12 @@ impl ServerDbKeepAliveTask {
             return;
         }
         if let Err(any_exception) = manager.do_keep_alive_ping().await {
-            log::error!("ServerDbKeepAliveTask: keep-alive ping failed: {any_exception}");
+            // Java :22 `getServer().getDebugLog().logWithOutGameId(anyException)` (ERROR).
+            match &manager.debug_log {
+                Some(log) => log.log_with_out_game_id(ffb_engine::i_server_log_level::IServerLogLevel::ERROR,
+                    &any_exception.to_string()),
+                None => log::error!("ServerDbKeepAliveTask: keep-alive ping failed: {any_exception}"),
+            }
             std::process::exit(99);
         }
     }
