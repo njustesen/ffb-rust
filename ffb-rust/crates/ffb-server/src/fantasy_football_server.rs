@@ -674,14 +674,35 @@ async fn game_state_get_handler(
             }
         }
         GameStateServlet::RESET => {
-            let mut gc = state.game_cache.lock().unwrap();
-            match gc.get_game_state_by_id_mut(game_id) {
-                Some(gs) => {
+            // Java handleResetStepStack (:227-245) over getGameState (:154-166): the cached game,
+            // else the backup's (UtilBackup.loadGameState, not put in the cache).
+            let reset_cached = {
+                let mut gc = state.game_cache.lock().unwrap();
+                gc.get_game_state_by_id_mut(game_id).map(|gs| {
                     let _ = crate::admin::game_state_service::GameStateService::new().reset_step_stack(gs);
-                    (axum::http::StatusCode::OK, serde_json::json!({ "message": format!("Game '{game_id}' reset") }).to_string())
+                })
+            };
+            let found = match reset_cached {
+                Some(()) => true,
+                None => {
+                    let db = state.db.lock().unwrap().clone();
+                    let debug_log = state.game_cache.lock().unwrap().debug_log();
+                    match crate::admin::util_backup::UtilBackup::load_game_state(
+                        &state.backup_dir, &state.backup_extension, game_id, &db, debug_log.as_deref()).await
+                    {
+                        Some(mut gs) => {
+                            let _ = crate::admin::game_state_service::GameStateService::new().reset_step_stack(&mut gs);
+                            true
+                        }
+                        None => false,
+                    }
                 }
-                None => (axum::http::StatusCode::NOT_FOUND,
-                    serde_json::json!({ "message": format!("Game '{game_id_string}' not found") }).to_string()),
+            };
+            if found {
+                (axum::http::StatusCode::OK, serde_json::json!({ "message": format!("Game '{game_id}' reset") }).to_string())
+            } else {
+                (axum::http::StatusCode::NOT_FOUND,
+                    serde_json::json!({ "message": format!("Game '{game_id_string}' not found") }).to_string())
             }
         }
         _ => (axum::http::StatusCode::NOT_FOUND,
@@ -1043,6 +1064,30 @@ mod tests {
         let mut params = std::collections::HashMap::new();
         params.insert("response".to_string(), crate::admin::admin_response(&challenge, &state.admin_password).unwrap());
         params
+    }
+
+    /// Java GameStateServlet handleResetStepStack (:227-245) over getGameState (:154-166): a game
+    /// not in the cache is taken from the backup (reset there, not cached): "reset", not 404.
+    #[tokio::test]
+    async fn reset_finds_a_backed_up_game() {
+        use axum::extract::{Path, Query, State};
+        let gc = Arc::new(Mutex::new(GameCache::new()));
+        let dir = std::env::temp_dir().join(format!("ffb_reset_backup_{}", std::process::id()));
+        let mut backed_up = crate::game_state::GameState::new(9);
+        backed_up.start_game(ffb_model::model::team::Team { id: "home".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "away".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        assert!(crate::admin::util_backup::UtilBackup::save(&backed_up, &dir.to_string_lossy(), "json").unwrap());
+        let mut state = game_state_route(Arc::clone(&gc));
+        state.backup_dir = dir.to_string_lossy().to_string();
+
+        let mut params = answer(&state).await;
+        params.insert("gameId".into(), "9".into());
+        let (status, body) = body_text(game_state_get_handler(State(state.clone()), Path("reset".into()), Query(params)).await).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("Game '9' reset"), "{body}");
+        assert!(gc.lock().unwrap().get_game_state_by_id(9).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Java GameStateServlet `get` (:168-191): the game state JSON, without the log unless
