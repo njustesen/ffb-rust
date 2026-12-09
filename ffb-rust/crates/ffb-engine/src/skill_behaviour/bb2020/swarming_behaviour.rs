@@ -51,6 +51,8 @@ impl StepSwarmingState {
             // Second entry: coach has submitted their swarming placement.
             if self.end_turn {
                 self.end_turn = false;
+                // Java bb2020 :52 / bb2016 :52 `step.getResult().setSound(SoundId.DING)`.
+                game.step_sound = Some(ffb_model::model::SoundId::DING);
                 // Count active on-pitch swarming players (those not in box).
                 let placed = if let Some(ref team_id) = self.team_id {
                     let team = if game.team_home.id == *team_id { &game.team_home } else { &game.team_away };
@@ -257,6 +259,9 @@ impl StepSwarmingState {
                 }
             }
         }
+        // Java leave (bb2020 :138-147): KICKOFF, refreshPlayersForTurnStart, clearTrackNumbers,
+        // the side switch or the kicking swarmers. No hideDialog in Java's leave.
+        game.set_turn_mode(TurnMode::Kickoff);
         let mechanic = crate::mechanic::game_mechanic_for(game.rules);
         UtilPlayer::refresh_players_for_turn_start(game, &mechanic.enhancements_to_remove_at_end_of_turn(), &mechanic.enhancements_to_remove_at_end_of_turn_when_not_setting_active());
         game.field_model.clear_track_numbers();
@@ -267,10 +272,6 @@ impl StepSwarmingState {
             // Java: gameState.setKickingSwarmers(placedSwarmingPlayers)
             game.kicking_swarmers = placed_swarming_players;
         }
-
-        game.set_turn_mode(TurnMode::Kickoff);
-        // Java: UtilServerDialog.hideDialog(getGameState())
-        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
     }
 
     pub(crate) fn swarming_team_id(&self, game: &Game) -> String {
@@ -294,6 +295,26 @@ impl StepSwarmingState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java bb2020 SwarmingBehaviour :49-66 + leave :131-149: the submitted placement plays the
+    /// DING; leaving (placement within the allowance) sets KICKOFF and does not hide the
+    /// dialog (only bb2025 StepSwarming :194 does).
+    #[test]
+    fn the_end_of_the_placement_dings_and_leaves_the_dialog() {
+        use ffb_model::enums::{Rules, TurnMode};
+        let mut game = Game::new(ffb_model::model::team::Team::default(), ffb_model::model::team::Team::default(), Rules::Bb2020);
+        game.turn_mode = TurnMode::Swarming;
+        game.dialog_parameter = Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::SwarmingError(
+            Default::default()));
+        let mut state = crate::step::mixed::kickoff::step_swarming::StepSwarmingState::new();
+        state.end_turn = true;
+        state.allowed_amount = 3;
+        state.team_id = Some(game.team_home.id.clone());
+        let _ = state.execute_hook(&mut game, &mut GameRng::new(0), true);
+        assert_eq!(game.step_sound, Some(ffb_model::model::SoundId::DING));
+        assert_eq!(game.turn_mode, TurnMode::Kickoff);
+        assert!(game.dialog_parameter.is_some());
+    }
 
     #[test]
     fn the_edition_registers_this_class() {

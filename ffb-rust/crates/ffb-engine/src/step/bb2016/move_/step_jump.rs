@@ -195,7 +195,9 @@ mod tests {
     }
 
     #[test]
-    fn jumping_success_clears_jumping_and_publishes_jumped() {
+    /// Java bb2016 LeapBehaviour :64-67: SUCCESS clears jumping, marks the skill used and goes to
+    /// the next step; nothing is published (JUMPED exists only in bb2025 StepJump).
+    fn jumping_success_clears_jumping_and_publishes_nothing() {
         let mut game = make_game();
         add_player_ag3(&mut game, "p1");
         game.acting_player.jumping = true;
@@ -204,7 +206,7 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
         assert!(!game.acting_player.jumping);
-        assert!(out.published.iter().any(|p| matches!(p, StepParameter::Jumped(true))));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::Jumped(_))));
     }
 
     #[test]

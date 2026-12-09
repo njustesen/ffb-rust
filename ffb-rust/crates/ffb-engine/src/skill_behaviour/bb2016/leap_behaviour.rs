@@ -161,9 +161,8 @@ impl StepJumpState {
         if successful {
             game.acting_player.jumping = false;
             mark_leap_used(game);
-            return StepOutcome::next()
-                .publish(StepParameter::Jumped(true))
-                .with_event(roll_event);
+            // Java :64-67: NEXT_STEP, nothing published (JUMPED is bb2025 StepJump's).
+            return StepOutcome::next().with_event(roll_event);
         }
 
         // Try re-roll on first failure
@@ -213,18 +212,10 @@ impl StepJumpState {
 /// every square of its move. It was missing here because nothing in this harness had ever
 /// DECLARED a jump (BACKLOG E12), so the rule had never been exercised.
 pub(crate) fn mark_leap_used(game: &mut Game) {
-    use ffb_model::model::property::named_properties::NamedProperties;
+    // Java :66 / :71 `actingPlayer.markSkillUsed(skill)`: the behaviour's own skill, Leap (the
+    // edition-union `properties()` would also have caught other canLeap skills).
     let Some(pid) = game.acting_player.player_id.clone() else { return };
-    let leaps: Vec<ffb_model::enums::SkillId> = match game.player(&pid) {
-        Some(p) => p
-            .all_skill_ids()
-            .filter(|id| id.properties().contains(&NamedProperties::CAN_LEAP))
-            .collect(),
-        None => return,
-    };
-    for skill in leaps {
-        crate::step::util_server_steps::mark_skill_used(game, &pid, skill);
-    }
+    crate::step::util_server_steps::mark_skill_used(game, &pid, ffb_model::enums::SkillId::Leap);
 }
 
 #[cfg(test)]
