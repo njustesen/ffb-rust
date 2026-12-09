@@ -122,11 +122,31 @@ impl ServerUtilBlock {
                 // targetSelectionState.getUsedSkills().stream().anyMatch(canAddBlockDie)`: once a
                 // Gored by the Bull use sits in the selection state the decoration shows the extra die.
                 let add_block_die = Self::selection_state_add_block_die_skill(game).is_some();
+                // Java addDiceDecorations :95-96 / :105-110: during a blitz (a SELECTED target
+                // selection) every other player is a bystander and gets no decoration, nor does
+                // game.getLastDefenderId(); an attacker with needsNoDiceDecorations shows 0 dice.
+                let blitz_target = game.field_model.target_selection_state.as_ref()
+                    .filter(|t| t.is_selected())
+                    .map(|t| t.get_selected_player_id().cloned());
+                let needs_no_dice = acting_player_id.as_deref()
+                    .and_then(|id| game.player(id))
+                    .map(|p| p.has_skill_property_in(game.rules, NamedProperties::NEEDS_NO_DICE_DECORATIONS))
+                    .unwrap_or(false);
                 // Java addDiceDecorations: for putrid/chainsaw we skip the dice-count path.
                 // For normal blocks we compute per-target strengths via ServerUtilPlayer.findBlockStrength.
                 for target_id in &target_ids {
+                    if block_kind == BlockKind::BLOCK {
+                        let bystander = blitz_target.as_ref()
+                            .map(|sel| sel.as_deref() != Some(target_id.as_str()))
+                            .unwrap_or(false);
+                        if bystander || game.last_defender_id.as_deref() == Some(target_id.as_str()) {
+                            continue;
+                        }
+                    }
                     if let Some(target_coord) = game.field_model.player_coordinate(target_id) {
-                        let nr_of_dice = if block_kind == BlockKind::BLOCK {
+                        let nr_of_dice = if block_kind == BlockKind::BLOCK && needs_no_dice {
+                            0
+                        } else if block_kind == BlockKind::BLOCK {
                             // Java :114 findNrOfBlockDice -> RollMechanic.getTotalAttackerStrength,
                             // as for the roll itself (it was the bare findBlockStrength here: a
                             // Cheering Fans assist never showed on the decoration -- FUMBBL replay
@@ -148,6 +168,12 @@ impl ServerUtilBlock {
                     }
                 }
                 for target_id in &same_team_ids {
+                    let bystander = blitz_target.as_ref()
+                        .map(|sel| sel.as_deref() != Some(target_id.as_str()))
+                        .unwrap_or(false);
+                    if bystander || game.last_defender_id.as_deref() == Some(target_id.as_str()) {
+                        continue;
+                    }
                     if let Some(target_coord) = game.field_model.player_coordinate(target_id) {
                         let att_str = ServerUtilPlayer::find_block_strength(
                             game, coord, attacker_base_str, target_coord,
@@ -790,6 +816,32 @@ mod tests {
         game.home_additional_assists = 1;
         ServerUtilBlock::update_dice_decorations(&mut game);
         assert_eq!(game.field_model.dice_decorations[0].nr_of_dice, 3);
+    }
+
+    /// Java ServerUtilBlock.addDiceDecorations :95-109: with a SELECTED blitz target every other
+    /// adjacent opponent is a bystander (no decoration), and so is game.getLastDefenderId().
+    /// Rust decorated every adjacent opponent (FUMBBL replay tape 1897800 cmd 96).
+    #[test]
+    fn a_blitz_decorates_only_its_selected_target() {
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        let mut game = make_game();
+        add_player(&mut game, true, "att", FieldCoordinate::new(5, 7), 3);
+        add_player(&mut game, false, "tgt", FieldCoordinate::new(6, 7), 3);
+        add_player(&mut game, false, "by", FieldCoordinate::new(6, 8), 3);
+        game.acting_player.player_id = Some("att".into());
+        game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        assert_eq!(game.field_model.dice_decorations.len(), 2, "no selection yet: both decorated");
+        let mut ts = TargetSelectionState::new("tgt");
+        ts.select();
+        game.field_model.target_selection_state = Some(ts);
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        assert_eq!(game.field_model.dice_decorations.len(), 1);
+        assert_eq!(game.field_model.dice_decorations[0].coordinate, Some(FieldCoordinate::new(6, 7)));
+        game.field_model.target_selection_state = None;
+        game.last_defender_id = Some("by".into());
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        assert_eq!(game.field_model.dice_decorations.len(), 1, "the last defender gets none");
     }
 
     #[test]
