@@ -63,7 +63,18 @@ is not built at run time either); DbGamesSerializedInsert's TRACE size line (the
 empty by design); DbGamesInfoInsertQuery binds a game's empty strings as NULL and an unparsable
 date as NULL; DbUserSettingsInsert binds the command's name as sent (check the decode
 canonicalises it); DATETIME as UTC (equal when the server runs in UTC); DbPlayerMarkersQuery's
-empty-team early return (check the caller's reset). Open: f3 client stubs, R5.10 (b) scenarios (timer, resume, spectator, replay, admin,
+empty-team early return (the callers return first: matches). **ServerCommunication send* review
+(12-09 06:00, read-only):** fixed -- serverZapPlayer / serverUnzapPlayer were never sent (the
+sync now sends them when a player's zapped flag changes), bb2025 StepEndTurn's TOUCHDOWN
+serverSound (engine `server_sounds`, sent once before the step's sync), GameState
+.updatePlayerMarkings (SI / player-changing prayers / sendAddPlayer -> ApplyAutomatedPlayerMarkings
+per auto-marking session), null status messages (same team, not your team, game in use,
+unknown game id) and the game join's null name. Still open from it: missing DEBUG
+logServerCommand lines on sendTeamList / sendGameList / sendPasswordChallenge / sendVersion and
+four sendStatus sites, the replay sends' `logReplay` lines, sendStatus(GameState) without its
+commandNr at FumbblGameChecked / handleInvalidTeam, and send() to a closed session not
+closing it (Java `close(session)` + SocketClosed; Rust drops the text). cert22 cross 4,012/4,012
+green (06:35). Open: f3 client stubs, R5.10 (b) scenarios (timer, resume, spectator, replay, admin,
 the Java server's command stream compared), R6.1, R8.1.
 
 **Update 2026-12-09 04:00:** cert21 tally: mirror 330, cross
