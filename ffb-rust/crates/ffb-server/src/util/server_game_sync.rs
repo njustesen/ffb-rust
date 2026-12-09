@@ -167,10 +167,11 @@ pub fn report_fumbbl_error(
     }
     let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
         ffb_model::enums::ServerStatus::FumbblError, message);
+    // Java sendStatus(Session[], ..) -> send(sessions, command, true): logged at DEBUG, no
+    // commandNr (only the GameState form numbers it).
     let sm = session_manager.lock().unwrap();
-    for session in sm.get_sessions_for_game_id(game_id) {
-        sm.send_to(session, &status.to_json_value().to_string());
-    }
+    let sessions = sm.get_sessions_for_game_id(game_id);
+    send_sessions_logged(debug_log, &sm, &sessions, &status.to_json_value().to_string());
 }
 
 /// Java `UtilServerGame.closeGame(GameState)` (:215-224): every session of the game is closed.

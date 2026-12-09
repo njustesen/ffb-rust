@@ -105,11 +105,11 @@ pub fn handle_invalid_roster(
     let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
         ffb_model::enums::ServerStatus::FumbblError, format!("Unable to load Roster with for Team {team_id}."));
     {
+        // Java sendStatus(Session[], ..) -> send(sessions, command, true): logged at DEBUG.
         let sm = communication.session_manager();
         let sm = sm.lock().unwrap();
-        for session in sm.get_sessions_for_game_id(game_id) {
-            sm.send_to(session, &status.to_json_value().to_string());
-        }
+        let sessions = sm.get_sessions_for_game_id(game_id);
+        crate::util::server_game_sync::send_sessions_logged(debug_log, &sm, &sessions, &status.to_json_value().to_string());
     }
     crate::util::server_game_sync::close_game(game_id, communication);
 }
@@ -213,10 +213,19 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let communication = crate::net::server_communication::ServerCommunication::from_parts(
             tx, sm, Arc::new(Mutex::new(crate::net::replay_session_manager::ReplaySessionManager::new())));
-        handle_invalid_roster("t9", 11, None, None, &communication);
+        // Java sendStatus(Session[]) -> send(.., true): the status is logged at DEBUG.
+        let dir = std::env::temp_dir().join(format!("ffb_invalid_roster_log_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = crate::debug_log::DebugLog::new(dir.join("server.log"), dir.clone(), IServerLogLevel::DEBUG, false);
+        handle_invalid_roster("t9", 11, None, Some(&log), &communication);
         let status: serde_json::Value = serde_json::from_str(&session_rx.try_recv().unwrap()).unwrap();
         assert_eq!(status["message"], "Unable to load Roster with for Team t9.");
+        assert!(status.get("commandNr").is_none_or(|n| n.is_null() || n == 0), "{status}");
         assert!(session_rx.try_recv().is_err());
         assert!(rx.try_recv().is_ok(), "closeGame queues SocketClosed");
+        let text = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        assert!(text.contains("serverStatus"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
