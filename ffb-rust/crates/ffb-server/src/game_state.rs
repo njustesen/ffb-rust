@@ -58,6 +58,9 @@ pub struct GameState {
     /// GameCache (`GameCache::add_game`), so the send sites, which hold the game, can log the
     /// commands they send (`DebugLog.logServerCommand`, R5.5b5).
     pub debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
+    /// Java's GameState DiceRoller test rolls (`/roll`) queued before the engine starts; they
+    /// go into the engine's dice at the start.
+    pub pre_engine_test_rolls: Vec<(String, Vec<i32>)>,
 }
 
 impl GameState {
@@ -74,6 +77,7 @@ impl GameState {
             spectator_cooldown_time: std::collections::HashMap::new(),
             end_game_handled: false,
             debug_log: None,
+            pre_engine_test_rolls: Vec::new(),
         }
     }
 
@@ -95,7 +99,8 @@ impl GameState {
             new_server_game(),
         );
         game.id = self.game_id as u64;
-        self.driver = Some(DriverGameState::start_joined_game_with_source(game, seed, source));
+        let test_rolls = std::mem::take(&mut self.pre_engine_test_rolls);
+        self.driver = Some(DriverGameState::start_joined_game_with_test_rolls(game, seed, source, &test_rolls));
     }
 
     /// Java: `getId()`

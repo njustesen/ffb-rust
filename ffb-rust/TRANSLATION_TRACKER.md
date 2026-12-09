@@ -1778,7 +1778,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/handler/talk/TalkHandlerReRollLive.java` | `ffb-server` | `src/handler/talk/talk_handler_re_roll_live.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerReRollTest.java` | `ffb-server` | `src/handler/talk/talk_handler_re_roll_test.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerResetStateLive.java` | `ffb-server` | `src/handler/talk/talk_handler_reset_state_live.rs` | ✓ |  |
-| `server/handler/talk/TalkHandlerRoll.java` | `ffb-server` | `src/handler/talk/talk_handler_roll.rs` | ~ |  |
+| `server/handler/talk/TalkHandlerRoll.java` | `ffb-server` | `src/handler/talk/talk_handler_roll.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerSetBall.java` | `ffb-server` | `src/handler/talk/talk_handler_set_ball.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerSetBallLive.java` | `ffb-server` | `src/handler/talk/talk_handler_set_ball_live.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerSetBallTest.java` | `ffb-server` | `src/handler/talk/talk_handler_set_ball_test.rs` | ✓ |  |

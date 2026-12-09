@@ -1184,10 +1184,24 @@ impl DriverGameState {
         seed: u64,
         source: Option<Box<dyn ffb_model::util::rng::DieSource>>,
     ) -> Self {
+        Self::start_joined_game_with_test_rolls(game, seed, source, &[])
+    }
+
+    /// As `start_joined_game_with_source`, with the test rolls queued before the start (Java's
+    /// GameState keeps one DiceRoller from creation on, so `/roll` before the start carries in).
+    pub fn start_joined_game_with_test_rolls(
+        game: Game,
+        seed: u64,
+        source: Option<Box<dyn ffb_model::util::rng::DieSource>>,
+        test_rolls: &[(String, Vec<i32>)],
+    ) -> Self {
         let rules = game.rules;
         let mut gs = DriverGameState::from_game(game, seed);
         if let Some(source) = source {
             gs.rng.set_source(source);
+        }
+        for (category, rolls) in test_rolls {
+            rolls.iter().for_each(|roll| gs.rng.add_test_roll(category, *roll));
         }
         gs.initial_hash = state_hash(&gs.game);
         let seq = match rules {

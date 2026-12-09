@@ -159,6 +159,14 @@ impl ServerCommandHandlerTalk {
         });
         if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
             let mut cooldowns = std::mem::take(&mut gs.spectator_cooldown_time);
+            // The test rolls queued before the start live on the GameState (one DiceRoller in
+            // Java, kept from creation on); they go to the engine's dice when it starts.
+            let pre_engine = gs.driver.is_none();
+            if let (true, Some(rng)) = (pre_engine, pre_engine_rng.as_mut()) {
+                for (category, rolls) in &gs.pre_engine_test_rolls {
+                    rolls.iter().for_each(|roll| rng.add_test_roll(category, *roll));
+                }
+            }
             // The game and its dice (Java gameState.getDiceRoller()): the engine's once it runs.
             let (game, rng) = if gs.driver.is_some() {
                 let d = gs.driver.as_mut().expect("checked");
@@ -188,6 +196,9 @@ impl ServerCommandHandlerTalk {
                 (handled, ctx.sent, ctx.reset_step_stack)
             });
             gs.spectator_cooldown_time = cooldowns;
+            if let (true, Some(rng)) = (pre_engine, pre_engine_rng.as_ref()) {
+                gs.pre_engine_test_rolls = rng.test_rolls().to_vec();
+            }
             match handled {
                 Some((Some(sync_model), sent, reset_step_stack)) => {
                 // TalkHandlerResetStateLive: the reset comes before its talk and the sync.
@@ -494,10 +505,16 @@ mod tests {
         gc.lock().unwrap().set_fortuna(Arc::new(Mutex::new(ffb_engine::util::rng::fortuna::Fortuna::seeded([3u8; 32]))));
         let (tx1, mut rx1) = mpsc::unbounded_channel();
         sm.lock().unwrap().add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
-        let handler = ServerCommandHandlerTalk::new(gc, sm, rsm);
+        let handler = ServerCommandHandlerTalk::new(gc.clone(), sm, rsm);
         handler.handle_command(1, &ClientCommandTalk::with_talk("/roll 3"));
         let reply = rx1.try_recv().unwrap();
         assert!(reply.contains("Next General rolls will be: 3"), "{reply}");
+        // One DiceRoller per GameState: the queue persists to the next talk and into the start.
+        handler.handle_command(1, &ClientCommandTalk::with_talk("/roll 5"));
+        let reply = rx1.try_recv().unwrap();
+        assert!(reply.contains("Next General rolls will be: 3, 5"), "{reply}");
+        let rolls = gc.lock().unwrap().get_game_state_by_id(game_id).unwrap().pre_engine_test_rolls.clone();
+        assert_eq!(rolls, vec![("General".to_string(), vec![3, 5])]);
     }
 
     /// TalkHandlerProneTest (Identity adapter: the issuing coach's team; PLAYER, TEST_GAME) and
