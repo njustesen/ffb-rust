@@ -15,6 +15,20 @@ pub struct ServerCommandHandlerUserSettings {
 }
 
 impl ServerCommandHandlerUserSettings {
+    /// Java ClientCommandUserSettings.initFrom (:73-77) + getSettingNames (:41-44): each name is
+    /// `CommonProperty.forKey`'d (case-insensitive) into the settings map, an unknown name is a
+    /// null key and is left out; DbUserSettingsInsert then binds `getKey()`, the canonical key.
+    pub(crate) fn canonical_settings(command: &ClientCommandUserSettings) -> Vec<(String, String)> {
+        use ffb_model::model::common_property::CommonProperty;
+        let mut by_property: std::collections::BTreeMap<u32, (String, String)> = std::collections::BTreeMap::new();
+        for (name, value) in &command.settings {
+            if let Some(property) = CommonProperty::for_key_java(Some(name)) {
+                by_property.insert(property as u32, (property.get_key().to_string(), value.clone()));
+            }
+        }
+        by_property.into_values().collect()
+    }
+
     /// Java: `protected ServerCommandHandlerUserSettings(FantasyFootballServer pServer)`
     pub fn new(
         session_manager: Arc<Mutex<SessionManager>>,
@@ -61,12 +75,9 @@ impl ServerCommandHandlerUserSettings {
 
         if let Some(coach) = coach {
             if !coach.is_empty() {
-                let mut parameters: Vec<DbUserSettingsInsertParameter> = user_settings_command
-                    .settings
-                    .iter()
-                    .map(|(name, value)| {
-                        DbUserSettingsInsertParameter::new(coach.clone(), name.clone(), value.clone())
-                    })
+                let mut parameters: Vec<DbUserSettingsInsertParameter> = Self::canonical_settings(user_settings_command)
+                    .into_iter()
+                    .map(|(name, value)| DbUserSettingsInsertParameter::new(coach.clone(), name, value))
                     .collect();
 
                 // `DbConnectionManager` is cloned out from behind the `std::sync::Mutex`
@@ -103,6 +114,19 @@ mod tests {
             Arc::new(Mutex::new(SessionManager::new())),
             Arc::new(Mutex::new(DbConnectionManager::new())),
         )
+    }
+
+    /// Java ClientCommandUserSettings.initFrom (:73-77): names through CommonProperty.forKey --
+    /// any case reads as the canonical key, an unknown name is dropped.
+    #[test]
+    fn settings_are_stored_under_their_canonical_keys() {
+        use ffb_model::model::common_property::CommonProperty;
+        let key = CommonProperty::SETTING_SOUND_MODE.get_key();
+        let mut command = ClientCommandUserSettings::new();
+        command.settings.insert(key.to_uppercase(), "on".into());
+        command.settings.insert("no.such.setting".into(), "x".into());
+        assert_eq!(ServerCommandHandlerUserSettings::canonical_settings(&command),
+            vec![(key.to_string(), "on".to_string())]);
     }
 
     #[tokio::test]

@@ -1667,8 +1667,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/db/insert/DbPlayerMarkersInsertParameterList.java` | `ffb-server` | `src/db/insert/db_player_markers_insert_parameter_list.rs` | ✓ |  |
 | `server/db/insert/DbTeamSetupsInsert.java` | `ffb-server` | `src/db/insert/db_team_setups_insert.rs` | ✓ |  |
 | `server/db/insert/DbTeamSetupsInsertParameter.java` | `ffb-server` | `src/db/insert/db_team_setups_insert_parameter.rs` | ✓ |  |
-| `server/db/insert/DbUserSettingsInsert.java` | `ffb-server` | `src/db/insert/db_user_settings_insert.rs` | ~ |  |
-| `server/db/insert/DbUserSettingsInsertParameter.java` | `ffb-server` | `src/db/insert/db_user_settings_insert_parameter.rs` | ~ |  |
+| `server/db/insert/DbUserSettingsInsert.java` | `ffb-server` | `src/db/insert/db_user_settings_insert.rs` | ✓ |  |
+| `server/db/insert/DbUserSettingsInsertParameter.java` | `ffb-server` | `src/db/insert/db_user_settings_insert_parameter.rs` | ✓ |  |
 | `server/db/insert/DbUserSettingsInsertParameterList.java` | `ffb-server` | `src/db/insert/db_user_settings_insert_parameter_list.rs` | ✓ |  |
 | `server/db/query/DbAdminListByIdQuery.java` | `ffb-server` | `src/db/query/db_admin_list_by_id_query.rs` | ✓ |  |
 | `server/db/query/DbAdminListByStatusQuery.java` | `ffb-server` | `src/db/query/db_admin_list_by_status_query.rs` | ✓ |  |
