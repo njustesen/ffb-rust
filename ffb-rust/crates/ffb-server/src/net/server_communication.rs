@@ -179,10 +179,30 @@ fn add_client_entropy(game_cache: &Arc<Mutex<GameCache>>, received: &ReceivedCom
 
 /// Java `ServerCommunication.handleCommandInternal` (:125-129): a command is logged at DEBUG
 /// before it is handled, a replay session's with `logReplayCommand`, any other with
-/// `logClientCommand`. Game cache before session manager. (Java logs the internal commands
-/// too; the Rust internal commands have no JSON form, so only client commands are logged.)
+/// `logClientCommand`. Game cache before session manager. An internal command goes through
+/// `logClientCommand` too, with its own `toJsonValue`.
 fn log_client_command(game_cache: &Arc<Mutex<GameCache>>, factory: &ServerCommandHandlerFactory, received: &ReceivedCommand) {
-    let crate::model::received_command::ReceivedNetCommand::Client(command) = &received.command else { return };
+    let command = match &received.command {
+        crate::model::received_command::ReceivedNetCommand::Client(command) => command,
+        crate::model::received_command::ReceivedNetCommand::Internal(internal) => {
+            let gc = game_cache.lock().unwrap();
+            let Some(debug_log) = gc.debug_log() else { return };
+            let level = ffb_engine::i_server_log_level::IServerLogLevel::DEBUG;
+            let replay_name = {
+                let rsm = factory.replay_session_manager.lock().unwrap();
+                rsm.has(received.session_id).then(|| rsm.replay_name_for_session(received.session_id))
+            };
+            match replay_name {
+                Some(name) => debug_log.log_replay(level, &name, Some(crate::debug_log::DebugLog::COMMAND_CLIENT_REPLAY),
+                    &internal.to_json_value().to_string()),
+                None => {
+                    let sm = factory.session_manager.lock().unwrap();
+                    debug_log.log_internal_command(level, received.session_id, internal, &sm, &gc);
+                }
+            }
+            return;
+        }
+    };
     let gc = game_cache.lock().unwrap();
     let Some(debug_log) = gc.debug_log() else { return };
     let level = ffb_engine::i_server_log_level::IServerLogLevel::DEBUG;

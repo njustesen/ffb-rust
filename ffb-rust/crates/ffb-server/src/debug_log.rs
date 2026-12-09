@@ -132,6 +132,32 @@ impl DebugLog {
         {
             return;
         }
+        self.log_received_command(session_id, &command.to_json_value().to_string(), session_manager, game_cache);
+    }
+
+    /// `logClientCommand` for an internal command (Java logs every received command there,
+    /// `pReceivedCommand.getCommand().toJsonValue()`): the same game id and flag rules.
+    pub fn log_internal_command(
+        &self,
+        log_level: i32,
+        session_id: crate::model::received_command::SessionId,
+        command: &crate::net::commands::any_internal_server_command::AnyInternalServerCommand,
+        session_manager: &crate::net::session_manager::SessionManager,
+        game_cache: &crate::game_cache::GameCache,
+    ) {
+        if self.is_logging(log_level) {
+            self.log_received_command(session_id, &command.to_json_value().to_string(), session_manager, game_cache);
+        }
+    }
+
+    /// Java logClientCommand (:133-146) past the guards: the session's game, the flag, the JSON.
+    fn log_received_command(
+        &self,
+        session_id: crate::model::received_command::SessionId,
+        command_json: &str,
+        session_manager: &crate::net::session_manager::SessionManager,
+        game_cache: &crate::game_cache::GameCache,
+    ) {
         let mut command_flag = Self::COMMAND_CLIENT_UNKNOWN;
         let game_id = session_manager.get_game_id_for_session(session_id);
         if game_id > 0 {
@@ -148,7 +174,7 @@ impl DebugLog {
                 };
             }
         }
-        self.log_internal(Some(game_id), None, Some(command_flag), &command.to_json_value().to_string());
+        self.log_internal(Some(game_id), None, Some(command_flag), command_json);
     }
 
     /// Java `logServerCommand(int, long, NetCommand, String)` (:165-169): the level only (no

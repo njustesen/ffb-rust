@@ -52,6 +52,17 @@ impl InternalServerCommand for InternalServerCommandAddLoadedTeam {
     fn get_game_id(&self) -> i64 {
         self.game_id
     }
+
+    /// Java toJsonValue (:60-67): + `coach`, `accountProperties`, `team` (Team.toJsonValue; the
+    /// server hosts BB2025), `homeTeam` (null when not given).
+    fn to_json_value(&self) -> serde_json::Value {
+        super::internal_server_command::with_fields(self.get_id(), self.game_id, vec![
+            ("coach", self.coach.clone().into()),
+            ("accountProperties", self.account_properties.clone().into()),
+            ("team", self.team.to_json_value(ffb_model::enums::Rules::Bb2025).unwrap_or(serde_json::Value::Null)),
+            ("homeTeam", self.home_team.into()),
+        ])
+    }
 }
 
 #[cfg(test)]

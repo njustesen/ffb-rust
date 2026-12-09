@@ -42,6 +42,15 @@ impl InternalServerCommand for InternalServerCommandCalculateAutomaticPlayerMark
     fn get_game_id(&self) -> i64 {
         0
     }
+
+    /// Java toJsonValue (:47-52): + `autoMarkingConfig`, `game` (Game.toJsonValue), `selectedIndex`.
+    fn to_json_value(&self) -> serde_json::Value {
+        super::internal_server_command::with_fields(self.get_id(), 0, vec![
+            ("autoMarkingConfig", self.auto_marking_config.to_json_value()),
+            ("game", self.game.to_json_value().unwrap_or(serde_json::Value::Null)),
+            ("selectedIndex", self.index.into()),
+        ])
+    }
 }
 
 #[cfg(test)]

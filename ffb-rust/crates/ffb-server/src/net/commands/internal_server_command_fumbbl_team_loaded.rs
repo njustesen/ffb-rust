@@ -34,6 +34,15 @@ impl InternalServerCommand for InternalServerCommandFumbblTeamLoaded {
     fn get_game_id(&self) -> i64 {
         self.game_id
     }
+
+    /// Java toJsonValue (:51-57): + `coach`, `homeTeam`, `accountProperties`.
+    fn to_json_value(&self) -> serde_json::Value {
+        super::internal_server_command::with_fields(self.get_id(), self.game_id, vec![
+            ("coach", self.coach.clone().into()),
+            ("homeTeam", self.home_team.into()),
+            ("accountProperties", self.account_properties.clone().into()),
+        ])
+    }
 }
 
 #[cfg(test)]

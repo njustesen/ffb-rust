@@ -30,6 +30,14 @@ impl InternalServerCommand for InternalServerCommandReplayLoaded {
     fn get_game_id(&self) -> i64 {
         self.game_id
     }
+
+    /// Java toJsonValue (:41-46): + `replayToCommandNr`, `coach`.
+    fn to_json_value(&self) -> serde_json::Value {
+        super::internal_server_command::with_fields(self.get_id(), self.game_id, vec![
+            ("replayToCommandNr", self.replay_to_command_nr.into()),
+            ("coach", self.coach.clone().into()),
+        ])
+    }
 }
 
 #[cfg(test)]

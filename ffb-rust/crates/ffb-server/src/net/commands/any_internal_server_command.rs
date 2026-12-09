@@ -61,6 +61,26 @@ impl AnyInternalServerCommand {
         }
     }
 
+    /// Java: `NetCommand.toJsonValue()` -- the wrapped command's (what the debug log writes).
+    pub fn to_json_value(&self) -> serde_json::Value {
+        match self {
+            AnyInternalServerCommand::AddLoadedTeam(c) => c.to_json_value(),
+            AnyInternalServerCommand::ApplyAutomatedPlayerMarkings(c) => c.to_json_value(),
+            AnyInternalServerCommand::CalculateAutomaticPlayerMarkings(c) => c.to_json_value(),
+            AnyInternalServerCommand::ClearCache(c) => c.to_json_value(),
+            AnyInternalServerCommand::CloseGame(c) => c.to_json_value(),
+            AnyInternalServerCommand::DeleteGame(c) => c.to_json_value(),
+            AnyInternalServerCommand::FumbblGameChecked(c) => c.to_json_value(),
+            AnyInternalServerCommand::FumbblGameCreated(c) => c.to_json_value(),
+            AnyInternalServerCommand::FumbblTeamLoaded(c) => c.to_json_value(),
+            AnyInternalServerCommand::JoinApproved(c) => c.to_json_value(),
+            AnyInternalServerCommand::ReplayLoaded(c) => c.to_json_value(),
+            AnyInternalServerCommand::ScheduleGame(c) => c.to_json_value(),
+            AnyInternalServerCommand::SocketClosed(c) => c.to_json_value(),
+            AnyInternalServerCommand::UploadGame(c) => c.to_json_value(),
+        }
+    }
+
     /// Java: `NetCommand.getGameId()`.
     pub fn get_game_id(&self) -> i64 {
         match self {
@@ -85,6 +105,27 @@ impl AnyInternalServerCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java InternalServerCommand*.toJsonValue: the base keys plus each subclass's
+    /// (InternalServerCommandJoinApproved :65-73, DeleteGame :37-41, UploadGame :37-41,
+    /// ScheduleGame :51-56).
+    #[test]
+    fn to_json_value_writes_the_java_keys() {
+        let join = AnyInternalServerCommand::JoinApproved(InternalServerCommandJoinApproved::new(
+            3, "G1".into(), "Kalimar".into(), "t1".into(), "player".into(), vec!["DEV".into()]));
+        assert_eq!(join.to_json_value(), serde_json::json!({
+            "netCommandId": "internalServerJoinApproved", "gameId": 3, "coach": "Kalimar", "gameName": "G1",
+            "clientMode": "player", "teamId": "t1", "accountProperties": ["DEV"]}));
+        let delete = AnyInternalServerCommand::DeleteGame(InternalServerCommandDeleteGame::new(5, true));
+        assert_eq!(delete.to_json_value()["withGamesInfo"], true);
+        let upload = AnyInternalServerCommand::UploadGame(InternalServerCommandUploadGame::new(5));
+        assert!(upload.to_json_value()["concedingTeamId"].is_null());
+        let schedule = AnyInternalServerCommand::ScheduleGame(InternalServerCommandScheduleGame::new("h".into(), "a".into()));
+        assert_eq!(schedule.to_json_value(), serde_json::json!({
+            "netCommandId": "internalServerScheduleGame", "teamHomeId": "h", "teamAwayId": "a"}));
+        let closed = AnyInternalServerCommand::SocketClosed(InternalServerCommandSocketClosed);
+        assert!(closed.to_json_value().get("gameId").is_none());
+    }
 
     #[test]
     fn get_id_dispatches_to_upload_game() {

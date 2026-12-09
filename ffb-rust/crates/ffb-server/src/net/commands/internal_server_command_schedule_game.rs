@@ -43,6 +43,14 @@ impl InternalServerCommand for InternalServerCommandScheduleGame {
     fn get_game_id(&self) -> i64 {
         0
     }
+
+    /// Java toJsonValue (:51-56): + `teamHomeId`, `teamAwayId`.
+    fn to_json_value(&self) -> serde_json::Value {
+        super::internal_server_command::with_fields(self.get_id(), 0, vec![
+            ("teamHomeId", self.team_home_id.clone().into()),
+            ("teamAwayId", self.team_away_id.clone().into()),
+        ])
+    }
 }
 
 #[cfg(test)]

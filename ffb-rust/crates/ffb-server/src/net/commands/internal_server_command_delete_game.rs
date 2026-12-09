@@ -24,6 +24,12 @@ impl InternalServerCommand for InternalServerCommandDeleteGame {
     fn get_game_id(&self) -> i64 {
         self.game_id
     }
+
+    /// Java toJsonValue (:37-41): + `withGamesInfo`.
+    fn to_json_value(&self) -> serde_json::Value {
+        super::internal_server_command::with_fields(self.get_id(), self.game_id,
+            vec![("withGamesInfo", self.with_games_info.into())])
+    }
 }
 
 #[cfg(test)]

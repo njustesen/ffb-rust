@@ -29,6 +29,12 @@ impl InternalServerCommand for InternalServerCommandApplyAutomatedPlayerMarkings
     fn get_game_id(&self) -> i64 {
         self.game_id
     }
+
+    /// Java toJsonValue (:32-36): + `autoMarkingConfig`.
+    fn to_json_value(&self) -> serde_json::Value {
+        super::internal_server_command::with_fields(self.get_id(), self.game_id,
+            vec![("autoMarkingConfig", self.auto_marking_config.to_json_value())])
+    }
 }
 
 #[cfg(test)]

@@ -28,6 +28,12 @@ impl InternalServerCommand for InternalServerCommandUploadGame {
     fn get_game_id(&self) -> i64 {
         self.game_id
     }
+
+    /// Java toJsonValue (:37-41): + `concedingTeamId` (null when none).
+    fn to_json_value(&self) -> serde_json::Value {
+        super::internal_server_command::with_fields(self.get_id(), self.game_id,
+            vec![("concedingTeamId", self.conceding_team_id.clone().into())])
+    }
 }
 
 #[cfg(test)]
