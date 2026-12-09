@@ -639,7 +639,13 @@ final class ReplayFollow {
 
     GameState copy(GameState gs) {
         GameState copy = new GameState(server);
-        copy.initFrom(gs.getGame().getRules(), gs.toJsonValue(false, 0));
+        JsonObject json = gs.toJsonValue(false, 0);
+        // Java cannot read back an InjuryTypeServer: InjuryTypeServerFactory.serverType (:72-74)
+        // calls getTypeParameters()[0] on concrete classes that declare none, so initFrom of a
+        // SteadyFootingContext or StepFallDown holding one throws (1887698: "Index 0 out of
+        // bounds"). The key is dropped here and copyDeep carries the object across.
+        stripInjuryTypeServer(json);
+        copy.initFrom(gs.getGame().getRules(), json);
         copy.setStatus(GameStatus.ACTIVE);
         UtilSkillBehaviours.registerBehaviours(copy.getGame(), server.getDebugLog());
         copyUnserialized(gs.getGame().getActingPlayer(), copy.getGame().getActingPlayer());
@@ -657,6 +663,31 @@ final class ReplayFollow {
             copyUnserialized(gs.getCurrentStep(), copy.getCurrentStep());
         }
         return copy;
+    }
+
+    /** Drops "injuryType" from SteadyFootingContext (it has "deferredCommands") and StepFallDown JSON. */
+    private static void stripInjuryTypeServer(JsonValue value) {
+        if (value == null) {
+            return;
+        }
+        if (value.isArray()) {
+            for (JsonValue v : value.asArray()) {
+                stripInjuryTypeServer(v);
+            }
+            return;
+        }
+        if (!value.isObject()) {
+            return;
+        }
+        JsonObject o = value.asObject();
+        JsonValue stepId = o.get("stepId");
+        boolean fallDown = stepId != null && stepId.isString() && "fallDown".equals(stepId.asString());
+        if ((o.get("deferredCommands") != null || fallDown) && o.get("injuryType") != null && o.get("injuryType").isString()) {
+            o.remove("injuryType");
+        }
+        for (JsonObject.Member m : o) {
+            stripInjuryTypeServer(m.getValue());
+        }
     }
 
     /** Value types shared safely between a game and its copy. */
@@ -704,6 +735,12 @@ final class ReplayFollow {
                     }
                     Object fv = f.get(from);
                     Object tv = f.get(to);
+                    // An InjuryTypeServer the JSON could not carry (stripInjuryTypeServer): share it.
+                    if (fv instanceof com.fumbbl.ffb.server.injury.injuryType.InjuryTypeServer && tv == null
+                        && !java.lang.reflect.Modifier.isFinal(mod)) {
+                        f.set(to, fv);
+                        continue;
+                    }
                     if (fv == null || tv == null || fv == tv) {
                         continue;
                     }
@@ -1026,7 +1063,24 @@ final class ReplayFollow {
                     chosen.add(game.getPlayerById(change.getKey()));
                 }
             }
+            // Else the dialog's players the next sync names (Pick-Me-Up rolls for each chosen
+            // player, a report per player, and stands up the successful ones; nobody leaves the
+            // pitch: 1887698 sync 584).
+            List<Player<?>> named = new ArrayList<>();
+            if (p.getPlayerIds() != null) {
+                String next = syncs.get(real.r).toJsonValue().toString();
+                for (String id : p.getPlayerIds()) {
+                    if (id != null && next.contains("\"" + id + "\"") && game.getPlayerById(id) != null) {
+                        named.add(game.getPlayerById(id));
+                    }
+                }
+            }
+            // The named choice first: a partial match of "nobody" carries the rest and passes.
             for (boolean home : sides) {
+                if (!named.isEmpty() && !named.equals(chosen)) {
+                    out.add(new Candidate("playerChoice", "choose named " + named.size() + " " + p.getPlayerChoiceMode(),
+                        new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(), named.toArray(new Player<?>[0])), home));
+                }
                 out.add(new Candidate("playerChoice", "choose " + chosen.size() + " " + p.getPlayerChoiceMode(),
                     new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(), chosen.toArray(new Player<?>[0])), home));
             }

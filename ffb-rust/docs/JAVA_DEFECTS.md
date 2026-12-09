@@ -388,6 +388,26 @@ Defects of the stock Java **server** (outside the engine, so no `Game::defect_fi
 | **Found on** | 2026-12-09 (R5.10), the unmodified Java server (`ffb-server.zip` of the in-repo build) on MariaDB 11.4 with its own init-db: AiMain v AiMain, Amazons v Chaos; the last save fitted at half 2 turn 2 (64,707 bytes), 24 failing updates after. The Rust server on the same database and init-db fails the same way (last save half 2 turn 5, 63,914 bytes): its log JSON is 1.55 MB of 1.62 MB (993 model syncs). |
 | **Rust** | Ported: `db_initializer.rs` writes `BLOB`, and the failure is logged and rolled back as Java's DbTransaction does. |
 
+## SD-002 — the game-state JSON leaves out fields, so a resumed game is not the same game
+
+| | |
+|---|---|
+| **Where** | `toJsonValue` / `initFrom` pairs that skip fields the game uses: `ActingPlayer` (strength, dodging, jumping, hasJumped, wasProne, forgone and more), `StepGoForIt` (`fBallandChainGfi`, :288-296), `InjuryContext` (`fSufferedInjury`), bb2025 `StepPushback` (`state.pushbackStack`, :240-269). |
+| **Surfaces as** | A game written by `GameState.toJsonValue` and read back by `initFrom` plays differently from the original: a resumed blitz charges its after-block GO_FOR_IT a square, an apothecary step skips `InjuryResult.applyTo`'s stats and blood spot, a deselect sends no `actingPlayerSetStrength`, a chain push loses its first Pushback (the second push moves only the occupant). |
+| **Effect** | A game resumed from the database (a server restart, `GameCache` reload) mid-action can differ from the uninterrupted game. |
+| **Found on** | 2026-12-09 (R6.1c/d), the replay follower, which copies the game through this JSON before every probed command: each gap showed as a correct command that no longer matched the replay (1887698 sync 407 for the pushback stack). The follower carries the fields across by reflection (`ReplayFollow.copy`). |
+| **Rust** | Not yet checked: whether Rust's resume path (`GameState::init_from`) mirrors each loss is an open item (FINISH_BACKLOG R6.1c/d). |
+
+## SD-003 — an `InjuryTypeServer` in the game-state JSON cannot be read back
+
+| | |
+|---|---|
+| **Where** | `InjuryTypeServerFactory.serverType` (:72-74) matches server classes by `clazz.getTypeParameters()[0]`; the concrete classes declare no type parameter of their own, so the lambda throws `ArrayIndexOutOfBoundsException: Index 0 out of bounds for length 0`. Reached from `IJsonOption.INJURY_TYPE_SERVER` ("injuryType") in `SteadyFootingContext.initFrom` (:106-107) and `StepFallDown`. |
+| **Surfaces as** | `GameState.initFrom` throws for any saved game whose step stack holds a `StepSteadyFooting` with an injury type (or a `StepFallDown`). |
+| **Effect** | Such a game cannot be resumed at all. |
+| **Found on** | 2026-12-09 (R6.1c/d), the replay follower on 1887698 (the stack trace through `StepSteadyFooting.initFrom`). The follower drops the key before `initFrom` and carries the object across (`ReplayFollow.stripInjuryTypeServer`). |
+| **Rust** | Not yet checked (same open item as SD-002). |
+
 ---
 
 # Parity quirks

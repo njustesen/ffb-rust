@@ -83,6 +83,7 @@ public final class ReplayFollower {
                 verdict = start(server, file, new File(outRoot, id));
             } catch (Exception | LinkageError e) {
                 verdict = "ERROR " + e;
+                e.printStackTrace();
             }
             System.out.println(id + " " + verdict);
             failed |= !verdict.startsWith("EQUAL");
