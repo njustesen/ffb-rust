@@ -691,6 +691,39 @@ final class ReplayFollow {
         }
     }
 
+    /**
+     * The special block the replay's next syncs show, as ClientCommandBlock's flags (usingStab,
+     * usingChainsaw, usingVomit, usingBreatheFire, usingChomp), or null for a plain block: read
+     * from the sounds and the injury types / report ids of the next 6 syncs, up to a block roll.
+     */
+    boolean[] blockKind(int r) {
+        for (int k = r; k < Math.min(r + 6, texts.size()); k++) {
+            String t = texts.get(k);
+            if (t == null) {
+                continue;
+            }
+            if (t.contains("\"reportId\":\"blockRoll\"")) {
+                return null;
+            }
+            if (t.contains("\"sound\":\"stab\"") || t.contains("\"injuryType\":\"stab\"")) {
+                return new boolean[]{true, false, false, false, false};
+            }
+            if (t.contains("\"injuryType\":\"chainsaw\"") || t.contains("\"reportId\":\"chainsawRoll\"")) {
+                return new boolean[]{false, true, false, false, false};
+            }
+            if (t.contains("\"reportId\":\"projectileVomit\"") || t.contains("\"injuryType\":\"projectileVomit\"")) {
+                return new boolean[]{false, false, true, false, false};
+            }
+            if (t.contains("\"reportId\":\"breatheFire\"") || t.contains("\"injuryType\":\"breatheFire\"")) {
+                return new boolean[]{false, false, false, true, false};
+            }
+            if (t.contains("\"reportId\":\"chompRoll\"")) {
+                return new boolean[]{false, false, false, false, true};
+            }
+        }
+        return null;
+    }
+
     /** Drops "injuryType" from SteadyFootingContext (it has "deferredCommands") and StepFallDown JSON. */
     private static void stripInjuryTypeServer(JsonValue value) {
         if (value == null) {
@@ -1101,8 +1134,23 @@ final class ReplayFollow {
                     }
                 }
             }
+            // The complement too: Charge deactivates the players NOT chosen (state 1 in the next
+            // sync), so the chosen ones are the dialog's players the sync does not name (1964114).
+            List<Player<?>> unnamed = new ArrayList<>();
+            if (p.getPlayerIds() != null && !named.isEmpty()) {
+                for (String id : p.getPlayerIds()) {
+                    Player<?> pl = id != null ? game.getPlayerById(id) : null;
+                    if (pl != null && !named.contains(pl)) {
+                        unnamed.add(pl);
+                    }
+                }
+            }
             // The named choice first: a partial match of "nobody" carries the rest and passes.
             for (boolean home : sides) {
+                if (!unnamed.isEmpty() && unnamed.size() <= Math.max(p.getMaxSelects(), 1)) {
+                    out.add(new Candidate("playerChoice", "choose unnamed " + unnamed.size() + " " + p.getPlayerChoiceMode(),
+                        new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(), unnamed.toArray(new Player<?>[0])), home));
+                }
                 if (!named.isEmpty() && !named.equals(chosen)) {
                     out.add(new Candidate("playerChoice", "choose named " + named.size() + " " + p.getPlayerChoiceMode(),
                         new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(), named.toArray(new Player<?>[0])), home));
@@ -1333,6 +1381,14 @@ final class ReplayFollow {
                 if (defender != null) {
                     out.add(new Candidate("block", "block " + defender,
                         new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, defender, false, false, false, false, false), home));
+                    // A special block (the GUI's block-kind choice): the coming syncs show which
+                    // (a Stab: no block roll, the "stab" sound and a stab armour roll; 1964957).
+                    boolean[] kind = blockKind(r);
+                    if (kind != null) {
+                        out.add(new Candidate("block", "block " + defender + " kind",
+                            new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, defender,
+                                kind[0], kind[1], kind[2], kind[3], kind[4]), home));
+                    }
                     // A foul names its victim the same way (the action turns into FOUL first),
                     // and Throw Team-Mate its thrown player; a hand-off its catcher.
                     out.add(new Candidate("foul", "foul " + defender,
@@ -1437,7 +1493,7 @@ final class ReplayFollow {
                     String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
                     if (!"fieldModelAddPlayerMarker".equals(id) && !"fieldModelRemovePlayerMarker".equals(id)
                         && !leaderMark(id, mc) && !id.endsWith("PushbackSquare") && !impossibleSquare(id, mc)) {
-                        kept.add(targetSelectionAsSent(id, mc));
+                        kept.add(withoutBrilliantCoaching(id, targetSelectionAsSent(id, mc)));
                     }
                 }
                 content |= !kept.isEmpty();
@@ -1538,6 +1594,44 @@ final class ReplayFollow {
             value.asObject().remove("targetSelectionStatusIsCommitted");
             value.asObject().remove("playerStateOld");
         }
+        return copy;
+    }
+
+    /**
+     * Known drift D5: the newer FUMBBL server folds a Brilliant Coaching re-roll into the team
+     * re-rolls (turnDataSetReRolls and turnDataSetReRollsBrilliantCoachingOneDrive move together)
+     * and its dialogs list TRR only; this engine lists ReRollProperty.BRILLIANT_COACHING as well
+     * (bb2025 RollMechanic :530). The property is left out of the dialogs' reRollProperties on
+     * both sides (1964834, 1966030: the first block after a Brilliant Coaching kick-off).
+     */
+    static JsonValue withoutBrilliantCoaching(String id, JsonValue mc) {
+        if (!"gameSetDialogParameter".equals(id) || !mc.isObject()) {
+            return mc;
+        }
+        JsonValue value = mc.asObject().get("modelChangeValue");
+        if (value == null || !value.isObject()) {
+            return mc;
+        }
+        JsonValue props = value.asObject().get("reRollProperties");
+        if (props == null || !props.isArray()) {
+            return mc;
+        }
+        JsonArray kept = new JsonArray();
+        boolean dropped = false;
+        for (JsonValue p : props.asArray()) {
+            if (p.isString() && "BRILLIANT_COACHING".equals(p.asString())) {
+                dropped = true;
+            } else {
+                kept.add(p);
+            }
+        }
+        if (!dropped) {
+            return mc;
+        }
+        JsonObject newValue = JsonValue.readFrom(value.toString()).asObject();
+        newValue.set("reRollProperties", kept);
+        JsonObject copy = JsonValue.readFrom(mc.toString()).asObject();
+        copy.set("modelChangeValue", newValue);
         return copy;
     }
 
