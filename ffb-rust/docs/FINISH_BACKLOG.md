@@ -2828,7 +2828,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   **Split 12-09 afternoon** (already in place from §O: `FumbblReplayParser.startOfGame`, the
   Rust Java-JSON game loader reproducing it byte for byte -- N3a). Tape infrastructure first: it
   fixes the format the follower writes and is checkable without FUMBBL data.
-  - [ ] **R6.1a Tapes (N3 b-d).** Design settled 12-09: a tape is what a real game consists
+  - [x] **R6.1a Tapes (N3 b-d).** (**Closed 12-09 evening:** both gates met -- Rust replays its
+    recordings bit for bit (993 / 900 / 1166 / 910 / 1102 / 942 commands) and Java replays a
+    recorded Amazons v Chaos GUI game to the final whistle, 942 commands, same state hash and
+    dice before each. On the way the tapes found six Rust differences, all fixed with tests:
+    CLIENT_ACTING_PLAYER outside Java's activation steps, bb2020 / bb2025 StepBlockRoll's
+    clearDiceDecorations, BLITZ parked like MOVE, the hash's ball-in-play without a square,
+    dropPlayer's updateMoveSquares; plus the dice-decoration blockKind of the stream comparison.
+    Tools: `tape_replay` (Rust), `TapeReplay` (Java), `FFB_TAPE_DIR` on the server.) Design settled 12-09: a tape is what a real game consists
     of -- the start state (`init.json`, Java's GameState JSON), the client commands each coach
     sent (side + Java JSON) and the dice (sides, value, in call order). ParityRunner is not the
     recorder: it also edits the model directly (team reset, dialog clearing) where its Rust twin
