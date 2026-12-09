@@ -1617,7 +1617,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/admin/GameStateConnector.java` | `ffb-server` | `src/admin/game_state_connector.rs` | ✓ |  |
 | `server/admin/GameStateService.java` | `ffb-server` | `src/admin/game_state_service.rs` | ✓ |  |
 | `server/admin/GameStateServlet.java` | `ffb-server` | `src/admin/game_state_servlet.rs` | ~ |  |
-| `server/admin/UtilBackup.java` | `ffb-server` | `src/admin/util_backup.rs` | ~ |  |
+| `server/admin/UtilBackup.java` | `ffb-server` | `src/admin/util_backup.rs` | ✓ |  |
 
 ### server/commandline/ (2 files)
 

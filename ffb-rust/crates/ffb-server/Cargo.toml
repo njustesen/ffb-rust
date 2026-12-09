@@ -35,3 +35,5 @@ mysql_async = { workspace = true }
 # Java UtilJson.gzip / gunzip (the serialized game state in the DB, R5.4f)
 flate2 = { version = "1", default-features = false, features = ["zlib"] }
 reqwest = { workspace = true }
+# UtilBackup.loadFromS3's AWS request signing (SigV4, HMAC-SHA256)
+sha2 = { workspace = true }

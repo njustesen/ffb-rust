@@ -2,8 +2,8 @@
 /// Static utility for saving and loading game state backups (file, DB, S3).
 ///
 /// The file holds `UtilJson.gzip(gameState.toJsonValue())` and is read back by gunzip +
-/// `GameState.initFrom` (R5.4f2). `loadGameState` falls back to the DB (`queryFromDb`); the
-/// S3 bucket fallback (`loadFromS3`) needs an AWS client this workspace does not have.
+/// `GameState.initFrom` (R5.4f2). `loadGameState` falls back to the DB (`queryFromDb`), then to
+/// the S3 bucket (`loadFromS3`, a SigV4-signed GetObject: `s3_client`).
 use crate::db::db_connection_manager::DbConnectionManager;
 use crate::game_cache::GameCache;
 use crate::game_state::GameState;
@@ -93,14 +93,26 @@ impl UtilBackup {
     }
 
     /// Java `loadGameState(gameId, server)` (:110-129): the file system, else the DB
-    /// (`queryFromDb`), each found one with its WARN line; a failed read is logged (:83). The
-    /// S3 fallback is not ported (no AWS client).
+    /// (`queryFromDb`), else the S3 bucket (`loadFromS3`), each found one with its WARN line; a
+    /// failed read is logged (:83).
     pub async fn load_game_state(
         backup_dir: &str,
         backup_extension: &str,
         game_id: i64,
         db_connection_manager: &DbConnectionManager,
         debug_log: Option<&crate::debug_log::DebugLog>,
+    ) -> Option<GameState> {
+        Self::load_game_state_with(backup_dir, backup_extension, game_id, db_connection_manager, debug_log, None).await
+    }
+
+    /// As `load_game_state`, with the server properties the S3 fallback reads (none: no fallback).
+    pub async fn load_game_state_with(
+        backup_dir: &str,
+        backup_extension: &str,
+        game_id: i64,
+        db_connection_manager: &DbConnectionManager,
+        debug_log: Option<&crate::debug_log::DebugLog>,
+        properties: Option<&std::collections::HashMap<String, String>>,
     ) -> Option<GameState> {
         use ffb_engine::i_server_log_level::IServerLogLevel;
         let from_file = match Self::load_as_gzip(backup_dir, backup_extension, game_id) {
@@ -124,8 +136,53 @@ impl UtilBackup {
             if let Some(log) = debug_log {
                 log.log(IServerLogLevel::WARN, game_id, "Replay loaded from database.");
             }
+            return game_state;
+        }
+        let game_state = match properties {
+            Some(properties) => Self::load_from_s3(game_id, backup_extension, properties, debug_log).await,
+            None => None,
+        };
+        if game_state.is_some() {
+            if let Some(log) = debug_log {
+                log.log(IServerLogLevel::WARN, game_id, "Replay loaded from s3 bucket.");
+            }
         }
         game_state
+    }
+
+    /// Java `loadFromS3(gameId, server)` (:132-155): BACKUP_S3_BASE_PATH (with a trailing '/')
+    /// + the game's folder path is the key in BACKUP_S3_BUCKET, read with the BACKUP_S3_PROFILE
+    /// credentials in BACKUP_S3_REGION, gunzipped into a new GameState; any failure is logged
+    /// under the game id and gives none.
+    pub async fn load_from_s3(
+        game_id: i64,
+        backup_extension: &str,
+        properties: &std::collections::HashMap<String, String>,
+        debug_log: Option<&crate::debug_log::DebugLog>,
+    ) -> Option<GameState> {
+        use ffb_engine::i_server_property::IServerProperty as P;
+        let property = |key: &str| properties.get(key).cloned();
+        let result: Result<GameState, String> = async {
+            // Java :133-136: `basePath.endsWith` on a missing property throws (logged below).
+            let mut base_path = property(P::BACKUP_S3_BASE_PATH).ok_or("NullPointerException: backup.s3.basePath")?;
+            if !base_path.ends_with('/') {
+                base_path.push('/');
+            }
+            let key = base_path + &Self::calculate_folder_path_for_game(&game_id.to_string(), backup_extension);
+            let credentials = super::s3_client::profile_credentials(&property(P::BACKUP_S3_PROFILE).unwrap_or_default())?;
+            let bytes = super::s3_client::get_object(&credentials, &property(P::BACKUP_S3_REGION).unwrap_or_default(),
+                &property(P::BACKUP_S3_BUCKET).unwrap_or_default(), &key).await?;
+            GameCache::game_state_from_blob(game_id, &bytes).ok_or_else(|| "the S3 replay is not a game state".to_string())
+        }.await;
+        match result {
+            Ok(game_state) => Some(game_state),
+            Err(e) => {
+                if let Some(log) = debug_log {
+                    log.log_error(game_id, &e);
+                }
+                None
+            }
+        }
     }
 }
 
@@ -139,6 +196,22 @@ mod tests {
             ffb_model::model::team::Team { id: "away".into(), ..Default::default() },
             ffb_model::enums::Rules::Bb2025, 3);
         gs
+    }
+
+    /// Java loadFromS3 (:132-155): without the S3 properties the read throws; the exception is
+    /// logged under the game id and the load gives none.
+    #[tokio::test]
+    async fn an_s3_load_without_its_properties_is_logged_and_gives_none() {
+        let dir = std::env::temp_dir().join(format!("ffb_s3_log_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = crate::debug_log::DebugLog::new(dir.join("server.log"), dir.clone(),
+            ffb_engine::i_server_log_level::IServerLogLevel::WARN, false);
+        let found = UtilBackup::load_from_s3(77, "json", &std::collections::HashMap::new(), Some(&log)).await;
+        assert!(found.is_none());
+        let text = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        assert!(text.contains(" 00000077 ") && text.contains("backup.s3.basePath"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

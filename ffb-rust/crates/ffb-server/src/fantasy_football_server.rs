@@ -559,8 +559,9 @@ async fn backup_get_handler(
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.contains("gzip"));
             let db = state.db.lock().unwrap().clone();
-            let debug_log = state.game_cache.lock().unwrap().debug_log();
-            let json = crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db, debug_log.as_deref())
+            let (debug_log, properties) = { let gc = state.game_cache.lock().unwrap(); (gc.debug_log(), gc.properties()) };
+            let json = crate::admin::util_backup::UtilBackup::load_game_state_with(&state.backup_dir, &state.backup_extension,
+                game_id, &db, debug_log.as_deref(), Some(&properties))
                 .await.and_then(|gs| gs.to_json_value());
             let Some(json) = json else { return ([json_type], Vec::<u8>::new()).into_response() };
             if do_gzip {
@@ -634,8 +635,9 @@ async fn game_state_get_handler(
                 Some(json) => Some(json),
                 None => {
                     let db = state.db.lock().unwrap().clone();
-                    let debug_log = state.game_cache.lock().unwrap().debug_log();
-                    crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db, debug_log.as_deref())
+                    let (debug_log, properties) = { let gc = state.game_cache.lock().unwrap(); (gc.debug_log(), gc.properties()) };
+                    crate::admin::util_backup::UtilBackup::load_game_state_with(&state.backup_dir, &state.backup_extension,
+                        game_id, &db, debug_log.as_deref(), Some(&properties))
                         .await.and_then(|gs| gs.to_json_value_with(include, log_limit))
                 }
             };
@@ -653,8 +655,9 @@ async fn game_state_get_handler(
                 Some(game) => Some(game),
                 None => {
                     let db = state.db.lock().unwrap().clone();
-                    let debug_log = state.game_cache.lock().unwrap().debug_log();
-                    crate::admin::util_backup::UtilBackup::load_game_state(&state.backup_dir, &state.backup_extension, game_id, &db, debug_log.as_deref())
+                    let (debug_log, properties) = { let gc = state.game_cache.lock().unwrap(); (gc.debug_log(), gc.properties()) };
+                    crate::admin::util_backup::UtilBackup::load_game_state_with(&state.backup_dir, &state.backup_extension,
+                        game_id, &db, debug_log.as_deref(), Some(&properties))
                         .await.and_then(|gs| gs.get_game().cloned())
                 }
             };
@@ -686,9 +689,9 @@ async fn game_state_get_handler(
                 Some(()) => true,
                 None => {
                     let db = state.db.lock().unwrap().clone();
-                    let debug_log = state.game_cache.lock().unwrap().debug_log();
-                    match crate::admin::util_backup::UtilBackup::load_game_state(
-                        &state.backup_dir, &state.backup_extension, game_id, &db, debug_log.as_deref()).await
+                    let (debug_log, properties) = { let gc = state.game_cache.lock().unwrap(); (gc.debug_log(), gc.properties()) };
+                    match crate::admin::util_backup::UtilBackup::load_game_state_with(
+                        &state.backup_dir, &state.backup_extension, game_id, &db, debug_log.as_deref(), Some(&properties)).await
                     {
                         Some(mut gs) => {
                             let _ = crate::admin::game_state_service::GameStateService::new().reset_step_stack(&mut gs);

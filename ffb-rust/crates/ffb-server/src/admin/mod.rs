@@ -6,6 +6,7 @@ pub mod backup_servlet;
 pub mod game_state_connector;
 pub mod game_state_service;
 pub mod game_state_servlet;
+pub mod s3_client;
 pub mod skill_behaviour_names;
 pub mod util_backup;
 
