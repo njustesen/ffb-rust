@@ -41,6 +41,16 @@ impl Sketch {
     pub fn set_rgb(&mut self, rgb: i32) {
         self.rgb = rgb;
     }
+
+    /// Java `Sketch.getLabel()`.
+    pub fn get_label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    /// Java `Sketch.getRgb()`.
+    pub fn get_rgb(&self) -> i32 {
+        self.rgb
+    }
 }
 
 impl ServerSketchManager {

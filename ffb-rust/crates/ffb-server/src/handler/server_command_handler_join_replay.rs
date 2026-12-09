@@ -60,14 +60,8 @@ impl ServerCommandHandlerJoinReplay {
     /// return true;
     /// ```
     ///
-    /// All bookkeeping and every wire command Java sends are ported for real. One precise,
-    /// documented fidelity gap: `ffb_engine::server_sketch_manager::Sketch` (id/coordinates/
-    /// label/rgb) and `ffb_model::model::sketch::sketch::Sketch` (the type
-    /// `ServerCommandAddSketches` actually carries — positions only) are different structs
-    /// from different translation phases; converting one to the other can only carry over
-    /// the coordinate list; `id`/`label`/`rgb` have no field to land in on the wire-protocol
-    /// side and are dropped. Unifying the two `Sketch` models is a real, separate follow-up
-    /// (out of scope here); nothing is fabricated, the position data itself is real.
+    /// The server's sketches (`ffb_engine::server_sketch_manager::Sketch`) go out as the wire
+    /// `Sketch` with their id, rgb, label and path.
     pub fn handle_command(&self, cmd: &ClientCommandJoinReplay, session_id: SessionId) -> bool {
         let plain_replay_name = cmd.get_replay_name().unwrap_or_default().to_string();
         let sanitized_replay_name: String = plain_replay_name.chars().take(REPLAY_NAME_MAX_LENGTH).collect();
@@ -134,7 +128,14 @@ impl ServerCommandHandlerJoinReplay {
                     .get_sketches(&other_session.to_string())
                     .iter()
                     .map(|engine_sketch| {
+                        // Java :85-86 sends the manager's Sketch objects themselves: id, rgb,
+                        // label and path.
                         let mut model_sketch = ffb_model::model::sketch::sketch::Sketch::new();
+                        model_sketch.id = engine_sketch.get_id().to_string();
+                        model_sketch.set_rgb(engine_sketch.get_rgb());
+                        if let Some(label) = engine_sketch.get_label() {
+                            model_sketch.set_label(label);
+                        }
                         for &(x, y) in engine_sketch.coordinates() {
                             model_sketch.add_position(FieldCoordinate::new(x, y));
                         }
@@ -219,6 +220,14 @@ mod tests {
         assert!(h.handle_command(&cmd1, 1));
         // Drain session 1's messages from its own join.
         while rx1.try_recv().is_ok() {}
+        // Alice has drawn a sketch (Java ServerSketchManager holds the Sketch object itself).
+        {
+            let mut sketch = ffb_engine::server_sketch_manager::Sketch::new("sk-1");
+            sketch.set_rgb(255);
+            sketch.set_label("here");
+            sketch.add_coordinate(3, 4);
+            sketches.lock().unwrap().add_sketch("1", sketch);
+        }
 
         let (tx2, mut rx2) = mpsc::unbounded_channel();
         rsm.lock().unwrap().register_sender(2, tx2);
@@ -242,6 +251,12 @@ mod tests {
         let add_sketches_msg = rx2.try_recv().expect("expected AddSketches for the other session");
         assert!(add_sketches_msg.contains("serverAddSketches"));
         assert!(add_sketches_msg.contains("Alice"));
+        // Java JoinReplay :85-86: the sketch goes out whole -- id, rgb and label too.
+        let add: serde_json::Value = serde_json::from_str(&add_sketches_msg).unwrap();
+        let sketch = &add["sketches"][0];
+        assert_eq!(sketch["id"], "sk-1");
+        assert_eq!(sketch["rgb"], 255);
+        assert_eq!(sketch["text"], "here");
 
         assert_eq!(cache.lock().unwrap().replay_count(), 1, "no second ReplayState is created for the same name");
 
