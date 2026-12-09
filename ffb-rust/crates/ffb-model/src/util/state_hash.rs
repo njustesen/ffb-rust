@@ -24,10 +24,13 @@ pub fn state_string(game: &Game) -> String {
     let score_away = game.game_result.away.score;
 
     let fm = &game.field_model;
-    let (bx, by, in_play) = match fm.ball_coordinate {
-        Some(c) => (c.x as i32, c.y as i32, fm.ball_in_play),
-        None => (-1, -1, false),
+    // ParityRunner.stateHash: -1,-1 without a ball square, and the ball-in-play flag as it is
+    // (`fm.isBallInPlay()`) either way -- e.g. in play with no square while a touchback waits.
+    let (bx, by) = match fm.ball_coordinate {
+        Some(c) => (c.x as i32, c.y as i32),
+        None => (-1, -1),
     };
+    let in_play = fm.ball_in_play;
 
     let mut player_parts: Vec<String> = Vec::new();
     collect_player_parts(game, &mut player_parts, true);
@@ -498,6 +501,18 @@ mod tests {
 
     /// §Q2.8: the turn InducementSets are in the state string, sorted by name, `-` when empty,
     /// and a used inducement changes the hash (ParityRunner.inducementPart, same format).
+    /// ParityRunner.stateHash: `b-1,-1,<isBallInPlay>` without a ball square -- the flag is
+    /// written as it is (a touchback waits with the ball in play and no square).
+    #[test]
+    fn the_ball_in_play_flag_is_written_without_a_ball_square() {
+        let mut g = crate::model::game::Game::new(Default::default(), Default::default(), crate::enums::Rules::Bb2025);
+        g.field_model.ball_coordinate = None;
+        g.field_model.ball_in_play = true;
+        assert!(state_string(&g).contains(" b-1,-1,true "), "{}", state_string(&g));
+        g.field_model.ball_in_play = false;
+        assert!(state_string(&g).contains(" b-1,-1,false "));
+    }
+
     #[test]
     fn the_inducement_sets_are_part_of_the_state() {
         use crate::inducement::inducement::Inducement;

@@ -599,6 +599,11 @@ fn drop_player_with_base_rng(
         }
     }
 
+    // Java :392 `UtilServerPlayerMove.updateMoveSquares(gameState, false)`: the acting player's
+    // move squares are redone -- a player who just went down has none (found by the R6.1a tape:
+    // a fallen rusher kept his squares while the apothecary dialog waited).
+    crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(game, false);
+
     params
 }
 
@@ -1796,6 +1801,21 @@ mod tests {
             assert_eq!(after.is_active(), expect_active,
                 "{mode:?}: ACTIVE bit after dropping the acting player");
         }
+    }
+
+    /// Java dropPlayer :392 `updateMoveSquares(gameState, false)`: the acting player who is
+    /// dropped keeps no move square.
+    #[test]
+    fn a_dropped_acting_player_keeps_no_move_square() {
+        let mut game = make_game();
+        add_player(&mut game, "p1", PS_STANDING);
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::Move);
+        game.field_model.add_move_square(ffb_model::types::MoveSquare::new(
+            FieldCoordinate::new(6, 6), 0, 2));
+        let mut rng = GameRng::new(7);
+        drop_player_rng(&mut game, &mut rng, "p1", false, ApothecaryMode::Defender);
+        assert!(game.field_model.move_squares.is_empty());
     }
 
     #[test]
