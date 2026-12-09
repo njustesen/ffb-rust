@@ -1192,7 +1192,14 @@ impl StepInitSelecting {
                 // rolls nothing here so this only ever removes a stray negatrait die. (Earlier this was
                 // guarded to standing-only on the mistaken assumption a prone no-target blitz rolls
                 // Bone-head during stand-up; seed 36 disproved it — Java rolls 0 dice in both cases.)
-                if matches!(dispatch, PlayerAction::Blitz) && game.defender_id.is_none() {
+                // The folded blitz target rides on its own channel (StepSelectBlitzTarget(End)),
+                // ahead of a defender_id an Animal Savagery lash-out may have overwritten.
+                let folded_target = if matches!(dispatch, PlayerAction::Blitz) {
+                    game.folded_blitz_target.take()
+                } else {
+                    None
+                };
+                if matches!(dispatch, PlayerAction::Blitz) && folded_target.is_none() && game.defender_id.is_none() {
                     return StepOutcome::goto(label)
                         .publish(StepParameter::EndTurn(true))
                 }
@@ -1233,7 +1240,7 @@ impl StepInitSelecting {
                 // Thread it through to StepEndSelecting so the pushed action sequence starts with
                 // the target already set instead of waiting forever for a command nothing sends.
                 let mut target_params: Vec<StepParameter> = Vec::new();
-                if let Some(def) = game.defender_id.clone() {
+                if let Some(def) = folded_target.or_else(|| game.defender_id.clone()) {
                     match dispatch {
                         PlayerAction::Block | PlayerAction::Blitz => {
                             target_params.push(StepParameter::BlockDefenderId(def));

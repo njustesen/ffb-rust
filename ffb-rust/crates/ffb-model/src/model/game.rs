@@ -168,6 +168,12 @@ pub struct Game {
     /// command. Not game state: never hashed, not in the game's JSON.
     #[serde(skip)]
     pub db_update_pending: bool,
+    /// The Rust agents' folded blitz: the target chosen at StepSelectBlitzTarget, handed to the
+    /// BlitzBlock sequence when StepInitSelecting dispatches the blitz with no CLIENT_BLOCK (Java's
+    /// client sends that command with the defender). Not game state: Java's game has no defender
+    /// until the block (a FUMBBL replay tape: Rust carried it as defenderId, Java did not).
+    #[serde(skip)]
+    pub folded_blitz_target: Option<String>,
     /// Java `server.getMode() == ServerMode.FUMBBL`, as the steps read it (StepInitStartGame
     /// :94). The server sets it before it hands the engine a command; false everywhere else.
     /// Not game state: never hashed, not in the game's JSON.
@@ -339,6 +345,7 @@ impl Game {
             server_sounds: Vec::new(),
             player_markings_update_pending: false,
             db_update_pending: false,
+            folded_blitz_target: None,
             fumbbl_mode: false,
             fumbbl_create_pending: false,
             remove_name_mapping_pending: false,

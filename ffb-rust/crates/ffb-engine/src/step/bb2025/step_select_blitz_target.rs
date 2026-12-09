@@ -338,9 +338,9 @@ impl StepSelectBlitzTarget {
                     }
                 }
                 game.field_model.target_selection_state = Some(ts);
-                // Java also sets game.defenderId via the downstream block; keep the folded-target
-                // channel in sync so the BlitzBlock sequence finds its defender.
-                game.defender_id = Some(selected);
+                // Java sets no defender here (the block does). The agents' folded blitz needs its
+                // target downstream: an unhashed channel, not game.defenderId.
+                game.folded_blitz_target = Some(selected);
                 StepOutcome::next()
             }
         }
@@ -613,6 +613,18 @@ mod tests {
         assert!(step.confirmed);
         assert_eq!(out.goto_label.as_deref(), Some("end"));
         assert!(game.field_model.target_selection_state.as_ref().is_some_and(|t| t.is_canceled()));
+    }
+
+    /// Java bb2025 StepSelectBlitzTarget.executeStep (:231-246) sets the TargetSelectionState and
+    /// the target's state, never game.defenderId (the block sets it later). The agents' folded
+    /// target goes on the unhashed channel.
+    #[test]
+    fn selecting_a_blitz_target_sets_no_defender() {
+        let mut game = blitz_game(Rules::Bb2025, None);
+        let mut step = StepSelectBlitzTarget::new();
+        step.handle_command(&Action::SelectPlayer { player_id: "a1".into() }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.defender_id, None);
+        assert_eq!(game.folded_blitz_target.as_deref(), Some("a1"));
     }
 
     #[test]

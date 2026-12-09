@@ -116,8 +116,12 @@ impl StepSelectBlitzTargetEnd {
                 //
                 // No parameter plumbing is needed to fix it: THIS step already holds the
                 // authoritative target in the TargetSelectionState, so set it directly.
+                //
+                // Java sets no defender here (StepSelectBlitzTargetEnd :92-107); the restore goes
+                // to the agents' unhashed folded-target channel, which StepInitSelecting prefers
+                // for a blitz (a FUMBBL replay tape: Rust carried the target as defenderId).
                 if let Some(sel) = ts.get_selected_player_id().cloned() {
-                    game.defender_id = Some(sel);
+                    game.folded_blitz_target = Some(sel);
                 }
                 // Java `StepSelectBlitzTargetEnd:94`: a blitzer SUFFERING BLOOD LUST with a
                 // bloodlustAction does NOT continue the blitz - it drops the blitz target and is
