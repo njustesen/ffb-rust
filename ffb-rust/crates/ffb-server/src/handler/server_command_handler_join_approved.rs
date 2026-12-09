@@ -346,7 +346,7 @@ impl ServerCommandHandlerJoinApproved {
             // — sent directly to the joining session's live channel, since (unlike the
             // SPECTATOR branch) no `add_session` has happened yet to register it with
             // `SessionManager`.
-            let status_cmd = ServerCommandStatus::new(ServerStatus::ErrorGameInUse, ServerStatus::ErrorGameInUse.message());
+            let status_cmd = ServerCommandStatus::with_null_message(ServerStatus::ErrorGameInUse);
             let json = status_cmd.to_json_value().to_string();
             // Java sendStatus(Session[], ..) -> send(sessions, command, true): logged under the
             // first session's game id (0 here: the session is in no game yet).

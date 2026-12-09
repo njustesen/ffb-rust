@@ -69,14 +69,14 @@ impl ServerCommandHandlerReplayLoaded {
                     );
                 }
                 None => {
+                    let debug_log = gc.debug_log();
                     drop(gc);
-                    let status = ServerCommandStatus::new(
-                        ServerStatus::ErrorUnknownGameId,
-                        ServerStatus::ErrorUnknownGameId.message(),
-                    );
+                    // Java :37-38 `sendStatus(session, ERROR_UNKNOWN_GAME_ID, null)`: a null
+                    // message, logged as send(sessions, command, true).
+                    let status = ServerCommandStatus::with_null_message(ServerStatus::ErrorUnknownGameId);
                     let json = status.to_json_value().to_string();
                     let sm = self.session_manager.lock().unwrap();
-                    sm.send_to(session_id, &json);
+                    crate::util::server_game_sync::send_sessions_logged(debug_log.as_deref(), &sm, &[session_id], &json);
                 }
             }
         }

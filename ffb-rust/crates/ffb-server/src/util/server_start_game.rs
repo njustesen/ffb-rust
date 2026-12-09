@@ -105,7 +105,7 @@ pub async fn join_game_as_player_and_check_if_ready_to_start(
     let same_team = !team_away_id.is_empty() && !team_home_id.is_empty() && team_away_id == team_home_id;
 
     if same_team {
-        let status = ServerCommandStatus::new(ServerStatus::ErrorSameTeam, ServerStatus::ErrorSameTeam.message());
+        let status = ServerCommandStatus::with_null_message(ServerStatus::ErrorSameTeam);
         // Java sendStatus(session, ..) -> send(Session[], command, true).
         crate::util::server_game_sync::send_sessions_logged(
             debug_log, &session_manager.lock().unwrap(), &[session_id], &status.to_json_value().to_string());
@@ -325,14 +325,14 @@ pub async fn start_game(
         if !sm.is_home_coach(game_id, &home_coach) {
             ownership_ok = false;
             if let Some(sid) = session_home {
-                let status = ServerCommandStatus::new(ServerStatus::ErrorNotYourTeam, ServerStatus::ErrorNotYourTeam.message());
+                let status = ServerCommandStatus::with_null_message(ServerStatus::ErrorNotYourTeam);
                 crate::util::server_game_sync::send_sessions_logged(debug_log, &sm, &[sid], &status.to_json_value().to_string());
             }
         }
         if !sm.is_away_coach(game_id, &away_coach) {
             ownership_ok = false;
             if let Some(sid) = session_away {
-                let status = ServerCommandStatus::new(ServerStatus::ErrorNotYourTeam, ServerStatus::ErrorNotYourTeam.message());
+                let status = ServerCommandStatus::with_null_message(ServerStatus::ErrorNotYourTeam);
                 crate::util::server_game_sync::send_sessions_logged(debug_log, &sm, &[sid], &status.to_json_value().to_string());
             }
         }
@@ -511,6 +511,9 @@ mod tests {
         assert!(!ready);
         let msg = rx.try_recv().expect("expected ERROR_SAME_TEAM status");
         assert!(msg.contains("Same Team") || msg.contains("errorSameTeam") || msg.contains("cannot play a team against itself"));
+        // Java UtilServerStartGame :38 `sendStatus(session, ERROR_SAME_TEAM, null)`: no message.
+        let status: serde_json::Value = serde_json::from_str(&msg).unwrap();
+        assert_eq!(status["message"], serde_json::Value::Null);
     }
 
     #[tokio::test]

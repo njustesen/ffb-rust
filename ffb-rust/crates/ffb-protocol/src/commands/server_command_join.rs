@@ -60,7 +60,10 @@ impl ServerCommandJoin {
         map.insert("spectators".to_string(), serde_json::json!(self.get_spectator_count() as i64));
         map.insert("playerNames".to_string(), serde_json::json!(self.player_names));
         map.insert("spectatorNames".to_string(), serde_json::json!(self.spectators));
-        map.insert("name".to_string(), serde_json::json!(self.replay_name));
+        // Java ServerCommunication.sendJoin (:478) builds the game join with a null name; only a
+        // replay join carries one (never empty): "" is written as Java's null.
+        let name = if self.replay_name.is_empty() { serde_json::Value::Null } else { serde_json::json!(self.replay_name) };
+        map.insert("name".to_string(), name);
         serde_json::Value::Object(map)
     }
 
@@ -135,6 +138,17 @@ mod tests {
         assert_eq!(cmd.get_coach(), "Alice");
         assert_eq!(cmd.get_client_mode(), ClientMode::PLAYER);
         assert_eq!(cmd.get_spectator_count(), 1);
+    }
+
+    /// Java ServerCommunication.sendJoin (:478) `new ServerCommandJoin(.., null)`: a game join's
+    /// name is null; a replay join's is written.
+    #[test]
+    fn a_game_join_writes_a_null_name() {
+        let game = ServerCommandJoin::new("Alice", ClientMode::PLAYER, vec![], vec![], "");
+        assert_eq!(game.to_json_value()["name"], serde_json::Value::Null);
+        let replay = ServerCommandJoin::new("Alice", ClientMode::REPLAY, vec![], vec![], "replay1");
+        assert_eq!(game.to_json_value()["coach"], "Alice");
+        assert_eq!(replay.to_json_value()["name"], "replay1");
     }
 
     #[test]
