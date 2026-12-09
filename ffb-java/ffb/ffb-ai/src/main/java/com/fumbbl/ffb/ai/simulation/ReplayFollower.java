@@ -181,6 +181,7 @@ public final class ReplayFollower {
         gameState.initFrom(game.getRules(), stateJson);
         gameState.setStatus(GameStatus.ACTIVE);
         Game followed = gameState.getGame();
+        restorePrayerState(gameState);
         UtilSkillBehaviours.registerBehaviours(followed, server.getDebugLog());
         SequenceGeneratorFactory seqFactory = followed.getFactory(FactoryType.Factory.SEQUENCE_GENERATOR);
         ((Kickoff) seqFactory.forName(SequenceGenerator.Type.Kickoff.name()))
@@ -232,6 +233,43 @@ public final class ReplayFollower {
         diff("", JsonValue.readFrom(expected), JsonValue.readFrom(actual), paths);
         return "DIFF sync " + cut + " " + paths.size() + " paths: "
             + String.join(" ", paths.subList(0, Math.min(12, paths.size())));
+    }
+
+    /**
+     * The team-wide part of the pregame prayers lives in GameState.prayerState, which no model
+     * change carries: each handler's initEffect adds one entry (FanInteractionHandler :11,
+     * MolesUnderThePitchHandler :10, ..., Under Scrutiny and Throw a Rock for the other team).
+     * Rebuilt from the prayers each team's inducement set holds at the cut; the player-level
+     * prayers came with the model (fieldModelAddPrayer adds the enhancements).
+     */
+    static void restorePrayerState(GameState gameState) {
+        Game game = gameState.getGame();
+        com.fumbbl.ffb.server.PrayerState state = gameState.getPrayerState();
+        for (boolean home : new boolean[]{true, false}) {
+            Team team = home ? game.getTeamHome() : game.getTeamAway();
+            Team other = home ? game.getTeamAway() : game.getTeamHome();
+            com.fumbbl.ffb.model.InducementSet set = home ? game.getTurnDataHome().getInducementSet()
+                : game.getTurnDataAway().getInducementSet();
+            for (Object prayer : set.getPrayers()) {
+                switch (((Enum<?>) prayer).name()) {
+                    case "FRIENDS_WITH_THE_REF": state.addFriendsWithRef(team); break;
+                    case "PERFECT_PASSING": state.addGetAdditionalCompletionSpp(team); break;
+                    case "DAZZLING_CATCHING": state.addGetAdditionalCatchesSpp(team); break;
+                    case "FAN_INTERACTION": state.addFanInteraction(team); break;
+                    case "FOULING_FRENZY": state.addFoulingFrenzy(team); break;
+                    case "MOLES_UNDER_THE_PITCH": state.addMolesUnderThePitch(team); break;
+                    case "NECESSARY_VIOLENCE": state.addGetAdditionalCasSpp(team); break;
+                    case "UNDER_SCRUTINY": state.addUnderScrutiny(other); break;
+                    case "THROW_A_ROCK":
+                        if (game.getOptions().getRulesVersion() == com.fumbbl.ffb.RulesCollection.Rules.BB2020) {
+                            state.addShouldNotStall(other);
+                        }
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
     }
 
     /** FumbblReplayParser.parseFile :897-923: drop what this engine version does not know, decode. */

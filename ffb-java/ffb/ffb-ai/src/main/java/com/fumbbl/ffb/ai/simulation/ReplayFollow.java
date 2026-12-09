@@ -821,6 +821,9 @@ final class ReplayFollow {
                 if (defender != null) {
                     out.add(new Candidate("block", "block " + defender,
                         new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, defender, false, false, false, false, false), home));
+                    // A foul names its victim the same way (the action turns into FOUL first).
+                    out.add(new Candidate("foul", "foul " + defender,
+                        new com.fumbbl.ffb.net.commands.ClientCommandFoul(acting, defender, false), home));
                     break;
                 }
             }
@@ -845,6 +848,14 @@ final class ReplayFollow {
                 }
             }
             FieldCoordinate from = game.getFieldModel().getPlayerCoordinate(game.getPlayerById(acting));
+            if (path.isEmpty()) {
+                // A move that fails before the first square (Really Stupid, Bone-head, ...) shows
+                // no square: one step onto an offered move square stands for the coach's click.
+                for (com.fumbbl.ffb.MoveSquare square : game.getFieldModel().getMoveSquares()) {
+                    path.add(square.getCoordinate());
+                    break;
+                }
+            }
             for (int n = path.size(); n >= 1; n--) {
                 FieldCoordinate[] to = new FieldCoordinate[n];
                 for (int i = 0; i < n; i++) {
