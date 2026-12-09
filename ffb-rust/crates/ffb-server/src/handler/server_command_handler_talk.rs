@@ -150,14 +150,21 @@ impl ServerCommandHandlerTalk {
             .and_then(|v| v.trim().parse::<i64>().ok());
         // Sends a handler made before it failed (Java sent them at once; the talk is then chat).
         let mut pending: Vec<TalkSend> = Vec::new();
+        // Java's GameState has its DiceRoller (over the server's Fortuna) from creation on, so
+        // /roll, /box and /prayer act before the game starts too: dice from the same source.
+        let mut pre_engine_rng = gc.die_source().map(|source| {
+            let mut rng = ffb_model::util::rng::GameRng::new(0);
+            rng.set_source(source);
+            rng
+        });
         if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
             let mut cooldowns = std::mem::take(&mut gs.spectator_cooldown_time);
-            // The game and, once the engine runs, its dice (Java gameState.getDiceRoller()).
+            // The game and its dice (Java gameState.getDiceRoller()): the engine's once it runs.
             let (game, rng) = if gs.driver.is_some() {
                 let d = gs.driver.as_mut().expect("checked");
                 (Some(&mut d.game), Some(&mut d.rng))
             } else {
-                (gs.get_game_mut(), None)
+                (gs.get_game_mut(), pre_engine_rng.as_mut())
             };
             let handled = game.map(|game| {
                 let mut ctx = TalkContext {
@@ -476,6 +483,21 @@ mod tests {
         handler.handle_command(1, &ClientCommandTalk::with_talk("/sound block"));
         assert!(rx1.try_recv().unwrap().contains("Playing sound block"));
         assert!(rx1.try_recv().unwrap().contains("serverSound"));
+    }
+
+    /// TalkHandlerRoll (PLAYER, TEST_GAME) acts before the game starts: Java's GameState has its
+    /// DiceRoller from creation on (the server's Fortuna).
+    #[test]
+    fn roll_works_before_the_game_starts() {
+        let (gc, sm, rsm) = setup();
+        let game_id = gc.lock().unwrap().create_game_state_testing(true);
+        gc.lock().unwrap().set_fortuna(Arc::new(Mutex::new(ffb_engine::util::rng::fortuna::Fortuna::seeded([3u8; 32]))));
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, game_id, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
+        let handler = ServerCommandHandlerTalk::new(gc, sm, rsm);
+        handler.handle_command(1, &ClientCommandTalk::with_talk("/roll 3"));
+        let reply = rx1.try_recv().unwrap();
+        assert!(reply.contains("Next General rolls will be: 3"), "{reply}");
     }
 
     /// TalkHandlerProneTest (Identity adapter: the issuing coach's team; PLAYER, TEST_GAME) and
