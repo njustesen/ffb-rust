@@ -1065,7 +1065,8 @@ impl ServerCommandHandlerFactory {
             return;
         }
         let no_target_selected = gs.get_game().is_some_and(|g| g.field_model.target_selection_state.is_none());
-        let declaration = gui_declaration(acting_player_command.clone(), waiting_step, no_target_selected);
+        let rules = gs.get_game().map(|g| g.rules).unwrap_or(ffb_model::enums::Rules::Bb2025);
+        let declaration = gui_declaration(acting_player_command.clone(), waiting_step, no_target_selected, rules);
         let action = match declaration.or_else(|| acting_player_change(acting_player_command, waiting_step)) {
             Some(a) => a,
             None => match decoded {
@@ -1649,6 +1650,7 @@ pub fn gui_declaration(
     command: Option<(String, ffb_model::enums::PlayerAction, bool)>,
     waiting_step: Option<ffb_engine::step::StepId>,
     no_target_selected: bool,
+    rules: ffb_model::enums::Rules,
 ) -> Option<Action> {
     use ffb_model::enums::PlayerAction as PA;
     if waiting_step != Some(ffb_engine::step::StepId::InitSelecting) {
@@ -1656,6 +1658,12 @@ pub fn gui_declaration(
     }
     let (player_id, player_action, jumping) = command?;
     if player_action == PA::BlitzMove && no_target_selected {
+        return None;
+    }
+    // Java bb2020 StepInitSelecting :113-116: a GAZE_MOVE with no target selection opens the
+    // gaze-target selection (GAZE_SELECT, forceGotoOnDispatch) - the folded declaration does that.
+    // bb2025 parks it.
+    if rules == ffb_model::enums::Rules::Bb2020 && player_action == PA::GazeMove && no_target_selected {
         return None;
     }
     // BLITZ (not BLITZ_MOVE) is no forceDispatch action and opens no target selection (:114 is
@@ -2501,21 +2509,26 @@ mod tests {
     #[test]
     fn a_gui_acting_player_parks_while_init_selecting_waits() {
         use ffb_engine::step::StepId;
-        use ffb_model::enums::PlayerAction;
+        use ffb_model::enums::{PlayerAction, Rules};
         let cmd = |pa| Some(("p".to_string(), pa, false));
         // BLITZ parks too (StepInitSelecting :114 opens the target selection for BLITZ_MOVE only;
         // BLITZ is no forceDispatch action, PlayerAction :123-125).
         for pa in [PlayerAction::Move, PlayerAction::Block, PlayerAction::Blitz, PlayerAction::Pass, PlayerAction::HandOver,
                    PlayerAction::FoulMove, PlayerAction::GazeMove, PlayerAction::PuntMove] {
-            assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true),
+            assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true, Rules::Bb2025),
                 Some(Action::DeclarePlayer { ref player_id, player_action, jumping: false })
                     if player_id == "p" && player_action == pa), "{pa:?}");
         }
-        assert!(gui_declaration(cmd(PlayerAction::Punt), Some(StepId::InitSelecting), true).is_none());
-        assert!(gui_declaration(cmd(PlayerAction::BlitzMove), Some(StepId::InitSelecting), true).is_none());
-        assert!(gui_declaration(cmd(PlayerAction::StandUp), Some(StepId::InitSelecting), true).is_none());
-        assert!(gui_declaration(cmd(PlayerAction::Move), Some(StepId::InitMoving), true).is_none());
-        assert!(gui_declaration(None, Some(StepId::InitSelecting), true).is_none());
+        assert!(gui_declaration(cmd(PlayerAction::Punt), Some(StepId::InitSelecting), true, Rules::Bb2025).is_none());
+        assert!(gui_declaration(cmd(PlayerAction::BlitzMove), Some(StepId::InitSelecting), true, Rules::Bb2025).is_none());
+        assert!(gui_declaration(cmd(PlayerAction::StandUp), Some(StepId::InitSelecting), true, Rules::Bb2025).is_none());
+        assert!(gui_declaration(cmd(PlayerAction::Move), Some(StepId::InitMoving), true, Rules::Bb2025).is_none());
+        assert!(gui_declaration(None, Some(StepId::InitSelecting), true, Rules::Bb2025).is_none());
+        // Java bb2020 StepInitSelecting :113-116: GAZE_MOVE with no target selection opens the
+        // gaze-target selection (folded route); with a selection it parks like bb2025's.
+        assert!(gui_declaration(cmd(PlayerAction::GazeMove), Some(StepId::InitSelecting), true, Rules::Bb2020).is_none());
+        assert!(gui_declaration(cmd(PlayerAction::GazeMove), Some(StepId::InitSelecting), false, Rules::Bb2020).is_some());
+        assert!(gui_declaration(cmd(PlayerAction::Block), Some(StepId::InitSelecting), true, Rules::Bb2020).is_some());
         let wisdom = decode(
             serde_json::json!({"netCommandId": "clientUseTeamMatesWisdom"}), TeamSide::Home);
         assert!(matches!(wisdom, Ok(Action::UseTeamMatesWisdom)), "{wisdom:?}");

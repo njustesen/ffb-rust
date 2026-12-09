@@ -204,6 +204,59 @@ impl StepInitSelecting {
             .publish(StepParameter::UseAlternateLabel(true))
     }
 
+    /// Java bb2020 StepInitSelecting CLIENT_ACTING_PLAYER (:102-139) as a GUI coach sends it: the
+    /// declaration alone (the BLITZ_MOVE / GAZE_MOVE arms that open a target selection stay on the
+    /// folded `ActivatePlayer` path). Then `executeStep` (:419-448): a forceDispatch action goes on
+    /// at once; otherwise `prepareStandingUp()` and park, except REMOVE_CONFUSION / STAND_UP /
+    /// STAND_UP_BLITZ (NEXT_STEP). The concrete command that follows (CLIENT_MOVE, CLIENT_BLOCK,
+    /// ...) reaches this step and dispatches through its own arm.
+    fn declare_player(&mut self, player_id: &str, pa: PlayerAction, jumping: bool,
+                      game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // :106-107 the selection gate, else SKIP_STEP.
+        let selectable = game.is_active_team_player(player_id)
+            && game.field_model.player_state(player_id).map_or(false, |ps| ps.is_active());
+        if !selectable {
+            return self.skip_inactive_selection(game);
+        }
+        // :118-120
+        if pa.is_standing_up() {
+            game.acting_player.standing_up = true;
+        }
+        // :121-129 PassState
+        if pa.is_bomb() {
+            game.original_bombardier = Some(player_id.to_string());
+            if pa == PlayerAction::AllYouCanEat {
+                game.throw_two_bombs = Some(true);
+            }
+        } else {
+            game.original_bombardier = None;
+            game.throw_two_bombs = None;
+        }
+        // :131-134
+        self.force_goto_on_dispatch = pa.force_dispatch();
+        if self.force_goto_on_dispatch {
+            self.dispatch_player_action = Some(pa);
+        }
+        // :136-137
+        util_server_steps::change_player_action(game, player_id, pa, jumping);
+        // :139 EXECUTE_STEP
+        if self.dispatch_player_action.is_some() {
+            return self.execute_step(game, rng);
+        }
+        // :441-447 no dispatch: prepareStandingUp() (:451-474), NEXT_STEP only for these three.
+        if pa == PlayerAction::Blitz || pa == PlayerAction::BlitzMove || pa == PlayerAction::KickEmBlitz
+            || pa.is_block_action() || pa == PlayerAction::MultipleBlock
+        {
+            crate::util::server_util_block::ServerUtilBlock::update_dice_decorations(game);
+        }
+        Self::apply_moving_activation_updates(game, player_id, pa);
+        if matches!(pa, PlayerAction::RemoveConfusion | PlayerAction::StandUp | PlayerAction::StandUpBlitz) {
+            return StepOutcome::next();
+        }
+        let eligible = crate::legal_actions::eligible_players_for_activation(game);
+        StepOutcome::cont().with_prompt(AgentPrompt::ActivatePlayer { eligible_players: eligible })
+    }
+
     /// Java's SKIP_STEP for a CLIENT_ACTING_PLAYER naming a player that cannot be selected (not on
     /// the acting team, or not active): the game is untouched and the step waits again, which
     /// here means showing the prompt it was waiting on once more.
@@ -387,6 +440,9 @@ impl StepInitSelecting {
         match action {
             Action::Block { defender_id } => {
                 return self.client_block(defender_id.clone(), game, rng);
+            }
+            Action::DeclarePlayer { player_id, player_action, jumping } => {
+                return self.declare_player(player_id, *player_action, *jumping, game, rng);
             }
             Action::EndTurn => {
                 self.end_turn = true;
@@ -1490,6 +1546,25 @@ mod tests {
         game.field_model.set_player_state("p1",
             ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
         game
+    }
+
+    /// Java bb2020 StepInitSelecting :117-139 + executeStep :441-447: a GUI coach's BLOCK
+    /// declaration (no forceDispatch) changes the acting player and parks for the CLIENT_BLOCK
+    /// that follows; nothing is dispatched or published.
+    #[test]
+    fn a_gui_block_declaration_parks_for_the_block_command() {
+        let mut game = make_game();
+        game.rules = Rules::Bb2020;
+        game.field_model.set_player_coordinate("p1", ffb_model::types::FieldCoordinate::new(5, 5));
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::DeclarePlayer {
+            player_id: "p1".into(), player_action: PlayerAction::Block, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(out.published.is_empty());
+        assert_eq!(step.dispatch_player_action, None);
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Block));
     }
 
     /// Q6.5: Java (bb2020 / bb2025) answers a CLIENT_ACTING_PLAYER for a player that is not

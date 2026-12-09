@@ -175,6 +175,11 @@ impl Step for StepPushback {
                     self.pushback_stack.push((pushed_id, *coord));
                 }
             }
+            // A GUI coach's CLIENT_PUSHBACK: the Pushback (player and square) goes on the stack
+            // as sent (bb2020 StepPushback handleCommand), as in the bb2025 step.
+            Action::Pushback { player_id, coord } => {
+                self.pushback_stack.push((player_id.clone(), *coord));
+            }
             _ => {}
         }
         self.execute_step(game, rng)
