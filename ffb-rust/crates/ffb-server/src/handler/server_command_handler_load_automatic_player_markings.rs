@@ -41,6 +41,8 @@ struct QueuedLoadAutomaticPlayerMarkingsRequest {
     dispatch_tx: mpsc::UnboundedSender<ReceivedCommand>,
     session_id: SessionId,
     replay_session_manager: Option<Arc<Mutex<crate::net::replay_session_manager::ReplaySessionManager>>>,
+    /// Java `server.getDebugLog()`: where a failed load is logged.
+    debug_log: Option<Arc<crate::debug_log::DebugLog>>,
 }
 
 impl ServerRequest for QueuedLoadAutomaticPlayerMarkingsRequest {
@@ -58,7 +60,10 @@ impl ServerRequest for QueuedLoadAutomaticPlayerMarkingsRequest {
         let cached = self.replay_session_manager.as_ref()
             .and_then(|rsm| rsm.lock().unwrap().get_auto_marking(self.session_id).cloned());
         let was_cached = cached.is_some();
-        let config = request.process(self.client.as_ref(), &self.markings_url_template, cached);
+        // Java :42 logs a failure under `game.getId()`.
+        let game_id = self.game.as_ref().map_or(0, |g| g.id as i64);
+        let log = self.debug_log.as_deref().map(|l| (l, game_id));
+        let config = request.process_logged(self.client.as_ref(), &self.markings_url_template, cached, log);
         if !was_cached {
             if let Some(rsm) = &self.replay_session_manager {
                 rsm.lock().unwrap().add_auto_marking(self.session_id, config.clone());
@@ -140,6 +145,7 @@ impl ServerCommandHandlerLoadAutomaticPlayerMarkings {
             dispatch_tx: self.dispatch_tx.clone(),
             session_id,
             replay_session_manager: self.replay_session_manager.clone(),
+            debug_log: self.request_processor.lock().unwrap().debug_log(),
         };
         self.request_processor.lock().unwrap().add(Box::new(queued));
         true

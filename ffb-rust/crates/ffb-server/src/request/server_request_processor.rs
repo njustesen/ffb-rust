@@ -44,6 +44,11 @@ impl ServerRequestProcessor {
         self.debug_log = debug_log;
     }
 
+    /// Java `processor.getServer().getDebugLog()`, for the requests to log to.
+    pub fn debug_log(&self) -> Option<std::sync::Arc<crate::debug_log::DebugLog>> {
+        self.debug_log.clone()
+    }
+
     fn log_line(debug_log: Option<&crate::debug_log::DebugLog>, level: i32, text: &str) {
         match debug_log {
             Some(log) => log.log_with_out_game_id(level, text),

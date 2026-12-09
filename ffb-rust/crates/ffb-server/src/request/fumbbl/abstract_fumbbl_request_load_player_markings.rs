@@ -9,23 +9,43 @@ use ffb_engine::marking::auto_marking_config::AutoMarkingConfig;
 /// empty or malformed body throws inside the `try` (:27-35) and is logged, so the result is
 /// always a config, empty unless the body carried one.
 pub(crate) fn parse_markings_response(response: &str) -> AutoMarkingConfig {
+    parse_markings_response_logged(response, None)
+}
+
+/// Where Java's catch (:33-35) logs: `server.getDebugLog().log(id, e)` -- the server's DebugLog
+/// under the game's id.
+pub(crate) type MarkingsLog<'a> = Option<(&'a crate::debug_log::DebugLog, i64)>;
+
+fn log_failure(log: MarkingsLog<'_>, error: &str) {
+    match log {
+        Some((debug_log, id)) => debug_log.log_error(id, &error),
+        None => log::error!("{error}"),
+    }
+}
+
+fn parse_markings_response_logged(response: &str, log: MarkingsLog<'_>) -> AutoMarkingConfig {
     match serde_json::from_str::<serde_json::Value>(response) {
         Ok(value) if !value.is_null() => AutoMarkingConfig::from_json(&value),
         Ok(_) => AutoMarkingConfig::new(),
         Err(e) => {
-            log::error!("Could not init auto marking config: {e}");
+            log_failure(log, &format!("Could not init auto marking config: {e}"));
             AutoMarkingConfig::new()
         }
     }
 }
 
 /// Java `loadAutomarkingConfig` (:21-37) after the URL: `fetchPage` and the parse inside one
-/// `try { .. } catch (Throwable e) { log }`, so a failed fetch is an empty config too.
-pub(crate) fn fetch_markings_config(client: &dyn super::util_fumbbl_request::HttpClient, url: &str) -> AutoMarkingConfig {
+/// `try { .. } catch (Throwable e) { server.getDebugLog().log(id, e) }`, so a failed fetch is
+/// an empty config too.
+pub(crate) fn fetch_markings_config(
+    client: &dyn super::util_fumbbl_request::HttpClient,
+    url: &str,
+    log: MarkingsLog<'_>,
+) -> AutoMarkingConfig {
     match client.fetch_page(url) {
-        Ok(response) => parse_markings_response(&response),
+        Ok(response) => parse_markings_response_logged(&response, log),
         Err(e) => {
-            log::error!("{e}");
+            log_failure(log, &e);
             AutoMarkingConfig::new()
         }
     }
@@ -63,7 +83,7 @@ impl AbstractFumbblRequestLoadPlayerMarkings {
     ) -> AutoMarkingConfig {
         let url = super::util_fumbbl_request::UtilFumbblRequest::bind(markings_url_template, &[coach]);
         self.set_request_url(url);
-        fetch_markings_config(client, self.get_request_url())
+        fetch_markings_config(client, self.get_request_url(), None)
     }
 }
 
@@ -89,6 +109,23 @@ mod tests {
         assert_eq!(config.get_separator(), "/");
         assert_eq!(config.get_markings().len(), 1);
         assert_eq!(config.get_markings()[0].marking(), "B");
+    }
+
+    /// Java loadAutomarkingConfig (:33-35): the failure goes to `server.getDebugLog().log(id, e)`,
+    /// the server's DebugLog under the game's id.
+    #[test]
+    fn a_failed_load_is_logged_under_the_game_id() {
+        let dir = std::env::temp_dir().join(format!("ffb_markings_log_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let debug_log = crate::debug_log::DebugLog::new(dir.join("server.log"), dir.clone(),
+            ffb_engine::i_server_log_level::IServerLogLevel::WARN, false);
+        let client = MockHttpClient { response: Err("down".to_string()) };
+        let config = fetch_markings_config(&client, "http://fumbbl/markings/coach", Some((&debug_log, 42)));
+        assert!(config.get_markings().is_empty());
+        let text = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        assert!(text.trim_end().ends_with(" 00000042 ---- down"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Java loadAutomarkingConfig (:23-36): a null body, an empty or malformed one and a failed

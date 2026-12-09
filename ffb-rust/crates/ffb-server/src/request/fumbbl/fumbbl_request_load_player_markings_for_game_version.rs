@@ -45,12 +45,23 @@ impl FumbblRequestLoadPlayerMarkingsForGameVersion {
         markings_url_template: &str,
         existing_config: Option<ffb_engine::marking::auto_marking_config::AutoMarkingConfig>,
     ) -> ffb_engine::marking::auto_marking_config::AutoMarkingConfig {
+        self.process_logged(client, markings_url_template, existing_config, None)
+    }
+
+    /// As `process`, a failure logged as Java's (:42 `loadAutomarkingConfig(.., game.getId(), ..)`).
+    pub fn process_logged(
+        &mut self,
+        client: &dyn super::util_fumbbl_request::HttpClient,
+        markings_url_template: &str,
+        existing_config: Option<ffb_engine::marking::auto_marking_config::AutoMarkingConfig>,
+        log: super::abstract_fumbbl_request_load_player_markings::MarkingsLog<'_>,
+    ) -> ffb_engine::marking::auto_marking_config::AutoMarkingConfig {
         if let Some(config) = existing_config {
             return config;
         }
         let url = super::util_fumbbl_request::UtilFumbblRequest::bind(markings_url_template, &[self.coach.as_str()]);
         self.set_request_url(url);
-        super::abstract_fumbbl_request_load_player_markings::fetch_markings_config(client, self.get_request_url())
+        super::abstract_fumbbl_request_load_player_markings::fetch_markings_config(client, self.get_request_url(), log)
     }
 }
 

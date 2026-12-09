@@ -71,6 +71,8 @@ struct QueuedLoadPlayerMarkingsRequest {
     /// Java: `sortMode`, set on the loaded config.
     sort_mode: SortMode,
     dispatch: Option<MarkerDispatch>,
+    /// Java `processor.getServer().getDebugLog()`: where a failed load is logged.
+    debug_log: Option<Arc<crate::debug_log::DebugLog>>,
 }
 
 impl ServerRequest for QueuedLoadPlayerMarkingsRequest {
@@ -84,7 +86,10 @@ impl ServerRequest for QueuedLoadPlayerMarkingsRequest {
     fn process(&self) -> Result<(), String> {
         let mut config = {
             let mut request = self.request.lock().unwrap();
-            request.process(self.client.as_ref(), &self.markings_url_template, &self.coach)
+            // Java :30 logs a failure under `game.getId()`.
+            let game_id = self.dispatch.as_ref().map_or(0, |d| d.game_id);
+            let log = self.debug_log.as_deref().map(|l| (l, game_id));
+            request.process_logged(self.client.as_ref(), &self.markings_url_template, &self.coach, log)
         };
         config.set_sort_mode(self.sort_mode);
         if let Some(dispatch) = &self.dispatch {
@@ -133,6 +138,7 @@ impl MarkerLoadingService {
             coach: coach.into(),
             sort_mode,
             dispatch,
+            debug_log: request_processor.lock().unwrap().debug_log(),
         });
         request_processor.lock().unwrap().add(request)
     }
