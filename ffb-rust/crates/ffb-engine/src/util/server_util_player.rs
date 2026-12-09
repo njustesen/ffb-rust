@@ -67,8 +67,16 @@ impl ServerUtilPlayer {
                 }
             }
         }
+        // Java collects both lists with UtilPlayer.findAdjacentPlayersWithTacklezones, which reads
+        // `fieldModel.getPlayer(adjacentCoordinate)` square by square: on a square two players
+        // share, only the one getPlayer returns counts (FUMBBL replay tape 1887699: a defender
+        // the client never pushed shared a square with the blitzer and marked Rust's assists).
+        let visible = |id: &str, coord: FieldCoordinate| {
+            game.field_model.player_at(coord).map(|p| p.as_str() == id).unwrap_or(false)
+        };
         for (id, &coord) in &game.field_model.player_coordinates {
             if attacker_id.map(|a| a == id).unwrap_or(false) { continue; }
+            if !visible(id, coord) { continue; }
             let on_att_team = if att_team_home { game.team_home.has_player(id) } else { game.team_away.has_player(id) };
             if !on_att_team { continue; }
             if !coord.is_adjacent(defender_coord) { continue; }
@@ -80,7 +88,7 @@ impl ServerUtilPlayer {
             for (oid, &ocoord) in &game.field_model.player_coordinates {
                 let on_def_team = if def_team_home { game.team_home.has_player(oid) } else { game.team_away.has_player(oid) };
                 if !on_def_team { continue; }
-                if ocoord.is_adjacent(coord) {
+                if ocoord.is_adjacent(coord) && visible(oid, ocoord) {
                     let ostate = game.field_model.player_state(oid);
                     if ostate.map(|s| s.has_tacklezones()).unwrap_or(false) {
                         // Java counts `defendingPlayersOtherThanBlocker` EXCLUDING the defender,
@@ -216,6 +224,26 @@ mod tests {
         let st16 = ServerUtilPlayer::find_block_strength(
             &game, FieldCoordinate::new(5, 5), 7, FieldCoordinate::new(6, 5));
         assert_eq!(st16, 8, "bb2016 B&C same-team block counts the teammate assist via the flip");
+    }
+
+    /// Java ServerUtilPlayer.findBlockStrength reads both lists through
+    /// UtilPlayer.findAdjacentPlayersWithTacklezones (:228-245), i.e. FieldModel.getPlayer per
+    /// square: an opponent sharing a square with the attacker, who arrived there later, is not
+    /// seen and marks no assister (FUMBBL replay tape 1887699).
+    #[test]
+    fn a_player_hidden_on_a_shared_square_marks_no_assister() {
+        let mut game = make_game();
+        game.team_home.players.push(make_player("att", 1));
+        game.team_home.players.push(make_player("helper", 2));
+        game.team_away.players.push(make_player("def", 3));
+        game.team_away.players.push(make_player("hidden", 4));
+        for (id, x, y) in [("hidden", 5, 5), ("att", 5, 5), ("def", 6, 5), ("helper", 6, 4)] {
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, y));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+        }
+        let st = ServerUtilPlayer::find_block_strength(
+            &game, FieldCoordinate::new(5, 5), 3, FieldCoordinate::new(6, 5));
+        assert_eq!(st, 4, "the helper is unmarked: the hidden opponent is not on the square for Java");
     }
 
     #[test]
