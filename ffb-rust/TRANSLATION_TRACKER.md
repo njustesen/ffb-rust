@@ -871,7 +871,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
 | `report/IReport.java` | `ffb-model` | `src/report/i_report.rs` | ✓ |  |
-| `report/NoDiceReport.java` | `ffb-model` | `src/report/no_dice_report.rs` | ~ |  |
+| `report/NoDiceReport.java` | `ffb-model` | `src/report/no_dice_report.rs` | ✓ |  |
 | `report/ReportAlwaysHungryRoll.java` | `ffb-model` | `src/report/report_always_hungry_roll.rs` | ✓ |  |
 | `report/ReportAnimosityRoll.java` | `ffb-model` | `src/report/report_animosity_roll.rs` | ✓ |  |
 | `report/ReportApothecaryChoice.java` | `ffb-model` | `src/report/report_apothecary_choice.rs` | ✓ |  |
@@ -1612,11 +1612,11 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/admin/AdminConnector.java` | `ffb-server` | `src/admin/admin_connector.rs` | ✓ |  |
 | `server/admin/AdminList.java` | `ffb-server` | `src/admin/admin_list.rs` | ✓ |  |
 | `server/admin/AdminListEntry.java` | `ffb-server` | `src/admin/admin_list_entry.rs` | ✓ |  |
-| `server/admin/AdminServlet.java` | `ffb-server` | `src/admin/admin_servlet.rs` | ~ |  |
+| `server/admin/AdminServlet.java` | `ffb-server` | `src/admin/admin_servlet.rs` | ✓ |  |
 | `server/admin/BackupServlet.java` | `ffb-server` | `src/admin/backup_servlet.rs` | ✓ |  |
 | `server/admin/GameStateConnector.java` | `ffb-server` | `src/admin/game_state_connector.rs` | ✓ |  |
 | `server/admin/GameStateService.java` | `ffb-server` | `src/admin/game_state_service.rs` | ✓ |  |
-| `server/admin/GameStateServlet.java` | `ffb-server` | `src/admin/game_state_servlet.rs` | ~ |  |
+| `server/admin/GameStateServlet.java` | `ffb-server` | `src/admin/game_state_servlet.rs` | ✓ |  |
 | `server/admin/UtilBackup.java` | `ffb-server` | `src/admin/util_backup.rs` | ✓ |  |
 
 ### server/commandline/ (2 files)
@@ -1683,7 +1683,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/db/query/DbUserSettingsQuery.java` | `ffb-server` | `src/db/query/db_user_settings_query.rs` | ✓ |  |
 | `server/db/update/DbGamesInfoUpdate.java` | `ffb-server` | `src/db/update/db_games_info_update.rs` | ✓ |  |
 | `server/db/update/DbGamesInfoUpdateParameter.java` | `ffb-server` | `src/db/update/db_games_info_update_parameter.rs` | ✓ |  |
-| `server/db/update/DbGamesSerializedUpdate.java` | `ffb-server` | `src/db/update/db_games_serialized_update.rs` | ~ |  |
+| `server/db/update/DbGamesSerializedUpdate.java` | `ffb-server` | `src/db/update/db_games_serialized_update.rs` | ✓ |  |
 | `server/db/update/DbGamesSerializedUpdateParameter.java` | `ffb-server` | `src/db/update/db_games_serialized_update_parameter.rs` | ✓ |  |
 
 ### server/factory/ (9 files)

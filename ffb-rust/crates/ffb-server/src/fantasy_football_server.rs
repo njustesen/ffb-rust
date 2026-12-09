@@ -614,8 +614,7 @@ struct GameStateRouteState {
 /// challenge; every other command needs the response to it, then `get` (the game state JSON,
 /// `includeLog` true / false / a log limit), `reset` (GameStateService.resetStepStack), and a
 /// 404 JSON for an unknown method, `behaviours` (the Java skill / behaviour class names of the
-/// game's edition, generated from the Java tree). `result` (FumbblResult, R5.6) is not ported
-/// and answers 404 as an unknown method.
+/// game's edition, generated from the Java tree) and `result` (the game's FumbblResult XML).
 async fn game_state_get_handler(
     axum::extract::State(state): axum::extract::State<GameStateRouteState>,
     axum::extract::Path(command): axum::extract::Path<String>,
