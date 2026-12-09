@@ -30,6 +30,13 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-09 23:25:** **cert23 complete** (frozen pair `D:/ffb_star/bin/*-cert23`): mirror
+330, cross 4,012, star 4,012, skill 116, options 113, view-mirror 3x330, view-cross 4,012 green;
+view-star 4,011/4,012 -- its red (bb2025 chaos_dwarf vs halfling, Rashnak / Grombrindal, seed
+1162610: Wisdom offered to a team-mate hidden on a shared square) fixed on the head and the seed
+re-run green with identical reports. R6.1e bb2020: tape 1875891 now at cmd 360 (was 95) after the
+bb2020 GUI declaration, pushback, blitz-target, BLITZ_MOVE -> BLITZ and skill-dialog ports.
+
 **Update 2026-12-09 22:30:** **R6.1e: all four BB2025 April tapes replay on Rust to their end,
 every state equal to Java's** (1887697 414, 1887698 163, 1887699 142, 1897800 395 commands; head
 after the last R6.1e commit, smoke 11/11 after every engine change). Twelve Rust differences fixed
