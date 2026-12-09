@@ -38,7 +38,7 @@ pub struct FumbblUpdate {
 
 /// Takes (and clears) StepEndTurn's request for a FUMBBL gamestate update; `None` for a test game
 /// (FumbblRequestUpdateGamestate :34 `if (!game.isTesting())`). Called after every command in
-/// every mode, so the flag never outlives its turn; only FUMBBL mode sends it (`run_fumbbl_update`).
+/// every mode, so the flag never outlives its turn; only FUMBBL mode sends it (`queue_fumbbl_update`).
 pub fn take_fumbbl_update(game_state: &mut GameState) -> Option<FumbblUpdate> {
     let game_id = game_state.get_id();
     let game = game_state.get_game_mut()?;
@@ -81,74 +81,27 @@ pub fn after_start_name_mapping(game_state: &mut GameState, game_cache: &std::sy
     }
 }
 
-/// Java FumbblRequestUpdateGamestate.process (:31-46): the FUMBBL user's challenge response, the
-/// FUMBBL_GAMESTATE_UPDATE URL bound with (challenge, game id, half, turn, home score, away
-/// score, spectators), and the gamestate answer. `Some(message)` when Java calls
-/// `reportFumbblError` (no answer, or not ok).
-pub fn fumbbl_update_exchange(
-    client: &dyn crate::request::fumbbl::util_fumbbl_request::HttpClient,
-    properties: &std::collections::HashMap<String, String>,
+/// Java StepEndTurn.updateFumbblGame (:777-785): in FUMBBL mode the FumbblRequestUpdateGamestate
+/// goes onto the server's request processor (in order with the other FUMBBL requests, retried on
+/// an I/O failure). Returns whether it was queued.
+pub fn queue_fumbbl_update(
     update: &FumbblUpdate,
-    spectators: usize,
-) -> Option<(String, String)> {
-    use crate::request::fumbbl::util_fumbbl_request::UtilFumbblRequest;
-    use crate::util::server_url_property::ServerUrlProperty;
-    use ffb_engine::i_server_property::IServerProperty as P;
-    let challenge_response = UtilFumbblRequest::get_fumbbl_auth_challenge_response_for_fumbbl_user(
-        client, &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(properties),
-        properties.get(P::FUMBBL_USER).map(String::as_str).unwrap_or(""),
-        properties.get(P::FUMBBL_PASSWORD).map(String::as_str).unwrap_or(""))
-        .ok().flatten().unwrap_or_default();
-    let state = crate::request::fumbbl::fumbbl_request_update_gamestate::FumbblRequestUpdateGamestate::new().process(
-        client, &ServerUrlProperty::FUMBBL_GAMESTATE_UPDATE.url(properties), &challenge_response,
-        &update.game_id.to_string(), &update.half.to_string(), &update.turn_nr.to_string(),
-        &update.home_score.to_string(), &update.away_score.to_string(), &spectators.to_string(),
-    ).ok().flatten();
-    // Java reportFumbblError (UtilFumbblRequest :121-134): the ERROR line is the answer's
-    // `toXml(false)` (the message when there is no answer), the status carries the message.
-    match &state {
-        Some(s) if s.is_ok() => None,
-        _ => {
-            let message = UtilFumbblRequest::report_fumbbl_error(state.as_ref());
-            let line = state.as_ref().map(|s| s.to_xml()).unwrap_or_else(|| message.clone());
-            Some((line, message))
+    game_cache: &std::sync::Arc<Mutex<crate::game_cache::GameCache>>,
+    session_manager: &std::sync::Arc<Mutex<SessionManager>>,
+) -> bool {
+    let context = {
+        let gc = game_cache.lock().unwrap();
+        if gc.mode() != Some(ffb_engine::server_mode::ServerMode::Fumbbl) {
+            return false;
         }
-    }
-}
-
-/// Sends the update in FUMBBL mode (Java's `server.getMode() == FUMBBL` gate in updateFumbblGame);
-/// a failure is UtilFumbblRequest.reportFumbblError (:121-134): an ERROR line and a FUMBBL_ERROR
-/// status to every session of the game.
-pub async fn run_fumbbl_update(
-    update: FumbblUpdate,
-    game_cache: &Mutex<crate::game_cache::GameCache>,
-    session_manager: &Mutex<SessionManager>,
-) {
-    let (fumbbl, properties, debug_log) = {
-        let cache = game_cache.lock().unwrap();
-        (cache.mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl), cache.properties(), cache.debug_log())
+        gc.request_context()
     };
-    if !fumbbl {
-        return;
-    }
-    let spectators = session_manager.lock().unwrap().get_sessions_of_spectators(update.game_id).len();
-    let game_id = update.game_id;
-    let log = debug_log.clone();
-    let error = tokio::task::spawn_blocking(move || {
-        let client = crate::request::fumbbl::util_fumbbl_request::server_client(log);
-        fumbbl_update_exchange(client.as_ref(), &properties, &update, spectators)
-    }).await.ok().flatten();
-    if let Some((line, message)) = error {
-        if let Some(log) = debug_log {
-            log.log(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, game_id, &line);
-        }
-        let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
-            ffb_model::enums::ServerStatus::FumbblError, message);
-        let sm = session_manager.lock().unwrap();
-        for session in sm.get_sessions_for_game_id(game_id) {
-            sm.send_to(session, &status.to_json_value().to_string());
-        }
-    }
+    // Java `server.getRequestProcessor()`; a cache without a server has none.
+    let Some(context) = context else { return false };
+    let queued = context.request_processor.lock().unwrap().add(Box::new(
+        crate::request::fumbbl::fumbbl_request_update_gamestate::QueuedFumbblRequestUpdateGamestate::new(
+            update.game_id, std::sync::Arc::clone(game_cache), context.client, std::sync::Arc::clone(session_manager))));
+    queued
 }
 
 /// Java `UtilFumbblRequest.reportFumbblError(gameState, fumbblState)` (:121-134): the answer's
@@ -988,16 +941,31 @@ mod tests {
         let update = take_fumbbl_update(&mut gs).expect("asked");
         assert_eq!(update, FumbblUpdate { game_id: 9, half: 2, turn_nr: 5, home_score: 1, away_score: 2 });
         assert_eq!(take_fumbbl_update(&mut gs), None, "taken once");
-        let mut props = std::collections::HashMap::new();
-        props.insert("fumbbl.gamestate.update".to_string(), "/update/$1/$2/$3/$4/$5/$6/$7".to_string());
-        let ok = MockHttpClient { response: Ok("<gamestate><result>ok</result></gamestate>".into()) };
-        assert_eq!(fumbbl_update_exchange(&ok, &props, &update, 0), None);
-        let bad = MockHttpClient { response: Ok("<gamestate><result>error</result><description>no such game</description></gamestate>".into()) };
-        // reportFumbblError (:121-134): the ERROR line is the answer's toXml, the status message
-        // its description.
-        let (line, message) = fumbbl_update_exchange(&bad, &props, &update, 0).unwrap();
-        assert_eq!(message, "no such game");
-        assert!(line.contains("<description>no such game</description>"), "{line}");
+        // The request on the processor (:31-46): an ok answer sends nothing; any other is
+        // reportFumbblError (:121-134), the status message its description; an I/O failure throws
+        // (the processor retries it).
+        use crate::request::server_request::ServerRequest;
+        use std::sync::Arc;
+        let mut gc = crate::game_cache::GameCache::new();
+        gc.set_properties(Arc::new(std::collections::HashMap::from([
+            ("fumbbl.gamestate.update".to_string(), "/update/$1/$2/$3/$4/$5/$6/$7".to_string())])));
+        gc.add_game(gs);
+        let gc = Arc::new(Mutex::new(gc));
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.lock().unwrap().add_session(1, 9, "c".into(), ffb_model::model::ClientMode::PLAYER, true, vec![], tx);
+        let run = |answer: Result<String, String>| {
+            let client: Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync> =
+                Arc::new(MockHttpClient { response: answer });
+            crate::request::fumbbl::fumbbl_request_update_gamestate::QueuedFumbblRequestUpdateGamestate::new(
+                9, Arc::clone(&gc), client, Arc::clone(&sm)).process()
+        };
+        assert!(run(Ok("<gamestate><result>ok</result></gamestate>".into())).is_ok());
+        assert!(rx.try_recv().is_err(), "ok: nothing sent");
+        assert!(run(Ok("<gamestate><result>error</result><description>no such game</description></gamestate>".into())).is_ok());
+        let status: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(status["message"], "no such game");
+        assert!(run(Err("connection refused".into())).is_err(), "an I/O failure is retried");
     }
 
     /// R5.6d. Java FumbblRequestUploadResults.process (:55-81): the challenge is fetched for the

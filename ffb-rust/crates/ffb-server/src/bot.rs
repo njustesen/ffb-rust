@@ -77,7 +77,7 @@ pub async fn play(
         };
         // Java StepEndTurn's updateFumbblGame when a bot's command ended the turn (FUMBBL mode).
         if let Some(update) = fumbbl_update {
-            crate::util::server_game_sync::run_fumbbl_update(update, &game_cache, &session_manager).await;
+            crate::util::server_game_sync::queue_fumbbl_update(&update, &game_cache, &session_manager);
         }
         // Java StepEndGame's server tail when a bot's command finished the game (:50-65).
         if let Some(tail) = end_game_tail {

@@ -1170,11 +1170,8 @@ impl ServerCommandHandlerFactory {
         crate::util::server_game_sync::sync_game(gs, &self.session_manager);
         crate::util::server_game_sync::after_start_name_mapping(gs, &self.game_cache);
         if let Some(update) = crate::util::server_game_sync::take_fumbbl_update(gs) {
-            let game_cache = Arc::clone(&self.game_cache);
-            let session_manager = Arc::clone(&self.session_manager);
-            tokio::spawn(async move {
-                crate::util::server_game_sync::run_fumbbl_update(update, &game_cache, &session_manager).await;
-            });
+            // Java StepEndTurn.updateFumbblGame: in FUMBBL mode, onto the request processor.
+            crate::util::server_game_sync::queue_fumbbl_update(&update, &self.game_cache, &self.session_manager);
         }
         if let Some(game_id) = crate::util::server_game_sync::take_fumbbl_create(gs) {
             self.markings_request_processor.lock().unwrap().add(Box::new(
