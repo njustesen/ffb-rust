@@ -48,10 +48,27 @@ impl ServerCommandHandlerRequestVersion {
     /// `handleCommand` with Java's `isServerInTestMode()` read when the command arrives (the
     /// dispatch passes the GameCache's test mode; it was hard-coded false).
     pub fn handle_command_in_mode(&self, session_id: SessionId, is_test_server: bool) -> bool {
-        // Java iterates `getServer().getPropertyKeys()` collecting the ones prefixed
-        // `"client."`; `self.client_properties` already holds exactly that filtered set.
-        // Java: `sendVersion(session, VERSION, VERSION, names, values, isServerInTestMode())`.
-        let version_msg = ServerCommandVersion::new(VERSION, VERSION, self.client_properties.clone(), is_test_server)
+        self.send_version(session_id, self.client_properties.clone(), is_test_server)
+    }
+
+    /// Java :25-38 over the server's properties as they are now: every key starting
+    /// `"client."` with its value (`getPropertyKeys()` / `getProperty`), then
+    /// `sendVersion(session, VERSION, VERSION, names, values, isServerInTestMode())`.
+    pub fn handle_command_with_properties(
+        &self,
+        session_id: SessionId,
+        server_properties: &HashMap<String, String>,
+        is_test_server: bool,
+    ) -> bool {
+        let client_properties: HashMap<String, String> = server_properties.iter()
+            .filter(|(k, _)| k.starts_with("client."))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        self.send_version(session_id, client_properties, is_test_server)
+    }
+
+    fn send_version(&self, session_id: SessionId, client_properties: HashMap<String, String>, is_test_server: bool) -> bool {
+        let version_msg = ServerCommandVersion::new(VERSION, VERSION, client_properties, is_test_server)
             .to_json_value();
 
         self.session_manager
@@ -99,6 +116,21 @@ mod tests {
         assert_eq!(value["testing"], true);
         assert_eq!(value["clientPropertyNames"][0], "client.showReplayButton");
         assert_eq!(value["clientPropertyValues"][0], "true");
+    }
+
+    /// Java handleCommand :25-33: only the `client.` keys of the server properties, read when
+    /// the command arrives.
+    #[test]
+    fn the_client_properties_are_the_server_properties_starting_client() {
+        let (sm, mut rx) = setup();
+        let handler = ServerCommandHandlerRequestVersion::new(sm, HashMap::new(), false);
+        let mut server = HashMap::new();
+        server.insert("client.ping.interval".to_string(), "5000".to_string());
+        server.insert("server.port".to_string(), "22227".to_string());
+        assert!(handler.handle_command_with_properties(1, &server, false));
+        let value: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(value["clientPropertyNames"], serde_json::json!(["client.ping.interval"]));
+        assert_eq!(value["clientPropertyValues"], serde_json::json!(["5000"]));
     }
 
     #[test]

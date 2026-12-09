@@ -1706,7 +1706,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 |-----------|-----------|-------------|--------|--------|
 | `server/handler/AbstractServerCommandHandlerSketch.java` | `ffb-server` | `src/handler/abstract_server_command_handler_sketch.rs` | ~ |  |
 | `server/handler/IReceivedCommandHandler.java` | `ffb-server` | `src/handler/i_received_command_handler.rs` | ✓ |  |
-| `server/handler/RedeployHandler.java` | `ffb-server` | `src/handler/redeploy_handler.rs` | ~ |  |
+| `server/handler/RedeployHandler.java` | `ffb-server` | `src/handler/redeploy_handler.rs` | ✓ |  |
 | `server/handler/ServerCommandHandler.java` | `ffb-server` | `src/handler/server_command_handler.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerAddLoadedTeam.java` | `ffb-server` | `src/handler/server_command_handler_add_loaded_team.rs` | ~ |  |
 | `server/handler/ServerCommandHandlerAddSketch.java` | `ffb-server` | `src/handler/server_command_handler_add_sketch.rs` | ✓ |  |
@@ -1715,7 +1715,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/handler/ServerCommandHandlerClearSketches.java` | `ffb-server` | `src/handler/server_command_handler_clear_sketches.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerCloseGame.java` | `ffb-server` | `src/handler/server_command_handler_close_game.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerCloseSession.java` | `ffb-server` | `src/handler/server_command_handler_close_session.rs` | ✓ |  |
-| `server/handler/ServerCommandHandlerDeleteGame.java` | `ffb-server` | `src/handler/server_command_handler_delete_game.rs` | ~ |  |
+| `server/handler/ServerCommandHandlerDeleteGame.java` | `ffb-server` | `src/handler/server_command_handler_delete_game.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerFactory.java` | `ffb-server` | `src/handler/server_command_handler_factory.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerFumbblGameChecked.java` | `ffb-server` | `src/handler/server_command_handler_fumbbl_game_checked.rs` | ~ |  |
 | `server/handler/ServerCommandHandlerFumbblTeamLoaded.java` | `ffb-server` | `src/handler/server_command_handler_fumbbl_team_loaded.rs` | ✓ |  |
@@ -1723,13 +1723,13 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/handler/ServerCommandHandlerJoinApproved.java` | `ffb-server` | `src/handler/server_command_handler_join_approved.rs` | ~ |  |
 | `server/handler/ServerCommandHandlerJoinReplay.java` | `ffb-server` | `src/handler/server_command_handler_join_replay.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerLoadAutomaticPlayerMarkings.java` | `ffb-server` | `src/handler/server_command_handler_load_automatic_player_markings.rs` | ✓ |  |
-| `server/handler/ServerCommandHandlerPasswordChallenge.java` | `ffb-server` | `src/handler/server_command_handler_password_challenge.rs` | ~ |  |
+| `server/handler/ServerCommandHandlerPasswordChallenge.java` | `ffb-server` | `src/handler/server_command_handler_password_challenge.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerPing.java` | `ffb-server` | `src/handler/server_command_handler_ping.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerRemoveSketches.java` | `ffb-server` | `src/handler/server_command_handler_remove_sketches.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerReplay.java` | `ffb-server` | `src/handler/server_command_handler_replay.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerReplayLoaded.java` | `ffb-server` | `src/handler/server_command_handler_replay_loaded.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerReplayStatus.java` | `ffb-server` | `src/handler/server_command_handler_replay_status.rs` | ✓ |  |
-| `server/handler/ServerCommandHandlerRequestVersion.java` | `ffb-server` | `src/handler/server_command_handler_request_version.rs` | ~ |  |
+| `server/handler/ServerCommandHandlerRequestVersion.java` | `ffb-server` | `src/handler/server_command_handler_request_version.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerScheduleGame.java` | `ffb-server` | `src/handler/server_command_handler_schedule_game.rs` | ~ |  |
 | `server/handler/ServerCommandHandlerSetMarker.java` | `ffb-server` | `src/handler/server_command_handler_set_marker.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerSetPreventSketching.java` | `ffb-server` | `src/handler/server_command_handler_set_prevent_sketching.rs` | ~ |  |
@@ -1745,7 +1745,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/handler/talk/CommandAdapter.java` | `ffb-server` | `src/handler/talk/command_adapter.rs` | ✓ |  |
 | `server/handler/talk/DecoratingCommandAdapter.java` | `ffb-server` | `src/handler/talk/decorating_command_adapter.rs` | ✓ |  |
 | `server/handler/talk/IdentityCommandAdapter.java` | `ffb-server` | `src/handler/talk/identity_command_adapter.rs` | ✓ |  |
-| `server/handler/talk/TalkHandler.java` | `ffb-server` | `src/handler/talk/talk_handler.rs` | ~ |  |
+| `server/handler/talk/TalkHandler.java` | `ffb-server` | `src/handler/talk/talk_handler.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerActivated.java` | `ffb-server` | `src/handler/talk/talk_handler_activated.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerActivatedLive.java` | `ffb-server` | `src/handler/talk/talk_handler_activated_live.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerActivatedTest.java` | `ffb-server` | `src/handler/talk/talk_handler_activated_test.rs` | ✓ |  |
@@ -2028,7 +2028,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/net/ReplaySessionManager.java` | `ffb-server` | `src/net/replay_session_manager.rs` | ✓ |  |
 | `server/net/ServerCommunication.java` | `ffb-server` | `src/net/server_communication.rs` | ~ |  |
 | `server/net/ServerDbKeepAliveTask.java` | `ffb-server` | `src/net/server_db_keep_alive_task.rs` | ~ |  |
-| `server/net/ServerGameTimeTask.java` | `ffb-server` | `src/net/server_game_time_task.rs` | ~ |  |
+| `server/net/ServerGameTimeTask.java` | `ffb-server` | `src/net/server_game_time_task.rs` | ✓ |  |
 | `server/net/ServerNetworkEntropyTask.java` | `ffb-server` | `src/net/server_network_entropy_task.rs` | ✓ |  |
 | `server/net/SessionManager.java` | `ffb-server` | `src/net/session_manager.rs` | ✓ |  |
 | `server/net/SessionTimeoutTask.java` | `ffb-server` | `src/net/session_timeout_task.rs` | ✓ |  |
@@ -2041,7 +2041,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/request/fumbbl/FumbblGameState.java` | `ffb-server` | `src/request/fumbbl/fumbbl_game_state.rs` | ✓ |  |
 | `server/request/fumbbl/FumbblRequestCheckAuthorization.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_check_authorization.rs` | ✓ |  |
 | `server/request/fumbbl/FumbblRequestCheckGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_check_gamestate.rs` | ✓ |  |
-| `server/request/fumbbl/FumbblRequestCreateGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_create_gamestate.rs` | ~ |  |
+| `server/request/fumbbl/FumbblRequestCreateGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_create_gamestate.rs` | ✓ |  |
 | `server/request/fumbbl/FumbblRequestLoadPlayerMarkings.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_player_markings.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestLoadPlayerMarkingsForGameVersion.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_player_markings_for_game_version.rs` | ~ |  |
 | `server/request/fumbbl/FumbblRequestLoadTeam.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_team.rs` | ~ |  |

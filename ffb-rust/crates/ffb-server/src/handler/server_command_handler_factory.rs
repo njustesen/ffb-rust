@@ -755,8 +755,12 @@ impl ServerCommandHandlerFactory {
             }
             AnyClientCommand::ClientRequestVersion(_) => {
                 // Java ServerCommandHandlerRequestVersion :37 `isServerInTestMode()` (SERVER_TEST).
-                let test_mode = self.game_cache.lock().unwrap().is_in_test_mode();
-                self.request_version_handler.handle_command_in_mode(session_id, test_mode);
+                // :25-33 reads the client.* properties when the command arrives (a refresh shows).
+                let (test_mode, properties) = {
+                    let gc = self.game_cache.lock().unwrap();
+                    (gc.is_in_test_mode(), gc.properties())
+                };
+                self.request_version_handler.handle_command_with_properties(session_id, &properties, test_mode);
                 return;
             }
             AnyClientCommand::ClientPasswordChallenge(cmd) => {

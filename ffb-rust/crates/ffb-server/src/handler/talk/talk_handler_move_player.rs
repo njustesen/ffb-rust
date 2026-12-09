@@ -79,7 +79,8 @@ impl TalkHandlerMovePlayer {
         let coordinate = start_coordinate.step(direction, distance);
         let player_id = player.id.clone();
         let player_name = player.name.clone();
-        self.base.move_player_to_coordinate(field_model, &player_id, &player_name, coordinate)
+        let name_of = |id: &str| team.player(id).map(|p| p.name.clone()).unwrap_or_else(|| id.to_string());
+        self.base.move_player_to_coordinate(field_model, &player_id, &player_name, coordinate, &name_of)
     }
 }
 

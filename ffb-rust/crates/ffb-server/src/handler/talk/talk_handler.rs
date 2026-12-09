@@ -220,16 +220,16 @@ impl TalkHandler {
         player_id: &str,
         player_name: &str,
         coordinate: FieldCoordinate,
+        name_of: &dyn Fn(&str) -> String,
     ) -> Vec<String> {
         // Java `FieldCoordinate.toString()` = "(x,y)" (the Rust `Display`).
         if !FieldCoordinateBounds::FIELD.is_in_bounds(coordinate) {
             return vec![format!("Coordinate {coordinate} is not on the pitch.")];
         }
 
+        // Java :209-212: any occupant (the player itself too) refuses the square, by its name.
         if let Some(occupying) = field_model.player_at(coordinate) {
-            if occupying != player_id {
-                return vec![format!("Coordinate {coordinate} already occupied by {occupying}.")];
-            }
+            return vec![format!("Coordinate {coordinate} already occupied by {}.", name_of(occupying))];
         }
 
         field_model.set_player_coordinate(player_id, coordinate);
@@ -405,7 +405,7 @@ mod tests {
     fn move_player_to_coordinate_out_of_bounds() {
         let h = handler(0);
         let mut fm = FieldModel::default();
-        let info = h.move_player_to_coordinate(&mut fm, "p1", "Joe", FieldCoordinate::new(-1, -1));
+        let info = h.move_player_to_coordinate(&mut fm, "p1", "Joe", FieldCoordinate::new(-1, -1), &|id| id.to_string());
         assert!(info[0].contains("not on the pitch"));
     }
 
@@ -414,7 +414,7 @@ mod tests {
         let h = handler(0);
         let mut fm = FieldModel::default();
         fm.set_player_state("p1", PlayerState::new(PS_RESERVE));
-        let info = h.move_player_to_coordinate(&mut fm, "p1", "Joe", FieldCoordinate::new(5, 5));
+        let info = h.move_player_to_coordinate(&mut fm, "p1", "Joe", FieldCoordinate::new(5, 5), &|id| id.to_string());
         assert_eq!(fm.player_coordinate("p1"), Some(FieldCoordinate::new(5, 5)));
         assert_eq!(fm.player_state("p1").unwrap().base(), PS_STANDING);
         assert!(info.iter().any(|s| s.contains("STANDING")));
@@ -425,8 +425,10 @@ mod tests {
         let h = handler(0);
         let mut fm = FieldModel::default();
         fm.set_player_coordinate("other", FieldCoordinate::new(5, 5));
-        let info = h.move_player_to_coordinate(&mut fm, "p1", "Joe", FieldCoordinate::new(5, 5));
-        assert!(info[0].contains("already occupied"));
+        // Java TalkHandler :209-212: "already occupied by <the occupant's name>".
+        let info = h.move_player_to_coordinate(&mut fm, "p1", "Joe", FieldCoordinate::new(5, 5),
+            &|id| if id == "other" { "Bob".to_string() } else { id.to_string() });
+        assert_eq!(info[0], "Coordinate (5,5) already occupied by Bob.");
         assert_eq!(fm.player_coordinate("p1"), None);
     }
 
