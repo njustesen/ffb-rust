@@ -119,6 +119,13 @@ pub struct QueuedServerRequestLoadReplay {
 }
 
 impl QueuedServerRequestLoadReplay {
+    /// Java :70 `getDebugLog().log(gameId, new FantasyFootballException("Unable to load Replay", e))`.
+    fn log_unable_to_load(&self, game_id: i64, error: &dyn std::fmt::Display) {
+        if let Some(log) = self.game_cache.lock().unwrap().debug_log() {
+            log.log_error(game_id, &format!("Unable to load Replay: {error}"));
+        }
+    }
+
     /// The session manager that carries Java's `sendStatus(session, REPLAY_UNAVAILABLE, "")`.
     pub fn with_session_manager(mut self, session_manager: Arc<Mutex<crate::net::session_manager::SessionManager>>) -> Self {
         self.session_manager = Some(session_manager);
@@ -156,8 +163,12 @@ impl ServerRequest for QueuedServerRequestLoadReplay {
             let mut request = self.request.lock().unwrap();
             let json_string = match request.process(self.client.as_ref(), &self.load_url_template) {
                 Ok(json) => json,
-                // Java: `catch (Exception parseException) { ...; return; }`.
-                Err(_) => return Ok(()),
+                // Java :69-71: `catch (Exception parseException) { getDebugLog().log(gameId,
+                // new FantasyFootballException("Unable to load Replay", e)); return; }`.
+                Err(e) => {
+                    self.log_unable_to_load(request.get_game_id(), &e);
+                    return Ok(());
+                }
             };
             (
                 request.get_game_id(),
@@ -176,7 +187,10 @@ impl ServerRequest for QueuedServerRequestLoadReplay {
                 let mut gs = GameState::new(game_id);
                 match gs.init_from(&json) {
                     Ok(()) => Some(gs),
-                    Err(_) => return Ok(()),
+                    Err(e) => {
+                        self.log_unable_to_load(game_id, &e);
+                        return Ok(());
+                    }
                 }
             }
             None => None,
