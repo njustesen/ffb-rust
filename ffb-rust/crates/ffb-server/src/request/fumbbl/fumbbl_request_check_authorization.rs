@@ -127,8 +127,9 @@ impl crate::request::server_request::ServerRequest for QueuedFumbblRequestCheckA
                 self.session_id,
             );
         } else {
-            let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
-                ffb_model::enums::ServerStatus::ErrorWrongPassword, ffb_model::enums::ServerStatus::ErrorWrongPassword.message());
+            // Java :123 `sendStatus(getSession(), ServerStatus.ERROR_WRONG_PASSWORD, null)`.
+            let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::with_null_message(
+                ffb_model::enums::ServerStatus::ErrorWrongPassword);
             self.communication.session_manager().lock().unwrap().send_to(self.session_id, &status.to_json_value().to_string());
         }
         Ok(())

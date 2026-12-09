@@ -10,16 +10,21 @@ pub struct ServerCommandStatus {
     pub command_nr: i32,
     /// Java: `fServerStatus` — status code.
     pub server_status: Option<ServerStatus>,
-    /// Java: `fMessage` — human-readable status message.
-    pub message: String,
+    /// Java: `fMessage` — human-readable status message (null when sent without one).
+    pub message: Option<String>,
 }
 
 impl ServerCommandStatus {
     pub fn new(server_status: ServerStatus, message: impl Into<String>) -> Self {
-        Self { command_nr: 0, server_status: Some(server_status), message: message.into() }
+        Self { command_nr: 0, server_status: Some(server_status), message: Some(message.into()) }
+    }
+
+    /// Java `new ServerCommandStatus(status, null)` -- written as `"message":null`.
+    pub fn with_null_message(server_status: ServerStatus) -> Self {
+        Self { command_nr: 0, server_status: Some(server_status), message: None }
     }
     pub fn get_server_status(&self) -> Option<ServerStatus> { self.server_status }
-    pub fn get_message(&self) -> &str { &self.message }
+    pub fn get_message(&self) -> &str { self.message.as_deref().unwrap_or_default() }
 
     /// Java: `ServerCommandStatus.toJsonValue()`.
     pub fn to_json_value(&self) -> serde_json::Value {
@@ -38,7 +43,7 @@ impl ServerCommandStatus {
         Self {
             command_nr: base.command_nr,
             server_status: json.get("serverStatus").and_then(|v| v.as_str()).and_then(ServerStatus::from_name),
-            message: json.get("message").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            message: json.get("message").and_then(|v| v.as_str()).map(str::to_string),
         }
     }
 }
@@ -88,7 +93,7 @@ mod tests {
         let restored = ServerCommandStatus::from_json(&json);
         assert_eq!(restored.command_nr, 4);
         assert_eq!(restored.server_status, Some(ServerStatus::ErrorGameInUse));
-        assert_eq!(restored.message, "in use");
+        assert_eq!(restored.get_message(), "in use");
     }
 
     #[test]
@@ -97,6 +102,14 @@ mod tests {
         let json = cmd.to_json_value();
         let restored = ServerCommandStatus::from_json(&json);
         assert!(restored.server_status.is_none());
-        assert!(restored.message.is_empty());
+        assert!(restored.message.is_none());
+    }
+
+    /// Java `sendStatus(session, ERROR_WRONG_PASSWORD, null)`: IJsonOption.MESSAGE writes
+    /// `"message":null` (JsonAbstractOption.addValueTo :36-45).
+    #[test]
+    fn a_null_message_is_written_as_null() {
+        let json = ServerCommandStatus::with_null_message(ServerStatus::ErrorWrongPassword).to_json_value();
+        assert!(json.get("message").is_some_and(|m| m.is_null()), "{json}");
     }
 }

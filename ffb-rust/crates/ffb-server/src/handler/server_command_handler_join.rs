@@ -143,7 +143,8 @@ impl ServerCommandHandlerJoin {
                     log::error!("dispatch channel closed, could not redispatch JoinApproved: {}", e);
                 }
             } else {
-                let status = ServerCommandStatus::new(ServerStatus::ErrorWrongPassword, ServerStatus::ErrorWrongPassword.message());
+                // Java :66 `sendStatus(session, ServerStatus.ERROR_WRONG_PASSWORD, null)`.
+                let status = ServerCommandStatus::with_null_message(ServerStatus::ErrorWrongPassword);
                 self.session_manager.lock().unwrap().send_to(session_id, &status.to_json_value().to_string());
             }
 
