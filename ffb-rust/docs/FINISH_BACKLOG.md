@@ -2851,7 +2851,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Fortuna tape delegate. Per command both write the state hash and the dice consumed. Gates:
     (1) Rust replays a recorded game bit for bit; (2) Java on the same tape gives the same
     hashes. The FUMBBL follower (R6.1b-d) then writes this format.
-  - [ ] **R6.1b Start of match (N1).** A Java `ReplayFollower` (harness) builds the GameState at
+  - [x] **R6.1b Start of match (N1).** (**Closed 12-09:** `ffb-ai` `simulation/ReplayFollower`
+    cuts at the sync that opens the coin choice -- in every edition the last pregame step pushes
+    `Kickoff(true)` onto an otherwise empty stack -- loads the start-of-game plus the pregame syncs
+    through `GameState.initFrom`, pushes the edition's Kickoff and starts it, and writes an R6.1a
+    tape (init.json, meta.json with `replay` / `cutSync`, empty dice, an end-only commands.jsonl).
+    On the 10 replays of `D:/ffb_replays/fumbbl`: the followed game equals the replay's after the
+    coin-choice sync (canonical JSON, the wall-clock `gameTime` aside, UtilServerTimer :33), 10/10;
+    `tape_replay` and `TapeReplay` load every init.json with the same state hash, 10/10 each.)
+    A Java `ReplayFollower` (harness) builds the GameState at
     the first kick-off: `startOfGame` + the replay's pregame syncs applied model-level (§O), the
     edition's kick-off sequence pushed. Gate: on the 10 replays the follower's game equals the
     replay's state at that sync (canonical JSON), and `init.json` loads in Rust.

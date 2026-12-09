@@ -1,0 +1,255 @@
+package com.fumbbl.ffb.ai.simulation;
+
+import com.eclipsesource.json.JsonArray;
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
+import com.fumbbl.ffb.FactoryType;
+import com.fumbbl.ffb.GameStatus;
+import com.fumbbl.ffb.ai.parity.ParityRunner;
+import com.fumbbl.ffb.dialog.DialogCoinChoiceParameter;
+import com.fumbbl.ffb.json.UtilJson;
+import com.fumbbl.ffb.model.Game;
+import com.fumbbl.ffb.model.change.ModelChange;
+import com.fumbbl.ffb.model.change.ModelChangeId;
+import com.fumbbl.ffb.net.NetCommandFactory;
+import com.fumbbl.ffb.net.commands.ServerCommandModelSync;
+import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.factory.SequenceGeneratorFactory;
+import com.fumbbl.ffb.server.step.generator.Kickoff;
+import com.fumbbl.ffb.server.step.generator.SequenceGenerator;
+import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * FINISH_BACKLOG R6.1b (REPLAY_PARITY_PLAN N1): the start of a FUMBBL replay as a game tape.
+ *
+ * <p>The replay's {@code serverGameState} is decoded and turned into the start-of-game position as
+ * {@link FumbblReplayParser} does ({@code dropUnknownInducements}, {@code startOfGame}); its model
+ * syncs are applied model-level, with the parser's clean-up of what this engine version does not
+ * know, up to the sync that opens the coin choice. That sync is the first kick-off: in every
+ * edition the last pregame step pushes {@code Kickoff(withCoinChoice = true)} onto a stack that
+ * holds nothing else (bb2025 StepBuyInducements :583, bb2020 StepBuyCardsAndInducements :655,
+ * bb2016 StepSpectators :60), and the pregame sequences it pushes above it have run once the
+ * dialog shows. So the follower loads the game into a GameState ({@code GameState.initFrom}, the
+ * way {@code TapeReplay} and the Rust {@code tape_replay} load a tape), pushes the edition's
+ * Kickoff with the coin choice, and starts it.
+ *
+ * <p>Output per replay, the R6.1a tape format: {@code init.json} (the GameState JSON), {@code
+ * meta.json}, an empty {@code dice.tape} and a {@code commands.jsonl} that holds only the end line
+ * with the state hash, so both replayers check their loaded game against Java's.
+ *
+ * <p>Gate (printed): the followed game after the start must equal the replay's game after the
+ * coin-choice sync, as canonical JSON ({@link FumbblReplayParser#canonicalGameJson}; the wall-clock
+ * {@code gameTime} aside); the paths that
+ * differ are listed and both texts written beside the tape.
+ *
+ * <p>Usage: {@code ReplayFollower <outRoot> <file.ffbr>...}; one line per replay.
+ */
+public final class ReplayFollower {
+
+    private ReplayFollower() {
+    }
+
+    public static void main(String[] args) throws Exception {
+        Logger.getLogger("").setLevel(Level.WARNING);
+        Logger.getLogger("org.eclipse.jetty").setLevel(Level.OFF);
+        if (args.length < 2) {
+            System.err.println("usage: ReplayFollower <outRoot> <file.ffbr>...");
+            System.exit(2);
+        }
+        File outRoot = new File(args[0]);
+        HeadlessFantasyFootballServer server = new HeadlessFantasyFootballServer();
+        boolean failed = false;
+        for (int i = 1; i < args.length; i++) {
+            File file = new File(args[i]);
+            String id = file.getName().replaceFirst("\\.ffbr$", "");
+            String verdict;
+            try {
+                verdict = start(server, file, new File(outRoot, id));
+            } catch (Exception | LinkageError e) {
+                verdict = "ERROR " + e;
+            }
+            System.out.println(id + " " + verdict);
+            failed |= !verdict.startsWith("EQUAL");
+        }
+        System.exit(failed ? 1 : 0);
+    }
+
+    static String start(HeadlessFantasyFootballServer server, File file, File outDir) throws Exception {
+        FumbblReplayParser.CUR = new FumbblReplayParser.PerReplay();
+        JsonObject root = UtilJson.gunzip(Files.readAllBytes(file.toPath())).asObject();
+        JsonArray commandArray = root.get("commandArray").asArray();
+        Game endGame = ReplayStartDump.decodeGameState(file, server);
+        if (endGame == null) {
+            return "NO_GAME_STATE";
+        }
+        int startIdx = -1;
+        for (int i = 0; i < commandArray.size(); i++) {
+            if ("serverGameState".equals(commandArray.get(i).asObject().getString("netCommandId", ""))) {
+                startIdx = i + 1;
+                break;
+            }
+        }
+        Game game = FumbblReplayParser.startOfGame(endGame);
+        NetCommandFactory factory = new NetCommandFactory(server);
+
+        ServerCommandModelSync coinChoiceSync = null;
+        int cut = -1;
+        for (int i = startIdx; i < commandArray.size() && coinChoiceSync == null; i++) {
+            JsonObject cmdObj = commandArray.get(i).asObject();
+            String netCommandId = cmdObj.getString("netCommandId", "");
+            if (!"serverModelSync".equals(netCommandId)) {
+                // FumbblReplayParser.parseFile :874-889: the commands that change the Game.
+                switch (netCommandId) {
+                    case "serverAddPlayer":
+                        FumbblReplayParser.handleAddPlayer(game, (com.fumbbl.ffb.net.commands.ServerCommandAddPlayer)
+                            factory.forJsonValue(game.getRules(), commandArray.get(i)));
+                        break;
+                    case "serverZapPlayer":
+                        FumbblReplayParser.handleZapPlayer(game, (com.fumbbl.ffb.net.commands.ServerCommandZapPlayer)
+                            factory.forJsonValue(game.getRules(), commandArray.get(i)));
+                        break;
+                    case "serverUnzapPlayer":
+                        FumbblReplayParser.handleUnzapPlayer(game, (com.fumbbl.ffb.net.commands.ServerCommandUnzapPlayer)
+                            factory.forJsonValue(game.getRules(), commandArray.get(i)));
+                        break;
+                    default:
+                        break;
+                }
+                continue;
+            }
+            ServerCommandModelSync sync = decodeSync(game, factory, cmdObj, commandArray.get(i));
+            if (sync == null) {
+                return "UNPARSABLE_SYNC " + i;
+            }
+            if (opensCoinChoice(sync)) {
+                coinChoiceSync = sync;
+                cut = i;
+            } else {
+                sync.getModelChanges().applyTo(game, FumbblReplayParser.IGNORE_PLAYER_MARKER);
+            }
+        }
+        if (coinChoiceSync == null) {
+            return "NO_KICKOFF";
+        }
+
+        // The GameState, loaded as a tape is loaded.
+        JsonObject stateJson = new JsonObject();
+        stateJson.add("game", game.toJsonValue());
+        GameState gameState = new GameState(server);
+        gameState.initFrom(game.getRules(), stateJson);
+        gameState.setStatus(GameStatus.ACTIVE);
+        Game followed = gameState.getGame();
+        UtilSkillBehaviours.registerBehaviours(followed, server.getDebugLog());
+        SequenceGeneratorFactory seqFactory = followed.getFactory(FactoryType.Factory.SEQUENCE_GENERATOR);
+        ((Kickoff) seqFactory.forName(SequenceGenerator.Type.Kickoff.name()))
+            .pushSequence(new Kickoff.SequenceParams(gameState, true));
+        gameState.startNextStep();
+
+        // The tape.
+        outDir.mkdirs();
+        write(new File(outDir, "init.json"), gameState.toJsonValue(false, 0).toString());
+        JsonObject meta = new JsonObject();
+        meta.add("seed", 0L);
+        meta.add("diceAtInit", 0L);
+        meta.add("home", String.valueOf(followed.getTeamHome().getCoach()));
+        meta.add("away", String.valueOf(followed.getTeamAway().getCoach()));
+        meta.add("replay", file.getName());
+        meta.add("cutSync", cut);
+        write(new File(outDir, "meta.json"), meta.toString());
+        write(new File(outDir, "dice.tape"), "");
+        JsonObject end = new JsonObject();
+        end.add("end", true);
+        end.add("hash", ParityRunner.stateHash(followed));
+        end.add("dice", 0L);
+        write(new File(outDir, "commands.jsonl"), end + "\n");
+
+        // The gate: the replay's game after the coin-choice sync.
+        coinChoiceSync.getModelChanges().applyTo(game, FumbblReplayParser.IGNORE_PLAYER_MARKER);
+        // gameTime is the server's wall clock (UtilServerTimer.syncTime :33, now - started), not
+        // game state: the replay's is FUMBBL's clock at that sync, the follower's today's.
+        long gameTime = followed.getGameTime();
+        followed.setGameTime(game.getGameTime());
+        String expected = FumbblReplayParser.canonicalGameJson(game);
+        String actual = FumbblReplayParser.canonicalGameJson(followed);
+        followed.setGameTime(gameTime);
+        if (expected.equals(actual)) {
+            return "EQUAL sync " + cut;
+        }
+        write(new File(outDir, "replay_game.json"), expected);
+        write(new File(outDir, "followed_game.json"), actual);
+        List<String> paths = new ArrayList<>();
+        diff("", JsonValue.readFrom(expected), JsonValue.readFrom(actual), paths);
+        return "DIFF sync " + cut + " " + paths.size() + " paths: "
+            + String.join(" ", paths.subList(0, Math.min(12, paths.size())));
+    }
+
+    /** FumbblReplayParser.parseFile :897-923: drop what this engine version does not know, decode. */
+    private static ServerCommandModelSync decodeSync(Game game, NetCommandFactory factory, JsonObject cmdObj,
+                                                     JsonValue raw) {
+        JsonValue mcl = cmdObj.get("modelChangeList");
+        if (mcl != null && mcl.isObject() && mcl.asObject().get("modelChangeArray") != null) {
+            JsonArray kept = new JsonArray();
+            for (JsonValue mc : mcl.asObject().get("modelChangeArray").asArray()) {
+                String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
+                if (!FumbblReplayParser.KNOWN_MODEL_CHANGES.contains(id)) {
+                    FumbblReplayParser.countUnknown(id);
+                } else if (!FumbblReplayParser.dropUnknownValues(game, mc.asObject())) {
+                    kept.add(mc);
+                }
+            }
+            mcl.asObject().set("modelChangeArray", kept);
+        }
+        FumbblReplayParser.dropUnknownReports(cmdObj);
+        try {
+            return (ServerCommandModelSync) factory.forJsonValue(game.getRules(), raw);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static boolean opensCoinChoice(ServerCommandModelSync sync) {
+        for (ModelChange change : sync.getModelChanges().getChanges()) {
+            if (change.getChangeId() == ModelChangeId.GAME_SET_DIALOG_PARAMETER
+                && change.getValue() instanceof DialogCoinChoiceParameter) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void diff(String path, JsonValue a, JsonValue b, List<String> out) {
+        if (a.isObject() && b.isObject()) {
+            JsonObject oa = a.asObject();
+            JsonObject ob = b.asObject();
+            java.util.Set<String> names = new java.util.TreeSet<>(oa.names());
+            names.addAll(ob.names());
+            for (String n : names) {
+                JsonValue va = oa.get(n);
+                JsonValue vb = ob.get(n);
+                if (va == null || vb == null) {
+                    out.add(path + "/" + n + (va == null ? "(+)" : "(-)"));
+                } else {
+                    diff(path + "/" + n, va, vb, out);
+                }
+            }
+        } else if (a.isArray() && b.isArray() && a.asArray().size() == b.asArray().size()) {
+            for (int i = 0; i < a.asArray().size(); i++) {
+                diff(path + "[" + i + "]", a.asArray().get(i), b.asArray().get(i), out);
+            }
+        } else if (!a.equals(b)) {
+            out.add(path);
+        }
+    }
+
+    private static void write(File f, String text) throws java.io.IOException {
+        Files.write(f.toPath(), text.getBytes(StandardCharsets.UTF_8));
+    }
+}
