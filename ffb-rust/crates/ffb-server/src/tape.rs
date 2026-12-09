@@ -1,0 +1,287 @@
+//! FINISH_BACKLOG R6.1a: a game's tape -- what a real game consists of, so either engine can
+//! replay it.
+//!
+//! A tape is a folder:
+//! - `meta.json`: `{"seed": <game seed>, "diceAtInit": <dice rolled before init.json>, "home":
+//!   <coach>, "away": <coach>}`;
+//! - `init.json`: the server's GameState JSON (Java's `GameState.toJsonValue`) when the engine has
+//!   started and waits for its first command;
+//! - `commands.jsonl`: one line per client command a coach's session sent to the game,
+//!   `{"n": i, "home": bool, "hash": <state hash before>, "dice": <dice rolled before>, "cmd":
+//!   <the command's Java JSON>}`, and a last `{"end": true, "hash": .., "dice": ..}` line when
+//!   the game finishes;
+//! - `dice.tape`: one `<sides> <value>` line per die the engine rolled, in call order.
+//!
+//! Recorded by the server (`FFB_TAPE_DIR=<folder>`: one sub-folder per game) in a game the Java
+//! clients play; replayed by `tape_replay` (Rust, through the server's own command path) and by
+//! the Java harness's tape replayer (a headless `GameState.handleCommand`).
+use std::collections::VecDeque;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use ffb_model::util::rng::{DieSource, GameRng};
+
+/// The die stream a recording wraps: the server's Fortuna when there is one, else the seeded
+/// stream the engine would have used.
+struct SeededSource(GameRng);
+
+impl DieSource for SeededSource {
+    fn get_die_roll(&mut self, sides: i32) -> i32 {
+        self.0.die(sides as u32)
+    }
+}
+
+/// Writes every die it serves to `dice.tape`.
+struct RecordingSource {
+    inner: Box<dyn DieSource>,
+    out: Arc<Mutex<std::io::BufWriter<std::fs::File>>>,
+}
+
+impl DieSource for RecordingSource {
+    fn get_die_roll(&mut self, sides: i32) -> i32 {
+        let value = self.inner.get_die_roll(sides);
+        let mut out = self.out.lock().unwrap();
+        let _ = writeln!(out, "{sides} {value}");
+        let _ = out.flush();
+        value
+    }
+}
+
+/// The recorder a game holds while `FFB_TAPE_DIR` is set.
+pub struct TapeRecorder {
+    dir: PathBuf,
+    commands: std::io::BufWriter<std::fs::File>,
+    n: u64,
+    ended: bool,
+}
+
+impl TapeRecorder {
+    /// The tape folder for a game when `FFB_TAPE_DIR` is set.
+    pub fn dir_for(game_id: i64) -> Option<PathBuf> {
+        let root = std::env::var_os("FFB_TAPE_DIR")?;
+        Some(Path::new(&root).join(format!("game_{game_id}")))
+    }
+
+    /// Opens the tape and wraps the engine's die source (`None`: the seeded stream) so that
+    /// every die is written.
+    pub fn start(dir: PathBuf, seed: u64, source: Option<Box<dyn DieSource>>)
+        -> std::io::Result<(Self, Box<dyn DieSource>)> {
+        std::fs::create_dir_all(&dir)?;
+        let dice = Arc::new(Mutex::new(std::io::BufWriter::new(std::fs::File::create(dir.join("dice.tape"))?)));
+        let inner = source.unwrap_or_else(|| Box::new(SeededSource(GameRng::new(seed))));
+        let recording = RecordingSource { inner, out: dice };
+        let commands = std::io::BufWriter::new(std::fs::File::create(dir.join("commands.jsonl"))?);
+        Ok((Self { dir, commands, n: 0, ended: false }, Box::new(recording)))
+    }
+
+    /// `init.json` and `meta.json`, once the engine has started.
+    pub fn write_init(&self, seed: u64, dice_at_init: u64, home: &str, away: &str, init: &serde_json::Value)
+        -> std::io::Result<()> {
+        std::fs::write(self.dir.join("init.json"), init.to_string())?;
+        let meta = serde_json::json!({"seed": seed, "diceAtInit": dice_at_init, "home": home, "away": away});
+        std::fs::write(self.dir.join("meta.json"), meta.to_string())
+    }
+
+    /// One client command, with the state it met.
+    pub fn record_command(&mut self, home: bool, hash: &str, dice: u64, cmd: serde_json::Value) {
+        if self.ended {
+            return;
+        }
+        let line = serde_json::json!({"n": self.n, "home": home, "hash": hash, "dice": dice, "cmd": cmd});
+        let _ = writeln!(self.commands, "{line}");
+        let _ = self.commands.flush();
+        self.n += 1;
+    }
+
+    /// The game's end: the final state.
+    pub fn record_end(&mut self, hash: &str, dice: u64) {
+        if self.ended {
+            return;
+        }
+        let _ = writeln!(self.commands, "{}", serde_json::json!({"end": true, "hash": hash, "dice": dice}));
+        let _ = self.commands.flush();
+        self.ended = true;
+    }
+}
+
+/// A die source serving a recorded tape; a die of other sides, or one past the end, is a
+/// divergence (the value served is then the recorded one, or 1).
+pub struct TapeSource {
+    dice: VecDeque<(i32, i32)>,
+    served: u64,
+    divergence: Arc<Mutex<Option<String>>>,
+}
+
+impl TapeSource {
+    /// `dice.tape` without its first `skip` dice (those rolled before `init.json`).
+    pub fn load(path: &Path, skip: u64) -> std::io::Result<(Self, Arc<Mutex<Option<String>>>)> {
+        let file = std::io::BufReader::new(std::fs::File::open(path)?);
+        let mut dice = VecDeque::new();
+        for line in file.lines() {
+            let line = line?;
+            let mut parts = line.split_whitespace();
+            if let (Some(s), Some(v)) = (parts.next(), parts.next()) {
+                if let (Ok(s), Ok(v)) = (s.parse(), v.parse()) {
+                    dice.push_back((s, v));
+                }
+            }
+        }
+        for _ in 0..skip {
+            dice.pop_front();
+        }
+        let divergence = Arc::new(Mutex::new(None));
+        Ok((Self { dice, served: 0, divergence: Arc::clone(&divergence) }, divergence))
+    }
+}
+
+impl DieSource for TapeSource {
+    fn get_die_roll(&mut self, sides: i32) -> i32 {
+        self.served += 1;
+        match self.dice.pop_front() {
+            Some((s, v)) if s == sides => v,
+            Some((s, v)) => {
+                self.divergence.lock().unwrap().get_or_insert_with(||
+                    format!("die {}: the engine rolled a d{sides}, the tape has a d{s}", self.served));
+                v
+            }
+            None => {
+                self.divergence.lock().unwrap().get_or_insert_with(||
+                    format!("die {}: the engine rolled a d{sides} past the end of the tape", self.served));
+                1
+            }
+        }
+    }
+}
+
+/// What a replay of a tape found.
+#[derive(Debug, PartialEq)]
+pub struct ReplayOutcome {
+    /// Commands replayed.
+    pub commands: u64,
+    /// Whether the tape had its end line (the game finished) and the replay met it.
+    pub ended: bool,
+}
+
+/// Replays a tape through the server's own command path (the same factory the Java clients'
+/// commands go through): the game from `init.json`, the dice from `dice.tape`, each command from
+/// the coach's session. Before every command the replay's state hash and dice count must be the
+/// recorded ones; the first difference is the error, named by command.
+pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
+    use crate::handler::server_command_handler_factory::ServerCommandHandlerFactory;
+    use crate::model::received_command::ReceivedCommand;
+    use ffb_model::model::ClientMode;
+    use ffb_protocol::net_command_factory::{AnyNetCommand, NetCommandFactory};
+
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"));
+    let meta: serde_json::Value = serde_json::from_str(&read("meta.json")?).map_err(|e| e.to_string())?;
+    let init_text = read("init.json")?;
+    let init: serde_json::Value = serde_json::from_str(&init_text).map_err(|e| e.to_string())?;
+    let seed = meta["seed"].as_u64().ok_or("meta.json: no seed")?;
+    let dice_at_init = meta["diceAtInit"].as_u64().unwrap_or(0);
+    let game_id = init["game"]["gameId"].as_i64().ok_or("init.json: no game.gameId")?;
+
+    let mut gs = crate::game_state::GameState::new(game_id);
+    gs.init_from(&init_text)?;
+    let (source, divergence) = TapeSource::load(&dir.join("dice.tape"), dice_at_init).map_err(|e| e.to_string())?;
+    if let Some(driver) = gs.driver.as_mut() {
+        // The live game's shuffle stream (DriverGameState::from_game seeds it from the seed).
+        driver.game.collections_rng = ffb_model::model::game::CollectionsRng::new(
+            ffb_model::util::java_random::JavaRandom::new((seed as i64) ^ 0x5EED_C011_3C71_04));
+    }
+    gs.set_die_source(Some(Box::new(source)));
+
+    let game_cache = Arc::new(Mutex::new(crate::game_cache::GameCache::new()));
+    game_cache.lock().unwrap().add_game(gs);
+    let session_manager = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
+    let (home_tx, _home_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (away_tx, _away_rx) = tokio::sync::mpsc::unbounded_channel();
+    {
+        let mut sm = session_manager.lock().unwrap();
+        let coach = |key: &str| meta[key].as_str().unwrap_or(key).to_string();
+        sm.add_session(1, game_id, coach("home"), ClientMode::PLAYER, true, vec![], home_tx);
+        sm.add_session(2, game_id, coach("away"), ClientMode::PLAYER, false, vec![], away_tx);
+    }
+    let factory = ServerCommandHandlerFactory::new(Arc::clone(&game_cache), Arc::clone(&session_manager),
+        Arc::new(Mutex::new(crate::db::db_connection_manager::DbConnectionManager::new())));
+
+    let state = |gc: &Arc<Mutex<crate::game_cache::GameCache>>| -> (String, u64) {
+        let gc = gc.lock().unwrap();
+        let gs = gc.get_game_state_by_id(game_id);
+        let hash = gs.and_then(|g| g.get_game()).map(ffb_model::util::state_hash::state_hash).unwrap_or_default();
+        let dice = gs.and_then(|g| g.driver.as_ref()).map_or(0, |d| d.rng.call_count);
+        (hash, dice)
+    };
+    let commands_text = read("commands.jsonl")?;
+    // FFB_TAPE_DUMP_AT=<n>: the state string before command n, to diff with the Java replay's.
+    let dump_at: Option<u64> = std::env::var("FFB_TAPE_DUMP_AT").ok().and_then(|v| v.trim().parse().ok());
+    let mut outcome = ReplayOutcome { commands: 0, ended: false };
+    for (line_nr, line) in commands_text.lines().enumerate() {
+        let entry: serde_json::Value = serde_json::from_str(line).map_err(|e| format!("line {}: {e}", line_nr + 1))?;
+        let (hash, dice) = state(&game_cache);
+        if dump_at == Some(outcome.commands) {
+            let text = game_cache.lock().unwrap().get_game_state_by_id(game_id)
+                .and_then(|g| g.get_game()).map(ffb_model::util::state_hash::state_string).unwrap_or_default();
+            let _ = std::fs::write(dir.join(format!("rust_state_{}.txt", outcome.commands)), text);
+        }
+        let expected_hash = entry["hash"].as_str().unwrap_or_default();
+        let expected_dice = entry["dice"].as_u64().unwrap_or(0).saturating_sub(dice_at_init);
+        let what = if entry["end"].as_bool() == Some(true) { "the end".to_string() } else { format!("command {}", outcome.commands) };
+        if let Some(d) = divergence.lock().unwrap().clone() {
+            return Err(format!("before {what}: {d}"));
+        }
+        if hash != expected_hash || dice != expected_dice {
+            return Err(format!("before {what}: state {hash} after {dice} dice, the tape has {expected_hash} after {expected_dice}"));
+        }
+        if entry["end"].as_bool() == Some(true) {
+            outcome.ended = true;
+            break;
+        }
+        let Some(AnyNetCommand::Client(command)) = NetCommandFactory::new().for_json_value(&entry["cmd"]) else {
+            return Err(format!("command {}: not a client command: {}", outcome.commands, entry["cmd"]));
+        };
+        let session = if entry["home"].as_bool() == Some(true) { 1 } else { 2 };
+        factory.handle_command(ReceivedCommand::new(command, session)).await;
+        outcome.commands += 1;
+    }
+    Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A recording serves the wrapped stream unchanged and writes it; the tape serves it back.
+    #[test]
+    fn a_recorded_stream_is_served_back() {
+        let dir = std::env::temp_dir().join(format!("ffb_tape_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (recorder, mut source) = TapeRecorder::start(dir.clone(), 7, None).unwrap();
+        let mut seeded = GameRng::new(7);
+        let rolled: Vec<i32> = [6, 6, 8, 3, 6].iter().map(|s| source.get_die_roll(*s)).collect();
+        let expected: Vec<i32> = [6u32, 6, 8, 3, 6].iter().map(|s| seeded.die(*s)).collect();
+        assert_eq!(rolled, expected, "the seeded stream is served unchanged");
+        drop(source);
+        drop(recorder);
+        let (mut tape, divergence) = TapeSource::load(&dir.join("dice.tape"), 1).unwrap();
+        let replayed: Vec<i32> = [6, 8, 3, 6].iter().map(|s| tape.get_die_roll(*s)).collect();
+        assert_eq!(replayed, expected[1..].to_vec());
+        assert!(divergence.lock().unwrap().is_none());
+        tape.get_die_roll(6);
+        assert!(divergence.lock().unwrap().as_deref().unwrap().contains("past the end"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A die of other sides than the tape's is named.
+    #[test]
+    fn a_die_of_other_sides_is_a_divergence() {
+        let dir = std::env::temp_dir().join(format!("ffb_tape_sides_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("dice.tape"), "6 4\n8 2\n").unwrap();
+        let (mut tape, divergence) = TapeSource::load(&dir.join("dice.tape"), 0).unwrap();
+        assert_eq!(tape.get_die_roll(6), 4);
+        tape.get_die_roll(6);
+        assert_eq!(divergence.lock().unwrap().as_deref(), Some("die 2: the engine rolled a d6, the tape has a d8"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

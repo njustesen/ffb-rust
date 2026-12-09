@@ -290,7 +290,8 @@ impl StepBlockRoll {
         }
 
         if do_roll {
-            // Java: clearDiceDecorations(), addReport(ReportBlock), setSound(BLOCK)
+            // Java :199-201: clearDiceDecorations(), addReport(ReportBlock), setSound(BLOCK)
+            game.field_model.clear_dice_decorations();
             // Java: getResult().addReport(new ReportBlock(game.getDefenderId()))
             if let Some(ref did) = game.defender_id.clone() {
                 game.report_list.add(ReportBlock::new(did.clone()));
@@ -984,6 +985,18 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(1));
         assert_eq!(out.action, StepAction::Continue);
         assert!(!step.block_roll.is_empty());
+    }
+
+    /// Java StepBlockRoll :199 `game.getFieldModel().clearDiceDecorations()` before the block roll:
+    /// the dice decorations of the block declaration are gone once the dice are rolled.
+    #[test]
+    fn the_block_roll_clears_the_dice_decorations() {
+        let mut step = StepBlockRoll::new();
+        let mut game = make_game();
+        game.field_model.add_dice_decoration(ffb_model::model::dice_decoration::DiceDecoration::with_kind(
+            FieldCoordinate::new(6, 5), 1, None));
+        step.start(&mut game, &mut GameRng::new(1));
+        assert!(game.field_model.dice_decorations.is_empty());
     }
 
     #[test]

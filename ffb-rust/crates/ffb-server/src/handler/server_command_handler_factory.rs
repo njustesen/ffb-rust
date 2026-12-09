@@ -891,6 +891,19 @@ impl ServerCommandHandlerFactory {
             log::debug!("game {game_id}: {:?} from session {session_id}, neither coach, not passed to the game", client_command.get_id());
             return;
         };
+        // FINISH_BACKLOG R6.1a: a recorded game's tape gets the command and the state it met.
+        {
+            let mut gc = self.game_cache.lock().unwrap();
+            if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
+                if gs.tape.is_some() {
+                    let hash = gs.get_game().map(ffb_model::util::state_hash::state_hash).unwrap_or_default();
+                    let dice = gs.driver.as_ref().map_or(0, |d| d.rng.call_count);
+                    if let Some(tape) = gs.tape.as_mut() {
+                        tape.record_command(side == TeamSide::Home, &hash, dice, client_command.to_json_value());
+                    }
+                }
+            }
+        }
 
         // Java bb2020 / bb2025 StepInitSelecting CLIENT_SET_BLOCK_TARGET_SELECTION /
         // CLIENT_UNSET_BLOCK_TARGET_SELECTION (handleSetBlockTarget / handleUnsetBlockTarget): the
@@ -1024,6 +1037,7 @@ impl ServerCommandHandlerFactory {
             AnyClientCommand::ClientEndTurn(e) => e.turn_mode,
             _ => None,
         };
+        let is_acting_player_command = matches!(client_command, AnyClientCommand::ClientActingPlayer(_));
         let decoded = decode_command(client_command, side);
 
         let mut gc = self.game_cache.lock().unwrap();
@@ -1040,6 +1054,12 @@ impl ServerCommandHandlerFactory {
         // menu actions `player_action_to_choice` has no declaration for (PASS, GAZE, PUNT, ...)
         // are legal here.
         let waiting_step = gs.driver.as_ref().and_then(|d| d.current_step_id());
+        if is_acting_player_command && !takes_acting_player_command(waiting_step) {
+            // Java: only the steps that list CLIENT_ACTING_PLAYER take it; every other step (a
+            // re-roll, skill or apothecary dialog, ...) returns UNHANDLED_COMMAND and waits on.
+            log::debug!("game {game_id}: CLIENT_ACTING_PLAYER unhandled while {waiting_step:?} waits");
+            return;
+        }
         if stale_end_turn(end_turn_mode, waiting_step, gs.get_game()) {
             log::debug!("game {game_id}: end turn for {end_turn_mode:?} ignored (StepInitSelecting)");
             return;
@@ -1159,6 +1179,13 @@ impl ServerCommandHandlerFactory {
                     "GAME FINISHED game {game_id}: {} {} - {} {}",
                     g.team_home.name, g.game_result.home.score, g.game_result.away.score, g.team_away.name
                 );
+            }
+            if gs.tape.is_some() {
+                let hash = gs.get_game().map(ffb_model::util::state_hash::state_hash).unwrap_or_default();
+                let dice = gs.driver.as_ref().map_or(0, |d| d.rng.call_count);
+                if let Some(tape) = gs.tape.as_mut() {
+                    tape.record_end(&hash, dice);
+                }
             }
         }
     }
@@ -1624,8 +1651,10 @@ pub fn gui_declaration(
     if player_action == PA::BlitzMove && no_target_selected {
         return None;
     }
+    // BLITZ (not BLITZ_MOVE) is no forceDispatch action and opens no target selection (:114 is
+    // BLITZ_MOVE only): Java parks it like MOVE (the tape replay found the difference, R6.1a).
     let parks = matches!(player_action,
-        PA::Move | PA::Block | PA::Foul | PA::FoulMove | PA::Pass | PA::PassMove
+        PA::Move | PA::Block | PA::Blitz | PA::Foul | PA::FoulMove | PA::Pass | PA::PassMove
         | PA::HandOver | PA::HandOverMove | PA::Gaze | PA::GazeMove | PA::PuntMove);
     parks.then(|| Action::DeclarePlayer { player_id, player_action, jumping })
 }
@@ -1701,6 +1730,22 @@ fn stale_end_turn(
 /// waiting prompt's addressee is the coach the Java client shows the dialog to, else the acting
 /// coach (`bot::addressee`, from the client's dialog handlers). No prompt (StepInitStartGame
 /// waits for both coaches) lets every coach through.
+/// The steps that take CLIENT_ACTING_PLAYER in Java (`case CLIENT_ACTING_PLAYER` in their
+/// handleCommand): the Init* steps of selecting, moving, blocking, fouling, passing, throwing /
+/// kicking a team-mate and punting, bb2016 StepEndThrowTeamMate, bb2025 StepEndMoving and the
+/// two Furious Outburst moves. Any other waiting step leaves it UNHANDLED_COMMAND. No step
+/// waiting (`None`) is left to the engine, as before.
+pub fn takes_acting_player_command(waiting_step: Option<ffb_engine::step::StepId>) -> bool {
+    use ffb_engine::step::StepId as S;
+    match waiting_step {
+        None => true,
+        Some(step) => matches!(step,
+            S::InitSelecting | S::InitMoving | S::InitBlocking | S::InitFouling | S::InitPassing
+            | S::InitThrowTeamMate | S::InitKickTeamMate | S::InitPunt | S::EndThrowTeamMate
+            | S::EndMoving | S::FirstMoveFuriousOutburst | S::SecondMoveFuriousOutburst),
+    }
+}
+
 pub fn command_from_addressee(game: Option<&ffb_model::model::game::Game>, prompt: Option<&ffb_model::prompts::AgentPrompt>, side: TeamSide) -> bool {
     match (game, prompt) {
         (Some(game), Some(prompt)) => crate::bot::addressee(game, prompt).includes(side),
@@ -2330,6 +2375,22 @@ mod tests {
         assert!(matches!(r, Ok(Action::ReceiveChoice { receive: true })));
     }
 
+    /// Java: CLIENT_ACTING_PLAYER is a case only in the Init* steps (and bb2016 EndThrowTeamMate,
+    /// bb2025 EndMoving, the Furious Outburst moves); a re-roll step (AbstractStepWithReRoll
+    /// :43-73, e.g. StepMoveDodge) leaves it UNHANDLED_COMMAND -- a deselect sent while the
+    /// re-roll dialog is open is no answer to it.
+    #[test]
+    fn only_java_s_activation_steps_take_an_acting_player_command() {
+        use ffb_engine::step::StepId as S;
+        for step in [S::InitSelecting, S::InitMoving, S::InitBlocking, S::InitFouling, S::InitPassing,
+                     S::EndMoving, S::InitPunt, S::FirstMoveFuriousOutburst] {
+            assert!(takes_acting_player_command(Some(step)), "{step:?}");
+        }
+        for step in [S::MoveDodge, S::GoForIt, S::BlockRoll, S::Pushback, S::Followup] {
+            assert!(!takes_acting_player_command(Some(step)), "{step:?}");
+        }
+    }
+
     #[test]
     fn decode_start_game_side() {
         let h = decode(serde_json::json!({"netCommandId": "clientStartGame"}), TeamSide::Home);
@@ -2429,7 +2490,9 @@ mod tests {
         use ffb_engine::step::StepId;
         use ffb_model::enums::PlayerAction;
         let cmd = |pa| Some(("p".to_string(), pa, false));
-        for pa in [PlayerAction::Move, PlayerAction::Block, PlayerAction::Pass, PlayerAction::HandOver,
+        // BLITZ parks too (StepInitSelecting :114 opens the target selection for BLITZ_MOVE only;
+        // BLITZ is no forceDispatch action, PlayerAction :123-125).
+        for pa in [PlayerAction::Move, PlayerAction::Block, PlayerAction::Blitz, PlayerAction::Pass, PlayerAction::HandOver,
                    PlayerAction::FoulMove, PlayerAction::GazeMove, PlayerAction::PuntMove] {
             assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true),
                 Some(Action::DeclarePlayer { ref player_id, player_action, jumping: false })

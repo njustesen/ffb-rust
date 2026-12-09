@@ -1,0 +1,204 @@
+package com.fumbbl.ffb.ai.parity;
+
+import com.eclipsesource.json.JsonObject;
+import com.eclipsesource.json.JsonValue;
+import com.fumbbl.ffb.TeamSetup;
+import com.fumbbl.ffb.ai.simulation.HeadlessFantasyFootballServer;
+import com.fumbbl.ffb.ai.simulation.HeadlessGameSetup;
+import com.fumbbl.ffb.ai.simulation.MatchRunner;
+import com.fumbbl.ffb.model.Game;
+import com.fumbbl.ffb.model.Team;
+import com.fumbbl.ffb.net.NetCommand;
+import com.fumbbl.ffb.net.NetCommandFactory;
+import com.fumbbl.ffb.net.commands.ClientCommand;
+import com.fumbbl.ffb.net.commands.ClientCommandTeamSetupLoad;
+import com.fumbbl.ffb.server.GameState;
+import com.fumbbl.ffb.server.util.UtilSkillBehaviours;
+import com.fumbbl.ffb.server.util.rng.Fortuna;
+import com.fumbbl.ffb.util.UtilBox;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.List;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * FINISH_BACKLOG R6.1a: replay a game tape (recorded by the Rust server under FFB_TAPE_DIR:
+ * {@code meta.json}, {@code init.json}, {@code commands.jsonl}, {@code dice.tape}) on the Java
+ * engine -- the game from {@code init.json} ({@code GameState.initFrom}, as ServerRequestLoadReplay
+ * loads a game), Fortuna serving the tape's dice, each command handed to the game for its coach
+ * ({@code GameState.handleCommand}). Before every command the state hash ({@link
+ * ParityRunner#stateHash}) and the dice served must be the tape's, which the Rust engine wrote:
+ * a difference is a cross-engine divergence, named by command.
+ *
+ * <p>The headless server has no database: CLIENT_TEAM_SETUP_LOAD, which Java's StepSetup answers
+ * from DbTeamSetupsQuery (UtilServerSetup.loadTeamSetup), is served from the same data, the
+ * server's {@code setups/*.xml} (DbInitializer seeds the table from them): the team's setup of
+ * that name, {@code applyTo(game)}, {@code UtilBox.refreshBoxes(game)}.
+ *
+ * <p>Usage: {@code TapeReplay <serverDir> <tape folder>...}; prints {@code OK <folder> <n>
+ * commands[, ended]} or {@code DIVERGED <folder>: <what>}; exit 1 when any diverged. Needs
+ * {@code --add-opens java.base/java.util=ALL-UNNAMED} (the shuffle stream, as ParityRunner).
+ */
+public final class TapeReplay {
+
+    private TapeReplay() {
+    }
+
+    /** Fortuna serving a tape: a die of other sides, or one past the end, is a divergence. */
+    static final class TapeDice implements Fortuna.IDiceRoller {
+        private final Deque<int[]> dice = new ArrayDeque<>();
+        int served;
+        String divergence;
+
+        TapeDice(File file, long skip) throws java.io.IOException {
+            for (String line : Files.readAllLines(file.toPath(), StandardCharsets.UTF_8)) {
+                String[] parts = line.trim().split("\\s+");
+                if (parts.length == 2) {
+                    dice.add(new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[1])});
+                }
+            }
+            for (long i = 0; i < skip && !dice.isEmpty(); i++) {
+                dice.removeFirst();
+            }
+        }
+
+        @Override
+        public int getDieRoll(int sides) {
+            served++;
+            int[] die = dice.pollFirst();
+            if (die == null) {
+                if (divergence == null) {
+                    divergence = "die " + served + ": the engine rolled a d" + sides + " past the end of the tape";
+                }
+                return 1;
+            }
+            if (die[0] != sides && divergence == null) {
+                divergence = "die " + served + ": the engine rolled a d" + sides + ", the tape has a d" + die[0];
+            }
+            return die[1];
+        }
+
+        @Override
+        public int getCallCount() {
+            return served;
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Logger.getLogger("").setLevel(Level.WARNING);
+        if (args.length < 2) {
+            System.err.println("usage: TapeReplay <serverDir> <tape folder>...");
+            System.exit(2);
+        }
+        File serverDir = new File(args[0]);
+        HeadlessFantasyFootballServer server = new HeadlessFantasyFootballServer();
+        boolean failed = false;
+        for (int i = 1; i < args.length; i++) {
+            String verdict;
+            try {
+                verdict = replay(server, serverDir, new File(args[i]));
+            } catch (RuntimeException e) {
+                verdict = "DIVERGED " + args[i] + ": " + e;
+            }
+            System.out.println(verdict);
+            failed |= verdict.startsWith("DIVERGED");
+        }
+        System.exit(failed ? 1 : 0);
+    }
+
+    static String replay(HeadlessFantasyFootballServer server, File serverDir, File dir) throws Exception {
+        JsonObject meta = JsonValue.readFrom(read(new File(dir, "meta.json"))).asObject();
+        long seed = meta.get("seed").asLong();
+        long diceAtInit = meta.get("diceAtInit") != null ? meta.get("diceAtInit").asLong() : 0;
+
+        GameState gameState = new GameState(server);
+        gameState.initFrom(gameState.getGame().getRules(), JsonValue.readFrom(read(new File(dir, "init.json"))));
+        Game game = gameState.getGame();
+        UtilSkillBehaviours.registerBehaviours(game, server.getDebugLog());
+
+        TapeDice dice = new TapeDice(new File(dir, "dice.tape"), diceAtInit);
+        server.getFortuna().setDelegate(dice);
+        seedCollectionsShuffle(seed);
+
+        NetCommandFactory commandFactory = new NetCommandFactory(server);
+        List<String> lines = Files.readAllLines(new File(dir, "commands.jsonl").toPath(), StandardCharsets.UTF_8);
+        int commands = 0;
+        for (String line : lines) {
+            if (line.trim().isEmpty()) {
+                continue;
+            }
+            JsonObject entry = JsonValue.readFrom(line).asObject();
+            boolean end = entry.get("end") != null && entry.get("end").asBoolean();
+            String what = end ? "the end" : "command " + commands;
+            if (dice.divergence != null) {
+                return "DIVERGED " + dir + ": before " + what + ": " + dice.divergence;
+            }
+            String hash = ParityRunner.stateHash(game);
+            String expectedHash = entry.get("hash").asString();
+            long expectedDice = entry.get("dice").asLong() - diceAtInit;
+            if (!hash.equals(expectedHash) || dice.served != expectedDice) {
+                // The state string behind the hash, to diff with the Rust replay's
+                // (`FFB_TAPE_DUMP_AT=<n> tape_replay` writes rust_state_<n>.txt).
+                Files.write(new File(dir, "java_state_" + commands + ".txt").toPath(),
+                    ParityRunner.stateString(game).getBytes(StandardCharsets.UTF_8));
+                return "DIVERGED " + dir + ": before " + what + ": state " + hash + " after " + dice.served
+                    + " dice, the tape has " + expectedHash + " after " + expectedDice;
+            }
+            if (end) {
+                return "OK " + dir + " " + commands + " commands, ended";
+            }
+            NetCommand command = commandFactory.forJsonValue(game.getRules(), entry.get("cmd"));
+            if (!(command instanceof ClientCommand)) {
+                return "DIVERGED " + dir + ": command " + commands + ": not a client command: " + entry.get("cmd");
+            }
+            boolean home = entry.get("home").asBoolean();
+            if (command instanceof ClientCommandTeamSetupLoad) {
+                loadTeamSetup(game, serverDir, ((ClientCommandTeamSetupLoad) command).getSetupName());
+            } else {
+                MatchRunner.injectForTeam(gameState, (ClientCommand) command, home);
+            }
+            game = gameState.getGame();
+            commands++;
+        }
+        return "OK " + dir + " " + commands + " commands";
+    }
+
+    /** UtilServerSetup.loadTeamSetup with the setup read from {@code setups/*.xml}. */
+    static void loadTeamSetup(Game game, File serverDir, String setupName) {
+        if (setupName == null || setupName.isEmpty()) {
+            return; // the setup list answer is a send only; nothing changes in the game
+        }
+        Team team = game.isHomePlaying() ? game.getTeamHome() : game.getTeamAway();
+        File[] files = new File(serverDir, "setups").listFiles((d, n) -> n.endsWith(".xml"));
+        if (files == null) {
+            return;
+        }
+        for (File file : files) {
+            TeamSetup setup = HeadlessGameSetup.loadTeamSetup(game, file);
+            if (team.getId().equals(setup.getTeamId()) && setupName.equals(setup.getName())) {
+                setup.applyTo(game);
+                UtilBox.refreshBoxes(game);
+                return;
+            }
+        }
+    }
+
+    private static void seedCollectionsShuffle(long seed) {
+        try {
+            java.lang.reflect.Field f = java.util.Collections.class.getDeclaredField("r");
+            f.setAccessible(true);
+            f.set(null, new java.util.Random(seed ^ 0x5EEDC0113C7104L));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Collections shuffle RNG not seeded (--add-opens java.base/java.util=ALL-UNNAMED)", e);
+        }
+    }
+
+    private static String read(File f) throws java.io.IOException {
+        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+    }
+}

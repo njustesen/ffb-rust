@@ -13,6 +13,8 @@ pub mod model;
 pub mod net;
 pub mod request;
 pub mod roster_cache;
+/// FINISH_BACKLOG R6.1a: a game's tape (start state, client commands, dice).
+pub mod tape;
 pub mod team_cache;
 pub mod team_setup_cache;
 pub mod util;

@@ -2820,11 +2820,38 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   `scripts/replay_parity_check.py` was
   2,224 / 2,224 on 2026-11-24 and has not run since. It is one of the three tools of the test
   strategy and runs with the suites when the user approves a run.
-- [ ] **R6.1** `REPLAY_PARITY_PLAN.md` N1–N5 (Q5.1, Q5.2): Java follower, dice tape and decision
+- [~] **R6.1** `REPLAY_PARITY_PLAN.md` N1–N5 (Q5.1, Q5.2): Java follower, dice tape and decision
   tape, `ffb-parity --tape`, 10 of 10, then 100, then every BB2025 replay; then bb2020 (39
   replays). The corpus is the fixed 2,224; no new downloads to look for work. Known limits to record: the oracle is 3.2.0 against a live 3.4 / 3.5; six
   newer-server change kinds are dropped on both sides; 113 files on disk are not in the 2,224 run
   (find out why).
+  **Split 12-09 afternoon** (already in place from §O: `FumbblReplayParser.startOfGame`, the
+  Rust Java-JSON game loader reproducing it byte for byte -- N3a). Tape infrastructure first: it
+  fixes the format the follower writes and is checkable without FUMBBL data.
+  - [ ] **R6.1a Tapes (N3 b-d).** Design settled 12-09: a tape is what a real game consists
+    of -- the start state (`init.json`, Java's GameState JSON), the client commands each coach
+    sent (side + Java JSON) and the dice (sides, value, in call order). ParityRunner is not the
+    recorder: it also edits the model directly (team reset, dialog clearing) where its Rust twin
+    mirrors the edit in code, which a command tape cannot carry. Recorded instead by the Rust
+    server in a `gui_check` game (real Java clients). Consumed by both engines: Rust through the
+    server's own command path (the same decode + bridge the GUI uses, setup loading included)
+    with `GameRng` in tape mode; Java through a headless `GameState.handleCommand` with a
+    Fortuna tape delegate. Per command both write the state hash and the dice consumed. Gates:
+    (1) Rust replays a recorded game bit for bit; (2) Java on the same tape gives the same
+    hashes. The FUMBBL follower (R6.1b-d) then writes this format.
+  - [ ] **R6.1b Start of match (N1).** A Java `ReplayFollower` (harness) builds the GameState at
+    the first kick-off: `startOfGame` + the replay's pregame syncs applied model-level (§O), the
+    edition's kick-off sequence pushed. Gate: on the 10 replays the follower's game equals the
+    replay's state at that sync (canonical JSON), and `init.json` loads in Rust.
+  - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
+    per-source queue (DiceRoller method + step -> report kind + field; the learned table of
+    `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or a named
+    stop; the fidelity check compares Java's reports with the replay's per sync.
+  - [ ] **R6.1d Decisions from the replay (N2 decisions).** The follower agent answers each
+    prompt by looking ahead (the parser's ~20 inference records), writes the tapes for the
+    followed prefix. Gate: at least 1 of the 10 followed to the final whistle, every other with
+    a named stopping cause.
+  - [ ] **R6.1e Parity on the 10 (N4)**, then **R6.1f 100 and a `replay` suite (N5)**.
 
 ## R7 — Unit tests
 

@@ -617,7 +617,33 @@ impl ServerCommandHandlerJoinApproved {
                     .map(|d| d.as_nanos() as u64)
                     .unwrap_or(0);
                 let source = self.game_cache.lock().unwrap().die_source();
-                gs.start_joined_game_with_source(seed, source);
+                // FINISH_BACKLOG R6.1a: with FFB_TAPE_DIR the game is recorded as a tape.
+                let tape = match crate::tape::TapeRecorder::dir_for(game_id) {
+                    Some(dir) => Some(crate::tape::TapeRecorder::start(dir, seed, source)),
+                    None => {
+                        gs.start_joined_game_with_source(seed, source);
+                        None
+                    }
+                };
+                match tape {
+                    Some(Ok((recorder, recording))) => {
+                        gs.start_joined_game_with_source(seed, Some(recording));
+                        let dice = gs.driver.as_ref().map_or(0, |d| d.rng.call_count);
+                        let (home, away) = gs.get_game()
+                            .map(|g| (g.team_home.coach.clone(), g.team_away.coach.clone())).unwrap_or_default();
+                        if let Some(init) = gs.to_json_value() {
+                            if let Err(e) = recorder.write_init(seed, dice, &home, &away, &init) {
+                                log::error!("game {game_id}: tape init: {e}");
+                            }
+                        }
+                        gs.tape = Some(recorder);
+                    }
+                    Some(Err(e)) => {
+                        log::error!("game {game_id}: tape not opened: {e}");
+                        gs.start_joined_game_with_source(seed, self.game_cache.lock().unwrap().die_source());
+                    }
+                    None => {}
+                }
             }
             let _ = start_game(gs, resumed, &self.session_manager, db, fumbbl_mode, Some(self.marker_ctx())).await;
         }

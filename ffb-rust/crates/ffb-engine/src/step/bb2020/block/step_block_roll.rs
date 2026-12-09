@@ -301,7 +301,8 @@ impl StepBlockRoll {
         }
 
         if do_roll {
-            // Java: clearDiceDecorations(), addReport(ReportBlock), setSound(BLOCK)
+            // Java :183-185: clearDiceDecorations(), addReport(ReportBlock), setSound(BLOCK)
+            game.field_model.clear_dice_decorations();
             // Java: getResult().addReport(new ReportBlock(game.getDefenderId()))
             if let Some(ref did) = game.defender_id.clone() {
                 game.report_list.add(ReportBlock::new(did.clone()));

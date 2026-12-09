@@ -124,7 +124,8 @@ def ignored_commands(log):
                 finished = True
             if not re.search(r'unhandled while|engine rejected', line):
                 continue
-            if finished or re.search(r'StartGame \{[^}]*\} unhandled while', line):
+            # CLIENT_ACTING_PLAYER outside Java's activation steps: Java leaves it unhandled too.
+            if finished or re.search(r'StartGame \{[^}]*\} unhandled while|CLIENT_ACTING_PLAYER unhandled while', line):
                 java_ignores += 1
             else:
                 other += 1

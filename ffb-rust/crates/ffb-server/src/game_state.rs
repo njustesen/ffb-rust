@@ -66,6 +66,8 @@ pub struct GameState {
     pub team_skeleton_xml: std::collections::HashMap<String, String>,
     /// How many of the game's `server_sounds` this command's syncs have sent already.
     pub server_sounds_sent: usize,
+    /// FINISH_BACKLOG R6.1a: the tape this game is recorded on (`FFB_TAPE_DIR`).
+    pub tape: Option<crate::tape::TapeRecorder>,
 }
 
 impl GameState {
@@ -85,6 +87,7 @@ impl GameState {
             pre_engine_test_rolls: Vec::new(),
             team_skeleton_xml: std::collections::HashMap::new(),
             server_sounds_sent: 0,
+            tape: None,
         }
     }
 
