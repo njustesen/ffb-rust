@@ -150,7 +150,14 @@ final class ReplayFollow {
         Attempt(Attempt from) {
             this.r = from.r;
             this.used.addAll(from.used);
+            this.carry.putAll(from.carry);
         }
+
+        /** Replay items a previous command's partial match left for this one. */
+        final Map<String, Integer> carry = new HashMap<>();
+        boolean allowPartial;
+        int partialLeft = -1;
+        int partialM;
 
         /**
          * A value from the replay's next syncs on: a die mostly shows in the sync of the step that
@@ -257,6 +264,13 @@ final class ReplayFollow {
             for (String item : javaItems) {
                 balance.merge(item, 1, Integer::sum);
             }
+            // What an earlier command left of a replay sync it shared with this one.
+            carry.forEach((item, n) -> balance.merge(item, -n, Integer::sum));
+            if (balance.values().stream().allMatch(v -> v == 0)) {
+                carry.clear();
+                javaItems.clear();
+                return;
+            }
             int best = Integer.MAX_VALUE;
             int bestM = 0;
             for (int m = 1; m <= SEGMENT && r + m - 1 < items.size(); m++) {
@@ -269,13 +283,44 @@ final class ReplayFollow {
                 }
                 if (off == 0) {
                     r += m;
+                    carry.clear();
                     javaItems.clear();
                     return;
+                }
+                // Partial: the engine sent nothing the replay lacks, the replay's last sync holds
+                // more -- a later command's part (a chain push: the newer server syncs both pushes
+                // at once). Taken only when no candidate matches fully.
+                boolean subset = balance.values().stream().noneMatch(v -> v > 0);
+                if (allowPartial && subset && partialLeft < 0) {
+                    partialLeft = off;
+                    partialM = m;
                 }
                 if (off < best) {
                     best = off;
                     bestM = m;
                 }
+            }
+            if (partialM > 0) {
+                // the leftover of the replay's syncs r .. r+partialM-1 carries over
+                Map<String, Integer> left = new HashMap<>();
+                for (String item : javaItems) {
+                    left.merge(item, -1, Integer::sum);
+                }
+                carry.forEach((item, n) -> left.merge(item, n, Integer::sum));
+                for (int k = r; k < r + partialM; k++) {
+                    for (String item : items.get(k)) {
+                        left.merge(item, 1, Integer::sum);
+                    }
+                }
+                carry.clear();
+                left.forEach((item, n) -> {
+                    if (n > 0) {
+                        carry.put(item, n);
+                    }
+                });
+                r += partialM;
+                javaItems.clear();
+                return;
             }
             StringBuilder replay = new StringBuilder();
             for (int k = r; k < r + Math.max(bestM, 1) && k < items.size(); k++) {
@@ -350,12 +395,32 @@ final class ReplayFollow {
                     }
                 }
             }
+            // Third round: a command whose syncs are part of the replay's (the rest is the next
+            // command's); the candidate leaving the least.
+            boolean partial = false;
+            if (pick == null) {
+                int least = Integer.MAX_VALUE;
+                for (Candidate c : candidates) {
+                    Attempt probe = new Attempt(real);
+                    probe.allowPartial = true;
+                    run(copy(gameState), probe, c);
+                    if (probe.stop == null && probe.r > real.r) {
+                        int left = probe.partialLeft < 0 ? 0 : probe.partialLeft;
+                        if (left < least) {
+                            least = left;
+                            pick = c;
+                            partial = true;
+                        }
+                    }
+                }
+            }
             if (pick == null) {
                 dumpNext(real.r, 8);
                 return "NO_MATCH sync " + real.r + " (" + waiting(gameState) + "): " + String.join(" | ", misses);
             }
             int before = real.r;
             Attempt next = new Attempt(real);
+            next.allowPartial = partial;
             next.forced.putAll(pickForced);
             real = next;
             run(gameState, real, pick);
