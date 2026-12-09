@@ -53,12 +53,24 @@ impl UtilBackup {
         };
         let Some(json) = game_state.to_json_value() else { return Ok(false) };
         if let Some(parent) = backup_file.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            // Java `mkdirs()` ignores its result; a failure shows in the write below.
+            let _ = std::fs::create_dir_all(parent);
         }
-        let gzipped = util_json_gzip::gzip(Some(&json))?;
-        let mut file = std::fs::File::create(&backup_file).map_err(|e| e.to_string())?;
-        file.write_all(&gzipped).map_err(|e| e.to_string())?;
-        Ok(true)
+        // Java :61-66: an IOException (gzip or write) is logged under the game id and the save
+        // answers false.
+        let written = util_json_gzip::gzip(Some(&json)).and_then(|gzipped| {
+            let mut file = std::fs::File::create(&backup_file).map_err(|e| e.to_string())?;
+            file.write_all(&gzipped).map_err(|e| e.to_string())
+        });
+        match written {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                if let Some(log) = &game_state.debug_log {
+                    log.log_error(game_state.get_id(), &e);
+                }
+                Ok(false)
+            }
+        }
     }
 
     /// Java `loadAsGzip(server, gameId)` (:71-88): the backup file's bytes, `None` when there
@@ -162,5 +174,15 @@ mod tests {
     fn load_missing_file_returns_none() {
         let dir = std::env::temp_dir().join("ffb_backup_test_missing");
         assert!(UtilBackup::load(&dir.to_string_lossy(), "json", 123456).is_none());
+    }
+
+    /// Java UtilBackup.save :61-66: a failed write is logged and answers false (no error).
+    #[test]
+    fn a_failed_write_answers_false() {
+        let blocker = std::env::temp_dir().join(format!("ffb_backup_blocker_{}", std::process::id()));
+        std::fs::write(&blocker, b"a file where the backup folder should be").unwrap();
+        let state = started_game_state(998);
+        assert_eq!(UtilBackup::save(&state, &blocker.to_string_lossy(), "json"), Ok(false));
+        let _ = std::fs::remove_file(&blocker);
     }
 }
