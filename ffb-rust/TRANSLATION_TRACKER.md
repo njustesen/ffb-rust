@@ -25,10 +25,10 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Metric | Count |
 |--------|-------|
-| Rust file found, done (✓) | 2273 |
-| Rust file found (~) | 275 |
+| Rust file found, done (✓) | 2542 |
+| Rust file found (~) | 3 |
 | No Rust file (○) | 125 |
-| Not translated (—) | 276 |
+| Not translated (—) | 279 |
 | Step files: live / dead twin | 351 / 0 |
 
 ---
@@ -2806,7 +2806,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/ClientLayout.java` | `ffb-client` | `src/client/client_layout.rs` | ✓ |  |
 | `client/ClientParameters.java` | `ffb-client` | `src/client/client_parameters.rs` | ✓ |  |
 | `client/ClientReplayer.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/Component.java` | `ffb-client` | `src/client/component.rs` | ~ |  |
+| `client/Component.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/CoordinateConverter.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/DimensionProvider.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/DugoutDimensionProvider.java` | `ffb-client` | `src/client/dugout_dimension_provider.rs` | ○ | GUI audit / R5: client logic |
@@ -2858,7 +2858,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/dialog/CommonPropertyCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/CommonPropertyCheckListItem.java` | `ffb-client` | `src/client/dialog/common_property_check_list_item.rs` | ○ | GUI audit / R5: client logic |
 | `client/dialog/CreditEntry.java` | `ffb-client` | `src/client/dialog/credit_entry.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/Dialog.java` | `ffb-client` | `src/client/dialog/dialog.rs` | ~ |  |
+| `client/dialog/Dialog.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogAbout.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogAboutHandler.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogApothecaryChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
@@ -3420,7 +3420,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/ui/BoxButtonComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/BoxComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/BoxSlot.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/ui/chat/Autocomplete.java` | `ffb-client` | `src/client/ui/chat/autocomplete.rs` | ~ |  |
+| `client/ui/chat/Autocomplete.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/chat/AutocompleteGenerator.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/ui/chat/ChatSegment.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/ui/chat/EmojiLookup.java` | `ffb-client` | `src/client/ui/chat/emoji_lookup.rs` | ○ | GUI audit / R5: client logic |

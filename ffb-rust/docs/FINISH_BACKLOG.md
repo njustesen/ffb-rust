@@ -30,7 +30,20 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**Update 2026-12-09 07:10 (supersedes the paragraphs below):** cert22 game suites complete
+**Update 2026-12-09 afternoon (user 13:07 "Finish the backlog", machine free; supersedes the
+paragraphs below):** the six DB rows are done -- every server DB write now goes through Java's
+DbUpdater as a DbTransaction (ordered, rolled back whole; was inline per caller), the first blob
+is the blank pre-join game. GUI clients run muted (user rule 12-09; gui_check `--sound` only for
+recording). Tracker outside the Rust client: 0 `○`, 0 `~`. **[!] Asked the user:** the 128
+remaining rows (3 `~` + 125 `○`) are all Java client-logic classes the partial Rust client
+(`ffb-client`) does not hold -- dialog handlers, Swing wrappers, report rendering with modifier
+values (the reports carry modifier names, as on Java's wire; the renderer needs each report's
+modifier factory), FantasyFootballClient / ClientStateFactory. The Java Swing client is what plays
+and `ffb-parity` uses only `ffb_client::connection`. Question: complete the Rust client to Java's
+client logic, or record these rows as out of scope (the Java client is kept)? Until answered:
+R5.10 (b), then R6.1.
+
+**Update 2026-12-09 07:10:** cert22 game suites complete
 (frozen `d305a66f9`): mirror 330, skill 116, cross 4,012, star 4,012 green; options 112/113,
 its red fixed on the head (Spiked Ball bounce). Views not run (no time before 08:00). Head at
 07:08: workspace green, full smoke 11/11 cells (55 games) green; options suite on the head exe
