@@ -299,9 +299,14 @@ impl StepInitBlocking {
         // Set defender state to BLOCKED
         game.field_model.set_player_state(&defender_id, old_state.change_base(ffb_model::enums::PS_BLOCKED));
 
-        // If BlitzMove, transition to Blitz action
+        // Java bb2020 StepInitBlocking :229-232: UtilServerSteps.changePlayerAction(this, id, BLITZ,
+        // isJumping()) - the helper also refreshes the move squares (BLITZ is not moving: they
+        // clear) and the dice decorations (FUMBBL replay tape 1875891 cmd 210).
         if game.acting_player.player_action == Some(PlayerAction::BlitzMove) {
-            game.acting_player.player_action = Some(PlayerAction::Blitz);
+            if let Some(pid) = game.acting_player.player_id.clone() {
+                let jumping = game.acting_player.jumping;
+                crate::step::util_server_steps::change_player_action(game, &pid, PlayerAction::Blitz, jumping);
+            }
         }
 
         let mut outcome = StepOutcome::next()
@@ -576,10 +581,29 @@ mod tests {
         let mut step = StepInitBlocking::new("end".into());
         step.block_defender_id = Some("def5".into());
         let mut game = make_game();
-        game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+        game.acting_player.set_player("att".into(), PlayerAction::BlitzMove);
         game.field_model.set_player_state("def5", ffb_model::enums::PlayerState::new(PS_STANDING));
         step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::Blitz));
+    }
+
+    /// Java bb2020 StepInitBlocking :229-232 goes through UtilServerSteps.changePlayerAction,
+    /// whose updateMoveSquares clears the blitz-move squares (BLITZ is not a moving action).
+    #[test]
+    fn blitz_move_to_blitz_clears_the_move_squares() {
+        use ffb_model::enums::PlayerAction;
+        use ffb_model::types::{FieldCoordinate, MoveSquare};
+        let mut step = StepInitBlocking::new("end".into());
+        step.block_defender_id = Some("def5".into());
+        let mut game = make_game();
+        game.acting_player.set_player("att".into(), PlayerAction::BlitzMove);
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(4, 7));
+        game.field_model.set_player_state("def5", ffb_model::enums::PlayerState::new(PS_STANDING));
+        game.field_model.set_player_coordinate("def5", FieldCoordinate::new(5, 7));
+        game.field_model.move_squares.insert(FieldCoordinate::new(3, 7),
+            MoveSquare::new(FieldCoordinate::new(3, 7), 0, 0));
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.field_model.move_squares.is_empty());
     }
 
     #[test]
