@@ -1564,7 +1564,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `xml/IXmlReadable.java` | `ffb-model` | `src/xml/i_xml_readable.rs` | ✓ |  |
 | `xml/IXmlSerializable.java` | `ffb-model` | `src/xml/i_xml_serializable.rs` | ✓ |  |
 | `xml/IXmlWriteable.java` | `ffb-model` | `src/xml/i_xml_writeable.rs` | ✓ |  |
-| `xml/UtilXml.java` | `ffb-model` | `src/xml/util_xml.rs` | ~ |  |
+| `xml/UtilXml.java` | `ffb-model` | `src/xml/util_xml.rs` | ✓ |  |
 | `xml/XmlHandler.java` | `ffb-model` | `src/xml/xml_handler.rs` | ~ |  |
 
 ## Module: ffb-server

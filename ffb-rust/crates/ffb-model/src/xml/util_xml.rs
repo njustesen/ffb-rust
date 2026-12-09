@@ -127,11 +127,23 @@ pub fn get_string_attribute(atts: &XmlAttributes, attribute: &str) -> Option<Str
     atts.get(attribute).map(|v| v.trim().to_string())
 }
 
-/// Java: `UtilXml.getIntAttribute(Attributes, String, int)`.
+/// Java: `UtilXml.getIntAttribute(Attributes, String, int)` (:163-166): the default only for a
+/// missing attribute; a present one goes through `Integer.parseInt`, which throws on anything
+/// else (an empty value too) -- XmlHandler.parse turns that into "Parsing error.", which the
+/// Rust parse raises as a panic (`XmlHandler::parse` on a malformed document likewise).
 pub fn get_int_attribute_or(atts: &XmlAttributes, attribute: &str, default_value: i32) -> i32 {
     match get_string_attribute(atts, attribute) {
-        Some(v) => v.parse().unwrap_or(default_value),
+        Some(v) => v.parse().unwrap_or_else(|_| panic!("Parsing error.: NumberFormatException: For input string: \"{v}\"")),
         None => default_value,
+    }
+}
+
+/// Java: `UtilXml.getLongAttribute(Attributes, String)` (:177-180): -1 when missing,
+/// `Long.parseLong` otherwise (throws as `get_int_attribute_or`).
+pub fn get_long_attribute(atts: &XmlAttributes, attribute: &str) -> i64 {
+    match get_string_attribute(atts, attribute) {
+        Some(v) => v.parse().unwrap_or_else(|_| panic!("Parsing error.: NumberFormatException: For input string: \"{v}\"")),
+        None => -1,
     }
 }
 
@@ -177,6 +189,19 @@ mod tests {
     fn get_int_attribute_or_missing_returns_default() {
         let a = atts(&[]);
         assert_eq!(get_int_attribute_or(&a, "size", -1), -1);
+    }
+
+    /// Java getIntAttribute (:163-166): Integer.parseInt throws on a value that is not a number
+    /// (an empty one too); only a missing attribute gives the default. getLongAttribute: -1.
+    #[test]
+    fn a_malformed_int_attribute_throws_as_integer_parse_int() {
+        let bad = atts(&[("size", "x3")]);
+        assert!(std::panic::catch_unwind(|| get_int_attribute_or(&bad, "size", -1)).is_err());
+        let empty = atts(&[("size", " ")]);
+        assert!(std::panic::catch_unwind(|| get_int_attribute(&empty, "size")).is_err());
+        assert_eq!(get_int_attribute(&atts(&[("size", "+7")]), "size"), 7);
+        assert_eq!(get_long_attribute(&atts(&[]), "id"), -1);
+        assert_eq!(get_long_attribute(&atts(&[("id", "12345678901")]), "id"), 12_345_678_901);
     }
 
     #[test]
