@@ -2022,7 +2022,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/net/commands/InternalServerCommandSocketClosed.java` | `ffb-server` | `src/net/commands/internal_server_command_socket_closed.rs` | ✓ |  |
 | `server/net/commands/InternalServerCommandUploadGame.java` | `ffb-server` | `src/net/commands/internal_server_command_upload_game.rs` | ✓ |  |
 | `server/net/CommandServlet.java` | `ffb-server` | `src/net/command_servlet.rs` | ✓ |  |
-| `server/net/CommandSocket.java` | `ffb-server` | `src/net/command_socket.rs` | ~ |  |
+| `server/net/CommandSocket.java` | `ffb-server` | `src/net/command_socket.rs` | ✓ |  |
 | `server/net/FileServlet.java` | `ffb-server` | `src/net/file_servlet.rs` | ✓ |  |
 | `server/net/ReceivedCommand.java` | `ffb-server` | `src/net/received_command.rs` | ~ |  |
 | `server/net/ReplaySessionManager.java` | `ffb-server` | `src/net/replay_session_manager.rs` | ✓ |  |
