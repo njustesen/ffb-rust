@@ -1630,7 +1630,26 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     on failure; LoadTeam builds the full team at once (no skeleton + XML); ForGameVersion lacks
     the replay auto-marking cache and `updateSearchMode`; CheckAuthorization's wrong-password
     message (client ignores it); FumbblGameState.toXml; processor DEBUG lines; UploadTalk body
-    charset (ISO-8859-1 in Java).
+    charset (ISO-8859-1 in Java). (e4 partly done: create / remove / resume now retry on an I/O
+    failure; ServerGameTimeTask's whistle done.)
+    **(f) reports, xml, factories, admin, skill behaviours, steps, command line, client** (55
+    rows), same method. Fixed with tests, gated: **bb2016 ReportKickTeamMateRoll wrote
+    `kickedPlayerId`** (Java `defenderId`; the client read null); bb2016 Leap marks only Leap and
+    publishes nothing; bb2016 / bb2020 Swarming dings and keeps its dialog (only bb2025 hides
+    it); the multiple-block re-roll dialog is decided on the skill re-roll (Blind Rage), not
+    Consummate; Weather Mage keeps waiting on another command; the admin reset retires the
+    acting player as `changeActingPlayer(null)`. Fresh-exe smoke 55/55 after each, Leap / Swarming
+    cells 30/30, Dauntless cells 35/35. 33 marked ✓. **Open (f1):** IReport / ReportList have no
+    `transform()` (no report in this batch swaps sides), ReportList strips null keys (Java writes
+    `"key":null`) and its `Clone` is empty, ReportSkillRoll base JSON / modifier order on read;
+    JumpUp / bb2016 Jump / ReportFactory `forName` (enum-constant lookup); UtilXml missing
+    readers / writers and lenient int parse, XmlHandler drops CDATA. **(f2)** admin: AdminServlet
+    XML without declaration / escaping, AdminListEntry raw-millis dates, BackupServlet `<save>` on
+    a bad id and the gzip DEBUG line, GameStateServlet reset without the backup fallback,
+    UtilBackup S3 fallback, connector usage texts. **(f3)** client stubs (Component, Dialog,
+    Autocomplete, FantasyFootballClient methods, StatusReport modifier signs, ClientStateFactory
+    finished date / registry) -- the Java Swing client is what plays; the Rust client is not in
+    the parity path.
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping

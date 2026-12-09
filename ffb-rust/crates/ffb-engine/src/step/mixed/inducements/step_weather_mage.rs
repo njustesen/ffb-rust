@@ -53,7 +53,8 @@ impl Step for StepWeatherMage {
                 StepOutcome::next()
             }
             Action::Acknowledge => StepOutcome::next(),
-            _ => StepOutcome::next(),
+            // Java :67-68 `default: break` -- the command stays unhandled, the step keeps waiting.
+            _ => StepOutcome::cont(),
         }
     }
 
@@ -285,6 +286,16 @@ mod tests {
         let mut step = StepWeatherMage::new();
         let out = step.handle_command(&Action::Acknowledge, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java StepWeatherMage.handleCommand :67-68: any other command is left unhandled; the step
+    /// keeps waiting for the weather choice or the confirm.
+    #[test]
+    fn another_command_keeps_the_step_waiting() {
+        let mut game = make_game();
+        let mut step = StepWeatherMage::new();
+        let out = step.handle_command(&Action::EndTurn, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
     }
 
     /// set_parameter always returns false (no parameters).

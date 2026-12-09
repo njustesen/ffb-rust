@@ -895,13 +895,13 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `report/ReportEscapeRoll.java` | `ffb-model` | `src/report/report_escape_roll.rs` | ✓ |  |
 | `report/ReportFoul.java` | `ffb-model` | `src/report/report_foul.rs` | ✓ |  |
 | `report/ReportFoulAppearanceRoll.java` | `ffb-model` | `src/report/report_foul_appearance_roll.rs` | ✓ |  |
-| `report/ReportFumbblResultUpload.java` | `ffb-model` | `src/report/report_fumbbl_result_upload.rs` | ~ |  |
-| `report/ReportGameOptions.java` | `ffb-model` | `src/report/report_game_options.rs` | ~ |  |
+| `report/ReportFumbblResultUpload.java` | `ffb-model` | `src/report/report_fumbbl_result_upload.rs` | ✓ |  |
+| `report/ReportGameOptions.java` | `ffb-model` | `src/report/report_game_options.rs` | ✓ |  |
 | `report/ReportGoForItRoll.java` | `ffb-model` | `src/report/report_go_for_it_roll.rs` | ✓ |  |
 | `report/ReportHandOver.java` | `ffb-model` | `src/report/report_hand_over.rs` | ✓ |  |
-| `report/ReportId.java` | `ffb-model` | `src/report/report_id.rs` | ~ |  |
+| `report/ReportId.java` | `ffb-model` | `src/report/report_id.rs` | ✓ |  |
 | `report/ReportInducement.java` | `ffb-model` | `src/report/report_inducement.rs` | ✓ |  |
-| `report/ReportInjury.java` | `ffb-model` | `src/report/report_injury.rs` | ~ |  |
+| `report/ReportInjury.java` | `ffb-model` | `src/report/report_injury.rs` | ✓ |  |
 | `report/ReportInterceptionRoll.java` | `ffb-model` | `src/report/report_interception_roll.rs` | ✓ |  |
 | `report/ReportJumpRoll.java` | `ffb-model` | `src/report/report_jump_roll.rs` | ✓ |  |
 | `report/ReportJumpUpRoll.java` | `ffb-model` | `src/report/report_jump_up_roll.rs` | ✓ |  |
@@ -935,11 +935,11 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `report/ReportStandUpRoll.java` | `ffb-model` | `src/report/report_stand_up_roll.rs` | ✓ |  |
 | `report/ReportStartHalf.java` | `ffb-model` | `src/report/report_start_half.rs` | ✓ |  |
 | `report/ReportThrowIn.java` | `ffb-model` | `src/report/report_throw_in.rs` | ✓ |  |
-| `report/ReportTimeoutEnforced.java` | `ffb-model` | `src/report/report_timeout_enforced.rs` | ~ |  |
+| `report/ReportTimeoutEnforced.java` | `ffb-model` | `src/report/report_timeout_enforced.rs` | ✓ |  |
 | `report/ReportWeather.java` | `ffb-model` | `src/report/report_weather.rs` | ✓ |  |
 | `report/ReportWeepingDaggerRoll.java` | `ffb-model` | `src/report/report_weeping_dagger_roll.rs` | ✓ |  |
 | `report/ReportWizardUse.java` | `ffb-model` | `src/report/report_wizard_use.rs` | ✓ |  |
-| `report/UtilReport.java` | `ffb-model` | `src/report/util_report.rs` | ~ |  |
+| `report/UtilReport.java` | `ffb-model` | `src/report/util_report.rs` | ✓ |  |
 
 ### report/bb2016/ (24 files)
 
@@ -957,8 +957,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `report/bb2016/ReportKickoffPitchInvasion.java` | `ffb-model` | `src/report/bb2016/report_kickoff_pitch_invasion.rs` | ✓ |  |
 | `report/bb2016/ReportKickoffRiot.java` | `ffb-model` | `src/report/bb2016/report_kickoff_riot.rs` | ✓ |  |
 | `report/bb2016/ReportKickoffThrowARock.java` | `ffb-model` | `src/report/bb2016/report_kickoff_throw_a_rock.rs` | ✓ |  |
-| `report/bb2016/ReportKickTeamMateRoll.java` | `ffb-model` | `src/report/bb2016/report_kick_team_mate_roll.rs` | ~ |  |
-| `report/bb2016/ReportNervesOfSteel.java` | `ffb-model` | `src/report/bb2016/report_nerves_of_steel.rs` | ~ |  |
+| `report/bb2016/ReportKickTeamMateRoll.java` | `ffb-model` | `src/report/bb2016/report_kick_team_mate_roll.rs` | ✓ |  |
+| `report/bb2016/ReportNervesOfSteel.java` | `ffb-model` | `src/report/bb2016/report_nerves_of_steel.rs` | ✓ |  |
 | `report/bb2016/ReportNoPlayersToField.java` | `ffb-model` | `src/report/bb2016/report_no_players_to_field.rs` | ✓ |  |
 | `report/bb2016/ReportPassRoll.java` | `ffb-model` | `src/report/bb2016/report_pass_roll.rs` | ✓ |  |
 | `report/bb2016/ReportPenaltyShootout.java` | `ffb-model` | `src/report/bb2016/report_penalty_shootout.rs` | ✓ |  |
@@ -994,7 +994,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `report/bb2025/ReportGettingEvenRoll.java` | `ffb-model` | `src/report/bb2025/report_getting_even_roll.rs` | ✓ |  |
 | `report/bb2025/ReportKickoffDodgySnack.java` | `ffb-model` | `src/report/bb2025/report_kickoff_dodgy_snack.rs` | ✓ |  |
 | `report/bb2025/ReportMascotUsed.java` | `ffb-model` | `src/report/bb2025/report_mascot_used.rs` | ✓ |  |
-| `report/bb2025/ReportPickupRoll.java` | `ffb-model` | `src/report/bb2025/report_pickup_roll.rs` | ~ |  |
+| `report/bb2025/ReportPickupRoll.java` | `ffb-model` | `src/report/bb2025/report_pickup_roll.rs` | ✓ |  |
 | `report/bb2025/ReportPrayerRoll.java` | `ffb-model` | `src/report/bb2025/report_prayer_roll.rs` | ✓ |  |
 | `report/bb2025/ReportPrayersAndInducementsBought.java` | `ffb-model` | `src/report/bb2025/report_prayers_and_inducements_bought.rs` | ✓ |  |
 | `report/bb2025/ReportPuntDirection.java` | `ffb-model` | `src/report/bb2025/report_punt_direction.rs` | ✓ |  |
@@ -1005,14 +1005,14 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `report/bb2025/ReportSwoopDirection.java` | `ffb-model` | `src/report/bb2025/report_swoop_direction.rs` | ✓ |  |
 | `report/bb2025/ReportSwoopPlayer.java` | `ffb-model` | `src/report/bb2025/report_swoop_player.rs` | ✓ |  |
 | `report/bb2025/ReportTeamCaptainRoll.java` | `ffb-model` | `src/report/bb2025/report_team_captain_roll.rs` | ✓ |  |
-| `report/bb2025/ReportTeamEvent.java` | `ffb-model` | `src/report/bb2025/report_team_event.rs` | ~ |  |
+| `report/bb2025/ReportTeamEvent.java` | `ffb-model` | `src/report/bb2025/report_team_event.rs` | ✓ |  |
 | `report/bb2025/ReportThrowAtPlayer.java` | `ffb-model` | `src/report/bb2025/report_throw_at_player.rs` | ✓ |  |
 
 ### report/logcontrol/ (1 files)
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `report/logcontrol/SkipInjuryParts.java` | `ffb-model` | `src/report/skip_injury_parts.rs` | ~ |  |
+| `report/logcontrol/SkipInjuryParts.java` | `ffb-model` | `src/report/skip_injury_parts.rs` | ✓ |  |
 
 ### report/mixed/ (68 files)
 
@@ -1051,12 +1051,12 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `report/mixed/ReportLookIntoMyEyesRoll.java` | `ffb-model` | `src/report/mixed/report_look_into_my_eyes_roll.rs` | ✓ |  |
 | `report/mixed/ReportModifiedDodgeResultSuccessful.java` | `ffb-model` | `src/report/mixed/report_modified_dodge_result_successful.rs` | ✓ |  |
 | `report/mixed/ReportModifiedPassResult.java` | `ffb-model` | `src/report/mixed/report_modified_pass_result.rs` | ✓ |  |
-| `report/mixed/ReportNervesOfSteel.java` | `ffb-model` | `src/report/mixed/report_nerves_of_steel.rs` | ~ |  |
+| `report/mixed/ReportNervesOfSteel.java` | `ffb-model` | `src/report/mixed/report_nerves_of_steel.rs` | ✓ |  |
 | `report/mixed/ReportOldPro.java` | `ffb-model` | `src/report/mixed/report_old_pro.rs` | ✓ |  |
 | `report/mixed/ReportPassRoll.java` | `ffb-model` | `src/report/mixed/report_pass_roll.rs` | ✓ |  |
 | `report/mixed/ReportPenaltyShootout.java` | `ffb-model` | `src/report/mixed/report_penalty_shootout.rs` | ✓ |  |
 | `report/mixed/ReportPickMeUp.java` | `ffb-model` | `src/report/mixed/report_pick_me_up.rs` | ✓ |  |
-| `report/mixed/ReportPickupRoll.java` | `ffb-model` | `src/report/mixed/report_pickup_roll.rs` | ~ |  |
+| `report/mixed/ReportPickupRoll.java` | `ffb-model` | `src/report/mixed/report_pickup_roll.rs` | ✓ |  |
 | `report/mixed/ReportPlaceBallDirection.java` | `ffb-model` | `src/report/mixed/report_place_ball_direction.rs` | ✓ |  |
 | `report/mixed/ReportPlayerEvent.java` | `ffb-model` | `src/report/mixed/report_player_event.rs` | ✓ |  |
 | `report/mixed/ReportPrayerAmount.java` | `ffb-model` | `src/report/mixed/report_prayer_amount.rs` | ✓ |  |
@@ -1561,7 +1561,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `xml/IXmlReadable.java` | `ffb-model` | `src/xml/i_xml_readable.rs` | ~ |  |
+| `xml/IXmlReadable.java` | `ffb-model` | `src/xml/i_xml_readable.rs` | ✓ |  |
 | `xml/IXmlSerializable.java` | `ffb-model` | `src/xml/i_xml_serializable.rs` | ✓ |  |
 | `xml/IXmlWriteable.java` | `ffb-model` | `src/xml/i_xml_writeable.rs` | ✓ |  |
 | `xml/UtilXml.java` | `ffb-model` | `src/xml/util_xml.rs` | ~ |  |
@@ -1610,12 +1610,12 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
 | `server/admin/AdminConnector.java` | `ffb-server` | `src/admin/admin_connector.rs` | ~ |  |
-| `server/admin/AdminList.java` | `ffb-server` | `src/admin/admin_list.rs` | ~ |  |
+| `server/admin/AdminList.java` | `ffb-server` | `src/admin/admin_list.rs` | ✓ |  |
 | `server/admin/AdminListEntry.java` | `ffb-server` | `src/admin/admin_list_entry.rs` | ~ |  |
 | `server/admin/AdminServlet.java` | `ffb-server` | `src/admin/admin_servlet.rs` | ~ |  |
 | `server/admin/BackupServlet.java` | `ffb-server` | `src/admin/backup_servlet.rs` | ~ |  |
 | `server/admin/GameStateConnector.java` | `ffb-server` | `src/admin/game_state_connector.rs` | ~ |  |
-| `server/admin/GameStateService.java` | `ffb-server` | `src/admin/game_state_service.rs` | ~ |  |
+| `server/admin/GameStateService.java` | `ffb-server` | `src/admin/game_state_service.rs` | ✓ |  |
 | `server/admin/GameStateServlet.java` | `ffb-server` | `src/admin/game_state_servlet.rs` | ~ |  |
 | `server/admin/UtilBackup.java` | `ffb-server` | `src/admin/util_backup.rs` | ~ |  |
 
@@ -1623,8 +1623,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `server/commandline/InifileParamFilter.java` | `ffb-server` | `src/commandline/inifile_param_filter.rs` | ~ |  |
-| `server/commandline/InifileParamFilterResult.java` | `ffb-server` | `src/commandline/inifile_param_filter_result.rs` | ~ |  |
+| `server/commandline/InifileParamFilter.java` | `ffb-server` | `src/commandline/inifile_param_filter.rs` | ✓ |  |
+| `server/commandline/InifileParamFilterResult.java` | `ffb-server` | `src/commandline/inifile_param_filter_result.rs` | ✓ |  |
 
 ### server/db/ (55 files)
 
@@ -2078,12 +2078,12 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/skillbehaviour/bb2016/CatchBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/catch_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/DauntlessBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/dauntless_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/DivingTackleBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/diving_tackle_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2016/DodgeBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/dodge_behaviour.rs` | ~ |  |
+| `server/skillbehaviour/bb2016/DodgeBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/dodge_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/DumpOffBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/dump_off_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/FoulAppearanceBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/foul_appearance_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/GrabBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/grab_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/JumpUpBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/jump_up_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/bb2016/LeapBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/leap_behaviour.rs` | ~ |  |
+| `server/skillbehaviour/bb2016/LeapBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/leap_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/MonstrousMouthBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/monstrous_mouth_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/MovementIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/movement_increase_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/PassBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/pass_behaviour.rs` | ✓ |  |
@@ -2096,7 +2096,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/skillbehaviour/bb2016/StabBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/stab_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/StandFirmBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/stand_firm_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/StrengthIncreaseBehaviour.java` | `—` | `replaced by StrengthIncreaseModifier (ffb-engine skill_behaviour/bb2016/stat_increase_behaviours.rs)` | — |  |
-| `server/skillbehaviour/bb2016/SwarmingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/swarming_behaviour.rs` | ~ |  |
+| `server/skillbehaviour/bb2016/SwarmingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/swarming_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/SwoopBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/swoop_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/TakeRootBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/take_root_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2016/TentaclesBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2016/tentacles_behaviour.rs` | ✓ |  |
@@ -2138,7 +2138,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/skillbehaviour/bb2020/StabBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/stab_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/StandFirmBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/stand_firm_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/StrengthIncreaseBehaviour.java` | `—` | `replaced by StrengthIncreaseModifier (ffb-engine skill_behaviour/bb2020/stat_increase_behaviours.rs)` | — |  |
-| `server/skillbehaviour/bb2020/SwarmingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/swarming_behaviour.rs` | ~ |  |
+| `server/skillbehaviour/bb2020/SwarmingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/swarming_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/SwoopBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/swoop_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/TakeRootBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/take_root_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/bb2020/TentaclesBehaviour.java` | `ffb-engine` | `src/skill_behaviour/bb2020/tentacles_behaviour.rs` | ✓ |  |
@@ -2204,9 +2204,9 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
 | `server/skillbehaviour/mixed/AbstractDodgingBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/abstract_dodging_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java` | `ffb-engine` | `src/skill_behaviour/mixed/abstract_step_modifier_multiple_block.rs` | ~ |  |
+| `server/skillbehaviour/mixed/AbstractStepModifierMultipleBlock.java` | `ffb-engine` | `src/skill_behaviour/mixed/abstract_step_modifier_multiple_block.rs` | ✓ |  |
 | `server/skillbehaviour/mixed/ArmourIncreaseBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/armour_increase_behaviour.rs` | ✓ |  |
-| `server/skillbehaviour/mixed/BlindRageBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/blind_rage_behaviour.rs` | ~ |  |
+| `server/skillbehaviour/mixed/BlindRageBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/blind_rage_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/mixed/CrushingBlowBehaviour.java` | `—` | `replaced by injury::modification::modification_for_skill (ffb-engine injury/modification/mod.rs) -> CrushingBlowModification` | — |  |
 | `server/skillbehaviour/mixed/DauntlessBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/dauntless_behaviour.rs` | ✓ |  |
 | `server/skillbehaviour/mixed/IndomitableBehaviour.java` | `ffb-engine` | `src/skill_behaviour/mixed/indomitable_behaviour.rs` | ✓ |  |
@@ -2586,7 +2586,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/step/generator/bb2016/EndPlayerAction.java` | `ffb-engine` | `src/step/generator/bb2016/end_player_action.rs` | ✓ |  |
 | `server/step/generator/bb2016/Foul.java` | `ffb-engine` | `src/step/generator/bb2016/foul.rs` | ✓ |  |
 | `server/step/generator/bb2016/KickTeamMate.java` | `ffb-engine` | `src/step/generator/bb2016/kick_team_mate.rs` | ✓ |  |
-| `server/step/generator/bb2016/Move.java` | `ffb-engine` | `src/step/generator/bb2016/move_.rs` | ~ |  |
+| `server/step/generator/bb2016/Move.java` | `ffb-engine` | `src/step/generator/bb2016/move_.rs` | ✓ |  |
 | `server/step/generator/bb2016/Pass.java` | `ffb-engine` | `src/step/generator/bb2016/pass.rs` | ✓ |  |
 | `server/step/generator/bb2016/ScatterPlayer.java` | `ffb-engine` | `src/step/generator/bb2016/scatter_player.rs` | ✓ |  |
 | `server/step/generator/bb2016/Select.java` | `ffb-engine` | `src/step/generator/bb2016/select.rs` | ✓ |  |
@@ -2605,7 +2605,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/step/generator/bb2020/Foul.java` | `ffb-engine` | `src/step/generator/bb2020/foul.rs` | ✓ |  |
 | `server/step/generator/bb2020/FuriousOutburst.java` | `ffb-engine` | `src/step/generator/bb2020/furious_outburst.rs` | ✓ |  |
 | `server/step/generator/bb2020/LookIntoMyEyes.java` | `ffb-engine` | `src/step/generator/bb2020/look_into_my_eyes.rs` | ✓ |  |
-| `server/step/generator/bb2020/Move.java` | `ffb-engine` | `src/step/generator/bb2020/move_.rs` | ~ |  |
+| `server/step/generator/bb2020/Move.java` | `ffb-engine` | `src/step/generator/bb2020/move_.rs` | ✓ |  |
 | `server/step/generator/bb2020/MultiBlock.java` | `ffb-engine` | `src/step/generator/bb2020/multi_block.rs` | ✓ |  |
 | `server/step/generator/bb2020/Pass.java` | `ffb-engine` | `src/step/generator/bb2020/pass.rs` | ✓ |  |
 | `server/step/generator/bb2020/RaidingParty.java` | `ffb-engine` | `src/step/generator/bb2020/raiding_party.rs` | ✓ |  |
@@ -2635,7 +2635,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/step/generator/bb2025/FuriousOutburst.java` | `ffb-engine` | `src/step/generator/bb2025/furious_outburst.rs` | ✓ |  |
 | `server/step/generator/bb2025/Kickoff.java` | `ffb-engine` | `src/step/generator/bb2025/kickoff.rs` | ✓ |  |
 | `server/step/generator/bb2025/LookIntoMyEyes.java` | `ffb-engine` | `src/step/generator/bb2025/look_into_my_eyes.rs` | ✓ |  |
-| `server/step/generator/bb2025/Move.java` | `ffb-engine` | `src/step/generator/bb2025/move_.rs` | ~ |  |
+| `server/step/generator/bb2025/Move.java` | `ffb-engine` | `src/step/generator/bb2025/move_.rs` | ✓ |  |
 | `server/step/generator/bb2025/MultiBlock.java` | `ffb-engine` | `src/step/generator/bb2025/multi_block.rs` | ✓ |  |
 | `server/step/generator/bb2025/Pass.java` | `ffb-engine` | `src/step/generator/bb2025/pass.rs` | ✓ |  |
 | `server/step/generator/bb2025/Punt.java` | `ffb-engine` | `src/step/generator/bb2025/punt.rs` | ✓ |  |
@@ -2672,7 +2672,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/step/generator/mixed/Kickoff.java` | `ffb-engine` | `src/step/generator/mixed/kickoff.rs` | ✓ |  |
 | `server/step/generator/mixed/PileDriver.java` | `ffb-engine` | `src/step/generator/mixed/pile_driver.rs` | ✓ |  |
 | `server/step/generator/mixed/QuickBite.java` | `ffb-engine` | `src/step/generator/mixed/quick_bite.rs` | ✓ |  |
-| `server/step/generator/Move.java` | `ffb-engine` | `src/step/generator/move_.rs` | ~ |  |
+| `server/step/generator/Move.java` | `ffb-engine` | `src/step/generator/move_.rs` | ✓ |  |
 | `server/step/generator/Pass.java` | `ffb-engine` | `src/step/generator/pass.rs` | ✓ |  |
 | `server/step/generator/PileDriver.java` | `ffb-engine` | `src/step/generator/pile_driver.rs` | ✓ |  |
 | `server/step/generator/Punt.java` | `ffb-engine` | `src/step/generator/punt.rs` | ✓ |  |
@@ -2707,7 +2707,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/step/mixed/foul/StepFoulChainsaw.java` | `ffb-engine` | `src/step/mixed/foul/step_foul_chainsaw.rs` | ✓ | live |
 | `server/step/mixed/foul/StepPileDriver.java` | `ffb-engine` | `src/step/mixed/foul/step_pile_driver.rs` | ✓ | live |
 | `server/step/mixed/inducements/StepPlayCard.java` | `ffb-engine` | `src/step/mixed/inducements/step_play_card.rs` | ✓ | live |
-| `server/step/mixed/inducements/StepWeatherMage.java` | `ffb-engine` | `src/step/mixed/inducements/step_weather_mage.rs` | ~ | live |
+| `server/step/mixed/inducements/StepWeatherMage.java` | `ffb-engine` | `src/step/mixed/inducements/step_weather_mage.rs` | ✓ | live |
 | `server/step/mixed/kickoff/StepInitKickoff.java` | `ffb-engine` | `src/step/mixed/kickoff/step_init_kickoff.rs` | ✓ | live |
 | `server/step/mixed/kickoff/StepKickoff.java` | `ffb-engine` | `src/step/mixed/kickoff/step_kickoff.rs` | ✓ | live |
 | `server/step/mixed/kickoff/StepSwarming.java` | `ffb-engine` | `src/step/mixed/kickoff/step_swarming.rs` | ✓ | live |
@@ -2803,7 +2803,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/ActionKeyGroup.java` | `ffb-client` | `src/client/action_key_group.rs` | ○ | GUI audit / R5: client logic |
 | `client/ActionKeyMultiAction.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ClientData.java` | `ffb-client` | `src/client/client_data.rs` | ✓ |  |
-| `client/ClientLayout.java` | `ffb-client` | `src/client/client_layout.rs` | ~ |  |
+| `client/ClientLayout.java` | `ffb-client` | `src/client/client_layout.rs` | ✓ |  |
 | `client/ClientParameters.java` | `ffb-client` | `src/client/client_parameters.rs` | ✓ |  |
 | `client/ClientReplayer.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/Component.java` | `ffb-client` | `src/client/component.rs` | ~ |  |
@@ -2817,14 +2817,14 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/IconCache.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/IProgressListener.java` | `ffb-client` | `src/client/i_progress_listener.rs` | ✓ |  |
 | `client/LayoutSettings.java` | `ffb-client` | `src/client/layout_settings.rs` | ○ | GUI audit / R5: client logic |
-| `client/ParagraphStyle.java` | `ffb-client` | `src/client/paragraph_style.rs` | ~ |  |
+| `client/ParagraphStyle.java` | `ffb-client` | `src/client/paragraph_style.rs` | ✓ |  |
 | `client/PitchDimensionProvider.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/PlayerIconFactory.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/RenderContext.java` | `ffb-client` | `src/client/render_context.rs` | ○ | GUI audit / R5: client logic |
 | `client/ReplayControl.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/StatusReport.java` | `ffb-client` | `src/client/status_report.rs` | ~ |  |
 | `client/StyleProvider.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/TextStyle.java` | `ffb-client` | `src/client/text_style.rs` | ~ |  |
+| `client/TextStyle.java` | `ffb-client` | `src/client/text_style.rs` | ✓ |  |
 | `client/UiDimensionProvider.java` | `ffb-client` | `src/client/ui_dimension_provider.rs` | ○ | GUI audit / R5: client logic |
 | `client/UserInterface.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/UtilStyle.java` | `ffb-client` | `src/client/util_style.rs` | ○ | GUI audit / R5: client logic |
@@ -3097,7 +3097,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `client/overlay/Overlay.java` | `ffb-client` | `src/client/overlay/overlay.rs` | ~ |  |
+| `client/overlay/Overlay.java` | `ffb-client` | `src/client/overlay/overlay.rs` | ✓ |  |
 | `client/overlay/sketch/ClientSketchManager.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/overlay/sketch/TriangleCoords.java` | `ffb-client` | `src/client/overlay/sketch/triangle_coords.rs` | ○ | GUI audit / R5: client logic |
 
