@@ -313,19 +313,27 @@ impl UtilFumbblRequest {
         Self::extract_xml_tag(response, tag, true)
     }
 
+    /// Java's patterns are all `<tag>([^<]+)</tag>` with `Matcher.find()` per line: the value is
+    /// non-empty and holds no '<', and a non-matching occurrence does not stop the scan of the
+    /// line.
     fn extract_xml_tag(response: &str, tag: &str, keep_last: bool) -> Option<String> {
         let open = format!("<{}>", tag);
         let close = format!("</{}>", tag);
         let mut found = None;
         for line in response.lines() {
-            if let Some(start) = line.find(&open) {
-                let after = &line[start + open.len()..];
-                if let Some(end) = after.find(&close) {
-                    found = Some(after[..end].to_string());
+            let mut from = 0;
+            while let Some(start) = line[from..].find(&open).map(|s| from + s) {
+                let value_start = start + open.len();
+                let after = &line[value_start..];
+                let value_len = after.find('<').unwrap_or(after.len());
+                if value_len > 0 && after[value_len..].starts_with(&close) {
+                    found = Some(after[..value_len].to_string());
                     if !keep_last {
                         return found;
                     }
+                    break;
                 }
+                from = start + 1;
             }
         }
         found
@@ -527,6 +535,16 @@ mod tests {
     fn bind_ignores_out_of_range_placeholder() {
         let bound = UtilFumbblRequest::bind("http://x/$1/$3", &["10", "20"]);
         assert_eq!(bound, "http://x/10/");
+    }
+
+    #[test]
+    fn extract_xml_tag_follows_javas_non_empty_pattern() {
+        // Java `<challenge>([^<]+)</challenge>`: an empty value does not match, and find() keeps
+        // scanning the line past it.
+        assert_eq!(UtilFumbblRequest::extract_xml_tag_first("<challenge></challenge>", "challenge"), None);
+        assert_eq!(UtilFumbblRequest::extract_xml_tag_first("<challenge></challenge><challenge>ab</challenge>", "challenge"),
+            Some("ab".to_string()));
+        assert_eq!(UtilFumbblRequest::extract_xml_tag_first("<result><b>x</b></result>", "result"), None);
     }
 
     #[test]
