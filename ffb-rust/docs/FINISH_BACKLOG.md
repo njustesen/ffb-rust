@@ -30,7 +30,20 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**Update 2026-12-09 04:50 (supersedes the paragraphs below):** **cert21 complete** (frozen
+**Update 2026-12-09 07:00 (supersedes the paragraphs below):** cert22 (frozen `d305a66f9`):
+mirror 330, skill 116, cross 4,012 green; options 112/113, its red fixed on the head (Spiked
+Ball bounce); star finishing at about 07:10 (tally with `python -I scripts/cert_tally.py cert22`;
+the chain resumes if it stopped at 08:00). The head carries fixes cert22 has not run: Spiked Ball,
+zap/unzap + TOUCHDOWN sound + updatePlayerMarkings (server flags on Game, not hashed), status /
+join null fields, DB fixes; mirror smoke cells were green after each engine touch. The next cert
+(cert23) should be frozen from the head. TRANSLATION_TRACKER `~`: 13 rows left -- DbQueryFactory,
+DbTransaction, DbUpdateFactory, DbPlayerMarkersInsertParameter (the unused trait path, R5.4f),
+DbGamesSerializedInsert + Parameter (the first blob is empty by design, so no TRACE size line),
+and the six Rust-client f3 rows (not on any parity path). Then R5.10 (b) (spectator / timer /
+resume / replay / admin scenarios; a spectator client needs an AiMain change -> jar rebuild, not
+during a cert), R6.1, R8.1.
+
+**Update 2026-12-09 04:50:** **cert21 complete** (frozen
 `cfcbb361e`): mirror 330, cross 4,012, star 4,012, skill 116, view-m 3x330, view-s 4,012 green;
 options 112/113 and view-c 4,011/4,012 -- both reds fixed on the head and their seeds re-run green
 on the head exe: bb2016 overtime human_sk 10/10 (reports identical, `e9b17c221`), bb2025 nurgle vs
