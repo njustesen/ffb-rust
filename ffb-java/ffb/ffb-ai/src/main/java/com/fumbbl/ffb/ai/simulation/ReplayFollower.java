@@ -189,6 +189,7 @@ public final class ReplayFollower {
         ReplayFollow.Attempt first = follow.begin();
         gameState.startNextStep();
         HeadlessFantasyFootballServer.SYNC_LISTENER = null;
+        first.settle();
         String startStop = first.stop;
 
         // The tape.

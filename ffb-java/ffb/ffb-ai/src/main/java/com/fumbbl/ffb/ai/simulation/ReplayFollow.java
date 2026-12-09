@@ -71,15 +71,26 @@ final class ReplayFollow {
         }
         syncs.add(sync);
         texts.add(text);
+        items.add(items(text));
         dice.add(dice(sync));
     }
 
+    /** Per replay sync: its model changes, reports, animation and sound, one string each. */
+    final List<List<String>> items = new ArrayList<>();
+
+    /** How many replay syncs one command's syncs may span. */
+    static final int SEGMENT = 12;
+
     int markerSyncs;
+
+    /** How many replay syncs ahead a die's value may show. */
+    static final int LOOKAHEAD = 8;
 
     /** One run of the engine against the replay: where it is, and why it stopped. */
     final class Attempt implements Fortuna.IDiceRoller {
         int r;
-        int used;
+        /** Dice values taken so far from the replay's syncs at r and later. */
+        final Map<Integer, Integer> used = new HashMap<>();
         int served;
         String stop;
         String javaText;
@@ -88,27 +99,37 @@ final class ReplayFollow {
             this.r = r;
         }
 
+        Attempt(Attempt from) {
+            this.r = from.r;
+            this.used.putAll(from.used);
+        }
+
+        /**
+         * The earliest value not yet taken, from the replay's next sync on: a die mostly shows in
+         * the sync of the step that rolls it, but some reports come later (a block's armour and
+         * injury dice show in the apothecary step's sync). What a matched sync leaves is an echo.
+         */
         @Override
         public int getDieRoll(int sides) {
             served++;
             if (stop != null) {
                 return 1;
             }
-            if (r >= dice.size()) {
-                stop = "die d" + sides + " after the replay's last sync";
-                return 1;
+            for (int k = r; k < Math.min(r + LOOKAHEAD, dice.size()); k++) {
+                int[] values = dice.get(k);
+                int u = used.getOrDefault(k, 0);
+                if (u < values.length) {
+                    int v = values[u];
+                    used.put(k, u + 1);
+                    if (v < 1 || v > sides) {
+                        stop = "die " + v + " of sync " + k + " is no d" + sides;
+                        return 1;
+                    }
+                    return v;
+                }
             }
-            int[] values = dice.get(r);
-            if (used >= values.length) {
-                stop = "hidden die d" + sides + " (#" + (used + 1) + ") for sync " + r;
-                return 1;
-            }
-            int v = values[used++];
-            if (v < 1 || v > sides) {
-                stop = "die " + v + " of sync " + r + " is no d" + sides;
-                return 1;
-            }
-            return v;
+            stop = "hidden die d" + sides + " within syncs " + r + "-" + (r + LOOKAHEAD - 1);
+            return 1;
         }
 
         @Override
@@ -116,25 +137,63 @@ final class ReplayFollow {
             return served;
         }
 
+        /** What the engine sent during the command, item by item. */
+        final List<String> javaItems = new ArrayList<>();
+        String replayText;
+
         void onSync(ServerCommandModelSync sync) {
-            if (stop != null) {
-                return;
-            }
-            if (r >= texts.size()) {
-                stop = "a sync after the replay's last";
-                return;
-            }
             String t = text(sync);
-            if (t == null) {
-                return; // player markers only
+            if (stop == null && t != null) {
+                javaItems.addAll(items(t));
             }
-            if (!t.equals(texts.get(r))) {
-                stop = "sync " + r + " differs: java " + clip(t) + " replay " + clip(texts.get(r));
-                javaText = t;
+        }
+
+        /**
+         * After a command: the syncs it made must hold the same model changes and reports as the
+         * replay's next syncs, as a multiset. Not sync by sync: the newer server moves some changes
+         * across step boundaries (a block's actingPlayerSetHasBlocked comes before
+         * turnDataSetTurnStarted, in one sync, where this engine sends two).
+         */
+        void settle() {
+            if (stop != null || javaItems.isEmpty()) {
                 return;
             }
-            r++;
-            used = 0;
+            Map<String, Integer> balance = new HashMap<>();
+            for (String item : javaItems) {
+                balance.merge(item, 1, Integer::sum);
+            }
+            int best = Integer.MAX_VALUE;
+            int bestM = 0;
+            for (int m = 1; m <= SEGMENT && r + m - 1 < items.size(); m++) {
+                for (String item : items.get(r + m - 1)) {
+                    balance.merge(item, -1, Integer::sum);
+                }
+                int off = 0;
+                for (int v : balance.values()) {
+                    off += Math.abs(v);
+                }
+                if (off == 0) {
+                    for (int k = r; k < r + m; k++) {
+                        used.remove(k);
+                    }
+                    r += m;
+                    javaItems.clear();
+                    return;
+                }
+                if (off < best) {
+                    best = off;
+                    bestM = m;
+                }
+            }
+            StringBuilder replay = new StringBuilder();
+            for (int k = r; k < r + Math.max(bestM, 1) && k < items.size(); k++) {
+                replay.append("== sync ").append(k).append('\n');
+                items.get(k).forEach(i -> replay.append(i).append('\n'));
+            }
+            javaText = String.join("\n", javaItems) + "\n";
+            replayText = replay.toString();
+            stop = "the command's syncs differ from replay syncs " + r + "-" + (r + Math.max(bestM, 1) - 1)
+                + " by " + best + " items";
         }
     }
 
@@ -158,12 +217,13 @@ final class ReplayFollow {
             }
             List<Candidate> candidates = candidates(gameState.getGame(), real.r);
             if (candidates.isEmpty()) {
+                dumpNext(real.r, 10);
                 return "NO_DECISION sync " + real.r + ": " + waiting(gameState);
             }
             Candidate pick = null;
             List<String> misses = new ArrayList<>();
             for (Candidate c : candidates) {
-                Attempt probe = new Attempt(real.r);
+                Attempt probe = new Attempt(real);
                 GameState copy = copy(gameState);
                 run(copy, probe, c);
                 if (probe.stop == null && probe.r > real.r) {
@@ -174,6 +234,7 @@ final class ReplayFollow {
                 dump("miss" + misses.size(), probe);
             }
             if (pick == null) {
+                dumpNext(real.r, 8);
                 return "NO_MATCH sync " + real.r + " (" + waiting(gameState) + "): " + String.join(" | ", misses);
             }
             int before = real.r;
@@ -186,16 +247,58 @@ final class ReplayFollow {
         }
     }
 
-    /** The two texts of a differing sync, one model change or report per line, beside the tape. */
+    /** What a differing command sent and what the replay has there, one item per line, beside the tape. */
     private void dump(String name, Attempt a) {
-        if (outDir == null || a.javaText == null || a.r >= texts.size()) {
+        if (outDir == null || a.javaText == null) {
             return;
         }
         try {
             java.nio.file.Files.write(new java.io.File(outDir, name + "_java.txt").toPath(),
-                lines(a.javaText).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                a.javaText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             java.nio.file.Files.write(new java.io.File(outDir, name + "_replay.txt").toPath(),
-                lines(texts.get(a.r)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                a.replayText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            // a debugging aid only
+        }
+    }
+
+    /** A sync's comparison text as items: each model change, each report, the animation, the sound. */
+    static List<String> items(String text) {
+        List<String> out = new ArrayList<>();
+        JsonObject t = JsonValue.readFrom(text).asObject();
+        JsonValue mcl = t.get("modelChangeList");
+        if (mcl != null && mcl.isObject() && mcl.asObject().get("modelChangeArray") != null) {
+            for (JsonValue mc : mcl.asObject().get("modelChangeArray").asArray()) {
+                out.add(mc.toString());
+            }
+        }
+        JsonValue rl = t.get("reportList");
+        if (rl != null && rl.isObject() && rl.asObject().get("reports") != null) {
+            for (JsonValue rep : rl.asObject().get("reports").asArray()) {
+                out.add(rep.toString());
+            }
+        }
+        for (String key : new String[]{"animation", "sound"}) {
+            JsonValue v = t.get(key);
+            if (v != null && !v.isNull()) {
+                out.add(key + ":" + v);
+            }
+        }
+        return out;
+    }
+
+    /** The replay's next syncs, for a waiting state the follower has no candidates for. */
+    private void dumpNext(int from, int n) {
+        if (outDir == null) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int k = from; k < Math.min(from + n, texts.size()); k++) {
+            sb.append("== sync ").append(k).append('\n').append(lines(texts.get(k)));
+        }
+        try {
+            java.nio.file.Files.write(new java.io.File(outDir, "next.txt").toPath(),
+                sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         } catch (java.io.IOException e) {
             // a debugging aid only
         }
@@ -221,6 +324,7 @@ final class ReplayFollow {
         } finally {
             HeadlessFantasyFootballServer.SYNC_LISTENER = null;
         }
+        attempt.settle();
     }
 
     GameState copy(GameState gs) {
@@ -228,7 +332,32 @@ final class ReplayFollow {
         copy.initFrom(gs.getGame().getRules(), gs.toJsonValue(false, 0));
         copy.setStatus(GameStatus.ACTIVE);
         UtilSkillBehaviours.registerBehaviours(copy.getGame(), server.getDebugLog());
+        copyUnserialized(gs.getGame().getActingPlayer(), copy.getGame().getActingPlayer());
         return copy;
+    }
+
+    /**
+     * ActingPlayer.toJsonValue leaves out strength, dodging, jumping, hasJumped, wasProne, forgone and
+     * more, so the JSON copy alone would not be the same game (a deselect on a copy sent no
+     * actingPlayerSetStrength). The plain fields are copied as they are, without notifying.
+     */
+    private static void copyUnserialized(Object from, Object to) {
+        for (Class<?> c = from.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                int mod = f.getModifiers();
+                Class<?> t = f.getType();
+                if (java.lang.reflect.Modifier.isStatic(mod) || java.lang.reflect.Modifier.isFinal(mod)
+                    || !(t.isPrimitive() || t == String.class || t.isEnum())) {
+                    continue;
+                }
+                try {
+                    f.setAccessible(true);
+                    f.set(to, f.get(from));
+                } catch (IllegalAccessException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        }
     }
 
     static final class Candidate {
@@ -286,6 +415,12 @@ final class ReplayFollow {
                 out.add(new Candidate("receiveChoice", "kick", new ClientCommandReceiveChoice(false), home));
             }
             return out;
+        }
+        if (dialog != null) {
+            dialogCandidates(game, dialog, out);
+            if (!out.isEmpty()) {
+                return out;
+            }
         }
         TurnMode turnMode = game.getTurnMode();
         // StepSetup and bb2025 StepApplyKickoffResult :168-190: players are placed one
@@ -360,7 +495,197 @@ final class ReplayFollow {
             }
             return out;
         }
+        if (turnMode == TurnMode.TOUCHBACK) {
+            // StepTouchback: the ball goes to the chosen player's square (the next sync shows it).
+            for (ModelChange change : next.getModelChanges().getChanges()) {
+                if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_BALL_COORDINATE && change.getValue() != null) {
+                    FieldCoordinate c = (FieldCoordinate) change.getValue();
+                    for (boolean home : new boolean[]{game.isHomePlaying(), !game.isHomePlaying()}) {
+                        out.add(new Candidate("touchback", "touchback " + c,
+                            new com.fumbbl.ffb.net.commands.ClientCommandTouchback(home ? c : c.transform()), home));
+                    }
+                }
+            }
+            return out;
+        }
+        turnCandidates(game, r, out);
         return out;
+    }
+
+    /** The answers a dialog allows; the probes keep the one the replay shows. */
+    private void dialogCandidates(Game game, Object dialog, List<Candidate> out) {
+        boolean[] sides = {game.isHomePlaying(), !game.isHomePlaying()};
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollParameter
+            || dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollPartialReRollParameter
+            || dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollPropertiesParameter) {
+            for (boolean home : sides) {
+                for (int i = 0; i < 3; i++) {
+                    out.add(new Candidate("blockChoice", "block die " + i,
+                        new com.fumbbl.ffb.net.commands.ClientCommandBlockChoice(i), home));
+                }
+                for (com.fumbbl.ffb.ReRollSource source : new com.fumbbl.ffb.ReRollSource[]{
+                    com.fumbbl.ffb.ReRollSources.TEAM_RE_ROLL, com.fumbbl.ffb.ReRollSources.PRO,
+                    com.fumbbl.ffb.ReRollSources.BRAWLER}) {
+                    out.add(new Candidate("blockReRoll", "block re-roll " + source.getName(game),
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseReRoll(com.fumbbl.ffb.ReRolledActions.BLOCK, source), home));
+                }
+            }
+            return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogReRollParameter) {
+            com.fumbbl.ffb.dialog.DialogReRollParameter p = (com.fumbbl.ffb.dialog.DialogReRollParameter) dialog;
+            List<com.fumbbl.ffb.ReRollSource> sources = new ArrayList<>();
+            if (p.isTeamReRollOption()) {
+                sources.add(com.fumbbl.ffb.ReRollSources.TEAM_RE_ROLL);
+            }
+            if (p.isProReRollOption()) {
+                sources.add(com.fumbbl.ffb.ReRollSources.PRO);
+            }
+            if (p.getReRollSkill() != null) {
+                sources.add(p.getReRollSkill().getRerollSource(p.getReRolledAction()));
+            }
+            if (p.getSingleUseReRollSource() != null) {
+                sources.add(p.getSingleUseReRollSource());
+            }
+            sources.add(null);
+            for (boolean home : sides) {
+                for (com.fumbbl.ffb.ReRollSource source : sources) {
+                    out.add(new Candidate("reRoll", "re-roll " + (source != null ? source.getName(game) : "none"),
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseReRoll(p.getReRolledAction(), source), home));
+                }
+            }
+            return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogFollowupChoiceParameter) {
+            for (boolean home : sides) {
+                out.add(new Candidate("followup", "follow up", new com.fumbbl.ffb.net.commands.ClientCommandFollowupChoice(true), home));
+                out.add(new Candidate("followup", "stay", new com.fumbbl.ffb.net.commands.ClientCommandFollowupChoice(false), home));
+            }
+            return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogSkillUseParameter) {
+            com.fumbbl.ffb.dialog.DialogSkillUseParameter p = (com.fumbbl.ffb.dialog.DialogSkillUseParameter) dialog;
+            for (boolean home : sides) {
+                for (boolean use : new boolean[]{true, false}) {
+                    out.add(new Candidate("skillUse", (use ? "use " : "decline ") + p.getSkill().getName(),
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseSkill(p.getSkill(), use, p.getPlayerId(), null, false), home));
+                }
+            }
+            return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogUseApothecaryParameter) {
+            com.fumbbl.ffb.dialog.DialogUseApothecaryParameter p = (com.fumbbl.ffb.dialog.DialogUseApothecaryParameter) dialog;
+            List<com.fumbbl.ffb.ApothecaryType> types = new ArrayList<>();
+            if (p.getApothecaryTypes() != null) {
+                types.addAll(p.getApothecaryTypes());
+            }
+            if (types.isEmpty()) {
+                types.add(com.fumbbl.ffb.ApothecaryType.TEAM);
+            }
+            for (boolean home : sides) {
+                for (com.fumbbl.ffb.ApothecaryType type : types) {
+                    out.add(new Candidate("apothecary", "apothecary " + type,
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseApothecary(p.getPlayerId(), true, type, p.getSeriousInjury()), home));
+                }
+                out.add(new Candidate("apothecary", "no apothecary",
+                    new com.fumbbl.ffb.net.commands.ClientCommandUseApothecary(p.getPlayerId(), false, types.get(0), p.getSeriousInjury()), home));
+            }
+        }
+    }
+
+    /**
+     * A turn: select a player (the next sync names him and his action), move the acting player
+     * (his squares in the coming syncs, every prefix, longest first: a coach may move in several
+     * commands), end his action (deselect), end the turn.
+     */
+    private void turnCandidates(Game game, int r, List<Candidate> out) {
+        boolean home = game.isHomePlaying();
+        ServerCommandModelSync next = syncs.get(r);
+        String selected = null;
+        com.fumbbl.ffb.PlayerAction selectedAction = null;
+        for (ModelChange change : next.getModelChanges().getChanges()) {
+            if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_PLAYER_ID && change.getValue() != null) {
+                selected = (String) change.getValue();
+            }
+            if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_PLAYER_ACTION && change.getValue() != null) {
+                selectedAction = (com.fumbbl.ffb.PlayerAction) change.getValue();
+            }
+        }
+        if (selected != null && selectedAction != null) {
+            out.add(new Candidate("select", "select " + selected + " " + selectedAction.getName(),
+                new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(selected, selectedAction, false), home));
+        }
+        String acting = game.getActingPlayer().getPlayerId();
+        for (ModelChange change : next.getModelChanges().getChanges()) {
+            // A blitz target (StepSelectBlitzTarget CLIENT_TARGET_SELECTED): the next sync's
+            // target selection state names him.
+            if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_TARGET_SELECTION_STATE && change.getValue() != null) {
+                String target = ((com.fumbbl.ffb.model.TargetSelectionState) change.getValue()).getSelectedPlayerId();
+                if (target != null) {
+                    out.add(new Candidate("blitzTarget", "blitz target " + target,
+                        new com.fumbbl.ffb.net.commands.ClientCommandTargetSelected(target), home));
+                }
+            }
+            // A pushback: the next sync puts a player on his new square.
+            if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_PLAYER_COORDINATE && !change.getKey().equals(acting)) {
+                FieldCoordinate c = (FieldCoordinate) change.getValue();
+                for (boolean side : new boolean[]{home, !home}) {
+                    out.add(new Candidate("pushback", "push " + change.getKey() + " to " + c,
+                        new com.fumbbl.ffb.net.commands.ClientCommandPushback(
+                            new com.fumbbl.ffb.Pushback(change.getKey(), side ? c : c.transform())), side));
+                }
+            }
+        }
+        // A block: the coming syncs name the defender (gameSetDefenderId carries him in its key;
+        // Game.setDefenderId notifies (GAME_SET_DEFENDER_ID, id, null)); in a blitz one sync later,
+        // after the action turns into BLITZ.
+        if (acting != null) {
+            for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
+                String defender = null;
+                for (ModelChange change : syncs.get(k).getModelChanges().getChanges()) {
+                    if (change.getChangeId() == ModelChangeId.GAME_SET_DEFENDER_ID) {
+                        defender = change.getKey() != null ? change.getKey() : (String) change.getValue();
+                    }
+                }
+                if (defender != null) {
+                    out.add(new Candidate("block", "block " + defender,
+                        new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, defender, false, false, false, false, false), home));
+                    break;
+                }
+            }
+        }
+        if (acting != null) {
+            List<FieldCoordinate> path = new ArrayList<>();
+            for (int k = r; k < Math.min(r + 40, syncs.size()); k++) {
+                boolean activationChange = false;
+                for (ModelChange change : syncs.get(k).getModelChanges().getChanges()) {
+                    if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_PLAYER_ID) {
+                        activationChange = true;
+                    }
+                    if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_PLAYER_COORDINATE && acting.equals(change.getKey())) {
+                        FieldCoordinate c = (FieldCoordinate) change.getValue();
+                        if (path.isEmpty() || !path.get(path.size() - 1).equals(c)) {
+                            path.add(c);
+                        }
+                    }
+                }
+                if (activationChange) {
+                    break;
+                }
+            }
+            FieldCoordinate from = game.getFieldModel().getPlayerCoordinate(game.getPlayerById(acting));
+            for (int n = path.size(); n >= 1; n--) {
+                FieldCoordinate[] to = new FieldCoordinate[n];
+                for (int i = 0; i < n; i++) {
+                    to[i] = home ? path.get(i) : path.get(i).transform();
+                }
+                out.add(new Candidate("move", "move " + acting + " " + n + " to " + path.get(n - 1),
+                    new com.fumbbl.ffb.net.commands.ClientCommandMove(acting, home ? from : from.transform(), to, null), home));
+            }
+            out.add(new Candidate("deselect", "deselect " + acting,
+                new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(null, null, false), home));
+        }
+        out.add(new Candidate("endTurn", "end turn", new ClientCommandEndTurn(game.getTurnMode(), new HashMap<>()), home));
     }
 
     static String waiting(GameState gs) {
@@ -376,7 +701,10 @@ final class ReplayFollow {
      * The parts of a sync both servers decide: model changes, reports, animation, sound. Player
      * markers are left out: the server sends each coach's marks from its database
      * (GameState.updatePlayerMarkings), not from a step, and the replay client ignores them
-     * (ClientCommandHandlerModelSync.IGNORE_PLAYER_MARKER). {@code null} for a sync with nothing else.
+     * (ClientCommandHandlerModelSync.IGNORE_PLAYER_MARKER). Known drift D2: pushback squares are
+     * left out too -- the newer server sends them once, already selected, after the coach's choice,
+     * where this engine sends them when StepPushback starts; they only show the client its options
+     * (the step checks the choice against its own squares). {@code null} for a sync with nothing else.
      */
     static String text(ServerCommandModelSync sync) {
         JsonObject o = sync.toJsonValue();
@@ -392,8 +720,8 @@ final class ReplayFollow {
                 for (JsonValue mc : v.asObject().get("modelChangeArray").asArray()) {
                     String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
                     if (!"fieldModelAddPlayerMarker".equals(id) && !"fieldModelRemovePlayerMarker".equals(id)
-                        && !leaderMark(id, mc)) {
-                        kept.add(mc);
+                        && !leaderMark(id, mc) && !id.endsWith("PushbackSquare")) {
+                        kept.add(targetSelectionAsSent(id, mc));
                     }
                 }
                 content |= !kept.isEmpty();
@@ -437,6 +765,25 @@ final class ReplayFollow {
     }
 
     /**
+     * FIELD_MODEL_SET_TARGET_SELECTION_STATE carries the FieldModel's TargetSelectionState object
+     * itself, and the server serializes a sync when its send queue gets to it: the replay shows the
+     * state as a later step left it (committed, with playerStateOld; that step sends
+     * targetSelectionCommitted on its own). Those two fields are left out on both sides.
+     */
+    static JsonValue targetSelectionAsSent(String id, JsonValue mc) {
+        if (!"fieldModelSetTargetSelectionState".equals(id)) {
+            return mc;
+        }
+        JsonObject copy = JsonValue.readFrom(mc.toString()).asObject();
+        JsonValue value = copy.get("modelChangeValue");
+        if (value != null && value.isObject()) {
+            value.asObject().remove("targetSelectionStatusIsCommitted");
+            value.asObject().remove("playerStateOld");
+        }
+        return copy;
+    }
+
+    /**
      * Known drift D1: the newer FUMBBL server marks the Leader skill used when the Leader re-roll is
      * not available (seen at the end of a setup and with Master Chef); this engine keeps that in
      * {@code TurnData.leaderState} (bb2025 RollMechanic :441-443) and never marks the skill. No
@@ -460,7 +807,11 @@ final class ReplayFollow {
                     continue;
                 }
                 JsonObject report = r.asObject();
-                if ("coinThrow".equals(report.getString("reportId", ""))) {
+                String reportId = report.getString("reportId", "");
+                if ("blockChoice".equals(reportId)) {
+                    continue; // repeats the blockRoll report's dice (ReportBlockChoice :89), rolls none
+                }
+                if ("coinThrow".equals(reportId)) {
                     JsonValue heads = report.get("coinThrowHeads");
                     if (heads != null && heads.isBoolean()) {
                         out.add(heads.asBoolean() ? 1 : 2);
