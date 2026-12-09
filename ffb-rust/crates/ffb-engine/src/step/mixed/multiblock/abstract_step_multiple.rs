@@ -7,7 +7,7 @@
 /// subclasses _may_ embed and delegate to.  The `HasIdForSingleUseReRoll` Java interface
 /// maps to the `id_for_single_use_re_roll()` method here.
 use std::collections::HashMap;
-use ffb_model::enums::ReRollSource;
+use ffb_model::enums::{ReRollSource, SkillId};
 use ffb_model::model::game::Game;
 use ffb_model::model::property::NamedProperties;
 use ffb_model::prompts::AgentPrompt;
@@ -110,18 +110,12 @@ pub fn re_roll_source_successfully(
 }
 
 /// Java: `AbstractStepModifierMultipleBlock.decideNextStep`'s dialog-showing branch —
-/// `createDialogParameter` + the team/pro/consummate/single-use re-roll availability checks.
+/// `createDialogParameter` + the team/pro/skill/single-use re-roll availability checks.
 ///
 /// Returns `None` when `re_roll_available_against` is empty, or when the acting player has no
-/// re-roll option at all (mirrors Java's `nextStep()` fallback condition) — the caller should
-/// fall through to its own `nextStep`-equivalent in that case. Otherwise returns the prompt to
-/// show, mirroring `DialogReRollForTargetsParameter`'s fields exactly.
-///
-/// Note: `reRollSkill` (Java's `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction())`
-/// mapped to a `Skill`) is always `None` here — no skill in this codebase registers a reroll
-/// source for `DAUNTLESS` besides Blind Rage (handled as an immediate silent auto-reroll inside
-/// the first-run roll loop, before this function ever runs) or for `FOUL_APPEARANCE` (no skill
-/// registers one at all) — a documented simplification, not a fabricated value.
+/// team, pro, skill or single-use re-roll (Java's `nextStep()` condition, :129-130) — the caller
+/// falls through to its own `nextStep`-equivalent then. Otherwise returns the prompt to show,
+/// mirroring `DialogReRollForTargetsParameter`'s fields (the skill is Blind Rage on DAUNTLESS).
 #[allow(clippy::too_many_arguments)]
 pub fn build_reroll_prompt(
     game: &mut Game,
@@ -140,8 +134,17 @@ pub fn build_reroll_prompt(
     let consummate_available = player.has_unused_skill_with_property(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
     let single_use_re_roll_source = UtilServerReRoll::is_single_use_re_roll_available(game, player)
         .then(|| ReRollSource::new("LORD_OF_CHAOS"));
+    // Java `reRollSkill` (:96-98): `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction())`
+    // as its skill. Only Blind Rage registers one (for DAUNTLESS, skill/mixed/special/BlindRage);
+    // its automatic re-roll in the roll loop does not mark it used, so it is still offered here.
+    let re_roll_skill = (re_rolled_action == "DAUNTLESS"
+        && player.has_skill(SkillId::BlindRage)
+        && !player.used_skills.contains(&SkillId::BlindRage))
+        .then_some(SkillId::BlindRage);
 
-    if !team_re_roll_available && !pro_re_roll_available && !consummate_available && single_use_re_roll_source.is_none() {
+    // Java :129-130: no dialog without a team, pro, skill or single-use re-roll (Consummate is
+    // not in the condition, only in the dialog).
+    if !team_re_roll_available && !pro_re_roll_available && re_roll_skill.is_none() && single_use_re_roll_source.is_none() {
         return None;
     }
 
@@ -150,7 +153,6 @@ pub fn build_reroll_prompt(
     //   state.blockTargets, reRolledAction(), state.minimumRolls, state.reRollAvailableAgainst,
     //   state.proReRollAvailable, state.teamReRollAvailable, skill, state.singleUseReRollSource,
     //   state.consummateAvailable)
-    // DEVIATION: `re_roll_skill` stays None, as in the prompt below (see the doc comment).
     let java_re_rolled_action = match re_rolled_action {
         // Java ReRolledAction(Dauntless.class / FoulAppearance.class): named after the skill.
         "DAUNTLESS" => "Dauntless",
@@ -169,7 +171,7 @@ pub fn build_reroll_prompt(
                 pro_re_roll_available,
                 team_re_roll_available,
                 consummate_available,
-                re_roll_skill: None,
+                re_roll_skill,
                 single_use_re_roll_source: single_use_re_roll_source.clone(),
             },
         ),
@@ -185,7 +187,7 @@ pub fn build_reroll_prompt(
         pro_re_roll_available,
         team_re_roll_available,
         consummate_available,
-        re_roll_skill: None,
+        re_roll_skill,
         single_use_re_roll_source,
     })
 }

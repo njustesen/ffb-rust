@@ -468,6 +468,27 @@ mod tests {
         assert_eq!(game.turn_data_home.rerolls, 1, "declined: no TRR spent");
     }
 
+    /// Java AbstractStepModifierMultipleBlock :129-130: no dialog without a team, pro, skill or
+    /// single-use re-roll -- Consummate alone does not count; Blind Rage on DAUNTLESS does (as the
+    /// dialog's skill).
+    #[test]
+    fn the_re_roll_dialog_needs_a_team_pro_skill_or_single_use_re_roll() {
+        use crate::step::mixed::multiblock::abstract_step_multiple::build_reroll_prompt;
+        let targets = vec!["defender".to_string()];
+        let minimums: std::collections::HashMap<String, i32> = [("defender".to_string(), 4)].into();
+
+        let mut game = make_game();
+        add_player(&mut game, true, "attacker", FieldCoordinate::new(5, 5), 3, vec![SkillId::Dauntless, SkillId::ConsummateProfessional]);
+        assert!(build_reroll_prompt(&mut game, "attacker", "DAUNTLESS", &targets, &minimums, &targets).is_none());
+
+        let mut game = make_game();
+        add_player(&mut game, true, "attacker", FieldCoordinate::new(5, 5), 3, vec![SkillId::Dauntless, SkillId::BlindRage]);
+        match build_reroll_prompt(&mut game, "attacker", "DAUNTLESS", &targets, &minimums, &targets) {
+            Some(ffb_model::prompts::AgentPrompt::ReRollForTargets { re_roll_skill, .. }) => assert_eq!(re_roll_skill, Some(SkillId::BlindRage)),
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn blind_rage_auto_reroll_failure_still_removes_target() {
         // Both rolls fail — target is still removed from block_targets per Java's
