@@ -152,6 +152,42 @@ pub fn get_int_attribute(atts: &XmlAttributes, attribute: &str) -> i32 {
     get_int_attribute_or(atts, attribute, 0)
 }
 
+/// Java: `UtilXml.getTimestampAttribute(Attributes, String)` (:217-227): `yyyy-MM-dd'T'HH:mm:ss.SSS`
+/// as epoch millis; `None` when not provided or not in that form (Java's ParseException).
+pub fn get_timestamp_attribute(atts: &XmlAttributes, attribute: &str) -> Option<i64> {
+    let timestamp = get_string_attribute(atts, attribute).filter(|t| !t.is_empty())?;
+    crate::util::java_json::parse_date_millis(&timestamp)
+}
+
+/// The attribute values Java's `UtilXml.addAttribute` overloads (:147-215) write, for an
+/// `XmlWriter` attribute list. Java skips the attribute for a null coordinate or timestamp: `None`.
+pub mod attribute_value {
+    /// `addAttribute(.., String)` (:147-152): `StringTool.print` -- null is "".
+    pub fn string(value: Option<&str>) -> String {
+        value.unwrap_or_default().to_string()
+    }
+    /// `addAttribute(.., int[])` (:195-197): `ArrayTool.join(values, ",")`.
+    pub fn ints(values: &[i32]) -> String {
+        values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+    }
+    /// `addAttribute(.., String[])` (:191-193).
+    pub fn strings(values: &[&str]) -> String {
+        values.join(",")
+    }
+    /// `addAttribute(.., boolean[])` (:199-201).
+    pub fn booleans(values: &[bool]) -> String {
+        values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+    }
+    /// `addAttribute(.., FieldCoordinate)` (:203-208): "x,y".
+    pub fn coordinate(value: Option<crate::types::FieldCoordinate>) -> Option<String> {
+        value.map(|c| ints(&[c.x, c.y]))
+    }
+    /// `addAttribute(.., Date)` (:210-215): `yyyy-MM-dd'T'HH:mm:ss.SSS`.
+    pub fn timestamp(millis: Option<i64>) -> Option<String> {
+        millis.map(crate::util::java_json::format_date_millis)
+    }
+}
+
 /// Java: `UtilXml.getBooleanAttribute(Attributes, String)`.
 pub fn get_boolean_attribute(atts: &XmlAttributes, attribute: &str) -> bool {
     get_string_attribute(atts, attribute)
@@ -202,6 +238,23 @@ mod tests {
         assert_eq!(get_int_attribute(&atts(&[("size", "+7")]), "size"), 7);
         assert_eq!(get_long_attribute(&atts(&[]), "id"), -1);
         assert_eq!(get_long_attribute(&atts(&[("id", "12345678901")]), "id"), 12_345_678_901);
+    }
+
+    /// Java UtilXml.addAttribute overloads (:147-215) and getTimestampAttribute (:217-227).
+    #[test]
+    fn attribute_writers_and_the_timestamp_reader_follow_java() {
+        use attribute_value::*;
+        assert_eq!(ints(&[3, -1, 7]), "3,-1,7");
+        assert_eq!(booleans(&[true, false]), "true,false");
+        assert_eq!(strings(&["a", "b"]), "a,b");
+        assert_eq!(string(None), "");
+        assert_eq!(coordinate(Some(crate::types::FieldCoordinate::new(4, 9))), Some("4,9".to_string()));
+        assert_eq!(coordinate(None), None);
+        let text = timestamp(Some(1_000)).unwrap();
+        assert_eq!(text, "1970-01-01T00:00:01.000");
+        assert_eq!(get_timestamp_attribute(&atts(&[("t", &text)]), "t"), Some(1_000));
+        assert_eq!(get_timestamp_attribute(&atts(&[("t", "yesterday")]), "t"), None);
+        assert_eq!(get_timestamp_attribute(&atts(&[]), "t"), None);
     }
 
     #[test]
