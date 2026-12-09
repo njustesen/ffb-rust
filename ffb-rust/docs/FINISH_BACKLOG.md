@@ -2779,10 +2779,32 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     StepThenIStartedBlastin, ttm StepInitScatterPlayer; mixed ttm StepSwoop; bb2016
     StepApplyKickoffResult, StepCatchScatterThrowIn, StepWizard, pass StepPass / StepMissedPass /
     StepSafeThrow, special StepInitBomb, ttm StepInitScatterPlayer; UtilServerCards.
-- [ ] **R5.10 `gui_check.py` as a gate** (Q4.5): every team (generated setups; today 18 saved
+- [x] **R5.10 `gui_check.py` as a gate** (Q4.5; **closed 12-09 afternoon** but the human
+  two-window game, which is the user's and moves to R8.1): every team (generated setups; today 18 saved
   setups among 541 teams); scenarios for timer, resume, spectator, replay, admin, human v agent;
   the Rust server's command stream compared with the Java server's for the same seeded game.
   Then one human two-window game (user).
+  **(a)** 12-09 night: `--generate-setups` (every team playable), human v agent 2/2, agent v
+  agent 1/1. **(b)** 12-09 afternoon, on a portable MariaDB 11.4 (user OK, `D:/ffb_mariadb`,
+  127.0.0.1:3307 only): `gui_check --scenario spectator | resume | admin | replay | timer`, all
+  PASS on the Rust server -- spectator (a third client by game id, sends nothing), resume (server
+  and clients killed 96 s in; a new server loads the game from the DB, clients rejoin by id, the
+  game ends), admin (`/admin/list` names the game, `/admin/message` reaches both sessions),
+  replay (a finished game replayed by id: replay state, serverReplay batches), timer (`/option
+  turntime 1`; gameSetTimeoutPossible true sent once a turn passes a second). AiMain gains
+  `-gameId`, `-spectator`, `-replay`, `-talk`, `-nosound`. The first DB runs found and fixed:
+  the pool ignored db.user / db.password; `useMysqlDialect` was true for "mariadb" (init-db
+  wrote HSQLDB DDL); StepInitSelecting / StepSpectators never asked for their queueDbUpdate (no
+  save between creation and the end of a game); every DB write now goes through Java's
+  DbUpdater. **Java comparison:** the unmodified Java server (`ffb-server.zip` of the in-repo
+  build) on the same MariaDB (own DB `ffbjava`), `gui_check --java-server`; both servers' DebugLogs
+  at DEBUG compared by `scripts/server_stream_compare.py` (per command / model-change / report
+  kind, the non-null keys). Fixed from it: an ordinary block's dice decoration carried
+  blockKind BLOCK (Java null); a new acting player was sent with six reset flags (Java's
+  setPlayerId resets silently). With the Java game and the Java-recorded fixtures as Java's side,
+  what is left only on Rust's side is nine kinds Java defines with the same keys that its one game
+  did not roll. Found on the Java server too: SD-001 (JAVA_DEFECTS.md) -- the standalone init-db
+  BLOB is too small for a full game's state; both servers' saves fail from mid second half.
 
 ## R6 — Rules-level replay parity
 
