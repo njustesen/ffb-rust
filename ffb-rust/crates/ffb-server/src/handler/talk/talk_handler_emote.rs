@@ -46,7 +46,7 @@ impl TalkHandlerEmote {
 
     /// Java: `ChatCommand.fromCommand(command)` + the `switch (chatCommand)` dispatch —
     /// maps the command string to its associated spectator `SoundId`.
-    fn sound_for_command(command: &str) -> Option<SoundId> {
+    pub(crate) fn sound_for_command(command: &str) -> Option<SoundId> {
         match command {
             "/aah" => Some(SoundId::SPEC_AAH),
             "/boo" => Some(SoundId::SPEC_BOO),

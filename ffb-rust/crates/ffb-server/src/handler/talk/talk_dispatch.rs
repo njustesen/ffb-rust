@@ -388,6 +388,24 @@ mod tests {
         (handled, ctx.sent)
     }
 
+    /// TalkHandler.playSoundAfterCooldown (:169-172): a SERVER_SPECTATOR_COOLDOWN that is not a
+    /// number throws in `Long.parseLong`; TalkHandler.handle catches it and the emote is chat.
+    #[test]
+    fn an_unparsable_spectator_cooldown_makes_the_emote_chat() {
+        let (sm, mut game) = fixture();
+        let mut cooldowns = HashMap::new();
+        let mut properties = HashMap::new();
+        properties.insert(ffb_engine::i_server_property::IServerProperty::SERVER_SPECTATOR_COOLDOWN.to_string(), " 5".to_string());
+        let mut ctx = TalkContext {
+            session_manager: &sm, game_id: 7, session: 3, game: &mut game, server_test_mode: false,
+            spectator_cooldown_ms: None, spectator_cooldown_time: &mut cooldowns, active_games: vec![],
+            now_millis: 0, sent: vec![], sync: false, rng: None, reset_step_stack: false,
+            properties: std::sync::Arc::new(properties), failure: None,
+        };
+        assert_eq!(handle_talk(&handlers(), &mut ctx, "/cheer"), None, "Long.parseLong(\" 5\") throws: chat");
+        assert!(ctx.sent.is_empty());
+    }
+
     /// TalkHandlerRedeploy (:14): TEST_SERVER and DEV; on a server not in test mode it is chat,
     /// and on a test server without the redeploy properties Java's RedeployHandler throws
     /// (the handler fails, the talk is chat) -- the process does not exit.
@@ -865,6 +883,20 @@ impl TalkCommand for Emote {
     fn base(&self) -> &TalkHandler { self.inner.base() }
     fn run(&self, ctx: &mut TalkContext<'_>, commands: &[String]) -> Result<(), String> {
         let coach = ctx.session_manager.get_coach_for_session(ctx.session).map(str::to_string);
+        // Java TalkHandler.playSoundAfterCooldown (:169-172): with a coach and a sound, a provided
+        // SERVER_SPECTATOR_COOLDOWN goes through `Long.parseLong` (untrimmed); one that is not a
+        // number throws -- TalkHandler.handle catches it and the talk is chat.
+        let has_sound = commands.first().and_then(|c| super::talk_handler_emote::TalkHandlerEmote::sound_for_command(c)).is_some();
+        if coach.is_some() && has_sound {
+            if let Some(raw) = ctx.properties
+                .get(ffb_engine::i_server_property::IServerProperty::SERVER_SPECTATOR_COOLDOWN)
+                .filter(|v| !v.is_empty())
+            {
+                if raw.parse::<i64>().is_err() {
+                    return Err(format!("NumberFormatException: For input string: \"{raw}\""));
+                }
+            }
+        }
         let last = coach.as_ref().and_then(|c| ctx.spectator_cooldown_time.get(c)).copied().unwrap_or(0);
         if let Some((sound, new_cooldown)) =
             self.inner.handle(coach.as_deref(), commands, last, ctx.spectator_cooldown_ms, ctx.now_millis)

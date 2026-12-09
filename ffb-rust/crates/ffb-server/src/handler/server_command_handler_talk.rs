@@ -147,7 +147,7 @@ impl ServerCommandHandlerTalk {
         let spectator_cooldown_ms = gc
             .property(ffb_engine::i_server_property::IServerProperty::SERVER_SPECTATOR_COOLDOWN)
             .filter(|v| !v.is_empty())
-            .and_then(|v| v.trim().parse::<i64>().ok());
+            .and_then(|v| v.parse::<i64>().ok());
         // Sends a handler made before it failed (Java sent them at once; the talk is then chat).
         let mut pending: Vec<TalkSend> = Vec::new();
         // Java's GameState has its DiceRoller (over the server's Fortuna) from creation on, so

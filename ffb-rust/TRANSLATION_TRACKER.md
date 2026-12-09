@@ -1753,7 +1753,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/handler/talk/TalkHandlerBoxLive.java` | `ffb-server` | `src/handler/talk/talk_handler_box_live.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerBoxTest.java` | `ffb-server` | `src/handler/talk/talk_handler_box_test.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerCard.java` | `ffb-server` | `src/handler/talk/talk_handler_card.rs` | ✓ |  |
-| `server/handler/talk/TalkHandlerEmote.java` | `ffb-server` | `src/handler/talk/talk_handler_emote.rs` | ~ |  |
+| `server/handler/talk/TalkHandlerEmote.java` | `ffb-server` | `src/handler/talk/talk_handler_emote.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerGameId.java` | `ffb-server` | `src/handler/talk/talk_handler_game_id.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerGames.java` | `ffb-server` | `src/handler/talk/talk_handler_games.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerInjury.java` | `ffb-server` | `src/handler/talk/talk_handler_injury.rs` | ✓ |  |
