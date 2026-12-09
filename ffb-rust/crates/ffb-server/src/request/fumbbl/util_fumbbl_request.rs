@@ -81,16 +81,26 @@ fn log_without_game(client: &dyn HttpClient, flag: &str, text: &str) {
 }
 
 /// 1:1-behavior translation of `com.fumbbl.ffb.server.util.UtilServerHttpClient.fetchPage`:
-/// issues a blocking GET and returns the response body, or an error message on any
-/// non-2xx status / transport failure. This is the runtime `HttpClient` used by the server;
+/// issues a blocking GET and returns the response body whatever its status, or an error message
+/// on a transport failure. (Java also sends `Accept-Encoding: gzip`; reqwest is built without its
+/// gzip feature here, so the answer arrives uncompressed -- the same text.) This is the runtime
+/// `HttpClient` used by the server;
 /// tests use `MockHttpClient` (below) instead so the test suite never makes a live network call.
 pub struct ReqwestHttpClient {
     client: reqwest::blocking::Client,
 }
 
 impl ReqwestHttpClient {
+    /// Java `UtilServerHttpClient.CONNECTION_TIMEOUT` (:30): 10 s to connect.
+    pub const CONNECTION_TIMEOUT_MS: u64 = 10_000;
+
+    /// Java `getHttpClientBuilder` (:126-133): a 10 s connect timeout, redirects followed.
     pub fn new() -> Self {
-        Self { client: reqwest::blocking::Client::new() }
+        let client = reqwest::blocking::Client::builder()
+            .connect_timeout(std::time::Duration::from_millis(Self::CONNECTION_TIMEOUT_MS))
+            .build()
+            .unwrap_or_else(|_| reqwest::blocking::Client::new());
+        Self { client }
     }
 }
 
@@ -101,10 +111,9 @@ impl Default for ReqwestHttpClient {
 }
 
 impl ReqwestHttpClient {
+    /// Java `EntityUtils.toString(response.getEntity(), UTF-8)`: the body whatever the status
+    /// (an error page is parsed like any answer; only a transport failure is an IOException).
     fn read_body(response: reqwest::blocking::Response, url: &str) -> Result<String, String> {
-        if !response.status().is_success() {
-            return Err(format!("request to {url} failed with status {}", response.status()));
-        }
         response
             .text()
             .map_err(|e| format!("failed to read response body from {url}: {e}"))
@@ -118,12 +127,7 @@ impl HttpClient for ReqwestHttpClient {
             .get(url)
             .send()
             .map_err(|e| format!("failed to fetch {url}: {e}"))?;
-        if !response.status().is_success() {
-            return Err(format!("fetch {url} failed with status {}", response.status()));
-        }
-        response
-            .text()
-            .map_err(|e| format!("failed to read response body from {url}: {e}"))
+        Self::read_body(response, url)
     }
 
     fn load_file(&self, url: &str) -> Result<String, String> {
@@ -133,9 +137,6 @@ impl HttpClient for ReqwestHttpClient {
             .header("Accept-Encoding", "gzip")
             .send()
             .map_err(|e| format!("failed to fetch {url}: {e}"))?;
-        if !response.status().is_success() {
-            return Err(format!("fetch {url} failed with status {}", response.status()));
-        }
         let content_disposition = response
             .headers()
             .get("Content-Disposition")
