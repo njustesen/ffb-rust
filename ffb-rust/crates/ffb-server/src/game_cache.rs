@@ -562,22 +562,58 @@ impl GameCache {
             return Ok(());
         }
         let mut conn = db_connection_manager.open_db_connection().await?;
-        let info_param = Self::games_info_update_parameter(game);
-        DbGamesInfoUpdate::new().execute(&mut conn, &info_param).await?;
+        let statements = async {
+            let info_param = Self::games_info_update_parameter(game);
+            DbGamesInfoUpdate::new().execute(&mut conn, &info_param).await?;
 
-        if with_serialization {
-            let mut ser_param = DbGamesSerializedUpdateParameter::new(game.id as i64);
-            ser_param.json_length = game_state_json.as_ref().map(|j| j.to_string().chars().count()).unwrap_or(0);
-            ser_param.data = crate::util::util_json_gzip::gzip(game_state_json.as_ref()).unwrap_or_default();
-            // Java DbGamesSerializedUpdate.fillDbStatement :60-68, at TRACE.
-            db_connection_manager.log(ffb_engine::i_server_log_level::IServerLogLevel::TRACE, ser_param.id, || {
-                Self::serialized_update_line(ser_param.data.len() as i64, ser_param.json_length as i64)
-            });
-            DbGamesSerializedUpdate::new().execute(&mut conn, &ser_param).await?;
+            if with_serialization {
+                let mut ser_param = DbGamesSerializedUpdateParameter::new(game.id as i64);
+                ser_param.json_length = game_state_json.as_ref().map(|j| j.to_string().chars().count()).unwrap_or(0);
+                ser_param.data = crate::util::util_json_gzip::gzip(game_state_json.as_ref()).unwrap_or_default();
+                // Java DbGamesSerializedUpdate.fillDbStatement :60-68, at TRACE.
+                db_connection_manager.log(ffb_engine::i_server_log_level::IServerLogLevel::TRACE, ser_param.id, || {
+                    Self::serialized_update_line(ser_param.data.len() as i64, ser_param.json_length as i64)
+                });
+                DbGamesSerializedUpdate::new().execute(&mut conn, &ser_param).await?;
+            }
+            Ok::<(), DbError>(())
+        }.await;
+        Self::finish_db_transaction(db_connection_manager, conn, statements).await
+    }
+
+    /// Java DbTransaction.executeUpdate (:44-78) after its statements: all went through -> commit;
+    /// a statement failed -> the exception and "*** DbTransaction Content ***" at ERROR (without a
+    /// game id), then rollback; a failed commit / rollback is logged too. Java's per-statement
+    /// lines print the JDBC driver's `PreparedStatement.toString()`, which has no counterpart.
+    pub(crate) async fn finish_db_transaction(
+        db_connection_manager: &DbConnectionManager,
+        mut conn: mysql_async::Conn,
+        statements: Result<(), DbError>,
+    ) -> Result<(), DbError> {
+        use ffb_engine::i_server_log_level::IServerLogLevel;
+        use mysql_async::prelude::Queryable;
+        let log_error = |text: &str| match &db_connection_manager.debug_log {
+            Some(log) => log.log_with_out_game_id(IServerLogLevel::ERROR, text),
+            None => log::error!("{text}"),
+        };
+        match statements {
+            Ok(()) => {
+                if let Err(e) = db_connection_manager.close_db_connection(conn).await {
+                    log_error(&e.to_string());
+                    return Err(e);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                log_error(&e.to_string());
+                log_error("*** DbTransaction Content ***");
+                if let Err(rollback) = conn.query_drop("ROLLBACK").await {
+                    log_error(&rollback.to_string());
+                }
+                let _ = conn.disconnect().await;
+                Err(e)
+            }
         }
-
-        db_connection_manager.close_db_connection(conn).await?;
-        Ok(())
     }
 
     /// Java DbGamesSerializedUpdate.fillDbStatement's TRACE text (:62-66): the blob size, its

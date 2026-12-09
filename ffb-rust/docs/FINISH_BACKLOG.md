@@ -1713,8 +1713,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     and the 68 CLIENT_ ids any step takes do not overlap (scratch script over the Java tree), the
     only internal command a step takes is FUMBBL_GAME_CREATED (StepInitStartGame, routed by
     `handle_fumbbl_game_created`), and the coach's last ping is stamped as handleByGameState does
-    (factory :883). Still open: d2, d5 Join without a DB, LoadTeam skeleton (+ FumbblGameChecked
-    inflation), f1a, ReportSkillRoll base, UtilXml, f2 S3, f3 client.
+    (factory :883). **d2 closed:** the games-info insert + serialized blob have their caller
+    (`create_game_state_persisted`); the inline update instead of the DbUpdater thread stays (R5.4f
+    decision); a failed statement now logs the exception + "*** DbTransaction Content ***" at
+    ERROR and rolls back, as DbTransaction.executeUpdate :44-78 (before: unlogged, the open
+    transaction went back to the pool) -- no unit test: building a `Conn` needs a DB, which no
+    workspace test has. **d5 closed as an extra:** with a DB the join checks the password as Java;
+    without one (Java standalone always has a DB) it approves (user 12-08: Java's behaviour plus
+    extras). Still open: LoadTeam skeleton (+ FumbblGameChecked inflation), f1a, ReportSkillRoll
+    base, UtilXml, f2 S3, f3 client.
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping
