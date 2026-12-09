@@ -158,6 +158,11 @@ pub struct Game {
     /// state: never hashed, not in the game's JSON.
     #[serde(skip)]
     pub server_sounds: Vec<crate::model::SoundId>,
+    /// Java `gameState.updatePlayerMarkings()` (InjuryResult :172 on a serious injury, the
+    /// PrayerHandler of a player-changing prayer, ServerCommunication.sendAddPlayer): the server
+    /// re-applies each session's automatic player markings after the command. Not game state.
+    #[serde(skip)]
+    pub player_markings_update_pending: bool,
     /// Java `server.getMode() == ServerMode.FUMBBL`, as the steps read it (StepInitStartGame
     /// :94). The server sets it before it hands the engine a command; false everywhere else.
     /// Not game state: never hashed, not in the game's JSON.
@@ -327,6 +332,7 @@ impl Game {
             step_animation: None,
             fumbbl_update_pending: false,
             server_sounds: Vec::new(),
+            player_markings_update_pending: false,
             fumbbl_mode: false,
             fumbbl_create_pending: false,
             remove_name_mapping_pending: false,

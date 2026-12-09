@@ -8,6 +8,22 @@ use ffb_model::model::game::Game;
 use ffb_model::util::rng::GameRng;
 use crate::prayer_state::PrayerState;
 
+/// Java PrayerHandler (:51-54, :63-66, :80-83): after the effect of a prayer whose
+/// `isChangingPlayer()` (handled, a selection applied, or removed),
+/// `gameState.updatePlayerMarkings()` -- the server's part, raised on the game.
+pub fn update_player_markings_if_changing(game: &mut Game, prayer_name: &str) {
+    let changing = match game.rules {
+        ffb_model::enums::Rules::Bb2020 => ffb_model::inducement::bb2020::prayer::Prayer::for_enum_name(prayer_name)
+            .is_some_and(|p| p.is_changing_player()),
+        ffb_model::enums::Rules::Bb2016 => false,
+        _ => ffb_model::inducement::bb2025::prayer::Prayer::for_enum_name(prayer_name)
+            .is_some_and(|p| p.is_changing_player()),
+    };
+    if changing {
+        game.player_markings_update_pending = true;
+    }
+}
+
 pub trait PrayerHandler: Send + Sync {
     /// Java: handledPrayer() — the prayer this handler is responsible for (by name).
     fn handled_prayer_name(&self) -> &'static str;

@@ -53,6 +53,35 @@ pub fn take_fumbbl_update(game_state: &mut GameState) -> Option<FumbblUpdate> {
     })
 }
 
+/// Java `GameState.updatePlayerMarkings()` (:617-630), asked by the engine (a serious injury, a
+/// player-changing prayer) or by `sendAddPlayer`: for every session of the game with an
+/// AutoMarkingConfig, `InternalServerCommandApplyAutomatedPlayerMarkings(config, gameId)` on the
+/// command queue with that session. Takes (and clears) the game's flag.
+pub fn queue_player_markings_update(
+    game_state: &mut GameState,
+    session_manager: &Mutex<SessionManager>,
+    dispatch_tx: &tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
+) -> usize {
+    let game_id = game_state.get_id();
+    let Some(game) = game_state.get_game_mut() else { return 0 };
+    if !std::mem::take(&mut game.player_markings_update_pending) {
+        return 0;
+    }
+    let sm = session_manager.lock().unwrap();
+    let mut queued = 0;
+    for session in sm.get_sessions_for_game_id(game_id) {
+        if let Some(config) = sm.get_auto_marking(session) {
+            use crate::net::commands::internal_server_command_apply_automated_player_markings::InternalServerCommandApplyAutomatedPlayerMarkings;
+            let _ = dispatch_tx.send(crate::model::received_command::ReceivedCommand::new_internal(
+                crate::net::commands::any_internal_server_command::AnyInternalServerCommand::ApplyAutomatedPlayerMarkings(
+                    InternalServerCommandApplyAutomatedPlayerMarkings::new(config.clone(), game_id)),
+                session));
+            queued += 1;
+        }
+    }
+    queued
+}
+
 /// Takes (and clears) StepInitStartGame's request for FumbblRequestCreateGamestate (Java :98);
 /// the game id when it was raised.
 pub fn take_fumbbl_create(game_state: &mut GameState) -> Option<i64> {
@@ -800,6 +829,10 @@ fn send_one_added_player(
     }
     log_sent(game_state, &text);
     client_add_player(before, home, player, state, &result);
+    // Java sendAddPlayer :577: `gameState.updatePlayerMarkings()`.
+    if let Some(game) = game_state.get_game_mut() {
+        game.player_markings_update_pending = true;
+    }
 }
 
 /// Java `ClientCommandHandlerAddPlayer.handleNetCommand` on the clients' game: a new player is
@@ -1187,6 +1220,31 @@ mod tests {
         send_zap_changes(&mut gs, &mut before, &back, &sm);
         let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("sent")).unwrap();
         assert_eq!(sent["netCommandId"], json!("serverUnzapPlayer"));
+    }
+
+    #[test]
+    fn player_markings_update_queues_apply_for_sessions_with_auto_marking() {
+        // Java GameState.updatePlayerMarkings (:617-630): ApplyAutomatedPlayerMarkings for each
+        // session of the game that has an AutoMarkingConfig, none for the others; asked once.
+        use ffb_model::model::ClientMode;
+        let mut gs = GameState::new(9);
+        gs.start_game(ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        let mut sm = SessionManager::new();
+        let (tx1, _rx1) = tokio::sync::mpsc::unbounded_channel();
+        let (tx2, _rx2) = tokio::sync::mpsc::unbounded_channel();
+        sm.add_session(1, 9, "Home".into(), ClientMode::PLAYER, true, vec![], tx1);
+        sm.add_session(2, 9, "Away".into(), ClientMode::PLAYER, false, vec![], tx2);
+        sm.add_auto_marking(1, ffb_engine::marking::auto_marking_config::AutoMarkingConfig::new());
+        let sm = Mutex::new(sm);
+        let (dispatch_tx, mut dispatch_rx) = tokio::sync::mpsc::unbounded_channel();
+        assert_eq!(queue_player_markings_update(&mut gs, &sm, &dispatch_tx), 0, "not asked");
+        gs.get_game_mut().unwrap().player_markings_update_pending = true;
+        assert_eq!(queue_player_markings_update(&mut gs, &sm, &dispatch_tx), 1);
+        let queued = dispatch_rx.try_recv().unwrap();
+        assert_eq!(queued.session_id, 1);
+        assert_eq!(queue_player_markings_update(&mut gs, &sm, &dispatch_tx), 0, "taken once");
     }
 
     #[test]

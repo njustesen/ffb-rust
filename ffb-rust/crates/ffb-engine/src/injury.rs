@@ -569,6 +569,11 @@ impl InjuryResult {
                 injury: Some(suffered),
             });
         }
+        // Java InjuryResult.applyTo :171-173: a serious injury -> gameState.updatePlayerMarkings()
+        // (the server's part, raised on the game).
+        if ctx.suffered_injury.is_some_and(|s| s.base() == ffb_model::enums::PS_SERIOUS_INJURY) {
+            game.player_markings_update_pending = true;
+        }
     }
 
     /// The first half of Java `InjuryResult.applyTo`: the secret-weapon flag and the defender's
@@ -1399,6 +1404,24 @@ mod tests {
         assert_eq!(game2.game_result.home.rip_suffered, 0);
         assert!(game2.field_model.bloodspots.is_empty());
         assert_eq!(game2.game_result.home.player_results["h1"].serious_injury, Some(SeriousInjuryKind::Dead));
+    }
+
+    /// Java InjuryResult.applyTo :171-173: a serious injury asks the server to update the player
+    /// markings; a RIP does not.
+    #[test]
+    fn a_serious_injury_asks_for_the_player_markings_update() {
+        let mut game = make_game_with_players(&["h1"], &["a1"]);
+        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
+        let mut ir = make_ir_with_state("h1", PlayerState::new(PS_RIP));
+        ir.injury_context.suffered_injury = Some(PlayerState::new(PS_RIP));
+        ir.apply_to(&mut game);
+        assert!(!game.player_markings_update_pending);
+        let mut game = make_game_with_players(&["h1"], &["a1"]);
+        game.field_model.set_player_state("h1", PlayerState::new(PS_STANDING));
+        let mut ir = make_ir_with_state("h1", PlayerState::new(ffb_model::enums::PS_SERIOUS_INJURY));
+        ir.injury_context.suffered_injury = Some(PlayerState::new(ffb_model::enums::PS_SERIOUS_INJURY));
+        ir.apply_to(&mut game);
+        assert!(game.player_markings_update_pending);
     }
 
     /// apply_to does NOT override a worse existing state with a less severe one.

@@ -1168,6 +1168,9 @@ impl ServerCommandHandlerFactory {
     /// mode), StepEndGame's tail (:50-65).
     fn after_engine_command(&self, gs: &mut crate::game_state::GameState) {
         crate::util::server_game_sync::sync_game(gs, &self.session_manager);
+        // Java GameState.updatePlayerMarkings, asked during the command.
+        crate::util::server_game_sync::queue_player_markings_update(
+            gs, &self.session_manager, &self.communication_handle.sender());
         crate::util::server_game_sync::after_start_name_mapping(gs, &self.game_cache);
         if let Some(update) = crate::util::server_game_sync::take_fumbbl_update(gs) {
             // Java StepEndTurn.updateFumbblGame: in FUMBBL mode, onto the request processor.

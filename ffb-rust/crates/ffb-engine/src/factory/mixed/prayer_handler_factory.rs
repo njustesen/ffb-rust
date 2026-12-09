@@ -136,6 +136,8 @@ impl PrayerHandlerFactory {
                 handler.remove_effect(&mut prayer_state, game, &team_id);
             }
             game.prayer_state = prayer_state;
+            // Java PrayerHandler.removeEffect :80-83.
+            crate::inducements::mixed::prayers::prayer_handler::update_player_markings_if_changing(game, &prayer_name);
         }
     }
 
@@ -183,6 +185,8 @@ impl PrayerHandlerFactory {
                     handler.remove_effect(&mut prayer_state, game, &team_id);
                 }
                 game.prayer_state = prayer_state;
+                // Java PrayerHandler.removeEffect :80-83.
+                crate::inducements::mixed::prayers::prayer_handler::update_player_markings_if_changing(game, &name);
                 use ffb_model::report::mixed::report_prayer_end::ReportPrayerEnd;
                 // Java serialises the Prayer enum by `getName()` ("Bad Habits"), not the constant.
                 let display = prayer_display_name_by_name(game.rules, &name).unwrap_or(name.clone());

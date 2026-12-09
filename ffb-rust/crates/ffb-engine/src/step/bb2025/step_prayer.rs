@@ -160,6 +160,8 @@ impl StepPrayer {
                     let applied = h.init_effect(&mut prayer_state, game, rng, &team_id);
                     game.prayer_state = prayer_state;
                     if applied {
+                        // Java PrayerHandler :51-54.
+                        crate::inducements::mixed::prayers::prayer_handler::update_player_markings_if_changing(game, prayer_name);
                         StepOutcome::next()
                     } else if let Some((player_id, skills)) = h.skill_dialog(game) {
                         // Java: `UtilServerDialog.showDialog(gameState, new DialogSelectSkillParameter(
@@ -198,6 +200,8 @@ impl StepPrayer {
                     None => h.apply_selection(&mut prayer_state, game, &player_id),
                 }
                 game.prayer_state = prayer_state;
+                // Java PrayerHandler :63-66.
+                crate::inducements::mixed::prayers::prayer_handler::update_player_markings_if_changing(game, h.handled_prayer_name());
             }
             StepOutcome::next()
         }
