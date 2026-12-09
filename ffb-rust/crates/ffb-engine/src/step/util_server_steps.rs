@@ -343,7 +343,12 @@ pub fn change_acting_player(game: &mut Game, player_id: &str, action: PlayerActi
         // Java UtilActingPlayer.changeActingPlayer (`if (changed)` block): resets transient
         // BLOCKED/MOVING states whenever the acting player changes. A block declared then cancelled
         // (e.g. failed Bone Head) leaves the defender BLOCKED until this runs (human seed 16 i=11).
-        reset_blocked_and_moving_players(game);
+        // Only `if (changed)` (UtilActingPlayer :89-109): a same-player action change - StepInitBlocking's
+        // BLITZ_MOVE -> BLITZ, after it set the defender BLOCKED - keeps the defender BLOCKED (FUMBBL
+        // replay tape 1897800 cmd 97).
+        if changed {
+            reset_blocked_and_moving_players(game);
+        }
     }
 }
 
@@ -776,6 +781,19 @@ mod tests {
         assert_eq!(game.field_model.player_state("mov").unwrap().base(), PS_STANDING, "stray MOVING → STANDING");
         assert_eq!(game.field_model.player_state("thr").unwrap().base(), PS_MOVING, "thrower MOVING preserved");
         assert_eq!(game.field_model.player_state("act").unwrap().base(), PS_MOVING, "acting-player MOVING preserved");
+    }
+
+    /// Java UtilActingPlayer.changeActingPlayer resets BLOCKED players only `if (changed)`
+    /// (:89-109); the same player switching BLITZ_MOVE -> BLITZ (StepInitBlocking :236-239, after
+    /// the defender went BLOCKED) leaves the defender BLOCKED.
+    #[test]
+    fn a_same_player_action_change_keeps_the_defender_blocked() {
+        use ffb_model::enums::{PS_BLOCKED, PlayerState};
+        let mut game = make_game();
+        game.acting_player.set_player("home_01".into(), PlayerAction::BlitzMove);
+        game.field_model.set_player_state("def", PlayerState::new(PS_BLOCKED));
+        change_player_action(&mut game, "home_01", PlayerAction::Blitz, false);
+        assert_eq!(game.field_model.player_state("def").unwrap().base(), PS_BLOCKED);
     }
 
     /// Java puts `setPlayer` / `setOldPlayerState` / `setStandingUp` / the MOVING write inside
