@@ -139,6 +139,12 @@ public final class TapeReplay {
                 return "DIVERGED " + dir + ": before " + what + ": " + dice.divergence;
             }
             String hash = ParityRunner.stateHash(game);
+            // FFB_TAPE_DUMP_AT=<n>: the state string before command n (tape_replay has the same).
+            String dumpAt = System.getenv("FFB_TAPE_DUMP_AT");
+            if (dumpAt != null && dumpAt.trim().equals(String.valueOf(commands))) {
+                Files.write(new File(dir, "java_state_" + commands + ".txt").toPath(),
+                    ParityRunner.stateString(game).getBytes(StandardCharsets.UTF_8));
+            }
             String expectedHash = entry.get("hash").asString();
             long expectedDice = entry.get("dice").asLong() - diceAtInit;
             if (!hash.equals(expectedHash) || dice.served != expectedDice) {

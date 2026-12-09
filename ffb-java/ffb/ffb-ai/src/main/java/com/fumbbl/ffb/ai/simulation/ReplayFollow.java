@@ -84,6 +84,48 @@ final class ReplayFollow {
 
     int markerSyncs;
 
+    /**
+     * The tape of the followed part (the R6.1a format: commands.jsonl with the state hash and dice
+     * count before each command, dice.tape with every die the real runs were served), written to
+     * outDir when the follow ends. It ends before the first decision that is no client command
+     * (a setup loaded from the database).
+     */
+    final List<String> tapeCommands = new ArrayList<>();
+    final StringBuilder tapeDice = new StringBuilder();
+    long diceServed;
+    boolean tapeEnded;
+    String tapeEndHash;
+    long tapeEndDice;
+
+    private void endTape(String hash, long dice) {
+        tapeEnded = true;
+        tapeEndHash = hash;
+        tapeEndDice = dice;
+    }
+
+    void writeTape() {
+        if (outDir == null || gameState == null) {
+            return;
+        }
+        String hash = tapeEnded ? tapeEndHash : com.fumbbl.ffb.ai.parity.ParityRunner.stateHash(gameState.getGame());
+        long dice = tapeEnded ? tapeEndDice : diceServed;
+        JsonObject end = new JsonObject();
+        end.add("end", true);
+        end.add("hash", hash);
+        end.add("dice", dice);
+        StringBuilder sb = new StringBuilder();
+        tapeCommands.forEach(l -> sb.append(l).append('\n'));
+        sb.append(end).append('\n');
+        try {
+            java.nio.file.Files.write(new java.io.File(outDir, "commands.jsonl").toPath(),
+                sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            java.nio.file.Files.write(new java.io.File(outDir, "dice.tape").toPath(),
+                tapeDice.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** The second round's retries for the decision at hand: candidate and its dice alternatives. */
     final StringBuilder retryLog = new StringBuilder();
 
@@ -224,8 +266,15 @@ final class ReplayFollow {
             lastPos = k * 1000 + i;
             int v = (Integer) dice.get(k).get(i)[1];
             log.add(method + " d" + sides + "=" + v + " @" + k + "." + dice.get(k).get(i)[0]);
+            if (record) {
+                tapeDice.append(sides).append(' ').append(v).append('\n');
+                diceServed++;
+            }
             return v;
         }
+
+        /** A real run: the dice it is served go on the tape. */
+        boolean record;
 
         String lastMethod;
         int lastPos = -1;
@@ -340,14 +389,23 @@ final class ReplayFollow {
     /** The attempt the kick-off is started under: its first sync is the replay's coin-choice sync. */
     Attempt begin() {
         real = new Attempt(0);
+        real.record = true;
         server.getFortuna().setDelegate(real);
         HeadlessFantasyFootballServer.SYNC_LISTENER = real::onSync;
         return real;
     }
 
-    /** Follow from the started game until the replay ends or a cause stops it. */
+    /** Follow from the started game until the replay ends or a cause stops it; write the tape. */
     String follow(GameState started) {
         gameState = started;
+        try {
+            return followSteps();
+        } finally {
+            writeTape();
+        }
+    }
+
+    private String followSteps() {
         while (true) {
             if (real.stop != null) {
                 return "STOP sync " + real.r + ": " + real.stop;
@@ -428,8 +486,32 @@ final class ReplayFollow {
             Attempt next = new Attempt(real);
             next.allowPartial = partial;
             next.forced.putAll(pickForced);
+            next.record = true;
             real = next;
+            String hashBefore = com.fumbbl.ffb.ai.parity.ParityRunner.stateHash(gameState.getGame());
+            long diceBefore = diceServed;
+            int tapeDiceBefore = tapeDice.length();
+            if (!tapeEnded) {
+                if (pick.command == null) {
+                    endTape(hashBefore, diceBefore);
+                } else {
+                    JsonObject line = new JsonObject();
+                    line.add("cmd", pick.command.toJsonValue());
+                    line.add("dice", diceBefore);
+                    line.add("hash", hashBefore);
+                    line.add("home", pick.home);
+                    line.add("n", tapeCommands.size());
+                    tapeCommands.add(line.toString());
+                }
+            }
             run(gameState, real, pick);
+            if (real.stop != null && !tapeEnded) {
+                // the tape ends before the command that failed for real
+                tapeCommands.remove(tapeCommands.size() - 1);
+                tapeDice.setLength(tapeDiceBefore);
+                diceServed = diceBefore;
+                endTape(hashBefore, diceBefore);
+            }
             if (real.stop != null) {
                 dump("real", real);
                 return "STOP sync " + before + " after " + pick.label + " (partial " + partial + ", forced "
@@ -680,15 +762,16 @@ final class ReplayFollow {
         List<Candidate> out = new ArrayList<>();
         Object dialog = game.getDialogParameter();
         ServerCommandModelSync next = syncs.get(r);
+        boolean owner = dialog != null && dialogOwnerIsHome(game, dialog);
         if (dialog instanceof DialogCoinChoiceParameter) {
-            for (boolean home : new boolean[]{false, true}) {
+            for (boolean home : new boolean[]{owner, !owner}) {
                 out.add(new Candidate("coinChoice", "heads", new ClientCommandCoinChoice(true), home));
                 out.add(new Candidate("coinChoice", "tails", new ClientCommandCoinChoice(false), home));
             }
             return out;
         }
         if (dialog instanceof DialogReceiveChoiceParameter) {
-            for (boolean home : new boolean[]{false, true}) {
+            for (boolean home : new boolean[]{owner, !owner}) {
                 out.add(new Candidate("receiveChoice", "receive", new ClientCommandReceiveChoice(true), home));
                 out.add(new Candidate("receiveChoice", "kick", new ClientCommandReceiveChoice(false), home));
             }
@@ -778,7 +861,7 @@ final class ReplayFollow {
             for (ModelChange change : next.getModelChanges().getChanges()) {
                 if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_BALL_COORDINATE && change.getValue() != null) {
                     FieldCoordinate c = (FieldCoordinate) change.getValue();
-                    for (boolean home : new boolean[]{game.isHomePlaying(), !game.isHomePlaying()}) {
+                    for (boolean home : new boolean[]{!game.isHomePlaying(), game.isHomePlaying()}) {
                         out.add(new Candidate("touchback", "touchback " + c,
                             new com.fumbbl.ffb.net.commands.ClientCommandTouchback(home ? c : c.transform()), home));
                     }
@@ -790,9 +873,45 @@ final class ReplayFollow {
         return out;
     }
 
+    /**
+     * The coach a dialog addresses, by the client's dialog handlers (as the Rust server's
+     * bot::addressee): follow-up -> the acting player's coach; touchback -> the receiving coach;
+     * else the choosing team, the team, the named player's coach; else the acting team.
+     */
+    static boolean dialogOwnerIsHome(Game game, Object dialog) {
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogFollowupChoiceParameter && game.getActingPlayer().getPlayer() != null) {
+            return game.getTeamHome().hasPlayer(game.getActingPlayer().getPlayer());
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogTouchbackParameter) {
+            return !game.isHomePlaying();
+        }
+        for (String getter : new String[]{"getChoosingTeamId", "getTeamId"}) {
+            try {
+                Object id = dialog.getClass().getMethod(getter).invoke(dialog);
+                if (id != null) {
+                    return id.equals(game.getTeamHome().getId());
+                }
+            } catch (ReflectiveOperationException e) {
+                // no such getter
+            }
+        }
+        try {
+            Object id = dialog.getClass().getMethod("getPlayerId").invoke(dialog);
+            if (id != null && game.getPlayerById((String) id) != null) {
+                return game.getTeamHome().hasPlayer(game.getPlayerById((String) id));
+            }
+        } catch (ReflectiveOperationException e) {
+            // no such getter
+        }
+        return game.isHomePlaying();
+    }
+
     /** The answers a dialog allows; the probes keep the one the replay shows. */
     private void dialogCandidates(Game game, Object dialog, List<Candidate> out) {
-        boolean[] sides = {game.isHomePlaying(), !game.isHomePlaying()};
+        // The dialog's own coach first: many steps take an answer from either coach, the tape
+        // should carry the one a client sends (the Rust server takes the addressee's only).
+        boolean owner = dialogOwnerIsHome(game, dialog);
+        boolean[] sides = {owner, !owner};
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollParameter
             || dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollPartialReRollParameter
             || dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollPropertiesParameter) {

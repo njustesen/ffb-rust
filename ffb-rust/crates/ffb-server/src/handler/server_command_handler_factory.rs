@@ -1209,7 +1209,14 @@ impl ServerCommandHandlerFactory {
         }
         if let Some(update) = crate::util::server_game_sync::take_fumbbl_update(gs) {
             // Java StepEndTurn.updateFumbblGame: in FUMBBL mode, onto the request processor.
-            crate::util::server_game_sync::queue_fumbbl_update(&update, &self.game_cache, &self.session_manager);
+            // Queued from a task: the caller holds the game cache (gs borrows from it) and
+            // queue_fumbbl_update locks it to read the mode -- inline, that deadlocked the server at
+            // the first end of turn of a game that asks for the update (R6.1e, a FUMBBL replay tape).
+            let game_cache = Arc::clone(&self.game_cache);
+            let session_manager = Arc::clone(&self.session_manager);
+            tokio::spawn(async move {
+                crate::util::server_game_sync::queue_fumbbl_update(&update, &game_cache, &session_manager);
+            });
         }
         if let Some(game_id) = crate::util::server_game_sync::take_fumbbl_create(gs) {
             self.markings_request_processor.lock().unwrap().add(Box::new(
@@ -3889,6 +3896,40 @@ mod tests {
         // the dispatch loop, which this test does not run), the game removed.
         assert!(rx.is_closed());
         assert!(gc.lock().unwrap().get_game_state_by_id(game_id).is_none());
+    }
+
+    /// Java StepEndTurn.updateFumbblGame hands the update to the request processor; Rust queues it
+    /// after the command while the game cache is locked. Queueing it inline locked the cache a
+    /// second time (queue_fumbbl_update reads the mode) and hung the server at the first end of
+    /// turn of a non-testing game (found by an R6.1e FUMBBL replay tape). Must return.
+    #[tokio::test]
+    async fn a_pending_fumbbl_update_does_not_lock_the_game_cache_twice() {
+        let gc = Arc::new(Mutex::new(crate::game_cache::GameCache::new()));
+        let sm = Arc::new(Mutex::new(crate::net::session_manager::SessionManager::new()));
+        let game_id = gc.lock().unwrap().create_game_state();
+        gc.lock().unwrap().get_game_state_by_id_mut(game_id).unwrap().start_game(
+            gm_team("home"), gm_team("away"), ffb_model::enums::Rules::Bb2025, 0,
+        );
+        let factory = ServerCommandHandlerFactory::new(Arc::clone(&gc), Arc::clone(&sm), db());
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let gc2 = Arc::clone(&gc);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                rt.block_on(async {
+                    let mut guard = gc2.lock().unwrap();
+                    let gs = guard.get_game_state_by_id_mut(game_id).unwrap();
+                    let game = gs.get_game_mut().unwrap();
+                    game.testing = false;
+                    game.fumbbl_update_pending = true;
+                    factory.after_engine_command(gs);
+                    drop(guard);
+                });
+                let _ = done_tx.send(());
+            });
+            assert!(done_rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok(),
+                "after_engine_command must not lock the game cache it is called under");
+        });
     }
 
     #[tokio::test]
