@@ -1676,7 +1676,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/db/query/DbGamesInfoInsertQuery.java` | `ffb-server` | `src/db/query/db_games_info_insert_query.rs` | ~ |  |
 | `server/db/query/DbGamesSerializedQuery.java` | `ffb-server` | `src/db/query/db_games_serialized_query.rs` | ✓ |  |
 | `server/db/query/DbPasswordForCoachQuery.java` | `ffb-server` | `src/db/query/db_password_for_coach_query.rs` | ✓ |  |
-| `server/db/query/DbPlayerMarkersQuery.java` | `ffb-server` | `src/db/query/db_player_markers_query.rs` | ~ |  |
+| `server/db/query/DbPlayerMarkersQuery.java` | `ffb-server` | `src/db/query/db_player_markers_query.rs` | ✓ |  |
 | `server/db/query/DbTeamSetupsForTeamQuery.java` | `ffb-server` | `src/db/query/db_team_setups_for_team_query.rs` | ✓ |  |
 | `server/db/query/DbTeamSetupsQuery.java` | `ffb-server` | `src/db/query/db_team_setups_query.rs` | ✓ |  |
 | `server/db/query/DbTestGameListQuery.java` | `ffb-server` | `src/db/query/db_test_game_list_query.rs` | ✓ |  |
