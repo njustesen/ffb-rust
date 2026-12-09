@@ -28,8 +28,29 @@ pub fn for_name(rules: Rules, name: &str, json: &serde_json::Value) -> Result<Bo
 /// Java throws `FantasyFootballException("No constructor registered for reportId ...")` when the
 /// edition has no class for the id; that is the `Err`.
 pub fn init_from(rules: Rules, id: ReportId, json: &serde_json::Value) -> Result<Box<dyn IReport>, String> {
+    // Java ReportSkillRoll.initFrom (:134-143) reads `rollModifiers` only through the report's
+    // modifier factory (createRollModifierFactory, :146-171); a skill roll without one is read
+    // with no modifiers, whatever the JSON carried. No subclass reads them itself.
+    if SKILL_ROLLS_WITHOUT_MODIFIER_FACTORY.contains(&id) && json.get("rollModifiers").is_some() {
+        let mut stripped = json.clone();
+        if let Some(o) = stripped.as_object_mut() {
+            o.remove("rollModifiers");
+        }
+        return construct(id, rules, &stripped).ok_or_else(|| format!("No constructor registered for reportId {}", id.get_name()));
+    }
     construct(id, rules, json).ok_or_else(|| format!("No constructor registered for reportId {}", id.get_name()))
 }
+
+/// The ReportSkillRoll subclasses whose id has no case in `createRollModifierFactory` (all 32
+/// subclasses' `getId()` minus its 11 cases).
+const SKILL_ROLLS_WITHOUT_MODIFIER_FACTORY: [ReportId; 21] = [
+    ReportId::ALL_YOU_CAN_EAT, ReportId::ALWAYS_HUNGRY_ROLL, ReportId::ANIMOSITY_ROLL, ReportId::BALEFUL_HEX,
+    ReportId::BLOOD_LUST_ROLL, ReportId::BREATHE_FIRE, ReportId::CATCH_OF_THE_DAY, ReportId::CHAINSAW_ROLL,
+    ReportId::CHOMP_ROLL, ReportId::CONFUSION_ROLL, ReportId::DAUNTLESS_ROLL, ReportId::ESCAPE_ROLL,
+    ReportId::FOUL_APPEARANCE_ROLL, ReportId::GETTING_EVEN_ROLL, ReportId::LOOK_INTO_MY_EYES_ROLL,
+    ReportId::PROJECTILE_VOMIT, ReportId::REGENERATION_ROLL, ReportId::SABOTEUR_ROLL, ReportId::SAFE_THROW_ROLL,
+    ReportId::STEADY_FOOTING_ROLL, ReportId::WEEPING_DAGGER_ROLL,
+];
 
 #[cfg(test)]
 mod tests {
@@ -45,6 +66,20 @@ mod tests {
         assert_eq!(ReportId::value_of("leapRoll"), None);
         assert_eq!(ReportId::ALL.len(), 164);
         assert!(for_name(Rules::Bb2025, "NO_SUCH_REPORT", &serde_json::json!({})).is_err());
+    }
+
+    /// Java ReportSkillRoll.initFrom (:134-143): a skill roll with a modifier factory (dodge)
+    /// reads its modifiers; one without (Dauntless) is read with none.
+    #[test]
+    fn skill_rolls_read_modifiers_only_through_a_modifier_factory() {
+        let dauntless = serde_json::json!({"reportId": "dauntlessRoll", "playerId": "p", "successful": true,
+            "roll": 5, "minimumRoll": 3, "reRolled": false, "rollModifiers": ["Something"], "strength": 3});
+        let report = init_from(Rules::Bb2025, ReportId::DAUNTLESS_ROLL, &dauntless).unwrap();
+        assert!(report.to_json().unwrap().get("rollModifiers").is_none_or(|m| m.as_array().is_some_and(|a| a.is_empty())));
+        let dodge = serde_json::json!({"reportId": "dodgeRoll", "playerId": "p", "successful": true,
+            "roll": 5, "minimumRoll": 3, "reRolled": false, "rollModifiers": ["1 Tackle Zone"]});
+        let report = init_from(Rules::Bb2025, ReportId::DODGE_ROLL, &dodge).unwrap();
+        assert_eq!(report.to_json().unwrap()["rollModifiers"], serde_json::json!(["1 Tackle Zone"]));
     }
 
     fn rules(name: &str) -> Rules {
