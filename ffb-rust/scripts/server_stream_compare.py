@@ -22,19 +22,31 @@ from collections import defaultdict
 
 
 def log_files(path):
-    if os.path.isdir(path):
-        for d, _, fs in os.walk(path):
-            for f in sorted(fs):
-                if f.endswith('.log'):
-                    yield os.path.join(d, f)
-    else:
-        yield path
+    """A log, a folder of logs, or several of either joined by ',' (e.g. the Java game's log
+    and the Java-recorded fixtures, `java_server_command_fixtures.jsonl`)."""
+    for part in path.split(','):
+        if os.path.isdir(part):
+            for d, _, fs in os.walk(part):
+                for f in sorted(fs):
+                    if f.endswith('.log') or f.endswith('.jsonl'):
+                        yield os.path.join(d, f)
+        else:
+            yield part
 
 
 def commands(path):
     for f in log_files(path):
         with open(f, encoding='utf-8', errors='replace') as fh:
             for line in fh:
+                if line.startswith('{"'):
+                    # A fixture line (`*.jsonl`): one command Java's server sent, no log header.
+                    try:
+                        value = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(value, dict) and 'netCommandId' in value:
+                        yield value
+                    continue
                 i = line.find(' {"')
                 # Only what the server sent: DebugLog's server flags start with "->" (->H, ->A,
                 # ->HS, ->AC, ->S, ->?, ->AR); client flags end with it (H->, A->, ?->).
