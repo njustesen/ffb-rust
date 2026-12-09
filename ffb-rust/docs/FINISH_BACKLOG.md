@@ -41,7 +41,14 @@ match-up 10/10). R3.8 census regenerated from the cert21 view roots (8,684 games
 `../cert22_chain.log`) started 04:50, stops 08:00, resumable. Since 04:00 also closed: e4 Update /
 Upload / SaveReplay on the processor, e1 (no difference), d2 rollback + log, d5 (extra), f1
 ReportSkillRoll read + UtilXml, f2 S3 fallback (SigV4), LoadTeam skeleton + FumbblGameChecked
-inflation. Open: f1a (null-aware report compare), f3 client stubs; then R5.10, R6.1, R8.1.
+inflation. **f1a closed, the filter stays:** with ReportList writing every null key, the Java
+wire fixtures (`any_server_command` test, 52 commands recorded from the Java server) differ in 8:
+Java's wire leaves unset keys out (blockRoll defenderId, extraReRoll teamId, injury's roll /
+injury keys, turnEnd playerIdTouchdown) where Rust's reports write `null`; with the filter all 52
+match. (A strict null compare against the harness's Java report dump found no difference over
+8,813 pairs -- that dump is not the wire form, so it cannot decide this.) cert22 mirror 330/330
+green (frozen `d305a66f9`, 04:55); options, skill, cross, star running (`cert22b.cmd`, log
+`../cert22b_chain.log`). Open: f3 client stubs; then R5.10, R6.1, R8.1.
 
 **Update 2026-12-09 04:00:** cert21 tally: mirror 330, cross
 4,012, star 4,012, skill 116, view-m 3x330, view-s 4,012 green; options 112/113 (overtime cell,
