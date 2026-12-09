@@ -1609,12 +1609,12 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `server/admin/AdminConnector.java` | `ffb-server` | `src/admin/admin_connector.rs` | ~ |  |
+| `server/admin/AdminConnector.java` | `ffb-server` | `src/admin/admin_connector.rs` | ✓ |  |
 | `server/admin/AdminList.java` | `ffb-server` | `src/admin/admin_list.rs` | ✓ |  |
-| `server/admin/AdminListEntry.java` | `ffb-server` | `src/admin/admin_list_entry.rs` | ~ |  |
+| `server/admin/AdminListEntry.java` | `ffb-server` | `src/admin/admin_list_entry.rs` | ✓ |  |
 | `server/admin/AdminServlet.java` | `ffb-server` | `src/admin/admin_servlet.rs` | ~ |  |
-| `server/admin/BackupServlet.java` | `ffb-server` | `src/admin/backup_servlet.rs` | ~ |  |
-| `server/admin/GameStateConnector.java` | `ffb-server` | `src/admin/game_state_connector.rs` | ~ |  |
+| `server/admin/BackupServlet.java` | `ffb-server` | `src/admin/backup_servlet.rs` | ✓ |  |
+| `server/admin/GameStateConnector.java` | `ffb-server` | `src/admin/game_state_connector.rs` | ✓ |  |
 | `server/admin/GameStateService.java` | `ffb-server` | `src/admin/game_state_service.rs` | ✓ |  |
 | `server/admin/GameStateServlet.java` | `ffb-server` | `src/admin/game_state_servlet.rs` | ~ |  |
 | `server/admin/UtilBackup.java` | `ffb-server` | `src/admin/util_backup.rs` | ~ |  |

@@ -8,27 +8,36 @@ use std::collections::HashMap;
 /// filters `-inifile` / `-override` and loads the properties as Java does.
 pub struct AdminConnector;
 
-pub const USAGE: &str = "java com.fumbbl.ffb.server.admin.AdminConnector backup <gameId>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector block\n\
-java com.fumbbl.ffb.server.admin.AdminConnector cache\n\
-java com.fumbbl.ffb.server.admin.AdminConnector stats\n\
-java com.fumbbl.ffb.server.admin.AdminConnector close <gameId>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector concede <gameId> <teamId>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector delete <gameId>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector forcelog <gameId>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector list <status>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector list <gameId>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector logfile <gameId>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector loglevel <value>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector message <message>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector portrait <coach>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector purgetest <limit> <perform>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector redeploy <branch> <force>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector refresh\n\
-java com.fumbbl.ffb.server.admin.AdminConnector shutdown\n\
-java com.fumbbl.ffb.server.admin.AdminConnector schedule <teamHomeId> <teamAwayId>\n\
-java com.fumbbl.ffb.server.admin.AdminConnector unblock\n\
-java com.fumbbl.ffb.server.admin.AdminConnector upload <gameId>";
+/// Java `_USAGE` (:28-52) as concatenated there, the bracketed help lines included (two of
+/// them run into the next line without a newline, as in Java).
+pub const USAGE: &str = concat!(
+    "java com.fumbbl.ffb.server.admin.AdminConnector backup <gameId>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector block\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector cache\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector stats\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector close <gameId>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector concede <gameId> <teamId>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector delete <gameId>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector forcelog <gameId>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector list <status>\n",
+    "  [status being one of: scheduled, starting, active, paused, finished, uploaded or backuped]\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector list <gameId>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector logfile <gameId>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector loglevel <value>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector message <message>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector portrait <coach>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector purgetest <limit> <perform>\n",
+    "  [limit has to be a positive number]",
+    "  [if perform is set to \"true\" (case insensitive) games are deleted, all other values and default are considered false]",
+    "java com.fumbbl.ffb.server.admin.AdminConnector redeploy <branch> <force>\n",
+    "  [branch has to be a git branch]",
+    "  [if force is set to \"true\" (case insensitive) is always triggered, otherwise only if no games are running]",
+    "java com.fumbbl.ffb.server.admin.AdminConnector refresh\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector shutdown\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector schedule <teamHomeId> <teamAwayId>\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector unblock\n",
+    "java com.fumbbl.ffb.server.admin.AdminConnector upload <gameId>",
+);
 
 impl AdminConnector {
     pub fn new() -> Self {
@@ -72,7 +81,8 @@ impl AdminConnector {
             "list" => {
                 // Java :149-160: a positive game id lists by id, anything else by status.
                 let list_by = arg(1)?;
-                let property = if list_by.trim().parse::<i64>().is_ok_and(|id| id > 0) {
+                // `Long.parseLong(args[1])`, untrimmed (" 5" is a status there).
+                let property = if list_by.parse::<i64>().is_ok_and(|id| id > 0) {
                     U::ADMIN_URL_LIST_ID
                 } else {
                     U::ADMIN_URL_LIST_STATUS

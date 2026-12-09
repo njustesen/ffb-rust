@@ -7,11 +7,18 @@ use std::collections::HashMap;
 /// [`GameStateConnector::run`] plus the `ffb-gamestate` binary (`src/bin/game_state_connector.rs`).
 pub struct GameStateConnector;
 
-pub const USAGE: &str = "java com.fumbbl.ffb.server.admin.GameStateConnector behaviours <gameId>\n\
-java com.fumbbl.ffb.server.admin.GameStateConnector get <gameId> <fromDb> <includeLog>\n\
-java com.fumbbl.ffb.server.admin.GameStateConnector result <gameId>\n\
-java com.fumbbl.ffb.server.admin.GameStateConnector reset <gameId>\n\
-java com.fumbbl.ffb.server.admin.GameStateConnector set <file>\n";
+/// Java `_USAGE` (:26-34), the bracketed help lines included.
+pub const USAGE: &str = concat!(
+    "java com.fumbbl.ffb.server.admin.GameStateConnector behaviours <gameId>\n",
+    "java com.fumbbl.ffb.server.admin.GameStateConnector get <gameId> <fromDb> <includeLog>\n",
+    "  [fromDb being true, false or auto, where auto tries in memory first and falls back to db if needed]\n",
+    "  [includeLog being true, false or a positive integer, where an integer limits the log the last n entries, 0 has the same effect as true]\n",
+    "java com.fumbbl.ffb.server.admin.GameStateConnector result <gameId>\n",
+    "  [fromDb being true, false or auto, where auto tries in memory first and falls back to db if needed]\n",
+    "java com.fumbbl.ffb.server.admin.GameStateConnector reset <gameId>\n",
+    "java com.fumbbl.ffb.server.admin.GameStateConnector set <file>\n",
+    "  [file being an unzipped json file containing the new gameState]\n",
+);
 
 impl GameStateConnector {
     pub fn new() -> Self {
