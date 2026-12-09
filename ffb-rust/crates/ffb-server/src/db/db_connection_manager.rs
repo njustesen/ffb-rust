@@ -96,9 +96,10 @@ impl DbConnectionManager {
         self.db_type = db_type;
     }
 
+    /// Java `useMysqlDialect()` (:92-94). (Java's DbInitializer writes its HSQLDB-style DDL when
+    /// this is true and the InnoDB / AUTO_INCREMENT DDL otherwise, e.g. for "mariadb".)
     pub fn use_mysql_dialect(&self) -> bool {
         self.db_type.eq_ignore_ascii_case("mysql")
-            || self.db_type.eq_ignore_ascii_case("mariadb")
     }
 
     /// Java `isStandalone()` (:84-86): `fServer.getMode().isStandalone()` -- false before the
@@ -123,10 +124,20 @@ impl DbConnectionManager {
     /// which is semantically equivalent (each get_conn() checks out one connection).
     pub fn init_pool(&mut self) -> Result<(), String> {
         // Java URL format: jdbc:mysql://host:port/db — strip "jdbc:" prefix.
-        let url = self.db_url.strip_prefix("jdbc:").unwrap_or(&self.db_url);
-        let opts = Opts::from_url(url).map_err(|e| format!("invalid DB URL: {e}"))?;
+        let opts = self.pool_opts()?;
         self.pool = Some(Pool::new(opts));
         Ok(())
+    }
+
+    /// The connection options Java's `DriverManager.getConnection(url, user, password)` uses
+    /// (:31): the URL (its `jdbc:` prefix dropped) with the DB_USER / DB_PASSWORD properties.
+    pub fn pool_opts(&self) -> Result<Opts, String> {
+        let url = self.db_url.strip_prefix("jdbc:").unwrap_or(&self.db_url);
+        let opts = Opts::from_url(url).map_err(|e| format!("invalid DB URL: {e}"))?;
+        Ok(mysql_async::OptsBuilder::from_opts(opts)
+            .user(Some(self.db_user.clone()))
+            .pass(Some(self.db_password.clone()))
+            .into())
     }
 
     /// Java: DriverManager.getConnection(url, user, password) + setAutoCommit(false).
@@ -166,17 +177,33 @@ impl Default for DbConnectionManager {
 mod tests {
     use super::*;
 
+    /// Java openDbConnection (:31): `DriverManager.getConnection(fDbUrl, fDbUser, fDbPassword)`
+    /// -- the user and password come from their own properties, not the URL.
     #[test]
-    fn use_mysql_dialect_case_insensitive() {
+    fn the_pool_connects_with_the_configured_user_and_password() {
         let mut m = DbConnectionManager::new();
+        m.set_db_url("jdbc:mysql://127.0.0.1:3307/ffblive".into());
+        m.set_db_user("ffb".into());
+        m.set_db_password("secret".into());
+        let opts = m.pool_opts().unwrap();
+        assert_eq!(opts.user(), Some("ffb"));
+        assert_eq!(opts.pass(), Some("secret"));
+        assert_eq!(opts.db_name(), Some("ffblive"));
+        assert_eq!(opts.tcp_port(), 3307);
+    }
+
+    /// Java useMysqlDialect (:92-94): `"mysql".equalsIgnoreCase(fDbType)` -- "mariadb" (the type
+    /// Java's shipped server.ini names) and an unset type are not it.
+    #[test]
+    fn use_mysql_dialect_is_mysql_only() {
+        let mut m = DbConnectionManager::new();
+        assert!(!m.use_mysql_dialect(), "unset");
         m.set_db_type("mysql".to_string());
         assert!(m.use_mysql_dialect());
         m.set_db_type("MYSQL".to_string());
         assert!(m.use_mysql_dialect());
         m.set_db_type("mariadb".to_string());
-        assert!(m.use_mysql_dialect());
-        m.set_db_type("MARIADB".to_string());
-        assert!(m.use_mysql_dialect());
+        assert!(!m.use_mysql_dialect());
         m.set_db_type("other".to_string());
         assert!(!m.use_mysql_dialect());
     }

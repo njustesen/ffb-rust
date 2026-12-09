@@ -1173,6 +1173,13 @@ impl ServerCommandHandlerFactory {
         crate::util::server_game_sync::queue_player_markings_update(
             gs, &self.session_manager, &self.communication_handle.sender());
         crate::util::server_game_sync::after_start_name_mapping(gs, &self.game_cache);
+        if crate::util::server_game_sync::take_db_update(gs) {
+            // Java StepInitSelecting / StepSpectators: `gameCache.queueDbUpdate(gameState, true)`.
+            let db = self.db_connection_manager.lock().unwrap().clone();
+            if let Some(game) = gs.get_game() {
+                crate::game_cache::GameCache::queue_db_update_now(&db, game, true, gs.to_json_value());
+            }
+        }
         if let Some(update) = crate::util::server_game_sync::take_fumbbl_update(gs) {
             // Java StepEndTurn.updateFumbblGame: in FUMBBL mode, onto the request processor.
             crate::util::server_game_sync::queue_fumbbl_update(&update, &self.game_cache, &self.session_manager);

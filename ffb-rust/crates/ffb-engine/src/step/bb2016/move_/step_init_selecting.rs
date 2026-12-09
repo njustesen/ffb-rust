@@ -93,9 +93,11 @@ impl Step for StepInitSelecting {
     }
 
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
-        // Java: if (fUpdatePersistence) { fUpdatePersistence=false; gameCache.queueDbUpdate(...); }
-        // no-op: headless engine has no DB layer; gameCache.queueDbUpdate is skipped
-        self.update_persistence = false;
+        // Java start() (:259-265): `if (fUpdatePersistence) { fUpdatePersistence = false;
+        // gameCache.queueDbUpdate(getGameState(), true); }` -- the server queues it (`db_update_pending`).
+        if std::mem::take(&mut self.update_persistence) {
+            game.db_update_pending = true;
+        }
         // Java start() waits for a client CLIENT_ACTING_PLAYER. The Rust engine models that "wait"
         // as an AgentPrompt (same bridge every bb2025 step uses — CLAUDE.md Engine output channels),
         // so the agent can drive the bb2016 two-command activation. Mirror bb2025 StepInitSelecting:
@@ -1209,13 +1211,18 @@ mod tests {
         assert_eq!(out.action, StepAction::Continue, "hand_off should be blocked when hand_over_used=true");
     }
 
+    /// Java start() (:259-265): with UPDATE_PERSISTENCE the game is persisted once
+    /// (`queueDbUpdate`), and the flag cleared so a re-start persists nothing more.
     #[test]
-    fn update_persistence_cleared_on_start() {
+    fn update_persistence_persists_once_on_start() {
         let mut game = make_game();
         let mut step = StepInitSelecting::new("end".into());
         step.update_persistence = true;
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!step.update_persistence);
+        assert!(std::mem::take(&mut game.db_update_pending), "persisted on the first start");
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(!game.db_update_pending, "not again");
     }
 
     #[test]

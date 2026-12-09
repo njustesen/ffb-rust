@@ -163,6 +163,11 @@ pub struct Game {
     /// re-applies each session's automatic player markings after the command. Not game state.
     #[serde(skip)]
     pub player_markings_update_pending: bool,
+    /// Java `gameCache.queueDbUpdate(gameState, true)` from inside a step (StepInitSelecting.start
+    /// with UPDATE_PERSISTENCE, StepSpectators): the server queues the game's DB update after the
+    /// command. Not game state: never hashed, not in the game's JSON.
+    #[serde(skip)]
+    pub db_update_pending: bool,
     /// Java `server.getMode() == ServerMode.FUMBBL`, as the steps read it (StepInitStartGame
     /// :94). The server sets it before it hands the engine a command; false everywhere else.
     /// Not game state: never hashed, not in the game's JSON.
@@ -333,6 +338,7 @@ impl Game {
             fumbbl_update_pending: false,
             server_sounds: Vec::new(),
             player_markings_update_pending: false,
+            db_update_pending: false,
             fumbbl_mode: false,
             fumbbl_create_pending: false,
             remove_name_mapping_pending: false,

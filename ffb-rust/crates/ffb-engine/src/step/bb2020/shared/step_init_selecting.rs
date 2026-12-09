@@ -38,9 +38,8 @@ pub struct StepInitSelecting {
     pub end_player_action: bool,
     /// Java: forceGotoOnDispatch
     pub force_goto_on_dispatch: bool,
-    /// Java: fUpdatePersistence (mandatory init param UPDATE_PERSISTENCE) — Java stores it
-    /// purely to decide whether to persist the game state on start(); persistence is not
-    /// modeled in this crate, so the value is stored but unused.
+    /// Java: fUpdatePersistence (mandatory init param UPDATE_PERSISTENCE): start() persists the
+    /// game once when set (raises `Game::db_update_pending` for the server).
     pub update_persistence: bool,
     /// Rust bridging (BACKLOG §M 2b(e)): the post-BLITZ_SELECT continuation is waiting for the
     /// blitz block command because the blitzer holds an unused `canAddBlockDie` skill (Gored by
@@ -88,6 +87,11 @@ impl Step for StepInitSelecting {
     }
 
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Java start() (:411-416): with UPDATE_PERSISTENCE, once, `gameCache.queueDbUpdate(
+        // getGameState(), true)` -- the server queues it after the command (`db_update_pending`).
+        if std::mem::take(&mut self.update_persistence) {
+            game.db_update_pending = true;
+        }
         // Post-special continuation (Treacherous bridging): the acting player still carries
         // PASS_MOVE and must now throw the declared pass — Java's select-sequence InitSelecting
         // leaves the acting player in place and the client sends CLIENT_PASS (ParityRunner

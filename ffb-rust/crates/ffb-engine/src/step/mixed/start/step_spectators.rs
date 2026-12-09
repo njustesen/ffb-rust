@@ -45,11 +45,14 @@ impl Step for StepSpectators {
 
     fn start(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         Self::roll_spectators(game, rng);
+        // Java executeStep (:53-57): `gameCache.queueDbUpdate(getGameState(), true)`.
+        game.db_update_pending = true;
         StepOutcome::next()
     }
 
     fn handle_command(&mut self, _action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         Self::roll_spectators(game, rng);
+        game.db_update_pending = true;
         StepOutcome::next()
     }
 
@@ -71,6 +74,15 @@ mod tests {
         home.dedicated_fans = home_fans;
         away.dedicated_fans = away_fans;
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java executeStep (:53-57): after the roll the game is persisted (`queueDbUpdate`).
+    #[test]
+    fn the_game_is_persisted_after_the_roll() {
+        let mut step = StepSpectators::new();
+        let mut game = make_game(5, 4);
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.db_update_pending);
     }
 
     #[test]

@@ -77,6 +77,8 @@ impl Step for StepSpectators {
         game.report_list.add(report);
         // Java: ((Kickoff) factory.forName(...)).pushSequence(new Kickoff.SequenceParams(gameState, true))
         let seq = Kickoff::build_sequence(&KickoffParams { with_coin_choice: true });
+        // Java executeStep (:61-62): `gameCache.queueDbUpdate(getGameState(), true)`.
+        game.db_update_pending = true;
         StepOutcome::next().push_seq(seq)
     }
 
@@ -84,6 +86,7 @@ impl Step for StepSpectators {
         let report = Self::roll_spectators(game, rng);
         game.report_list.add(report);
         let seq = Kickoff::build_sequence(&KickoffParams { with_coin_choice: true });
+        game.db_update_pending = true;
         StepOutcome::next().push_seq(seq)
     }
 

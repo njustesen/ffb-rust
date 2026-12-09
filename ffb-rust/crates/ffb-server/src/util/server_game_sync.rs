@@ -82,6 +82,12 @@ pub fn queue_player_markings_update(
     queued
 }
 
+/// Takes (and clears) a step's `gameCache.queueDbUpdate(gameState, true)` (StepInitSelecting
+/// .start with UPDATE_PERSISTENCE, StepSpectators): whether one was asked during the command.
+pub fn take_db_update(game_state: &mut GameState) -> bool {
+    game_state.get_game_mut().is_some_and(|game| std::mem::take(&mut game.db_update_pending))
+}
+
 /// Takes (and clears) StepInitStartGame's request for FumbblRequestCreateGamestate (Java :98);
 /// the game id when it was raised.
 pub fn take_fumbbl_create(game_state: &mut GameState) -> Option<i64> {
@@ -1061,6 +1067,27 @@ mod tests {
     /// R5.6d. Java FumbblRequestUpdateGamestate (:31-46): the flag StepEndTurn raised is taken
     /// once with the half, the playing team's turn and the score; a `<result>ok` answer is fine,
     /// anything else is a FUMBBL error with the answer's description (UtilFumbblRequest :121-134).
+    /// A step's `gameCache.queueDbUpdate(gameState, true)` (StepInitSelecting.start, StepSpectators)
+    /// is taken once after the command; then the game's DB transaction goes to the DbUpdater.
+    #[test]
+    fn a_step_s_db_update_is_taken_once_and_queued() {
+        let mut gs = GameState::new(4);
+        gs.start_game(ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        gs.get_game_mut().unwrap().db_update_pending = true;
+        assert!(take_db_update(&mut gs));
+        assert!(!take_db_update(&mut gs), "taken once");
+        // With a database configured the update is one transaction on the updater.
+        let mut db = crate::db::db_connection_manager::DbConnectionManager::new();
+        db.set_db_url("jdbc:mysql://127.0.0.1:3307/ffblive".into());
+        db.init_pool().unwrap();
+        let updater = std::sync::Arc::new(crate::db_updater::DbUpdater::new());
+        db.db_updater = Some(updater.clone());
+        crate::game_cache::GameCache::queue_db_update_now(&db, gs.get_game().unwrap(), true, gs.to_json_value());
+        assert_eq!(updater.queue_size(), 1);
+    }
+
     #[test]
     fn the_fumbbl_gamestate_update_is_taken_once_and_reads_the_answer() {
         use crate::request::fumbbl::util_fumbbl_request::MockHttpClient;

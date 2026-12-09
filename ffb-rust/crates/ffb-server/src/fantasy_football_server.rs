@@ -153,7 +153,8 @@ impl FantasyFootballServer {
             manager.set_db_url(url);
             manager.set_db_user(setting(properties, P::DB_USER, "FFB_DB_USER").unwrap_or_default());
             manager.set_db_password(setting(properties, P::DB_PASSWORD, "FFB_DB_PASSWORD").unwrap_or_default());
-            manager.set_db_type(setting(properties, P::DB_TYPE, "FFB_DB_TYPE").unwrap_or_else(|| "mysql".to_string()));
+            // Java `setDbType(getProperty(DB_TYPE))`: null when unset (not "mysql").
+            manager.set_db_type(setting(properties, P::DB_TYPE, "FFB_DB_TYPE").unwrap_or_default());
             if let Err(e) = manager.init_pool() {
                 log::error!("failed to initialize DB pool: {e}");
             }

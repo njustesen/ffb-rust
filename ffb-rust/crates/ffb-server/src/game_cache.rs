@@ -569,8 +569,20 @@ impl GameCache {
         with_serialization: bool,
         game_state_json: Option<serde_json::Value>,
     ) -> Result<(), DbError> {
+        Self::queue_db_update_now(db_connection_manager, game, with_serialization, game_state_json);
+        Ok(())
+    }
+
+    /// `queue_db_update` for a caller that cannot await (the command handler's after-command
+    /// tail): building the transaction and queueing it never waits.
+    pub fn queue_db_update_now(
+        db_connection_manager: &DbConnectionManager,
+        game: &Game,
+        with_serialization: bool,
+        game_state_json: Option<serde_json::Value>,
+    ) {
         if !db_connection_manager.pool_ready() {
-            return Ok(());
+            return;
         }
         let mut transaction = crate::db::db_transaction::DbTransaction::new();
         transaction.add(Box::new(Self::games_info_update_parameter(game)));
@@ -585,7 +597,6 @@ impl GameCache {
             transaction.add(Box::new(ser_param));
         }
         db_connection_manager.queue_transaction(transaction);
-        Ok(())
     }
 
     /// Java DbGamesSerializedUpdate.fillDbStatement's TRACE text (:62-66): the blob size, its

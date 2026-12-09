@@ -88,6 +88,11 @@ impl Step for StepInitSelecting {
     }
 
     fn start(&mut self, game: &mut Game, _rng: &mut GameRng) -> StepOutcome {
+        // Java start() (:446-451): with UPDATE_PERSISTENCE, once, `gameCache.queueDbUpdate(
+        // getGameState(), true)` -- the server queues it after the command (`db_update_pending`).
+        if std::mem::take(&mut self.update_persistence) {
+            game.db_update_pending = true;
+        }
         // Post-special continuation (Treacherous bridging): the acting player still carries
         // PASS_MOVE and must now throw the declared pass — Java's select-sequence InitSelecting
         // leaves the acting player in place and the client sends CLIENT_PASS (ParityRunner
