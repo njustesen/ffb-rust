@@ -38,10 +38,14 @@ impl FileServlet {
     /// per request the way `DebugLog.isLogging` does, so the `log::trace!`
     /// macro's own level filtering plays that role instead).
     pub async fn do_get(&self, root_dir: &Path, request_url: &str) -> Response {
-        let path = Self::resolve_path(root_dir, request_url);
-        let response = match tokio::fs::read(&path).await {
-            Ok(bytes) => (StatusCode::OK, bytes).into_response(),
-            Err(_) => StatusCode::NOT_FOUND.into_response(),
+        let response = match Self::resolve_path(root_dir, request_url) {
+            Some(path) => match tokio::fs::read(&path).await {
+                Ok(bytes) => (StatusCode::OK, bytes).into_response(),
+                Err(_) => StatusCode::NOT_FOUND.into_response(),
+            },
+            // Jetty's DefaultServlet canonicalises the path (`URIUtil.canonicalPath`) and serves
+            // nothing outside its resource base.
+            None => StatusCode::NOT_FOUND.into_response(),
         };
         log::trace!("get {}", request_url);
         response
@@ -50,8 +54,17 @@ impl FileServlet {
     /// Java: implicit in `DefaultServlet` — resolves the request path against
     /// `resourceBase`. `request_url`'s leading `/` is stripped so `Path::join`
     /// treats it as relative to `root_dir` rather than replacing it outright.
-    fn resolve_path(root_dir: &Path, request_url: &str) -> PathBuf {
-        root_dir.join(request_url.trim_start_matches('/'))
+    /// A path that would leave `root_dir` (a `..` segment, an absolute or drive-prefixed part, a
+    /// backslash) resolves to nothing, as Jetty refuses it.
+    fn resolve_path(root_dir: &Path, request_url: &str) -> Option<PathBuf> {
+        use std::path::Component;
+        let relative = Path::new(request_url.trim_start_matches('/'));
+        if request_url.contains('\\')
+            || relative.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            return None;
+        }
+        Some(root_dir.join(relative))
     }
 }
 
@@ -68,15 +81,26 @@ mod tests {
     #[test]
     fn resolve_path_strips_leading_slash() {
         let root = Path::new("/var/www");
-        let resolved = FileServlet::resolve_path(root, "/index.html");
+        let resolved = FileServlet::resolve_path(root, "/index.html").unwrap();
         assert_eq!(resolved, Path::new("/var/www/index.html"));
     }
 
     #[test]
     fn resolve_path_nested() {
         let root = Path::new("/var/www");
-        let resolved = FileServlet::resolve_path(root, "/assets/app.js");
+        let resolved = FileServlet::resolve_path(root, "/assets/app.js").unwrap();
         assert_eq!(resolved, Path::new("/var/www/assets/app.js"));
+    }
+
+    /// Jetty DefaultServlet serves nothing outside its resource base.
+    #[test]
+    fn a_path_leaving_the_root_resolves_to_nothing() {
+        let root = Path::new("/var/www");
+        for url in ["/../server.ini", "/assets/../../x", "/a\\..\\b"] {
+            assert!(FileServlet::resolve_path(root, url).is_none(), "{url}");
+        }
+        // Extra leading slashes stay inside the root.
+        assert_eq!(FileServlet::resolve_path(root, "//etc/passwd").unwrap(), Path::new("/var/www/etc/passwd"));
     }
 
     #[tokio::test]

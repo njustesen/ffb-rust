@@ -93,6 +93,10 @@ impl XmlHandler {
                     let text = e.unescape().unwrap_or_default();
                     handler.characters(&text);
                 }
+                // Java XmlHandler.characters (:46): SAX hands CDATA content to `characters` too.
+                Ok(Event::CData(e)) => {
+                    handler.characters(&String::from_utf8_lossy(&e.into_inner()));
+                }
                 Ok(Event::End(e)) => {
                     let tag = String::from_utf8_lossy(e.name().as_ref()).to_string();
                     handler.end_element(game, &tag);
@@ -183,6 +187,15 @@ mod tests {
         let parsed = XmlHandler::parse(None, xml, Box::new(TestRoot::default()));
         let root = parsed.as_any().downcast_ref::<TestRoot>().unwrap();
         assert_eq!(root.child_value.as_deref(), Some("A & B"));
+    }
+
+    /// Java XmlHandler.characters (:46) receives CDATA text from SAX like any other text.
+    #[test]
+    fn cdata_text_is_read_as_characters() {
+        let xml = "<root><child><value><![CDATA[Bob's <b>team</b>]]></value></child></root>";
+        let parsed = XmlHandler::parse(None, xml, Box::new(TestRoot::default()));
+        let root = parsed.as_any().downcast_ref::<TestRoot>().unwrap();
+        assert_eq!(root.child_value.as_deref(), Some("Bob's <b>team</b>"));
     }
 
     #[test]
