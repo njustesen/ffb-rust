@@ -44,20 +44,21 @@ impl AdminListEntry {
         self.game_id
     }
 
-    /// Port of `AdminListEntry.addToXml`. Java formats `started`/`finished`/`lastUpdated` as
-    /// `yyyy-MM-dd'T'HH:mm:ss.SSS` timestamps; since this struct stores them as raw epoch millis
-    /// (no `Date`/timestamp-formatting infra exists here yet), the millis are emitted verbatim.
+    /// Port of `AdminListEntry.addToXml` (:188-219): `started` / `finished` / `lastUpdated` as
+    /// `_TIMESTAMP_FORMAT` = `yyyy-MM-dd'T'HH:mm:ss.SSS` (the DB's wall-clock value, as read), the
+    /// attribute values escaped as the TransformerHandler writes them.
     pub fn to_xml(&self) -> String {
         fn attr(name: &str, value: &str) -> String {
             if value.is_empty() {
                 String::new()
             } else {
-                format!(" {}=\"{}\"", name, value)
+                let escaped = value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+                format!(" {}=\"{}\"", name, escaped)
             }
         }
         fn opt_attr(name: &str, value: Option<i64>) -> String {
             match value {
-                Some(v) => format!(" {}=\"{}\"", name, v),
+                Some(v) => format!(" {}=\"{}\"", name, ffb_model::util::java_json::format_date_millis(v)),
                 None => String::new(),
             }
         }
@@ -117,6 +118,17 @@ mod tests {
         assert!(xml.contains("home=\"true\""));
         assert!(xml.contains("name=\"Reavers\""));
         assert!(xml.contains("name=\"Bombers\""));
+    }
+
+    /// Java AdminListEntry._TIMESTAMP_FORMAT (:43) "yyyy-MM-dd'T'HH:mm:ss.SSS", and escaped values.
+    #[test]
+    fn timestamps_are_formatted_and_values_escaped() {
+        let mut e = AdminListEntry::new(1);
+        e.started = Some(86_400_000 + 1_234);
+        e.team_home_name = "Rats & \"Co\"".to_string();
+        let xml = e.to_xml();
+        assert!(xml.contains("started=\"1970-01-02T00:00:01.234\""), "{xml}");
+        assert!(xml.contains("name=\"Rats &amp; &quot;Co&quot;\""), "{xml}");
     }
 
     #[test]

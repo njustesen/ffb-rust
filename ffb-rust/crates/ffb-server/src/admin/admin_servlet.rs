@@ -63,6 +63,11 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// An attribute value as the TransformerHandler writes it (also `"`).
+fn xml_attr_escape(s: &str) -> String {
+    xml_escape(s).replace('"', "&quot;")
+}
+
 impl CacheGame {
     fn to_xml(&self) -> String {
         let mut s = format!("<game id=\"{}\"", self.id);
@@ -183,9 +188,11 @@ impl AdminServlet {
         is_ok
     }
 
+    /// Java doGet (:160-165): `handler.startDocument()` -- the JDK transformer writes the XML
+    /// declaration (`standalone="no"`) -- then the admin element. (Java also indents; not here.)
     fn wrap_admin_xml(is_ok: bool, body: &str) -> String {
         format!(
-            "<admin>{}<status>{}</status></admin>",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><admin>{}<status>{}</status></admin>",
             body,
             if is_ok { Self::STATUS_OK } else { Self::STATUS_FAIL }
         )
@@ -321,7 +328,8 @@ impl AdminServlet {
                 if game_id > 0 {
                     let upload = InternalServerCommandUploadGame::new_with_conceding(game_id, Some(team_id.to_string()));
                     return (
-                        Self::wrap_admin_xml(true, &format!("<concede gameId=\"{}\" teamId=\"{}\"/>", game_id_string, team_id)),
+                        Self::wrap_admin_xml(true, &format!("<concede gameId=\"{}\" teamId=\"{}\"/>",
+                            xml_attr_escape(game_id_string), xml_attr_escape(team_id))),
                         vec![AdminEffect::Internal(Internal::UploadGame(upload))],
                     );
                 }
@@ -334,7 +342,7 @@ impl AdminServlet {
                     Self::wrap_admin_xml(false, "<message/>")
                 } else {
                     return (
-                        Self::wrap_admin_xml(true, &format!("<message>{}</message>", message)),
+                        Self::wrap_admin_xml(true, &format!("<message>{}</message>", xml_escape(message))),
                         vec![AdminEffect::AdminMessage(vec![message.to_string()])],
                     );
                 }
@@ -443,7 +451,7 @@ impl AdminServlet {
         let element = if game_id_string.is_empty() {
             format!("<{tag}/>")
         } else {
-            format!("<{tag} gameId=\"{game_id_string}\"/>")
+            format!("<{tag} gameId=\"{}\"/>", xml_attr_escape(game_id_string))
         };
         if self.parse_game_id(game_id_string) > 0 {
             Self::wrap_admin_xml(true, &element)
@@ -540,6 +548,13 @@ mod tests {
         let (_, effects) = servlet.handle_get_with_effects(AdminServlet::CONCEDE, &params, pw, "salt", 1000, None);
         assert!(matches!(effects.as_slice(), [AdminEffect::Internal(Internal::UploadGame(_))]));
 
+        // Java handleMessage (:497-507) through the TransformerHandler: the text escaped.
+        let mut params = authorized_params(&mut servlet);
+        params.insert(AdminServlet::PARAMETER_MESSAGE.to_string(), "a < b & c".to_string());
+        let (xml, _) = servlet.handle_get_with_effects(AdminServlet::MESSAGE, &params, pw, "salt", 1000, None);
+        assert!(xml.contains("<message>a &lt; b &amp; c</message>"), "{xml}");
+        assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>"));
+
         // Java handleBackup (:524-536): `<backup gameId>` and ServerRequestSaveReplay(gameId).
         let mut params = authorized_params(&mut servlet);
         params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "42".to_string());
@@ -553,7 +568,7 @@ mod tests {
         servlet.test_mode = true;
         let params = authorized_params(&mut servlet);
         let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::REDEPLOY, &params, pw, "salt", 1000, None);
-        assert_eq!(xml, "<admin><games><game>Ann vs Bob</game></games><status>fail</status></admin>");
+        assert_eq!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><admin><games><game>Ann vs Bob</game></games><status>fail</status></admin>");
         assert!(matches!(effects.as_slice(), [AdminEffect::AdminMessage(m)] if m.len() == 1));
         let mut params = authorized_params(&mut servlet);
         params.insert(AdminServlet::PARAMETER_FORCE.to_string(), "TRUE".to_string());
@@ -617,7 +632,7 @@ mod tests {
                 started: Some("2026-12-05 10:00:00.000".into()), players: 2, ..Default::default() },
         ];
         let xml = servlet.handle_get(AdminServlet::CACHE, &std::collections::HashMap::new(), "", "", 0, None);
-        assert_eq!(xml, "<admin><cache size=\"2\" activeGames=\"1\">\
+        assert_eq!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><admin><cache size=\"2\" activeGames=\"1\">\
             <game id=\"3\" name=\"G\"><status>active</status><teamHome>Reds</teamHome><started>2026-12-05 10:00:00.000</started>\
             <connections players=\"2\" spectators=\"0\"/></game>\
             <game id=\"9\"><status>scheduled</status><connections players=\"0\" spectators=\"1\"/></game>\
@@ -658,7 +673,7 @@ mod tests {
         servlet.portrait = true;
         let params = authorized_params(&mut servlet);
         let xml = servlet.handle_get(AdminServlet::PORTRAIT, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
-        assert_eq!(xml, "<admin><isPortrait>true</isPortrait><status>ok</status></admin>");
+        assert_eq!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><admin><isPortrait>true</isPortrait><status>ok</status></admin>");
     }
 
     /// Java writes the command's element before the gameId error (:421-430).
@@ -668,7 +683,7 @@ mod tests {
         let mut params = authorized_params(&mut servlet);
         params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "x".to_string());
         let (xml, effects) = servlet.handle_get_with_effects(AdminServlet::CLOSE, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, None);
-        assert_eq!(xml, "<admin><close gameId=\"x\"/><error>Invalid or missing gameId parameter</error><status>fail</status></admin>");
+        assert_eq!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><admin><close gameId=\"x\"/><error>Invalid or missing gameId parameter</error><status>fail</status></admin>");
         assert!(effects.is_empty());
     }
 
@@ -725,7 +740,7 @@ mod tests {
         params.insert(AdminServlet::PARAMETER_GAME_ID.to_string(), "12".to_string());
         let list = super::super::admin_list::AdminList::new();
         let xml = servlet.handle_get(AdminServlet::LIST, &params, "5ebe2294ecd0e0f08eab7690d2a6ee69", "salt", 1000, Some(&list));
-        assert_eq!(xml, "<admin><list gameStatus=\"Active\" gameId=\"12\" size=\"0\"/><status>ok</status></admin>");
+        assert_eq!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><admin><list gameStatus=\"Active\" gameId=\"12\" size=\"0\"/><status>ok</status></admin>");
     }
 
     #[test]
