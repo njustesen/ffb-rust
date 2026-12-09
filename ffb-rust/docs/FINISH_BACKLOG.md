@@ -2910,6 +2910,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     then the stop causes in order of count. Known drift stop:
     1965894's prayer BLESSING_OF_NUFFLE (unknown to this engine). Then write the tape
     (commands.jsonl + dice.tape) for the followed prefix and replay it in Rust (R6.1e).
+    **12-10 00:30:** pushback candidates from the field's unlocked squares (chain push / Stand
+    Firm), the copy refills value lists the JSON leaves out (pushbackStack, SD-002), Pick-Me-Up
+    player choice from the players the next sync names, InjuryTypeServer carried past Java's
+    unreadable JSON (SD-003). 1887698 165 -> 297 decisions; every tape still replays to its end in
+    Java and Rust. Current stops (follower sync numbers count from the coin-choice sync and skip
+    marker-only syncs, so they are NOT replay-file indices; read `next.txt` / `miss*`): 1887697
+    985 follow-up; **1887698 786** (a GFI re-roll into the end zone: Java scores and reports "did
+    not stall after all", the replay neither -- ball possession drifted earlier, not yet traced);
+    1887699 280 (a 1-die block where the replay rolls 2 -- the follower's block strength or an
+    earlier drift); 1897800 993 move; 1875891 1094 stand-up select (bb2020); 1892282 750 (a loaded
+    setup ends its tape at 2 commands). Rust's resume of the SD-002 / SD-003 fields is unchecked.
   - [~] **R6.1e started (12-09 evening).** The follower writes its tape (commands.jsonl,
     dice.tape, end state) for the followed part; Java's TapeReplay replays all six April tapes to
     the end, `tape_replay` (Rust) is the parity check. Rust differences found and fixed (tests
