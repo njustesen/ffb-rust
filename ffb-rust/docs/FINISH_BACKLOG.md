@@ -30,7 +30,24 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**Update 2026-12-09 02:00 (supersedes the paragraphs below):** **cert21** (frozen `cfcbb361e`):
+**Update 2026-12-09 04:00 (supersedes the paragraphs below):** cert21 tally: mirror 330, cross
+4,012, star 4,012, skill 116, view-m 3x330, view-s 4,012 green; options 112/113 (overtime cell,
+fixed on the head); view-c 946/4,012 at 03:20 (~10 cells/min, `view21.cmd`, will not finish by
+08:00 -- resume it the next night). R4.6g (g) 03:00-04:00 closed: talk `/roll` `/box` `/prayer`
+before the start (server Fortuna; queued test rolls carry into the game), `/prayer` BB2016 and a
+missing argument fail to chat, emote cooldown parse; markings loaders log to the DebugLog with the
+game id; `updateSearchMode` ported; FileServlet Content-Type (Jetty 9.4.0 mime table generated
+from the jar) + TRACE line; FUMBBL error statuses logged at DEBUG (commandNr already matched).
+Checked, no difference: UploadTalk charset, FumbblGameState.toXml (both done earlier); ReportList
+`copy()` has no Java server caller (Rust's empty `Clone` is a Rust-only snapshot, nothing to port).
+**New sub-item (f1a):** ReportList's null keys stay filtered until a null-aware report compare
+exists -- both the report parity (`report_compare.rs:113`) and the replay recorder
+(`replay_record.rs:35`) treat null as absent, so no report's null keys are verified against Java;
+removing the filter alone could add `"key":null` where Java omits the key. Next: d2, e1, e4
+Update / Upload on the processor, LoadTeam skeleton (+ FumbblGameChecked inflation), f1a, UtilXml,
+f2 S3, f3 client.
+
+**Update 2026-12-09 02:00:** **cert21** (frozen `cfcbb361e`):
 mirror 330, cross 4,012, star 4,012, skill 116, mirror views 3x330 all green; options 112/113 (the
 bb2016 overtime cell, fixed on the head in `e9b17c221`); star views running, cross views after
 (`view21.cmd`). **R4.6g** worked through the night as review batches (a read-only agent per
@@ -1683,6 +1700,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Upload not on the processor, LoadTeam skeleton, updateSearchMode, FumbblGameState.toXml,
     UploadTalk charset, f1 ReportList null keys / Clone / ReportSkillRoll base, UtilXml, f2 S3,
     f3 client.
+    **(h) 12-09 03:00-04:00:** closed with tests from the Java (workspace green, gui 1/1): talk dice
+    before the start + queued test rolls into the game (TalkHandlerRoll / Box ✓), `/prayer` failures
+    as chat (✓), emote cooldown parse (✓), markings loaders' DebugLog + game id (✓ x2),
+    updateSearchMode (ForGameVersion ✓), FileServlet Content-Type + TRACE (✓), FUMBBL error status
+    DEBUG line. No difference: FUMBBL error commandNr, UploadTalk charset, FumbblGameState.toXml,
+    ReportList Clone (Java `copy()` has no server caller). **(f1a)** ReportList null keys: blocked on a
+    null-aware report compare (see RESUME HERE). Still open: d2, d5 Join without a DB, e1, e4
+    Update / Upload on the processor, LoadTeam skeleton (+ FumbblGameChecked inflation), f1a,
+    ReportSkillRoll base, UtilXml, f2 S3, f3 client.
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping
