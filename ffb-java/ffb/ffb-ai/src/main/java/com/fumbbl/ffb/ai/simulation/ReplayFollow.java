@@ -582,6 +582,22 @@ final class ReplayFollow {
         }
     }
 
+    /** The square a push onto `to` in `direction` comes from (as ParityRunner.pushOrigin). */
+    private static FieldCoordinate pushOrigin(FieldCoordinate to, com.fumbbl.ffb.Direction direction) {
+        if (to == null || direction == null) return null;
+        switch (direction) {
+            case NORTH:     return to.add(0, 1);
+            case NORTHEAST: return to.add(-1, 1);
+            case EAST:      return to.add(-1, 0);
+            case SOUTHEAST: return to.add(-1, -1);
+            case SOUTH:     return to.add(0, -1);
+            case SOUTHWEST: return to.add(1, -1);
+            case WEST:      return to.add(1, 0);
+            case NORTHWEST: return to.add(1, 1);
+            default:        return null;
+        }
+    }
+
     private static String lines(String text) {
         return text.replace("},{", "},\n{") + "\n";
     }
@@ -699,6 +715,14 @@ final class ReplayFollow {
                                 copyDeep(a, b, depth + 1);
                             }
                         }
+                    } else if (fv instanceof List && tv instanceof List && fv.getClass() == tv.getClass()
+                        && valueList((List<?>) fv)) {
+                        // A list the JSON leaves out entirely (StepPushback.StepState.pushbackStack: a
+                        // chain push's first Pushback waits there for the second; 1887698 sync 407)
+                        // comes back empty: refill it with the same value objects.
+                        @SuppressWarnings("unchecked") List<Object> target = (List<Object>) tv;
+                        target.clear();
+                        target.addAll((List<?>) fv);
                     } else if (fv.getClass() == tv.getClass() && owned(fv.getClass())) {
                         copyDeep(fv, tv, depth + 1);
                     }
@@ -707,6 +731,16 @@ final class ReplayFollow {
                 }
             }
         }
+    }
+
+    /** A list of values only (immutable values or step-owned value objects, never model objects). */
+    private static boolean valueList(List<?> list) {
+        for (Object o : list) {
+            if (o != null && !IMMUTABLE.contains(o.getClass()) && !(o instanceof String) && !owned(o.getClass())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** A value object of the engine a step may own; not the shared game, its players and teams. */
@@ -1158,6 +1192,27 @@ final class ReplayFollow {
                         new com.fumbbl.ffb.net.commands.ClientCommandPushback(
                             new com.fumbbl.ffb.Pushback(change.getKey(), side ? c : c.transform())), side));
                 }
+            }
+        }
+        // A pushback on the squares StepPushback put on the field (the GUI's choice): a chain push
+        // or one that opens a Stand Firm / Side Step question moves nobody in the next sync, so
+        // the coordinate rule above finds nothing (1887698 sync 405). The pushed player is the
+        // occupant of the square the push comes from (PushbackLogicModule.findPushback).
+        if (game.getFieldModel().getPushbackSquares() != null) {
+            for (com.fumbbl.ffb.PushbackSquare square : game.getFieldModel().getPushbackSquares()) {
+                if (square.isLocked() || square.getCoordinate() == null) {
+                    continue;
+                }
+                FieldCoordinate origin = pushOrigin(square.getCoordinate(), square.getDirection());
+                Player<?> pushed = origin != null ? game.getFieldModel().getPlayer(origin) : null;
+                if (pushed == null) {
+                    continue;
+                }
+                FieldCoordinate c = square.getCoordinate();
+                boolean side = square.isHomeChoice();
+                out.add(new Candidate("pushback", "push " + pushed.getId() + " to " + c + " (square)",
+                    new com.fumbbl.ffb.net.commands.ClientCommandPushback(
+                        new com.fumbbl.ffb.Pushback(pushed.getId(), side ? c : c.transform())), side));
             }
         }
         // A block: the coming syncs name the defender (gameSetDefenderId carries him in its key;
