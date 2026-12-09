@@ -1673,7 +1673,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/db/query/DbAdminListByIdQuery.java` | `ffb-server` | `src/db/query/db_admin_list_by_id_query.rs` | ✓ |  |
 | `server/db/query/DbAdminListByStatusQuery.java` | `ffb-server` | `src/db/query/db_admin_list_by_status_query.rs` | ✓ |  |
 | `server/db/query/DbGameListQueryOpenGamesByCoach.java` | `ffb-server` | `src/db/query/db_game_list_query_open_games_by_coach.rs` | ✓ |  |
-| `server/db/query/DbGamesInfoInsertQuery.java` | `ffb-server` | `src/db/query/db_games_info_insert_query.rs` | ~ |  |
+| `server/db/query/DbGamesInfoInsertQuery.java` | `ffb-server` | `src/db/query/db_games_info_insert_query.rs` | ✓ |  |
 | `server/db/query/DbGamesSerializedQuery.java` | `ffb-server` | `src/db/query/db_games_serialized_query.rs` | ✓ |  |
 | `server/db/query/DbPasswordForCoachQuery.java` | `ffb-server` | `src/db/query/db_password_for_coach_query.rs` | ✓ |  |
 | `server/db/query/DbPlayerMarkersQuery.java` | `ffb-server` | `src/db/query/db_player_markers_query.rs` | ✓ |  |
