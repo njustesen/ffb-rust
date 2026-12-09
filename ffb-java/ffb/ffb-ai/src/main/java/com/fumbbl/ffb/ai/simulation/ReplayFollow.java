@@ -893,6 +893,36 @@ final class ReplayFollow {
             }
             return;
         }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogWizardSpellParameter) {
+            // The spell is in the wizardUse report, its target is the spell's blood spot (or the
+            // zapped player's square) in the coming syncs.
+            com.fumbbl.ffb.SpecialEffect spell = null;
+            FieldCoordinate target = null;
+            for (int k = real.r; k < Math.min(real.r + 4, syncs.size()); k++) {
+                for (JsonValue rv : reports(syncs.get(k))) {
+                    if ("wizardUse".equals(rv.asObject().getString("reportId", "")) && spell == null) {
+                        String name = rv.asObject().getString("wizardSpell", "");
+                        for (com.fumbbl.ffb.SpecialEffect e : com.fumbbl.ffb.SpecialEffect.values()) {
+                            if (e.getName().equals(name)) {
+                                spell = e;
+                            }
+                        }
+                    }
+                }
+                for (ModelChange change : syncs.get(k).getModelChanges().getChanges()) {
+                    if (change.getChangeId() == ModelChangeId.FIELD_MODEL_ADD_BLOOD_SPOT && target == null) {
+                        target = ((com.fumbbl.ffb.BloodSpot) change.getValue()).getCoordinate();
+                    }
+                }
+            }
+            if (spell != null && target != null) {
+                for (boolean home : sides) {
+                    out.add(new Candidate("wizard", "wizard " + spell.getName() + " " + target,
+                        new com.fumbbl.ffb.net.commands.ClientCommandWizardSpell(spell, home ? target : target.transform()), home));
+                }
+            }
+            return;
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogBribesParameter) {
             // bb2025 StepBribes :107-113: CLIENT_USE_INDUCEMENT of the AVOID_BAN type, naming the
             // fouler to bribe for him, naming nobody to decline.
