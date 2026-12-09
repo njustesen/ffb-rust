@@ -30,10 +30,10 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**Update 2026-12-09 07:00 (supersedes the paragraphs below):** cert22 (frozen `d305a66f9`):
-mirror 330, skill 116, cross 4,012 green; options 112/113, its red fixed on the head (Spiked
-Ball bounce); star finishing at about 07:10 (tally with `python -I scripts/cert_tally.py cert22`;
-the chain resumes if it stopped at 08:00). The head carries fixes cert22 has not run: Spiked Ball,
+**Update 2026-12-09 07:10 (supersedes the paragraphs below):** cert22 game suites complete
+(frozen `d305a66f9`): mirror 330, skill 116, cross 4,012, star 4,012 green; options 112/113,
+its red fixed on the head (Spiked Ball bounce). Views not run (no time before 08:00). Head at
+07:08: workspace green, full smoke 11/11 cells (55 games) green. The head carries fixes cert22 has not run: Spiked Ball,
 zap/unzap + TOUCHDOWN sound + updatePlayerMarkings (server flags on Game, not hashed), status /
 join null fields, DB fixes; mirror smoke cells were green after each engine touch. The next cert
 (cert23) should be frozen from the head. TRANSLATION_TRACKER `~`: 13 rows left -- DbQueryFactory,
