@@ -392,7 +392,7 @@ Defects of the stock Java **server** (outside the engine, so no `Game::defect_fi
 
 | | |
 |---|---|
-| **Where** | `toJsonValue` / `initFrom` pairs that skip fields the game uses: `ActingPlayer` (strength, dodging, jumping, hasJumped, wasProne, forgone and more), `StepGoForIt` (`fBallandChainGfi`, :288-296), `InjuryContext` (`fSufferedInjury`), bb2025 `StepPushback` (`state.pushbackStack`, :240-269). |
+| **Where** | `toJsonValue` / `initFrom` pairs that skip fields the game uses: `ActingPlayer` (strength, dodging, jumping, hasJumped, wasProne, forgone and more), `StepGoForIt` (`fBallandChainGfi`, :288-296), `InjuryContext` (`fSufferedInjury`), bb2025 `StepPushback` (`state.pushbackStack`, :240-269), and `FieldModel`'s transient `fPlayerIdByCoordinate` (rebuilt in player-data order by `initFrom` :1236-1254, so on a square two players share `getPlayer` no longer returns the one who arrived last). |
 | **Surfaces as** | A game written by `GameState.toJsonValue` and read back by `initFrom` plays differently from the original: a resumed blitz charges its after-block GO_FOR_IT a square, an apothecary step skips `InjuryResult.applyTo`'s stats and blood spot, a deselect sends no `actingPlayerSetStrength`, a chain push loses its first Pushback (the second push moves only the occupant). |
 | **Effect** | A game resumed from the database (a server restart, `GameCache` reload) mid-action can differ from the uninterrupted game. |
 | **Found on** | 2026-12-09 (R6.1c/d), the replay follower, which copies the game through this JSON before every probed command: each gap showed as a correct command that no longer matched the replay (1887698 sync 407 for the pushback stack). The follower carries the fields across by reflection (`ReplayFollow.copy`). |

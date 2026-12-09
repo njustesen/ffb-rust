@@ -647,6 +647,7 @@ final class ReplayFollow {
         stripInjuryTypeServer(json);
         copy.initFrom(gs.getGame().getRules(), json);
         copy.setStatus(GameStatus.ACTIVE);
+        copySquareOrder(gs.getGame().getFieldModel(), copy.getGame().getFieldModel());
         UtilSkillBehaviours.registerBehaviours(copy.getGame(), server.getDebugLog());
         copyUnserialized(gs.getGame().getActingPlayer(), copy.getGame().getActingPlayer());
         // Steps leave fields out of their JSON too (StepGoForIt.toJsonValue :288-296 has no
@@ -663,6 +664,31 @@ final class ReplayFollow {
             copyUnserialized(gs.getCurrentStep(), copy.getCurrentStep());
         }
         return copy;
+    }
+
+    /**
+     * FieldModel.fPlayerIdByCoordinate is transient: initFrom rebuilds it in player-data order
+     * (:1236-1254), so on a square two players share getPlayer no longer returns the one who
+     * arrived last, and the copy counts assists, tackle zones and targets differently (1887699:
+     * a 2-die block rolled 1 die on the copy). The original's per-square order is restored.
+     */
+    @SuppressWarnings("unchecked")
+    private static void copySquareOrder(com.fumbbl.ffb.model.FieldModel from, com.fumbbl.ffb.model.FieldModel to) {
+        try {
+            java.lang.reflect.Field f = com.fumbbl.ffb.model.FieldModel.class.getDeclaredField("fPlayerIdByCoordinate");
+            f.setAccessible(true);
+            Map<FieldCoordinate, List<String>> a = (Map<FieldCoordinate, List<String>>) f.get(from);
+            Map<FieldCoordinate, List<String>> b = (Map<FieldCoordinate, List<String>>) f.get(to);
+            for (Map.Entry<FieldCoordinate, List<String>> e : a.entrySet()) {
+                List<String> target = b.get(e.getKey());
+                if (e.getValue().size() > 1 && target != null && target.size() == e.getValue().size()) {
+                    target.clear();
+                    target.addAll(e.getValue());
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("FieldModel.fPlayerIdByCoordinate not reachable", e);
+        }
     }
 
     /** Drops "injuryType" from SteadyFootingContext (it has "deferredCommands") and StepFallDown JSON. */
@@ -1276,6 +1302,25 @@ final class ReplayFollow {
         if (acting != null && game.getDefenderId() != null) {
             out.add(new Candidate("block", "block again " + game.getDefenderId(),
                 new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, game.getDefenderId(), false, false, false, false, false), home));
+        }
+        // A block whose defender no model change names (the replay's server set him earlier, so
+        // gameSetDefenderId is not sent again): the coming block report does (1897800 sync 993).
+        if (acting != null) {
+            for (int k = r; k < Math.min(r + 4, syncs.size()); k++) {
+                String defender = null;
+                for (com.fumbbl.ffb.report.IReport report : syncs.get(k).getReportList().getReports()) {
+                    if (report instanceof com.fumbbl.ffb.report.ReportBlock) {
+                        defender = ((com.fumbbl.ffb.report.ReportBlock) report).getDefenderId();
+                    }
+                }
+                if (defender != null) {
+                    if (!defender.equals(game.getDefenderId())) {
+                        out.add(new Candidate("block", "block " + defender + " (report)",
+                            new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, defender, false, false, false, false, false), home));
+                    }
+                    break;
+                }
+            }
         }
         if (acting != null) {
             for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
