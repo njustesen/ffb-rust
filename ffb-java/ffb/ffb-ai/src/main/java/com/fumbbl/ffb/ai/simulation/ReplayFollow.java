@@ -167,27 +167,62 @@ final class ReplayFollow {
                 return 1;
             }
             String method = rollingMethod();
+            int ordinal = served - 1;
+            // The next die of a multi-die roll continues its group (an armour 2d6 stays in one
+            // injury report; a both-down has two).
+            if (method.equals(lastMethod) && lastPos >= 0) {
+                int k = lastPos / 1000;
+                int i = lastPos % 1000 + 1;
+                if (k < dice.size() && i < dice.get(k).size() && !used.contains(k * 1000 + i)
+                    && dice.get(k).get(i)[2].equals(dice.get(k).get(i - 1)[2])
+                    && (Integer) dice.get(k).get(i)[1] <= sides) {
+                    return take(method, sides, k, i);
+                }
+            }
             java.util.Set<String> fields = DIE_FIELDS.get(method);
             // A method's own fields; else a field no method claims, then any field.
-            for (int pass = 0; pass < (fields != null ? 1 : 2); pass++) {
+            List<Integer> eligible = new ArrayList<>();
+            for (int pass = 0; pass < (fields != null ? 1 : 2) && eligible.isEmpty(); pass++) {
                 for (int k = r; k < Math.min(r + LOOKAHEAD, dice.size()); k++) {
                     List<Object[]> values = dice.get(k);
                     for (int i = 0; i < values.size(); i++) {
                         String f = (String) values.get(i)[0];
                         int v = (Integer) values.get(i)[1];
                         boolean fieldFits = fields != null ? fields.contains(f) : (pass == 1 || !CLAIMED.contains(f));
-                        if (fieldFits && v <= sides && !used.contains(k * 1000 + i)) {
-                            used.add(k * 1000 + i);
-                            log.add(method + " d" + sides + "=" + v + " @" + k + "." + f);
-                            return v;
+                        // a group's first value only: a pair is entered at its start
+                        boolean groupStart = i == 0 || !values.get(i - 1)[2].equals(values.get(i)[2])
+                            || used.contains(k * 1000 + i - 1);
+                        if (fieldFits && v <= sides && !used.contains(k * 1000 + i) && groupStart) {
+                            eligible.add(k * 1000 + i);
                         }
                     }
                 }
             }
-            stop = "hidden die d" + sides + " (" + method + ") within syncs " + r + "-" + (r + LOOKAHEAD - 1)
-                + "; served " + log.subList(Math.max(0, log.size() - 6), log.size());
-            return 1;
+            alternatives.put(ordinal, eligible.size());
+            if (eligible.isEmpty()) {
+                stop = "hidden die d" + sides + " (" + method + ") within syncs " + r + "-" + (r + LOOKAHEAD - 1)
+                    + "; served " + log.subList(Math.max(0, log.size() - 6), log.size());
+                return 1;
+            }
+            int pick = eligible.get(Math.min(forced.getOrDefault(ordinal, 0), eligible.size() - 1));
+            return take(method, sides, pick / 1000, pick % 1000);
         }
+
+        private int take(String method, int sides, int k, int i) {
+            used.add(k * 1000 + i);
+            lastMethod = method;
+            lastPos = k * 1000 + i;
+            int v = (Integer) dice.get(k).get(i)[1];
+            log.add(method + " d" + sides + "=" + v + " @" + k + "." + dice.get(k).get(i)[0]);
+            return v;
+        }
+
+        String lastMethod;
+        int lastPos = -1;
+        /** die ordinal -> which eligible value to take (0 = the earliest): the second-round retries. */
+        final Map<Integer, Integer> forced = new HashMap<>();
+        /** per die (ordinal), how many values it could have taken; continuations record nothing. */
+        final Map<Integer, Integer> alternatives = new java.util.TreeMap<>();
 
         /** The dice served, for a stop message. */
         final List<String> log = new ArrayList<>();
@@ -278,7 +313,9 @@ final class ReplayFollow {
                 return "NO_DECISION sync " + real.r + ": " + waiting(gameState);
             }
             Candidate pick = null;
+            Map<Integer, Integer> pickForced = new HashMap<>();
             List<String> misses = new ArrayList<>();
+            List<Object[]> failed = new ArrayList<>();
             for (Candidate c : candidates) {
                 Attempt probe = new Attempt(real);
                 GameState copy = copy(gameState);
@@ -289,12 +326,38 @@ final class ReplayFollow {
                 }
                 misses.add(c.label + " -> " + (probe.stop != null ? probe.stop : "no sync"));
                 dump("miss" + misses.size(), probe);
+                if (probe.stop != null && !probe.stop.startsWith("exception")) {
+                    failed.add(new Object[]{c, probe.alternatives});
+                }
+            }
+            // Second round: the dice may have been served from the wrong report (two injury
+            // reports, each with an armour roll). Retry the candidates with one die moved to its
+            // next possible value.
+            for (int f = 0; pick == null && f < failed.size(); f++) {
+                Candidate c = (Candidate) failed.get(f)[0];
+                @SuppressWarnings("unchecked")
+                Map<Integer, Integer> alts = (Map<Integer, Integer>) failed.get(f)[1];
+                int tries = 0;
+                for (Map.Entry<Integer, Integer> e : alts.entrySet()) {
+                    for (int skip = 1; skip < Math.min(e.getValue(), 4) && pick == null && tries < 24; skip++, tries++) {
+                        Attempt probe = new Attempt(real);
+                        probe.forced.put(e.getKey(), skip);
+                        run(copy(gameState), probe, c);
+                        if (probe.stop == null && probe.r > real.r) {
+                            pick = c;
+                            pickForced.putAll(probe.forced);
+                        }
+                    }
+                }
             }
             if (pick == null) {
                 dumpNext(real.r, 8);
                 return "NO_MATCH sync " + real.r + " (" + waiting(gameState) + "): " + String.join(" | ", misses);
             }
             int before = real.r;
+            Attempt next = new Attempt(real);
+            next.forced.putAll(pickForced);
+            real = next;
             run(gameState, real, pick);
             decisions++;
             chosen.merge(pick.kind, 1, Integer::sum);
@@ -365,7 +428,23 @@ final class ReplayFollow {
         return text.replace("},{", "},\n{") + "\n";
     }
 
+    /**
+     * Collections.shuffle's static Random is shared by every run: probes moved it, so the real
+     * run of a probed command could shuffle differently (1887698 sync 157 passed as a probe and
+     * failed for real). Each run of a command starts it from the sync the command starts at.
+     */
+    private static void seedShuffle(long seed) {
+        try {
+            java.lang.reflect.Field f = java.util.Collections.class.getDeclaredField("r");
+            f.setAccessible(true);
+            f.set(null, new java.util.Random(seed ^ 0x5EEDC0113C7104L));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            throw new IllegalStateException("Collections shuffle RNG not reachable (--add-opens java.base/java.util=ALL-UNNAMED)", e);
+        }
+    }
+
     private void run(GameState gs, Attempt attempt, Candidate c) {
+        seedShuffle(attempt.r);
         server.getFortuna().setDelegate(attempt);
         HeadlessFantasyFootballServer.SYNC_LISTENER = attempt::onSync;
         try {
@@ -738,6 +817,23 @@ final class ReplayFollow {
             }
             return;
         }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogBribesParameter) {
+            // bb2025 StepBribes :107-113: CLIENT_USE_INDUCEMENT of the AVOID_BAN type, naming the
+            // fouler to bribe for him, naming nobody to decline.
+            com.fumbbl.ffb.dialog.DialogBribesParameter p = (com.fumbbl.ffb.dialog.DialogBribesParameter) dialog;
+            com.fumbbl.ffb.inducement.InducementType bribes = game.getTurnData().getInducementSet()
+                .forUsage(com.fumbbl.ffb.inducement.Usage.AVOID_BAN);
+            if (bribes != null) {
+                for (boolean home : sides) {
+                    out.add(new Candidate("bribe", "bribe",
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseInducement(bribes,
+                            p.getPlayerIds() != null ? p.getPlayerIds() : new String[0]), home));
+                    out.add(new Candidate("bribe", "no bribe",
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseInducement(bribes, new String[0]), home));
+                }
+            }
+            return;
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogUseInducementParameter) {
             com.fumbbl.ffb.dialog.DialogUseInducementParameter p = (com.fumbbl.ffb.dialog.DialogUseInducementParameter) dialog;
             for (boolean home : sides) {
@@ -1048,17 +1144,18 @@ final class ReplayFollow {
                 if ("coinThrow".equals(reportId)) {
                     JsonValue heads = report.get("coinThrowHeads");
                     if (heads != null && heads.isBoolean()) {
-                        out.add(new Object[]{"coin", heads.asBoolean() ? 1 : 2});
+                        out.add(new Object[]{"coin", heads.asBoolean() ? 1 : 2, "coin"});
                     }
                     continue;
                 }
-                walk(report, out);
+                walk(report, out, "r" + out.size());
             }
         }
         return out;
     }
 
-    private static void walk(JsonObject o, List<Object[]> out) {
+    /** (field, value, group): the group is the report and field path, one multi-die roll. */
+    private static void walk(JsonObject o, List<Object[]> out, String group) {
         for (JsonObject.Member m : o) {
             String k = m.getName();
             JsonValue v = m.getValue();
@@ -1066,18 +1163,20 @@ final class ReplayFollow {
             // A 0 is no die: ReportReRoll's roll is the Loner / Pro die, 0 when none was thrown.
             if (v.isNumber() && rollKey) {
                 if (v.asInt() != 0) {
-                    out.add(new Object[]{k, v.asInt()});
+                    out.add(new Object[]{k, v.asInt(), group + "." + k});
                 }
             } else if (v.isArray()) {
+                int n = 0;
                 for (JsonValue x : v.asArray()) {
                     if (x.isNumber() && rollKey && x.asInt() != 0) {
-                        out.add(new Object[]{k, x.asInt()});
+                        out.add(new Object[]{k, x.asInt(), group + "." + k});
                     } else if (x.isObject()) {
-                        walk(x.asObject(), out);
+                        walk(x.asObject(), out, group + "." + k + "[" + n + "]");
                     }
+                    n++;
                 }
             } else if (v.isObject()) {
-                walk(v.asObject(), out);
+                walk(v.asObject(), out, group + "." + k);
             }
         }
     }
