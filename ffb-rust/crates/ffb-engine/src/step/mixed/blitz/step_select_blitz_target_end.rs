@@ -85,8 +85,17 @@ impl StepSelectBlitzTargetEnd {
                         p.remove_enhancements(skill.category_and_name_for(rules).1);
                     }
                 }
+                // Java :89-92: UtilServerSteps.changePlayerAction(this, null, null, false) (the
+                // player is released, a prone blitzer goes back to Prone), then a Select sequence.
+                crate::step::util_server_steps::change_player_action_to_none(game);
                 game.field_model.target_selection_state = None;
-                return StepOutcome::next();
+                let seq = Select::build_sequence(&SelectParams {
+                    update_persistence: false,
+                    is_blitz_move: false,
+                    rules: game.rules,
+                    ..Default::default()
+                });
+                return StepOutcome::next().push_seq(seq);
             } else if ts.is_selected() {
                 // Java: changePlayerAction(actingPlayer, BLITZ_MOVE, false) then
                 //       Select.pushSequence(new Select.SequenceParams(gameState, false)),
@@ -331,6 +340,31 @@ mod tests {
         step.start(&mut game, &mut rng);
 
         assert!(game.field_model.target_selection_state.is_none());
+    }
+
+    /// Java :80-92: a cancelled target selection releases the blitzer
+    /// (changePlayerAction(null): a prone blitzer goes back to Prone) and pushes Select. Rust
+    /// did neither (a FUMBBL replay tape: the coach clicked the blitzer, Rust kept him acting
+    /// and Moving).
+    #[test]
+    fn canceled_state_releases_the_blitzer_and_pushes_select() {
+        use ffb_model::enums::{PlayerState, PS_MOVING, PS_PRONE};
+        let mut step = StepSelectBlitzTargetEnd::new();
+        let mut game = make_game();
+        let pid = "home_01".to_string();
+        game.acting_player.set_player(pid.clone(), PlayerAction::Blitz);
+        game.field_model.set_player_coordinate(&pid, ffb_model::types::FieldCoordinate::new(12, 7));
+        game.acting_player.old_player_state = Some(PlayerState::new(PS_PRONE));
+        game.field_model.set_player_state(&pid, PlayerState::new(PS_MOVING));
+        let mut tss = TargetSelectionState::default();
+        tss.cancel();
+        game.field_model.target_selection_state = Some(tss);
+
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        assert_eq!(out.pushes[0].first().map(|s| s.step_id), Some(StepId::InitSelecting));
+        assert_eq!(game.acting_player.player_id, None);
+        assert_eq!(game.field_model.player_state(&pid).map(|s| s.base()), Some(PS_PRONE));
     }
 
     #[test]
