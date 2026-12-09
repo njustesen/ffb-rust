@@ -44,8 +44,10 @@ impl DbUserSettingsQuery {
     /// HashMap stores a null value; here it is held as "" (`getSettingValue` callers treat
     /// a missing / null value alike).
     fn add_row(&mut self, name: &str, value: Option<String>) {
-        if CommonProperty::for_key(name).is_some() {
-            self.settings.insert(name.to_string(), value.unwrap_or_default());
+        // Java :52-55: keyed by the property `forKey` finds (case-insensitive), so any spelling
+        // of a key lands on the property and a later row overwrites an earlier one.
+        if let Some(property) = CommonProperty::for_key_java(Some(name)) {
+            self.settings.insert(property.get_key().to_string(), value.unwrap_or_default());
         }
     }
 
@@ -96,6 +98,18 @@ mod tests {
             CommonProperty::SETTING_UI_LAYOUT.get_key(),
         ]);
         assert_eq!(q.get_setting_values(), vec!["on", "", "portrait"]);
+    }
+
+    /// Java execute (:52-55): `CommonProperty.forKey` ignores case, the map is keyed by the
+    /// property, so another spelling reads back under the canonical key and overwrites.
+    #[test]
+    fn rows_are_keyed_by_the_property_whatever_the_spelling() {
+        let mut q = DbUserSettingsQuery::new();
+        let key = CommonProperty::SETTING_SOUND_MODE.get_key();
+        q.add_row(key, Some("on".into()));
+        q.add_row(&key.to_uppercase(), Some("off".into()));
+        assert_eq!(q.get_setting_value(key), Some("off"));
+        assert_eq!(q.get_setting_names(), vec![key]);
     }
 
     #[test]

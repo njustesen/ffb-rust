@@ -83,16 +83,19 @@ impl DbGamesInfoUpdateParameter {
     /// three dates via `setTimestamp` (a DATETIME or NULL), not as integers.
     pub fn bind_values(&self) -> Vec<Value> {
         use crate::db::query::db_games_info_insert_query::opt_millis_to_value;
+        // Java :42-47: a team's coach / id / name is null until set (the Rust model's ""), and
+        // `setString(i, null)` binds NULL -- as DbGamesInfoInsertQuery does.
+        let text = |s: &String| if s.is_empty() { Value::NULL } else { s.clone().into() };
         vec![
             opt_millis_to_value(self.scheduled),
             opt_millis_to_value(self.started),
             opt_millis_to_value(self.finished),
-            self.coach_home.clone().into(),
-            self.team_home_id.clone().into(),
-            self.team_home_name.clone().into(),
-            self.coach_away.clone().into(),
-            self.team_away_id.clone().into(),
-            self.team_away_name.clone().into(),
+            text(&self.coach_home),
+            text(&self.team_home_id),
+            text(&self.team_home_name),
+            text(&self.coach_away),
+            text(&self.team_away_id),
+            text(&self.team_away_name),
             self.half.into(),
             self.turn.into(),
             self.home_playing.into(),
@@ -137,6 +140,17 @@ mod tests {
         let binds = p.bind_values();
         assert_eq!(binds[0], Value::NULL);
         assert_eq!(binds[1], Value::Date(1970, 1, 2, 0, 0, 0, 0));
+    }
+
+    /// Java :42-47 + setString(null): a team not set yet binds NULL coach / id / name.
+    #[test]
+    fn an_unset_team_binds_null() {
+        let mut p = DbGamesInfoUpdateParameter::new(1);
+        p.coach_home = "Kalimar".into();
+        let values = p.bind_values();
+        assert_eq!(values[3], Value::from("Kalimar"));
+        assert_eq!(values[4], Value::NULL);
+        assert_eq!(values[6], Value::NULL);
     }
 
     #[test]
