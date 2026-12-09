@@ -1044,6 +1044,11 @@ final class ReplayFollow {
         // A block: the coming syncs name the defender (gameSetDefenderId carries him in its key;
         // Game.setDefenderId notifies (GAME_SET_DEFENDER_ID, id, null)); in a blitz one sync later,
         // after the action turns into BLITZ.
+        // A second block on the same defender (Frenzy, a blitz's next block) names nobody new.
+        if (acting != null && game.getDefenderId() != null) {
+            out.add(new Candidate("block", "block again " + game.getDefenderId(),
+                new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, game.getDefenderId(), false, false, false, false, false), home));
+        }
         if (acting != null) {
             for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
                 String defender = null;
@@ -1158,7 +1163,7 @@ final class ReplayFollow {
                 for (JsonValue mc : v.asObject().get("modelChangeArray").asArray()) {
                     String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
                     if (!"fieldModelAddPlayerMarker".equals(id) && !"fieldModelRemovePlayerMarker".equals(id)
-                        && !leaderMark(id, mc) && !id.endsWith("PushbackSquare")) {
+                        && !leaderMark(id, mc) && !id.endsWith("PushbackSquare") && !impossibleSquare(id, mc)) {
                         kept.add(targetSelectionAsSent(id, mc));
                     }
                 }
@@ -1207,6 +1212,19 @@ final class ReplayFollow {
             case "Northwest": return new int[]{-1, -1};
             default: return new int[]{0, 0};
         }
+    }
+
+    /**
+     * Known drift D4: this engine offers move squares that need a roll above 6 (a 7+ dodge), the
+     * newer server leaves them out. Move squares only show the client where it can go.
+     */
+    static boolean impossibleSquare(String id, JsonValue mc) {
+        if (!"fieldModelAddMoveSquare".equals(id) && !"fieldModelRemoveMoveSquare".equals(id)) {
+            return false;
+        }
+        JsonValue v = mc.asObject().get("modelChangeValue");
+        return v != null && v.isObject()
+            && (v.asObject().getInt("minimumRollDodge", 0) > 6 || v.asObject().getInt("minimumRollGfi", 0) > 6);
     }
 
     /** A report with its "...Modifiers" string arrays sorted. */
