@@ -53,20 +53,21 @@ impl BackupServlet {
         if !self.check_response(response, admin_password) {
             return (format!("<backup><status>{}</status></backup>", Self::STATUS_FAIL), None);
         }
+        // Java :157-166: the `<save gameId>` element is written first (addAttribute skips a missing
+        // value), then the request or the error.
+        let save = if game_id_string.is_empty() {
+            "<save/>".to_string()
+        } else {
+            let escaped = game_id_string.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+            format!("<save gameId=\"{escaped}\"/>")
+        };
         let game_id = self.parse_game_id(game_id_string);
         if game_id > 0 {
-            (
-                format!(
-                    "<backup><save gameId=\"{}\"/><status>{}</status></backup>",
-                    game_id_string,
-                    Self::STATUS_OK
-                ),
-                Some(game_id),
-            )
+            (format!("<backup>{save}<status>{}</status></backup>", Self::STATUS_OK), Some(game_id))
         } else {
             (
                 format!(
-                    "<backup><error>Invalid or missing gameId parameter</error><status>{}</status></backup>",
+                    "<backup>{save}<error>Invalid or missing gameId parameter</error><status>{}</status></backup>",
                     Self::STATUS_FAIL
                 ),
                 None,
@@ -152,6 +153,19 @@ mod tests {
         let (save_xml, game_id) = servlet.execute_save("42", &response, "5ebe2294ecd0e0f08eab7690d2a6ee69");
         assert_eq!(game_id, Some(42));
         assert!(save_xml.contains("gameId=\"42\""));
+    }
+
+    /// Java BackupServlet :157-166: the `<save gameId>` element comes before the error of an
+    /// id that is not a positive number.
+    #[test]
+    fn execute_save_with_a_bad_id_still_writes_the_save_element() {
+        let mut servlet = BackupServlet::new();
+        let xml = servlet.execute_challenge("salt", 1000);
+        let challenge = xml.split("<challenge>").nth(1).unwrap().split("</challenge>").next().unwrap().to_string();
+        let response = crate::admin::admin_response(&challenge, "5ebe2294ecd0e0f08eab7690d2a6ee69").unwrap();
+        let (save_xml, game_id) = servlet.execute_save("abc", &response, "5ebe2294ecd0e0f08eab7690d2a6ee69");
+        assert_eq!(game_id, None);
+        assert!(save_xml.contains("<save gameId=\"abc\"/><error>"), "{save_xml}");
     }
 
     #[test]

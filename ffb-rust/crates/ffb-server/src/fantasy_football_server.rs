@@ -565,6 +565,11 @@ async fn backup_get_handler(
             let Some(json) = json else { return ([json_type], Vec::<u8>::new()).into_response() };
             if do_gzip {
                 let gzipped = crate::util::util_json_gzip::gzip(Some(&json)).unwrap_or_default();
+                // Java BackupServlet :206-208: "Compressing json <length> --> <gzipped length>".
+                if let Some(log) = &debug_log {
+                    log.log(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, game_id,
+                        &format!("Compressing json {} --> {}", json.to_string().chars().count(), gzipped.len()));
+                }
                 ([json_type, (axum::http::header::CONTENT_ENCODING, "gzip")], gzipped).into_response()
             } else {
                 ([json_type], json.to_string()).into_response()
