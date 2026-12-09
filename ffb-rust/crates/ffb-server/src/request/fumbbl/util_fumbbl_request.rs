@@ -90,6 +90,26 @@ pub struct ReqwestHttpClient {
     client: reqwest::blocking::Client,
 }
 
+/// Java `UrlEncodedFormEntity(params)` with its default charset ISO-8859-1 (HttpClient
+/// `URLEncodedUtils.format`): each name and value in ISO-8859-1 (a character outside it becomes
+/// `?`), the bytes form-encoded -- letters, digits and `-_.*` as they are, space as `+`, the
+/// rest `%XX` -- joined `name=value&...`.
+pub(crate) fn latin1_form_body(params: &[(&str, &str)]) -> String {
+    fn encode(s: &str) -> String {
+        let mut out = String::new();
+        for c in s.chars() {
+            let b = if (c as u32) <= 0xFF { c as u32 as u8 } else { b'?' };
+            match b {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'*' => out.push(b as char),
+                b' ' => out.push('+'),
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+        out
+    }
+    params.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect::<Vec<_>>().join("&")
+}
+
 impl ReqwestHttpClient {
     /// Java `UtilServerHttpClient.CONNECTION_TIMEOUT` (:30): 10 s to connect.
     pub const CONNECTION_TIMEOUT_MS: u64 = 10_000;
@@ -173,11 +193,13 @@ impl HttpClient for ReqwestHttpClient {
     }
 
     fn post_authorized_form(&self, url: &str, challenge_response: &str, key: &str, payload: &str) -> Result<String, String> {
-        let params = [("response", challenge_response), (key, payload)];
+        // Java `new UrlEncodedFormEntity(params)` (UtilServerHttpClient :103): ISO-8859-1.
+        let body = latin1_form_body(&[("response", challenge_response), (key, payload)]);
         let response = self
             .client
             .post(url)
-            .form(&params)
+            .header("Content-Type", "application/x-www-form-urlencoded; charset=ISO-8859-1")
+            .body(body)
             .send()
             .map_err(|e| format!("failed to post {url}: {e}"))?;
         Self::read_body(response, url)
@@ -452,6 +474,13 @@ impl HttpClient for MockHttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java UrlEncodedFormEntity(params) (UtilServerHttpClient :103) encodes ISO-8859-1: "é" is
+    /// one byte (%E9), a character outside Latin-1 is "?" (%3F), space is "+".
+    #[test]
+    fn the_talk_form_is_encoded_in_iso_8859_1() {
+        assert_eq!(latin1_form_body(&[("response", "a b"), ("talk", "é€*")]), "response=a+b&talk=%E9%3F*");
+    }
 
     /// UtilFumbblRequest :47 and :100-103: a client with the server's log writes the challenge
     /// request (` ->F`), its answer and a gamestate answer (` F->`) at DEBUG without a game id;
