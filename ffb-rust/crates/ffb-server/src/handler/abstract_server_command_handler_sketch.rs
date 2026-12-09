@@ -70,9 +70,8 @@ impl<O: SketchCommandOps> AbstractServerCommandHandlerSketch<O> {
     /// Java: `public final boolean handleCommand(ReceivedCommand receivedCommand)`.
     ///
     /// Returns `(true, sends)` where `sends` is the list of `(session, command)` pairs that
-    /// Java would deliver via `getServer().getCommunication().sendToReplaySession(...)`. No
-    /// per-session sender is wired for replay sessions in `ReplaySessionManager` yet
-    /// (Phase ZV), so the actual network write is left to the caller of this method.
+    /// Java delivers via `getServer().getCommunication().sendToReplaySession(...)`; the caller
+    /// writes them (`ReplaySessionManager::send_to`, as the concrete sketch handlers do).
     pub fn handle_command(
         &self,
         session: SessionId,
