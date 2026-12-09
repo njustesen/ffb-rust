@@ -2888,6 +2888,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     then the stop causes in order of count. Known drift stop:
     1965894's prayer BLESSING_OF_NUFFLE (unknown to this engine). Then write the tape
     (commands.jsonl + dice.tape) for the followed prefix and replay it in Rust (R6.1e).
+  - [~] **R6.1e started (12-09 evening).** The follower writes its tape (commands.jsonl,
+    dice.tape, end state) for the followed part; Java's TapeReplay replays all six April tapes to
+    the end, `tape_replay` (Rust) is the parity check. Rust differences found and fixed (tests
+    from the Java): the server deadlock on StepEndTurn's FUMBBL update (after_engine_command
+    locked the game cache twice); dice decorations without RollMechanic.getTotalAttackerStrength
+    (Cheering Fans assist, bb2025 Horns, bb2016/bb2020 weakenOpposingBlitzer). Follower side: a
+    dialog is answered as its own coach (the Rust server takes the addressee's answer only;
+    whether Rust's general gate matches each Java step's sender check is an open item). Current
+    first Rust differences: 1887697 cmd 110, 1887698 cmd 74, 1887699 cmd 82, 1897800 cmd 79 (all
+    BB2025). **bb2020 tapes** (1875891) stop at the first selection: the bb2020 StepInitSelecting
+    has no DeclarePlayer arm (the GUI command split was ported for bb2025 only) -- needed for
+    bb2020 replays (R6.1f's bb2020 half). Tools: `fdump.cmd <id> <n>` (both state strings),
+    `ftrace.cmd <id>` (server debug log), `TapeBlockProbe` (Java block strengths at a command).
   - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
     per-source queue (DiceRoller method + step -> report kind + field; the learned table of
     `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or a named
