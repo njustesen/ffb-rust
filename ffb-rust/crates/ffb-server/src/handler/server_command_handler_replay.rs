@@ -135,9 +135,10 @@ impl ServerCommandHandlerReplay {
                     return true;
                 }
                 // Java :53-56: moved out of the db -- `getServer().getRequestProcessor().add(new
-                // ServerRequestLoadReplay(...))`.
+                // ServerRequestLoadReplay(replayCommand.getGameId(), ...))`: the command's own game
+                // id (0 when the session's game was used), not the resolved one.
                 let request = ServerRequestLoadReplay::new(
-                    game_id,
+                    cmd.get_game_id(),
                     cmd.get_replay_to_command_nr(),
                     ServerRequestLoadReplay::LOAD_GAME,
                     String::new(),
