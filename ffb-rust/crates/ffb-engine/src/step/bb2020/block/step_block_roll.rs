@@ -135,7 +135,13 @@ impl Step for StepBlockRoll {
             // `useReRoll` spends the team re-roll (and rolls Loner for a carrier who has it).
             Action::UseReRoll { use_reroll: true } => {
                 self.re_rolled_action = Some("BLOCK".into());
-                self.re_roll_source = Some("TRR".into());
+                // `setReRollSource(command.getReRollSource())`: a GUI coach's named source (the
+                // driver parks it on `command_re_roll_source`, e.g. "Brawler") is THE source, so
+                // executeStep skips useReRoll and takes handleBrawler - Rust kept "TRR", spent
+                // Brawler through use_reroll and rolled a fresh set (FUMBBL tape 1875891 cmd 418).
+                self.re_roll_source = Some(game.command_re_roll_source.as_ref()
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| "TRR".into()));
             }
             // Declining is NOT a command in Java: the block dialog has no decline, and answering
             // it with a null-source re-roll drives `doRoll = false` → `showBlockRollDialog(true)`
@@ -1176,6 +1182,27 @@ mod tests {
         assert_eq!(step.block_roll[2], 6);
         // block_roll[1] should be a valid die value (was re-rolled)
         assert!((1..=6).contains(&step.block_roll[1]));
+    }
+
+    /// Java AbstractStepWithReRoll CLIENT_USE_RE_ROLL with reRollSource "Brawler" (the GUI's
+    /// skill button): bb2020 executeStep skips useReRoll for BRAWLER and runs handleBrawler -
+    /// one die, the skill not marked used on the acting player (FUMBBL tape 1875891 cmd 418).
+    #[test]
+    fn a_gui_brawler_re_roll_rerolls_one_die_without_use_reroll() {
+        let mut step = StepBlockRoll::new();
+        step.block_roll = vec![1, 2];
+        step.nr_of_dice = 2;
+        let mut game = make_game();
+        add_player_with_skill(&mut game, "p1", SkillId::Brawler);
+        game.acting_player.player_id = Some("p1".into());
+        game.home_playing = true;
+        game.command_re_roll_source = Some(ReRollSource::new("Brawler"));
+        let mut rng = GameRng::new(1);
+        let before = rng.call_count;
+        step.handle_command(&Action::UseReRoll { use_reroll: true }, &mut game, &mut rng);
+        assert_eq!(rng.call_count - before, 1, "one die, not a fresh block roll");
+        assert_eq!(step.brawler_index, 1);
+        assert!(!game.acting_player.used_skills.contains(&SkillId::Brawler));
     }
 
     // ── Hatred implicit re-roll ───────────────────────────────────────────────
