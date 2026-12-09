@@ -90,7 +90,7 @@ pub fn fumbbl_update_exchange(
     properties: &std::collections::HashMap<String, String>,
     update: &FumbblUpdate,
     spectators: usize,
-) -> Option<String> {
+) -> Option<(String, String)> {
     use crate::request::fumbbl::util_fumbbl_request::UtilFumbblRequest;
     use crate::util::server_url_property::ServerUrlProperty;
     use ffb_engine::i_server_property::IServerProperty as P;
@@ -104,9 +104,15 @@ pub fn fumbbl_update_exchange(
         &update.game_id.to_string(), &update.half.to_string(), &update.turn_nr.to_string(),
         &update.home_score.to_string(), &update.away_score.to_string(), &spectators.to_string(),
     ).ok().flatten();
+    // Java reportFumbblError (UtilFumbblRequest :121-134): the ERROR line is the answer's
+    // `toXml(false)` (the message when there is no answer), the status carries the message.
     match &state {
         Some(s) if s.is_ok() => None,
-        _ => Some(UtilFumbblRequest::report_fumbbl_error(state.as_ref())),
+        _ => {
+            let message = UtilFumbblRequest::report_fumbbl_error(state.as_ref());
+            let line = state.as_ref().map(|s| s.to_xml()).unwrap_or_else(|| message.clone());
+            Some((line, message))
+        }
     }
 }
 
@@ -132,9 +138,9 @@ pub async fn run_fumbbl_update(
         let client = crate::request::fumbbl::util_fumbbl_request::server_client(log);
         fumbbl_update_exchange(client.as_ref(), &properties, &update, spectators)
     }).await.ok().flatten();
-    if let Some(message) = error {
+    if let Some((line, message)) = error {
         if let Some(log) = debug_log {
-            log.log(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, game_id, &message);
+            log.log(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, game_id, &line);
         }
         let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
             ffb_model::enums::ServerStatus::FumbblError, message);
@@ -147,8 +153,7 @@ pub async fn run_fumbbl_update(
 
 /// Java `UtilFumbblRequest.reportFumbblError(gameState, fumbblState)` (:121-134): the answer's
 /// XML (or "Unknown problem accessing Fumbbl.") at ERROR, and a FUMBBL_ERROR status with its
-/// description (or that text) to every session of the game. (`toXml` here writes the five
-/// value elements; Java's also carries the options.)
+/// description (or that text) to every session of the game.
 pub fn report_fumbbl_error(
     game_id: i64,
     state: Option<&crate::request::fumbbl::fumbbl_game_state::FumbblGameState>,
@@ -987,7 +992,11 @@ mod tests {
         let ok = MockHttpClient { response: Ok("<gamestate><result>ok</result></gamestate>".into()) };
         assert_eq!(fumbbl_update_exchange(&ok, &props, &update, 0), None);
         let bad = MockHttpClient { response: Ok("<gamestate><result>error</result><description>no such game</description></gamestate>".into()) };
-        assert_eq!(fumbbl_update_exchange(&bad, &props, &update, 0).as_deref(), Some("no such game"));
+        // reportFumbblError (:121-134): the ERROR line is the answer's toXml, the status message
+        // its description.
+        let (line, message) = fumbbl_update_exchange(&bad, &props, &update, 0).unwrap();
+        assert_eq!(message, "no such game");
+        assert!(line.contains("<description>no such game</description>"), "{line}");
     }
 
     /// R5.6d. Java FumbblRequestUploadResults.process (:55-81): the challenge is fetched for the

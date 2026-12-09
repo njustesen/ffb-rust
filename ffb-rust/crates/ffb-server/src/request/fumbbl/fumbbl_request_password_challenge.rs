@@ -78,6 +78,10 @@ impl QueuedFumbblRequestPasswordChallenge {
 }
 
 impl crate::request::server_request::ServerRequest for QueuedFumbblRequestPasswordChallenge {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.fumbbl.FumbblRequestPasswordChallenge"
+    }
+
     fn process(&self) -> Result<(), String> {
         let challenge = self.request.lock().unwrap().process(self.client.as_ref(), &self.challenge_url_template)?;
         let command = ffb_protocol::commands::server_command_password_challenge::ServerCommandPasswordChallenge::with_challenge(challenge);

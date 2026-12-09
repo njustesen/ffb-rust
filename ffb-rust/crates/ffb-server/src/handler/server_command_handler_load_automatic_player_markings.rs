@@ -44,6 +44,10 @@ struct QueuedLoadAutomaticPlayerMarkingsRequest {
 }
 
 impl ServerRequest for QueuedLoadAutomaticPlayerMarkingsRequest {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.fumbbl.FumbblRequestLoadPlayerMarkingsForGameVersion"
+    }
+
     fn process(&self) -> Result<(), String> {
         let mut request = FumbblRequestLoadPlayerMarkingsForGameVersion::new(
             self.request.get_index(),

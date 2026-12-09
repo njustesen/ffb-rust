@@ -64,15 +64,24 @@ impl FumbblGameState {
         &self.options
     }
 
+    /// Java `toXml(false)` (:84-86) -- what UtilFumbblRequest.reportFumbblError logs (:128).
     pub fn to_xml(&self) -> String {
-        let mut xml = format!("<{}>", Self::XML_TAG);
-        xml.push_str(&format!("<url>{}</url>", self.url));
-        xml.push_str(&format!("<result>{}</result>", self.result));
-        xml.push_str(&format!("<reason>{}</reason>", self.reason));
-        xml.push_str(&format!("<description>{}</description>", self.description));
-        xml.push_str(&format!("<gameid>{}</gameid>", self.game_id));
-        xml.push_str(&format!("</{}>", Self::XML_TAG));
-        xml
+        ffb_model::xml::util_xml::to_xml(self, false)
+    }
+}
+
+/// Java `addToXml` (:68-82): the five value elements (`addCharacters` writes nothing for an
+/// empty value: `<url/>`), then the options.
+impl ffb_model::xml::i_xml_writeable::IXmlWriteable for FumbblGameState {
+    fn add_to_xml(&self, handler: &mut ffb_model::xml::util_xml::XmlWriter) {
+        handler.start_element(Self::XML_TAG, &[]);
+        handler.add_value_element("url", &self.url);
+        handler.add_value_element("result", &self.result);
+        handler.add_value_element("reason", &self.reason);
+        handler.add_value_element("description", &self.description);
+        handler.add_value_element("gameid", &self.game_id);
+        ffb_model::xml::i_xml_writeable::IXmlWriteable::add_to_xml(&self.options, handler);
+        handler.end_element(Self::XML_TAG);
     }
 }
 
@@ -129,10 +138,11 @@ mod tests {
         g.result = "ok".to_string();
         g.game_id = "42".to_string();
         let xml = g.to_xml();
-        assert!(xml.starts_with("<gamestate>"));
-        assert!(xml.ends_with("</gamestate>"));
-        assert!(xml.contains("<url>http://x</url>"));
-        assert!(xml.contains("<gameid>42</gameid>"));
+        // Java UtilXml.toXml(this, false): declaration, empty values as <x/>, the options.
+        assert_eq!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gamestate><url>http://x</url>\
+            <result>ok</result><reason/><description/><gameid>42</gameid><options/></gamestate>");
+        g.description = "a < b".to_string();
+        assert!(g.to_xml().contains("<description>a &lt; b</description>"));
     }
 
     /// UtilFumbblRequest.processFumbblGameStateResponse (:59-63) reads the answer with

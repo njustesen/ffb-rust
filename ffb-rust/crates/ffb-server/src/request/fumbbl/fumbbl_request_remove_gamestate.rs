@@ -60,6 +60,10 @@ impl QueuedFumbblRequestRemoveGamestate {
 }
 
 impl crate::request::server_request::ServerRequest for QueuedFumbblRequestRemoveGamestate {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.fumbbl.FumbblRequestRemoveGamestate"
+    }
+
     fn process(&self) -> Result<(), String> {
         use super::util_fumbbl_request::UtilFumbblRequest;
         use crate::util::server_url_property::ServerUrlProperty;

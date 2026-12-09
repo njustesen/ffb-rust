@@ -56,6 +56,21 @@ pub struct GameOptions {
     options: HashMap<String, String>,
 }
 
+/// Java `GameOptions.addToXml` (:150-156): `<options>` with each option's
+/// `GameOptionAbstract.addToXml` (:51-57) -- `<option name=".." value=".."/>`. Java walks its
+/// HashMap; here the ids go in sorted order.
+impl crate::xml::i_xml_writeable::IXmlWriteable for GameOptions {
+    fn add_to_xml(&self, handler: &mut crate::xml::util_xml::XmlWriter) {
+        handler.start_element(XML_TAG, &[]);
+        let mut keys: Vec<&String> = self.options.keys().collect();
+        keys.sort();
+        for key in keys {
+            handler.add_empty_element("option", &[("name", key.clone()), ("value", self.options[key].clone())]);
+        }
+        handler.end_element(XML_TAG);
+    }
+}
+
 impl GameOptions {
     pub fn new() -> Self {
         Self::default()

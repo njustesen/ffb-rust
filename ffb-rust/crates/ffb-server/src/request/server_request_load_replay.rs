@@ -146,6 +146,10 @@ impl QueuedServerRequestLoadReplay {
 }
 
 impl ServerRequest for QueuedServerRequestLoadReplay {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.ServerRequestLoadReplay"
+    }
+
     /// Java: `ServerRequestLoadReplay.process(ServerRequestProcessor)`.
     fn process(&self) -> Result<(), String> {
         let (game_id, mode, replay_to_command_nr, team_id, coach, json_string) = {

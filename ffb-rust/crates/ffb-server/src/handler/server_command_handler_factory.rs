@@ -267,6 +267,7 @@ impl ServerCommandHandlerFactory {
         // Java's one `getServer().getRequestProcessor()`, started with the server (:247-248).
         let markings_request_processor: Arc<Mutex<ServerRequestProcessor>> =
             Arc::new(Mutex::new(ServerRequestProcessor::new()));
+        markings_request_processor.lock().unwrap().set_debug_log(game_cache.lock().unwrap().debug_log());
         ServerRequestProcessor::start(&markings_request_processor);
         let markings_http_client: Arc<dyn HttpClient + Send + Sync> =
             crate::request::fumbbl::util_fumbbl_request::server_client(game_cache.lock().unwrap().debug_log());

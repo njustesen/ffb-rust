@@ -74,6 +74,10 @@ struct QueuedLoadPlayerMarkingsRequest {
 }
 
 impl ServerRequest for QueuedLoadPlayerMarkingsRequest {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.fumbbl.FumbblRequestLoadPlayerMarkings"
+    }
+
     /// Java FumbblRequestLoadPlayerMarkings.process (:25-37): load the config, add it as the
     /// session's auto marking, set the sort mode on it (the same object), dispatch
     /// ApplyAutomatedPlayerMarkings for the game.

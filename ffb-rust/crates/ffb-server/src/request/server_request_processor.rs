@@ -24,6 +24,8 @@ pub struct ServerRequestProcessor {
     /// Not Java: how many requests `add` accepted, so a caller can see a request was queued
     /// even when the started worker has already taken it off the queue.
     added: usize,
+    /// Java `getServer().getDebugLog()`.
+    debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
 }
 
 impl ServerRequestProcessor {
@@ -33,6 +35,20 @@ impl ServerRequestProcessor {
             queue: std::collections::VecDeque::new(),
             worker: None,
             added: 0,
+            debug_log: None,
+        }
+    }
+
+    /// The server's DebugLog, which the processor's lines go to.
+    pub fn set_debug_log(&mut self, debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>) {
+        self.debug_log = debug_log;
+    }
+
+    fn log_line(debug_log: Option<&crate::debug_log::DebugLog>, level: i32, text: &str) {
+        match debug_log {
+            Some(log) => log.log_with_out_game_id(level, text),
+            None if level == ffb_engine::i_server_log_level::IServerLogLevel::ERROR => log::error!("{text}"),
+            None => log::debug!("{text}"),
         }
     }
 
@@ -51,9 +67,15 @@ impl ServerRequestProcessor {
         let handle = std::thread::Builder::new()
             .name("ServerRequestProcessor".into())
             .spawn(move || {
-                processor.lock().unwrap().worker = Some(std::thread::current());
+                use ffb_engine::i_server_log_level::IServerLogLevel;
+                let debug_log = {
+                    let mut p = processor.lock().unwrap();
+                    p.worker = Some(std::thread::current());
+                    p.debug_log.clone()
+                };
                 let _ = ready_tx.send(());
-                log::info!("Request Processor Started.");
+                // Java run (:40-52): INFO lines at start and stop.
+                Self::log_line(debug_log.as_deref(), IServerLogLevel::INFO, "Request Processor Started.");
                 loop {
                     let request = {
                         let mut p = processor.lock().unwrap();
@@ -63,11 +85,11 @@ impl ServerRequestProcessor {
                         p.queue.pop_front()
                     };
                     match request {
-                        Some(request) => Self::handle_request_internal(request, true, &processor),
+                        Some(request) => Self::handle_request_internal(request, true, debug_log.as_deref()),
                         None => std::thread::park(),
                     }
                 }
-                log::info!("Request Processor Stopped.");
+                Self::log_line(debug_log.as_deref(), IServerLogLevel::INFO, "Request Processor Stopped.");
             })
             .expect("spawn the request processor thread");
         let _ = ready_rx.recv();
@@ -87,6 +109,9 @@ impl ServerRequestProcessor {
         if self.stopped {
             return false;
         }
+        // Java add (:31-37): "Adding request to request processor queue: <class>" at DEBUG.
+        Self::log_line(self.debug_log.as_deref(), ffb_engine::i_server_log_level::IServerLogLevel::DEBUG,
+            &format!("Adding request to request processor queue: {}", request.java_class_name()));
         self.queue.push_back(request);
         self.added += 1;
         if let Some(worker) = &self.worker {
@@ -100,7 +125,7 @@ impl ServerRequestProcessor {
         while !self.stopped {
             match self.queue.pop_front() {
                 Some(request) => {
-                    Self::process_once(request.as_ref());
+                    Self::process_once(request.as_ref(), self.debug_log.as_deref());
                 }
                 None => break,
             }
@@ -108,33 +133,39 @@ impl ServerRequestProcessor {
         Ok(())
     }
 
-    /// One attempt (Java :67-72 / :74-76): the error is logged.
-    fn process_once(request: &(dyn super::server_request::ServerRequest + Send + Sync)) -> bool {
+    /// One attempt (Java :67-76): "Processing request from request processor queue: <class>" at
+    /// DEBUG, then the request; an error logs the request URL (`StringTool.print`) and the
+    /// exception at ERROR.
+    fn process_once(
+        request: &(dyn super::server_request::ServerRequest + Send + Sync),
+        debug_log: Option<&crate::debug_log::DebugLog>,
+    ) -> bool {
+        use ffb_engine::i_server_log_level::IServerLogLevel;
+        Self::log_line(debug_log, IServerLogLevel::DEBUG,
+            &format!("Processing request from request processor queue: {}", request.java_class_name()));
         match request.process() {
             Ok(()) => true,
             Err(err) => {
-                log::error!("{}", request.get_request_url());
-                log::error!("{err}");
+                Self::log_line(debug_log, IServerLogLevel::ERROR, request.get_request_url());
+                Self::log_line(debug_log, IServerLogLevel::ERROR, &err);
                 false
             }
         }
     }
 
     /// Java `handleRequestInternal(request, loopOnError)` (:64-84): with `loop_on_error`, a
-    /// failed request is retried after a second until it goes through or the processor stops.
+    /// failed request is retried after a second until it goes through (`while (!sent)`, the
+    /// stopped flag not consulted).
     fn handle_request_internal(
         request: Box<dyn super::server_request::ServerRequest + Send + Sync>,
         loop_on_error: bool,
-        processor: &std::sync::Mutex<Self>,
+        debug_log: Option<&crate::debug_log::DebugLog>,
     ) {
         loop {
-            if Self::process_once(request.as_ref()) || !loop_on_error {
+            if Self::process_once(request.as_ref(), debug_log) || !loop_on_error {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(1000));
-            if processor.lock().unwrap().stopped {
-                return;
-            }
         }
     }
 
@@ -142,7 +173,7 @@ impl ServerRequestProcessor {
     pub fn shutdown(&mut self) {
         self.stopped = true;
         while let Some(request) = self.queue.pop_front() {
-            Self::process_once(request.as_ref());
+            Self::process_once(request.as_ref(), self.debug_log.as_deref());
         }
         if let Some(worker) = &self.worker {
             worker.unpark();

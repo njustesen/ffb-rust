@@ -69,6 +69,10 @@ impl QueuedFumbblRequestCreateGamestate {
 }
 
 impl crate::request::server_request::ServerRequest for QueuedFumbblRequestCreateGamestate {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.fumbbl.FumbblRequestCreateGamestate"
+    }
+
     fn process(&self) -> Result<(), String> {
         use crate::util::server_url_property::ServerUrlProperty;
         use ffb_engine::i_server_property::IServerProperty as P;

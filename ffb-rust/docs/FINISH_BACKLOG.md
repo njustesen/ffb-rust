@@ -1665,6 +1665,24 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Autocomplete, FantasyFootballClient methods, StatusReport modifier signs, ClientStateFactory
     finished date / registry) -- the Java Swing client is what plays; the Rust client is not in
     the parity path.
+    **(g) 12-09 02:00-02:40, closing listed differences** (each with a test from the Java unless
+    noted, workspace green): d1 ScheduleGame (SCHEDULED game, teams into the team-less game, FUMBBL
+    branch on the processor); d4 JoinReplay sketches whole; d5 PasswordChallenge on the processor,
+    replay talk (ReplayState check, trim, the replay's sessions), Replay's backup request id (no
+    test); e2 internal-command JSON + their debug-log lines; e3 64 KiB socket limit, FileServlet
+    `..` guard, whistle; e4 create / remove / resume retry, the HTTP client's body for any status
+    + 10 s connect timeout, the result-upload report before save / remove, the session's
+    AutoMarkingConfig cache, the processor's DEBUG / ERROR lines in the DebugLog with Java class
+    names and its retry until sent; f1 JumpUp / Jump / ReportFactory lookups, XmlHandler CDATA;
+    f2 admin XML declaration + escaping, AdminListEntry timestamps, BackupServlet `<save>` + gzip
+    line, /gamestate/reset backup fallback, UtilBackup.save false, connector usage texts.
+    No-differences found on reading: IReport.transform (the server mirrors the reports' wire form,
+    `transform_report`, tested), SocketClosed's PAUSED order (Java only queues), DB commit (on
+    close). Still open: d2 (DbTransaction queue, games-info insert), d5 Join without a DB,
+    FumbblGameChecked / report_fumbbl_error status commandNr, e1 handleByState order, e4 Update /
+    Upload not on the processor, LoadTeam skeleton, updateSearchMode, FumbblGameState.toXml,
+    UploadTalk charset, f1 ReportList null keys / Clone / ReportSkillRoll base, UtilXml, f2 S3,
+    f3 client.
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping

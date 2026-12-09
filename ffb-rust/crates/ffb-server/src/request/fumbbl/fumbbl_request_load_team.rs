@@ -150,6 +150,10 @@ impl QueuedFumbblRequestLoadTeam {
 }
 
 impl crate::request::server_request::ServerRequest for QueuedFumbblRequestLoadTeam {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.fumbbl.FumbblRequestLoadTeam"
+    }
+
     fn process(&self) -> Result<(), String> {
         let (game_id, coach, home_team, account_properties, team_id, loaded) = {
             let mut request = self.request.lock().unwrap();

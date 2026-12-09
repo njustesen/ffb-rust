@@ -110,6 +110,10 @@ impl QueuedFumbblRequestCheckAuthorization {
 }
 
 impl crate::request::server_request::ServerRequest for QueuedFumbblRequestCheckAuthorization {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.fumbbl.FumbblRequestCheckAuthorization"
+    }
+
     fn process(&self) -> Result<(), String> {
         let mut request = self.request.lock().unwrap();
         // Java :116-118: an I/O failure is a FantasyFootballException.

@@ -63,6 +63,10 @@ impl QueuedFumbblRequestLoadTeamList {
 }
 
 impl crate::request::server_request::ServerRequest for QueuedFumbblRequestLoadTeamList {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.fumbbl.FumbblRequestLoadTeamList"
+    }
+
     fn process(&self) -> Result<(), String> {
         let team_list = self.request.lock().unwrap().process(self.client.as_ref(), &self.teams_url_template)?;
         if let Some(team_list) = team_list {
