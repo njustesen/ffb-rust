@@ -893,6 +893,12 @@ pub fn is_wisdom_available(game: &Game, player_id: &str) -> bool {
         if mate.id == player_id { return false; }
         let Some(mc) = game.field_model.player_coordinate(&mate.id) else { return false };
         if mc.distance_in_steps(coord) > 2 { return false; }
+        // UtilPlayer.findStandingOrPronePlayers reads FieldModel.getPlayer per square: a team-mate
+        // under a later arrival on a shared square is not found (view-star cell chaos_dwarf vs
+        // halfling seed 1162610: a07 shared 13,6 with an opponent, Java offered no Wisdom).
+        if game.field_model.player_at(mc).map(|p| p.as_str() != mate.id.as_str()).unwrap_or(true) {
+            return false;
+        }
         let state_ok = game.field_model.player_state(&mate.id)
             .map(|s| s.is_active() && (s.base() == ffb_model::enums::PS_STANDING
                 || s.base() == PS_PRONE))
@@ -2239,6 +2245,23 @@ mod tests {
         assert!(has_action(&a, "zolcath", PlayerActionChoice::AutoGazeZoat));
         assert!(!has_action(&a, "zolcath", PlayerActionChoice::BlackInk),
             "the Zoat must not be offered as Black Ink");
+    }
+
+    /// Java bb2025 GameMechanic.isWisdomAvailable :238 finds team-mates with
+    /// UtilPlayer.findStandingOrPronePlayers, i.e. FieldModel.getPlayer per square: a team-mate
+    /// sharing a square with an opponent who arrived later is not seen.
+    #[test]
+    fn wisdom_ignores_a_team_mate_hidden_on_a_shared_square() {
+        let mut game = make_game(Rules::Bb2025);
+        add_player(&mut game, true, "grombrindal", c(5, 5), PS_STANDING,
+                   vec![SkillId::WisdomOfTheWhiteDwarf]);
+        activate(&mut game, "grombrindal");
+        add_player(&mut game, true, "mate", c(7, 5), PS_STANDING, vec![]);
+        activate(&mut game, "mate");
+        assert!(is_wisdom_available(&game, "grombrindal"));
+        add_player(&mut game, false, "opp", c(7, 5), PS_STANDING, vec![]);
+        assert!(!is_wisdom_available(&game, "grombrindal"),
+            "getPlayer(7,5) is the opponent who arrived last");
     }
 
     /// §11: Wisdom of the White Dwarf is offered under GameMechanic.isWisdomAvailable — unused
