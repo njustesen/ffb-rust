@@ -134,6 +134,60 @@ impl ServerRequestSaveReplay {
     }
 }
 
+/// Runs an async step (the DB) from a request-processor thread, where Java's requests call the
+/// DB directly: on a scoped thread over the server's runtime, so it never blocks inside it.
+pub(crate) fn block_on_runtime<F>(runtime: &tokio::runtime::Handle, future: F) -> F::Output
+where
+    F: std::future::Future + Send,
+    F::Output: Send,
+{
+    std::thread::scope(|scope| scope.spawn(|| runtime.block_on(future)).join().expect("the runtime task"))
+}
+
+/// Java `ServerRequestSaveReplay` on the request processor (StepEndGame :62 in standalone mode,
+/// FumbblRequestUploadResults :87 after an accepted upload).
+pub struct QueuedServerRequestSaveReplay {
+    game_id: i64,
+    game_cache: std::sync::Arc<std::sync::Mutex<crate::game_cache::GameCache>>,
+    db: crate::db::db_connection_manager::DbConnectionManager,
+    runtime: tokio::runtime::Handle,
+}
+
+impl QueuedServerRequestSaveReplay {
+    pub fn new(
+        game_id: i64,
+        game_cache: std::sync::Arc<std::sync::Mutex<crate::game_cache::GameCache>>,
+        db: crate::db::db_connection_manager::DbConnectionManager,
+        runtime: tokio::runtime::Handle,
+    ) -> Self {
+        Self { game_id, game_cache, db, runtime }
+    }
+}
+
+impl crate::request::server_request::ServerRequest for QueuedServerRequestSaveReplay {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.ServerRequestSaveReplay"
+    }
+
+    fn process(&self) -> Result<(), String> {
+        // Java BACKUP_DIR / BACKUP_EXTENSION from the server properties, FFB_* overriding.
+        use crate::util::server_setting::setting;
+        use ffb_engine::i_server_property::IServerProperty as P;
+        let properties = self.game_cache.lock().unwrap().properties();
+        let dir = setting(&properties, P::BACKUP_DIR, "FFB_BACKUP_DIR").unwrap_or_default();
+        let ext = setting(&properties, P::BACKUP_EXTENSION, "FFB_BACKUP_EXTENSION").unwrap_or_else(|| "json".into());
+        let request = ServerRequestSaveReplay::new(self.game_id);
+        block_on_runtime(&self.runtime, request.process_on_server(&self.game_cache, &self.db, &dir, &ext));
+        Ok(())
+    }
+
+    fn get_request_url(&self) -> &str {
+        ""
+    }
+
+    fn set_request_url(&mut self, _url: String) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

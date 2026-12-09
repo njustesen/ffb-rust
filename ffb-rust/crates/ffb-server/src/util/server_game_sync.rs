@@ -182,78 +182,108 @@ pub fn take_end_game_tail(game_state: &mut GameState) -> Option<EndGameTail> {
 }
 
 /// The tail itself, after the cache lock is released: `gameCache.queueDbUpdate(gameState,
-/// true)`, then for a game that is not a test game `ServerRequestSaveReplay(gameId)` in
-/// standalone mode (Java :59-64; FUMBBL mode's FumbblRequestUploadResults is R5.6). The backup
-/// directory is the one the `/backup` routes use (`FFB_BACKUP_DIR` / `FFB_BACKUP_EXTENSION`).
+/// true)`, then for a game that is not a test game Java :59-64 adds to the server's request
+/// processor FumbblRequestUploadResults (FUMBBL mode) or ServerRequestSaveReplay (standalone).
 pub async fn run_end_game_tail(
     tail: EndGameTail,
-    game_cache: &Mutex<crate::game_cache::GameCache>,
+    game_cache: &std::sync::Arc<Mutex<crate::game_cache::GameCache>>,
     db: &crate::db::db_connection_manager::DbConnectionManager,
     session_manager: &std::sync::Arc<Mutex<SessionManager>>,
 ) {
     let _ = crate::game_cache::GameCache::queue_db_update(db, &tail.game, true, tail.game_state_json.clone()).await;
-    let (fumbbl, properties, debug_log) = {
+    if tail.testing {
+        return;
+    }
+    let (fumbbl, context) = {
         let cache = game_cache.lock().unwrap();
-        (cache.mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl), cache.properties(), cache.debug_log())
+        (cache.mode() == Some(ffb_engine::server_mode::ServerMode::Fumbbl), cache.request_context())
     };
-    // Java :60-61: in FUMBBL mode a non-test game uploads its result (FumbblRequestUploadResults).
-    if !tail.testing && fumbbl {
-        let (props, game) = (std::sync::Arc::clone(&properties), tail.game.clone());
-        // The blocking HTTP client may not be built or dropped inside the runtime.
-        let request = tokio::task::spawn_blocking(move || {
-            let client = crate::request::fumbbl::util_fumbbl_request::server_client(debug_log);
-            fumbbl_upload_exchange(client.as_ref(), &props, &game)
-        }).await;
-        if let Ok(request) = request {
-            fumbbl_upload_tail(&request, tail.game_id, game_cache, db, session_manager, &properties).await;
-        }
+    // Java `server.getRequestProcessor()`; a cache without a server has none.
+    let Some(context) = context else { return };
+    let runtime = tokio::runtime::Handle::current();
+    let request: Box<dyn crate::request::server_request::ServerRequest + Send + Sync> = if fumbbl {
+        Box::new(QueuedFumbblRequestUploadResults {
+            game_id: tail.game_id, game_cache: std::sync::Arc::clone(game_cache), db: db.clone(),
+            session_manager: std::sync::Arc::clone(session_manager), client: context.client.clone(), runtime,
+        })
+    } else {
+        Box::new(crate::request::server_request_save_replay::QueuedServerRequestSaveReplay::new(
+            tail.game_id, std::sync::Arc::clone(game_cache), db.clone(), runtime))
+    };
+    context.request_processor.lock().unwrap().add(request);
+}
+
+/// Java `FumbblRequestUploadResults` on the request processor (StepEndGame :61).
+pub struct QueuedFumbblRequestUploadResults {
+    game_id: i64,
+    game_cache: std::sync::Arc<Mutex<crate::game_cache::GameCache>>,
+    db: crate::db::db_connection_manager::DbConnectionManager,
+    session_manager: std::sync::Arc<Mutex<SessionManager>>,
+    client: std::sync::Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl crate::request::server_request::ServerRequest for QueuedFumbblRequestUploadResults {
+    fn java_class_name(&self) -> &'static str {
+        "com.fumbbl.ffb.server.request.fumbbl.FumbblRequestUploadResults"
     }
-    if !tail.testing && !fumbbl {
-        // R5.6e: Java BACKUP_DIR / BACKUP_EXTENSION from the server properties, FFB_* overriding.
-        use crate::util::server_setting::setting;
-        use ffb_engine::i_server_property::IServerProperty as P;
-        let dir = setting(&properties, P::BACKUP_DIR, "FFB_BACKUP_DIR").unwrap_or_default();
-        let ext = setting(&properties, P::BACKUP_EXTENSION, "FFB_BACKUP_EXTENSION").unwrap_or_else(|| "json".into());
-        crate::request::server_request_save_replay::ServerRequestSaveReplay::new(tail.game_id)
-            .process_on_server(game_cache, db, &dir, &ext).await;
+
+    /// Java process (:53-96): the exchange, then the outcome; any exception is a
+    /// FantasyFootballException, which the processor retries.
+    fn process(&self) -> Result<(), String> {
+        let (game, properties) = {
+            let gc = self.game_cache.lock().unwrap();
+            let Some(game) = gc.get_game_state_by_id(self.game_id).and_then(|gs| gs.get_game()).cloned() else {
+                return Ok(());
+            };
+            (game, gc.properties())
+        };
+        let request = fumbbl_upload_exchange(self.client.as_ref(), &properties, &game)?;
+        crate::request::server_request_save_replay::block_on_runtime(&self.runtime, fumbbl_upload_tail(
+            &request, self.game_id, &self.game_cache, &self.db, &self.session_manager, &self.runtime));
+        Ok(())
     }
+
+    fn get_request_url(&self) -> &str {
+        ""
+    }
+
+    fn set_request_url(&mut self, _url: String) {}
 }
 
 /// Java FumbblRequestUploadResults.process, the exchange (:55-81): the FUMBBL user's challenge
 /// response (UtilFumbblRequest :70-78 over `fumbbl.user` / `fumbbl.password`), the result XML
 /// (`FumbblResult.toXml(true)`) POSTed to ServerUrlProperty.FUMBBL_RESULT, and the `<result>` /
-/// `<description>` of the answer. Java turns an I/O failure into a FantasyFootballException;
-/// here it is logged and the upload counts as unsuccessful.
+/// `<description>` of the answer. An I/O failure is the `Err` (Java's FantasyFootballException).
 pub fn fumbbl_upload_exchange(
     client: &dyn crate::request::fumbbl::util_fumbbl_request::HttpClient,
     properties: &std::collections::HashMap<String, String>,
     game: &ffb_model::model::game::Game,
-) -> crate::request::fumbbl::fumbbl_request_upload_results::FumbblRequestUploadResults {
+) -> Result<crate::request::fumbbl::fumbbl_request_upload_results::FumbblRequestUploadResults, String> {
     use crate::request::fumbbl::util_fumbbl_request::UtilFumbblRequest;
     use crate::util::server_url_property::ServerUrlProperty;
     use ffb_engine::i_server_property::IServerProperty as P;
     let user = properties.get(P::FUMBBL_USER).cloned().unwrap_or_default();
     let password = properties.get(P::FUMBBL_PASSWORD).cloned().unwrap_or_default();
     let challenge_response = UtilFumbblRequest::get_fumbbl_auth_challenge_response_for_fumbbl_user(
-        client, &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(properties), &user, &password)
-        .ok().flatten().unwrap_or_default();
+        client, &ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(properties), &user, &password)?
+        .unwrap_or_default();
     let mut request = crate::request::fumbbl::fumbbl_request_upload_results::FumbblRequestUploadResults::new();
-    if let Err(e) = request.process(client, &ServerUrlProperty::FUMBBL_RESULT.url(properties), &challenge_response, game) {
-        log::warn!("game {}: FUMBBL result upload failed: {e}", game.id);
-    }
-    request
+    request.process(client, &ServerUrlProperty::FUMBBL_RESULT.url(properties), &challenge_response, game)?;
+    Ok(request)
 }
 
 /// Java FumbblRequestUploadResults.process, after the exchange (:83-93): an accepted upload
-/// marks the game UPLOADED, queues it for the DB, logs "GAME UPLOADED", saves the replay and
-/// removes the FUMBBL gamestate; either way the clients get ReportFumbblResultUpload in a sync.
+/// marks the game UPLOADED, queues it for the DB, logs "GAME UPLOADED" and adds
+/// ServerRequestSaveReplay and FumbblRequestRemoveGamestate to the processor; either way the
+/// clients get ReportFumbblResultUpload in a sync.
 async fn fumbbl_upload_tail(
     request: &crate::request::fumbbl::fumbbl_request_upload_results::FumbblRequestUploadResults,
     game_id: i64,
-    game_cache: &Mutex<crate::game_cache::GameCache>,
+    game_cache: &std::sync::Arc<Mutex<crate::game_cache::GameCache>>,
     db: &crate::db::db_connection_manager::DbConnectionManager,
     session_manager: &std::sync::Arc<Mutex<SessionManager>>,
-    properties: &std::sync::Arc<std::collections::HashMap<String, String>>,
+    runtime: &tokio::runtime::Handle,
 ) {
     if request.is_upload_successful() {
         let game = {
@@ -269,10 +299,21 @@ async fn fumbbl_upload_tail(
         if let Some(game) = game {
             let _ = crate::game_cache::GameCache::queue_db_update(db, &game, false, None).await;
         }
+        // Java :87-88: both onto the processor; they run after this request.
+        let (context, properties, debug_log) = {
+            let gc = game_cache.lock().unwrap();
+            (gc.request_context(), gc.properties(), gc.debug_log())
+        };
+        if let Some(context) = context {
+            let mut processor = context.request_processor.lock().unwrap();
+            processor.add(Box::new(crate::request::server_request_save_replay::QueuedServerRequestSaveReplay::new(
+                game_id, std::sync::Arc::clone(game_cache), db.clone(), runtime.clone())));
+            processor.add(Box::new(crate::request::fumbbl::fumbbl_request_remove_gamestate::QueuedFumbblRequestRemoveGamestate::new(
+                game_id, context.client, properties, std::sync::Arc::clone(session_manager), debug_log)));
+        }
     }
     // Java :91-93 `UtilServerGame.syncGameModel(gameState, reportList, null, null)` with the
-    // upload report -- right away; the SaveReplay and RemoveGamestate requests are only queued
-    // (:87-88) and run after it.
+    // upload report.
     {
         let mut cache = game_cache.lock().unwrap();
         if let Some(gs) = cache.get_game_state_by_id_mut(game_id) {
@@ -282,25 +323,6 @@ async fn fumbbl_upload_tail(
             }
             sync_game(gs, session_manager);
         }
-    }
-    if request.is_upload_successful() {
-        use crate::util::server_setting::setting;
-        use ffb_engine::i_server_property::IServerProperty as P;
-        let dir = setting(properties, P::BACKUP_DIR, "FFB_BACKUP_DIR").unwrap_or_default();
-        let ext = setting(properties, P::BACKUP_EXTENSION, "FFB_BACKUP_EXTENSION").unwrap_or_else(|| "json".into());
-        crate::request::server_request_save_replay::ServerRequestSaveReplay::new(game_id)
-            .process_on_server(game_cache, db, &dir, &ext).await;
-        // FumbblRequestUploadResults :88: FumbblRequestRemoveGamestate (challenge response,
-        // FUMBBL_GAMESTATE_REMOVE, reportFumbblError, closeResources).
-        let props = std::sync::Arc::clone(properties);
-        let debug_log = game_cache.lock().unwrap().debug_log();
-        let sessions = std::sync::Arc::clone(session_manager);
-        let _ = tokio::task::spawn_blocking(move || {
-            use crate::request::server_request::ServerRequest;
-            let client = crate::request::fumbbl::util_fumbbl_request::server_client(debug_log.clone());
-            let _ = crate::request::fumbbl::fumbbl_request_remove_gamestate::QueuedFumbblRequestRemoveGamestate::new(
-                game_id, client, props, sessions, debug_log).process();
-        }).await;
     }
 }
 
@@ -878,7 +900,7 @@ mod tests {
         loaded.init_from(&gs.to_json_value().unwrap().to_string()).unwrap();
         assert!(take_end_game_tail(&mut loaded).is_none(), "loaded after its end");
         // A test game: the DB update only (no DB here), no backup.
-        let cache = Mutex::new(crate::game_cache::GameCache::new());
+        let cache = std::sync::Arc::new(Mutex::new(crate::game_cache::GameCache::new()));
         run_end_game_tail(tail, &cache, &crate::db::db_connection_manager::DbConnectionManager::new(),
             &std::sync::Arc::new(Mutex::new(SessionManager::new()))).await;
     }
@@ -979,11 +1001,43 @@ mod tests {
         props.insert("fumbbl.result".to_string(), "/result".to_string());
         let game = ffb_model::model::game::Game::new(Default::default(), Default::default(), ffb_model::enums::Rules::Bb2025);
         let ok = MockHttpClient { response: Ok("<response><result>success</result><description>uploaded</description></response>".into()) };
-        let request = fumbbl_upload_exchange(&ok, &props, &game);
+        let request = fumbbl_upload_exchange(&ok, &props, &game).unwrap();
         assert!(request.is_upload_successful());
         assert_eq!(request.get_upload_status(), "uploaded");
+        // Java :95-97: any exception is a FantasyFootballException -- the processor retries it.
         let down = MockHttpClient { response: Err("connection refused".into()) };
-        assert!(!fumbbl_upload_exchange(&down, &props, &game).is_upload_successful(), "a failed POST is no upload");
+        assert!(fumbbl_upload_exchange(&down, &props, &game).is_err(), "a failed POST is retried");
+    }
+
+    /// Java StepEndGame :59-64: a non-test game's end adds ServerRequestSaveReplay (standalone)
+    /// to the request processor; a test game adds nothing.
+    #[tokio::test]
+    async fn the_end_game_tail_queues_the_save_replay_on_the_processor() {
+        use std::sync::Arc;
+        let make_tail = |testing: bool| {
+            let mut gs = GameState::new(6);
+            gs.start_game(ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+                ffb_model::model::team::Team { id: "a".into(), ..Default::default() },
+                ffb_model::enums::Rules::Bb2025, 3);
+            gs.get_game_mut().unwrap().testing = testing;
+            gs.set_status(ffb_model::enums::GameStatus::Finished);
+            take_end_game_tail(&mut gs).unwrap()
+        };
+        let cache = Arc::new(Mutex::new(crate::game_cache::GameCache::new()));
+        let processor = Arc::new(Mutex::new(crate::request::server_request_processor::ServerRequestProcessor::new()));
+        let (dispatch_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        cache.lock().unwrap().set_request_context(crate::game_cache::RequestContext {
+            request_processor: Arc::clone(&processor),
+            client: Arc::new(crate::request::fumbbl::util_fumbbl_request::MockHttpClient { response: Ok(String::new()) }),
+            dispatch_tx,
+            game_cache: Arc::downgrade(&cache),
+        });
+        let db = crate::db::db_connection_manager::DbConnectionManager::new();
+        let sm = Arc::new(Mutex::new(SessionManager::new()));
+        run_end_game_tail(make_tail(true), &cache, &db, &sm).await;
+        assert_eq!(processor.lock().unwrap().added_count(), 0, "a test game is not backed up");
+        run_end_game_tail(make_tail(false), &cache, &db, &sm).await;
+        assert_eq!(processor.lock().unwrap().added_count(), 1);
     }
 
     #[test]
