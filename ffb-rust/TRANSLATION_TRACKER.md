@@ -1630,8 +1630,8 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `server/db/DbConnectionManager.java` | `ffb-server` | `src/db/db_connection_manager.rs` | ~ |  |
-| `server/db/DbInitializer.java` | `ffb-server` | `src/db/db_initializer.rs` | ~ |  |
+| `server/db/DbConnectionManager.java` | `ffb-server` | `src/db/db_connection_manager.rs` | ✓ |  |
+| `server/db/DbInitializer.java` | `ffb-server` | `src/db/db_initializer.rs` | ✓ |  |
 | `server/db/DbQueryFactory.java` | `ffb-server` | `src/db/db_query_factory.rs` | ~ |  |
 | `server/db/DbStatement.java` | `ffb-server` | `src/db/db_statement.rs` | ~ |  |
 | `server/db/DbStatementId.java` | `ffb-server` | `src/db/db_statement_id.rs` | ✓ |  |
