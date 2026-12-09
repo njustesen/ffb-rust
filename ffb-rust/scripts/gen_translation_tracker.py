@@ -317,6 +317,8 @@ modules = [
 ]
 
 sections = {}
+CLIENT_KEPT = "not ported: the Java Swing client is kept (user 2026-12-09)"
+
 demoted = 0
 for module_name, java_src in modules:
     if not java_src.exists():
@@ -348,7 +350,15 @@ for module_name, java_src in modules:
             if gui:
                 entries.append((display, "—", "not ported: GUI, imports " + " and ".join(gui), "—", ""))
                 continue
-            entries.append((display, crate, predicted, "○", "GUI audit / R5: client logic"))
+            # User decision 2026-12-09: the rest of the Java client logic is out of scope -- the
+            # Java Swing client is kept and plays on the Rust server; ffb-client stays partial.
+            entries.append((display, "—", CLIENT_KEPT, "—", ""))
+            continue
+        if module_name == 'ffb-client-logic' and found is not None \
+                and existing_status.get(display) != "✓":
+            # The same decision for a client class ffb-client holds only in part.
+            fcrate, fpath = found
+            entries.append((display, fcrate, fpath + " (partial; " + CLIENT_KEPT + ")", "—", ""))
             continue
         if found is None:
             if existing_status.get(display) in ("✓", "~"):
@@ -379,7 +389,8 @@ lines = [
     "- `~` Rust file exists (not marked done by hand)\n",
     "- `✓` Rust file exists and was marked 1:1 by hand (kept across regenerations)\n",
     "- `—` not translated by design: Java's JSON plumbing (`ffb/json/`, serde replaces it), or\n",
-    "  \"replaced by\" a named Rust item that does the class's job (`REPLACED_BY` in the generator)\n",
+    "  \"replaced by\" a named Rust item that does the class's job (`REPLACED_BY` in the generator), or\n",
+    "  client logic: the Java Swing client is kept and plays on the Rust server (user 2026-12-09)\n",
     "- A `○` row may name the backlog item that owns it in the Driver column\n",
     "- **Driver** (step files only): `live` = dispatched by `step/driver.rs`; `dead twin` = an edition copy\n",
     "  the engine never runs (the driver serves that edition from a shared step)\n\n",

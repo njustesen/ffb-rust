@@ -34,14 +34,10 @@ class. If the audit was wrong, close the item with the evidence.
 paragraphs below):** the six DB rows are done -- every server DB write now goes through Java's
 DbUpdater as a DbTransaction (ordered, rolled back whole; was inline per caller), the first blob
 is the blank pre-join game. GUI clients run muted (user rule 12-09; gui_check `--sound` only for
-recording). Tracker outside the Rust client: 0 `○`, 0 `~`. **[!] Asked the user:** the 128
-remaining rows (3 `~` + 125 `○`) are all Java client-logic classes the partial Rust client
-(`ffb-client`) does not hold -- dialog handlers, Swing wrappers, report rendering with modifier
-values (the reports carry modifier names, as on Java's wire; the renderer needs each report's
-modifier factory), FantasyFootballClient / ClientStateFactory. The Java Swing client is what plays
-and `ffb-parity` uses only `ffb_client::connection`. Question: complete the Rust client to Java's
-client logic, or record these rows as out of scope (the Java client is kept)? Until answered:
-R5.10 (b), then R6.1.
+recording). **User decision 12-09:** the remaining Java client logic is out of scope (the Java
+Swing client is kept; `ffb-client` stays partial); the 128 rows read "not ported: the Java Swing
+client is kept" (`gen_translation_tracker.py` CLIENT_KEPT). Tracker 0 `○`, 0 `~`, 0 dead twin:
+**R4.6 closed.** Next: R5.10 (b), then R6.1.
 
 **Update 2026-12-09 07:10:** cert22 game suites complete
 (frozen `d305a66f9`): mirror 330, skill 116, cross 4,012, star 4,012 green; options 112/113,
@@ -1604,7 +1600,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   BACKLOG lists D / E / F (E1 bare `has_acted` readers, E2 Treacherous predicate, E3 raw
   `player_id = None` sites, E4 `used_skills` inserts, E10, E11 no CLIENT_HAND_OVER arm, E13, E15,
   F8); the punt → throw-in stall (Q1.2b).
-- [ ] **R4.6 Stub-marker sweep.** Every `todo!()` / `unimplemented!()` and every "not ported",
+- [x] **R4.6 Stub-marker sweep.** (**Closed 2026-12-09:** a-g done; TRANSLATION_TRACKER 0 `○`,
+  0 `~`, 0 dead twin -- 2,542 done, 407 not translated by design, the 128 Java client-logic rows
+  by the user's decision 12-09 that the Java Swing client is kept; R4.1 allow-list empty.)
+  Every `todo!()` / `unimplemented!()` and every "not ported",
   "stub", "placeholder", "simplified", "deferred", "not yet", "headless skip" comment in non-test
   code is resolved, or deleted where stale. The 20 "Phase ZU" `todo!()` in `ffb-engine`
   (`db_updater`, `dice_roller`, `game_state`, `team_setup_cache`, `deferred_command_factory`,
@@ -1665,7 +1664,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     implements IXmlWriteable); ISkillBehaviour recorded as replaced (its methods on the engine's
     SkillBehaviour, its caller in registry.rs). Tracker ○ outside the GUI: 0 (missing 137 ->
     125, all GUI client classes). Workspace green.
-  - [~] **R4.6g The "~" review**: 449 rows have a Rust file not yet marked ✓ (439 outside the
+  - [x] **R4.6g The "~" review** (closed 12-09 afternoon: the DB rows through the DbUpdater
+    port, then the client rows by the user's decision). 449 rows had a Rust file not yet marked ✓ (439 outside the
     GUI); each is read against its Java class and marked ✓ by hand, or fixed. Day-sized in
     batches by package. **12-08 night, 439 -> 255:** (a) 174 report classes, by evidence: the
     class's kind (Java `getId()`) is reached in the cert20 census with Java and Rust counts

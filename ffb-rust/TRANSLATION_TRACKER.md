@@ -11,7 +11,8 @@ that holds its port, located on disk. A row can only say `~`/`✓` when that fil
 - `~` Rust file exists (not marked done by hand)
 - `✓` Rust file exists and was marked 1:1 by hand (kept across regenerations)
 - `—` not translated by design: Java's JSON plumbing (`ffb/json/`, serde replaces it), or
-  "replaced by" a named Rust item that does the class's job (`REPLACED_BY` in the generator)
+  "replaced by" a named Rust item that does the class's job (`REPLACED_BY` in the generator), or
+  client logic: the Java Swing client is kept and plays on the Rust server (user 2026-12-09)
 - A `○` row may name the backlog item that owns it in the Driver column
 - **Driver** (step files only): `live` = dispatched by `step/driver.rs`; `dead twin` = an edition copy
   the engine never runs (the driver serves that edition from a shared step)
@@ -26,9 +27,9 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | Metric | Count |
 |--------|-------|
 | Rust file found, done (✓) | 2542 |
-| Rust file found (~) | 3 |
-| No Rust file (○) | 125 |
-| Not translated (—) | 279 |
+| Rust file found (~) | 0 |
+| No Rust file (○) | 0 |
+| Not translated (—) | 407 |
 | Step files: live / dead twin | 351 / 0 |
 
 ---
@@ -2800,7 +2801,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/ActionKey.java` | `ffb-client` | `src/client/action_key.rs` | ✓ |  |
 | `client/ActionKeyAction.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ActionKeyBindings.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/ActionKeyGroup.java` | `ffb-client` | `src/client/action_key_group.rs` | ○ | GUI audit / R5: client logic |
+| `client/ActionKeyGroup.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ActionKeyMultiAction.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ClientData.java` | `ffb-client` | `src/client/client_data.rs` | ✓ |  |
 | `client/ClientLayout.java` | `ffb-client` | `src/client/client_layout.rs` | ✓ |  |
@@ -2809,25 +2810,25 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/Component.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/CoordinateConverter.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/DimensionProvider.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/DugoutDimensionProvider.java` | `ffb-client` | `src/client/dugout_dimension_provider.rs` | ○ | GUI audit / R5: client logic |
-| `client/FantasyFootballClient.java` | `ffb-client` | `src/client/fantasy_football_client.rs` | ~ |  |
+| `client/DugoutDimensionProvider.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/FantasyFootballClient.java` | `ffb-client` | `src/client/fantasy_football_client.rs (partial; not ported: the Java Swing client is kept (user 2026-12-09))` | — |  |
 | `client/FieldComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/FontCache.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/GameTitle.java` | `ffb-client` | `src/client/game_title.rs` | ○ | GUI audit / R5: client logic |
+| `client/GameTitle.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/IconCache.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/IProgressListener.java` | `ffb-client` | `src/client/i_progress_listener.rs` | ✓ |  |
-| `client/LayoutSettings.java` | `ffb-client` | `src/client/layout_settings.rs` | ○ | GUI audit / R5: client logic |
+| `client/LayoutSettings.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ParagraphStyle.java` | `ffb-client` | `src/client/paragraph_style.rs` | ✓ |  |
 | `client/PitchDimensionProvider.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/PlayerIconFactory.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/RenderContext.java` | `ffb-client` | `src/client/render_context.rs` | ○ | GUI audit / R5: client logic |
+| `client/RenderContext.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ReplayControl.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/StatusReport.java` | `ffb-client` | `src/client/status_report.rs` | ~ |  |
+| `client/StatusReport.java` | `ffb-client` | `src/client/status_report.rs (partial; not ported: the Java Swing client is kept (user 2026-12-09))` | — |  |
 | `client/StyleProvider.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/TextStyle.java` | `ffb-client` | `src/client/text_style.rs` | ✓ |  |
-| `client/UiDimensionProvider.java` | `ffb-client` | `src/client/ui_dimension_provider.rs` | ○ | GUI audit / R5: client logic |
+| `client/UiDimensionProvider.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/UserInterface.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/UtilStyle.java` | `ffb-client` | `src/client/util_style.rs` | ○ | GUI audit / R5: client logic |
+| `client/UtilStyle.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 
 ### client/animation/ (14 files)
 
@@ -2842,10 +2843,10 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/animation/AnimationSequenceMovingEffect.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/animation/AnimationSequenceSpecialEffect.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/animation/AnimationSequenceThrowing.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/animation/CoordinateBasedSteppingStrategy.java` | `ffb-client` | `src/client/animation/coordinate_based_stepping_strategy.rs` | ○ | GUI audit / R5: client logic |
-| `client/animation/IAnimationListener.java` | `ffb-client` | `src/client/animation/i_animation_listener.rs` | ○ | GUI audit / R5: client logic |
-| `client/animation/IAnimationSequence.java` | `ffb-client` | `src/client/animation/i_animation_sequence.rs` | ○ | GUI audit / R5: client logic |
-| `client/animation/SteppingStrategy.java` | `ffb-client` | `src/client/animation/stepping_strategy.rs` | ○ | GUI audit / R5: client logic |
+| `client/animation/CoordinateBasedSteppingStrategy.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/animation/IAnimationListener.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/animation/IAnimationSequence.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/animation/SteppingStrategy.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/animation/TimerBasedSteppingStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 
 ### client/dialog/ (167 files)
@@ -2856,169 +2857,169 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/dialog/AbstractDialogMultiBlock.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/AbstractDialogMultiBlockProperties.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/CommonPropertyCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/CommonPropertyCheckListItem.java` | `ffb-client` | `src/client/dialog/common_property_check_list_item.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/CreditEntry.java` | `ffb-client` | `src/client/dialog/credit_entry.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/CommonPropertyCheckListItem.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/CreditEntry.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/Dialog.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogAbout.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogAboutHandler.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogApothecaryChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogApothecaryChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_apothecary_choice_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogArgueTheCall.java` | `ffb-client` | `src/client/dialog/dialog_argue_the_call.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogArgueTheCallHandler.java` | `ffb-client` | `src/client/dialog/dialog_argue_the_call_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogAutoMarking.java` | `ffb-client` | `src/client/dialog/dialog_auto_marking.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogApothecaryChoiceHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogArgueTheCall.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogArgueTheCallHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogAutoMarking.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogBlockRoll.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogBlockRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBlockRollHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogBlockRollPartialReRoll.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogBlockRollPartialReRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_partial_re_roll_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBlockRollPartialReRollHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogBlockRollProperties.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogBlockRollPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_block_roll_properties_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogBloodlustAction.java` | `ffb-client` | `src/client/dialog/dialog_bloodlust_action.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogBloodlustActionHandler.java` | `ffb-client` | `src/client/dialog/dialog_bloodlust_action_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogBriberyAndCorruption.java` | `ffb-client` | `src/client/dialog/dialog_bribery_and_corruption.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogBriberyAndCorruptionHandler.java` | `ffb-client` | `src/client/dialog/dialog_bribery_and_corruption_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogBribes.java` | `ffb-client` | `src/client/dialog/dialog_bribes.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogBribesHandler.java` | `ffb-client` | `src/client/dialog/dialog_bribes_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogBlockRollPropertiesHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogBloodlustAction.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogBloodlustActionHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogBriberyAndCorruption.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogBriberyAndCorruptionHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogBribes.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogBribesHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogChangeList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogChatCommands.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogCoinChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogCoinChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_coin_choice_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogCoinChoiceHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogConcedeGame.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/dialog/DialogConfirmEndAction.java` | `ffb-client` | `src/client/dialog/dialog_confirm_end_action.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogConfirmEndActionHandler.java` | `ffb-client` | `src/client/dialog/dialog_confirm_end_action_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogConfirmEndAction.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogConfirmEndActionHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogCredits.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogDefenderActionHandler.java` | `ffb-client` | `src/client/dialog/dialog_defender_action_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogDefenderActionHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogEndTurn.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogExtensionMascot.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogFollowupChoice.java` | `ffb-client` | `src/client/dialog/dialog_followup_choice.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogFollowupChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_followup_choice_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogFollowupChoice.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogFollowupChoiceHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogGameChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogGameConcessionHandler.java` | `ffb-client` | `src/client/dialog/dialog_game_concession_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogGameConcessionHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogGameStatistics.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogGameStatisticsHandler.java` | `ffb-client` | `src/client/dialog/dialog_game_statistics_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogHandler.java` | `ffb-client` | `src/client/dialog/dialog_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogGameStatisticsHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogInformation.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogInformationOkayHandler.java` | `ffb-client` | `src/client/dialog/dialog_information_okay_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogInterception.java` | `ffb-client` | `src/client/dialog/dialog_interception.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogInterceptionHandler.java` | `ffb-client` | `src/client/dialog/dialog_interception_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogInvalidSolidDefenceHandler.java` | `ffb-client` | `src/client/dialog/dialog_invalid_solid_defence_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogJoinHandler.java` | `ffb-client` | `src/client/dialog/dialog_join_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogInformationOkayHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogInterception.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogInterceptionHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogInvalidSolidDefenceHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogJoinHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogJourneymen.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogJourneymenHandler.java` | `ffb-client` | `src/client/dialog/dialog_journeymen_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogJourneymenHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogKeyBindings.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogKickOffResult.java` | `ffb-client` | `src/client/dialog/dialog_kick_off_result.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogKickOffResultHandler.java` | `ffb-client` | `src/client/dialog/dialog_kick_off_result_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogKickoffReturnHandler.java` | `ffb-client` | `src/client/dialog/dialog_kickoff_return_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogKickOffResult.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogKickOffResultHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogKickoffReturnHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogKickSkillHandler.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/dialog/DialogLeaveGame.java` | `ffb-client` | `src/client/dialog/dialog_leave_game.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogLeaveGame.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogLicense.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogLogin.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogManager.java` | `ffb-client` | `src/client/dialog/dialog_manager.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogManager.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogOpponentBlockSelection.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
-| `client/dialog/DialogOpponentBlockSelectionHandler.java` | `ffb-client` | `src/client/dialog/dialog_opponent_block_selection_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogOpponentBlockSelectionHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogOpponentBlockSelectionProperties.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
-| `client/dialog/DialogOpponentBlockSelectionPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_opponent_block_selection_properties_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogPassBlockHandler.java` | `ffb-client` | `src/client/dialog/dialog_pass_block_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogOpponentBlockSelectionPropertiesHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogPassBlockHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogPenaltyShootout.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogPenaltyShootoutHandler.java` | `ffb-client` | `src/client/dialog/dialog_penalty_shootout_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPenaltyShootoutHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogPettyCash.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogPettyCashHandler.java` | `ffb-client` | `src/client/dialog/dialog_petty_cash_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogPickUpChoice.java` | `ffb-client` | `src/client/dialog/dialog_pick_up_choice.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogPickUpChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_pick_up_choice_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogPileDriver.java` | `ffb-client` | `src/client/dialog/dialog_pile_driver.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogPileDriverHandler.java` | `ffb-client` | `src/client/dialog/dialog_pile_driver_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogPilingOn.java` | `ffb-client` | `src/client/dialog/dialog_piling_on.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogPilingOnHandler.java` | `ffb-client` | `src/client/dialog/dialog_piling_on_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPettyCashHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogPickUpChoice.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogPickUpChoiceHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogPileDriver.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogPileDriverHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogPilingOn.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogPilingOnHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogPlayerChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogPlayerChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_player_choice_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPlayerChoiceHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogProgressBar.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogPuntToCrowd.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/dialog/DialogPuntToCrowdHandler.java` | `ffb-client` | `src/client/dialog/dialog_punt_to_crowd_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogReceiveChoice.java` | `ffb-client` | `src/client/dialog/dialog_receive_choice.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogReceiveChoiceHandler.java` | `ffb-client` | `src/client/dialog/dialog_receive_choice_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogPuntToCrowdHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogReceiveChoice.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogReceiveChoiceHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogReplayModeChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogReRoll.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogReRollBlockForTargets.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogReRollBlockForTargetsHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_block_for_targets_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReRollBlockForTargetsHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogReRollBlockForTargetsProperties.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogReRollBlockForTargetsPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_block_for_targets_properties_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReRollBlockForTargetsPropertiesHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogReRollForTargets.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogReRollForTargetsHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_for_targets_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogReRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReRollForTargetsHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogReRollHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogReRollProperties.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogReRollPropertiesHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_properties_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReRollPropertiesHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogReRollRegenerationMultiple.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogReRollRegenerationMultipleHandler.java` | `ffb-client` | `src/client/dialog/dialog_re_roll_regeneration_multiple_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogReRollRegenerationMultipleHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogScalingFactor.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogSelectBlitzTargetHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_blitz_target_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogSelectGazeTargetHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_gaze_target_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSelectBlitzTargetHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogSelectGazeTargetHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogSelectKeyword.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogSelectKeywordHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_keyword_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSelectKeywordHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogSelectLocalStoredProperties.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogSelectPosition.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogSelectPositionHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_position_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSelectPositionHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogSelectSkill.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogSelectSkillHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_skill_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSelectSkillHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogSelectTarget.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogSelectWeather.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogSelectWeatherHandler.java` | `ffb-client` | `src/client/dialog/dialog_select_weather_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogSetupError.java` | `ffb-client` | `src/client/dialog/dialog_setup_error.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogSetupErrorHandler.java` | `ffb-client` | `src/client/dialog/dialog_setup_error_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogSkillUse.java` | `ffb-client` | `src/client/dialog/dialog_skill_use.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogSkillUseHandler.java` | `ffb-client` | `src/client/dialog/dialog_skill_use_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogSelectWeatherHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogSetupError.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogSetupErrorHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogSkillUse.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogSkillUseHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogSoundVolume.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogStartGame.java` | `ffb-client` | `src/client/dialog/dialog_start_game.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogStartGameHandler.java` | `ffb-client` | `src/client/dialog/dialog_start_game_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogSwarmingErrorParameterHandler.java` | `ffb-client` | `src/client/dialog/dialog_swarming_error_parameter_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogSwarmingPlayersHandler.java` | `ffb-client` | `src/client/dialog/dialog_swarming_players_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogStartGame.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogStartGameHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogSwarmingErrorParameterHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogSwarmingPlayersHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogTeamChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/DialogTeamSetup.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogTeamSetupHandler.java` | `ffb-client` | `src/client/dialog/dialog_team_setup_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogTeamSetupHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogThreeWayChoice.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogTouchbackHandler.java` | `ffb-client` | `src/client/dialog/dialog_touchback_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogTouchbackHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogUseApothecaries.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogUseApothecariesHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_apothecaries_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogUseApothecary.java` | `ffb-client` | `src/client/dialog/dialog_use_apothecary.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogUseApothecaryHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_apothecary_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogUseChainsaw.java` | `ffb-client` | `src/client/dialog/dialog_use_chainsaw.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogUseChainsawHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_chainsaw_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogUseIgor.java` | `ffb-client` | `src/client/dialog/dialog_use_igor.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogUseIgorHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_igor_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogUseIgorsHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_igors_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogUseMortuaryAssistant.java` | `ffb-client` | `src/client/dialog/dialog_use_mortuary_assistant.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogUseMortuaryAssistantHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_mortuary_assistant_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/DialogUseMortuaryAssistantsHandler.java` | `ffb-client` | `src/client/dialog/dialog_use_mortuary_assistants_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogUseApothecariesHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogUseApothecary.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogUseApothecaryHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogUseChainsaw.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogUseChainsawHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogUseIgor.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogUseIgorHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogUseIgorsHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogUseMortuaryAssistant.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogUseMortuaryAssistantHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/DialogUseMortuaryAssistantsHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogWinningsReRoll.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/dialog/DialogWinningsReRollHandler.java` | `ffb-client` | `src/client/dialog/dialog_winnings_re_roll_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogWinningsReRollHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/DialogWizardSpell.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/DialogWizardSpellHandler.java` | `ffb-client` | `src/client/dialog/dialog_wizard_spell_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/DialogWizardSpellHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/IDialog.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/dialog/IDialogCloseListener.java` | `ffb-client` | `src/client/dialog/i_dialog_close_listener.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/IDialogCloseListener.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/inducements/AbstractBuyInducementsDialog.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/inducements/DialogBuyCards.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/inducements/DialogBuyCardsAndInducements.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/inducements/DialogBuyCardsAndInducementsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_cards_and_inducements_handler.rs` | ○ | GUI audit / R5: client logic |
-| `client/dialog/inducements/DialogBuyCardsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_cards_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/DialogBuyCardsAndInducementsHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/dialog/inducements/DialogBuyCardsHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/inducements/DialogBuyInducements.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/inducements/DialogBuyInducementsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_inducements_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/DialogBuyInducementsHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/inducements/DialogBuyPrayersAndInducements.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/inducements/DialogBuyPrayersAndInducementsHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_buy_prayers_and_inducements_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/DialogBuyPrayersAndInducementsHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/inducements/DialogUseInducement.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/inducements/DialogUseInducementHandler.java` | `ffb-client` | `src/client/dialog/inducements/dialog_use_inducement_handler.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/DialogUseInducementHandler.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/inducements/DropDownPanel.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/inducements/InfamousStaffTable.java` | `ffb-client` | `src/client/dialog/inducements/infamous_staff_table.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/inducements/InfamousStaffTable.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/inducements/InfamousStaffTableModel.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/dialog/inducements/MercenaryTable.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/dialog/inducements/MercenaryTableModel.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/dialog/inducements/StarPlayerTable.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/dialog/inducements/StarPlayerTableModel.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/dialog/KeywordCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/KeywordCheckListItem.java` | `ffb-client` | `src/client/dialog/keyword_check_list_item.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/KeywordCheckListItem.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/PlayerCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/dialog/PlayerCheckListItem.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/dialog/PositionCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/PositionCheckListItem.java` | `ffb-client` | `src/client/dialog/position_check_list_item.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/PositionCheckListItem.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/dialog/SkillCheckList.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/dialog/SkillCheckListItem.java` | `ffb-client` | `src/client/dialog/skill_check_list_item.rs` | ○ | GUI audit / R5: client logic |
+| `client/dialog/SkillCheckListItem.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 
 ### client/factory/ (1 files)
 
@@ -3099,7 +3100,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 |-----------|-----------|-------------|--------|--------|
 | `client/overlay/Overlay.java` | `ffb-client` | `src/client/overlay/overlay.rs` | ✓ |  |
 | `client/overlay/sketch/ClientSketchManager.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/overlay/sketch/TriangleCoords.java` | `ffb-client` | `src/client/overlay/sketch/triangle_coords.rs` | ○ | GUI audit / R5: client logic |
+| `client/overlay/sketch/TriangleCoords.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 
 ### client/report/ (210 files)
 
@@ -3287,7 +3288,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/report/mixed/ThrownKegMessage.java` | `ffb-client` | `src/client/report/mixed/thrown_keg_message.rs` | ✓ |  |
 | `client/report/mixed/TrapDoorMessage.java` | `ffb-client` | `src/client/report/mixed/trap_door_message.rs` | ✓ |  |
 | `client/report/mixed/TurnEndMessage.java` | `ffb-client` | `src/client/report/mixed/turn_end_message.rs` | ✓ |  |
-| `client/report/mixed/WeatherMageResultMessage.java` | `ffb-client` | `src/client/report/mixed/weather_mage_result_message.rs` | ○ | GUI audit / R5: client logic |
+| `client/report/mixed/WeatherMageResultMessage.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/report/mixed/WeatherMageRollMessage.java` | `ffb-client` | `src/client/report/mixed/weather_mage_roll_message.rs` | ✓ |  |
 | `client/report/mixed/WinningsMessage.java` | `ffb-client` | `src/client/report/mixed/winnings_message.rs` | ✓ |  |
 | `client/report/PassBlockMessage.java` | `ffb-client` | `src/client/report/pass_block_message.rs` | ✓ |  |
@@ -3320,15 +3321,15 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `client/sound/ISoundProperty.java` | `ffb-client` | `src/client/sound/i_sound_property.rs` | ○ | GUI audit / R5: client logic |
-| `client/sound/SoundEngine.java` | `ffb-client` | `src/client/sound/sound_engine.rs` | ○ | GUI audit / R5: client logic |
+| `client/sound/ISoundProperty.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/sound/SoundEngine.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 
 ### client/state/ (85 files)
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
 | `client/state/ClientState.java` | `ffb-client` | `src/client/state/client_state.rs` | ✓ |  |
-| `client/state/ClientStateFactory.java` | `ffb-client` | `src/client/state/client_state_factory.rs` | ~ |  |
+| `client/state/ClientStateFactory.java` | `ffb-client` | `src/client/state/client_state_factory.rs (partial; not ported: the Java Swing client is kept (user 2026-12-09))` | — |  |
 | `client/state/IPlayerPopupMenuKeys.java` | `ffb-client` | `src/client/state/i_player_popup_menu_keys.rs` | ✓ |  |
 | `client/state/logic/AbstractBlockLogicModule.java` | `ffb-client` | `src/client/state/logic/abstract_block_logic_module.rs` | ✓ |  |
 | `client/state/logic/bb2016/KtmLogicModule.java` | `ffb-client` | `src/client/state/logic/bb2016/ktm_logic_module.rs` | ✓ |  |
@@ -3423,7 +3424,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/ui/chat/Autocomplete.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/chat/AutocompleteGenerator.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/ui/chat/ChatSegment.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
-| `client/ui/chat/EmojiLookup.java` | `ffb-client` | `src/client/ui/chat/emoji_lookup.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/chat/EmojiLookup.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ui/chat/EmojiPicker.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/chat/MessageParser.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/ui/ChatButtonComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
@@ -3432,12 +3433,12 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/ui/ChatLogScrollPane.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/ChatLogTextPane.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/ColorIcon.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/ui/CommandHighlightArea.java` | `ffb-client` | `src/client/ui/command_highlight_area.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/CommandHighlightArea.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ui/CommandHighlighter.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/ui/GameTitleUpdateTask.java` | `ffb-client` | `src/client/ui/game_title_update_task.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/GameTitleUpdateTask.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ui/GraphicsEnhancer.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/ui/IntegerField.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/ui/IReplayMouseListener.java` | `ffb-client` | `src/client/ui/i_replay_mouse_listener.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/IReplayMouseListener.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ui/LogComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/menu/CardsMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/menu/FfbMenu.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
@@ -3459,30 +3460,30 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `client/ui/PlayerDetailComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/ResourceComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/ResourceSlot.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/ui/ResourceValue.java` | `ffb-client` | `src/client/ui/resource_value.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/ResourceValue.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ui/ScoreBarComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/SideBarComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/ui/strategies/click/ClickStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/ui/strategies/click/ClickStrategyRegistry.java` | `ffb-client` | `src/client/ui/strategies/click/click_strategy_registry.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/strategies/click/ClickStrategyRegistry.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ui/strategies/click/DoubleClickStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/ui/strategies/click/LeftClickAltStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/ui/strategies/click/LeftClickCtrlStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/ui/strategies/click/LeftClickNoModifierStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/ui/strategies/click/LeftClickShiftStrategy.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/ui/swing/JButton.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
-| `client/ui/swing/JCheckBox.java` | `ffb-client` | `src/client/ui/swing/j_check_box.rs` | ○ | GUI audit / R5: client logic |
-| `client/ui/swing/JComboBox.java` | `ffb-client` | `src/client/ui/swing/j_combo_box.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/swing/JCheckBox.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/ui/swing/JComboBox.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ui/swing/JLabel.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/ui/swing/JList.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/ui/swing/JMenu.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/ui/swing/JMenuItem.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
-| `client/ui/swing/JPasswordField.java` | `ffb-client` | `src/client/ui/swing/j_password_field.rs` | ○ | GUI audit / R5: client logic |
-| `client/ui/swing/JProgressBar.java` | `ffb-client` | `src/client/ui/swing/j_progress_bar.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/swing/JPasswordField.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/ui/swing/JProgressBar.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ui/swing/JRadioButton.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/ui/swing/JRadioButtonMenuItem.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
-| `client/ui/swing/JTabbedPane.java` | `ffb-client` | `src/client/ui/swing/j_tabbed_pane.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/swing/JTabbedPane.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ui/swing/JTable.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
-| `client/ui/swing/JTextField.java` | `ffb-client` | `src/client/ui/swing/j_text_field.rs` | ○ | GUI audit / R5: client logic |
+| `client/ui/swing/JTextField.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/ui/swing/ScaledBorderFactory.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/ui/swing/WrappingEditorKit.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/ui/TurnDiceStatusComponent.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
@@ -3493,13 +3494,13 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 |-----------|-----------|-------------|--------|--------|
 | `client/util/MarkerService.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/util/rng/MouseEntropySource.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
-| `client/util/UtilClientActionKeys.java` | `ffb-client` | `src/client/util/util_client_action_keys.rs` | ○ | GUI audit / R5: client logic |
+| `client/util/UtilClientActionKeys.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/util/UtilClientChat.java` | `—` | `not ported: GUI, imports javax.swing` | — |  |
 | `client/util/UtilClientCursor.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/util/UtilClientGraphics.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
 | `client/util/UtilClientJTable.java` | `—` | `not ported: GUI, imports java.awt and javax.swing` | — |  |
 | `client/util/UtilClientPlayerDrag.java` | `—` | `not ported: GUI, imports java.awt` | — |  |
-| `client/util/UtilClientReflection.java` | `ffb-client` | `src/client/util/util_client_reflection.rs` | ○ | GUI audit / R5: client logic |
-| `client/util/UtilClientThrowTeamMate.java` | `ffb-client` | `src/client/util/util_client_throw_team_mate.rs` | ○ | GUI audit / R5: client logic |
+| `client/util/UtilClientReflection.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
+| `client/util/UtilClientThrowTeamMate.java` | `—` | `not ported: the Java Swing client is kept (user 2026-12-09)` | — |  |
 | `client/util/UtilClientTimeout.java` | `ffb-client` | `src/client/util/util_client_timeout.rs` | ✓ |  |
 
