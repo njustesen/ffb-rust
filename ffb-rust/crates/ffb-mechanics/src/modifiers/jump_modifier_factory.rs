@@ -16,6 +16,22 @@ use crate::modifiers::modifier_type::ModifierType;
 /// - BB2016: no modifiers (empty collection).
 pub struct JumpModifierFactory {
     collection: Box<dyn JumpCollection>,
+    rules: Rules,
+}
+
+/// `forName`'s modifier: one of the collection's, or a skill's registered one.
+pub enum NamedJumpModifier<'a> {
+    Collection(&'a JumpModifier),
+    Registered(JumpModifier),
+}
+
+impl NamedJumpModifier<'_> {
+    pub fn get(&self) -> &JumpModifier {
+        match self {
+            NamedJumpModifier::Collection(m) => m,
+            NamedJumpModifier::Registered(m) => m,
+        }
+    }
 }
 
 trait JumpCollection: Send + Sync {
@@ -36,7 +52,19 @@ impl JumpModifierFactory {
             Rules::Bb2025 | Rules::Bb2020 | Rules::Common => Box::new(MixedCollection::new()),
             _ => Box::new(Bb2016Collection::new()),
         };
-        Self { collection }
+        Self { collection, rules }
+    }
+
+    /// Java bb2016 / mixed `JumpModifierFactory.forName(name)` (bb2016 :27-33): the first
+    /// modifier of that name from the collection, then from the skills' registered ones
+    /// (`modifierAggregator.getJumpModifiers()`), else null.
+    pub fn for_name(&self, name: &str) -> Option<NamedJumpModifier<'_>> {
+        if let Some(m) = self.collection.get_modifiers().iter().find(|m| m.get_name() == name) {
+            return Some(NamedJumpModifier::Collection(m));
+        }
+        Self::find_registered_modifiers(self.rules).into_iter()
+            .find(|m| m.get_name() == name)
+            .map(NamedJumpModifier::Registered)
     }
 
     /// Java: JumpModifierFactory.findModifiers(context).
@@ -294,6 +322,16 @@ mod tests {
     fn for_rules_bb2025_has_tacklezone_modifiers() {
         let f = JumpModifierFactory::for_rules(Rules::Bb2025);
         assert!(f.collection.get_modifiers().iter().any(|m| m.get_type() == ModifierType::TACKLEZONE));
+    }
+
+    /// Java bb2016 JumpModifierFactory.forName (:27-33): the skills' registered modifiers too
+    /// (Very Long Legs); an unknown name is null.
+    #[test]
+    fn for_name_finds_the_registered_skill_modifier() {
+        let f = JumpModifierFactory::for_rules(Rules::Bb2016);
+        assert_eq!(f.for_name("Very Long Legs").map(|m| m.get().get_modifier()), Some(-1));
+        assert!(f.for_name("Leap").is_none(), "bb2016 Leap registers no jump modifier");
+        assert!(f.for_name("Nope").is_none());
     }
 
     #[test]

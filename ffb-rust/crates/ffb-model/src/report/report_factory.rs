@@ -16,6 +16,14 @@ pub fn report_id_for_name(name: &str) -> Option<ReportId> {
     ReportId::for_name(name).or_else(|| REGISTERED.iter().copied().find(|id| id.get_name().eq_ignore_ascii_case(name)))
 }
 
+/// Java `ReportFactory.forName(name)` (:22-24): `forId(ReportId.valueOf(name))` -- the enum
+/// constant's NAME ("DODGE_ROLL", not the wire name); an unknown name is Java's
+/// IllegalArgumentException, a known id without a class its "No constructor" exception.
+pub fn for_name(rules: Rules, name: &str, json: &serde_json::Value) -> Result<Box<dyn IReport>, String> {
+    let id = ReportId::value_of(name).ok_or_else(|| format!("No enum constant ReportId.{name}"))?;
+    init_from(rules, id, json)
+}
+
 /// Java `ReportFactory.forId(id).initFrom(source, jsonValue)` for a game of `rules`.
 /// Java throws `FantasyFootballException("No constructor registered for reportId ...")` when the
 /// edition has no class for the id; that is the `Err`.
@@ -28,6 +36,16 @@ mod tests {
     use super::*;
 
     const FIXTURES: &str = include_str!("java_report_fixtures.jsonl");
+
+    /// Java ReportFactory.forName (:22-24) looks the id up by the constant's name
+    /// (`ReportId.valueOf`): "JUMP_ROLL" (wire name "leapRoll"), not "leapRoll".
+    #[test]
+    fn for_name_takes_the_enum_constant_name() {
+        assert_eq!(ReportId::value_of("JUMP_ROLL"), Some(ReportId::JUMP_ROLL));
+        assert_eq!(ReportId::value_of("leapRoll"), None);
+        assert_eq!(ReportId::ALL.len(), 164);
+        assert!(for_name(Rules::Bb2025, "NO_SUCH_REPORT", &serde_json::json!({})).is_err());
+    }
 
     fn rules(name: &str) -> Rules {
         match name {

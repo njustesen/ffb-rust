@@ -167,7 +167,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `factory/InterceptionModifierFactory.java` | `ffb-mechanics` | `src/modifiers/interception_modifier_factory.rs` | ✓ |  |
 | `factory/IRollModifierFactory.java` | `ffb-model` | `src/factory/i_roll_modifier_factory.rs` | ✓ |  |
 | `factory/JumpModifierFactory.java` | `ffb-mechanics` | `src/modifiers/jump_modifier_factory.rs` | ✓ |  |
-| `factory/JumpUpModifierFactory.java` | `ffb-mechanics` | `src/modifiers/jump_up_modifier_factory.rs` | ~ |  |
+| `factory/JumpUpModifierFactory.java` | `ffb-mechanics` | `src/modifiers/jump_up_modifier_factory.rs` | ✓ |  |
 | `factory/KickoffResultFactory.java` | `—` | `replaced by KickoffResult::from_name (ffb-model enums/kickoff_result.rs)` | — |  |
 | `factory/LeaderStateFactory.java` | `—` | `replaced by LeaderState::for_name (ffb-model model/leader_state.rs)` | — |  |
 | `factory/MechanicsFactory.java` | `—` | `replaced by mechanic::game_mechanic_for / roll_mechanic_for (ffb-engine mechanic/mod.rs)` | — |  |
@@ -183,7 +183,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `factory/PlayerTypeFactory.java` | `ffb-model` | `src/factory/player_type_factory.rs` | ✓ |  |
 | `factory/PrayerFactory.java` | `ffb-model` | `src/factory/prayer_factory.rs` | ✓ |  |
 | `factory/PushbackModeFactory.java` | `—` | `replaced by PushbackMode::for_name (ffb-model model/pushback_mode.rs)` | — |  |
-| `factory/ReportFactory.java` | `ffb-model` | `src/report/report_factory.rs` | ~ |  |
+| `factory/ReportFactory.java` | `ffb-model` | `src/report/report_factory.rs` | ✓ |  |
 | `factory/ReportIdFactory.java` | `—` | `replaced by ReportId::for_name (ffb-model report/report_id.rs)` | — |  |
 | `factory/ReRolledActionFactory.java` | `ffb-model` | `src/factory/re_rolled_action_factory.rs` | ✓ |  |
 | `factory/ReRollPropertyFactory.java` | `—` | `replaced by ReRollProperty::from_name (ffb-model enums/reroll.rs)` | — |  |
@@ -215,7 +215,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 |-----------|-----------|-------------|--------|--------|
 | `factory/bb2016/ArmorModifiers.java` | `ffb-mechanics` | `src/modifiers/bb2016/armor_modifiers.rs` | ✓ |  |
 | `factory/bb2016/InjuryModifiers.java` | `ffb-mechanics` | `src/modifiers/bb2016/injury_modifiers.rs` | ✓ |  |
-| `factory/bb2016/JumpModifierFactory.java` | `ffb-mechanics` | `src/modifiers/jump_modifier_factory.rs` | ~ |  |
+| `factory/bb2016/JumpModifierFactory.java` | `ffb-mechanics` | `src/modifiers/jump_modifier_factory.rs` | ✓ |  |
 
 ### factory/bb2020/ (3 files)
 

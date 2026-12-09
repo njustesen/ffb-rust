@@ -38,6 +38,24 @@ impl JumpUpModifierFactory {
         Self { collection }
     }
 
+    fn modifiers(&self) -> &[JumpUpModifier] {
+        match &self.collection {
+            Collection::Bb2016(c) => c.get_modifiers(),
+            Collection::Mixed(c) => c.get_modifiers(),
+        }
+    }
+
+    /// Java `forName(name)` (:26-33): the first modifier of that name from the collection and
+    /// the skills' (`modifierAggregator.getJumpUpModifiers()`, which no skill fills), else null.
+    pub fn for_name(&self, name: &str) -> Option<&JumpUpModifier> {
+        self.modifiers().iter().find(|m| m.get_name() == name)
+    }
+
+    /// Java `forType(type)` (:35-40): every modifier of that type.
+    pub fn for_type(&self, modifier_type: crate::modifiers::modifier_type::ModifierType) -> Vec<&JumpUpModifier> {
+        self.modifiers().iter().filter(|m| m.get_type() == modifier_type).collect()
+    }
+
     /// 1:1 translation of the collapsed `JumpUpModifierFactory.findModifiers` (see doc comment).
     pub fn find_modifiers<'a>(&'a self, context: &JumpUpContext<'_>) -> Vec<&'a JumpUpModifier> {
         match &self.collection {
@@ -109,6 +127,16 @@ mod tests {
         let mods = factory.find_modifiers(&ctx);
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].get_modifier(), -1);
+    }
+
+    /// Java JumpUpModifierFactory.forName / forType (:26-40).
+    #[test]
+    fn for_name_and_for_type_look_up_the_collection() {
+        let factory = JumpUpModifierFactory::for_rules(Rules::Bb2016);
+        assert_eq!(factory.for_name("Jump Up").map(|m| m.get_modifier()), Some(-2));
+        assert!(factory.for_name("Nope").is_none());
+        let regular = factory.for_type(factory.for_name("Jump Up").unwrap().get_type());
+        assert_eq!(regular.len(), 1);
     }
 
     // NOTE (test equalization): default_uses_bb2025_rules pruned — Rust `Default` impl plumbing;
