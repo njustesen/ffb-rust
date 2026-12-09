@@ -54,7 +54,16 @@ foreach ($line in (Get-Content $jobfile)) {
   if (@($judged | Where-Object { $_.StartsWith($key) }).Count -gt 0) { continue }
   $out = Join-Path $scratch ("cw_" + $cell + "_" + $ed + ".log")
   $gs = $seeds
-  if ($seeds.StartsWith("fresh:")) { $gs = (& python -I (Join-Path $repo "scripts\seed_alloc.py") $seeds.Substring(6)).Trim() }
+  if ($seeds.StartsWith("fresh:")) {
+    # a range "a-b" or nothing: an allocation that failed is retried, never passed on as "fresh:N"
+    for ($try = 0; $try -lt 5; $try++) {
+      $gs = "" + (& python -I (Join-Path $repo "scripts\seed_alloc.py") $seeds.Substring(6))
+      $gs = $gs.Trim()
+      if ($gs -match '^\d+-\d+$') { break }
+      Start-Sleep -Milliseconds 500
+    }
+    if ($gs -notmatch '^\d+-\d+$') { "$cell $ed @$scale   0m  NO VERDICT seed allocation failed" | Add-Content $log; continue }
+  }
   $t0 = Get-Date
   $p = Start-Process -FilePath $exe -WorkingDirectory $repo `
      -NoNewWindow -PassThru -ArgumentList @("--home",$hm,"--away",$aw,"--edition",$ed,"--tier","3",

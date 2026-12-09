@@ -221,7 +221,9 @@ pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
         let (hash, dice) = state(&game_cache);
         if dump_at == Some(outcome.commands) {
             let text = game_cache.lock().unwrap().get_game_state_by_id(game_id)
-                .and_then(|g| g.get_game()).map(ffb_model::util::state_hash::state_string).unwrap_or_default();
+                .and_then(|g| g.get_game()).map(|g| format!("{}\nadditional assists home {} away {}\n",
+                    ffb_model::util::state_hash::state_string(g), g.home_additional_assists, g.away_additional_assists))
+                .unwrap_or_default();
             let _ = std::fs::write(dir.join(format!("rust_state_{}.txt", outcome.commands)), text);
         }
         let expected_hash = entry["hash"].as_str().unwrap_or_default();

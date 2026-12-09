@@ -27,7 +27,10 @@ def allocate(n: int) -> str:
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError):
+            # Windows answers PermissionError while another worker is deleting the lock file;
+            # unretried, that killed the allocation and a cert23 cross cell ran with the literal
+            # "fresh:2" (no verdict).
             # A lock older than 30 s belongs to a killed process.
             try:
                 if time.time() - os.path.getmtime(lock) > 30:

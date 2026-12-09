@@ -127,8 +127,12 @@ impl ServerUtilBlock {
                 for target_id in &target_ids {
                     if let Some(target_coord) = game.field_model.player_coordinate(target_id) {
                         let nr_of_dice = if block_kind == BlockKind::BLOCK {
-                            let att_str = ServerUtilPlayer::find_block_strength(
-                                game, coord, attacker_base_str, target_coord,
+                            // Java :114 findNrOfBlockDice -> RollMechanic.getTotalAttackerStrength,
+                            // as for the roll itself (it was the bare findBlockStrength here: a
+                            // Cheering Fans assist never showed on the decoration -- FUMBBL replay
+                            // tape 1887698, Java 3 dice, Rust 2).
+                            let att_str = Self::decoration_attacker_strength(
+                                game, coord, attacker_base_str, target_id, target_coord, is_multi_block,
                             );
                             let def_base_str = game.player(target_id)
                                 .map(|p| p.strength_with_modifiers())
@@ -160,6 +164,58 @@ impl ServerUtilBlock {
                 }
             }
         }
+    }
+
+    /// Java `RollMechanic.getTotalAttackerStrength(gameState, attacker, defender, usingMultiBlock,
+    /// false, false, defenderStrength)` per edition, as addDiceDecorations reaches it through
+    /// findNrOfBlockDice (the multi-block attacker modifier stays in `find_nr_of_block_dice`):
+    /// - bb2016 / bb2020 `getAttackerBaseStrength` (:364-377 / :397-410): -1 against a
+    ///   `weakenOpposingBlitzer` defender once the blitzer (BLITZ / BLITZ_MOVE) has moved;
+    /// - bb2025 :555-559: +1 for `addStrengthOnBlitz` on BLITZ / BLITZ_MOVE;
+    /// - then `ServerUtilPlayer.findBlockStrength` (the assists);
+    /// - bb2025 :565-578: the Cheering Fans additional assists of the acting team, unless a
+    ///   multiple block has exactly one other target selected.
+    fn decoration_attacker_strength(
+        game: &Game,
+        attacker_coord: FieldCoordinate,
+        attacker_base: i32,
+        defender_id: &str,
+        defender_coord: FieldCoordinate,
+        using_multi_block: bool,
+    ) -> i32 {
+        use ffb_model::enums::Rules;
+        let is_blitz = matches!(game.acting_player.player_action,
+            Some(PlayerAction::Blitz) | Some(PlayerAction::BlitzMove));
+        let mut strength = attacker_base;
+        match game.rules {
+            Rules::Bb2016 | Rules::Bb2020 => {
+                let weakens = game.player(defender_id)
+                    .map(|p| p.has_skill_property(NamedProperties::WEAKEN_OPPOSING_BLITZER))
+                    .unwrap_or(false);
+                if is_blitz && game.acting_player.has_moved && weakens {
+                    strength -= 1;
+                }
+            }
+            _ => {
+                let horns = game.acting_player.player_id.as_deref()
+                    .and_then(|id| game.player(id))
+                    .map(|p| p.has_skill_property(NamedProperties::ADD_STRENGTH_ON_BLITZ))
+                    .unwrap_or(false);
+                if horns && is_blitz {
+                    strength += 1;
+                }
+            }
+        }
+        let mut strength = ServerUtilPlayer::find_block_strength(game, attacker_coord, strength, defender_coord);
+        if game.rules == Rules::Bb2025 {
+            let targets = &game.field_model.multi_block_targets;
+            let additional = if game.home_playing { game.home_additional_assists } else { game.away_additional_assists };
+            if !using_multi_block || targets.is_empty() || targets.len() == 2
+                || (targets.len() == 1 && targets.iter().any(|t| t.as_str() == defender_id)) {
+                strength += additional;
+            }
+        }
+        strength
     }
 
     /// The `canAddBlockDie` skill (Gored by the Bull) recorded in the target selection state, if
@@ -715,6 +771,25 @@ mod tests {
         ServerUtilBlock::update_dice_decorations(&mut game);
 
         assert_eq!(game.field_model.dice_decorations[0].nr_of_dice, 2);
+    }
+
+    /// Java ServerUtilBlock.addDiceDecorations :114 -> findNrOfBlockDice -> bb2025
+    /// RollMechanic.getTotalAttackerStrength :565-578: the acting team's Cheering Fans additional
+    /// assist counts on the decoration as on the roll (str 6 + 1 = 7 > 2 x 3: three dice).
+    #[test]
+    fn a_cheering_fans_assist_shows_on_the_bb2025_decoration() {
+        let mut game = make_game();
+        game.rules = ffb_model::enums::Rules::Bb2025;
+        add_player(&mut game, true, "att", FieldCoordinate::new(5, 7), 6);
+        add_player(&mut game, false, "def", FieldCoordinate::new(6, 7), 3);
+        game.acting_player.player_id = Some("att".into());
+        game.acting_player.player_action = Some(PlayerAction::Block);
+        game.home_playing = true;
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        assert_eq!(game.field_model.dice_decorations[0].nr_of_dice, 2);
+        game.home_additional_assists = 1;
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        assert_eq!(game.field_model.dice_decorations[0].nr_of_dice, 3);
     }
 
     #[test]
