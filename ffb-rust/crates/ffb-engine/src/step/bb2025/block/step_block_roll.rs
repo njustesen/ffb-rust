@@ -119,7 +119,13 @@ impl Step for StepBlockRoll {
             // `useReRoll` spends the team re-roll (and rolls Loner for a carrier who has it).
             Action::UseReRoll { use_reroll: true } => {
                 self.re_rolled_action = Some("BLOCK".into());
-                self.re_roll_source = Some("TRR".into());
+                // `setReRollSource(command.getReRollSource())`: a GUI coach's named source (the
+                // driver parks it on `command_re_roll_source`, e.g. "Brawler" from the dialog's
+                // skill button) is THE source, so executeStep takes its arm - Rust kept "TRR" and
+                // rolled a fresh set of dice (FUMBBL replay tape 1887697 cmd 186).
+                self.re_roll_source = Some(game.command_re_roll_source.as_ref()
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| "TRR".into()));
             }
             // Declining is NOT a command in Java: the block dialog has no decline, and answering
             // it with a null-source re-roll drives `doRoll = false` → `showBlockRollDialog(true)`
@@ -1708,6 +1714,23 @@ mod tests {
         let json: Vec<String> = game.report_list.get_reports().iter()
             .filter_map(|r| r.to_json()).map(|j| j.to_string()).collect();
         assert!(json.iter().any(|j| j.contains("blockReRoll") && j.contains("Brawler")), "{json:?}");
+    }
+
+    /// Java AbstractStepWithReRoll CLIENT_USE_RE_ROLL with reRollSource "Brawler" (the GUI's
+    /// skill button) sets the same source as CLIENT_USE_BRAWLER: one die re-rolled, Brawler used.
+    #[test]
+    fn a_gui_brawler_re_roll_rerolls_the_both_down_only() {
+        let mut game = skill_game(Rules::Bb2025, &[SkillId::Brawler]);
+        let mut step = preset(vec![1, 2]);
+        let mut rng = GameRng::new(5);
+        let before = rng.call_count;
+        // The driver turns the GUI's UseSkillReRoll into an accepted re-roll with the skill
+        // parked on the game (DriverGameState::apply_action).
+        game.command_re_roll_source = Some(ffb_model::enums::ReRollSource::new("Brawler"));
+        step.handle_command(&Action::UseReRoll { use_reroll: true }, &mut game, &mut rng);
+        assert_eq!(step.die_index, 1);
+        assert_eq!(rng.call_count - before, 1, "one die, not a fresh block roll");
+        assert!(game.acting_player.used_skills.contains(&SkillId::Brawler));
     }
 
     /// Java `RollMechanic.useReRoll`, PRO branch: spending Pro rolls the skill die, sets usedPro

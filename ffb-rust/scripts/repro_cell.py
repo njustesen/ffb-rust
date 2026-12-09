@@ -72,7 +72,7 @@ def main():
     ap.add_argument("--exe", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--seeds", help="S-E, overrides the line's seeds")
-    ap.add_argument("--jar", default="D:/ffb_star/bin/ffb-ai-cert18.jar")
+    ap.add_argument("--jar", help="the frozen harness jar (default: the newest D:/ffb_star/bin/ffb-ai-cert*.jar)")
     ap.add_argument("--drive-trace", action="store_true")
     ap.add_argument("--state-trace", action="store_true",
                     help="FFB_TRACE=1: every step's full state on both sides, ~0.5-1 GB per game; "
@@ -94,6 +94,16 @@ def main():
         sys.exit("--state-trace writes ~1 GB per game: pass --seeds S-S for one seed")
     if not os.path.exists(a.exe):
         sys.exit(f"no exe at {a.exe}")
+    # A default pointing at a deleted cert jar ran no Java at all and reported a bogus red
+    # (2026-12-09): pick the newest frozen jar that exists, and refuse a missing one.
+    if not a.jar:
+        jars = [os.path.join("D:/ffb_star/bin", f) for f in os.listdir("D:/ffb_star/bin")
+                if re.fullmatch(r"ffb-ai-cert\d+\.jar", f)]
+        if not jars:
+            sys.exit("no D:/ffb_star/bin/ffb-ai-cert*.jar; pass --jar")
+        a.jar = max(jars, key=lambda p: int(re.search(r"cert(\d+)", p).group(1))).replace("\\", "/")
+    if not os.path.exists(a.jar):
+        sys.exit(f"no jar at {a.jar}")
     if not a.exe.replace("\\", "/").startswith("D:/ffb_star/bin/") and os.path.getmtime(a.exe) < newest_source_mtime():
         sys.exit(f"{a.exe} is older than the newest .rs source: rebuild it first (a frozen D:/ffb_star/bin exe is exempt)")
 

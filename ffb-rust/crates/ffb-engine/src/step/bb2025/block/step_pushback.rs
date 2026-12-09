@@ -293,7 +293,7 @@ impl StepPushback {
                     false
                 });
                 if let Some(sq) = chosen {
-                    game.field_model.pushback_squares.push(sq);
+                    game.field_model.add_pushback_square(sq);
                     // Update starting_pushback_square to the chosen square
                     self.starting_pushback_square = Some(sq);
                 }
@@ -345,7 +345,10 @@ impl StepPushback {
                 // Java :161 `fieldModel.add(state.pushbackSquares)` BEFORE the skill hooks, so the
                 // squares are on the field while a Stand Firm / Side Step / Grab question is open
                 // (FUMBBL replay tape 1897800 cmd 98: Rust added them only after the hooks).
-                game.field_model.pushback_squares.extend(pushback_squares.iter().cloned());
+                // (a HashSet by coordinate: the re-run after a skill answer adds nothing twice)
+                for sq in &pushback_squares {
+                    game.field_model.add_pushback_square(*sq);
+                }
                 let computed_pushback_squares = pushback_squares.clone();
 
                 // Java: compute freeSquareAroundDefender (used by SideStep condition)
@@ -499,7 +502,9 @@ impl StepPushback {
                     // own); the locked squares of an earlier chain push always stay.
                     if final_pushback_squares != computed_pushback_squares {
                         game.field_model.pushback_squares.retain(|sq| sq.locked);
-                        game.field_model.pushback_squares.extend(final_pushback_squares);
+                        for sq in final_pushback_squares {
+                            game.field_model.add_pushback_square(sq);
+                        }
                     }
                     let squares: Vec<FieldCoordinate> = game.field_model.pushback_squares.iter()
                         .filter(|sq| !sq.locked)
@@ -1008,6 +1013,12 @@ mod tests {
 
         assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { .. })),
             "Stand Firm is asked: {:?}", out.prompt);
+        assert_eq!(game.field_model.pushback_squares.len(), 3);
+
+        // Declining re-runs executeStep, which adds the same squares again: Java's field model
+        // is a HashSet by coordinate (PushbackSquare :82-87), so they stay three.
+        step.handle_command(&Action::UseSkill { skill_id: SkillId::StandFirm, use_skill: false },
+            &mut game, &mut GameRng::new(0));
         assert_eq!(game.field_model.pushback_squares.len(), 3);
     }
 

@@ -590,6 +590,15 @@ impl FieldModel {
         }
     }
 
+    /// Java: FieldModel.add(PushbackSquare) — `fPushbackSquares` is a HashSet whose PushbackSquare
+    /// equality is the coordinate (PushbackSquare :82-87): a square already on the field keeps
+    /// the first one added.
+    pub fn add_pushback_square(&mut self, square: PushbackSquare) {
+        if !self.pushback_squares.iter().any(|s| s.coordinate == square.coordinate) {
+            self.pushback_squares.push(square);
+        }
+    }
+
     /// Java: FieldModel.getPlayerMarkers()
     pub fn get_player_markers(&self) -> &[PlayerMarker] {
         &self.player_markers
