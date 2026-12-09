@@ -105,6 +105,22 @@ impl FantasyFootballServer {
     /// `getServer().getMode()` through the game cache.
     pub fn set_mode(&self, mode: ffb_engine::server_mode::ServerMode) {
         self.game_cache.lock().unwrap().set_mode(mode);
+        // Java DbConnectionManager.isStandalone reads `fServer.getMode()`.
+        self.db_connection_manager.lock().unwrap().mode = Some(mode);
+    }
+
+    /// Java `start()` (:167-173): in an initDb mode the server initialises the database
+    /// (`DbInitializer.initDb`) and starts nothing else. Returns whether it did.
+    pub async fn init_db_if_asked(&self) -> bool {
+        let manager = self.db_connection_manager.lock().unwrap().clone();
+        if !manager.mode.is_some_and(|m| m.is_init_db()) {
+            return false;
+        }
+        eprintln!("FantasyFootballServer {} initializing database.", ffb_model::types::constants::VERSION);
+        if let Err(e) = crate::db::db_initializer::DbInitializer::new(manager).init_db().await {
+            panic!("{e}");
+        }
+        true
     }
 
     /// Java: `getDebugLog()`.
@@ -960,6 +976,19 @@ impl Default for FantasyFootballServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java start() (:167-173) initialises the DB only in an initDb mode; the mode also reaches
+    /// DbConnectionManager.isStandalone (`fServer.getMode()`).
+    #[tokio::test]
+    async fn the_mode_reaches_the_db_manager_and_only_init_db_initialises() {
+        use ffb_engine::server_mode::ServerMode;
+        let server = FantasyFootballServer::with_properties(std::collections::HashMap::new());
+        server.set_mode(ServerMode::Standalone);
+        assert!(server.db_connection_manager.lock().unwrap().is_standalone());
+        assert!(!server.init_db_if_asked().await, "a serving mode does not initialise the DB");
+        server.set_mode(ServerMode::Fumbbl);
+        assert!(!server.db_connection_manager.lock().unwrap().is_standalone());
+    }
 
     // Environment variables are process-global, so these tests run serially via a mutex
     // to avoid interference from cargo's parallel test threads within this file.

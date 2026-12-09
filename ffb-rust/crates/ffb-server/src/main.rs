@@ -41,5 +41,9 @@ async fn main() {
     // FFB_* environment variables override them).
     let server = FantasyFootballServer::with_properties(properties);
     server.set_mode(mode);
+    // Java start() (:167-173): an initDb mode initialises the database and serves nothing.
+    if server.init_db_if_asked().await {
+        return;
+    }
     server.run(addr).await;
 }

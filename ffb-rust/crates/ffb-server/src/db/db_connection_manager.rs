@@ -21,6 +21,8 @@ pub struct DbConnectionManager {
     /// Java's DB statements reach `getServer().getDebugLog()`; here the server hands its log to
     /// the manager every statement runs through (`set_debug_log`).
     pub debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
+    /// Java `fServer.getMode()` (isStandalone); set by the server with its mode.
+    pub mode: Option<ffb_engine::server_mode::ServerMode>,
 }
 
 impl DbConnectionManager {
@@ -32,6 +34,7 @@ impl DbConnectionManager {
             db_type: String::new(),
             pool: None,
             debug_log: None,
+            mode: None,
         }
     }
 
@@ -84,11 +87,10 @@ impl DbConnectionManager {
             || self.db_type.eq_ignore_ascii_case("mariadb")
     }
 
-    // Java: fServer.getMode().isStandalone()
-    // Deferred: requires full server-mode wiring. Callers that gate
-    // standalone-only DB init check this; default false is safe for fumbbl mode.
+    /// Java `isStandalone()` (:84-86): `fServer.getMode().isStandalone()` -- false before the
+    /// server set its mode.
     pub fn is_standalone(&self) -> bool {
-        false
+        self.mode.is_some_and(|m| m.is_standalone())
     }
 
     /// Not a Java method — callers (e.g. request handlers) use this to check whether
@@ -175,9 +177,17 @@ mod tests {
         assert!(result.is_ok(), "init_pool should succeed with valid URL: {:?}", result);
     }
 
+    /// Java isStandalone (:84-86): the server's mode decides (standalone and standalone initDb).
     #[test]
-    fn is_standalone_defaults_false() {
-        assert!(!DbConnectionManager::new().is_standalone());
+    fn is_standalone_follows_the_server_mode() {
+        use ffb_engine::server_mode::ServerMode;
+        let mut m = DbConnectionManager::new();
+        assert!(!m.is_standalone(), "no mode yet");
+        for (mode, standalone) in [(ServerMode::Standalone, true), (ServerMode::StandaloneInitDb, true),
+            (ServerMode::Fumbbl, false), (ServerMode::FumbblInitDb, false)] {
+            m.mode = Some(mode);
+            assert_eq!(m.is_standalone(), standalone, "{mode:?}");
+        }
     }
 
     #[test]
