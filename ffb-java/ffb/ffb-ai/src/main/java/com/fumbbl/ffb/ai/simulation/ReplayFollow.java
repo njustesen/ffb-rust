@@ -430,6 +430,11 @@ final class ReplayFollow {
             next.forced.putAll(pickForced);
             real = next;
             run(gameState, real, pick);
+            if (real.stop != null) {
+                dump("real", real);
+                return "STOP sync " + before + " after " + pick.label + " (partial " + partial + ", forced "
+                    + pickForced + "): " + real.stop;
+            }
             decisions++;
             chosen.merge(pick.kind, 1, Integer::sum);
             if (real.stop == null && real.r == before) {
@@ -1131,6 +1136,13 @@ final class ReplayFollow {
                 v = new JsonObject().add("modelChangeArray", kept);
             } else if ("reportList".equals(key) && v.isObject() && v.asObject().get("reports") != null) {
                 content |= !v.asObject().get("reports").asArray().isEmpty();
+                // Roll modifiers are kept in hash sets: their order follows object identity, not
+                // the rules (a probe's copy listed "Dirty Player" first, the replay second).
+                JsonArray reports = new JsonArray();
+                for (JsonValue rep : v.asObject().get("reports").asArray()) {
+                    reports.add(rep.isObject() ? sortedModifiers(rep.asObject()) : rep);
+                }
+                v = new JsonObject().add("reports", reports);
             } else {
                 content = true;
             }
@@ -1165,6 +1177,28 @@ final class ReplayFollow {
             case "Northwest": return new int[]{-1, -1};
             default: return new int[]{0, 0};
         }
+    }
+
+    /** A report with its "...Modifiers" string arrays sorted. */
+    static JsonObject sortedModifiers(JsonObject report) {
+        JsonObject out = new JsonObject();
+        for (JsonObject.Member m : report) {
+            JsonValue v = m.getValue();
+            if (m.getName().endsWith("Modifiers") && v.isArray()) {
+                List<String> names = new ArrayList<>();
+                for (JsonValue x : v.asArray()) {
+                    names.add(x.toString());
+                }
+                java.util.Collections.sort(names);
+                JsonArray sorted = new JsonArray();
+                for (String n : names) {
+                    sorted.add(JsonValue.readFrom(n));
+                }
+                v = sorted;
+            }
+            out.add(m.getName(), v);
+        }
+        return out;
     }
 
     /**
