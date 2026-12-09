@@ -30,7 +30,22 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**Update 2026-12-08 night (supersedes the paragraphs below):** the user answered the open
+**Update 2026-12-09 02:00 (supersedes the paragraphs below):** **cert21** (frozen `cfcbb361e`):
+mirror 330, cross 4,012, star 4,012, skill 116, mirror views 3x330 all green; options 112/113 (the
+bb2016 overtime cell, fixed on the head in `e9b17c221`); star views running, cross views after
+(`view21.cmd`). **R4.6g** worked through the night as review batches (a read-only agent per
+group, every DIFF verified in code before a fix, tests from the Java): talk (c), handlers + DB (d),
+net + requests (e), reports / xml / factories / admin / skill behaviours / steps / client (f). Most
+important fixes: BB2016 `/injury -pa` panicked the server; replay sends were dropped; a handler
+panic stopped the whole dispatch (now shuts down that game only); a fresh session's last ping was
+0 (timeout task); truncated coach password hashes; FileServlet path traversal; bb2016 KTM report
+key; engine: bb2016 Leap, Swarming, multi-block re-roll dialog, Weather Mage (fresh-exe smoke and
+cells green each time). Tracker `~` rows 255 -> ~110, each remaining one reviewed with its
+differences listed in R4.6g (c)-(f). Note: the 7 internal-command rows marked in (e2) still lack
+`initFrom`. **Lesson:** `smoke_one.cmd` does not build -- run `rel_one.cmd` first (one smoke tonight
+ran a 23:02 exe). Next: the open sub-items (d1 ScheduleGame first), cert21 views tally, R5.10, R6.1.
+
+**Update 2026-12-08 night:** the user answered the open
 questions (R5.6f: Java's behaviour plus extras on top; suites and certs at night need no asking).
 Closed tonight: R5.11 animations (a `fdbeb6d56`, b `cfcbb361e`), R5.6 (R5.6f name mapping),
 R5.1 (R5.1b: Java JSON for every command; the GUI's clientFieldCoordinate square and
