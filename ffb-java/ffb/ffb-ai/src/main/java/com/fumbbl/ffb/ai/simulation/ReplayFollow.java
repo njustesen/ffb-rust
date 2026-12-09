@@ -851,9 +851,31 @@ final class ReplayFollow {
                 if (defender != null) {
                     out.add(new Candidate("block", "block " + defender,
                         new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, defender, false, false, false, false, false), home));
-                    // A foul names its victim the same way (the action turns into FOUL first).
+                    // A foul names its victim the same way (the action turns into FOUL first),
+                    // and Throw Team-Mate its thrown player; a hand-off its catcher.
                     out.add(new Candidate("foul", "foul " + defender,
                         new com.fumbbl.ffb.net.commands.ClientCommandFoul(acting, defender, false), home));
+                    out.add(new Candidate("throwTeamMate", "throw " + defender,
+                        new com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate(acting, defender), home));
+                    out.add(new Candidate("handOver", "hand off to " + defender,
+                        new com.fumbbl.ffb.net.commands.ClientCommandHandOver(acting, defender), home));
+                    break;
+                }
+            }
+            // A pass or a throw: the coming syncs set the target (gameSetPassCoordinate).
+            for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
+                FieldCoordinate target = null;
+                for (ModelChange change : syncs.get(k).getModelChanges().getChanges()) {
+                    if (change.getChangeId() == ModelChangeId.GAME_SET_PASS_COORDINATE && change.getValue() != null) {
+                        target = (FieldCoordinate) change.getValue();
+                    }
+                }
+                if (target != null) {
+                    FieldCoordinate t = home ? target : target.transform();
+                    out.add(new Candidate("pass", "pass to " + target,
+                        new com.fumbbl.ffb.net.commands.ClientCommandPass(acting, t), home));
+                    out.add(new Candidate("throwTarget", "throw to " + target,
+                        new com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate(acting, t), home));
                     break;
                 }
             }
