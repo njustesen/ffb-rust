@@ -248,9 +248,14 @@ impl TalkCommand for CardCmd {
 /// gets to the end.
 fn prayer(ctx: &mut TalkContext<'_>, team: &Team, commands: &[String]) {
     let Some(rng) = ctx.rng.as_deref_mut() else { return };
-    let (infos, synced) = super::talk_handler_prayer::TalkHandlerPrayer::new().handle(ctx.game, commands, team, rng);
+    let (infos, synced, failure) =
+        super::talk_handler_prayer::TalkHandlerPrayer::new().handle_with_failure(ctx.game, commands, team, rng);
     infos.into_iter().for_each(|info| ctx.sent.push(TalkSend::PlayerTalk(info)));
     ctx.sync |= synced;
+    // Java TalkHandler.handle (:96-99): the exception is logged and the talk is chat.
+    if failure.is_some() {
+        ctx.failure = failure;
+    }
 }
 
 /// Java `TalkHandlerBox.handle`: `putPlayerIntoBox` per named player (a Serious Injury rolled

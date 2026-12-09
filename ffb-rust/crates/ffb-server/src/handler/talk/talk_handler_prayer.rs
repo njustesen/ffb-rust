@@ -57,15 +57,28 @@ impl TalkHandlerPrayer {
     /// (TalkHandlerPrayer.java). Returns the `sendPlayerTalk` lines, and `true` when Java
     /// reaches the trailing `syncGameModel`.
     pub fn handle(&self, game: &mut Game, commands: &[String], team: &Team, rng: &mut GameRng) -> (Vec<String>, bool) {
-        let mut info = Vec::new();
-        let synced = self.handle_into(game, commands, team, rng, &mut info);
+        let (info, synced, _) = self.handle_with_failure(game, commands, team, rng);
         (info, synced)
     }
 
-    fn handle_into(&self, game: &mut Game, commands: &[String], team: &Team, rng: &mut GameRng, info: &mut Vec<String>) -> bool {
-        macro_rules! say_and_return {
-            ($($t:tt)*) => {{ info.push(format!($($t)*)); return false; }};
+    /// `handle` plus Java's exception: TalkHandler.handle (:87-99) catches it, logs it and the
+    /// talk is chat. The lines sent before it stay sent.
+    pub fn handle_with_failure(&self, game: &mut Game, commands: &[String], team: &Team, rng: &mut GameRng)
+        -> (Vec<String>, bool, Option<String>)
+    {
+        let mut info = Vec::new();
+        match self.handle_into(game, commands, team, rng, &mut info) {
+            Ok(synced) => (info, synced, None),
+            Err(e) => (info, false, Some(e)),
         }
+    }
+
+    fn handle_into(&self, game: &mut Game, commands: &[String], team: &Team, rng: &mut GameRng, info: &mut Vec<String>) -> Result<bool, String> {
+        macro_rules! say_and_return {
+            ($($t:tt)*) => {{ info.push(format!($($t)*)); return Ok(false); }};
+        }
+        // Java `commands[2]` past the end: an ArrayIndexOutOfBoundsException.
+        let arg2 = || commands.get(2).cloned().ok_or_else(|| "ArrayIndexOutOfBoundsException: commands[2]".to_string());
         if commands.len() < 2 {
             say_and_return!("Prayer roll/Number missing.");
         }
@@ -73,6 +86,10 @@ impl TalkHandlerPrayer {
             Ok(r) => r,
             Err(_) => say_and_return!("{} is not a number.", commands[1]),
         };
+        // Java :43 `getFactory(PRAYER).forRoll(roll)`: BB2016 registers no PrayerFactory -- an NPE.
+        if game.rules == Rules::Bb2016 {
+            return Err("NullPointerException: no PrayerFactory for BB2016".to_string());
+        }
         let Some((prayer_key, prayer_display_name)) = Self::prayer_for_roll(game, roll) else {
             say_and_return!("No prayer found for {} must be between 1 and 16 (inclusive).", commands[1]);
         };
@@ -107,7 +124,7 @@ impl TalkHandlerPrayer {
                     say_and_return!("Randomly selected player {player_name} already has all primary skills.");
                 }
                 player_id = player_id_from_dialog.map(str::to_string);
-                let skill_name = commands[2].replace('_', " ");
+                let skill_name = arg2()?.replace('_', " ");
                 // Java: `s.getName().equalsIgnoreCase(skillName)` -- the edition's display name.
                 let found = dialog_parameter.get_skills().iter().copied().find(|s| {
                     ffb_model::factory::skill_factory::SkillFactory::name_in(game.rules, *s)
@@ -123,9 +140,10 @@ impl TalkHandlerPrayer {
                 }
             }
             Some(DialogParameter::PlayerChoice(dialog_parameter)) => {
-                let player_number: i32 = match commands[2].parse() {
+                let arg = arg2()?;
+                let player_number: i32 = match arg.parse() {
                     Ok(n) => n,
-                    Err(_) => say_and_return!("{} is not a number.", commands[2]),
+                    Err(_) => say_and_return!("{} is not a number.", arg),
                 };
                 let found = dialog_parameter.get_player_ids().iter()
                     .filter_map(|id| game.player(id))
@@ -136,7 +154,7 @@ impl TalkHandlerPrayer {
                         player_id = Some(id);
                         info.push(format!("Adding effect of {prayer_display_name} to player {name}."));
                     }
-                    None => say_and_return!("Player with #{} is not eligible for selection.", commands[2]),
+                    None => say_and_return!("Player with #{} is not eligible for selection.", arg),
                 }
             }
             _ => {}
@@ -157,7 +175,7 @@ impl TalkHandlerPrayer {
         }
 
         info.push(format!("Added prayer {prayer_display_name} for coach {}.", team.coach));
-        true
+        Ok(true)
     }
 }
 
@@ -205,6 +223,18 @@ mod tests {
         let commands = vec!["/prayer".to_string()];
         let info = h.handle(&mut g, &commands, &team("home"), &mut GameRng::new(0)).0;
         assert_eq!(info, vec!["Prayer roll/Number missing.".to_string()]);
+    }
+
+    /// Java TalkHandlerPrayer :43 on BB2016 (no PrayerFactory: an NPE) -- TalkHandler.handle
+    /// (:96-99) catches it and the talk is chat; nothing was sent before.
+    #[test]
+    fn bb2016_prayer_fails_and_the_talk_is_chat() {
+        let h = TalkHandlerPrayer::new();
+        let mut g = Game::new(team("home"), team("away"), Rules::Bb2016);
+        let commands = vec!["/prayer".to_string(), "3".to_string()];
+        let (info, synced, failure) = h.handle_with_failure(&mut g, &commands, &team("home"), &mut GameRng::new(0));
+        assert!(info.is_empty() && !synced);
+        assert!(failure.is_some());
     }
 
     #[test]

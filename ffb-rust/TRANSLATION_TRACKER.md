@@ -1769,7 +1769,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/handler/talk/TalkHandlerOption.java` | `ffb-server` | `src/handler/talk/talk_handler_option.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerOptions.java` | `ffb-server` | `src/handler/talk/talk_handler_options.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerPlayingLive.java` | `ffb-server` | `src/handler/talk/talk_handler_playing_live.rs` | ✓ |  |
-| `server/handler/talk/TalkHandlerPrayer.java` | `ffb-server` | `src/handler/talk/talk_handler_prayer.rs` | ~ |  |
+| `server/handler/talk/TalkHandlerPrayer.java` | `ffb-server` | `src/handler/talk/talk_handler_prayer.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerProne.java` | `ffb-server` | `src/handler/talk/talk_handler_prone.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerProneLive.java` | `ffb-server` | `src/handler/talk/talk_handler_prone_live.rs` | ✓ |  |
 | `server/handler/talk/TalkHandlerProneTest.java` | `ffb-server` | `src/handler/talk/talk_handler_prone_test.rs` | ✓ |  |
