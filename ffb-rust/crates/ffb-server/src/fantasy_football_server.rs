@@ -263,10 +263,10 @@ impl FantasyFootballServer {
         // `SERVER_PORT` is already required to reach `run()` at all here, so only
         // SERVER_BASE_DIR (`FFB_HTTP_DIR` overriding) is checked.
         if let Some(http_dir) = self.setting(P::SERVER_BASE_DIR, "FFB_HTTP_DIR").filter(|d| !d.is_empty()) {
-            let root_dir = std::path::PathBuf::from(http_dir);
-            let file_router: Router<std::path::PathBuf> = Router::new()
+            let file_state = FileState { root_dir: std::path::PathBuf::from(http_dir), debug_log: self.debug_log.clone() };
+            let file_router: Router<FileState> = Router::new()
                 .route("/*path", axum::routing::get(file_get_handler));
-            app = app.merge(file_router.with_state(root_dir));
+            app = app.merge(file_router.with_state(file_state));
         }
 
         // Java: `if (dbKeepAlivePeriod > 0) { ...schedule(new ServerDbKeepAliveTask(...), 0, dbKeepAlivePeriod); }`.
@@ -931,12 +931,23 @@ fn apply_admin_effects(
     wait
 }
 
-/// Java: `FileServlet.doGet` reached via the `/*` servlet mapping.
+/// The FileServlet's `resourceBase` and its server's DebugLog.
+#[derive(Clone)]
+struct FileState {
+    root_dir: std::path::PathBuf,
+    debug_log: Option<Arc<crate::debug_log::DebugLog>>,
+}
+
+/// Java: `FileServlet.doGet` reached via the `/*` servlet mapping; `getRequestURL()` is the
+/// scheme, host and path (no query).
 async fn file_get_handler(
-    axum::extract::State(root_dir): axum::extract::State<std::path::PathBuf>,
+    axum::extract::State(state): axum::extract::State<FileState>,
+    headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
 ) -> axum::response::Response {
-    FileServlet::new().do_get(&root_dir, uri.path()).await
+    let host = headers.get(axum::http::header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+    let request_url = format!("http://{host}{}", uri.path());
+    FileServlet::new().do_get_logged(&state.root_dir, uri.path(), &request_url, state.debug_log.as_deref()).await
 }
 
 impl Default for FantasyFootballServer {
@@ -1291,8 +1302,8 @@ mod tests {
             debug_log: None,
         };
         let admin: Router = Router::new().route("/admin/*command", axum::routing::get(admin_get_handler)).with_state(admin_state);
-        let files: Router<std::path::PathBuf> = Router::new().route("/*path", axum::routing::get(file_get_handler));
-        let _app: Router = admin.merge(files.with_state(std::path::PathBuf::from(".")));
+        let files: Router<FileState> = Router::new().route("/*path", axum::routing::get(file_get_handler));
+        let _app: Router = admin.merge(files.with_state(FileState { root_dir: std::path::PathBuf::from("."), debug_log: None }));
     }
 
     /// R5.6e, Java `start()` :162-165: the DB connection manager takes `db.url`, `db.user`,

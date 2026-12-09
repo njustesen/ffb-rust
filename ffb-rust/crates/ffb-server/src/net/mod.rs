@@ -5,6 +5,7 @@ pub mod commands;
 pub mod replay_session_manager;
 pub mod command_servlet;
 pub mod file_servlet;
+pub mod jetty_mime_types;
 pub mod server_db_keep_alive_task;
 pub mod server_game_time_task;
 pub mod server_network_entropy_task;

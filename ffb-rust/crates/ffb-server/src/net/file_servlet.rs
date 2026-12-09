@@ -38,17 +38,58 @@ impl FileServlet {
     /// per request the way `DebugLog.isLogging` does, so the `log::trace!`
     /// macro's own level filtering plays that role instead).
     pub async fn do_get(&self, root_dir: &Path, request_url: &str) -> Response {
-        let response = match Self::resolve_path(root_dir, request_url) {
+        self.do_get_logged(root_dir, request_url, request_url, None).await
+    }
+
+    /// As `do_get`, the TRACE line to the server's DebugLog (Java :24-26, `"get " +
+    /// pRequest.getRequestURL()`, the full URL) when it logs TRACE.
+    pub async fn do_get_logged(
+        &self,
+        root_dir: &Path,
+        request_path: &str,
+        request_url: &str,
+        debug_log: Option<&crate::debug_log::DebugLog>,
+    ) -> Response {
+        let response = match Self::resolve_path(root_dir, request_path) {
             Some(path) => match tokio::fs::read(&path).await {
-                Ok(bytes) => (StatusCode::OK, bytes).into_response(),
+                // Jetty's DefaultServlet sets the Content-Type it maps the name to (MimeTypes);
+                // a name it cannot map gets none.
+                Ok(bytes) => match Self::get_mime_by_extension(&path.to_string_lossy()) {
+                    Some(mime) => (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, mime)], bytes).into_response(),
+                    None => (StatusCode::OK, bytes).into_response(),
+                },
                 Err(_) => StatusCode::NOT_FOUND.into_response(),
             },
             // Jetty's DefaultServlet canonicalises the path (`URIUtil.canonicalPath`) and serves
             // nothing outside its resource base.
             None => StatusCode::NOT_FOUND.into_response(),
         };
-        log::trace!("get {}", request_url);
+        use ffb_engine::i_server_log_level::IServerLogLevel;
+        match debug_log {
+            Some(log) => {
+                if log.is_logging(IServerLogLevel::TRACE) {
+                    log.log_with_out_game_id(IServerLogLevel::TRACE, &format!("get {request_url}"));
+                }
+            }
+            None => log::trace!("get {}", request_url),
+        }
         response
+    }
+
+    /// Jetty 9.4.0 `MimeTypes.getMimeByExtension(String)`: from each '.' left to right, the rest
+    /// of the name in lower case is looked up until one maps; else the "*" entry (none in the
+    /// default table).
+    pub(crate) fn get_mime_by_extension(filename: &str) -> Option<&'static str> {
+        let lookup = |ext: &str| super::jetty_mime_types::JETTY_MIME_TYPES.iter()
+            .find(|(k, _)| *k == ext).map(|(_, v)| *v);
+        let mut from = 0;
+        while let Some(i) = filename[from..].find('.').map(|i| from + i) {
+            if let Some(mime) = lookup(&filename[i + 1..].to_ascii_lowercase()) {
+                return Some(mime);
+            }
+            from = i + 1;
+        }
+        lookup("*")
     }
 
     /// Java: implicit in `DefaultServlet` — resolves the request path against
@@ -117,6 +158,27 @@ mod tests {
         let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         assert_eq!(&body[..], b"hello world");
 
+        tokio::fs::remove_dir_all(&dir).await.unwrap();
+    }
+
+    /// Jetty MimeTypes.getMimeByExtension over its mime.properties: the extension in lower case,
+    /// the first dot that maps, nothing for an unknown one.
+    #[test]
+    fn content_types_follow_jetty_mime_types() {
+        assert_eq!(FileServlet::get_mime_by_extension("/x/icons/Block.PNG"), Some("image/png"));
+        assert_eq!(FileServlet::get_mime_by_extension("/x/ffb.d/app.js"), Some("application/javascript"));
+        assert_eq!(FileServlet::get_mime_by_extension("/x/page.html"), Some("text/html"));
+        assert_eq!(FileServlet::get_mime_by_extension("/x/noext"), None);
+        assert_eq!(FileServlet::get_mime_by_extension("/x/a.unknownext"), None);
+    }
+
+    #[tokio::test]
+    async fn do_get_sets_the_content_type() {
+        let dir = std::env::temp_dir().join(format!("ffb_file_servlet_ct_{}", std::process::id()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        tokio::fs::write(dir.join("i.png"), b"png").await.unwrap();
+        let response = FileServlet::new().do_get(&dir, "/i.png").await;
+        assert_eq!(response.headers().get(axum::http::header::CONTENT_TYPE).unwrap(), "image/png");
         tokio::fs::remove_dir_all(&dir).await.unwrap();
     }
 
