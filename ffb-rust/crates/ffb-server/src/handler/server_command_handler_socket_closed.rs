@@ -160,9 +160,7 @@ impl ServerCommandHandlerSocketClosed {
 
                 // Java `sendReplayLeave(sessions, coach, ClientMode.REPLAY, joinedCoaches)`.
                 let leave = ServerCommandLeave::new(closing_coach, ClientMode::REPLAY, joined_coaches).to_json_value().to_string();
-                for &session in &sessions {
-                    rsm.send_to(session, &leave);
-                }
+                rsm.send_to_replay(&sessions, &leave);
 
                 let replay_state = replay_cache.replay_state(&replay_name).expect("checked above");
                 let future_controlling_coach = sessions

@@ -67,6 +67,19 @@ impl ReplaySessionManager {
         }
     }
 
+    /// Java `sendToReplay(Session[], command)` (:495-500): `logServerCommand(DEBUG, command,
+    /// sessions)` -- the game of the first session, which for replay sessions is 0 (they are in
+    /// no game), flag ALL_CLIENTS -- then `sendToReplaySession` for each.
+    pub fn send_to_replay(&self, sessions: &[u64], message: &str) {
+        if let (Some(log), false) = (&self.debug_log, sessions.is_empty()) {
+            log.log_flag(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, 0,
+                crate::debug_log::DebugLog::COMMAND_SERVER_ALL_CLIENTS, message);
+        }
+        for &session in sessions {
+            self.send_to(session, message);
+        }
+    }
+
     fn write_to(&self, session: u64, message: &str) {
         if let Some(sender) = self.senders.get(&session) {
             let _ = sender.send(message.to_string());
@@ -298,6 +311,28 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("replays.log")).unwrap();
         let lines: Vec<&str> = text.lines().filter(|l| l.contains("r7") && l.contains(" ->AR")).collect();
         assert_eq!(lines.len(), 2, "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Java sendToReplay (:495-500): one logServerCommand over the sessions (game 0: replay
+    /// sessions are in no game) in the main log, then each session's own replay line.
+    #[test]
+    fn send_to_replay_logs_once_then_each_session() {
+        let dir = std::env::temp_dir().join(format!("ffb_send_to_replay_log_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = std::sync::Arc::new(crate::debug_log::DebugLog::new(dir.join("server.log"), dir.clone(),
+            ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, false));
+        let mut m = ReplaySessionManager::new();
+        m.set_debug_log(Some(log));
+        for s in [1, 2] {
+            m.add_session(s, "r8".into(), format!("c{s}"));
+        }
+        m.send_to_replay(&[1, 2], "{\"leave\":1}");
+        let main = std::fs::read_to_string(dir.join("server.log")).unwrap();
+        assert_eq!(main.lines().filter(|l| l.contains("leave")).count(), 1, "{main}");
+        let replays = std::fs::read_to_string(dir.join("replays.log")).unwrap();
+        assert_eq!(replays.lines().filter(|l| l.contains("leave")).count(), 2, "{replays}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
