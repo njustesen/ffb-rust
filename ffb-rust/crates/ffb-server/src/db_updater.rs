@@ -3,11 +3,11 @@
 /// stops it and executes whatever is still queued.
 ///
 /// Java's `LinkedBlockingQueue.take()` becomes a mutex-guarded queue with a `Notify`, and the
-/// runner is an async loop over the crate's `DbTransaction::execute_update`. (The engine crate
-/// held a placeholder copy with a `todo!()` runner and a fake transaction type; R4.6.)
-/// The server's DB writes (`GameCache::queue_db_update`, delete game, user settings) run inline
-/// on their async task instead of through this queue (R5.4f, closed): the same updates in the
-/// same order per caller, without Java's hand-off thread.
+/// runner is an async loop over `DbTransaction::execute_update` on the update factory's
+/// connection. The server starts it when a database is configured
+/// (`FantasyFootballServer::run`) and every DB write is queued here
+/// (`DbConnectionManager::queue_transaction`), so the writes run one at a time in the order they
+/// were made, as Java's single updater thread runs them.
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -65,9 +65,8 @@ impl DbUpdater {
     /// Java `handleUpdateInternal(DbTransaction)`.
     async fn handle_update_internal(update: Option<DbTransaction>, update_factory: &mut DbUpdateFactory) {
         let Some(mut update) = update else { return };
-        if let Err(e) = update.execute_update(update_factory).await {
-            log::warn!("db update failed: {e}");
-        }
+        // DbTransaction.executeUpdate logs its own failures (:53-77).
+        let _ = update.execute_update(update_factory).await;
     }
 
     /// Java `shutdown()`: stop, then drain the queue and execute every transaction left.

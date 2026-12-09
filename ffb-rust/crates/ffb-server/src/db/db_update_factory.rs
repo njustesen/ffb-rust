@@ -1,12 +1,11 @@
 /// 1:1 translation of com.fumbbl.ffb.server.db.DbUpdateFactory.
 ///
-/// Java's constructor takes a FantasyFootballServer and registers ~11 concrete
-/// DbUpdateStatement objects (DbGamesSerializedInsert, DbTeamSetupsInsert, ...) into a
-/// `Map<DbStatementId, DbUpdateStatement>`. As with DbQueryFactory, there is no
-/// `FantasyFootballServer` in this phase and each concrete update/insert/delete statement
-/// has a distinct `execute()` signature — no shared dyn-compatible trait exists for them.
-/// This keeps a `HashMap<DbStatementId, DbStatementId>` as an honest, testable registry
-/// analog; `get_statement()` returns `Option<DbStatementId>` confirming registration.
+/// Java's constructor registers the 11 DbUpdateStatements in a `Map<DbStatementId,
+/// DbUpdateStatement>`, `prepareStatements` opens the factory's own connection (autocommit off)
+/// and prepares them, `commit` / `rollback` / `closeDbConnection` act on that connection. The
+/// DbUpdater's transactions run on it (`DbTransaction::execute_update` via `connection()`).
+/// In Rust each parameter runs its own statement (`IDbUpdateParameter::execute_update`), so the
+/// registry keeps the ids (`get_statement` confirms registration) and preparing is the driver's.
 use crate::db::db_connection_manager::DbConnectionManager;
 use crate::db::db_statement_id::DbStatementId;
 use mysql_async::{prelude::Queryable, Conn, Error as DbError};
@@ -57,6 +56,19 @@ impl DbUpdateFactory {
         // "SET autocommit=0" (see db_connection_manager.rs), matching Java's setAutoCommit(false).
         // prepare() itself is a JDBC artifact with no mysql_async equivalent needed.
         Ok(())
+    }
+
+    /// Java's `fDbConnection`, opened by `prepareStatements` at start (:54-63). Opened here on
+    /// first use when the start could not open it (the database was not up yet); `None` without
+    /// a configured database.
+    pub async fn connection(&mut self) -> Result<Option<&mut Conn>, DbError> {
+        if !self.db_connection_manager.pool_ready() {
+            return Ok(None);
+        }
+        if self.db_connection.is_none() {
+            self.prepare_statements().await?;
+        }
+        Ok(self.db_connection.as_mut())
     }
 
     pub async fn commit(&mut self) -> Result<(), DbError> {

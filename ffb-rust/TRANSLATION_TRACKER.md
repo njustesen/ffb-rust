@@ -1632,11 +1632,11 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 |-----------|-----------|-------------|--------|--------|
 | `server/db/DbConnectionManager.java` | `ffb-server` | `src/db/db_connection_manager.rs` | ✓ |  |
 | `server/db/DbInitializer.java` | `ffb-server` | `src/db/db_initializer.rs` | ✓ |  |
-| `server/db/DbQueryFactory.java` | `ffb-server` | `src/db/db_query_factory.rs` | ~ |  |
+| `server/db/DbQueryFactory.java` | `ffb-server` | `src/db/db_query_factory.rs` | ✓ |  |
 | `server/db/DbStatement.java` | `ffb-server` | `src/db/db_statement.rs` | ✓ |  |
 | `server/db/DbStatementId.java` | `ffb-server` | `src/db/db_statement_id.rs` | ✓ |  |
-| `server/db/DbTransaction.java` | `ffb-server` | `src/db/db_transaction.rs` | ~ |  |
-| `server/db/DbUpdateFactory.java` | `ffb-server` | `src/db/db_update_factory.rs` | ~ |  |
+| `server/db/DbTransaction.java` | `ffb-server` | `src/db/db_transaction.rs` | ✓ |  |
+| `server/db/DbUpdateFactory.java` | `ffb-server` | `src/db/db_update_factory.rs` | ✓ |  |
 | `server/db/DbUpdateStatement.java` | `ffb-server` | `src/db/db_update_statement.rs` | ✓ |  |
 | `server/db/DefaultDbUpdateParameter.java` | `ffb-server` | `src/db/default_db_update_parameter.rs` | ✓ |  |
 | `server/db/delete/DbGamesInfoDelete.java` | `ffb-server` | `src/db/delete/db_games_info_delete.rs` | ✓ |  |
@@ -1660,10 +1660,10 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/db/IDbUpdateParameter.java` | `ffb-server` | `src/db/i_db_update_parameter.rs` | ✓ |  |
 | `server/db/IDbUpdateParameterList.java` | `ffb-server` | `src/db/i_db_update_parameter_list.rs` | ✓ |  |
 | `server/db/IDbUpdateWithGameState.java` | `ffb-server` | `src/db/i_db_update_with_game_state.rs` | ✓ |  |
-| `server/db/insert/DbGamesSerializedInsert.java` | `ffb-server` | `src/db/insert/db_games_serialized_insert.rs` | ~ |  |
-| `server/db/insert/DbGamesSerializedInsertParameter.java` | `ffb-server` | `src/db/insert/db_games_serialized_insert_parameter.rs` | ~ |  |
+| `server/db/insert/DbGamesSerializedInsert.java` | `ffb-server` | `src/db/insert/db_games_serialized_insert.rs` | ✓ |  |
+| `server/db/insert/DbGamesSerializedInsertParameter.java` | `ffb-server` | `src/db/insert/db_games_serialized_insert_parameter.rs` | ✓ |  |
 | `server/db/insert/DbPlayerMarkersInsert.java` | `ffb-server` | `src/db/insert/db_player_markers_insert.rs` | ✓ |  |
-| `server/db/insert/DbPlayerMarkersInsertParameter.java` | `ffb-server` | `src/db/insert/db_player_markers_insert_parameter.rs` | ~ |  |
+| `server/db/insert/DbPlayerMarkersInsertParameter.java` | `ffb-server` | `src/db/insert/db_player_markers_insert_parameter.rs` | ✓ |  |
 | `server/db/insert/DbPlayerMarkersInsertParameterList.java` | `ffb-server` | `src/db/insert/db_player_markers_insert_parameter_list.rs` | ✓ |  |
 | `server/db/insert/DbTeamSetupsInsert.java` | `ffb-server` | `src/db/insert/db_team_setups_insert.rs` | ✓ |  |
 | `server/db/insert/DbTeamSetupsInsertParameter.java` | `ffb-server` | `src/db/insert/db_team_setups_insert_parameter.rs` | ✓ |  |

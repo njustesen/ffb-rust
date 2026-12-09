@@ -66,3 +66,6 @@ mod tests {
     }
 
 }
+
+// IDbUpdateParameter (Java DefaultDbUpdateParameter.executeUpdate :14-16) over execute().
+crate::impl_db_update_parameter!(DbGamesSerializedUpdateParameter);

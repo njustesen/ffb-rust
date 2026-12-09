@@ -1,6 +1,10 @@
 /// 1:1 translation of com.fumbbl.ffb.server.db.DefaultDbUpdateParameter.
-use crate::db::i_db_update_parameter::IDbUpdateParameter;
-
+///
+/// Java's abstract base: `executeUpdate` stores what `getDbUpdateStatement(server).execute(this)`
+/// returns (:14-16) and `getUpdatedRows` reads it (:18-20). Rust has no abstract classes: the
+/// concrete parameters hold their own `updated_rows`, set by their `execute(conn)`, and
+/// `impl_db_update_parameter!` gives each the `IDbUpdateParameter` of this base. This struct is
+/// the base's state for a parameter that wants to embed it.
 pub struct DefaultDbUpdateParameter {
     updated_rows: i32,
 }
@@ -8,6 +12,16 @@ pub struct DefaultDbUpdateParameter {
 impl DefaultDbUpdateParameter {
     pub fn new() -> Self {
         Self { updated_rows: 0 }
+    }
+
+    /// The `fUpdatedRows = ...execute(this)` assignment of `executeUpdate` (:15).
+    pub fn set_updated_rows(&mut self, rows: i32) {
+        self.updated_rows = rows;
+    }
+
+    /// Java `getUpdatedRows()` (:18-20).
+    pub fn get_updated_rows(&self) -> i32 {
+        self.updated_rows
     }
 }
 
@@ -17,35 +31,16 @@ impl Default for DefaultDbUpdateParameter {
     }
 }
 
-impl IDbUpdateParameter for DefaultDbUpdateParameter {
-    fn get_updated_rows(&self) -> i32 {
-        self.updated_rows
-    }
-
-    /// Java: `fUpdatedRows = getDbUpdateStatement(pServer).execute(this);`
-    /// `getDbUpdateStatement()` is abstract in Java — `DefaultDbUpdateParameter` is never
-    /// instantiated directly there, only extended by concrete parameter types that override
-    /// it. Rust has no generic "resolve the bound DbUpdateStatement for this parameter"
-    /// dispatch mechanism yet (each concrete statement's execute() has a distinct signature),
-    /// so this base type returns a real, non-panicking error instead of the Java abstract
-    /// method's implicit "must be overridden" contract.
-    fn execute_update(&mut self) -> Result<(), String> {
-        Err(
-            "DefaultDbUpdateParameter has no bound DbUpdateStatement — override in a concrete parameter type"
-                .to_string(),
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// :14-20: the rows the statement returned are what getUpdatedRows reads; 0 before.
     #[test]
-    fn execute_update_returns_err_without_panicking() {
+    fn updated_rows_are_what_execute_stored() {
         let mut p = DefaultDbUpdateParameter::new();
-        let result = p.execute_update();
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("no bound DbUpdateStatement"));
+        assert_eq!(p.get_updated_rows(), 0);
+        p.set_updated_rows(3);
+        assert_eq!(p.get_updated_rows(), 3);
     }
 }

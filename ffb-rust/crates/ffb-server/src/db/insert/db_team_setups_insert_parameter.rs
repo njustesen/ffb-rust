@@ -79,3 +79,6 @@ mod tests {
         assert_eq!(p.get_x_coordinates(), &[-1i8; 11]);
     }
 }
+
+// IDbUpdateParameter (Java DefaultDbUpdateParameter.executeUpdate :14-16) over execute().
+crate::impl_db_update_parameter!(DbTeamSetupsInsertParameter);

@@ -230,13 +230,25 @@ impl GameState {
 
     /// Java: `GameState.toJsonValue()` (:469-513) = `toJsonValue(includeLog = true, 0)`: the
     /// engine's game state in Java's JSON (game, step stack, current step, pass / blitz / prayer
-    /// state, active effects), this GameState's `fStatus` and its game log (R5.4f). `None`
-    /// before the game started (Java's would hold the blank pre-join game).
+    /// state, active effects), this GameState's `fStatus` and its game log (R5.4f). Before the
+    /// engine started it is Java's for the blank pre-join game: that game, an empty step stack,
+    /// no current step (what `createGameState` serializes, :238-240).
     pub fn to_json_value(&self) -> Option<serde_json::Value> {
-        let driver = self.driver.as_ref()?;
-        let mut json = driver.to_json_value();
+        let mut json = match self.driver.as_ref() {
+            Some(driver) => driver.to_json_value(),
+            None => DriverGameState::from_game(self.pending_game.clone(), 0).to_json_value(),
+        };
         json["gameLog"] = self.game_log.to_json_value();
         Some(json)
+    }
+
+    /// A state serialized before the engine started (`to_json_value` of a pending game): no
+    /// step on the stack, no current step, and the game not yet past STARTING / SCHEDULED.
+    fn is_pre_start_json(value: &serde_json::Value) -> bool {
+        let no_steps = value["stepStack"]["steps"].as_array().is_none_or(|s| s.is_empty());
+        let no_current = value.get("currentStep").is_none_or(|c| c.is_null());
+        let status = value["gameStatus"].as_str().and_then(GameStatus::from_name);
+        no_steps && no_current && matches!(status, None | Some(GameStatus::Starting) | Some(GameStatus::Scheduled))
     }
 
     /// Java: `GameState.toJsonValue(includeLog, logLimit)` (:473-489): without the log when
@@ -267,7 +279,13 @@ impl GameState {
         if let Some(log) = value.get("gameLog") {
             self.game_log.init_from(Some(driver.game.rules), log);
         }
-        self.driver = Some(driver);
+        if Self::is_pre_start_json(&value) {
+            // The blank pre-join game (`createGameState`'s blob): it waits for its teams.
+            self.pending_game = driver.game;
+            self.driver = None;
+        } else {
+            self.driver = Some(driver);
+        }
         self.command_nr = 0;
         // A game loaded after its end has had StepEndGame already.
         self.end_game_handled = self.is_finished();

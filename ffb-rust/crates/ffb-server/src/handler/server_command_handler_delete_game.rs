@@ -2,8 +2,6 @@
 use std::sync::{Arc, Mutex};
 use ffb_model::enums::NetCommandId;
 use crate::db::db_connection_manager::DbConnectionManager;
-use crate::db::delete::db_games_info_delete::DbGamesInfoDelete;
-use crate::db::delete::db_games_serialized_delete::DbGamesSerializedDelete;
 use crate::net::commands::internal_server_command::InternalServerCommand;
 use crate::net::commands::internal_server_command_delete_game::InternalServerCommandDeleteGame;
 
@@ -36,12 +34,10 @@ impl ServerCommandHandlerDeleteGame {
     /// return true;
     /// ```
     ///
-    /// `GameCache.queueDbDelete(gameId, withGamesInfo)` (Java) builds a `DbTransaction` with
+    /// `GameCache.queueDbDelete(gameId, withGamesInfo)` builds a `DbTransaction` with
     /// (conditionally) a `DbGamesInfoDeleteParameter` plus an unconditional
-    /// `DbGamesSerializedDeleteParameter`, then hands it to the async `DbUpdater`. Here the
-    /// same delete pair runs inline against a connection from the shared
-    /// `DbConnectionManager` pool (see `db_connection_manager.rs::pool_ready` for why this
-    /// degrades to a no-op when no DB is configured, e.g. in tests).
+    /// `DbGamesSerializedDeleteParameter` and hands it to the `DbUpdater`
+    /// (`GameCache::queue_db_delete`; a no-op without a database).
     pub async fn handle_command(&self, delete_game_command: &InternalServerCommandDeleteGame) -> bool {
         self.handle_command_logged(delete_game_command, None).await
     }
@@ -54,23 +50,8 @@ impl ServerCommandHandlerDeleteGame {
     ) -> bool {
         let game_id = delete_game_command.get_game_id();
         let with_games_info = delete_game_command.is_with_games_info();
-        if game_id > 0 {
-            // `DbConnectionManager` is cloned out from behind the `std::sync::Mutex` before any
-            // `.await` (see that struct's own `Clone` doc comment) so this handler's future
-            // stays `Send` — required since `handle_command` is reachable from
-            // `ServerCommandHandlerFactory::handle_internal_command`, which runs inside
-            // `tokio::spawn(dispatch_loop(...))`.
-            let manager = self.db_connection_manager.lock().unwrap().clone();
-            if manager.pool_ready() {
-                if let Ok(mut conn) = manager.open_db_connection().await {
-                    if with_games_info {
-                        let _ = DbGamesInfoDelete::new().execute(&mut conn, game_id).await;
-                    }
-                    let _ = DbGamesSerializedDelete::new().execute(&mut conn, game_id).await;
-                    let _ = manager.close_db_connection(conn).await;
-                }
-            }
-        }
+        let manager = self.db_connection_manager.lock().unwrap().clone();
+        let _ = crate::game_cache::GameCache::queue_db_delete(&manager, game_id, with_games_info).await;
         // Java :26 `getDebugLog().log(IServerLogLevel.WARN, gameId, "GameState deleted from db")`.
         match debug_log {
             Some(log) => log.log(ffb_engine::i_server_log_level::IServerLogLevel::WARN, game_id, "GameState deleted from db"),

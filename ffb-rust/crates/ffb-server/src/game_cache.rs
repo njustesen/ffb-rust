@@ -9,15 +9,11 @@ use ffb_model::util::util_box::UtilBox;
 use mysql_async::Error as DbError;
 
 use crate::db::db_connection_manager::DbConnectionManager;
-use crate::db::delete::db_games_info_delete::DbGamesInfoDelete;
-use crate::db::delete::db_games_serialized_delete::DbGamesSerializedDelete;
 use crate::db::delete::db_player_markers_delete_parameter::DbPlayerMarkersDeleteParameter;
 use crate::db::insert::db_player_markers_insert_parameter_list::DbPlayerMarkersInsertParameterList;
 use crate::db::query::db_games_serialized_query::DbGamesSerializedQuery;
 use crate::db::query::db_user_settings_query::DbUserSettingsQuery;
-use crate::db::update::db_games_info_update::DbGamesInfoUpdate;
 use crate::db::update::db_games_info_update_parameter::DbGamesInfoUpdateParameter;
-use crate::db::update::db_games_serialized_update::DbGamesSerializedUpdate;
 use crate::db::update::db_games_serialized_update_parameter::DbGamesSerializedUpdateParameter;
 use crate::game_state::GameState;
 use crate::net::server_communication::ServerCommunication;
@@ -230,10 +226,8 @@ impl GameCache {
     /// Java `createGameState(START_TEST_GAME / START_GAME)` with the database (:214-238): the
     /// games-info row is inserted from the new game (DbGamesInfoInsertQuery) and its generated
     /// key is the game's id; the game goes into the cache; the serialized game is inserted
-    /// (DbGamesSerializedInsertParameter). Without a database the id comes from the counter, as
-    /// [`Self::create_game_state_testing`]. (The first blob: a Rust GameState has no JSON form
-    /// before its engine starts, so it is empty -- `UtilJson.gunzip` reads it as null -- until the
-    /// first update replaces it.)
+    /// (DbGamesSerializedInsertParameter, queued on the DbUpdater): the blank pre-join game's JSON.
+    /// Without a database the id comes from the counter, as [`Self::create_game_state_testing`].
     pub async fn create_game_state_persisted(
         game_cache: &std::sync::Mutex<GameCache>,
         db_connection_manager: &DbConnectionManager,
@@ -252,11 +246,6 @@ impl GameCache {
                     .execute_for_game(&mut conn, game).await?,
                 None => 0,
             };
-            if id > 0 {
-                let blob = crate::util::util_json_gzip::gzip(None).unwrap_or_default();
-                crate::db::insert::db_games_serialized_insert::DbGamesSerializedInsert::new()
-                    .execute(&mut conn, id, &blob).await?;
-            }
             db_connection_manager.close_db_connection(conn).await?;
             Ok::<i64, DbError>(id)
         }.await;
@@ -266,7 +255,14 @@ impl GameCache {
                 let mut gs = GameState::new(id);
                 gs.debug_log = gc.debug_log.clone();
                 Self::init_started_game(Some(&mut gs), testing);
+                if let Some(game) = gs.get_game_mut() {
+                    game.id = id as u64;
+                }
+                // Java :237-240: the serialization is queued on the DbUpdater.
+                let transaction = Self::serialized_insert_transaction(db_connection_manager, id, gs.to_json_value());
                 gc.game_state_by_id.insert(id, gs);
+                drop(gc);
+                db_connection_manager.queue_transaction(transaction);
                 id
             }
             // Java throws (FantasyFootballException); the Rust server logs it and keeps going
@@ -278,6 +274,26 @@ impl GameCache {
                 gc.create_game_state_testing(testing)
             }
         }
+    }
+
+    /// `new DbGamesSerializedInsertParameter(gameState)` in its transaction: the blob is
+    /// `UtilJson.gzip(gameState.toJsonValue())`; DbGamesSerializedInsert.fillDbStatement (:59-68)
+    /// writes its TRACE size line.
+    pub fn serialized_insert_transaction(
+        db_connection_manager: &DbConnectionManager,
+        id: i64,
+        game_state_json: Option<serde_json::Value>,
+    ) -> crate::db::db_transaction::DbTransaction {
+        let json_length = game_state_json.as_ref().map(|j| j.to_string().chars().count()).unwrap_or(0);
+        let blob = crate::util::util_json_gzip::gzip(game_state_json.as_ref()).unwrap_or_default();
+        db_connection_manager.log(ffb_engine::i_server_log_level::IServerLogLevel::TRACE, id, || {
+            Self::serialized_line("inserting", blob.len() as i64, json_length as i64)
+        });
+        let mut transaction = crate::db::db_transaction::DbTransaction::new();
+        transaction.add(Box::new(
+            crate::db::insert::db_games_serialized_insert_parameter::DbGamesSerializedInsertParameter::new(id, blob),
+        ));
+        transaction
     }
 
     /// Java: `mapGameNameToId(String, long)`
@@ -538,20 +554,15 @@ impl GameCache {
         }
     }
 
-    /// Java: `queueDbUpdate(GameState, boolean withSerialization)`.
-    ///
-    /// Java hands the built `DbTransaction` off to an async `DbUpdater` and returns
-    /// immediately; there is no `DbUpdater` actor in this crate, so this performs the
-    /// update inline against a connection from the given pool (same pattern already
-    /// established by `ServerCommandHandlerDeleteGame::handle_command`). Degrades to a
-    /// no-op when no DB pool is configured (`pool_ready() == false`), e.g. in tests.
+    /// Java: `queueDbUpdate(GameState, boolean withSerialization)` (:310-320): one DbTransaction
+    /// with the games-info update and, with serialization, the serialized-game update, handed
+    /// to the DbUpdater (`DbConnectionManager::queue_transaction`); a no-op without a database.
     ///
     /// `Game` has no `scheduled`/`started`/`finished` date fields (see
     /// `add_team_to_game`'s doc comment), so `DbGamesInfoUpdateParameter`'s corresponding
     /// fields are left `None`. With serialization, the blob is Java's
     /// `DbGamesSerializedUpdateParameter.gzip()`: `UtilJson.gzip(gameState.toJsonValue())`
-    /// (R5.4f). The caller passes `GameState::to_json_value()` (taken under the cache lock,
-    /// as the update runs after it is released).
+    /// (R5.4f). The caller passes `GameState::to_json_value()` (taken under the cache lock).
     pub async fn queue_db_update(
         db_connection_manager: &DbConnectionManager,
         game: &Game,
@@ -561,67 +572,34 @@ impl GameCache {
         if !db_connection_manager.pool_ready() {
             return Ok(());
         }
-        let mut conn = db_connection_manager.open_db_connection().await?;
-        let statements = async {
-            let info_param = Self::games_info_update_parameter(game);
-            DbGamesInfoUpdate::new().execute(&mut conn, &info_param).await?;
-
-            if with_serialization {
-                let mut ser_param = DbGamesSerializedUpdateParameter::new(game.id as i64);
-                ser_param.json_length = game_state_json.as_ref().map(|j| j.to_string().chars().count()).unwrap_or(0);
-                ser_param.data = crate::util::util_json_gzip::gzip(game_state_json.as_ref()).unwrap_or_default();
-                // Java DbGamesSerializedUpdate.fillDbStatement :60-68, at TRACE.
-                db_connection_manager.log(ffb_engine::i_server_log_level::IServerLogLevel::TRACE, ser_param.id, || {
-                    Self::serialized_update_line(ser_param.data.len() as i64, ser_param.json_length as i64)
-                });
-                DbGamesSerializedUpdate::new().execute(&mut conn, &ser_param).await?;
-            }
-            Ok::<(), DbError>(())
-        }.await;
-        Self::finish_db_transaction(db_connection_manager, conn, statements).await
-    }
-
-    /// Java DbTransaction.executeUpdate (:44-78) after its statements: all went through -> commit;
-    /// a statement failed -> the exception and "*** DbTransaction Content ***" at ERROR (without a
-    /// game id), then rollback; a failed commit / rollback is logged too. Java's per-statement
-    /// lines print the JDBC driver's `PreparedStatement.toString()`, which has no counterpart.
-    pub(crate) async fn finish_db_transaction(
-        db_connection_manager: &DbConnectionManager,
-        mut conn: mysql_async::Conn,
-        statements: Result<(), DbError>,
-    ) -> Result<(), DbError> {
-        use ffb_engine::i_server_log_level::IServerLogLevel;
-        use mysql_async::prelude::Queryable;
-        let log_error = |text: &str| match &db_connection_manager.debug_log {
-            Some(log) => log.log_with_out_game_id(IServerLogLevel::ERROR, text),
-            None => log::error!("{text}"),
-        };
-        match statements {
-            Ok(()) => {
-                if let Err(e) = db_connection_manager.close_db_connection(conn).await {
-                    log_error(&e.to_string());
-                    return Err(e);
-                }
-                Ok(())
-            }
-            Err(e) => {
-                log_error(&e.to_string());
-                log_error("*** DbTransaction Content ***");
-                if let Err(rollback) = conn.query_drop("ROLLBACK").await {
-                    log_error(&rollback.to_string());
-                }
-                let _ = conn.disconnect().await;
-                Err(e)
-            }
+        let mut transaction = crate::db::db_transaction::DbTransaction::new();
+        transaction.add(Box::new(Self::games_info_update_parameter(game)));
+        if with_serialization {
+            let mut ser_param = DbGamesSerializedUpdateParameter::new(game.id as i64);
+            ser_param.json_length = game_state_json.as_ref().map(|j| j.to_string().chars().count()).unwrap_or(0);
+            ser_param.data = crate::util::util_json_gzip::gzip(game_state_json.as_ref()).unwrap_or_default();
+            // Java DbGamesSerializedUpdate.fillDbStatement :60-68, at TRACE.
+            db_connection_manager.log(ffb_engine::i_server_log_level::IServerLogLevel::TRACE, ser_param.id, || {
+                Self::serialized_update_line(ser_param.data.len() as i64, ser_param.json_length as i64)
+            });
+            transaction.add(Box::new(ser_param));
         }
+        db_connection_manager.queue_transaction(transaction);
+        Ok(())
     }
 
     /// Java DbGamesSerializedUpdate.fillDbStatement's TRACE text (:62-66): the blob size, its
     /// share of the JSON (`Math.round`) and the JSON size, thousands with commas.
     pub fn serialized_update_line(new_length: i64, old_length: i64) -> String {
+        Self::serialized_line("updating", new_length, old_length)
+    }
+
+    /// The TRACE text of DbGamesSerializedInsert (:61-66, "inserting") and DbGamesSerializedUpdate
+    /// (:62-66, "updating"): identical but for the verb.
+    fn serialized_line(verb: &str, new_length: i64, old_length: i64) -> String {
         use ffb_model::util::string_tool::format_thousands;
         let percent = if old_length > 0 { ((new_length * 100) as f64 / old_length as f64).round() as i64 } else { 0 };
-        format!("updating compressed serialized game of {} bytes ({percent}% of original {} bytes)",
+        format!("{verb} compressed serialized game of {} bytes ({percent}% of original {} bytes)",
             format_thousands(new_length), format_thousands(old_length))
     }
 
@@ -630,10 +608,8 @@ impl GameCache {
         DbGamesInfoUpdateParameter::from_game(game)
     }
 
-    /// Java: `queueDbDelete(long gameStateId, boolean withGamesInfo)`.
-    ///
-    /// Same inline-against-a-pooled-connection pattern as `queue_db_update` (and as
-    /// already established by `ServerCommandHandlerDeleteGame`).
+    /// Java: `queueDbDelete(long gameStateId, boolean withGamesInfo)` (:322-332): one
+    /// DbTransaction (games info first when asked, then the serialized game) to the DbUpdater.
     pub async fn queue_db_delete(
         db_connection_manager: &DbConnectionManager,
         game_state_id: i64,
@@ -645,13 +621,20 @@ impl GameCache {
         if !db_connection_manager.pool_ready() {
             return Ok(());
         }
-        let mut conn = db_connection_manager.open_db_connection().await?;
-        if with_games_info {
-            DbGamesInfoDelete::new().execute(&mut conn, game_state_id).await?;
-        }
-        DbGamesSerializedDelete::new().execute(&mut conn, game_state_id).await?;
-        db_connection_manager.close_db_connection(conn).await?;
+        db_connection_manager.queue_transaction(Self::db_delete_transaction(game_state_id, with_games_info));
         Ok(())
+    }
+
+    /// The transaction `queueDbDelete` builds (:326-330).
+    pub fn db_delete_transaction(game_state_id: i64, with_games_info: bool) -> crate::db::db_transaction::DbTransaction {
+        use crate::db::delete::db_games_info_delete_parameter::DbGamesInfoDeleteParameter;
+        use crate::db::delete::db_games_serialized_delete_parameter::DbGamesSerializedDeleteParameter;
+        let mut transaction = crate::db::db_transaction::DbTransaction::new();
+        if with_games_info {
+            transaction.add(Box::new(DbGamesInfoDeleteParameter::new(game_state_id)));
+        }
+        transaction.add(Box::new(DbGamesSerializedDeleteParameter::new(game_state_id)));
+        transaction
     }
 
     /// Java: `queryFromDb(long gameId)` -> `DbGamesSerializedQuery.execute`: the blob gunzipped
@@ -724,26 +707,25 @@ impl GameCache {
             .map(|v| v.eq_ignore_ascii_case("auto"))
             .unwrap_or(false);
 
+        db_connection_manager.close_db_connection(conn).await?;
+        db_connection_manager.queue_transaction(Self::player_markers_transaction(game, load_auto_home, load_auto_away));
+        Ok(())
+    }
+
+    /// The transaction `queueDbPlayerMarkersUpdate` builds (:385-398): each team's markers
+    /// deleted unless its coach loads automatic markings, then the game's markers inserted.
+    pub fn player_markers_transaction(game: &Game, load_auto_home: bool, load_auto_away: bool) -> crate::db::db_transaction::DbTransaction {
+        let mut transaction = crate::db::db_transaction::DbTransaction::new();
         if !load_auto_home && !game.team_home.id.is_empty() {
-            DbPlayerMarkersDeleteParameter::new(game.team_home.id.clone())
-                .execute(&mut conn)
-                .await?;
+            transaction.add(Box::new(DbPlayerMarkersDeleteParameter::new(game.team_home.id.clone())));
         }
         if !load_auto_away && !game.team_away.id.is_empty() {
-            DbPlayerMarkersDeleteParameter::new(game.team_away.id.clone())
-                .execute(&mut conn)
-                .await?;
+            transaction.add(Box::new(DbPlayerMarkersDeleteParameter::new(game.team_away.id.clone())));
         }
-
         let mut insert_list = DbPlayerMarkersInsertParameterList::new();
         insert_list.init_from_game(Some(game), load_auto_home, load_auto_away);
-        let mut parameters: Vec<_> = insert_list.get_parameters().to_vec();
-        for parameter in parameters.iter_mut() {
-            parameter.execute(&mut conn).await?;
-        }
-
-        db_connection_manager.close_db_connection(conn).await?;
-        Ok(())
+        transaction.add_list(&insert_list);
+        transaction
     }
 }
 
@@ -1070,5 +1052,64 @@ mod tests {
         let db = DbConnectionManager::new();
         let game_state = GameState::new(1);
         assert!(GameCache::queue_db_player_markers_update(&db, &game_state).await.is_ok());
+    }
+
+    /// GameCache.createGameState (:214-240): the first blob is the blank pre-join game
+    /// (`gameState.toJsonValue()` before any team joined); read back (DbGamesSerializedQuery +
+    /// initFrom) it is that game again, still waiting for its teams.
+    #[test]
+    fn a_pre_start_blob_reads_back_as_the_waiting_game() {
+        let mut gs = GameState::new(9);
+        GameCache::init_started_game(Some(&mut gs), true);
+        gs.get_game_mut().unwrap().id = 9;
+        let json = gs.to_json_value().expect("a pending game serializes");
+        assert_eq!(json["stepStack"]["steps"].as_array().map(Vec::len), Some(0));
+        let blob = crate::util::util_json_gzip::gzip(Some(&json)).unwrap();
+        let loaded = GameCache::game_state_from_blob(9, &blob).expect("reads back");
+        assert!(!loaded.is_started(), "the loaded game waits for its teams");
+        let game = loaded.get_game().unwrap();
+        assert_eq!(game.id, 9);
+        assert!(game.testing);
+        assert_eq!(game.status, ffb_model::enums::GameStatus::Starting);
+    }
+
+    /// DbGamesSerializedInsert.fillDbStatement (:61-66): Java's TRACE text for the insert.
+    #[test]
+    fn the_serialized_insert_trace_line_reads_as_java_s() {
+        assert_eq!(GameCache::serialized_line("inserting", 12_345, 1_234_567),
+            "inserting compressed serialized game of 12,345 bytes (1% of original 1,234,567 bytes)");
+        let db = DbConnectionManager::new();
+        assert_eq!(GameCache::serialized_insert_transaction(&db, 5, None).size(), 1);
+    }
+
+    /// GameCache.queueDbDelete (:326-330): the games-info delete only when asked, the
+    /// serialized-game delete always -- one transaction.
+    #[test]
+    fn the_delete_transaction_holds_games_info_only_when_asked() {
+        assert_eq!(GameCache::db_delete_transaction(42, true).size(), 2);
+        assert_eq!(GameCache::db_delete_transaction(42, false).size(), 1);
+    }
+
+    /// GameCache.queueDbPlayerMarkersUpdate (:385-398): a team's markers are deleted unless its
+    /// coach loads automatic markings; the inserts come from the game's markers (none here).
+    #[test]
+    fn the_player_markers_transaction_deletes_for_manual_coaches_only() {
+        let game = game_with_teams(&["h1"], &["a1"]);
+        assert_eq!(GameCache::player_markers_transaction(&game, false, false).size(), 2);
+        assert_eq!(GameCache::player_markers_transaction(&game, true, false).size(), 1);
+        assert_eq!(GameCache::player_markers_transaction(&game, true, true).size(), 0);
+    }
+
+    /// `getServer().getDbUpdater().add(transaction)`: queued on the server's updater, in order;
+    /// without a database nothing is queued.
+    #[test]
+    fn transactions_go_to_the_server_s_updater() {
+        let mut db = DbConnectionManager::new();
+        assert!(!db.queue_transaction(GameCache::db_delete_transaction(1, true)));
+        let updater = std::sync::Arc::new(crate::db_updater::DbUpdater::new());
+        db.db_updater = Some(updater.clone());
+        assert!(db.queue_transaction(GameCache::db_delete_transaction(1, true)));
+        assert!(db.queue_transaction(GameCache::db_delete_transaction(2, false)));
+        assert_eq!(updater.queue_size(), 2);
     }
 }

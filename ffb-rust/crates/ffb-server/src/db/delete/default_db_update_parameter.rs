@@ -1,11 +1,9 @@
 /// 1:1 translation of com.fumbbl.ffb.server.db.delete.DefaultDbUpdateParameter.
-/// Abstract base for all DB delete/update parameter objects.
-/// Subclasses store their own SQL and typed fields; this base tracks updated_rows
-/// and provides empty after-commit/rollback hooks.
-use mysql_async::{prelude::Queryable, Conn, Error as DbError};
-
-use crate::db::i_db_update_parameter::IDbUpdateParameter;
-
+///
+/// Java's abstract base of the delete parameters: `executeUpdate` stores the rows the statement
+/// returned (:16-18), `getUpdatedRows` reads them (:20-22), and two empty hooks (:24-30). As
+/// with `db::DefaultDbUpdateParameter`, the concrete parameters hold their own rows and get
+/// `IDbUpdateParameter` from `impl_db_update_parameter!`; this struct is the base's state.
 pub struct DefaultDbUpdateParameter {
     updated_rows: i32,
 }
@@ -15,24 +13,20 @@ impl DefaultDbUpdateParameter {
         Self { updated_rows: 0 }
     }
 
-    /// Called by the owning DbTransaction after a successful commit.
-    /// Override in subclasses if needed.
-    pub fn do_after_commit(&self) {
-        // empty hook — override in subclasses
-    }
+    /// Java `doAfterCommit(server)` (:24-26): "implemented in subclasses if necessary".
+    pub fn do_after_commit(&self) {}
 
-    /// Called by the owning DbTransaction after a rollback.
-    /// Override in subclasses if needed.
-    pub fn do_after_rollback(&self) {
-        // empty hook — override in subclasses
-    }
+    /// Java `doAfterRollback(server)` (:28-30).
+    pub fn do_after_rollback(&self) {}
 
-    /// Async entry-point used by concrete parameter subclasses.
-    /// Java: fUpdatedRows = getDbUpdateStatement(pServer).execute(this);
-    /// Concrete subclasses call this after running conn.exec_drop() to store
-    /// the affected-row count returned by conn.affected_rows().
+    /// The `fUpdatedRows = ...execute(this)` assignment of `executeUpdate` (:17).
     pub fn set_updated_rows(&mut self, rows: i32) {
         self.updated_rows = rows;
+    }
+
+    /// Java `getUpdatedRows()` (:20-22).
+    pub fn get_updated_rows(&self) -> i32 {
+        self.updated_rows
     }
 }
 
@@ -42,55 +36,18 @@ impl Default for DefaultDbUpdateParameter {
     }
 }
 
-impl IDbUpdateParameter for DefaultDbUpdateParameter {
-    fn get_updated_rows(&self) -> i32 {
-        self.updated_rows
-    }
-
-    /// The synchronous execute_update() path is a JDBC artifact and is not used
-    /// in the async mysql_async port. Concrete parameter structs expose their own
-    /// `pub async fn execute(&self, conn: &mut Conn, ...) -> Result<u64, DbError>`
-    /// method instead. This implementation is left as unreachable so that the
-    /// trait bound is satisfied without panicking on accidental calls.
-    fn execute_update(&mut self) -> Result<(), String> {
-        // Phase ZV: replaced by async execute() on concrete parameter structs.
-        // This synchronous path is never reached in the mysql_async port.
-        Err("execute_update() is a JDBC artifact; use async execute() instead".to_string())
-    }
-}
-
-/// Integration-test skeleton — does not run without a live DB but must compile.
-/// Run with: cargo test -p ffb-server -- db::delete::default_db_update_parameter
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// :16-22: the stored rows are read back; the hooks do nothing.
     #[test]
-    fn do_after_commit_is_noop() {
-        let p = DefaultDbUpdateParameter::new();
-        p.do_after_commit(); // must not panic
-    }
-
-    #[test]
-    fn do_after_rollback_is_noop() {
-        let p = DefaultDbUpdateParameter::new();
-        p.do_after_rollback(); // must not panic
-    }
-
-    #[test]
-    fn execute_update_returns_err() {
+    fn updated_rows_and_empty_hooks() {
         let mut p = DefaultDbUpdateParameter::new();
-        assert!(p.execute_update().is_err());
-    }
-
-    /// Integration-test skeleton: shows how a concrete subtype would call execute().
-    /// Not run automatically (no live DB). Kept here so the async API compiles.
-    #[allow(dead_code)]
-    async fn _integration_skeleton(conn: &mut Conn) -> Result<u64, DbError> {
-        // Example of what a concrete subtype does:
-        //   conn.exec_drop("DELETE FROM ...", (param1,)).await?;
-        //   Ok(conn.affected_rows())
-        let _ = conn;
-        Ok(0)
+        p.do_after_commit();
+        p.do_after_rollback();
+        assert_eq!(p.get_updated_rows(), 0);
+        p.set_updated_rows(2);
+        assert_eq!(p.get_updated_rows(), 2);
     }
 }

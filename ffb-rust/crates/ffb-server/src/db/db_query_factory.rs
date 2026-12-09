@@ -1,17 +1,15 @@
 /// 1:1 translation of com.fumbbl.ffb.server.db.DbQueryFactory.
 ///
-/// Java's constructor takes a FantasyFootballServer and registers ~10 concrete
-/// DbStatement query objects (DbAdminListByIdQuery, DbGamesSerializedQuery, ...) into a
-/// `Map<DbStatementId, DbStatement>`. Rust has no `FantasyFootballServer` struct yet in
-/// this phase, and the concrete query types each have a distinct `execute()` signature
-/// (no shared dyn-compatible trait exists for them), so a real heterogeneous statement
-/// registry isn't possible without a larger refactor. Instead this keeps a
-/// `HashMap<DbStatementId, DbStatementId>` as an honest, testable analog of "is this
-/// statement id registered" — `get_statement()` returns `Option<DbStatementId>` confirming
-/// registration/lookup rather than a boxed statement object.
+/// Java's constructor registers the 10 query statements (plus DbPasswordForCoachQuery in
+/// standalone mode) in a `Map<DbStatementId, DbStatement>`; `prepareStatements` opens the
+/// factory's connection with autocommit ON and prepares them. Each Rust query statement has its
+/// own typed `execute(conn, ..)` and the callers run it on a pooled connection
+/// (`DbConnectionManager::open_db_connection`, closed with a COMMIT, so a query's write -- the
+/// games-info insert -- is committed as under Java's autocommit); the registry keeps the ids
+/// (`get_statement` confirms registration) and preparing is the driver's.
 use crate::db::db_connection_manager::DbConnectionManager;
 use crate::db::db_statement_id::DbStatementId;
-use mysql_async::Conn;
+use mysql_async::{prelude::Queryable, Conn};
 use std::collections::HashMap;
 
 pub struct DbQueryFactory {
@@ -35,9 +33,7 @@ impl DbQueryFactory {
         Self::register(&mut statement_by_id, DbStatementId::PLAYER_MARKERS_QUERY);
         Self::register(&mut statement_by_id, DbStatementId::TEST_GAME_LIST_QUERY);
 
-        // Java: if (ServerMode.STANDALONE == getServer().getMode()) register password query.
-        // is_standalone() on DbConnectionManager defaults to false pending full server-mode
-        // wiring (see db_connection_manager.rs), matching Java's fumbbl-mode default.
+        // Java :51-53: only in standalone mode (the server sets the manager's mode).
         if db_connection_manager.is_standalone() {
             Self::register(&mut statement_by_id, DbStatementId::PASSWORD_FOR_COACH_QUERY);
         }
@@ -58,12 +54,10 @@ impl DbQueryFactory {
     }
 
     pub async fn prepare_statements(&mut self) -> Result<(), mysql_async::Error> {
-        let conn = self.db_connection_manager.open_db_connection().await?;
+        // Java :64-70: open, setAutoCommit(true) (the manager opens with it off), prepare each.
+        let mut conn = self.db_connection_manager.open_db_connection().await?;
+        conn.query_drop("SET autocommit=1").await?;
         self.db_connection = Some(conn);
-        // Java: fDbConnection.setAutoCommit(true), then statement.prepare(fDbConnection) for
-        // each registered statement. prepare() is a JDBC artifact — mysql_async statements
-        // don't need it (see delete/db_games_serialized_delete.rs doc comment) — so there is
-        // nothing further to do here per statement.
         Ok(())
     }
 
@@ -94,6 +88,15 @@ mod tests {
         let f = DbQueryFactory::new(DbConnectionManager::new());
         // is_standalone() defaults to false, so this statement should not be registered.
         assert!(f.get_statement(DbStatementId::PASSWORD_FOR_COACH_QUERY).is_none());
+    }
+
+    /// Java :51-53: in standalone mode the password query is registered too.
+    #[test]
+    fn password_for_coach_query_registered_in_standalone_mode() {
+        let mut manager = DbConnectionManager::new();
+        manager.mode = Some(ffb_engine::server_mode::ServerMode::Standalone);
+        let f = DbQueryFactory::new(manager);
+        assert!(f.get_statement(DbStatementId::PASSWORD_FOR_COACH_QUERY).is_some());
     }
 
     #[test]

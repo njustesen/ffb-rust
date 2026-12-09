@@ -23,6 +23,10 @@ pub struct DbConnectionManager {
     pub debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
     /// Java `fServer.getMode()` (isStandalone); set by the server with its mode.
     pub mode: Option<ffb_engine::server_mode::ServerMode>,
+    /// Java `getServer().getDbUpdater()`: every DB caller holds this manager, so the server's
+    /// updater is reached through it (`queue_transaction`). Set by the server when a database
+    /// is configured.
+    pub db_updater: Option<std::sync::Arc<crate::db_updater::DbUpdater>>,
 }
 
 impl DbConnectionManager {
@@ -35,6 +39,16 @@ impl DbConnectionManager {
             pool: None,
             debug_log: None,
             mode: None,
+            db_updater: None,
+        }
+    }
+
+    /// Java `getServer().getDbUpdater().add(transaction)`: queued for the updater's thread;
+    /// false when refused (stopped) or when the server runs without a database.
+    pub fn queue_transaction(&self, transaction: crate::db::db_transaction::DbTransaction) -> bool {
+        match &self.db_updater {
+            Some(updater) => updater.add(transaction),
+            None => false,
         }
     }
 

@@ -1,8 +1,6 @@
 /// 1:1 translation of com.fumbbl.ffb.server.db.insert.DbPlayerMarkersInsertParameter.
 use mysql_async::{prelude::Queryable, Conn, Error as DbError};
 
-use crate::db::i_db_update_parameter::IDbUpdateParameter;
-
 use super::db_player_markers_insert::SQL;
 
 #[derive(Clone)]
@@ -47,17 +45,8 @@ impl DbPlayerMarkersInsertParameter {
     }
 }
 
-impl IDbUpdateParameter for DbPlayerMarkersInsertParameter {
-    fn get_updated_rows(&self) -> i32 {
-        self.updated_rows
-    }
-
-    /// The synchronous execute_update() path is a JDBC artifact and is not used
-    /// in the async mysql_async port; use the async execute(&mut self, conn) instead.
-    fn execute_update(&mut self) -> Result<(), String> {
-        Err("execute_update() is a JDBC artifact; use async execute() instead".to_string())
-    }
-}
+// IDbUpdateParameter (Java DefaultDbUpdateParameter.executeUpdate :14-16) over execute().
+crate::impl_db_update_parameter!(DbPlayerMarkersInsertParameter);
 
 #[cfg(test)]
 mod tests {
@@ -71,15 +60,5 @@ mod tests {
             "text".to_string(),
         );
         assert_eq!(p.get_updated_rows(), 0);
-    }
-
-    #[test]
-    fn execute_update_is_jdbc_artifact() {
-        let mut p = DbPlayerMarkersInsertParameter::new(
-            "t1".to_string(),
-            "p1".to_string(),
-            "text".to_string(),
-        );
-        assert!(IDbUpdateParameter::execute_update(&mut p).is_err());
     }
 }

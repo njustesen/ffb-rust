@@ -38,6 +38,17 @@ impl Default for DbUserSettingsInsertParameterList {
     }
 }
 
+impl crate::db::i_db_update_parameter_list::IDbUpdateParameterList for DbUserSettingsInsertParameterList {
+    /// Java `getParameters()` (IDbUpdateParameterList): the parameters in insertion order.
+    fn get_parameters(&self) -> Vec<Box<dyn crate::db::i_db_update_parameter::IDbUpdateParameter>> {
+        self.parameters
+            .iter()
+            .cloned()
+            .map(|p| Box::new(p) as Box<dyn crate::db::i_db_update_parameter::IDbUpdateParameter>)
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

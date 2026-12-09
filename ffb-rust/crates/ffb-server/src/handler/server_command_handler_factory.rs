@@ -1230,18 +1230,13 @@ impl ServerCommandHandlerFactory {
         let Some(team_id) = self.setup_team_id(game_id) else { return };
         let setup = crate::team_setup_cache::TeamSetupCache::build_setup(&team_id, name, &cmd.player_numbers, &cmd.player_coordinates);
         self.team_setup_cache.add(setup.clone());
-        let db = self.db_connection_manager.lock().unwrap().clone();
-        if db.pool_ready() {
-            if let Ok(mut conn) = db.open_db_connection().await {
-                let insert = crate::db::insert::db_team_setups_insert_parameter::DbTeamSetupsInsertParameter::new(
-                    setup.team_id.clone(), setup.name.clone(), &setup.get_player_numbers(), &setup.get_coordinates());
-                let _ = crate::db::delete::db_team_setups_delete::DbTeamSetupsDelete::new()
-                    .execute(&mut conn, &setup.team_id, &setup.name).await;
-                let _ = crate::db::insert::db_team_setups_insert::DbTeamSetupsInsert::new()
-                    .execute(&mut conn, &insert).await;
-                let _ = db.close_db_connection(conn).await;
-            }
-        }
+        // Java :81-84: delete + insert as one transaction on the DbUpdater.
+        let mut transaction = crate::db::db_transaction::DbTransaction::new();
+        transaction.add(Box::new(crate::db::delete::db_team_setups_delete_parameter::DbTeamSetupsDeleteParameter::new(
+            setup.team_id.clone(), setup.name.clone())));
+        transaction.add(Box::new(crate::db::insert::db_team_setups_insert_parameter::DbTeamSetupsInsertParameter::new(
+            setup.team_id.clone(), setup.name.clone(), &setup.get_player_numbers(), &setup.get_coordinates())));
+        self.db_connection_manager.lock().unwrap().queue_transaction(transaction);
     }
 
     /// Java: `UtilServerSetup.deleteTeamSetup(gameState, name)` (:90-113): the setup is deleted
@@ -1250,14 +1245,11 @@ impl ServerCommandHandlerFactory {
         let Some(team_id) = self.setup_team_id(game_id) else { return };
         if let Some(name) = setup_name.filter(|n| !n.is_empty()) {
             self.team_setup_cache.remove(&team_id, name);
-            let db = self.db_connection_manager.lock().unwrap().clone();
-            if db.pool_ready() {
-                if let Ok(mut conn) = db.open_db_connection().await {
-                    let _ = crate::db::delete::db_team_setups_delete::DbTeamSetupsDelete::new()
-                        .execute(&mut conn, &team_id, name).await;
-                    let _ = db.close_db_connection(conn).await;
-                }
-            }
+            // Java :99-101: the delete as a transaction on the DbUpdater.
+            let mut transaction = crate::db::db_transaction::DbTransaction::new();
+            transaction.add(Box::new(crate::db::delete::db_team_setups_delete_parameter::DbTeamSetupsDeleteParameter::new(
+                team_id.clone(), name.to_string())));
+            self.db_connection_manager.lock().unwrap().queue_transaction(transaction);
         }
         let names = self.team_setup_cache.names_for_team(&team_id);
         let json = ffb_protocol::commands::server_command_team_setup_list::ServerCommandTeamSetupList::new(names)

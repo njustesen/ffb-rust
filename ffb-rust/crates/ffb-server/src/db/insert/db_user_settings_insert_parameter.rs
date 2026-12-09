@@ -3,6 +3,7 @@ use mysql_async::{prelude::Queryable, Conn, Error as DbError};
 
 use super::db_user_settings_insert::SQL;
 
+#[derive(Clone)]
 pub struct DbUserSettingsInsertParameter {
     coach: String,
     setting_name: String,
@@ -58,3 +59,6 @@ mod tests {
         assert_eq!(p.get_updated_rows(), 0);
     }
 }
+
+// IDbUpdateParameter (Java DefaultDbUpdateParameter.executeUpdate :14-16) over execute().
+crate::impl_db_update_parameter!(DbUserSettingsInsertParameter);

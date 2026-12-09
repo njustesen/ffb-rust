@@ -3,8 +3,10 @@ use std::sync::{Arc, Mutex};
 use ffb_model::enums::NetCommandId;
 use ffb_protocol::commands::client_command_user_settings::ClientCommandUserSettings;
 use crate::db::db_connection_manager::DbConnectionManager;
-use crate::db::delete::db_user_settings_delete::DbUserSettingsDelete;
+use crate::db::db_transaction::DbTransaction;
+use crate::db::delete::db_user_settings_delete_parameter::DbUserSettingsDeleteParameter;
 use crate::db::insert::db_user_settings_insert_parameter::DbUserSettingsInsertParameter;
+use crate::db::insert::db_user_settings_insert_parameter_list::DbUserSettingsInsertParameterList;
 use crate::model::received_command::SessionId;
 use crate::net::session_manager::SessionManager;
 
@@ -59,10 +61,8 @@ impl ServerCommandHandlerUserSettings {
     /// return true;
     /// ```
     ///
-    /// Java enqueues the delete+insert pair as one `DbTransaction` on an async `DbUpdater`
-    /// worker thread; here the same delete-then-inserts pair is run inline against a
-    /// connection checked out from the shared `DbConnectionManager` pool (commit happens
-    /// via `close_db_connection`, matching `DbTransaction`'s single-commit semantics).
+    /// The delete and the inserts are one transaction on the DbUpdater: a failed insert rolls
+    /// the delete back too (DbTransaction.executeUpdate :47-78).
     pub async fn handle_command(
         &self,
         session_id: SessionId,
@@ -75,31 +75,25 @@ impl ServerCommandHandlerUserSettings {
 
         if let Some(coach) = coach {
             if !coach.is_empty() {
-                let mut parameters: Vec<DbUserSettingsInsertParameter> = Self::canonical_settings(user_settings_command)
-                    .into_iter()
-                    .map(|(name, value)| DbUserSettingsInsertParameter::new(coach.clone(), name, value))
-                    .collect();
-
-                // `DbConnectionManager` is cloned out from behind the `std::sync::Mutex`
-                // before any `.await` (see that struct's own `Clone` doc comment, and
-                // `ServerCommandHandlerDeleteGame::handle_command` for the same pattern) so
-                // this handler's future stays `Send` — required now that it's reachable from
-                // `ServerCommandHandlerFactory::handle_command`, which runs inside
-                // `tokio::spawn(dispatch_loop(...))`.
-                let manager = self.db_connection_manager.lock().unwrap().clone();
-                if manager.pool_ready() {
-                    if let Ok(mut conn) = manager.open_db_connection().await {
-                        let _ = DbUserSettingsDelete::new().execute(&mut conn, &coach).await;
-                        for parameter in &mut parameters {
-                            let _ = parameter.execute(&mut conn).await;
-                        }
-                        let _ = manager.close_db_connection(conn).await;
-                    }
-                }
+                let transaction = Self::settings_transaction(&coach, user_settings_command);
+                self.db_connection_manager.lock().unwrap().queue_transaction(transaction);
             }
         }
 
         true
+    }
+
+    /// The transaction Java builds (:33-41): the coach's settings deleted, then one insert per
+    /// setting.
+    pub fn settings_transaction(coach: &str, user_settings_command: &ClientCommandUserSettings) -> DbTransaction {
+        let mut transaction = DbTransaction::new();
+        transaction.add(Box::new(DbUserSettingsDeleteParameter::new(coach.to_string())));
+        let mut insert_parameter_list = DbUserSettingsInsertParameterList::new();
+        for (name, value) in Self::canonical_settings(user_settings_command) {
+            insert_parameter_list.add_parameter(DbUserSettingsInsertParameter::new(coach.to_string(), name, value));
+        }
+        transaction.add_list(&insert_parameter_list);
+        transaction
     }
 }
 
@@ -127,6 +121,19 @@ mod tests {
         command.settings.insert("no.such.setting".into(), "x".into());
         assert_eq!(ServerCommandHandlerUserSettings::canonical_settings(&command),
             vec![(key.to_string(), "on".to_string())]);
+    }
+
+    /// Java handleCommand (:33-41): one transaction, the coach's delete first, then one insert
+    /// per (known) setting.
+    #[test]
+    fn the_settings_transaction_is_the_delete_then_one_insert_per_setting() {
+        use ffb_model::model::common_property::CommonProperty;
+        let mut command = ClientCommandUserSettings::new();
+        command.settings.insert(CommonProperty::SETTING_SOUND_MODE.get_key().to_string(), "on".into());
+        command.settings.insert(CommonProperty::SETTING_PLAYER_MARKING_TYPE.get_key().to_string(), "auto".into());
+        command.settings.insert("no.such.setting".into(), "x".into());
+        assert_eq!(ServerCommandHandlerUserSettings::settings_transaction("Kalimar", &command).size(), 3);
+        assert_eq!(ServerCommandHandlerUserSettings::settings_transaction("Kalimar", &ClientCommandUserSettings::new()).size(), 1);
     }
 
     #[tokio::test]

@@ -56,6 +56,10 @@ impl FantasyFootballServer {
         game_cache.set_debug_log(debug_log.clone());
         let mut db_connection_manager = Self::build_db_connection_manager(&properties);
         db_connection_manager.set_debug_log(debug_log.clone());
+        // Java `start()` (:187): `fDbUpdater = new DbUpdater(this)`; its thread starts in `run`.
+        if db_connection_manager.pool_ready() {
+            db_connection_manager.db_updater = Some(Arc::new(crate::db_updater::DbUpdater::new()));
+        }
         Self {
             game_cache: Arc::new(Mutex::new(game_cache)),
             session_manager: Arc::new(Mutex::new(SessionManager::new())),
@@ -186,6 +190,20 @@ impl FantasyFootballServer {
     /// variable overriding (`util/server_setting.rs`).
     pub async fn run(self, addr: SocketAddr) {
         use ffb_engine::i_server_property::IServerProperty as P;
+        // Java `start()` (:180-189): the update factory prepares its connection, then the
+        // DbUpdater's thread runs the queued transactions on it.
+        let manager = self.db_connection_manager.lock().unwrap().clone();
+        if let Some(updater) = manager.db_updater.clone() {
+            tokio::spawn(async move {
+                let mut update_factory = crate::db::db_update_factory::DbUpdateFactory::new(manager);
+                if let Err(e) = update_factory.prepare_statements().await {
+                    // Java's start fails on the SQLException; here the factory opens its
+                    // connection again on the first transaction (`DbUpdateFactory::connection`).
+                    log::error!("DbUpdateFactory.prepareStatements: {e}");
+                }
+                updater.run(&mut update_factory).await;
+            });
+        }
         let server_comms = Arc::new(ServerCommunication::new(
             Arc::clone(&self.game_cache),
             Arc::clone(&self.session_manager),
@@ -446,7 +464,7 @@ async fn admin_get_handler(
     };
     let save_replay = |game_id| spawn_save_replay(game_id, &state.game_cache, &state.db, &state.backup_dir, &state.backup_extension);
     if let Some(game_id) = apply_admin_effects(effects, &state.game_cache, &state.session_manager, &state.dispatch_tx,
-        save_replay, state.debug_log.as_deref()) {
+        save_replay, state.debug_log.as_deref(), &state.db) {
         // Java handleSchedule: `latch.await()`, then `addValueElement(GAME_ID, gameIdHolder.get())`.
         let id = game_id.await.unwrap_or(0);
         xml = xml.replacen("<status>", &format!("<gameId>{id}</gameId><status>"), 1);
@@ -897,6 +915,7 @@ fn apply_admin_effects(
     dispatch_tx: &tokio::sync::mpsc::UnboundedSender<crate::model::received_command::ReceivedCommand>,
     save_replay: impl Fn(i64),
     debug_log: Option<&crate::debug_log::DebugLog>,
+    db: &Mutex<DbConnectionManager>,
 ) -> Option<tokio::sync::oneshot::Receiver<i64>> {
     use crate::admin::admin_servlet::AdminEffect;
     let mut wait = None;
@@ -937,10 +956,19 @@ fn apply_admin_effects(
                 }
             }
             // Java `new Thread(() -> getServer().stop(0)).start()`: the answer goes out first.
+            // `stop` (:397-400) shuts the DbUpdater down, executing what is still queued.
             AdminEffect::Shutdown => {
-                tokio::spawn(async {
+                let manager = db.lock().unwrap().clone();
+                tokio::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                     log::warn!("admin shutdown");
+                    if let Some(updater) = manager.db_updater.clone() {
+                        let debug_log = manager.debug_log.clone();
+                        updater.shutdown(&mut crate::db::db_update_factory::DbUpdateFactory::new(manager)).await;
+                        if let Some(log) = debug_log {
+                            log.log_with_out_game_id(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, "DbUpdater shut down.");
+                        }
+                    }
                     std::process::exit(0);
                 });
             }
@@ -1064,7 +1092,7 @@ mod tests {
             AdminEffect::AdminMessage(vec!["down soon".into()]),
             AdminEffect::SaveReplay(42),
             AdminEffect::SetLogLevel(5),
-        ], &gc, &sm, &tx, |id| saved.set(id), Some(&debug_log));
+        ], &gc, &sm, &tx, |id| saved.set(id), Some(&debug_log), &Mutex::new(DbConnectionManager::new()));
         assert_eq!(saved.get(), 42);
         assert_eq!(debug_log.get_log_level(), 5);
         let _ = std::fs::remove_dir_all(&log_dir);
