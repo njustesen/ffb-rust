@@ -20,6 +20,8 @@ import com.fumbbl.ffb.client.ClientParameters;
  *   -home                 If present, create the game; otherwise join existing
  *   -mcts-budget &lt;N&gt;     Enable MCTS with N rollout iterations per activation
  *   -nosound              Play no sound (the sound setting reads "off")
+ *   -gameId      &lt;id&gt;    Join the game with this id (resume, or the game to spectate)
+ *   -spectator            Join as a spectator instead of a player
  */
 public class AiMain {
 
@@ -33,6 +35,8 @@ public class AiMain {
         String teamId = null;
         String teamName = null;
         int mctsBudget = 0;
+        String gameId = null;
+        boolean spectator = false;
 
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
@@ -66,6 +70,12 @@ public class AiMain {
                 case "-nosound":
                     AiClient.setMuted(true);
                     break;
+                case "-gameId":
+                    gameId = args[++i];
+                    break;
+                case "-spectator":
+                    spectator = true;
+                    break;
                 default:
                     System.err.println("Unknown argument: " + args[i]);
                     break;
@@ -74,11 +84,17 @@ public class AiMain {
 
         // Build client args; include team if provided so LoginLogicModule includes it in the join.
         java.util.List<String> clientArgList = new java.util.ArrayList<>(java.util.Arrays.asList(
-            "-player",
+            spectator ? "-spectator" : "-player",
             "-coach", coach,
             "-server", server,
             "-port", String.valueOf(port)
         ));
+        if (gameId != null) {
+            // A game by its id: a resumed game (the server loads it from its database) or the
+            // game a spectator watches.
+            clientArgList.add("-gameId");
+            clientArgList.add(gameId);
+        }
         if (teamId != null) {
             clientArgList.add("-teamId");
             clientArgList.add(teamId);

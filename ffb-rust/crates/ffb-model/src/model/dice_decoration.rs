@@ -12,7 +12,14 @@ pub struct DiceDecoration {
 
 impl DiceDecoration {
     pub fn new(coordinate: FieldCoordinate, nr_of_dice: i32, block_kind: BlockKind) -> Self {
-        DiceDecoration { coordinate: Some(coordinate), nr_of_dice, block_kind: Some(block_kind) }
+        Self::with_kind(coordinate, nr_of_dice, Some(block_kind))
+    }
+
+    /// Java `new DiceDecoration(coordinate, nrOfDice, blockKind)` with a nullable kind:
+    /// ServerUtilBlock.addDiceDecorations (:99-104) sets VOMIT or CHAINSAW and leaves an
+    /// ordinary block's kind null.
+    pub fn with_kind(coordinate: FieldCoordinate, nr_of_dice: i32, block_kind: Option<BlockKind>) -> Self {
+        DiceDecoration { coordinate: Some(coordinate), nr_of_dice, block_kind }
     }
 
     pub fn get_coordinate(&self) -> Option<&FieldCoordinate> { self.coordinate.as_ref() }

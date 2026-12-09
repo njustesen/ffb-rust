@@ -373,6 +373,23 @@ when every step up to the stop agrees, like JD-002's mirrored exception. The gat
 
 ---
 
+# Server defects
+
+Defects of the stock Java **server** (outside the engine, so no `Game::defect_fixes` flag): ported
+1:1, recorded with the run that shows them on the unmodified Java server.
+
+## SD-001 — standalone init-db makes `ffb_games_serialized.serialized` a BLOB, too small for a game
+
+| | |
+|---|---|
+| **Where** | `ffb-server/.../db/DbInitializer.java:157` `serialized BLOB` (64 KiB), whatever the dialect; `GameState.toJsonValue()` (:469-513) serializes the whole game log, every `serverModelSync` of the game. |
+| **Surfaces as** | From mid second half the serialized-game update fails, `MysqlDataTruncation: Data too long for column 'serialized'` and the `*** DbTransaction Content ***` header in the log, and the transaction rolls back -- the games-info update with it. The game plays on; the database keeps the state of the last save that fitted. |
+| **Effect** | A standalone server restarted late in a game resumes it from an older save (or, at the end, never records it as finished). FUMBBL's own schema is not in the repo; the standalone one is what the Java tree ships. |
+| **Found on** | 2026-12-09 (R5.10), the unmodified Java server (`ffb-server.zip` of the in-repo build) on MariaDB 11.4 with its own init-db: AiMain v AiMain, Amazons v Chaos; the last save fitted at half 2 turn 2 (64,707 bytes), 24 failing updates after. The Rust server on the same database and init-db fails the same way (last save half 2 turn 5, 63,914 bytes): its log JSON is 1.55 MB of 1.62 MB (993 model syncs). |
+| **Rust** | Ported: `db_initializer.rs` writes `BLOB`, and the failure is logged and rolled back as Java's DbTransaction does. |
+
+---
+
 # Parity quirks
 
 Not defects: Java does something the rules allow, but in a way that makes it hard to compare against.

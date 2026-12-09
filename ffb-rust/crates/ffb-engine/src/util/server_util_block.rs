@@ -97,6 +97,9 @@ impl ServerUtilBlock {
                 };
 
                 // Determine block kind for each target
+                // Java :99-104: `BlockKind blockKind = null`, VOMIT for a putrid block, CHAINSAW for
+                // kicking a downed player; an ordinary block's decoration carries no kind (the
+                // client gets no `blockKind`). BLOCK below only selects the dice-count path.
                 let block_kind = if player_action.map(|a| a.is_putrid_block()).unwrap_or(false) {
                     BlockKind::VOMIT
                 } else if kicks_downed {
@@ -104,6 +107,7 @@ impl ServerUtilBlock {
                 } else {
                     BlockKind::BLOCK
                 };
+                let decoration_kind = (block_kind != BlockKind::BLOCK).then_some(block_kind);
 
                 // Attacker base strength (used for every target decoration).
                 let attacker_base_str = acting_player_id.as_deref()
@@ -136,7 +140,7 @@ impl ServerUtilBlock {
                         } else {
                             0
                         };
-                        game.field_model.add_dice_decoration(DiceDecoration::new(target_coord, nr_of_dice, block_kind));
+                        game.field_model.add_dice_decoration(DiceDecoration::with_kind(target_coord, nr_of_dice, decoration_kind));
                     }
                 }
                 for target_id in &same_team_ids {
@@ -151,7 +155,7 @@ impl ServerUtilBlock {
                             game, target_coord, def_base_str, coord,
                         );
                         let nr_of_dice = Self::find_nr_of_block_dice(att_str, def_str, true, is_multi_block, game.rules, false);
-                        game.field_model.add_dice_decoration(DiceDecoration::new(target_coord, nr_of_dice, BlockKind::BLOCK));
+                        game.field_model.add_dice_decoration(DiceDecoration::with_kind(target_coord, nr_of_dice, None));
                     }
                 }
             }
@@ -433,10 +437,8 @@ impl ServerUtilBlock {
         nr_of_dice: i32,
         block_kind: Option<BlockKind>,
     ) {
-        let kind = block_kind.unwrap_or(BlockKind::BLOCK);
-        game.field_model.add_dice_decoration(
-            DiceDecoration::new(coord, nr_of_dice, kind),
-        );
+        // Java's decoration keeps a null kind as null (:119).
+        game.field_model.add_dice_decoration(DiceDecoration::with_kind(coord, nr_of_dice, block_kind));
     }
 }
 
@@ -641,7 +643,8 @@ mod tests {
         assert_eq!(decorations.len(), 1);
         assert_eq!(decorations[0].nr_of_dice, 2);
         assert_eq!(decorations[0].coordinate, Some(coord));
-        assert_eq!(decorations[0].block_kind, Some(BlockKind::BLOCK));
+        // Java DiceDecoration keeps a null kind null (ServerUtilBlock :99, :119).
+        assert_eq!(decorations[0].block_kind, None);
     }
 
     #[test]
@@ -692,6 +695,10 @@ mod tests {
 
         assert_eq!(game.field_model.dice_decorations.len(), 1);
         assert_eq!(game.field_model.dice_decorations[0].nr_of_dice, 1);
+        // Java addDiceDecorations :99-104: an ordinary block's decoration has no kind (the
+        // client gets no `blockKind`; Java's harness hashes it as "-").
+        assert_eq!(game.field_model.dice_decorations[0].block_kind, None);
+        assert!(game.field_model.dice_decorations[0].to_json_value().get("blockKind").is_none());
     }
 
     #[test]

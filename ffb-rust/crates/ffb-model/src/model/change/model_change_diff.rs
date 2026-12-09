@@ -490,10 +490,20 @@ impl Differ {
     fn acting_player(&mut self, b: &Map<String, Value>, a: &Map<String, Value>) {
         let id_changed = get(b, "playerId") != get(a, "playerId");
         if id_changed {
-            // Java `setPlayerId` resets the acting player; every value is then set again.
+            // Java `setPlayerId` (:70-103) resets the acting player without notifying (move 0,
+            // no action, every flag false) and the client's `setPlayerId` does the same on
+            // ACTING_PLAYER_SET_PLAYER_ID; only a value away from that reset is set again.
             self.list.add(change("actingPlayerSetPlayerId", None, get(a, "playerId").clone()));
-            let empty = Map::new();
-            self.scalars("actingPlayer", &empty, a, ACTING_PLAYER_KEYS, None, &["playerId", "usedSkills", "skillsGrantedBy", "fumblerooskiePending", "playerStateOld"]);
+            let mut reset = Map::new();
+            for (key, _) in ACTING_PLAYER_KEYS.iter().filter(|(k, _)| a.contains_key(*k)) {
+                let default = match *key {
+                    "currentMove" => Value::from(0),
+                    "playerAction" => Value::Null,
+                    _ => Value::Bool(false),
+                };
+                reset.insert((*key).to_string(), default);
+            }
+            self.scalars("actingPlayer", &reset, a, ACTING_PLAYER_KEYS, None, &["playerId", "usedSkills", "skillsGrantedBy", "fumblerooskiePending", "playerStateOld"]);
         } else {
             self.scalars("actingPlayer", b, a, ACTING_PLAYER_KEYS, None, &["playerId", "usedSkills", "skillsGrantedBy", "playerStateOld"]);
         }
@@ -909,6 +919,24 @@ mod tests {
         let list = diff(&before, &after).unwrap();
         assert!(list.iter().any(|c| c.change_id == ModelChangeId::GameSetTurnMode && c.value == TurnMode::Setup.name()));
         assert!(list.iter().any(|c| c.change_id == ModelChangeId::TurnDataSetTurnNr && c.get_key() == Some("away")));
+        self_check(&before, &after, &list).unwrap();
+    }
+
+    /// Java ActingPlayer.setPlayerId (:70-103) resets the flags without notifying and notifies
+    /// only ACTING_PLAYER_SET_PLAYER_ID; the client resets the same way. A new acting player is
+    /// therefore sent as its id plus only the values away from that reset -- no `false` flags.
+    #[test]
+    fn a_new_acting_player_sends_only_values_away_from_the_reset() {
+        let before = game();
+        let mut after = before.clone();
+        after.acting_player.player_id = Some("h1".into());
+        after.acting_player.current_move = 2;
+        let list = diff(&before, &after).unwrap();
+        let ids: Vec<ModelChangeId> = list.iter().map(|c| c.change_id).collect();
+        assert!(ids.contains(&ModelChangeId::ActingPlayerSetPlayerId));
+        assert!(ids.contains(&ModelChangeId::ActingPlayerSetCurrentMove));
+        assert!(!ids.contains(&ModelChangeId::ActingPlayerSetSufferingBloodLust), "{ids:?}");
+        assert!(!ids.contains(&ModelChangeId::ActingPlayerSetHasPassed), "{ids:?}");
         self_check(&before, &after, &list).unwrap();
     }
 

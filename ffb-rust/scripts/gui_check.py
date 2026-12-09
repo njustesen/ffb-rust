@@ -139,8 +139,194 @@ def count(path, pattern):
         return sum(1 for line in f if rx.search(line))
 
 
+def game_id_in(log):
+    """The id of the game the server is running (its first `game N:` line with N > 0), or None."""
+    if not os.path.exists(log):
+        return None
+    with open(log, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            m = re.search(r'\bgame (\d+):', line)
+            if m and int(m.group(1)) > 0:
+                return int(m.group(1))
+    return None
+
+
+def start_client(args, tag, coach, extra, log_name=None):
+    """A headless AiMain client (muted unless --sound); returns (process, out, err)."""
+    name = log_name or coach
+    out = open(os.path.join(args.out, f'{tag}_{name}.log'), 'w')
+    err = open(os.path.join(args.out, f'{tag}_{name}.err'), 'w')
+    cmd = ['java', '-cp', args.jar, 'com.fumbbl.ffb.ai.AiMain', '-coach', coach, '-password', 'test',
+           '-server', 'localhost', '-port', str(PORT)] + extra
+    # User rule 2026-12-09: no sound unless a video is being recorded (--sound).
+    if not args.sound:
+        cmd.append('-nosound')
+    return subprocess.Popen(cmd, stdout=out, stderr=err), out, err
+
+
+def start_server(args, log, env):
+    server_err = open(log, 'w')
+    server = subprocess.Popen([args.exe, f'127.0.0.1:{PORT}', '-override', args.override], cwd=SERVER_ROOT,
+                              stderr=server_err, stdout=subprocess.DEVNULL, env=env)
+    deadline = time.time() + 60
+    while time.time() < deadline and count(log, 'listening') == 0:
+        time.sleep(0.5)
+    return server, server_err
+
+
+def admin_response(challenge_hex, password_md5_hex):
+    """Java PasswordChallenge.createResponse (:86-96): md5(opad + md5(ipad + challenge)) with the
+    md5 of the password as the key (0x5c / 0x36 pads), hex."""
+    import hashlib
+    key = bytes.fromhex(password_md5_hex)
+    challenge = bytes.fromhex(challenge_hex)
+    opad = bytes(b ^ 0x5c for b in key)
+    ipad = bytes(b ^ 0x36 for b in key)
+    return hashlib.md5(opad + hashlib.md5(ipad + challenge).digest()).hexdigest()
+
+
+def admin_get(command, params=None):
+    """One admin servlet command (`/admin/<command>`) after a fresh challenge; returns the XML."""
+    import urllib.parse
+    import urllib.request
+    base = f'http://127.0.0.1:{PORT}/admin/'
+    with urllib.request.urlopen(base + 'challenge', timeout=10) as r:
+        challenge = re.search(r'<challenge>([0-9a-fA-F]+)</challenge>', r.read().decode()).group(1)
+    password_md5 = ADMIN_PASSWORD_MD5
+    query = urllib.parse.urlencode({'response': admin_response(challenge, password_md5), **(params or {})})
+    with urllib.request.urlopen(f'{base}{command}?{query}', timeout=10) as r:
+        return r.read().decode()
+
+
+# The shipped server.ini's admin.password (md5 of "admin").
+ADMIN_PASSWORD_MD5 = '21232f297a57a5a743894a0e4a801fc3'
+
+
+def port_open(port):
+    import socket
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(('127.0.0.1', port)) == 0
+
+
+def wait_for(predicate, seconds):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(1)
+    return False
+
+
+def stop(clients):
+    for proc, out, err in clients:
+        proc.kill()
+        proc.wait()
+        out.close()
+        err.close()
+
+
+def play_scenario(n, home, away, args):
+    """FINISH_BACKLOG R5.10 (b): one game with a scenario on top.
+    spectator -- a third client (LordCrunchy) joins the running game by id as a spectator and
+                 follows it to the end (its log reaches the SPECTATE state, no client exception);
+    resume    -- (needs --override naming a database) 90 s into the game the server and both
+                 clients are killed; a new server on the same database and the two clients
+                 rejoining by game id must finish the game (the server loads it from the DB);
+    admin     -- 20 s into the game the admin servlet (challenge-response, the shipped
+                 admin.password) lists the active games, which must name this one, and sends an
+                 admin message, which must reach both coaches' sessions."""
+    tag = f'game{n:02d}_{args.scenario}'
+    env = dict(os.environ, RUST_LOG='info,ffb_server=debug')
+    logs = [os.path.join(args.out, f'{tag}_server.log')]
+    server, server_err = start_server(args, logs[0], env)
+    clients = [start_client(args, tag, 'Kalimar', ['-teamId', home[0], '-teamName', home[1], '-home'])]
+    time.sleep(1)
+    clients.append(start_client(args, tag, 'BattleLore', ['-teamId', away[0], '-teamName', away[1]]))
+    client_logs = ['Kalimar', 'BattleLore']
+    start = time.time()
+    game_id = None
+    if wait_for(lambda: game_id_in(logs[0]) is not None and count(logs[0], r'KickoffResult|kickoff') > 0, 180):
+        game_id = game_id_in(logs[0])
+    extra = {'game_id': game_id}
+    if game_id is not None and args.scenario == 'admin':
+        time.sleep(20)
+        try:
+            listing = admin_get('list', {'status': 'active'})
+            # AdminListEntry.addToXml (:191): `<game id="N" ...>` per listed game.
+            extra['admin_lists_game'] = re.search(rf'<game[^>]*\bid="{game_id}"', listing) is not None
+            admin_get('message', {'message': 'gui_check admin message'})
+            extra['admin_error'] = ''
+        except Exception as e:  # noqa: BLE001 -- the verdict names it
+            extra['admin_lists_game'] = False
+            extra['admin_error'] = str(e)[:80]
+    if game_id is not None and args.scenario == 'spectator':
+        clients.append(start_client(args, tag, 'LordCrunchy', ['-spectator', '-gameId', str(game_id)]))
+        client_logs.append('LordCrunchy')
+    if game_id is not None and args.scenario == 'resume':
+        time.sleep(90)
+        stop(clients)
+        server.kill()
+        server.wait()
+        server_err.close()
+        extra['killed_after_s'] = round(time.time() - start)
+        time.sleep(3)  # the DbUpdater's last transactions are in the database before the kill
+        logs.append(os.path.join(args.out, f'{tag}_server2.log'))
+        server, server_err = start_server(args, logs[1], env)
+        clients = [start_client(args, tag, 'Kalimar', ['-gameId', str(game_id)], 'Kalimar2')]
+        time.sleep(1)
+        clients.append(start_client(args, tag, 'BattleLore', ['-gameId', str(game_id)], 'BattleLore2'))
+        client_logs += ['Kalimar2', 'BattleLore2']
+    finished = False
+    while time.time() - start < args.timeout:
+        time.sleep(2)
+        if count(logs[-1], 'GAME FINISHED') > 0 or server.poll() is not None:
+            finished = count(logs[-1], 'GAME FINISHED') > 0
+            time.sleep(3)
+            break
+    stop(clients)
+    server.kill()
+    server.wait()
+    server_err.close()
+    client_exceptions = sum(count(os.path.join(args.out, f'{tag}_{c}.err'), r'Exception') for c in client_logs)
+    total = lambda pattern: sum(count(log, pattern) for log in logs)
+    result = {
+        'game': tag, 'home': home[0], 'away': away[0], 'finished': finished,
+        'seconds': round(time.time() - start), **extra,
+        'panics': total(r'panicked|engine panicked'),
+        'client_exceptions': client_exceptions,
+        'undecoded': total(r'decode error|undecodable'),
+        'missing_dialogs': total(r'P2 worklist'),
+    }
+    for log in logs:
+        for k, v in ignored_commands(log).items():
+            result[k] = result.get(k, 0) + v
+    ok = game_id is not None
+    if args.scenario == 'spectator':
+        spectator_log = os.path.join(args.out, f'{tag}_LordCrunchy.log')
+        result['spectator_saw_game'] = count(spectator_log, r'(?i)state=spectate') > 0
+        # A spectator sends no game command: the server must not have logged one from it.
+        result['spectator_commands'] = count(logs[0], r'from session 3, neither coach')
+        ok = ok and result['spectator_saw_game'] and result['spectator_commands'] == 0
+    if args.scenario == 'admin':
+        # The admin message goes to every session (ServerCommunication.sendAdminMessage).
+        result['admin_message_sent'] = count(logs[0], r'-> \{.*gui_check admin message')
+        ok = ok and extra.get('admin_lists_game') and result['admin_message_sent'] >= 2
+    if args.scenario == 'resume':
+        # The second server knows the game only from the database, and the rejoining clients
+        # carry no team (they cannot start a new game), so play under the same id there is a resume.
+        result['resumed_from_db'] = count(logs[-1], rf'\bgame {game_id}:') > 0
+        ok = ok and result['resumed_from_db']
+    result['pass'] = (ok and finished and result['panics'] == 0 and client_exceptions == 0
+                      and result['undecoded'] == 0 and result['missing_dialogs'] == 0
+                      and result['ignored_commands'] == 0)
+    return result
+
+
 def play(n, home, away, args):
     """One game; returns the verdict dict."""
+    if args.scenario:
+        return play_scenario(n, home, away, args)
     tag = f'game{n:02d}'
     log = os.path.join(args.out, f'{tag}_server.log')
     env = dict(os.environ, RUST_LOG='info,ffb_server=debug')
@@ -154,12 +340,23 @@ def play(n, home, away, args):
         env['FFB_BOT'] = f'{home[0]}:{first},{away[0]}:{second}'
         env['FFB_BOT_GAME'] = 'BotGame'
         env.setdefault('FFB_BOT_DELAY_MS', '0')
-    with open(log, 'w') as server_err:
-        server = subprocess.Popen([args.exe, f'127.0.0.1:{PORT}', '-override', LOCAL_OVERRIDE], cwd=SERVER_ROOT, stderr=server_err,
-                                  stdout=subprocess.DEVNULL, env=env)
-    deadline = time.time() + 60
-    while time.time() < deadline and count(log, 'listening') == 0:
-        time.sleep(0.5)
+    if args.java_server:
+        # R5.10: the unmodified Java server (its standalone zip, extracted to --java-server with a
+        # root/ holding teams, rosters, setups, server.ini and the override) for the comparison.
+        root = os.path.join(args.java_server, 'root')
+        cp = os.path.join(args.java_server, 'FantasyFootballServer.jar') + os.pathsep + os.path.join(args.java_server, 'lib', '*')
+        with open(log, 'w') as server_err:
+            server = subprocess.Popen(['java', '-cp', cp, 'com.fumbbl.ffb.server.FantasyFootballServer', 'standalone',
+                                       '-inifile', 'server.ini', '-override', args.override],
+                                      cwd=root, stderr=server_err, stdout=server_err)
+        wait_for(lambda: port_open(PORT), 60)
+    else:
+        with open(log, 'w') as server_err:
+            server = subprocess.Popen([args.exe, f'127.0.0.1:{PORT}', '-override', args.override], cwd=SERVER_ROOT, stderr=server_err,
+                                      stdout=subprocess.DEVNULL, env=env)
+        deadline = time.time() + 60
+        while time.time() < deadline and count(log, 'listening') == 0:
+            time.sleep(0.5)
     clients = []
     coaches = (('Kalimar', home, ['-home']), ('BattleLore', away, []))
     for coach, (team_id, team_name), extra in () if args.bots else coaches[:1] if args.bot else coaches:
@@ -174,10 +371,13 @@ def play(n, home, away, args):
         time.sleep(1)
     start = time.time()
     finished = False
+    # The Java server writes no GAME FINISHED line: the home client's [GAME_RESULT] marks the end.
+    home_log = os.path.join(args.out, f'{tag}_Kalimar.log')
+    done = lambda: count(log, 'GAME FINISHED') > 0 or (args.java_server and count(home_log, r'\[GAME_RESULT\]') > 0)
     while time.time() - start < args.timeout:
         time.sleep(2)
-        if count(log, 'GAME FINISHED') > 0 or server.poll() is not None:
-            finished = count(log, 'GAME FINISHED') > 0
+        if done() or server.poll() is not None:
+            finished = done()
             time.sleep(3)  # let the end-of-game dialogs settle
             break
     for proc, out, err in clients:
@@ -223,6 +423,15 @@ def main():
                                                "for both (heuristic, random, model); no Java client")
     ap.add_argument('--bot', default='', help="seat the server's built-in agent as the away coach "
                                               "(heuristic, random); only the home Java client is started")
+    ap.add_argument('--override', default=LOCAL_OVERRIDE,
+                    help='the server override file (default: no DB, no debug log); a file naming a '
+                         'database runs the server on it (R5.10 resume)')
+    ap.add_argument('--java-server', default='',
+                    help="R5.10: run the unmodified Java server instead (the folder of its extracted "
+                         "standalone zip, with root/ = the server's working dir); needs --override with its DB")
+    ap.add_argument('--scenario', default='', choices=['', 'spectator', 'resume', 'admin'],
+                    help='R5.10 (b): a spectator joins by game id, or the server is restarted mid-game '
+                         'and the game resumed from the database (resume needs --override with a DB)')
     ap.add_argument('--sound', action='store_true',
                     help='play the clients\' sound (only when recording a video; muted by default)')
     ap.add_argument('--generate-setups', action='store_true',

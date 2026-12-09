@@ -136,6 +136,23 @@ public class AiDecisionEngine implements Runnable {
             return;
         }
 
+        // A spectator only watches: it answers no dialog and sends no command (the real client
+        // shows a spectator no dialog). It logs the result once the game ends.
+        if (client.getMode() == com.fumbbl.ffb.ClientMode.SPECTATOR) {
+            if (state != null && ClientStateId.SPECTATE != state.getId()) {
+                return;
+            }
+            if (lastLoggedStateId != ClientStateId.SPECTATE) {
+                lastLoggedStateId = ClientStateId.SPECTATE;
+                System.out.println("[AI-TICK] state=" + ClientStateId.SPECTATE + " (spectator)");
+                System.out.flush();
+            }
+            if (game.getFinished() != null) {
+                logGameResult(game);
+            }
+            return;
+        }
+
         // ── Dialog response ─────────────────────────────────────────────────────
         // Rule: if ANY dialog is active, skip the active-state handler to avoid
         // sending stale/conflicting commands while the server resolves the dialog.
