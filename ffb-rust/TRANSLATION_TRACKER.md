@@ -870,7 +870,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 
 | Java File | Rust Crate | Rust Target | Status | Driver |
 |-----------|-----------|-------------|--------|--------|
-| `report/IReport.java` | `ffb-model` | `src/report/i_report.rs` | ~ |  |
+| `report/IReport.java` | `ffb-model` | `src/report/i_report.rs` | ✓ |  |
 | `report/NoDiceReport.java` | `ffb-model` | `src/report/no_dice_report.rs` | ~ |  |
 | `report/ReportAlwaysHungryRoll.java` | `ffb-model` | `src/report/report_always_hungry_roll.rs` | ✓ |  |
 | `report/ReportAnimosityRoll.java` | `ffb-model` | `src/report/report_animosity_roll.rs` | ✓ |  |
@@ -908,7 +908,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `report/ReportKickoffResult.java` | `ffb-model` | `src/report/report_kickoff_result.rs` | ✓ |  |
 | `report/ReportKickoffScatter.java` | `ffb-model` | `src/report/report_kickoff_scatter.rs` | ✓ |  |
 | `report/ReportLeader.java` | `ffb-model` | `src/report/report_leader.rs` | ✓ |  |
-| `report/ReportList.java` | `ffb-model` | `src/report/report_list.rs` | ~ |  |
+| `report/ReportList.java` | `ffb-model` | `src/report/report_list.rs` | ✓ |  |
 | `report/ReportMasterChefRoll.java` | `ffb-model` | `src/report/report_master_chef_roll.rs` | ✓ |  |
 | `report/ReportMostValuablePlayers.java` | `ffb-model` | `src/report/report_most_valuable_players.rs` | ✓ |  |
 | `report/ReportPassBlock.java` | `ffb-model` | `src/report/report_pass_block.rs` | ✓ |  |
@@ -1565,7 +1565,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `xml/IXmlSerializable.java` | `ffb-model` | `src/xml/i_xml_serializable.rs` | ✓ |  |
 | `xml/IXmlWriteable.java` | `ffb-model` | `src/xml/i_xml_writeable.rs` | ✓ |  |
 | `xml/UtilXml.java` | `ffb-model` | `src/xml/util_xml.rs` | ✓ |  |
-| `xml/XmlHandler.java` | `ffb-model` | `src/xml/xml_handler.rs` | ~ |  |
+| `xml/XmlHandler.java` | `ffb-model` | `src/xml/xml_handler.rs` | ✓ |  |
 
 ## Module: ffb-server
 
@@ -1720,7 +1720,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/handler/ServerCommandHandlerFumbblGameChecked.java` | `ffb-server` | `src/handler/server_command_handler_fumbbl_game_checked.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerFumbblTeamLoaded.java` | `ffb-server` | `src/handler/server_command_handler_fumbbl_team_loaded.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerJoin.java` | `ffb-server` | `src/handler/server_command_handler_join.rs` | ✓ |  |
-| `server/handler/ServerCommandHandlerJoinApproved.java` | `ffb-server` | `src/handler/server_command_handler_join_approved.rs` | ~ |  |
+| `server/handler/ServerCommandHandlerJoinApproved.java` | `ffb-server` | `src/handler/server_command_handler_join_approved.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerJoinReplay.java` | `ffb-server` | `src/handler/server_command_handler_join_replay.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerLoadAutomaticPlayerMarkings.java` | `ffb-server` | `src/handler/server_command_handler_load_automatic_player_markings.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerPasswordChallenge.java` | `ffb-server` | `src/handler/server_command_handler_password_challenge.rs` | ✓ |  |
@@ -1730,17 +1730,17 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/handler/ServerCommandHandlerReplayLoaded.java` | `ffb-server` | `src/handler/server_command_handler_replay_loaded.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerReplayStatus.java` | `ffb-server` | `src/handler/server_command_handler_replay_status.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerRequestVersion.java` | `ffb-server` | `src/handler/server_command_handler_request_version.rs` | ✓ |  |
-| `server/handler/ServerCommandHandlerScheduleGame.java` | `ffb-server` | `src/handler/server_command_handler_schedule_game.rs` | ~ |  |
+| `server/handler/ServerCommandHandlerScheduleGame.java` | `ffb-server` | `src/handler/server_command_handler_schedule_game.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerSetMarker.java` | `ffb-server` | `src/handler/server_command_handler_set_marker.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerSetPreventSketching.java` | `ffb-server` | `src/handler/server_command_handler_set_prevent_sketching.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerSketchAddCoordinate.java` | `ffb-server` | `src/handler/server_command_handler_sketch_add_coordinate.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerSketchSetColor.java` | `ffb-server` | `src/handler/server_command_handler_sketch_set_color.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerSketchSetLabel.java` | `ffb-server` | `src/handler/server_command_handler_sketch_set_label.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerSocketClosed.java` | `ffb-server` | `src/handler/server_command_handler_socket_closed.rs` | ✓ |  |
-| `server/handler/ServerCommandHandlerTalk.java` | `ffb-server` | `src/handler/server_command_handler_talk.rs` | ~ |  |
+| `server/handler/ServerCommandHandlerTalk.java` | `ffb-server` | `src/handler/server_command_handler_talk.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerTransferControl.java` | `ffb-server` | `src/handler/server_command_handler_transfer_control.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerUpdatePlayerMarkings.java` | `ffb-server` | `src/handler/server_command_handler_update_player_markings.rs` | ✓ |  |
-| `server/handler/ServerCommandHandlerUploadGame.java` | `ffb-server` | `src/handler/server_command_handler_upload_game.rs` | ~ |  |
+| `server/handler/ServerCommandHandlerUploadGame.java` | `ffb-server` | `src/handler/server_command_handler_upload_game.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerUserSettings.java` | `ffb-server` | `src/handler/server_command_handler_user_settings.rs` | ✓ |  |
 | `server/handler/talk/CommandAdapter.java` | `ffb-server` | `src/handler/talk/command_adapter.rs` | ✓ |  |
 | `server/handler/talk/DecoratingCommandAdapter.java` | `ffb-server` | `src/handler/talk/decorating_command_adapter.rs` | ✓ |  |
