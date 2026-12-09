@@ -37,10 +37,13 @@ impl InjuryMechanicTrait for InjuryMechanic {
         //   && !dead_player.getPosition().getKeywords().contains(Keyword.BIG_GUY)
         //   && !dead_player.hasSkillProperty(preventRaiseFromDead)
         //   && !UtilCards.hasSkillToCancelProperty(dead_player, allowsRaisingLineman)
+        // `getPosition().getKeywords()` only: a position whose type is Big Guy but that carries
+        // no BIG_GUY keyword (the FUMBBL slann Kroxigor) is raised -- `is_big_guy` also counts
+        // the type (nurgle vs slann_fumbbl bb2025 seed 1116352).
         team_result.raised_dead == 0
             && attacker.is_some()
             && attacker.unwrap().has_skill_property(NamedProperties::ALLOWS_RAISING_LINEMAN)
-            && !dead_player.is_big_guy
+            && !dead_player.keywords.iter().any(|k| ffb_model::enums::Keyword::for_name(k) == ffb_model::enums::Keyword::BIG_GUY)
             && !dead_player.has_skill_property(NamedProperties::PREVENT_RAISE_FROM_DEAD)
             && !UtilCards::has_skill_to_cancel_property(dead_player, NamedProperties::ALLOWS_RAISING_LINEMAN)
     }
@@ -167,6 +170,26 @@ mod tests {
         let tr = empty_team_result();
         let dead = bare_player();
         assert!(!m.can_raise_infected_players(&team, &tr, None, &dead));
+    }
+
+    /// Java bb2025 InjuryMechanic.canRaiseInfectedPlayers (:36-43): the dead player's POSITION
+    /// KEYWORDS decide Big Guy. A Big Guy type without the keyword (FUMBBL slann Kroxigor) is
+    /// raised by a Nurgle's Rot attacker; the keyword blocks it.
+    #[test]
+    fn can_raise_infected_reads_the_big_guy_keyword_not_the_type() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let m = InjuryMechanic::new();
+        let team = empty_team(vec![]);
+        let tr = empty_team_result();
+        let mut attacker = bare_player();
+        attacker.starting_skills = vec![SkillWithValue::new(SkillId::NurglesRot)];
+        let mut kroxigor = bare_player();
+        kroxigor.is_big_guy = true;
+        kroxigor.player_type = ffb_model::enums::PlayerType::BigGuy;
+        assert!(m.can_raise_infected_players(&team, &tr, Some(&attacker), &kroxigor), "type only: raised");
+        kroxigor.keywords = vec!["Big Guy".into()];
+        assert!(!m.can_raise_infected_players(&team, &tr, Some(&attacker), &kroxigor), "keyword: not raised");
     }
 
     #[test]
