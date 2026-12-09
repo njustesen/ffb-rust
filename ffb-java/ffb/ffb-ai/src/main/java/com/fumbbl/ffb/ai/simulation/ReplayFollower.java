@@ -9,6 +9,7 @@ import com.fumbbl.ffb.ai.parity.ParityRunner;
 import com.fumbbl.ffb.dialog.DialogCoinChoiceParameter;
 import com.fumbbl.ffb.json.UtilJson;
 import com.fumbbl.ffb.model.Game;
+import com.fumbbl.ffb.model.Team;
 import com.fumbbl.ffb.model.change.ModelChange;
 import com.fumbbl.ffb.model.change.ModelChangeId;
 import com.fumbbl.ffb.net.NetCommandFactory;
@@ -54,6 +55,9 @@ import java.util.logging.Logger;
  */
 public final class ReplayFollower {
 
+    /** {@code --follow}: after the start, follow the replay (R6.1c / R6.1d, {@link ReplayFollow}). */
+    static boolean FOLLOW;
+
     private ReplayFollower() {
     }
 
@@ -68,6 +72,10 @@ public final class ReplayFollower {
         HeadlessFantasyFootballServer server = new HeadlessFantasyFootballServer();
         boolean failed = false;
         for (int i = 1; i < args.length; i++) {
+            if ("--follow".equals(args[i])) {
+                FOLLOW = true;
+                continue;
+            }
             File file = new File(args[i]);
             String id = file.getName().replaceFirst("\\.ffbr$", "");
             String verdict;
@@ -98,11 +106,28 @@ public final class ReplayFollower {
             }
         }
         Game game = FumbblReplayParser.startOfGame(endGame);
+        // startOfGame is the client replayer's start (ClientReplayer.createGame / addTeam); it keeps
+        // the end-of-game used-skill marks, which a client never reads. A server's game starts with
+        // none (the pregame syncs mark anything used before the kick-off), and the engine reads
+        // them: a Leader still marked used made Java's half start send playerMarkSkillUnused.
+        for (Team team : new Team[]{game.getTeamHome(), game.getTeamAway()}) {
+            for (com.fumbbl.ffb.model.Player<?> player : team.getPlayers()) {
+                for (com.fumbbl.ffb.model.skill.SkillUsageType type : com.fumbbl.ffb.model.skill.SkillUsageType.values()) {
+                    player.resetUsedSkills(type, game);
+                }
+            }
+        }
         NetCommandFactory factory = new NetCommandFactory(server);
 
         ServerCommandModelSync coinChoiceSync = null;
         int cut = -1;
-        for (int i = startIdx; i < commandArray.size() && coinChoiceSync == null; i++) {
+        String expected = null;
+        long expectedGameTime = 0;
+        JsonObject stateJson = null;
+        ReplayFollow follow = new ReplayFollow(server);
+        follow.outDir = outDir;
+        outDir.mkdirs();
+        for (int i = startIdx; i < commandArray.size(); i++) {
             JsonObject cmdObj = commandArray.get(i).asObject();
             String netCommandId = cmdObj.getString("netCommandId", "");
             if (!"serverModelSync".equals(netCommandId)) {
@@ -127,22 +152,31 @@ public final class ReplayFollower {
             }
             ServerCommandModelSync sync = decodeSync(game, factory, cmdObj, commandArray.get(i));
             if (sync == null) {
-                return "UNPARSABLE_SYNC " + i;
+                if (coinChoiceSync == null) {
+                    return "UNPARSABLE_SYNC " + i;
+                }
+                break; // the followed part ends before it
             }
-            if (opensCoinChoice(sync)) {
+            if (coinChoiceSync == null && opensCoinChoice(sync)) {
                 coinChoiceSync = sync;
                 cut = i;
+                // The GameState, loaded as a tape is loaded, from the game before this sync.
+                stateJson = new JsonObject();
+                stateJson.add("game", game.toJsonValue());
+                sync.getModelChanges().applyTo(game, FumbblReplayParser.IGNORE_PLAYER_MARKER);
+                expectedGameTime = game.getGameTime();
+                expected = FumbblReplayParser.canonicalGameJson(game);
             } else {
                 sync.getModelChanges().applyTo(game, FumbblReplayParser.IGNORE_PLAYER_MARKER);
+            }
+            if (coinChoiceSync != null) {
+                follow.addSync(sync);
             }
         }
         if (coinChoiceSync == null) {
             return "NO_KICKOFF";
         }
 
-        // The GameState, loaded as a tape is loaded.
-        JsonObject stateJson = new JsonObject();
-        stateJson.add("game", game.toJsonValue());
         GameState gameState = new GameState(server);
         gameState.initFrom(game.getRules(), stateJson);
         gameState.setStatus(GameStatus.ACTIVE);
@@ -151,7 +185,11 @@ public final class ReplayFollower {
         SequenceGeneratorFactory seqFactory = followed.getFactory(FactoryType.Factory.SEQUENCE_GENERATOR);
         ((Kickoff) seqFactory.forName(SequenceGenerator.Type.Kickoff.name()))
             .pushSequence(new Kickoff.SequenceParams(gameState, true));
+        // Started under the follower's eye: its first sync is the replay's coin-choice sync.
+        ReplayFollow.Attempt first = follow.begin();
         gameState.startNextStep();
+        HeadlessFantasyFootballServer.SYNC_LISTENER = null;
+        String startStop = first.stop;
 
         // The tape.
         outDir.mkdirs();
@@ -172,16 +210,20 @@ public final class ReplayFollower {
         write(new File(outDir, "commands.jsonl"), end + "\n");
 
         // The gate: the replay's game after the coin-choice sync.
-        coinChoiceSync.getModelChanges().applyTo(game, FumbblReplayParser.IGNORE_PLAYER_MARKER);
         // gameTime is the server's wall clock (UtilServerTimer.syncTime :33, now - started), not
         // game state: the replay's is FUMBBL's clock at that sync, the follower's today's.
         long gameTime = followed.getGameTime();
-        followed.setGameTime(game.getGameTime());
-        String expected = FumbblReplayParser.canonicalGameJson(game);
+        followed.setGameTime(expectedGameTime);
         String actual = FumbblReplayParser.canonicalGameJson(followed);
         followed.setGameTime(gameTime);
         if (expected.equals(actual)) {
-            return "EQUAL sync " + cut;
+            String verdict = "EQUAL sync " + cut;
+            if (FOLLOW) {
+                String followed_ = startStop != null ? "STOP start: " + startStop : follow.follow(gameState);
+                verdict += " | " + followed_ + " | decisions " + follow.decisions + " " + follow.chosen
+                    + " | " + follow.syncs.size() + " replay syncs";
+            }
+            return verdict;
         }
         write(new File(outDir, "replay_game.json"), expected);
         write(new File(outDir, "followed_game.json"), actual);

@@ -52,6 +52,9 @@ public class HeadlessFantasyFootballServer extends FantasyFootballServer {
     private final SessionManager sessionManager;
     private final Fortuna fortuna = new Fortuna();
 
+    /** R6.1c: when set, receives every model sync the server would send (the replay follower). */
+    public static volatile java.util.function.Consumer<com.fumbbl.ffb.net.commands.ServerCommandModelSync> SYNC_LISTENER;
+
     public HeadlessFantasyFootballServer() {
         super(ServerMode.STANDALONE, new Properties());
         // debugLog is lazily created on first getDebugLog() call
@@ -77,6 +80,12 @@ public class HeadlessFantasyFootballServer extends FantasyFootballServer {
                 // can be compared with Rust's. Nothing is sent: the stock method would only build a
                 // ServerCommandModelSync and call the two no-op send overloads above.
                 com.fumbbl.ffb.ai.parity.ReportSink.record(pReports);
+                // R6.1c: the replay follower compares every sync with the replay's.
+                java.util.function.Consumer<com.fumbbl.ffb.net.commands.ServerCommandModelSync> listener = SYNC_LISTENER;
+                if (listener != null) {
+                    listener.accept(new com.fumbbl.ffb.net.commands.ServerCommandModelSync(
+                        pModelChanges, pReports, pAnimation, pSound, pGameTime, pTurnTime));
+                }
                 // R5.1: the command the stock method builds (no generateCommandNr: the game's
                 // command counter is left alone), recorded when FFB_CAPTURE_SERVER_JSON is set.
                 if (com.fumbbl.ffb.ai.parity.ParityEnv.get("FFB_CAPTURE_SERVER_JSON") != null) {
