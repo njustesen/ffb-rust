@@ -125,6 +125,9 @@ pub enum Action {
     UseMultiBlockDiceReRoll { dice_indexes: Vec<usize> },
     /// Choose where to push the defender.
     PushTo { coord: FieldCoordinate },
+    /// A GUI coach's CLIENT_PUSHBACK as Java receives it: the Pushback names the player and the
+    /// square (already transformed for an away coach), and StepPushback pushes exactly that.
+    Pushback { player_id: String, coord: FieldCoordinate },
     /// Declare whether the attacker follows up.
     FollowUp { follow_up: bool },
     /// Move to one adjacent safe square after a block (HitAndRun skill). None = decline.

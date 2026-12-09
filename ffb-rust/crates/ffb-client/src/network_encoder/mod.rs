@@ -88,7 +88,7 @@ pub fn encode(action: Action, active_player_id: Option<&str>, active_player_acti
             }))
         }
 
-        Action::PushTo { coord } => {
+        Action::PushTo { coord } | Action::Pushback { coord, .. } => {
             Some(ClientCommand::ClientPushback(ClientPushback { pushback_square: coord }))
         }
 

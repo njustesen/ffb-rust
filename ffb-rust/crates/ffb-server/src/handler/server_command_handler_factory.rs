@@ -1815,9 +1815,15 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
             die_index: b.dice_index as usize,
             target_id: None,
         }),
-        AnyClientCommand::ClientPushback(p) => Ok(Action::PushTo {
-            coord: m(p.pushback.and_then(|p| p.coordinate).ok_or_else(|| missing("pushback"))?),
-        }),
+        // Java StepPushback :91-98: the Pushback (player and square, transformed for an away
+        // coach) is used as sent.
+        AnyClientCommand::ClientPushback(p) => {
+            let pushback = p.pushback.ok_or_else(|| missing("pushback"))?;
+            Ok(Action::Pushback {
+                player_id: pushback.player_id.clone().ok_or_else(|| missing("pushback.playerId"))?,
+                coord: m(pushback.coordinate.ok_or_else(|| missing("pushback.coordinate"))?),
+            })
+        }
         AnyClientCommand::ClientFollowupChoice(f) => Ok(Action::FollowUp { follow_up: f.choice_followup }),
 
         AnyClientCommand::ClientKickoff(k) => Ok(Action::KickBall {
@@ -2682,12 +2688,14 @@ mod tests {
         // Getting Even CLIENT_KEYWORD_SELECTION: the player and the chosen keywords by name.
         assert_eq!(d(serde_json::json!({"netCommandId": "clientKeywordSelection", "playerId": "p", "keywords": ["animal"]})),
             Action::KeywordSelection { player_id: "p".into(), keywords: vec!["Animal".into()] });
-        // StepPushback CLIENT_PUSHBACK: the chosen square, mirrored from the away coach's view.
+        // StepPushback CLIENT_PUSHBACK (:91-98): the Pushback as sent, player and square, the
+        // square mirrored from the away coach's view (Pushback.transform()).
         let square = ffb_model::types::FieldCoordinate::new(7, 8);
         let push = ffb_protocol::commands::client_command_pushback::ClientCommandPushback::with_pushback(
             ffb_model::model::Pushback::new("p", square)).to_json_value();
-        assert_eq!(d(push.clone()), Action::PushTo { coord: square });
-        assert_eq!(decode(push, TeamSide::Away).unwrap(), Action::PushTo { coord: square.transform() });
+        assert_eq!(d(push.clone()), Action::Pushback { player_id: "p".into(), coord: square });
+        assert_eq!(decode(push, TeamSide::Away).unwrap(),
+            Action::Pushback { player_id: "p".into(), coord: square.transform() });
         // StepKickoffResultRoll CLIENT_KICK_OFF_RESULT_CHOICE: the chosen result (required).
         assert_eq!(d(serde_json::json!({"netCommandId": "clientKickOffResultChoice", "kickoffResult": "Blitz"})),
             Action::KickOffResultChoice { result: ffb_model::enums::KickoffResult::Blitz });

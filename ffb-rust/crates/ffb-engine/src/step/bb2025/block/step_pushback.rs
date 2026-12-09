@@ -239,6 +239,12 @@ impl Step for StepPushback {
                     self.pushback_stack.push((pushed_id, *coord));
                 }
             }
+            Action::Pushback { player_id, coord } => {
+                // Java :91-98 CLIENT_PUSHBACK: the command's Pushback goes on the stack as sent
+                // (player and square); executeStep pushes that player there (FUMBBL replay tape
+                // 1887699 cmd 137: the client named another player and an unoffered square).
+                self.pushback_stack.push((player_id.clone(), *coord));
+            }
             _ => {}
         }
         self.execute_step(game, rng)
@@ -798,6 +804,22 @@ mod tests {
         step.handle_command(&Action::PushTo { coord }, &mut game, &mut GameRng::new(0));
         // stack should be drained after do_push path
         assert!(step.pushback_stack.is_empty());
+    }
+
+    /// Java StepPushback :91-98 pushes the command's Pushback (player and square) on the stack as
+    /// sent, and the doPush loop moves THAT player there - not the game's defender (FUMBBL replay
+    /// tape 1887699 cmd 137).
+    #[test]
+    fn a_gui_pushback_moves_the_player_it_names() {
+        let mut step = StepPushback::new();
+        let mut game = make_game();
+        game.defender_id = Some("def".into());
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(13, 9));
+        game.field_model.set_player_coordinate("other", FieldCoordinate::new(14, 8));
+        step.handle_command(&Action::Pushback { player_id: "other".into(), coord: FieldCoordinate::new(15, 8) },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(game.field_model.player_coordinate("other"), Some(FieldCoordinate::new(15, 8)));
+        assert_eq!(game.field_model.player_coordinate("def"), Some(FieldCoordinate::new(13, 9)));
     }
 
     // ── starting square → no adjacent free ── crowd push path ────────────────
