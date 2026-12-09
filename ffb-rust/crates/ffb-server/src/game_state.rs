@@ -61,6 +61,9 @@ pub struct GameState {
     /// Java's GameState DiceRoller test rolls (`/roll`) queued before the engine starts; they
     /// go into the engine's dice at the start.
     pub pre_engine_test_rolls: Vec<(String, Vec<i32>)>,
+    /// Java: the game's teams that are still `TeamSkeleton`s (FumbblRequestLoadTeam), by team id,
+    /// with their XML; ServerCommandHandlerFumbblGameChecked inflates them with the game's rules.
+    pub team_skeleton_xml: std::collections::HashMap<String, String>,
 }
 
 impl GameState {
@@ -78,6 +81,7 @@ impl GameState {
             end_game_handled: false,
             debug_log: None,
             pre_engine_test_rolls: Vec::new(),
+            team_skeleton_xml: std::collections::HashMap::new(),
         }
     }
 

@@ -82,8 +82,8 @@ impl ServerCommandHandlerAddLoadedTeam {
             }
         };
 
-        // Java: game.teamsAreSkeletons(); — no-op marker call in the Java model; the Rust
-        // `Game`/`Team` model has no skeleton/inflated distinction, so there is nothing to mark.
+        // Java: game.teamsAreSkeletons(); — a marker; the skeletons themselves are the
+        // GameState's `team_skeleton_xml` entries (below).
 
         // Java: Boolean homeTeam = command.getHomeTeam();
         //       if (homeTeam == null) homeTeam = (!StringTool.isProvided(game.getTeamHome().getId())
@@ -91,6 +91,13 @@ impl ServerCommandHandlerAddLoadedTeam {
         let home_team = command
             .get_home_team()
             .unwrap_or_else(|| resolve_home_team(&existing_home_team_id, &team.id));
+
+        // Java: the added team is the TeamSkeleton itself; its XML stays with the game until
+        // ServerCommandHandlerFumbblGameChecked inflates it.
+        match &command.team_xml {
+            Some(xml) => { game_state.team_skeleton_xml.insert(team.id.clone(), xml.clone()); }
+            None => { game_state.team_skeleton_xml.remove(&team.id); }
+        }
 
         // Java: getServer().getGameCache().addTeamToGame(gameState, team, homeTeam);
         let game = game_state.get_game_mut().expect("checked above");
@@ -219,6 +226,22 @@ mod tests {
 
         let game = cache.get_game_state_by_id(game_id).unwrap().get_game().unwrap();
         assert_eq!(game.team_home.id, "newhome");
+    }
+
+    /// Java :44-50: the added team is the TeamSkeleton FumbblRequestLoadTeam built; its XML stays
+    /// with the game for FumbblGameChecked's inflation.
+    #[test]
+    fn a_skeleton_team_keeps_its_xml_on_the_game_state() {
+        use ffb_model::enums::Rules;
+        let h = ServerCommandHandlerAddLoadedTeam::new();
+        let mut cache = GameCache::new();
+        let game_id = cache.create_game_state();
+        cache.get_game_state_by_id_mut(game_id).unwrap().start_game(team("oldhome"), team("away1"), Rules::Bb2025, 0);
+        let command = InternalServerCommandAddLoadedTeam::new(game_id, "coach".into(), Some(true), team("newhome"), vec![])
+            .with_team_xml("<team id=\"newhome\"/>".into());
+        assert!(h.handle_command(&command, team("newhome"), &mut cache));
+        let gs = cache.get_game_state_by_id(game_id).unwrap();
+        assert_eq!(gs.team_skeleton_xml.get("newhome").map(String::as_str), Some("<team id=\"newhome\"/>"));
     }
 
     /// Java :51-68: a SCHEDULED game only logs; any other game hands FumbblTeamLoaded back

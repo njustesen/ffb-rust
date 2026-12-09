@@ -1708,7 +1708,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/handler/IReceivedCommandHandler.java` | `ffb-server` | `src/handler/i_received_command_handler.rs` | ✓ |  |
 | `server/handler/RedeployHandler.java` | `ffb-server` | `src/handler/redeploy_handler.rs` | ✓ |  |
 | `server/handler/ServerCommandHandler.java` | `ffb-server` | `src/handler/server_command_handler.rs` | ✓ |  |
-| `server/handler/ServerCommandHandlerAddLoadedTeam.java` | `ffb-server` | `src/handler/server_command_handler_add_loaded_team.rs` | ~ |  |
+| `server/handler/ServerCommandHandlerAddLoadedTeam.java` | `ffb-server` | `src/handler/server_command_handler_add_loaded_team.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerAddSketch.java` | `ffb-server` | `src/handler/server_command_handler_add_sketch.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerApplyAutomatedPlayerMarkings.java` | `ffb-server` | `src/handler/server_command_handler_apply_automated_player_markings.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerCalculateAutomaticPlayerMarkings.java` | `ffb-server` | `src/handler/server_command_handler_calculate_automatic_player_markings.rs` | ✓ |  |
@@ -1717,7 +1717,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/handler/ServerCommandHandlerCloseSession.java` | `ffb-server` | `src/handler/server_command_handler_close_session.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerDeleteGame.java` | `ffb-server` | `src/handler/server_command_handler_delete_game.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerFactory.java` | `ffb-server` | `src/handler/server_command_handler_factory.rs` | ✓ |  |
-| `server/handler/ServerCommandHandlerFumbblGameChecked.java` | `ffb-server` | `src/handler/server_command_handler_fumbbl_game_checked.rs` | ~ |  |
+| `server/handler/ServerCommandHandlerFumbblGameChecked.java` | `ffb-server` | `src/handler/server_command_handler_fumbbl_game_checked.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerFumbblTeamLoaded.java` | `ffb-server` | `src/handler/server_command_handler_fumbbl_team_loaded.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerJoin.java` | `ffb-server` | `src/handler/server_command_handler_join.rs` | ✓ |  |
 | `server/handler/ServerCommandHandlerJoinApproved.java` | `ffb-server` | `src/handler/server_command_handler_join_approved.rs` | ~ |  |
@@ -2044,7 +2044,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/request/fumbbl/FumbblRequestCreateGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_create_gamestate.rs` | ✓ |  |
 | `server/request/fumbbl/FumbblRequestLoadPlayerMarkings.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_player_markings.rs` | ✓ |  |
 | `server/request/fumbbl/FumbblRequestLoadPlayerMarkingsForGameVersion.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_player_markings_for_game_version.rs` | ✓ |  |
-| `server/request/fumbbl/FumbblRequestLoadTeam.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_team.rs` | ~ |  |
+| `server/request/fumbbl/FumbblRequestLoadTeam.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_team.rs` | ✓ |  |
 | `server/request/fumbbl/FumbblRequestLoadTeamList.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_load_team_list.rs` | ✓ |  |
 | `server/request/fumbbl/FumbblRequestPasswordChallenge.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_password_challenge.rs` | ✓ |  |
 | `server/request/fumbbl/FumbblRequestRemoveGamestate.java` | `ffb-server` | `src/request/fumbbl/fumbbl_request_remove_gamestate.rs` | ~ |  |

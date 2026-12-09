@@ -11,6 +11,8 @@ pub struct FumbblRequestLoadTeam {
     pub home_team: Option<bool>,
     pub account_properties: Vec<String>,
     request_url: String,
+    /// The loaded team's XML (the TeamSkeleton's `xmlContent`).
+    team_xml: Option<String>,
 }
 
 impl FumbblRequestLoadTeam {
@@ -28,6 +30,7 @@ impl FumbblRequestLoadTeam {
             home_team,
             account_properties,
             request_url: String::new(),
+            team_xml: None,
         }
     }
 
@@ -74,7 +77,14 @@ impl FumbblRequestLoadTeam {
         self.set_request_url(url);
         let team_xml =
             super::util_fumbbl_request::UtilFumbblRequest::load_fumbbl_team(client, team_url_template, &self.team_id)?;
+        // UtilFumbblRequest.loadFumbblTeam :149 `team.setXmlContent(teamXml)`: the skeleton keeps it.
+        self.team_xml = team_xml.clone();
         Ok(team_xml.and_then(|xml| parse_team_xml(&xml)))
+    }
+
+    /// Java `TeamSkeleton.getXmlContent()` of the loaded team.
+    pub fn get_team_xml(&self) -> Option<&str> {
+        self.team_xml.as_deref()
     }
 }
 
@@ -84,6 +94,20 @@ impl FumbblRequestLoadTeam {
 /// whose XML yields no name is treated as invalid (Java's `!StringTool.isProvided(team.getName())`
 /// guard) and reported as `None`.
 fn parse_team_xml(xml: &str) -> Option<Team> {
+    let team = parse_team_xml_in(None, xml)?;
+    if team.name.is_empty() {
+        return None;
+    }
+    Some(team)
+}
+
+/// Java ServerCommandHandlerFumbblGameChecked.inflateTeam (:76-88): the skeleton's XML read
+/// into a new Team with the game as factory source (`XmlHandler.parse(gameState.getGame(), ..)`).
+pub(crate) fn inflate_team_xml(game: &ffb_model::model::game::Game, xml: &str) -> Option<Team> {
+    parse_team_xml_in(Some(game), xml)
+}
+
+fn parse_team_xml_in(game: Option<&ffb_model::model::game::Game>, xml: &str) -> Option<Team> {
     let empty = Team {
         id: String::new(), name: String::new(), race: String::new(),
         roster_id: String::new(), coach: String::new(),
@@ -93,12 +117,8 @@ fn parse_team_xml(xml: &str) -> Option<Team> {
         team_value: 0, treasury: 0, special_rules: vec![], players: vec![],
         vampire_lord: false, roster: None, base_icon_path: None, logo_url: None, necromancer: false,
     };
-    let parsed = XmlHandler::parse(None, xml, Box::new(empty));
-    let team = parsed.into_any().downcast::<Team>().ok().map(|t| *t)?;
-    if team.name.is_empty() {
-        return None;
-    }
-    Some(team)
+    let parsed = XmlHandler::parse(game, xml, Box::new(empty));
+    parsed.into_any().downcast::<Team>().ok().map(|t| *t)
 }
 
 /// `ServerRequest` adapter around [`FumbblRequestLoadTeam`] — the Rust shape of Java's
@@ -155,12 +175,12 @@ impl crate::request::server_request::ServerRequest for QueuedFumbblRequestLoadTe
     }
 
     fn process(&self) -> Result<(), String> {
-        let (game_id, coach, home_team, account_properties, team_id, loaded) = {
+        let (game_id, coach, home_team, account_properties, team_id, loaded, team_xml) = {
             let mut request = self.request.lock().unwrap();
             // Java :66-71: a failed load is caught -> handleInvalidTeam, no retry.
             let loaded = request.process(self.client.as_ref(), &self.team_url_template);
             (request.game_id, request.coach.clone(), request.home_team, request.account_properties.clone(),
-             request.team_id.clone(), loaded)
+             request.team_id.clone(), loaded, request.get_team_xml().map(str::to_string))
         };
         let team = match loaded {
             Ok(Some(team)) => Some(team),
@@ -174,9 +194,13 @@ impl crate::request::server_request::ServerRequest for QueuedFumbblRequestLoadTe
             }
         };
         if let Some(team) = team {
-            let cmd = crate::net::commands::internal_server_command_add_loaded_team::InternalServerCommandAddLoadedTeam::new(
+            let mut cmd = crate::net::commands::internal_server_command_add_loaded_team::InternalServerCommandAddLoadedTeam::new(
                 game_id, coach, home_team, team, account_properties,
             );
+            // The loaded team is a TeamSkeleton (its XML is inflated at FumbblGameChecked).
+            if let Some(xml) = team_xml {
+                cmd = cmd.with_team_xml(xml);
+            }
             let _ = self.dispatch_tx.send(crate::model::received_command::ReceivedCommand::new_internal(
                 crate::net::commands::any_internal_server_command::AnyInternalServerCommand::AddLoadedTeam(cmd),
                 self.session_id,
@@ -254,6 +278,8 @@ mod tests {
                 assert_eq!(cmd.get_home_team(), Some(true));
                 assert_eq!(cmd.get_team().id, "team1");
                 assert_eq!(cmd.get_account_properties(), &["ADMIN".to_string()]);
+                // UtilFumbblRequest.loadFumbblTeam :149: the skeleton carries its XML.
+                assert!(cmd.team_xml.as_deref().is_some_and(|x| x.contains("The Reavers")));
             }
             _ => panic!("expected an internal AddLoadedTeam command"),
         }

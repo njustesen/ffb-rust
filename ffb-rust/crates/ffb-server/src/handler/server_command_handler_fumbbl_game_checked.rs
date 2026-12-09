@@ -29,28 +29,43 @@ impl ServerCommandHandlerFumbblGameChecked {
     }
 
     /// Java :44-55: `initRulesDependentMembers()` / `initializeRules()` (the rules from the
-    /// `rulesVersion` option the FUMBBL check put in), then `inflateIfNeeded` for both teams.
-    /// A Rust team is never a skeleton, so each logs Java's "already inflated" line (:96).
-    /// `None` when the game is not there. (`registerBehaviours` has no Rust counterpart: skill
-    /// behaviour is static in the engine.)
+    /// `rulesVersion` option the FUMBBL check put in), then `inflateIfNeeded` for both teams
+    /// (:90-98): a TeamSkeleton (a FUMBBL-loaded team, its XML on the GameState) logs "Inflating
+    /// team" and is read again from its XML with the game's rules (`inflateTeam` :76-88); any
+    /// other team logs "already inflated". `None` when the game is not there.
+    /// (`registerBehaviours` has no Rust counterpart: skill behaviour is static in the engine.)
     pub fn prepare(
         &self,
         game_id: i64,
         game_cache: &mut GameCache,
     ) -> Option<(String, String)> {
         let debug_log = game_cache.debug_log();
-        let game = game_cache.get_game_state_by_id_mut(game_id)?.get_game_mut()?;
+        let game_state = game_cache.get_game_state_by_id_mut(game_id)?;
+        let skeletons = std::mem::take(&mut game_state.team_skeleton_xml);
+        let game = game_state.get_game_mut()?;
         match game.options.rules_version() {
             Ok(rules) => game.rules = rules,
             Err(e) => log::error!("game {game_id}: {e}; keeping {:?}", game.rules),
         }
-        let ids = (game.team_home.id.clone(), game.team_away.id.clone());
-        if let Some(log) = debug_log {
-            for id in [&ids.0, &ids.1] {
-                log.log(IServerLogLevel::DEBUG, game_id, &format!("Team '{id}' already inflated"));
+        for home in [true, false] {
+            let id = if home { game.team_home.id.clone() } else { game.team_away.id.clone() };
+            match skeletons.get(&id) {
+                Some(xml) => {
+                    if let Some(log) = &debug_log {
+                        log.log(IServerLogLevel::DEBUG, game_id, &format!("Inflating team '{id}'"));
+                    }
+                    if let Some(team) = crate::request::fumbbl::fumbbl_request_load_team::inflate_team_xml(game, xml) {
+                        if home { game.team_home = team } else { game.team_away = team }
+                    }
+                }
+                None => {
+                    if let Some(log) = &debug_log {
+                        log.log(IServerLogLevel::DEBUG, game_id, &format!("Team '{id}' already inflated"));
+                    }
+                }
             }
         }
-        Some(ids)
+        Some((game.team_home.id.clone(), game.team_away.id.clone()))
     }
 
     /// Java `getRoster(gameState, teamId)` (:100-114) over UtilFumbblRequest.loadFumbblRosterForTeam
@@ -171,6 +186,21 @@ mod tests {
         let ids = ServerCommandHandlerFumbblGameChecked::new().prepare(game_id, &mut cache);
         assert_eq!(ids, Some(("home".to_string(), "away".to_string())));
         assert_eq!(cache.get_game_state_by_id(game_id).unwrap().get_game().unwrap().rules, Rules::Bb2020);
+    }
+
+    /// Java inflateIfNeeded (:90-98) / inflateTeam (:76-88): a TeamSkeleton is read again from
+    /// its XML with the game; a team that is no skeleton stays as it is. The skeleton is used once.
+    #[test]
+    fn prepare_inflates_a_skeleton_from_its_xml_and_leaves_other_teams() {
+        let (mut cache, game_id) = cache_with_game();
+        cache.get_game_state_by_id_mut(game_id).unwrap().team_skeleton_xml.insert("home".into(),
+            r#"<team id="home"><name>The Inflated</name><coach>coach</coach></team>"#.into());
+        let ids = ServerCommandHandlerFumbblGameChecked::new().prepare(game_id, &mut cache);
+        assert_eq!(ids, Some(("home".to_string(), "away".to_string())));
+        let gs = cache.get_game_state_by_id(game_id).unwrap();
+        assert_eq!(gs.get_game().unwrap().team_home.name, "The Inflated");
+        assert_eq!(gs.get_game().unwrap().team_away.name, "away", "no skeleton: already inflated");
+        assert!(gs.team_skeleton_xml.is_empty());
     }
 
     /// Java getRoster (:100-114): a failed fetch carries its error, an empty page or a roster

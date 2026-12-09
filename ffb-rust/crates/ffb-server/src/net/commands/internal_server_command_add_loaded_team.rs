@@ -12,6 +12,10 @@ pub struct InternalServerCommandAddLoadedTeam {
     pub team: Team,
     /// Account properties (list of strings).
     pub account_properties: Vec<String>,
+    /// Java: the team is a `TeamSkeleton` (FumbblRequestLoadTeam) holding its XML
+    /// (`getXmlContent`), inflated with the game's rules by ServerCommandHandlerFumbblGameChecked.
+    /// `None` for a team that is not a skeleton.
+    pub team_xml: Option<String>,
 }
 
 impl InternalServerCommandAddLoadedTeam {
@@ -23,7 +27,13 @@ impl InternalServerCommandAddLoadedTeam {
         team: Team,
         account_properties: Vec<String>,
     ) -> Self {
-        Self { game_id, coach, home_team, team, account_properties }
+        Self { game_id, coach, home_team, team, account_properties, team_xml: None }
+    }
+
+    /// The team as a TeamSkeleton: its XML, inflated later.
+    pub fn with_team_xml(mut self, team_xml: String) -> Self {
+        self.team_xml = Some(team_xml);
+        self
     }
 
     pub fn get_coach(&self) -> &str {
