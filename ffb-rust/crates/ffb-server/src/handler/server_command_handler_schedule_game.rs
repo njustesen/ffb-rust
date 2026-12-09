@@ -1,7 +1,6 @@
 /// 1:1 translation of com.fumbbl.ffb.server.handler.ServerCommandHandlerScheduleGame.
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
-use ffb_model::enums::{NetCommandId, Rules};
+use ffb_model::enums::NetCommandId;
 use crate::game_cache::GameCache;
 use crate::net::commands::internal_server_command_schedule_game::InternalServerCommandScheduleGame;
 use crate::roster_cache::RosterCache;
@@ -27,6 +26,8 @@ impl ServerCommandHandlerScheduleGame {
     ///
     /// Creates the empty game slot (Java: `GameCache.createGameState(SCHEDULE_GAME)`)
     /// for real, then delegates team-loading to `load_teams`.
+    /// The standalone branch end to end (the dispatch takes the FUMBBL branch itself: it queues
+    /// the two FumbblRequestLoadTeam on the request processor, Java :35-41).
     pub fn handle_command(&self, cmd: &InternalServerCommandScheduleGame) -> bool {
         let game_id = self.create_scheduled_game();
         self.load_teams(game_id, cmd);
@@ -35,54 +36,39 @@ impl ServerCommandHandlerScheduleGame {
         true
     }
 
-    /// Java: `getServer().getGameCache().createGameState(GameStartMode.SCHEDULE_GAME)`.
-    fn create_scheduled_game(&self) -> i64 {
+    /// Java `GameCache.createGameState(GameStartMode.SCHEDULE_GAME)` (:214-229): status SCHEDULED
+    /// and `game.setScheduled(new Date())`. (Java keeps a scheduled game out of the cache, in the
+    /// database only; the Rust server has no games-info insert yet -- R4.6g (d2) -- so it stays
+    /// cached, where the joins find it.)
+    pub(crate) fn create_scheduled_game(&self) -> i64 {
         let mut gc = self.game_cache.lock().unwrap();
-        gc.create_game_state()
+        let game_id = gc.create_game_state();
+        if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
+            gs.set_status(ffb_model::enums::GameStatus::Scheduled);
+            if let Some(game) = gs.get_game_mut() {
+                game.scheduled = Some(ffb_model::util::java_json::format_date_millis(
+                    ffb_engine::util::util_server_timer::now_millis()));
+            }
+        }
+        game_id
     }
 
-    /// Java branches on `ServerMode.FUMBBL == getServer().getMode()`:
-    /// - FUMBBL mode enqueues two `FumbblRequestLoadTeam` HTTP requests on the
-    ///   `ServerRequestProcessor` — no `ServerMode`/`FumbblRequestLoadTeam`/request-processor
-    ///   dispatch exists in this crate yet, so that branch remains a narrow, separately-scoped
-    ///   gap (unrelated to roster resolution — see `ServerCommandHandlerUploadGame`'s HTTP
-    ///   backup-request branch for the same class of gap).
-    /// - Standalone mode synchronously looks up `Team` objects via `GameCache.getTeamById`
-    ///   (now real, Phase ZY.2/ZY.3) and attaches them.
-    ///
-    /// Java attaches the two teams incrementally onto an already-existing (team-less) `Game`
-    /// via two `GameCache.addTeamToGame` calls; this crate's `Game`/`DriverGameState` require
-    /// both teams up front at construction (no empty/skeleton `Game` state exists here — see
-    /// `GameState::start_game`'s doc comment), so both resolved teams are passed to
-    /// `GameState::start_game` in one call instead — the same substitution this crate's other
-    /// team-attaching handlers already make (e.g. `ServerCommandHandlerAddLoadedTeam`'s test
-    /// fixtures, `ServerCommandHandlerFumbblGameChecked`).
-    fn load_teams(&self, game_id: i64, cmd: &InternalServerCommandScheduleGame) {
-        let team_home = GameCache::get_team_by_id(cmd.get_team_home_id(), &self.team_cache, &self.roster_cache);
-        let team_away = GameCache::get_team_by_id(cmd.get_team_away_id(), &self.team_cache, &self.roster_cache);
-        let (Ok(team_home), Ok(team_away)) = (team_home, team_away) else {
-            log::error!(
-                "game {}: unable to resolve teams for ScheduleGame (home={}, away={})",
-                game_id, cmd.get_team_home_id(), cmd.get_team_away_id()
-            );
-            return;
-        };
-
-        let mut gc = self.game_cache.lock().unwrap();
-        let source = gc.die_source();
-        if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
-            gs.start_game(team_home, team_away, Rules::Bb2025, seed());
-            gs.set_die_source(source);
+    /// Java :43-46 (standalone): `getTeamById` + `addTeamToGame(gameState, team, home)` for each team -- the
+    /// teams go into the (team-less) scheduled game; the engine starts when the coaches join.
+    pub(crate) fn load_teams(&self, game_id: i64, cmd: &InternalServerCommandScheduleGame) {
+        for (team_id, home) in [(cmd.get_team_home_id(), true), (cmd.get_team_away_id(), false)] {
+            match GameCache::get_team_by_id(team_id, &self.team_cache, &self.roster_cache) {
+                Ok(team) => {
+                    let mut gc = self.game_cache.lock().unwrap();
+                    if let Some(game) = gc.get_game_state_by_id_mut(game_id).and_then(|gs| gs.get_game_mut()) {
+                        GameCache::add_team_to_game(game, team, home);
+                    }
+                }
+                // Java's getTeamById on an unknown team ends in an exception (no team added).
+                Err(e) => log::error!("game {game_id}: unable to resolve team {team_id} for ScheduleGame: {e}"),
+            }
         }
     }
-}
-
-/// Java has no equivalent explicit-seed concept (its RNG is unseeded `java.util.Random`);
-/// this crate's engine requires a `u64` seed, so a wall-clock-derived value stands in,
-/// matching the convention already used by `server_command_handler_ping.rs`/
-/// `server_network_entropy_task.rs` elsewhere in this crate.
-fn seed() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
 }
 
 impl Default for ServerCommandHandlerScheduleGame {
@@ -161,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    fn handle_command_resolves_teams_and_starts_game() {
+    fn handle_command_resolves_teams_into_the_scheduled_game() {
         let team_dir = scratch_dir("teams");
         let roster_dir = scratch_dir("rosters");
         fs::write(
@@ -190,10 +176,14 @@ mod tests {
         let cmd = InternalServerCommandScheduleGame::new("home1".to_string(), "away1".to_string());
         h.load_teams(game_id, &cmd);
 
+        // Java ScheduleGame :43-46 + createGameState(SCHEDULE_GAME): the teams are in the
+        // SCHEDULED game, the engine is not started.
         let gc = gc.lock().unwrap();
         let gs = gc.get_game_state_by_id(game_id).unwrap();
-        assert!(gs.is_started());
+        assert!(!gs.is_started());
         let game = gs.get_game().unwrap();
+        assert_eq!(game.status, ffb_model::enums::GameStatus::Scheduled);
+        assert!(game.scheduled.is_some());
         assert_eq!(game.team_home.name, "Home Team");
         assert_eq!(game.team_away.name, "Away Team");
         assert_eq!(game.team_home.roster_id, "human");

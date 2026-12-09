@@ -1452,7 +1452,29 @@ impl ServerCommandHandlerFactory {
                 self.kick_bots(cmd.game_id);
             }
             AnyInternalServerCommand::ScheduleGame(cmd) => {
-                self.schedule_game_handler.handle_command(&cmd);
+                let (mode, properties, debug_log) = {
+                    let gc = self.game_cache.lock().unwrap();
+                    (gc.mode(), gc.properties(), gc.debug_log())
+                };
+                if mode == Some(ffb_engine::server_mode::ServerMode::Fumbbl) {
+                    // Java ServerCommandHandlerScheduleGame :35-41: the two teams are loaded by
+                    // FumbblRequestLoadTeam(gameState, null coach, teamId, home, null session, []),
+                    // which comes back as AddLoadedTeam (a SCHEDULED game logs "GAME SCHEDULED").
+                    let game_id = self.schedule_game_handler.create_scheduled_game();
+                    let template = crate::util::server_url_property::ServerUrlProperty::FUMBBL_TEAM.url(&properties);
+                    for (team_id, home) in [(cmd.get_team_home_id(), true), (cmd.get_team_away_id(), false)] {
+                        let request = crate::request::fumbbl::fumbbl_request_load_team::FumbblRequestLoadTeam::new(
+                            game_id, String::new(), team_id.to_string(), Some(home), Vec::new());
+                        self.markings_request_processor.lock().unwrap().add(Box::new(
+                            crate::request::fumbbl::fumbbl_request_load_team::QueuedFumbblRequestLoadTeam::new(
+                                request, Arc::clone(&self.markings_http_client), template.clone(),
+                                self.communication_handle.sender(), 0)
+                                .with_invalid_team_handling(self.communication_handle.clone(), debug_log.clone())));
+                    }
+                    cmd.notify_game_id(game_id);
+                } else {
+                    self.schedule_game_handler.handle_command(&cmd);
+                }
             }
             AnyInternalServerCommand::CloseGame(cmd) => {
                 let db = self.db_connection_manager.lock().unwrap().clone();
