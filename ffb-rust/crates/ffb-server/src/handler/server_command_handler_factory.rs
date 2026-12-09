@@ -765,6 +765,17 @@ impl ServerCommandHandlerFactory {
                     let gc = self.game_cache.lock().unwrap();
                     (gc.mode(), gc.properties(), gc.debug_log())
                 };
+                // Java ServerCommandHandlerPasswordChallenge :32-33: in FUMBBL mode with a coach the
+                // request goes on the request processor (which retries a failed fetch), not inline.
+                let coach = cmd.get_coach().filter(|c| !c.is_empty()).map(str::to_string);
+                if let (Some(ffb_engine::server_mode::ServerMode::Fumbbl), Some(coach)) = (mode, coach) {
+                    let template = crate::util::server_url_property::ServerUrlProperty::FUMBBL_AUTH_CHALLENGE.url(&properties);
+                    self.markings_request_processor.lock().unwrap().add(Box::new(
+                        crate::request::fumbbl::fumbbl_request_password_challenge::QueuedFumbblRequestPasswordChallenge::new(
+                            coach, Arc::clone(&self.markings_http_client), template,
+                            Arc::clone(&self.session_manager), session_id)));
+                    return;
+                }
                 let handler = password_challenge_handler_for(mode, &properties,
                     &self.session_manager, &self.password_challenge_handler);
                 // `ReqwestHttpClient` wraps `reqwest::blocking::Client`; building/dropping one
