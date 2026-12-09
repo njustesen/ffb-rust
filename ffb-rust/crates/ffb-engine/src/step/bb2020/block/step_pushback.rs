@@ -212,13 +212,25 @@ impl StepPushback {
         if !self.pushback_stack.is_empty() {
             if let Some(&(_, chosen_coord)) = self.pushback_stack.last() {
                 // Java: for each unlocked square remove from model; if coord matches, select+lock+re-add
-                let matching = game.field_model.pushback_squares.iter_mut()
-                    .find(|sq| !sq.locked && sq.coordinate == chosen_coord);
-                if let Some(sq) = matching {
-                    sq.selected = true;
-                    sq.locked = true;
+                // (:136-146): every unlocked square leaves the field; the chosen one comes back
+                // selected and locked.
+                let mut chosen = None;
+                game.field_model.pushback_squares.retain(|sq| {
+                    if sq.locked {
+                        return true;
+                    }
+                    if sq.coordinate == chosen_coord {
+                        let mut sq = *sq;
+                        sq.selected = true;
+                        sq.locked = true;
+                        chosen = Some(sq);
+                    }
+                    false
+                });
+                if let Some(sq) = chosen {
+                    game.field_model.add_pushback_square(sq);
                     // Update starting_pushback_square to the chosen square
-                    self.starting_pushback_square = Some(*sq);
+                    self.starting_pushback_square = Some(sq);
                 }
                 // Java: doPush = (fieldModel.getPlayer(lastPushback.getCoordinate()) == null)
                 do_push = game.field_model.player_at(chosen_coord).is_none();
@@ -265,6 +277,13 @@ impl StepPushback {
                 let pushback_squares = UtilServerPushback::find_pushback_squares_standard(
                     starting_sq, &occupied, home_choice,
                 );
+                // Java `fieldModel.add(state.pushbackSquares)` BEFORE the skill hooks (a HashSet by
+                // coordinate), so the squares are on the field while a Stand Firm / Side Step /
+                // Grab question is open (FUMBBL replay tape 1875891 cmd 231).
+                for sq in &pushback_squares {
+                    game.field_model.add_pushback_square(*sq);
+                }
+                let computed_pushback_squares = pushback_squares.clone();
 
                 // Java: compute freeSquareAroundDefender (used by SideStep condition)
                 let adjacent_squares = game.field_model.adjacent_on_pitch(defender_coord);
@@ -412,8 +431,15 @@ impl StepPushback {
                     // Java: fieldModel.add(state.pushbackSquares) — the client then renders the
                     // choice and answers with CLIENT_PUSHBACK. Emit the corresponding prompt so
                     // the agent can reply with Action::PushTo (a bare cont() waits forever).
-                    game.field_model.pushback_squares.clear();
-                    game.field_model.pushback_squares.extend(final_pushback_squares);
+                    // The squares added before the hooks stay unless a hook replaced them (Java's
+                    // Side Step / Grab behaviours swap them in the field model); the locked squares
+                    // of an earlier chain push always stay.
+                    if final_pushback_squares != computed_pushback_squares {
+                        game.field_model.pushback_squares.retain(|sq| sq.locked);
+                        for sq in final_pushback_squares {
+                            game.field_model.add_pushback_square(sq);
+                        }
+                    }
                     let squares: Vec<FieldCoordinate> = game.field_model.pushback_squares.iter()
                         .filter(|sq| !sq.locked)
                         .map(|sq| sq.coordinate)
@@ -813,6 +839,40 @@ mod tests {
         step.handle_command(&Action::PushTo { coord }, &mut game, &mut GameRng::new(0));
         // After a successful push the square should be cleared
         assert!(step.starting_pushback_square.is_none());
+    }
+
+    /// Java bb2020 StepPushback adds the regular squares to the field model before
+    /// executeStepHooks, and StandFirmBehaviour :66-67 shows its DialogSkillUseParameter: both
+    /// are there while the question is open; the re-run after the answer adds nothing twice (the
+    /// field's squares are a HashSet by coordinate). FUMBBL replay tape 1875891 cmd 231.
+    #[test]
+    fn the_squares_and_the_dialog_are_up_while_stand_firm_is_asked() {
+        let mut step = StepPushback::new();
+        let coord = FieldCoordinate::new(10, 7);
+        step.starting_pushback_square = Some(PushbackSquare::new(coord, Direction::North, true));
+        let mut game = make_game();
+        game.team_away.players.push(Player {
+            id: "def1".into(), name: "def1".into(), nr: 2, position_id: "lineman".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::StandFirm, value: None }],
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("def1", coord);
+        game.field_model.set_player_state("def1", PlayerState::new(PS_STANDING));
+        game.defender_id = Some("def1".into());
+        game.home_playing = true;
+        step.old_defender_state = Some(PlayerState::new(PS_STANDING));
+
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::SkillUse { .. })),
+            "Stand Firm is asked: {:?}", out.prompt);
+        assert_eq!(game.field_model.pushback_squares.len(), 3);
+        assert!(game.dialog_parameter.is_some(), "Java shows the DialogSkillUseParameter");
+
+        step.handle_command(&Action::UseSkill { skill_id: SkillId::StandFirm, use_skill: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(game.field_model.pushback_squares.len(), 3);
     }
 
     /// find_pushback_squares_standard populates field_model.pushback_squares (not just adjacent).
