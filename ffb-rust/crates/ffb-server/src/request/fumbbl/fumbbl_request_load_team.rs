@@ -138,6 +138,8 @@ pub struct QueuedFumbblRequestLoadTeam {
     /// Java's `server` in `handleInvalidTeam(teamId, gameState, server, ..)`: the communication
     /// (status + closeGame) and the debug log. `None` leaves an invalid team unreported.
     invalid_team: Option<(crate::net::server_communication::ServerCommunication, Option<std::sync::Arc<crate::debug_log::DebugLog>>)>,
+    /// Java `gameState` in handleInvalidTeam: its status goes out as `sendStatus(gameState, ..)`.
+    game_cache: Option<std::sync::Arc<std::sync::Mutex<crate::game_cache::GameCache>>>,
 }
 
 impl QueuedFumbblRequestLoadTeam {
@@ -148,6 +150,12 @@ impl QueuedFumbblRequestLoadTeam {
         debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
     ) -> Self {
         self.invalid_team = Some((communication, debug_log));
+        self
+    }
+
+    /// The game cache the invalid-team status reaches the game's state through.
+    pub fn with_game_cache(mut self, game_cache: std::sync::Arc<std::sync::Mutex<crate::game_cache::GameCache>>) -> Self {
+        self.game_cache = Some(game_cache);
         self
     }
 
@@ -165,6 +173,7 @@ impl QueuedFumbblRequestLoadTeam {
             dispatch_tx,
             session_id,
             invalid_team: None,
+            game_cache: None,
         }
     }
 }
@@ -187,8 +196,9 @@ impl crate::request::server_request::ServerRequest for QueuedFumbblRequestLoadTe
             // Java :69-70 (the exception) and :72-75 (no team, or no name).
             failed => {
                 if let Some((communication, debug_log)) = &self.invalid_team {
-                    crate::util::server_game_sync::handle_invalid_team(
-                        &team_id, game_id, failed.err().as_deref(), debug_log.as_deref(), communication);
+                    crate::util::server_game_sync::handle_invalid_team_in(
+                        &team_id, game_id, failed.err().as_deref(), debug_log.as_deref(), communication,
+                        self.game_cache.as_deref());
                 }
                 None
             }

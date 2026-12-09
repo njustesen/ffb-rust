@@ -174,6 +174,19 @@ pub fn handle_invalid_team(
     debug_log: Option<&crate::debug_log::DebugLog>,
     communication: &crate::net::server_communication::ServerCommunication,
 ) {
+    handle_invalid_team_in(team_id, game_id, error, debug_log, communication, None);
+}
+
+/// As `handle_invalid_team`, with the game cache: the status then goes out as Java's
+/// `sendStatus(gameState, ..)` (`send_game_status`).
+pub fn handle_invalid_team_in(
+    team_id: &str,
+    game_id: i64,
+    error: Option<&str>,
+    debug_log: Option<&crate::debug_log::DebugLog>,
+    communication: &crate::net::server_communication::ServerCommunication,
+    game_cache: Option<&Mutex<crate::game_cache::GameCache>>,
+) {
     if let Some(log) = debug_log {
         log.log(ffb_engine::i_server_log_level::IServerLogLevel::ERROR, game_id,
             &format!("Error loading Team {team_id}."));
@@ -183,14 +196,36 @@ pub fn handle_invalid_team(
     }
     let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
         ffb_model::enums::ServerStatus::FumbblError, format!("Unable to load Team with id {team_id}."));
-    {
-        let sm = communication.session_manager();
-        let sm = sm.lock().unwrap();
-        for session in sm.get_sessions_for_game_id(game_id) {
-            sm.send_to(session, &status.to_json_value().to_string());
+    send_game_status(game_cache, game_id, status, &communication.session_manager());
+    close_game(game_id, communication);
+}
+
+/// Java `ServerCommunication.sendStatus(GameState, status, message)` (:445-449): the status with
+/// the game's next commandNr to every session of the game (`sendAllSessions(.., true)`: logged
+/// under the game id as ALL_CLIENTS, into the GameLog). Without the game's state (no cache, or
+/// the game is gone) it still goes to the game's sessions.
+pub fn send_game_status(
+    game_cache: Option<&Mutex<crate::game_cache::GameCache>>,
+    game_id: i64,
+    mut status: ffb_protocol::commands::server_command_status::ServerCommandStatus,
+    session_manager: &Mutex<SessionManager>,
+) {
+    if let Some(cache) = game_cache {
+        let mut gc = cache.lock().unwrap();
+        if let Some(gs) = gc.get_game_state_by_id_mut(game_id) {
+            status.command_nr = gs.generate_command_nr() as i32;
+            let text = status.to_json_value().to_string();
+            log_server_command(gs, crate::debug_log::DebugLog::COMMAND_SERVER_ALL_CLIENTS, &text);
+            session_manager.lock().unwrap().send_all(game_id, &text);
+            log_sent(gs, &text);
+            return;
         }
     }
-    close_game(game_id, communication);
+    let text = status.to_json_value().to_string();
+    let sm = session_manager.lock().unwrap();
+    for session in sm.get_sessions_for_game_id(game_id) {
+        sm.send_to(session, &text);
+    }
 }
 
 /// Java StepEndGame :50-65 runs once, when the game first finishes: the finished game state

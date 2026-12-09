@@ -619,7 +619,8 @@ impl ServerCommandHandlerFactory {
             (home, away) => {
                 for (team_id, result) in [(&home_id, home.err()), (&away_id, away.err())] {
                     if let Some(error) = result {
-                        checked::handle_invalid_roster(team_id, game_id, error.as_deref(), debug_log.as_deref(), &self.communication_handle);
+                        checked::handle_invalid_roster(team_id, game_id, error.as_deref(), debug_log.as_deref(),
+                            &self.communication_handle, Some(&self.game_cache));
                     }
                 }
                 return;
@@ -1477,7 +1478,8 @@ impl ServerCommandHandlerFactory {
                             crate::request::fumbbl::fumbbl_request_load_team::QueuedFumbblRequestLoadTeam::new(
                                 request, Arc::clone(&self.markings_http_client), template.clone(),
                                 self.communication_handle.sender(), 0)
-                                .with_invalid_team_handling(self.communication_handle.clone(), debug_log.clone())));
+                                .with_invalid_team_handling(self.communication_handle.clone(), debug_log.clone())
+                                .with_game_cache(Arc::clone(&self.game_cache))));
                     }
                     cmd.notify_game_id(game_id);
                 } else {

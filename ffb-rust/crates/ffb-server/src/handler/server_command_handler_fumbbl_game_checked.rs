@@ -110,6 +110,7 @@ pub fn handle_invalid_roster(
     error: Option<&str>,
     debug_log: Option<&crate::debug_log::DebugLog>,
     communication: &crate::net::server_communication::ServerCommunication,
+    game_cache: Option<&std::sync::Mutex<GameCache>>,
 ) {
     if let Some(log) = debug_log {
         log.log(IServerLogLevel::ERROR, game_id, &format!("Error loading Roster for Team {team_id}."));
@@ -117,15 +118,11 @@ pub fn handle_invalid_roster(
             log.log_error(game_id, &error);
         }
     }
+    // Java :120 `sendStatus(gameState, FUMBBL_ERROR, ..)`: the game's commandNr, all its
+    // sessions, logged under the game id, into the GameLog.
     let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
         ffb_model::enums::ServerStatus::FumbblError, format!("Unable to load Roster with for Team {team_id}."));
-    {
-        // Java sendStatus(Session[], ..) -> send(sessions, command, true): logged at DEBUG.
-        let sm = communication.session_manager();
-        let sm = sm.lock().unwrap();
-        let sessions = sm.get_sessions_for_game_id(game_id);
-        crate::util::server_game_sync::send_sessions_logged(debug_log, &sm, &sessions, &status.to_json_value().to_string());
-    }
+    crate::util::server_game_sync::send_game_status(game_cache, game_id, status, &communication.session_manager());
     crate::util::server_game_sync::close_game(game_id, communication);
 }
 
@@ -243,19 +240,24 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let communication = crate::net::server_communication::ServerCommunication::from_parts(
             tx, sm, Arc::new(Mutex::new(crate::net::replay_session_manager::ReplaySessionManager::new())));
-        // Java sendStatus(Session[]) -> send(.., true): the status is logged at DEBUG.
+        // Java :120 sendStatus(gameState, ..): the game's commandNr; sendAllSessions(.., true)
+        // logs it under the game id.
         let dir = std::env::temp_dir().join(format!("ffb_invalid_roster_log_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let log = crate::debug_log::DebugLog::new(dir.join("server.log"), dir.clone(), IServerLogLevel::DEBUG, false);
-        handle_invalid_roster("t9", 11, None, Some(&log), &communication);
+        let log = Arc::new(crate::debug_log::DebugLog::new(dir.join("server.log"), dir.clone(), IServerLogLevel::DEBUG, false));
+        let mut cache = GameCache::new();
+        cache.set_debug_log(Some(Arc::clone(&log)));
+        cache.add_game(crate::game_state::GameState::new(11));
+        let cache = Mutex::new(cache);
+        handle_invalid_roster("t9", 11, None, Some(&log), &communication, Some(&cache));
         let status: serde_json::Value = serde_json::from_str(&session_rx.try_recv().unwrap()).unwrap();
         assert_eq!(status["message"], "Unable to load Roster with for Team t9.");
-        assert!(status.get("commandNr").is_none_or(|n| n.is_null() || n == 0), "{status}");
+        assert!(status["commandNr"].as_i64().unwrap_or(0) > 0, "{status}");
         assert!(session_rx.try_recv().is_err());
         assert!(rx.try_recv().is_ok(), "closeGame queues SocketClosed");
         let text = std::fs::read_to_string(dir.join("server.log")).unwrap();
-        assert!(text.contains("serverStatus"), "{text}");
+        assert!(text.lines().any(|l| l.contains(" 00000011 ") && l.contains("serverStatus")), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

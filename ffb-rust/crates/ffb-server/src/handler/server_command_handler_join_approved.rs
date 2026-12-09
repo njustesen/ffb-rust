@@ -491,7 +491,8 @@ impl ServerCommandHandlerJoinApproved {
             self.request_processor.lock().unwrap().add(Box::new(
                 crate::request::fumbbl::fumbbl_request_load_team::QueuedFumbblRequestLoadTeam::new(
                     request, Arc::clone(&self.markings_client), template, self.communication.sender(), session_id)
-                    .with_invalid_team_handling(self.communication.clone(), debug_log)));
+                    .with_invalid_team_handling(self.communication.clone(), debug_log)
+                    .with_game_cache(Arc::clone(&self.game_cache))));
             return;
         }
 
