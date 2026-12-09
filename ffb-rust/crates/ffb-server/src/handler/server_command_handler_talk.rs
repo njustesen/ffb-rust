@@ -23,6 +23,8 @@ pub struct ServerCommandHandlerTalk {
         Arc<Mutex<crate::request::server_request_processor::ServerRequestProcessor>>,
         Arc<dyn crate::request::fumbbl::util_fumbbl_request::HttpClient + Send + Sync>,
     )>,
+    /// Java `getServer().getReplayCache()` (handleReplayTalk's ReplayState).
+    replay_cache: Option<Arc<Mutex<ffb_engine::replay_cache::ReplayCache>>>,
 }
 
 impl ServerCommandHandlerTalk {
@@ -32,7 +34,14 @@ impl ServerCommandHandlerTalk {
         session_manager: Arc<Mutex<SessionManager>>,
         replay_session_manager: Arc<Mutex<ReplaySessionManager>>,
     ) -> Self {
-        Self { game_cache, session_manager, replay_session_manager, handlers: talk_dispatch::handlers(), fumbbl: None }
+        Self { game_cache, session_manager, replay_session_manager, handlers: talk_dispatch::handlers(), fumbbl: None,
+            replay_cache: None }
+    }
+
+    /// The server's replay cache (Java handleReplayTalk reads the ReplayState from it).
+    pub fn with_replay_cache(mut self, replay_cache: Arc<Mutex<ffb_engine::replay_cache::ReplayCache>>) -> Self {
+        self.replay_cache = Some(replay_cache);
+        self
     }
 
     /// The request processor and client for the FUMBBL-mode upload.
@@ -71,21 +80,21 @@ impl ServerCommandHandlerTalk {
             Some(c) => c,
             None => return,
         };
-        // Java checks `replayState == null` via ReplayCache; the Rust MVP has
-        // no wired ReplayCache lookup here, so we fall back to checking that
-        // the session actually maps to a known replay name.
-        if replay_name.is_empty() {
+        // Java :64-66: no ReplayState for the replay, nothing sent.
+        let has_state = match &self.replay_cache {
+            Some(cache) => cache.lock().unwrap().replay_state(&replay_name).is_some(),
+            None => !replay_name.is_empty(),
+        };
+        if !has_state {
             return;
         }
 
-        // Java: `ServerCommandTalk.Mode.REGULAR` — replay talk is always REGULAR mode.
-        let msg = ServerCommandTalk::new(coach, vec![talk.to_string()], "REGULAR");
+        // Java `sendReplayTalk(replayState, coach, talk, REGULAR)` (ServerCommunication :545-548):
+        // `mode.cleanIndicator(talk).trim()` (REGULAR has no indicator) to every session of the
+        // replay (`sendAllSessions(ReplayState)`).
+        let msg = ServerCommandTalk::new(coach, vec![talk.trim().to_string()], "REGULAR");
         let json = talk_to_json(&msg);
-        let sm = self.session_manager.lock().unwrap();
-        sm.send_to(session_id, &json);
-        for other in rsm.other_sessions(session_id) {
-            sm.send_to(other, &json);
-        }
+        rsm.send_all_sessions(&replay_name, &json);
     }
 
     /// Java: `private void handleGameTalk(Session, ClientCommandTalk, String)`.
@@ -512,24 +521,40 @@ mod tests {
         let (tx1, mut rx1) = mpsc::unbounded_channel();
         let (tx2, mut rx2) = mpsc::unbounded_channel();
         {
-            let mut s = sm.lock().unwrap();
-            // Register senders under an arbitrary game id — replay chat delivery
-            // reuses SessionManager's per-session send channel.
-            s.add_session(1, 0, "Viewer1".into(), ClientMode::SPECTATOR, false, vec![], tx1);
-            s.add_session(2, 0, "Viewer2".into(), ClientMode::SPECTATOR, false, vec![], tx2);
+            // The viewers' channels as JoinReplay leaves them in the ReplaySessionManager.
             let mut r = rsm.lock().unwrap();
             r.add_session(1, "replay1".into(), "Viewer1".into());
             r.add_session(2, "replay1".into(), "Viewer2".into());
+            r.register_sender(1, tx1);
+            r.register_sender(2, tx2);
         }
 
         let handler = ServerCommandHandlerTalk::new(gc, sm, rsm);
-        let result = handler.handle_command(1, &ClientCommandTalk::with_talk("hi replay"));
+        // Java sendReplayTalk (ServerCommunication :545-548): the text trimmed, to every
+        // session of the replay.
+        let result = handler.handle_command(1, &ClientCommandTalk::with_talk("hi replay  "));
         assert!(result);
 
         let msg1 = rx1.try_recv().unwrap();
         let msg2 = rx2.try_recv().unwrap();
         assert!(msg1.contains("Viewer1"));
-        assert!(msg1.contains("hi replay"));
+        assert!(msg1.contains("\"hi replay\""), "{msg1}");
         assert_eq!(msg1, msg2);
+    }
+
+    /// Java handleReplayTalk :64-66: no ReplayState for the replay, nothing is sent.
+    #[test]
+    fn replay_talk_without_a_replay_state_sends_nothing() {
+        let (gc, sm, rsm) = setup();
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
+        {
+            let mut r = rsm.lock().unwrap();
+            r.add_session(1, "replay1".into(), "Viewer1".into());
+            r.register_sender(1, tx1);
+        }
+        let handler = ServerCommandHandlerTalk::new(gc, sm, rsm)
+            .with_replay_cache(Arc::new(Mutex::new(ffb_engine::replay_cache::ReplayCache::new())));
+        assert!(handler.handle_command(1, &ClientCommandTalk::with_talk("hi")));
+        assert!(rx1.try_recv().is_err());
     }
 }
