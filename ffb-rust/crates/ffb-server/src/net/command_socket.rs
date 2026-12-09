@@ -47,8 +47,14 @@ pub async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_connection(socket, state))
+    // Java `@WebSocket(maxTextMessageSize = 64 * 1024)` (CommandSocket :26), and Jetty's binary
+    // default of the same size: a larger message closes the connection.
+    ws.max_message_size(MAX_MESSAGE_SIZE)
+        .on_upgrade(move |socket| handle_connection(socket, state))
 }
+
+/// Java CommandSocket :26 `maxTextMessageSize = 64 * 1024`.
+pub const MAX_MESSAGE_SIZE: usize = 64 * 1024;
 
 /// Java: `CommandSocket.onTextMessage(Session, String)` minus the enqueue — returns the
 /// decoded client command, or `None` where Java returns early / logs and drops the message
