@@ -21,6 +21,8 @@ pub struct ServerCommandHandlerLoadAutomaticPlayerMarkings {
     dispatch_tx: mpsc::UnboundedSender<ReceivedCommand>,
     /// Java `server.getReplaySessionManager()` (the session's AutoMarkingConfig cache).
     replay_session_manager: Option<Arc<Mutex<crate::net::replay_session_manager::ReplaySessionManager>>>,
+    /// Java `server.getDbQueryFactory()`, for updateSearchMode.
+    db_connection_manager: Option<Arc<Mutex<crate::db::db_connection_manager::DbConnectionManager>>>,
 }
 
 /// A `ServerRequest` adapter around [`FumbblRequestLoadPlayerMarkingsForGameVersion`].
@@ -43,6 +45,10 @@ struct QueuedLoadAutomaticPlayerMarkingsRequest {
     replay_session_manager: Option<Arc<Mutex<crate::net::replay_session_manager::ReplaySessionManager>>>,
     /// Java `server.getDebugLog()`: where a failed load is logged.
     debug_log: Option<Arc<crate::debug_log::DebugLog>>,
+    /// Java `server.getDbQueryFactory()` (updateSearchMode's DbUserSettingsQuery).
+    db_connection_manager: Option<Arc<Mutex<crate::db::db_connection_manager::DbConnectionManager>>>,
+    /// The server's tokio runtime, which runs the DB query for the processor thread.
+    runtime: Option<tokio::runtime::Handle>,
 }
 
 impl ServerRequest for QueuedLoadAutomaticPlayerMarkingsRequest {
@@ -59,15 +65,24 @@ impl ServerRequest for QueuedLoadAutomaticPlayerMarkingsRequest {
         // loaded and cached there (addAutoMarking).
         let cached = self.replay_session_manager.as_ref()
             .and_then(|rsm| rsm.lock().unwrap().get_auto_marking(self.session_id).cloned());
-        let was_cached = cached.is_some();
         // Java :42 logs a failure under `game.getId()`.
         let game_id = self.game.as_ref().map_or(0, |g| g.id as i64);
         let log = self.debug_log.as_deref().map(|l| (l, game_id));
-        let config = request.process_logged(self.client.as_ref(), &self.markings_url_template, cached, log);
-        if !was_cached {
-            if let Some(rsm) = &self.replay_session_manager {
-                rsm.lock().unwrap().add_auto_marking(self.session_id, config.clone());
-            }
+        let mut config = request.process_logged(self.client.as_ref(), &self.markings_url_template, cached, log);
+        // Java :45 updateSearchMode: the coach's sort setting from the DB, set on the config
+        // (the object the session caches). The DB is async; the processor thread waits for it.
+        if let (Some(db), Some(runtime)) = (&self.db_connection_manager, &self.runtime) {
+            let db = db.lock().unwrap().clone();
+            let coach = request.get_coach().to_string();
+            std::thread::scope(|scope| {
+                scope.spawn(|| runtime.block_on(FumbblRequestLoadPlayerMarkingsForGameVersion::update_search_mode(
+                    &db, &coach, &mut config, log)));
+            });
+        }
+        // Java :40-43 caches a loaded config; a cached one is the same object updateSearchMode
+        // changed, so it is stored back either way.
+        if let Some(rsm) = &self.replay_session_manager {
+            rsm.lock().unwrap().add_auto_marking(self.session_id, config.clone());
         }
         if let Some(game) = self.game.clone() {
             let cmd = InternalServerCommandCalculateAutomaticPlayerMarkings::new(config, request.get_index(), game);
@@ -96,7 +111,16 @@ impl ServerCommandHandlerLoadAutomaticPlayerMarkings {
         dispatch_tx: mpsc::UnboundedSender<ReceivedCommand>,
     ) -> Self {
         Self { request_processor, client, markings_url_template: markings_url_template.into(), dispatch_tx,
-            replay_session_manager: None }
+            replay_session_manager: None, db_connection_manager: None }
+    }
+
+    /// The server's DB, which updateSearchMode reads the coach's settings from.
+    pub fn with_db_connection_manager(
+        mut self,
+        db_connection_manager: Arc<Mutex<crate::db::db_connection_manager::DbConnectionManager>>,
+    ) -> Self {
+        self.db_connection_manager = Some(db_connection_manager);
+        self
     }
 
     /// The server's ReplaySessionManager, which caches the session's AutoMarkingConfig.
@@ -146,6 +170,8 @@ impl ServerCommandHandlerLoadAutomaticPlayerMarkings {
             session_id,
             replay_session_manager: self.replay_session_manager.clone(),
             debug_log: self.request_processor.lock().unwrap().debug_log(),
+            db_connection_manager: self.db_connection_manager.clone(),
+            runtime: tokio::runtime::Handle::try_current().ok(),
         };
         self.request_processor.lock().unwrap().add(Box::new(queued));
         true

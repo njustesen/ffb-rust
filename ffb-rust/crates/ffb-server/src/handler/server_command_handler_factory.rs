@@ -389,7 +389,8 @@ impl ServerCommandHandlerFactory {
             markings_url_template,
             dispatch_tx.clone(),
         )
-        .with_replay_session_manager(Arc::clone(&replay_session_manager));
+        .with_replay_session_manager(Arc::clone(&replay_session_manager))
+        .with_db_connection_manager(Arc::clone(&db_connection_manager));
 
         // ── Replay handler family ───────────────────────────────────────────
         let join_replay_handler = ServerCommandHandlerJoinReplay::new(

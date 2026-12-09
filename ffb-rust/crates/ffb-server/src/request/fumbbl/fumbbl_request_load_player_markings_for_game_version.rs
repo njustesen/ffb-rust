@@ -63,6 +63,47 @@ impl FumbblRequestLoadPlayerMarkingsForGameVersion {
         self.set_request_url(url);
         super::abstract_fumbbl_request_load_player_markings::fetch_markings_config(client, self.get_request_url(), log)
     }
+
+    /// Java `updateSearchMode` (:52-66), the decision: the coach's SETTING_PLAYER_MARKING_TYPE
+    /// "auto" sorts (DEFAULT), "auto, no sort" does not (NONE); anything else leaves the config.
+    pub fn apply_search_mode(config: &mut ffb_engine::marking::auto_marking_config::AutoMarkingConfig, sort_mode: Option<&str>) {
+        use crate::util::server_start_game::{SETTING_PLAYER_MARKING_TYPE_AUTO, SETTING_PLAYER_MARKING_TYPE_AUTO_NO_SORT};
+        use ffb_model::marking::sort_mode::SortMode;
+        if sort_mode == Some(SETTING_PLAYER_MARKING_TYPE_AUTO) {
+            config.set_sort_mode(SortMode::Default);
+        } else if sort_mode == Some(SETTING_PLAYER_MARKING_TYPE_AUTO_NO_SORT) {
+            config.set_sort_mode(SortMode::None);
+        }
+    }
+
+    /// Java `updateSearchMode` (:52-66): `DbUserSettingsQuery.execute(coach, settings)` and the
+    /// decision above; any failure goes to `server.getDebugLog().log(id, e)` and leaves the
+    /// config. Without a DB pool there is nothing to read.
+    pub async fn update_search_mode(
+        db: &crate::db::db_connection_manager::DbConnectionManager,
+        coach: &str,
+        config: &mut ffb_engine::marking::auto_marking_config::AutoMarkingConfig,
+        log: super::abstract_fumbbl_request_load_player_markings::MarkingsLog<'_>,
+    ) {
+        if !db.pool_ready() {
+            return;
+        }
+        let read = async {
+            let mut conn = db.open_db_connection().await?;
+            let mut query = crate::db::query::db_user_settings_query::DbUserSettingsQuery::new();
+            query.execute(&mut conn, coach).await?;
+            Ok::<_, mysql_async::Error>(query
+                .get_setting_value(ffb_model::model::common_property::CommonProperty::SETTING_PLAYER_MARKING_TYPE.get_key())
+                .map(str::to_string))
+        };
+        match read.await {
+            Ok(sort_mode) => Self::apply_search_mode(config, sort_mode.as_deref()),
+            Err(e) => match log {
+                Some((debug_log, id)) => debug_log.log_error(id, &e),
+                None => log::error!("{e}"),
+            },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -81,6 +122,23 @@ mod tests {
         assert_eq!(config.get_separator(), "/");
         assert_eq!(config.get_markings().len(), 1);
         assert_eq!(config.get_markings()[0].marking(), "T");
+    }
+
+    /// Java updateSearchMode (:57-62): "playerMarkingTypeAuto" -> DEFAULT,
+    /// "playerMarkingTypeAutoNoSort" -> NONE, any other value or none leaves the sort mode.
+    #[test]
+    fn apply_search_mode_follows_the_coach_setting() {
+        use ffb_engine::marking::auto_marking_config::AutoMarkingConfig;
+        use ffb_model::marking::sort_mode::SortMode;
+        let mut config = AutoMarkingConfig::new();
+        config.set_sort_mode(SortMode::None);
+        FumbblRequestLoadPlayerMarkingsForGameVersion::apply_search_mode(&mut config, Some("playerMarkingTypeAuto"));
+        assert_eq!(config.get_sort_mode(), SortMode::Default);
+        FumbblRequestLoadPlayerMarkingsForGameVersion::apply_search_mode(&mut config, Some("playerMarkingTypeAutoNoSort"));
+        assert_eq!(config.get_sort_mode(), SortMode::None);
+        FumbblRequestLoadPlayerMarkingsForGameVersion::apply_search_mode(&mut config, Some("playerMarkingTypeManual"));
+        FumbblRequestLoadPlayerMarkingsForGameVersion::apply_search_mode(&mut config, None);
+        assert_eq!(config.get_sort_mode(), SortMode::None);
     }
 
     #[test]
