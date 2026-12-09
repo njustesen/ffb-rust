@@ -80,12 +80,15 @@ final class ReplayFollow {
     final List<List<String>> items = new ArrayList<>();
 
     /** How many replay syncs one command's syncs may span. */
-    static final int SEGMENT = 12;
+    static final int SEGMENT = 30;
 
     int markerSyncs;
 
+    /** The second round's retries for the decision at hand: candidate and its dice alternatives. */
+    final StringBuilder retryLog = new StringBuilder();
+
     /** How many replay syncs ahead a die's value may show. */
-    static final int LOOKAHEAD = 8;
+    static final int LOOKAHEAD = 30;
 
     /** DiceRoller method -> the report fields its dice show in (the field-mapped dice of the plan). */
     static final Map<String, java.util.Set<String>> DIE_FIELDS = new HashMap<>();
@@ -383,6 +386,7 @@ final class ReplayFollow {
                 @SuppressWarnings("unchecked")
                 Map<Integer, Integer> alts = (Map<Integer, Integer>) failed.get(f)[1];
                 int tries = 0;
+                retryLog.append(c.label).append(alts).append(' ');
                 for (Map.Entry<Integer, Integer> e : alts.entrySet()) {
                     for (int skip = 1; skip < Math.min(e.getValue(), 4) && pick == null && tries < 24; skip++, tries++) {
                         Attempt probe = new Attempt(real);
@@ -416,8 +420,10 @@ final class ReplayFollow {
             }
             if (pick == null) {
                 dumpNext(real.r, 8);
-                return "NO_MATCH sync " + real.r + " (" + waiting(gameState) + "): " + String.join(" | ", misses);
+                return "NO_MATCH sync " + real.r + " (" + waiting(gameState) + "): " + String.join(" | ", misses)
+                    + " || retried " + retryLog;
             }
+            retryLog.setLength(0);
             int before = real.r;
             Attempt next = new Attempt(real);
             next.allowPartial = partial;
@@ -969,8 +975,10 @@ final class ReplayFollow {
             }
         }
         if (selected != null && selectedAction != null) {
-            out.add(new Candidate("select", "select " + selected + " " + selectedAction.getName(),
-                new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(selected, selectedAction, false), home));
+            for (boolean side : new boolean[]{home, !home}) {
+                out.add(new Candidate("select", "select " + selected + " " + selectedAction.getName(),
+                    new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(selected, selectedAction, false), side));
+            }
         }
         String acting = game.getActingPlayer().getPlayerId();
         for (ModelChange change : next.getModelChanges().getChanges()) {
@@ -1205,6 +1213,9 @@ final class ReplayFollow {
                 String reportId = report.getString("reportId", "");
                 if ("blockChoice".equals(reportId)) {
                     continue; // repeats the blockRoll report's dice (ReportBlockChoice :89), rolls none
+                }
+                if ("injury".equals(reportId) && "EVERYTHING_BUT_CAS".equals(report.getString("skipInjuryParts", ""))) {
+                    continue; // the second report of an injury pair (the CAS one carries the same dice)
                 }
                 if ("coinThrow".equals(reportId)) {
                     JsonValue heads = report.get("coinThrowHeads");
