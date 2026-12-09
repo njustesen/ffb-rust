@@ -16,6 +16,12 @@ Reported but allowed: whole-game fallbacks (a model change the diff does not exp
 Prints DONE when every game passes. Logs go to --out (outside git: they carry coach names).
 
 Usage: python -I scripts/gui_check.py [--games N] [--timeout S] [--out DIR] [--jar JAR] [--exe EXE]
+       [--bot NAME | --bots A,B] [--generate-setups [--only-generated]]
+
+--bot seats the server's agent as the away coach (human v agent), --bots plays agent v agent.
+--generate-setups (FINISH_BACKLOG R5.10) runs the server from a scratch copy of the Java tree's
+teams/ rosters/ setups/ server.ini with a generated legal setup for every team without a saved
+one (518 of 541 teams on 12-09), so every team can be played; --only-generated plays those.
 """
 import argparse
 import glob
@@ -33,13 +39,53 @@ LOCAL_OVERRIDE = os.path.join(ROOT, 'scripts', 'server_local.override.ini')
 DEFAULT_JAR = os.path.normpath(os.path.join(ROOT, '..', 'ffb-java', 'ffb', 'ffb-ai', 'target',
                                             'ffb-ai-jar-with-dependencies.jar'))
 PORT = 22227
+# The directory the server runs in (teams/, rosters/, setups/, server.ini): the Java tree, or with
+# --generate-setups a scratch copy that adds a setup for every team without one (FINISH_BACKLOG
+# R5.10; the Java tree's setups/ is Java data and is not touched).
+SERVER_ROOT = JAVA_SERVER
+
+# A legal kick-off formation in setup coordinates (the home half, line of scrimmage at x=12, wide
+# zones y 0-3 and 11-14): three on the line first, at most two per wide zone.
+SETUP_TEMPLATE = [(12, 6), (12, 7), (12, 8), (11, 2), (11, 12), (10, 5), (10, 9), (7, 4), (7, 10), (12, 4), (12, 10)]
 
 
-def setup_team_ids():
+def make_server_root(out):
+    """A scratch server directory: the Java tree's teams/, rosters/, setups/ and server.ini, plus a
+    generated setup (`SETUP_TEMPLATE` over the team's first eleven player numbers) for every team
+    without a saved one. Returns the directory and how many setups were generated."""
+    import shutil
+    root = os.path.join(out, 'server_root')
+    if os.path.exists(root):
+        shutil.rmtree(root)
+    for d in ('teams', 'rosters', 'setups'):
+        shutil.copytree(os.path.join(JAVA_SERVER, d), os.path.join(root, d))
+    shutil.copy(os.path.join(JAVA_SERVER, 'server.ini'), root)
+    with_setup = setup_team_ids(root)
+    generated = 0
+    for path in sorted(glob.glob(os.path.join(root, 'teams', '*.xml'))):
+        with open(path, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+        i = re.search(r'<team id="([^"]*)"', text)
+        if not i or i.group(1) in with_setup:
+            continue
+        numbers = sorted({int(n) for n in re.findall(r'<player nr="(\d+)"', text)})[:len(SETUP_TEMPLATE)]
+        if len(numbers) < 3:
+            continue
+        players = ''.join(f'  <player nr="{nr}">\n    <coordinate x="{x}" y="{y}" />\n  </player>\n'
+                          for nr, (x, y) in zip(numbers, SETUP_TEMPLATE))
+        xml = (f'<?xml version="1.0" encoding="UTF-8"?>\n<teamSetup teamId="{i.group(1)}" name="Generated">\n'
+               f'{players}</teamSetup>\n')
+        with open(os.path.join(root, 'setups', f'setup_generated_{i.group(1)}.xml'), 'w', encoding='utf-8') as f:
+            f.write(xml)
+        generated += 1
+    return root, generated
+
+
+def setup_team_ids(root=None):
     """Team ids with a saved setup in `setups/*.xml` -- AiMain can only set up by loading one
     (`sendTeamSetupLoad`), so a team without one loops on the setup screen, on the Java server too."""
     ids = set()
-    for path in glob.glob(os.path.join(JAVA_SERVER, 'setups', '*.xml')):
+    for path in glob.glob(os.path.join(root or SERVER_ROOT, 'setups', '*.xml')):
         with open(path, encoding='utf-8', errors='replace') as f:
             m = re.search(r'teamId="([^"]*)"', f.read())
         if m:
@@ -52,7 +98,7 @@ def teams_of(coach):
     setup, sorted by id."""
     with_setup = setup_team_ids()
     out = []
-    for path in sorted(glob.glob(os.path.join(JAVA_SERVER, 'teams', '*.xml'))):
+    for path in sorted(glob.glob(os.path.join(SERVER_ROOT, 'teams', '*.xml'))):
         with open(path, encoding='utf-8', errors='replace') as f:
             text = f.read()
         c = re.search(r'<coach>([^<]*)</coach>', text)
@@ -109,7 +155,7 @@ def play(n, home, away, args):
         env['FFB_BOT_GAME'] = 'BotGame'
         env.setdefault('FFB_BOT_DELAY_MS', '0')
     with open(log, 'w') as server_err:
-        server = subprocess.Popen([args.exe, f'127.0.0.1:{PORT}', '-override', LOCAL_OVERRIDE], cwd=JAVA_SERVER, stderr=server_err,
+        server = subprocess.Popen([args.exe, f'127.0.0.1:{PORT}', '-override', LOCAL_OVERRIDE], cwd=SERVER_ROOT, stderr=server_err,
                                   stdout=subprocess.DEVNULL, env=env)
     deadline = time.time() + 60
     while time.time() < deadline and count(log, 'listening') == 0:
@@ -174,9 +220,21 @@ def main():
                                                "for both (heuristic, random, model); no Java client")
     ap.add_argument('--bot', default='', help="seat the server's built-in agent as the away coach "
                                               "(heuristic, random); only the home Java client is started")
+    ap.add_argument('--generate-setups', action='store_true',
+                    help='run the server from a scratch copy with a generated setup for every team without one')
+    ap.add_argument('--only-generated', action='store_true',
+                    help='with --generate-setups: play only the teams whose setup was generated')
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
+    global SERVER_ROOT
+    saved = setup_team_ids(JAVA_SERVER)
+    if args.generate_setups:
+        SERVER_ROOT, generated = make_server_root(args.out)
+        print(f'generated {generated} setups in {SERVER_ROOT}', flush=True)
     homes, aways = teams_of('Kalimar'), teams_of('BattleLore')
+    if args.only_generated:
+        homes = [t for t in homes if t[0] not in saved] or homes
+        aways = [t for t in aways if t[0] not in saved] or aways
     if not homes or not aways:
         print('no Kalimar / BattleLore teams in', JAVA_SERVER)
         return 2
