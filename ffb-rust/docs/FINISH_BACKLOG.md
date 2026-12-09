@@ -2878,9 +2878,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     markers, Leader used-marks (drift D1), pushback squares (D2), the TargetSelectionState
     fields a later step sets before the send queue serializes. Reached: November set 49-435
     decisions (1966013 to sync 1104 of 3347); April window (`D:/ffb_replays/window` +
-    sample_strata 1875891 / 1892282) 49-155. **Next:** answers for DialogReRollProperties
-    (bb2025 re-roll dialog), HIGH_KICK (setup-player), the kick-off DialogPlayerChoice, a blitz
-    target ended without a target; then the stop causes in order of count. Known drift stop:
+    sample_strata 1875891 / 1892282) 49-155. Later the same evening (commits up to "throw
+    team-mate, pass and hand-off"): re-roll properties, kick-off player choice, High Kick, blitz
+    cancel, foul, failed-at-once move, argue the call, inducement use, all block re-roll sources,
+    TTM / pass / hand-off, and the pregame PrayerState rebuilt at the cut (Moles under the
+    Pitch). April window now 90-481 decisions (1875891 to sync 1082). **Next:** DialogBribes;
+    the block-dice choices that differ by many items (1887697 sync 437, 1897800 sync 223 -- check
+    for a Pro / skill re-roll answer); a block whose dice show past 8 syncs (1875891 sync 1082);
+    then the stop causes in order of count. Known drift stop:
     1965894's prayer BLESSING_OF_NUFFLE (unknown to this engine). Then write the tape
     (commands.jsonl + dice.tape) for the followed prefix and replay it in Rust (R6.1e).
   - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
