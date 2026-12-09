@@ -421,22 +421,66 @@ final class ReplayFollow {
         if (from.getClass() != to.getClass()) {
             throw new IllegalStateException("copy: " + from.getClass().getSimpleName() + " became " + to.getClass().getSimpleName());
         }
+        copyDeep(from, to, 0);
+    }
+
+    /**
+     * Plain fields are copied; objects a step owns (InjuryResult, InjuryContext -- whose JSON has no
+     * fSufferedInjury, so a copied apothecary step skipped InjuryResult.applyTo's stats and blood
+     * spot -- and lists of them) are walked into, never replaced; shared model objects are left alone.
+     */
+    private static void copyDeep(Object from, Object to, int depth) {
+        if (depth > 5) {
+            return;
+        }
         for (Class<?> c = from.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
             for (java.lang.reflect.Field f : c.getDeclaredFields()) {
                 int mod = f.getModifiers();
-                Class<?> t = f.getType();
-                if (java.lang.reflect.Modifier.isStatic(mod) || java.lang.reflect.Modifier.isFinal(mod)
-                    || !(t.isPrimitive() || t == String.class || t.isEnum() || IMMUTABLE.contains(t))) {
+                if (java.lang.reflect.Modifier.isStatic(mod)) {
                     continue;
                 }
+                Class<?> t = f.getType();
                 try {
                     f.setAccessible(true);
-                    f.set(to, f.get(from));
-                } catch (IllegalAccessException e) {
-                    throw new IllegalStateException(e);
+                    boolean plain = t.isPrimitive() || t == String.class || t.isEnum() || IMMUTABLE.contains(t);
+                    if (plain) {
+                        if (!java.lang.reflect.Modifier.isFinal(mod)) {
+                            f.set(to, f.get(from));
+                        }
+                        continue;
+                    }
+                    Object fv = f.get(from);
+                    Object tv = f.get(to);
+                    if (fv == null || tv == null || fv == tv) {
+                        continue;
+                    }
+                    if (fv instanceof List && tv instanceof List && ((List<?>) fv).size() == ((List<?>) tv).size()) {
+                        for (int i = 0; i < ((List<?>) fv).size(); i++) {
+                            Object a = ((List<?>) fv).get(i);
+                            Object b = ((List<?>) tv).get(i);
+                            if (a != null && b != null && a.getClass() == b.getClass() && owned(a.getClass())) {
+                                copyDeep(a, b, depth + 1);
+                            }
+                        }
+                    } else if (fv.getClass() == tv.getClass() && owned(fv.getClass())) {
+                        copyDeep(fv, tv, depth + 1);
+                    }
+                } catch (IllegalAccessException | RuntimeException e) {
+                    // a field the JVM keeps closed is left as the JSON copy has it
                 }
             }
         }
+    }
+
+    /** A value object of the engine a step may own; not the shared game, its players and teams. */
+    private static boolean owned(Class<?> c) {
+        String n = c.getName();
+        return n.startsWith("com.fumbbl.ffb.") && !Game.class.isAssignableFrom(c) && !GameState.class.isAssignableFrom(c)
+            && !Player.class.isAssignableFrom(c) && !Team.class.isAssignableFrom(c)
+            && !com.fumbbl.ffb.model.FieldModel.class.isAssignableFrom(c)
+            && !com.fumbbl.ffb.model.ActingPlayer.class.isAssignableFrom(c)
+            && !n.startsWith("com.fumbbl.ffb.server.FantasyFootballServer") && !n.contains(".factory.")
+            && !n.contains("Factory") && !n.contains("Mechanic") && !n.contains("Rules");
     }
 
     static final class Candidate {
@@ -783,10 +827,7 @@ final class ReplayFollow {
      * (ClientCommandHandlerModelSync.IGNORE_PLAYER_MARKER). Known drift D2: pushback squares are
      * left out too -- the newer server sends them once, already selected, after the coach's choice,
      * where this engine sends them when StepPushback starts; they only show the client its options
-     * (the step checks the choice against its own squares). Known drift D3: blood spots are left
-     * out -- the newer server adds one for a knocked-out player whose apothecary is declined, this
-     * engine does not (InjuryResult.applyTo :169); they only decorate the client's pitch.
-     * {@code null} for a sync with nothing else.
+     * (the step checks the choice against its own squares). {@code null} for a sync with nothing else.
      */
     static String text(ServerCommandModelSync sync) {
         JsonObject o = sync.toJsonValue();
@@ -802,7 +843,7 @@ final class ReplayFollow {
                 for (JsonValue mc : v.asObject().get("modelChangeArray").asArray()) {
                     String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
                     if (!"fieldModelAddPlayerMarker".equals(id) && !"fieldModelRemovePlayerMarker".equals(id)
-                        && !leaderMark(id, mc) && !id.endsWith("PushbackSquare") && !id.endsWith("BloodSpot")) {
+                        && !leaderMark(id, mc) && !id.endsWith("PushbackSquare")) {
                         kept.add(targetSelectionAsSent(id, mc));
                     }
                 }
