@@ -1,7 +1,9 @@
 # Never-reached report kinds (cert20 census)
 
 FINISH_BACKLOG R1.3: every report kind Java defines that the cert20 census (`docs/COVERAGE_CENSUS.md`,
-frozen `20dc5c4be`, 8,684 games) never saw, per edition, classified. Three layers:
+frozen `20dc5c4be`, 8,684 games) never saw, per edition, classified. Checked against the cert21
+census (12-09): every cert21 zero is listed; three kinds cert20 reached and cert21 did not are
+added below, each with its test. Three layers:
 
 1. **Not in the edition:** Java's ReportFactory registers no class for the id in that edition
    (`@RulesCollection`; Rust's generated `report_factory_table.rs`). Java cannot produce it there.
@@ -57,8 +59,9 @@ frozen `20dc5c4be`, 8,684 games) never saw, per edition, classified. Three layer
 - `pettyCash`: step/bb2016/start/StepPettyCash.java ['bb2016']
 - `safeThrowRoll`: step/bb2016/pass/StepSafeThrow.java ['bb2016']
 
-**Reachable by code in bb2020 (31):**
+**Reachable by code in bb2020 (31, + 1 from cert21):**
 
+- `cloudBurster`: reached in cert20, not in cert21 (dice); tested (`step/bb2020/pass/step_cloud_burster.rs`, StepCloudBurster)
 - `apothecaryChoice`: R3.2: the apothecary's choice between two injury results (Igor / regeneration + apothecary)
 - `biasedRef`: R3.4: a bought Biased Referee seeing a Sneaky Git foul (options suite)
 - `bribesRoll`: R3.4: bought Bribes, used at a sending-off (options suite, inducement cells)
@@ -111,8 +114,10 @@ frozen `20dc5c4be`, 8,684 games) never saw, per edition, classified. Three layer
 - `teamEvent`: no `new` anywhere in ffb-server
 - `weepingDaggerRoll`: skillbehaviour/bb2016/PilingOnBehaviour.java ['bb2016']; skillbehaviour/bb2020/PilingOnBehaviour.java ['bb2020']
 
-**Reachable by code in bb2025 (32):**
+**Reachable by code in bb2025 (32, + 2 from cert21):**
 
+- `pumpUpTheCrowdReRoll`: reached in cert20, not in cert21 (dice); tested (`step/util_server_injury.rs`, handlePumpUp)
+- `pumpUpTheCrowdReRollLost`: reached in cert20, not in cert21 (dice); tested (`step/bb2025/step_end_turn.rs`, the drive's lost re-rolls)
 - `apothecaryChoice`: R3.2: the apothecary's choice between two injury results (Igor / regeneration + apothecary)
 - `biasedRef`: R3.4: a bought Biased Referee seeing a Sneaky Git foul (options suite)
 - `bribesRoll`: R3.4: bought Bribes, used at a sending-off (options suite, inducement cells)

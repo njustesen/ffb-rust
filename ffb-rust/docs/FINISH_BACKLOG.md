@@ -983,7 +983,7 @@ cards, option switches), with the mechanic counted in both engines.
     with the bias: bb2025 90/90 (human, orc, elf, dwarf, skaven, lizardman; Quick Snap moved in
     about 20), bb2020 60/60 (human, orc, elf, skaven); without the bias 90/90 (human, vampire,
     renegades × bb2025 / bb2020).
-- [~] **R3.4 Bought inducements in a suite** (Q2.8, Q2.2, Q2.3, Q2.10; a-e closed 2026-12-05, f
+- [x] **R3.4 Bought inducements in a suite** (closed 12-09 with R3.4f; Q2.8, Q2.2, Q2.3, Q2.10; a-e closed 2026-12-05, f
   moved to the options work of R3.6 / R3.8): stars, star pairs, more
   than one hire per team, mercenaries and their extra skills, infamous staff, wizard, bribes,
   Igor, Mortuary Assistant, Master Chef, Weather Mage, Riotous Rookies, biased ref, mascot,
@@ -1148,7 +1148,13 @@ cards, option switches), with the mechanic counted in both engines.
       seeds green; fresh 90/90 (snotling v goblin, goblin v snotling, underworld v ogre bb2025;
       ogre v goblin, underworld v snotling, goblin v ogre bb2020), rookies hired in 71 of 90;
       smoke without the bias 75/75 (human, goblin bb2025; goblin bb2020; goblin, human bb2016).
-  - [ ] **R3.4f The inducement options** (split 2026-12-05 from the R3.4 list): the
+  - [x] **R3.4f The inducement options** (**closed 12-09:** usePredefinedInducements,
+    allowStarOnBothTeams and allowStaffOnBothTeams are options-suite cells, green in cert21 /
+    cert22 and on the head. The BIG_GUY mercenary cap, the full roster and overspending are rules
+    of Java's client buy dialog -- `MercenaryTableModel` (BIG_GUY), the free slots, the gold left
+    -- not of the server: StepBuyInducements / StepBuyCardsAndInducements take what the client
+    sends, so there is no server branch to gate; both agents obey the client's rules (R3.4a-c).)
+    (split 2026-12-05 from the R3.4 list): the
     `USE_PREDEFINED_INDUCEMENTS`, BIG_GUY mercenary cap, full roster, overspend and
     `ALLOW_STAR_ON_BOTH_TEAMS` cells are game-option variations. They belong to the options suite
     with R3.6, so they are worked there and gated in R3.8.
@@ -1304,7 +1310,12 @@ cards, option switches), with the mechanic counted in both engines.
   Eyes, Swoop, Throw a Rock, Quick Bite. From R4.5: bb2025 Eye Gouge (BACKLOG E15, the only
   carrier is a reserve Zombie that never blocks), Indomitable and Putrid Regurgitation's vomit
   block (fielded on Karla Von Kill / Bilerot, never used in 5-seed gates).
-- [ ] **R3.8 The "options" suite joins `cert_chain`**, at about 1,000 games. The census is
+- [x] **R3.8 The "options" suite joins `cert_chain`** (**closed 12-09:** in the chain since
+  12-08, run in cert21 and cert22, reds fixed, 113/113 on the head; the census regenerated from
+  cert21; every cert21 zero is classified in `docs/NEVER_REACHED.md` -- three kinds cert20 reached
+  and cert21 did not (bb2020 cloudBurster, bb2025 pumpUpTheCrowdReRoll / ...Lost) added with their
+  tests -- and `never_reached_tests.py` shows every reachable zero tested from the Java but the two
+  Java cannot reach headless.) At about 1,000 games. The census is
   regenerated from the next approved run. Done: every zero left in the census is Java-proved
   (R1.3).
   **12-08 evening, the suite exists:** `cert_chain.ps1 -suites options` runs
