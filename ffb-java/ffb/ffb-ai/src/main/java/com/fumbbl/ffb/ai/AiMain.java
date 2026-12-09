@@ -19,6 +19,7 @@ import com.fumbbl.ffb.client.ClientParameters;
  *   -port        &lt;port&gt;  Server port (default: 22227)
  *   -home                 If present, create the game; otherwise join existing
  *   -mcts-budget &lt;N&gt;     Enable MCTS with N rollout iterations per activation
+ *   -nosound              Play no sound (the sound setting reads "off")
  */
 public class AiMain {
 
@@ -61,6 +62,9 @@ public class AiMain {
                     break;
                 case "-mcts-budget":
                     mctsBudget = Integer.parseInt(args[++i]);
+                    break;
+                case "-nosound":
+                    AiClient.setMuted(true);
                     break;
                 default:
                     System.err.println("Unknown argument: " + args[i]);

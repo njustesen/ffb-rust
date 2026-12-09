@@ -1,5 +1,7 @@
 package com.fumbbl.ffb.ai.client;
 
+import com.fumbbl.ffb.CommonProperty;
+import com.fumbbl.ffb.IClientPropertyValue;
 import com.fumbbl.ffb.ai.mcts.BbMctsSearch;
 import com.fumbbl.ffb.client.ClientParameters;
 import com.fumbbl.ffb.client.FantasyFootballClientAwt;
@@ -40,5 +42,28 @@ public class AiClient extends FantasyFootballClientAwt {
 
     public boolean isHome() {
         return home;
+    }
+
+    /** Set by AiMain's -nosound: the sound setting reads "off" whatever the ini or the server's user settings say. */
+    private static volatile boolean muted;
+
+    public static void setMuted(boolean value) {
+        muted = value;
+    }
+
+    @Override
+    public String getProperty(CommonProperty property) {
+        if (muted && property == CommonProperty.SETTING_SOUND_MODE) {
+            return IClientPropertyValue.SETTING_SOUND_OFF;
+        }
+        return super.getProperty(property);
+    }
+
+    @Override
+    public String getProperty(String pProperty) {
+        if (muted && CommonProperty.SETTING_SOUND_MODE.getKey().equals(pProperty)) {
+            return IClientPropertyValue.SETTING_SOUND_OFF;
+        }
+        return super.getProperty(pProperty);
     }
 }

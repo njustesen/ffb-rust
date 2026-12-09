@@ -167,6 +167,9 @@ def play(n, home, away, args):
         err = open(os.path.join(args.out, f'{tag}_{coach}.err'), 'w')
         cmd = ['java', '-cp', args.jar, 'com.fumbbl.ffb.ai.AiMain', '-coach', coach, '-password', 'test',
                '-server', 'localhost', '-port', str(PORT), '-teamId', team_id, '-teamName', team_name] + extra
+        # User rule 2026-12-09: no sound unless a video is being recorded (--sound).
+        if not args.sound:
+            cmd.append('-nosound')
         clients.append((subprocess.Popen(cmd, stdout=out, stderr=err), out, err))
         time.sleep(1)
     start = time.time()
@@ -220,6 +223,8 @@ def main():
                                                "for both (heuristic, random, model); no Java client")
     ap.add_argument('--bot', default='', help="seat the server's built-in agent as the away coach "
                                               "(heuristic, random); only the home Java client is started")
+    ap.add_argument('--sound', action='store_true',
+                    help='play the clients\' sound (only when recording a video; muted by default)')
     ap.add_argument('--generate-setups', action='store_true',
                     help='run the server from a scratch copy with a generated setup for every team without one')
     ap.add_argument('--only-generated', action='store_true',

@@ -114,7 +114,8 @@ def main():
     ap.add_argument('--exe', default=os.path.join(ROOT, 'target', 'debug', 'ffb-server.exe'))
     ap.add_argument('--jar', default=JAR)
     ap.add_argument('--log', default=os.path.join('D:' + os.sep, 'ffb_gui_check', 'play_bot_server.log'))
-    ap.add_argument('--seconds', type=float, default=0, help='stop after this many seconds (smoke test)')
+    ap.add_argument('--seconds', type=float, default=0, help='stop after this many seconds (smoke test; muted)')
+    ap.add_argument('--mute', action='store_true', help='start the client without sound')
     args = ap.parse_args()
 
     env = dict(os.environ, RUST_LOG='info,ffb_server=debug', FFB_BOT=f'{args.team}:{args.agent}')
@@ -154,7 +155,11 @@ def main():
         print('the server did not start; see', args.log)
         return 1
     print(f'server on port {args.port}, agent {args.agent} with team {args.team}; log {args.log}')
-    client_args = ['java', '-cp', args.jar, 'com.fumbbl.ffb.client.FantasyFootballClientAwt',
+    # User rule 2026-12-09: the GUI runs without sound unless a video is recorded. A timed smoke
+    # run (--seconds) or --mute uses the harness's muted client; a person's own game keeps sound.
+    client_main = ('com.fumbbl.ffb.ai.client.MutedClientMain' if (args.mute or args.seconds > 0)
+                   else 'com.fumbbl.ffb.client.FantasyFootballClientAwt')
+    client_args = ['java', '-cp', args.jar, client_main,
                    '-player', '-coach', args.coach, '-server', 'localhost', '-port', str(args.port)]
     if args.human_team:
         # Java ClientStateLogin: with -auth the login dialog has no password field, and with a team id
