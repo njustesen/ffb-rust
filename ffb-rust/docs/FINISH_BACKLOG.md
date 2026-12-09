@@ -30,6 +30,11 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-09 evening:** **R6.1a closed** (`tape_replay` + Java `TapeReplay`; Java follows a
+recorded GUI game to the end, 942 commands; six Rust differences fixed on the way). Next: R6.1b,
+the Java `ReplayFollower` building the GameState at the first kick-off of a FUMBBL replay, then
+R6.1c-d. cert23 (frozen from the head) at night.
+
 **Update 2026-12-09 afternoon (user 13:07 "Finish the backlog", machine free; supersedes the
 paragraphs below):** the six DB rows are done -- every server DB write now goes through Java's
 DbUpdater as a DbTransaction (ordered, rolled back whole; was inline per caller), the first blob
