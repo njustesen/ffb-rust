@@ -540,15 +540,15 @@ final class ReplayFollow {
             return out;
         }
         if (dialog != null) {
+            // A dialog's answers first; the turn mode's commands stay possible (Solid Defence keeps
+            // its player-choice dialog up while the coach places players).
             dialogCandidates(game, dialog, out);
-            if (!out.isEmpty()) {
-                return out;
-            }
         }
         TurnMode turnMode = game.getTurnMode();
         // StepSetup and bb2025 StepApplyKickoffResult :168-190: players are placed one
         // CLIENT_SETUP_PLAYER at a time and CLIENT_END_TURN ends it (Solid Defence reads its map).
-        if (turnMode == TurnMode.SETUP || turnMode == TurnMode.QUICK_SNAP || turnMode == TurnMode.SOLID_DEFENCE) {
+        if (turnMode == TurnMode.SETUP || turnMode == TurnMode.QUICK_SNAP || turnMode == TurnMode.SOLID_DEFENCE
+            || turnMode == TurnMode.HIGH_KICK) {
             boolean home = game.isHomePlaying();
             for (ModelChange change : next.getModelChanges().getChanges()) {
                 if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_PLAYER_COORDINATE) {
@@ -679,6 +679,49 @@ final class ReplayFollow {
             }
             return;
         }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter) {
+            // bb2025's re-roll dialog: each listed property is a source (ParityRunner :2143-2158).
+            com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter p = (com.fumbbl.ffb.dialog.DialogReRollPropertiesParameter) dialog;
+            Object[][] bySource = {
+                {com.fumbbl.ffb.ReRollProperty.TRR, com.fumbbl.ffb.ReRollSources.TEAM_RE_ROLL},
+                {com.fumbbl.ffb.ReRollProperty.BRILLIANT_COACHING, com.fumbbl.ffb.ReRollSources.BRILLIANT_COACHING},
+                {com.fumbbl.ffb.ReRollProperty.MASCOT, com.fumbbl.ffb.ReRollSources.MASCOT},
+                {com.fumbbl.ffb.ReRollProperty.PRO, com.fumbbl.ffb.ReRollSources.PRO},
+                {com.fumbbl.ffb.ReRollProperty.PUMP_UP_THE_CROWD, com.fumbbl.ffb.ReRollSources.PUMP_UP_THE_CROWD},
+                {com.fumbbl.ffb.ReRollProperty.SHOW_STAR, com.fumbbl.ffb.ReRollSources.SHOW_STAR}};
+            for (boolean home : sides) {
+                for (Object[] s : bySource) {
+                    if (p.hasProperty((com.fumbbl.ffb.ReRollProperty) s[0])) {
+                        com.fumbbl.ffb.ReRollSource source = (com.fumbbl.ffb.ReRollSource) s[1];
+                        out.add(new Candidate("reRoll", "re-roll " + source.getName(game),
+                            new com.fumbbl.ffb.net.commands.ClientCommandUseReRoll(p.getReRolledAction(), source), home));
+                    }
+                }
+                if (p.getReRollSkill() != null) {
+                    out.add(new Candidate("reRoll", "re-roll skill " + p.getReRollSkill().getName(),
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseSkill(p.getReRollSkill(), true, p.getPlayerId(), p.getReRolledAction(), false), home));
+                }
+                out.add(new Candidate("reRoll", "re-roll none",
+                    new com.fumbbl.ffb.net.commands.ClientCommandUseReRoll(p.getReRolledAction(), null), home));
+            }
+            return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter) {
+            // The chosen players: those the next sync takes off the pitch (Solid Defence / Charge
+            // set them aside to place again); else none.
+            com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter p = (com.fumbbl.ffb.dialog.DialogPlayerChoiceParameter) dialog;
+            List<Player<?>> chosen = new ArrayList<>();
+            for (ModelChange change : syncs.get(real.r).getModelChanges().getChanges()) {
+                if (change.getChangeId() == ModelChangeId.FIELD_MODEL_REMOVE_PLAYER && game.getPlayerById(change.getKey()) != null) {
+                    chosen.add(game.getPlayerById(change.getKey()));
+                }
+            }
+            for (boolean home : sides) {
+                out.add(new Candidate("playerChoice", "choose " + chosen.size() + " " + p.getPlayerChoiceMode(),
+                    new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(), chosen.toArray(new Player<?>[0])), home));
+            }
+            return;
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogFollowupChoiceParameter) {
             for (boolean home : sides) {
                 out.add(new Candidate("followup", "follow up", new com.fumbbl.ffb.net.commands.ClientCommandFollowupChoice(true), home));
@@ -744,6 +787,11 @@ final class ReplayFollow {
             // target selection state names him.
             if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_TARGET_SELECTION_STATE && change.getValue() != null) {
                 String target = ((com.fumbbl.ffb.model.TargetSelectionState) change.getValue()).getSelectedPlayerId();
+                // A cancel is the acting player named as his own target (bb2025
+                // StepSelectBlitzTarget :222-228 -> TargetSelectionState.cancel()).
+                if (target == null && acting != null) {
+                    target = acting;
+                }
                 if (target != null) {
                     out.add(new Candidate("blitzTarget", "blitz target " + target,
                         new com.fumbbl.ffb.net.commands.ClientCommandTargetSelected(target), home));
