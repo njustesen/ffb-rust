@@ -37,7 +37,11 @@ is the blank pre-join game. GUI clients run muted (user rule 12-09; gui_check `-
 recording). **User decision 12-09:** the remaining Java client logic is out of scope (the Java
 Swing client is kept; `ffb-client` stays partial); the 128 rows read "not ported: the Java Swing
 client is kept" (`gen_translation_tracker.py` CLIENT_KEPT). Tracker 0 `○`, 0 `~`, 0 dead twin:
-**R4.6 closed.** Next: R5.10 (b), then R6.1.
+**R4.6 closed.** R3.4 and R3.8 closed (inducement option cells; every cert21 census zero
+classified and tested). **R5.10 closed** (all scenarios pass on a local MariaDB; the Java
+server compared; SD-001). Open: R6.1 (rules-level replay parity), R8.1 (needs the user's go;
+includes the human two-window game), R9.1 (BC-model set; its 1,000-game run needs the user's go).
+Next: R6.1.
 
 **Update 2026-12-09 07:10:** cert22 game suites complete
 (frozen `d305a66f9`): mirror 330, skill 116, cross 4,012, star 4,012 green; options 112/113,
