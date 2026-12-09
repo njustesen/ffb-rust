@@ -30,7 +30,20 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**Update 2026-12-09 04:00 (supersedes the paragraphs below):** cert21 tally: mirror 330, cross
+**Update 2026-12-09 04:50 (supersedes the paragraphs below):** **cert21 complete** (frozen
+`cfcbb361e`): mirror 330, cross 4,012, star 4,012, skill 116, view-m 3x330, view-s 4,012 green;
+options 112/113 and view-c 4,011/4,012 -- both reds fixed on the head and their seeds re-run green
+on the head exe: bb2016 overtime human_sk 10/10 (reports identical, `e9b17c221`), bb2025 nurgle vs
+slann_fumbbl seed 1116352 (Nurgle's Rot read `is_big_guy` where Java reads the position's BIG_GUY
+keyword: a FUMBBL Kroxigor of type Big Guy without the keyword is raised; fixed, smoke 55/55,
+match-up 10/10). R3.8 census regenerated from the cert21 view roots (8,684 games). **cert22**
+(mirror only, frozen `d305a66f9` exe + the cert21 jar, `D:/ffb_scratch/cert22.cmd`, log
+`../cert22_chain.log`) started 04:50, stops 08:00, resumable. Since 04:00 also closed: e4 Update /
+Upload / SaveReplay on the processor, e1 (no difference), d2 rollback + log, d5 (extra), f1
+ReportSkillRoll read + UtilXml, f2 S3 fallback (SigV4), LoadTeam skeleton + FumbblGameChecked
+inflation. Open: f1a (null-aware report compare), f3 client stubs; then R5.10, R6.1, R8.1.
+
+**Update 2026-12-09 04:00:** cert21 tally: mirror 330, cross
 4,012, star 4,012, skill 116, view-m 3x330, view-s 4,012 green; options 112/113 (overtime cell,
 fixed on the head); view-c 946/4,012 at 03:20 (~10 cells/min, `view21.cmd`, will not finish by
 08:00 -- resume it the next night). R4.6g (g) 03:00-04:00 closed: talk `/roll` `/box` `/prayer`
