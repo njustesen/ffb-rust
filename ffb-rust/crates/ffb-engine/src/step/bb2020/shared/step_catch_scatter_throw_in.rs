@@ -450,8 +450,18 @@ impl StepCatchScatterThrowIn {
         // Java: spiked-ball path → push SpikedBallApo then re-push CatchScatterThrowIn with next mode
         if self.pending_spiked_ball {
             self.pending_spiked_ball = false;
-            let next_mode = self.catch_scatter_throw_in_mode.take()
+            let mut next_mode = self.catch_scatter_throw_in_mode.take()
                 .unwrap_or(CatchScatterThrowInMode::ScatterBall);
+            // Java :350-357: the step is already back on the stack when it publishes dropPlayer's
+            // parameters, so it receives (and consumes, setParameter) the CATCH_SCATTER_THROW_IN_MODE
+            // a dropped ball carrier publishes -- SCATTER_BALL replaces THREE_SQUARE_SCATTER
+            // (human_sk bb2020 spikedBall seed 1119902: Java bounces once).
+            let mut published = published;
+            if let Some(pos) = published.iter().position(|p| matches!(p, StepParameter::CatchScatterThrowInMode(_))) {
+                if let StepParameter::CatchScatterThrowInMode(mode) = published.remove(pos) {
+                    next_mode = mode;
+                }
+            }
             let scatter_seq = vec![SequenceStep { push_log: None,
                 step_id: StepId::CatchScatterThrowIn,
                 params: vec![StepParameter::CatchScatterThrowInMode(next_mode)],
@@ -1697,6 +1707,36 @@ mod tests {
         // Should push sequences (SpikedBallApo + CatchScatterThrowIn) and return NextStep
         assert_eq!(out.action, StepAction::NextStep);
         assert_eq!(out.pushes.len(), 2, "expected 2 pushed sequences (scatter + spiked_ball_apo)"); assert!(out.published.iter().any(|p| matches!(p, StepParameter::InjuryResult(_))), "Java rolls InjuryTypeStab for the player under the ball and publishes INJURY_RESULT");
+    }
+
+    /// Java :338-359: a failed deflection conversion sets THREE_SQUARE_SCATTER, but with the
+    /// catcher's armour broken the step (already back on the stack) receives dropPlayer's
+    /// SCATTER_BALL and consumes it -- the ball bounces once (human_sk bb2020 spikedBall seed
+    /// 1119902).
+    #[test]
+    fn spiked_ball_drop_on_a_deflected_pass_bounces_instead_of_three_square_scatter() {
+        let mut game = make_game();
+        let coord = FieldCoordinate::new(12, 7);
+        game.field_model.ball_coordinate = Some(coord);
+        game.field_model.ball_in_play = true;
+        game.options.set(ffb_model::option::game_option_id::SPIKED_BALL, "true");
+        game.team_home.players.push(make_player("p1", 3));
+        game.field_model.set_player_coordinate("p1", coord);
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+        let mut rng = GameRng::new(0);
+        for _ in 0..8 {
+            rng.add_test_roll("General", 6);
+        }
+        let mut step = StepCatchScatterThrowIn::new();
+        step.catch_scatter_throw_in_mode = Some(CatchScatterThrowInMode::FailedDeflectionConversion);
+        let out = step.start(&mut game, &mut rng);
+        let pushed_mode = out.pushes.iter().flatten()
+            .filter(|s| s.step_id == StepId::CatchScatterThrowIn)
+            .flat_map(|s| s.params.iter())
+            .find_map(|p| match p { StepParameter::CatchScatterThrowInMode(m) => Some(*m), _ => None });
+        assert_eq!(pushed_mode, Some(CatchScatterThrowInMode::ScatterBall));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::CatchScatterThrowInMode(_))),
+            "consumed by the step itself");
     }
 
     #[test]

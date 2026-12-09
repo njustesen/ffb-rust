@@ -474,8 +474,17 @@ impl StepCatchScatterThrowIn {
         // Java: spiked-ball path → push SpikedBallApo then re-push CatchScatterThrowIn with next mode
         if self.pending_spiked_ball {
             self.pending_spiked_ball = false;
-            let next_mode = self.catch_scatter_throw_in_mode.take()
+            let mut next_mode = self.catch_scatter_throw_in_mode.take()
                 .unwrap_or(CatchScatterThrowInMode::ScatterBall);
+            // Java :353-360: the step is already back on the stack when it publishes dropPlayer's
+            // parameters, so it receives (and consumes, setParameter) the CATCH_SCATTER_THROW_IN_MODE
+            // a dropped ball carrier publishes -- SCATTER_BALL replaces THREE_SQUARE_SCATTER.
+            let mut published = published;
+            if let Some(pos) = published.iter().position(|p| matches!(p, StepParameter::CatchScatterThrowInMode(_))) {
+                if let StepParameter::CatchScatterThrowInMode(mode) = published.remove(pos) {
+                    next_mode = mode;
+                }
+            }
             let scatter_seq = vec![SequenceStep { push_log: None,
                 step_id: StepId::CatchScatterThrowIn,
                 params: vec![StepParameter::CatchScatterThrowInMode(next_mode)],
