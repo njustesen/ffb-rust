@@ -51,7 +51,8 @@ final class ReplayFollow {
     /** The replay's syncs from the coin choice on, with their comparison text and dice. */
     final List<ServerCommandModelSync> syncs = new ArrayList<>();
     final List<String> texts = new ArrayList<>();
-    final List<int[]> dice = new ArrayList<>();
+    /** Per replay sync: the dice its reports show, as (field, value), in report order. */
+    final List<List<Object[]>> dice = new ArrayList<>();
     final HeadlessFantasyFootballServer server;
     GameState gameState;
     Attempt real;
@@ -86,11 +87,58 @@ final class ReplayFollow {
     /** How many replay syncs ahead a die's value may show. */
     static final int LOOKAHEAD = 8;
 
+    /** DiceRoller method -> the report fields its dice show in (the field-mapped dice of the plan). */
+    static final Map<String, java.util.Set<String>> DIE_FIELDS = new HashMap<>();
+    /** Every field some method claims: other dice take these last. */
+    static final java.util.Set<String> CLAIMED = new java.util.HashSet<>();
+    static {
+        dieFields("rollArmour", "armorRoll");
+        dieFields("rollInjury", "injuryRoll");
+        dieFields("rollCasualtyRenamed", "casualtyRoll");
+        dieFields("RollMechanic.rollCasualty", "casualtyRoll");
+        dieFields("rollBlockDice", "blockRoll");
+        dieFields("rollKickoff", "kickoffRoll");
+        dieFields("rollWeather", "weatherRoll");
+        dieFields("rollKickScatterDistance", "rollScatterDistance");
+        dieFields("rollScatterDistance", "rollScatterDistance");
+        // the kick (kickoffScatter) and every bounce (scatterBall.rolls)
+        dieFields("rollScatterDirection", "rollScatterDirection", "rolls");
+        dieFields("rollMasterChef", "masterChefRoll");
+        dieFields("throwCoin", "coin");
+    }
+
+    private static void dieFields(String method, String... fields) {
+        DIE_FIELDS.put(method, new java.util.HashSet<>(java.util.Arrays.asList(fields)));
+        CLAIMED.addAll(java.util.Arrays.asList(fields));
+    }
+
+    /**
+     * The die's source: the DiceRoller method that rolls it, or, for a bare rollDice, the caller
+     * as Class.method (RollMechanic.rollCasualty rolls the bb2020 / bb2025 d16 + d6 that way).
+     */
+    static String rollingMethod() {
+        StackTraceElement[] stack = Thread.currentThread().getStackTrace();
+        for (int i = 0; i < stack.length; i++) {
+            StackTraceElement e = stack[i];
+            if (!e.getClassName().endsWith(".DiceRoller")) {
+                continue;
+            }
+            if (!"rollDice".equals(e.getMethodName())) {
+                return e.getMethodName();
+            }
+            if (i + 1 < stack.length && !stack[i + 1].getClassName().endsWith(".DiceRoller")) {
+                String c = stack[i + 1].getClassName();
+                return c.substring(c.lastIndexOf('.') + 1) + "." + stack[i + 1].getMethodName();
+            }
+        }
+        return "rollDice";
+    }
+
     /** One run of the engine against the replay: where it is, and why it stopped. */
     final class Attempt implements Fortuna.IDiceRoller {
         int r;
-        /** Dice values taken so far from the replay's syncs at r and later. */
-        final Map<Integer, Integer> used = new HashMap<>();
+        /** Dice values taken so far, as sync * 1000 + index into that sync's dice. */
+        final java.util.Set<Integer> used = new java.util.HashSet<>();
         int served;
         String stop;
         String javaText;
@@ -101,13 +149,16 @@ final class ReplayFollow {
 
         Attempt(Attempt from) {
             this.r = from.r;
-            this.used.putAll(from.used);
+            this.used.addAll(from.used);
         }
 
         /**
-         * The earliest value not yet taken, from the replay's next sync on: a die mostly shows in
-         * the sync of the step that rolls it, but some reports come later (a block's armour and
-         * injury dice show in the apothecary step's sync). What a matched sync leaves is an echo.
+         * A value from the replay's next syncs on: a die mostly shows in the sync of the step that
+         * rolls it, but some reports come later (a block's armour and injury dice show in the
+         * apothecary step's sync), and roll order is not report order across syncs (Getting Even's
+         * die is rolled before a both-down's armour, reported after it). So the die's source picks
+         * the field: the DiceRoller method that rolls it (DIE_FIELDS), else any field no method
+         * claims; the earliest unused value there that fits the die. A matched sync's rest is an echo.
          */
         @Override
         public int getDieRoll(int sides) {
@@ -115,22 +166,31 @@ final class ReplayFollow {
             if (stop != null) {
                 return 1;
             }
-            for (int k = r; k < Math.min(r + LOOKAHEAD, dice.size()); k++) {
-                int[] values = dice.get(k);
-                int u = used.getOrDefault(k, 0);
-                if (u < values.length) {
-                    int v = values[u];
-                    used.put(k, u + 1);
-                    if (v < 1 || v > sides) {
-                        stop = "die " + v + " of sync " + k + " is no d" + sides;
-                        return 1;
+            String method = rollingMethod();
+            java.util.Set<String> fields = DIE_FIELDS.get(method);
+            // A method's own fields; else a field no method claims, then any field.
+            for (int pass = 0; pass < (fields != null ? 1 : 2); pass++) {
+                for (int k = r; k < Math.min(r + LOOKAHEAD, dice.size()); k++) {
+                    List<Object[]> values = dice.get(k);
+                    for (int i = 0; i < values.size(); i++) {
+                        String f = (String) values.get(i)[0];
+                        int v = (Integer) values.get(i)[1];
+                        boolean fieldFits = fields != null ? fields.contains(f) : (pass == 1 || !CLAIMED.contains(f));
+                        if (fieldFits && v <= sides && !used.contains(k * 1000 + i)) {
+                            used.add(k * 1000 + i);
+                            log.add(method + " d" + sides + "=" + v + " @" + k + "." + f);
+                            return v;
+                        }
                     }
-                    return v;
                 }
             }
-            stop = "hidden die d" + sides + " within syncs " + r + "-" + (r + LOOKAHEAD - 1);
+            stop = "hidden die d" + sides + " (" + method + ") within syncs " + r + "-" + (r + LOOKAHEAD - 1)
+                + "; served " + log.subList(Math.max(0, log.size() - 6), log.size());
             return 1;
         }
+
+        /** The dice served, for a stop message. */
+        final List<String> log = new ArrayList<>();
 
         @Override
         public int getCallCount() {
@@ -173,9 +233,6 @@ final class ReplayFollow {
                     off += Math.abs(v);
                 }
                 if (off == 0) {
-                    for (int k = r; k < r + m; k++) {
-                        used.remove(k);
-                    }
                     r += m;
                     javaItems.clear();
                     return;
@@ -333,8 +390,27 @@ final class ReplayFollow {
         copy.setStatus(GameStatus.ACTIVE);
         UtilSkillBehaviours.registerBehaviours(copy.getGame(), server.getDebugLog());
         copyUnserialized(gs.getGame().getActingPlayer(), copy.getGame().getActingPlayer());
+        // Steps leave fields out of their JSON too (StepGoForIt.toJsonValue :288-296 has no
+        // fBallandChainGfi, so a copied blitz charged its after-block GO_FOR_IT a square).
+        com.fumbbl.ffb.server.step.IStep[] from = gs.getStepStack().toArray();
+        com.fumbbl.ffb.server.step.IStep[] to = copy.getStepStack().toArray();
+        if (from.length != to.length) {
+            throw new IllegalStateException("step stack copy: " + from.length + " steps became " + to.length);
+        }
+        for (int i = 0; i < from.length; i++) {
+            copyUnserialized(from[i], to[i]);
+        }
+        if (gs.getCurrentStep() != null && copy.getCurrentStep() != null) {
+            copyUnserialized(gs.getCurrentStep(), copy.getCurrentStep());
+        }
         return copy;
     }
+
+    /** Value types shared safely between a game and its copy. */
+    private static final java.util.Set<Class<?>> IMMUTABLE = new java.util.HashSet<>(java.util.Arrays.asList(
+        Boolean.class, Integer.class, Long.class, Double.class, FieldCoordinate.class,
+        com.fumbbl.ffb.PlayerState.class, com.fumbbl.ffb.PlayerAction.class, com.fumbbl.ffb.ReRolledAction.class,
+        com.fumbbl.ffb.ReRollSource.class));
 
     /**
      * ActingPlayer.toJsonValue leaves out strength, dodging, jumping, hasJumped, wasProne, forgone and
@@ -342,12 +418,15 @@ final class ReplayFollow {
      * actingPlayerSetStrength). The plain fields are copied as they are, without notifying.
      */
     private static void copyUnserialized(Object from, Object to) {
+        if (from.getClass() != to.getClass()) {
+            throw new IllegalStateException("copy: " + from.getClass().getSimpleName() + " became " + to.getClass().getSimpleName());
+        }
         for (Class<?> c = from.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
             for (java.lang.reflect.Field f : c.getDeclaredFields()) {
                 int mod = f.getModifiers();
                 Class<?> t = f.getType();
                 if (java.lang.reflect.Modifier.isStatic(mod) || java.lang.reflect.Modifier.isFinal(mod)
-                    || !(t.isPrimitive() || t == String.class || t.isEnum())) {
+                    || !(t.isPrimitive() || t == String.class || t.isEnum() || IMMUTABLE.contains(t))) {
                     continue;
                 }
                 try {
@@ -704,7 +783,10 @@ final class ReplayFollow {
      * (ClientCommandHandlerModelSync.IGNORE_PLAYER_MARKER). Known drift D2: pushback squares are
      * left out too -- the newer server sends them once, already selected, after the coach's choice,
      * where this engine sends them when StepPushback starts; they only show the client its options
-     * (the step checks the choice against its own squares). {@code null} for a sync with nothing else.
+     * (the step checks the choice against its own squares). Known drift D3: blood spots are left
+     * out -- the newer server adds one for a knocked-out player whose apothecary is declined, this
+     * engine does not (InjuryResult.applyTo :169); they only decorate the client's pitch.
+     * {@code null} for a sync with nothing else.
      */
     static String text(ServerCommandModelSync sync) {
         JsonObject o = sync.toJsonValue();
@@ -720,7 +802,7 @@ final class ReplayFollow {
                 for (JsonValue mc : v.asObject().get("modelChangeArray").asArray()) {
                     String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
                     if (!"fieldModelAddPlayerMarker".equals(id) && !"fieldModelRemovePlayerMarker".equals(id)
-                        && !leaderMark(id, mc) && !id.endsWith("PushbackSquare")) {
+                        && !leaderMark(id, mc) && !id.endsWith("PushbackSquare") && !id.endsWith("BloodSpot")) {
                         kept.add(targetSelectionAsSent(id, mc));
                     }
                 }
@@ -797,9 +879,9 @@ final class ReplayFollow {
         return value != null && value.isString() && "Leader".equals(value.asString());
     }
 
-    /** The dice a sync's reports show, in report order. */
-    static int[] dice(ServerCommandModelSync sync) {
-        List<Integer> out = new ArrayList<>();
+    /** The dice a sync's reports show, as (field, value), in report order. */
+    static List<Object[]> dice(ServerCommandModelSync sync) {
+        List<Object[]> out = new ArrayList<>();
         JsonValue reports = sync.toJsonValue().get("reportList");
         if (reports != null && reports.isObject() && reports.asObject().get("reports") != null) {
             for (JsonValue r : reports.asObject().get("reports").asArray()) {
@@ -814,31 +896,30 @@ final class ReplayFollow {
                 if ("coinThrow".equals(reportId)) {
                     JsonValue heads = report.get("coinThrowHeads");
                     if (heads != null && heads.isBoolean()) {
-                        out.add(heads.asBoolean() ? 1 : 2);
+                        out.add(new Object[]{"coin", heads.asBoolean() ? 1 : 2});
                     }
                     continue;
                 }
                 walk(report, out);
             }
         }
-        int[] a = new int[out.size()];
-        for (int i = 0; i < a.length; i++) {
-            a[i] = out.get(i);
-        }
-        return a;
+        return out;
     }
 
-    private static void walk(JsonObject o, List<Integer> out) {
+    private static void walk(JsonObject o, List<Object[]> out) {
         for (JsonObject.Member m : o) {
             String k = m.getName();
             JsonValue v = m.getValue();
             boolean rollKey = k.matches(".*[Rr]oll.*") && !"minimumRoll".equals(k) && !"reRolled".equals(k);
+            // A 0 is no die: ReportReRoll's roll is the Loner / Pro die, 0 when none was thrown.
             if (v.isNumber() && rollKey) {
-                out.add(v.asInt());
+                if (v.asInt() != 0) {
+                    out.add(new Object[]{k, v.asInt()});
+                }
             } else if (v.isArray()) {
                 for (JsonValue x : v.asArray()) {
-                    if (x.isNumber() && rollKey) {
-                        out.add(x.asInt());
+                    if (x.isNumber() && rollKey && x.asInt() != 0) {
+                        out.add(new Object[]{k, x.asInt()});
                     } else if (x.isObject()) {
                         walk(x.asObject(), out);
                     }
