@@ -929,7 +929,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `report/ReportScatterBall.java` | `ffb-model` | `src/report/report_scatter_ball.rs` | ✓ |  |
 | `report/ReportScatterPlayer.java` | `ffb-model` | `src/report/report_scatter_player.rs` | ✓ |  |
 | `report/ReportSecretWeaponBan.java` | `ffb-model` | `src/report/report_secret_weapon_ban.rs` | ✓ |  |
-| `report/ReportSkillRoll.java` | `ffb-model` | `src/report/report_skill_roll.rs` | ~ |  |
+| `report/ReportSkillRoll.java` | `ffb-model` | `src/report/report_skill_roll.rs` | ✓ |  |
 | `report/ReportSkillUse.java` | `ffb-model` | `src/report/report_skill_use.rs` | ✓ |  |
 | `report/ReportSpecialEffectRoll.java` | `ffb-model` | `src/report/report_special_effect_roll.rs` | ✓ |  |
 | `report/ReportStandUpRoll.java` | `ffb-model` | `src/report/report_stand_up_roll.rs` | ✓ |  |
