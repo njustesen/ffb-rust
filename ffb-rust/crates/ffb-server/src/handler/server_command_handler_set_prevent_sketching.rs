@@ -31,15 +31,20 @@ impl ServerCommandHandlerSetPreventSketching {
         if rsm.has(session_id) && rsm.has_control(session_id) {
             let coach = command.get_coach().unwrap_or("");
             {
-                // Java: `synchronized (replayState)`; the cache's mutex serialises it here. Java
-                // dereferences the state unchecked (an NPE without one).
+                // Java: `synchronized (replayState)`; the cache's mutex serialises it here.
                 let mut cache = self.replay_cache.lock().unwrap();
-                if let Some(replay_state) = cache.replay_state_mut(&rsm.replay_for_session(session_id)) {
-                    if command.is_prevent_sketching() {
-                        replay_state.prevent_coach_from_sketching(coach);
-                    } else {
-                        replay_state.allow_coach_to_sketch(coach);
+                match cache.replay_state_mut(&rsm.replay_for_session(session_id)) {
+                    Some(replay_state) => {
+                        if command.is_prevent_sketching() {
+                            replay_state.prevent_coach_from_sketching(coach);
+                        } else {
+                            replay_state.allow_coach_to_sketch(coach);
+                        }
                     }
+                    // Java :37 `synchronized (null)` throws: nothing is sent, and
+                    // ServerCommunication.shutdown finds no ReplayState to shut down (:203-209,
+                    // shutdownReplay's null check).
+                    None => return true,
                 }
             }
             // Java: the session and `otherSessions(session)`, each `sendToReplaySession`.
@@ -83,6 +88,15 @@ mod tests {
         let (rsm, cache, mut rx1, _rx2) = setup();
         let handler = ServerCommandHandlerSetPreventSketching::new(rsm, cache);
         assert!(handler.handle_command(9, &ClientCommandSetPreventSketching::with_fields("coach1", true)));
+        assert!(rx1.try_recv().is_err());
+    }
+
+    /// Java :37 dereferences a missing ReplayState (NPE): nothing is sent.
+    #[test]
+    fn without_a_replay_state_nothing_is_sent() {
+        let (rsm, _cache, mut rx1, _rx2) = setup();
+        let handler = ServerCommandHandlerSetPreventSketching::new(rsm, Arc::new(Mutex::new(ReplayCache::new())));
+        assert!(handler.handle_command(1, &ClientCommandSetPreventSketching::with_fields("coach2", true)));
         assert!(rx1.try_recv().is_err());
     }
 
