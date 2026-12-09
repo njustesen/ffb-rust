@@ -30,6 +30,13 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-09 23:45:** **R6.1e: all six April tapes replay on Rust to their end, every state
+equal to Java's**, the bb2020 1875891 included (482 commands): bb2020 GUI declaration, pushback,
+blitz target, BLITZ_MOVE -> BLITZ, pushback squares + Stand Firm / Side Step / Grab dialogs, the
+block roll dialog (its choosing team is the addressee), the named block re-roll. Next for R6.1:
+follower reach (R6.1c/d) so the tapes cover whole games (the follower stops are the limit now,
+not Rust), then R6.1f (100 replays, a `replay` suite).
+
 **Update 2026-12-09 23:25:** **cert23 complete** (frozen pair `D:/ffb_star/bin/*-cert23`): mirror
 330, cross 4,012, star 4,012, skill 116, options 113, view-mirror 3x330, view-cross 4,012 green;
 view-star 4,011/4,012 -- its red (bb2025 chaos_dwarf vs halfling, Rashnak / Grombrindal, seed
