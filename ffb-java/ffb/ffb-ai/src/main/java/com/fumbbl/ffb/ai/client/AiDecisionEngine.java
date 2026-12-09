@@ -136,15 +136,27 @@ public class AiDecisionEngine implements Runnable {
             return;
         }
 
-        // A spectator only watches: it answers no dialog and sends no command (the real client
-        // shows a spectator no dialog). It logs the result once the game ends.
-        if (client.getMode() == com.fumbbl.ffb.ClientMode.SPECTATOR) {
-            if (state != null && ClientStateId.SPECTATE != state.getId()) {
+        // AiMain -talk: one chat line once the game has started.
+        if (game.getStarted() != null) {
+            String talk = AiClient.takeTalkOnStart();
+            if (talk != null) {
+                System.out.println("[AI-TALK] " + talk);
+                System.out.flush();
+                client.getCommunication().sendTalk(talk);
+            }
+        }
+
+        // A spectator or a replay only watches: it answers no dialog and sends no command (the
+        // real client shows them no dialog). It logs the result once the game ends.
+        com.fumbbl.ffb.ClientMode mode = client.getMode();
+        if (mode == com.fumbbl.ffb.ClientMode.SPECTATOR || mode == com.fumbbl.ffb.ClientMode.REPLAY) {
+            ClientStateId watching = (mode == com.fumbbl.ffb.ClientMode.REPLAY) ? ClientStateId.REPLAY : ClientStateId.SPECTATE;
+            if (state != null && watching != state.getId()) {
                 return;
             }
-            if (lastLoggedStateId != ClientStateId.SPECTATE) {
-                lastLoggedStateId = ClientStateId.SPECTATE;
-                System.out.println("[AI-TICK] state=" + ClientStateId.SPECTATE + " (spectator)");
+            if (lastLoggedStateId != watching) {
+                lastLoggedStateId = watching;
+                System.out.println("[AI-TICK] state=" + watching + " (" + mode.getName() + ")");
                 System.out.flush();
             }
             if (game.getFinished() != null) {

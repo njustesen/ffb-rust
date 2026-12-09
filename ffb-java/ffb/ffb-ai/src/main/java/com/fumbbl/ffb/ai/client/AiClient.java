@@ -51,6 +51,21 @@ public class AiClient extends FantasyFootballClientAwt {
         muted = value;
     }
 
+    /** Set by AiMain's -talk: a chat line the client sends once the game has started (e.g. a
+     *  test game's "/option turntime 1"). */
+    private static volatile String talkOnStart;
+
+    public static void setTalkOnStart(String talk) {
+        talkOnStart = talk;
+    }
+
+    /** The pending -talk line, once; null when there is none or it was taken. */
+    public static synchronized String takeTalkOnStart() {
+        String talk = talkOnStart;
+        talkOnStart = null;
+        return talk;
+    }
+
     @Override
     public String getProperty(CommonProperty property) {
         if (muted && property == CommonProperty.SETTING_SOUND_MODE) {

@@ -22,6 +22,8 @@ import com.fumbbl.ffb.client.ClientParameters;
  *   -nosound              Play no sound (the sound setting reads "off")
  *   -gameId      &lt;id&gt;    Join the game with this id (resume, or the game to spectate)
  *   -spectator            Join as a spectator instead of a player
+ *   -replay               Replay the game -gameId names (watch only)
+ *   -talk        &lt;text&gt;  Send this chat line once the game has started (e.g. /option turntime 1)
  */
 public class AiMain {
 
@@ -37,6 +39,7 @@ public class AiMain {
         int mctsBudget = 0;
         String gameId = null;
         boolean spectator = false;
+        boolean replay = false;
 
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
@@ -76,6 +79,12 @@ public class AiMain {
                 case "-spectator":
                     spectator = true;
                     break;
+                case "-replay":
+                    replay = true;
+                    break;
+                case "-talk":
+                    AiClient.setTalkOnStart(args[++i]);
+                    break;
                 default:
                     System.err.println("Unknown argument: " + args[i]);
                     break;
@@ -84,7 +93,7 @@ public class AiMain {
 
         // Build client args; include team if provided so LoginLogicModule includes it in the join.
         java.util.List<String> clientArgList = new java.util.ArrayList<>(java.util.Arrays.asList(
-            spectator ? "-spectator" : "-player",
+            replay ? "-replay" : spectator ? "-spectator" : "-player",
             "-coach", coach,
             "-server", server,
             "-port", String.valueOf(port)

@@ -235,12 +235,21 @@ def play_scenario(n, home, away, args):
                  rejoining by game id must finish the game (the server loads it from the DB);
     admin     -- 20 s into the game the admin servlet (challenge-response, the shipped
                  admin.password) lists the active games, which must name this one, and sends an
-                 admin message, which must reach both coaches' sessions."""
+                 admin message, which must reach both coaches' sessions;
+    replay    -- once the game is over a fourth client (LordMisery) replays it by id on the same
+                 server: it must reach the replay state and be sent the game's serverReplay;
+    timer     -- the home coach sends `/option turntime 1` (a standalone game is a test game);
+                 the server must confirm the option and, once a turn runs past a second, send
+                 gameSetTimeoutPossible true (UtilServerTimer.syncTime); the game still ends."""
     tag = f'game{n:02d}_{args.scenario}'
     env = dict(os.environ, RUST_LOG='info,ffb_server=debug')
     logs = [os.path.join(args.out, f'{tag}_server.log')]
     server, server_err = start_server(args, logs[0], env)
-    clients = [start_client(args, tag, 'Kalimar', ['-teamId', home[0], '-teamName', home[1], '-home'])]
+    home_extra = ['-teamId', home[0], '-teamName', home[1], '-home']
+    if args.scenario == 'timer':
+        # TalkHandlerOption (a standalone game is a test game): turns longer than 1 s can time out.
+        home_extra += ['-talk', '/option turntime 1']
+    clients = [start_client(args, tag, 'Kalimar', home_extra)]
     time.sleep(1)
     clients.append(start_client(args, tag, 'BattleLore', ['-teamId', away[0], '-teamName', away[1]]))
     client_logs = ['Kalimar', 'BattleLore']
@@ -284,6 +293,14 @@ def play_scenario(n, home, away, args):
             finished = count(logs[-1], 'GAME FINISHED') > 0
             time.sleep(3)
             break
+    if args.scenario == 'replay' and finished and game_id is not None:
+        # The finished game is still in the cache: UtilServerReplay.startServerReplay sends it.
+        clients.append(start_client(args, tag, 'LordMisery', ['-replay', '-gameId', str(game_id)], 'replay'))
+        client_logs.append('replay')
+        replay_log = os.path.join(args.out, f'{tag}_replay.log')
+        extra['replay_watched'] = wait_for(lambda: count(replay_log, r'(?i)state=replay') > 0, 90)
+        # serverReplay batches (keys sorted: `commandArray` leads; the debug line is truncated).
+        extra['replay_sent'] = count(logs[-1], r'-> \{"commandArray":\[\{"commandNr"')
     stop(clients)
     server.kill()
     server.wait()
@@ -308,6 +325,13 @@ def play_scenario(n, home, away, args):
         # A spectator sends no game command: the server must not have logged one from it.
         result['spectator_commands'] = count(logs[0], r'from session 3, neither coach')
         ok = ok and result['spectator_saw_game'] and result['spectator_commands'] == 0
+    if args.scenario == 'timer':
+        # UtilServerTimer.syncTime: a turn past TURNTIME seconds makes a timeout possible.
+        result['option_set'] = count(logs[0], r'Setting game option turntime to value 1') > 0
+        result['timeout_possible_sent'] = count(logs[0], r'"gameSetTimeoutPossible","modelChangeKey":null,"modelChangeValue":true')
+        ok = ok and result['option_set'] and result['timeout_possible_sent'] > 0
+    if args.scenario == 'replay':
+        ok = ok and extra.get('replay_watched', False) and extra.get('replay_sent', 0) > 0
     if args.scenario == 'admin':
         # The admin message goes to every session (ServerCommunication.sendAdminMessage).
         result['admin_message_sent'] = count(logs[0], r'-> \{.*gui_check admin message')
@@ -429,7 +453,7 @@ def main():
     ap.add_argument('--java-server', default='',
                     help="R5.10: run the unmodified Java server instead (the folder of its extracted "
                          "standalone zip, with root/ = the server's working dir); needs --override with its DB")
-    ap.add_argument('--scenario', default='', choices=['', 'spectator', 'resume', 'admin'],
+    ap.add_argument('--scenario', default='', choices=['', 'spectator', 'resume', 'admin', 'replay', 'timer'],
                     help='R5.10 (b): a spectator joins by game id, or the server is restarted mid-game '
                          'and the game resumed from the database (resume needs --override with a DB)')
     ap.add_argument('--sound', action='store_true',
