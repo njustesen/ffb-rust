@@ -599,9 +599,98 @@ impl StepBlockRoll {
             || unused(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE)
     }
 
-    /// Java bb2020 `showBlockRollDialog`: the `DialogBlockRollPartialReRollParameter` itself is not
-    /// sent -- the GUI server hosts BB2025 only (decision 2026-12-02); the agents get the prompts.
-    fn show_block_roll_dialog(&self, _game: &mut Game, _no_re_roll_used: bool) {}
+    /// Java bb2020 `showBlockRollDialog(noReRollUsed)` (:279-369): the
+    /// `DialogBlockRollPartialReRollParameter` with its options, shown to the attacker's team, or
+    /// to the defender's when the dice are against and no re-roll is (left) to offer. The GUI
+    /// answers it (and the server takes the answer from that team only); the agents get the
+    /// prompts. A FUMBBL bb2020 replay found it missing (tape 1875891 cmd 359: the defender's
+    /// block choice was refused as the other coach's).
+    fn show_block_roll_dialog(&self, game: &mut Game, no_re_roll_used: bool) {
+        use crate::util::util_server_re_roll::UtilServerReRoll;
+        let Some(pid) = game.acting_player.player_id.clone() else { return };
+        let Some(player) = game.player(&pid).cloned() else { return };
+        let source = self.re_roll_source.as_deref().map(canon_source);
+        let blitzing = game.acting_player.player_action.map(|a| a.is_blitzing()).unwrap_or(false);
+        let skill_with = |property: &str| player.all_skill_ids().find(|id| id.properties().contains(&property));
+        let unused = |property: &str| player.all_skill_ids()
+            .any(|id| id.properties().contains(&property) && !player.used_skills.contains(&id));
+        let source_of = |property: &str| skill_with(property)
+            .map(|id| id.category_and_name_for(game.rules).1.to_string());
+        let single_die_source = source_of(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
+        let single_block_die_source = source_of(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ);
+        let any_block_dice_source = source_of(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE);
+        let used = |s: &Option<String>| s.is_some() && source == s.as_deref().map(canon_source);
+        let single_block_die_rr_used = used(&single_block_die_source);
+        let any_block_dice_rr_used = used(&any_block_dice_source);
+        let single_die_rr_used = used(&single_die_source);
+        let dice_left = self.block_roll.len() > self.re_rolled_dice_indexes.len();
+        let mut team_re_roll_option = source.is_none() && UtilServerReRoll::is_team_re_roll_available(game, &player);
+        let mut single_use_re_roll_option = source.is_none() && UtilServerReRoll::is_single_use_re_roll_available(game, &player);
+        let mut pro_re_roll_option = (source.is_none()
+            || ((source == Some("Brawler") || single_die_rr_used || single_block_die_rr_used || any_block_dice_rr_used)
+                && dice_left))
+            && unused(NamedProperties::CAN_REROLL_ONCE_PER_TURN);
+        let mut consummate_option = (source.is_none()
+            || ((source == Some("Brawler") || source == Some("Pro") || single_block_die_rr_used || any_block_dice_rr_used)
+                && dice_left))
+            && unused(NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD);
+        let factory = ffb_model::factory::block_result_factory::BlockResultFactory;
+        let mut brawler_option = !blitzing
+            && skill_with(NamedProperties::CAN_REROLL_SINGLE_BOTH_DOWN).is_some()
+            && self.brawler_index < 0
+            && (source.is_none()
+                || ((source == Some("Pro") || single_die_rr_used || single_block_die_rr_used || any_block_dice_rr_used)
+                    && dice_left))
+            && self.block_roll.iter().enumerate().any(|(i, r)|
+                !self.re_rolled_dice_indexes.contains(&(i as i32))
+                    && factory.for_roll(*r) == Some(BlockResult::BothDown));
+        let some_dice_can_be_re_rolled = source != Some("TRR") && dice_left;
+        let mut single_block_die_option = blitzing
+            && unused(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ) && some_dice_can_be_re_rolled;
+        let mut any_block_dice_option = unused(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE)
+            && some_dice_can_be_re_rolled;
+        let mut team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+        if self.nr_of_dice < 0 && (no_re_roll_used
+            || (!team_re_roll_option && !pro_re_roll_option && !brawler_option && !single_use_re_roll_option
+                && !consummate_option && !single_block_die_option && !any_block_dice_option))
+        {
+            team_re_roll_option = false;
+            pro_re_roll_option = false;
+            brawler_option = false;
+            single_use_re_roll_option = false;
+            consummate_option = false;
+            single_block_die_option = false;
+            any_block_dice_option = false;
+            team_id = if game.home_playing { game.team_away.id.clone() } else { game.team_home.id.clone() };
+        }
+        let mut skills = Vec::new();
+        if single_block_die_option {
+            skills.push(skill_with(NamedProperties::CAN_REROLL_SINGLE_BLOCK_DIE_DURING_BLITZ));
+        }
+        if any_block_dice_option {
+            skills.push(skill_with(NamedProperties::CAN_RE_ROLL_ANY_NUMBER_OF_BLOCK_DICE));
+        }
+        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+            game,
+            ffb_model::dialog::dialog_parameter_factory::DialogParameter::BlockRollPartialReRoll(
+                ffb_model::dialog::dialog_block_roll_partial_re_roll_parameter::DialogBlockRollPartialReRollParameter {
+                    choosing_team_id: Some(team_id),
+                    nr_of_dice: self.nr_of_dice,
+                    block_roll: self.block_roll.clone(),
+                    re_rolled_dice_indexes: self.re_rolled_dice_indexes.clone(),
+                    team_re_roll_option,
+                    pro_re_roll_option,
+                    brawler_option,
+                    consummate_option,
+                    single_use_re_roll_source: single_use_re_roll_option
+                        .then(|| ReRollSource::new("Lord of Chaos")),
+                    re_roll_explicit_die_skills: skills,
+                    ..Default::default()
+                },
+            ),
+            self.nr_of_dice < 0,
+        );
+    }
 
     /// The TRR half of Java's block dialog, as an agent prompt. The source is `"TRR"` because
     /// that is what `ParityRunner.reRollSourceFor` answers a block dialog with
@@ -1332,6 +1421,31 @@ mod tests {
         step.nr_of_dice = rules_dice.len() as i32;
         step.block_roll = rules_dice;
         step
+    }
+
+    /// Java bb2020 showBlockRollDialog :340-369: with the dice against (fNrOfDice < 0) and no
+    /// re-roll to offer, the DialogBlockRollPartialReRollParameter goes to the DEFENDER's team;
+    /// with the dice for the attacker, to the attacker's. The GUI and the server's addressee read
+    /// that team (FUMBBL replay tape 1875891 cmd 359).
+    #[test]
+    fn the_block_dialog_names_the_choosing_team() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        let mut game = skill_game(Rules::Bb2020, &[SkillId::Block]);
+        let mut step = preset(vec![1, 2]);
+        step.nr_of_dice = -2;
+        step.show_block_roll_dialog(&mut game, true);
+        match &game.dialog_parameter {
+            Some(DialogParameter::BlockRollPartialReRoll(p)) =>
+                assert_eq!(p.choosing_team_id.as_deref(), Some(game.team_away.id.as_str())),
+            other => panic!("expected the block roll dialog, got {other:?}"),
+        }
+        step.nr_of_dice = 2;
+        step.show_block_roll_dialog(&mut game, true);
+        match &game.dialog_parameter {
+            Some(DialogParameter::BlockRollPartialReRoll(p)) =>
+                assert_eq!(p.choosing_team_id.as_deref(), Some(game.team_home.id.as_str())),
+            other => panic!("expected the block roll dialog, got {other:?}"),
+        }
     }
 
     /// BACKLOG §M: Java bb2025 `showBlockRollDialog` maps MULTI_BLOCK_DICE to Savage Blow and the
