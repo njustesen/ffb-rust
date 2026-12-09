@@ -648,7 +648,9 @@ final class ReplayFollow {
                 }
                 for (com.fumbbl.ffb.ReRollSource source : new com.fumbbl.ffb.ReRollSource[]{
                     com.fumbbl.ffb.ReRollSources.TEAM_RE_ROLL, com.fumbbl.ffb.ReRollSources.PRO,
-                    com.fumbbl.ffb.ReRollSources.BRAWLER}) {
+                    com.fumbbl.ffb.ReRollSources.BRAWLER, com.fumbbl.ffb.ReRollSources.MASCOT,
+                    com.fumbbl.ffb.ReRollSources.BRILLIANT_COACHING, com.fumbbl.ffb.ReRollSources.PUMP_UP_THE_CROWD,
+                    com.fumbbl.ffb.ReRollSources.SHOW_STAR}) {
                     out.add(new Candidate("blockReRoll", "block re-roll " + source.getName(game),
                         new com.fumbbl.ffb.net.commands.ClientCommandUseReRoll(com.fumbbl.ffb.ReRolledActions.BLOCK, source), home));
                 }
@@ -719,6 +721,34 @@ final class ReplayFollow {
             for (boolean home : sides) {
                 out.add(new Candidate("playerChoice", "choose " + chosen.size() + " " + p.getPlayerChoiceMode(),
                     new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(), chosen.toArray(new Player<?>[0])), home));
+            }
+            return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogArgueTheCallParameter) {
+            com.fumbbl.ffb.dialog.DialogArgueTheCallParameter p = (com.fumbbl.ffb.dialog.DialogArgueTheCallParameter) dialog;
+            for (boolean home : sides) {
+                if (p.getPlayerIds() != null) {
+                    for (String id : p.getPlayerIds()) {
+                        out.add(new Candidate("argueTheCall", "argue " + id,
+                            new com.fumbbl.ffb.net.commands.ClientCommandArgueTheCall(id), home));
+                    }
+                }
+                out.add(new Candidate("argueTheCall", "no argument",
+                    new com.fumbbl.ffb.net.commands.ClientCommandArgueTheCall((String) null), home));
+            }
+            return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogUseInducementParameter) {
+            com.fumbbl.ffb.dialog.DialogUseInducementParameter p = (com.fumbbl.ffb.dialog.DialogUseInducementParameter) dialog;
+            for (boolean home : sides) {
+                if (p.getInducementTypes() != null) {
+                    for (com.fumbbl.ffb.inducement.InducementType type : p.getInducementTypes()) {
+                        out.add(new Candidate("inducement", "use " + type.getName(),
+                            new com.fumbbl.ffb.net.commands.ClientCommandUseInducement(type, p.getPlayerId()), home));
+                    }
+                }
+                out.add(new Candidate("inducement", "no inducement",
+                    new com.fumbbl.ffb.net.commands.ClientCommandUseInducement((com.fumbbl.ffb.inducement.InducementType) null), home));
             }
             return;
         }
