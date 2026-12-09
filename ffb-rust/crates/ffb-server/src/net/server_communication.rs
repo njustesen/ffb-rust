@@ -35,6 +35,7 @@ impl ServerCommunication {
         // bookkeeping — mirrors Java's single `FantasyFootballServer`-owned
         // `ReplaySessionManager` instance.
         let replay_session_manager = Arc::new(Mutex::new(ReplaySessionManager::new()));
+        replay_session_manager.lock().unwrap().set_debug_log(game_cache.lock().unwrap().debug_log());
         let factory = ServerCommandHandlerFactory::with_replay_session_manager(
             Arc::clone(&game_cache),
             Arc::clone(&session_manager),
@@ -144,7 +145,7 @@ impl ServerCommunication {
     /// wire commands are serialized to JSON strings before being handed to a
     /// session's outgoing channel, same as `SessionManager::send_to`).
     pub fn send_to_replay_session(&self, session_id: SessionId, message: &str) {
-        log::debug!("replay send to session {}: {}", session_id, message);
+        // The logReplay line is written by ReplaySessionManager::send_to.
         self.replay_session_manager.lock().unwrap().send_to(session_id, message);
     }
 

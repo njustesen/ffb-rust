@@ -39,6 +39,8 @@ pub struct ReplaySessionManager {
     /// (Jetty's `Session.getRemote()` plays this role there); needed so
     /// `ServerCommunication.sendToReplaySession` has somewhere to write to.
     senders: HashMap<u64, mpsc::UnboundedSender<String>>,
+    /// Java `getServer().getDebugLog()`: the replay sends' `logReplay` lines.
+    debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>,
 }
 
 impl ReplaySessionManager {
@@ -49,6 +51,25 @@ impl ReplaySessionManager {
             last_ping_by_session: HashMap::new(),
             auto_marking_by_session: HashMap::new(),
             senders: HashMap::new(),
+            debug_log: None,
+        }
+    }
+
+    /// The server's DebugLog, which the replay sends log to.
+    pub fn set_debug_log(&mut self, debug_log: Option<std::sync::Arc<crate::debug_log::DebugLog>>) {
+        self.debug_log = debug_log;
+    }
+
+    fn log_replay_send(&self, replay_name: &str, message: &str) {
+        if let Some(log) = &self.debug_log {
+            log.log_replay(ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, replay_name,
+                Some(crate::debug_log::DebugLog::COMMAND_CLIENT_REPLAY_CLIENTS), message);
+        }
+    }
+
+    fn write_to(&self, session: u64, message: &str) {
+        if let Some(sender) = self.senders.get(&session) {
+            let _ = sender.send(message.to_string());
         }
     }
 
@@ -61,17 +82,19 @@ impl ReplaySessionManager {
 
     /// Java: `ServerCommunication.sendToReplaySession(Session, NetCommand)`'s
     /// actual network write (the private `send(Session, NetCommand)` helper).
+    /// Java :376-382: first `logReplay(DEBUG, replayNameForSession(session), ->AR, json)`.
     pub fn send_to(&self, session: u64, message: &str) {
-        if let Some(sender) = self.senders.get(&session) {
-            let _ = sender.send(message.to_string());
-        }
+        self.log_replay_send(&self.replay_for_session(session), message);
+        self.write_to(session, message);
     }
 
-    /// Java `ServerCommunication.sendAllSessions(ReplayState, NetCommand)`: the command to every
-    /// session of the replay (`sessionsForReplay(replayState.getName())`).
+    /// Java `ServerCommunication.sendAllSessions(ReplayState, NetCommand)` (:366-374): one
+    /// `logReplay` under the replay's name, then the command to every session of the replay
+    /// (`sessionsForReplay(replayState.getName())`).
     pub fn send_all_sessions(&self, replay_name: &str, message: &str) {
+        self.log_replay_send(replay_name, message);
         for session in self.sessions_for_replay(replay_name).unwrap_or_default() {
-            self.send_to(session, message);
+            self.write_to(session, message);
         }
     }
 
@@ -251,6 +274,31 @@ mod tests {
     fn get_last_ping_default_zero() {
         let m = ReplaySessionManager::new();
         assert_eq!(m.get_last_ping(99), 0);
+    }
+
+    /// Java ServerCommunication.sendToReplaySession (:376-382) and sendAllSessions(ReplayState)
+    /// (:366-374): each logs the command under the replay's name with the ->AR flag.
+    #[test]
+    fn replay_sends_are_logged_under_the_replay_name() {
+        let dir = std::env::temp_dir().join(format!("ffb_replay_send_log_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = std::sync::Arc::new(crate::debug_log::DebugLog::new(dir.join("server.log"), dir.clone(),
+            ffb_engine::i_server_log_level::IServerLogLevel::DEBUG, false));
+        let mut m = ReplaySessionManager::new();
+        m.set_debug_log(Some(log));
+        m.add_session(1, "r7".into(), "c".into());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        m.register_sender(1, tx);
+        m.send_to(1, "{\"one\":1}");
+        m.send_all_sessions("r7", "{\"all\":1}");
+        assert_eq!(rx.try_recv().unwrap(), "{\"one\":1}");
+        assert_eq!(rx.try_recv().unwrap(), "{\"all\":1}");
+        // DebugLog.logReplay writes to the replay log (replays.log in the log folder).
+        let text = std::fs::read_to_string(dir.join("replays.log")).unwrap();
+        let lines: Vec<&str> = text.lines().filter(|l| l.contains("r7") && l.contains(" ->AR")).collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
