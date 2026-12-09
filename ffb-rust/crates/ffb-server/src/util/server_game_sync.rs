@@ -310,6 +310,21 @@ async fn fumbbl_upload_tail(
         if let Some(game) = game {
             let _ = crate::game_cache::GameCache::queue_db_update(db, &game, false, None).await;
         }
+    }
+    // Java :91-93 `UtilServerGame.syncGameModel(gameState, reportList, null, null)` with the
+    // upload report -- right away; the SaveReplay and RemoveGamestate requests are only queued
+    // (:87-88) and run after it.
+    {
+        let mut cache = game_cache.lock().unwrap();
+        if let Some(gs) = cache.get_game_state_by_id_mut(game_id) {
+            if let Some(game) = gs.get_game_mut() {
+                game.report_list.add(ffb_model::report::report_fumbbl_result_upload::ReportFumbblResultUpload::new(
+                    request.is_upload_successful(), request.get_upload_status().to_string()));
+            }
+            sync_game(gs, session_manager);
+        }
+    }
+    if request.is_upload_successful() {
         use crate::util::server_setting::setting;
         use ffb_engine::i_server_property::IServerProperty as P;
         let dir = setting(properties, P::BACKUP_DIR, "FFB_BACKUP_DIR").unwrap_or_default();
@@ -327,15 +342,6 @@ async fn fumbbl_upload_tail(
             let _ = crate::request::fumbbl::fumbbl_request_remove_gamestate::QueuedFumbblRequestRemoveGamestate::new(
                 game_id, client, props, sessions, debug_log).process();
         }).await;
-    }
-    // `UtilServerGame.syncGameModel(gameState, reportList, null, null)` with the upload report.
-    let mut cache = game_cache.lock().unwrap();
-    if let Some(gs) = cache.get_game_state_by_id_mut(game_id) {
-        if let Some(game) = gs.get_game_mut() {
-            game.report_list.add(ffb_model::report::report_fumbbl_result_upload::ReportFumbblResultUpload::new(
-                request.is_upload_successful(), request.get_upload_status().to_string()));
-        }
-        sync_game(gs, session_manager);
     }
 }
 
