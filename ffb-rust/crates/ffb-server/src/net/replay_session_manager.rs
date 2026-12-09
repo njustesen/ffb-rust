@@ -33,8 +33,8 @@ pub struct ReplaySessionManager {
     sessions_for_replay: HashMap<String, HashSet<u64>>,
     replay_client_for_session: HashMap<u64, ReplayClient>,
     last_ping_by_session: HashMap<u64, i64>,
-    /// AutoMarkingConfig stored as opaque String; full type not yet available.
-    auto_marking_by_session: HashMap<u64, String>,
+    /// Java `autoMarkingBySession`.
+    auto_marking_by_session: HashMap<u64, ffb_engine::marking::auto_marking_config::AutoMarkingConfig>,
     /// Sender half of each replay session's output channel — no Java equivalent
     /// (Jetty's `Session.getRemote()` plays this role there); needed so
     /// `ServerCommunication.sendToReplaySession` has somewhere to write to.
@@ -147,12 +147,14 @@ impl ReplaySessionManager {
             || self.auto_marking_by_session.contains_key(&session)
     }
 
-    pub fn add_auto_marking(&mut self, session: u64, config: String) {
+    /// Java `addAutoMarking(Session, AutoMarkingConfig)`.
+    pub fn add_auto_marking(&mut self, session: u64, config: ffb_engine::marking::auto_marking_config::AutoMarkingConfig) {
         self.auto_marking_by_session.insert(session, config);
     }
 
-    pub fn get_auto_marking(&self, session: u64) -> Option<&str> {
-        self.auto_marking_by_session.get(&session).map(|s| s.as_str())
+    /// Java `getAutoMarking(Session)`.
+    pub fn get_auto_marking(&self, session: u64) -> Option<&ffb_engine::marking::auto_marking_config::AutoMarkingConfig> {
+        self.auto_marking_by_session.get(&session)
     }
 
     pub fn set_last_ping(&mut self, session: u64, ping: i64) {

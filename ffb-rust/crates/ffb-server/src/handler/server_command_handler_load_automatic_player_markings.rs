@@ -19,6 +19,8 @@ pub struct ServerCommandHandlerLoadAutomaticPlayerMarkings {
     client: Arc<dyn HttpClient + Send + Sync>,
     markings_url_template: String,
     dispatch_tx: mpsc::UnboundedSender<ReceivedCommand>,
+    /// Java `server.getReplaySessionManager()` (the session's AutoMarkingConfig cache).
+    replay_session_manager: Option<Arc<Mutex<crate::net::replay_session_manager::ReplaySessionManager>>>,
 }
 
 /// A `ServerRequest` adapter around [`FumbblRequestLoadPlayerMarkingsForGameVersion`].
@@ -38,6 +40,7 @@ struct QueuedLoadAutomaticPlayerMarkingsRequest {
     game: Option<Game>,
     dispatch_tx: mpsc::UnboundedSender<ReceivedCommand>,
     session_id: SessionId,
+    replay_session_manager: Option<Arc<Mutex<crate::net::replay_session_manager::ReplaySessionManager>>>,
 }
 
 impl ServerRequest for QueuedLoadAutomaticPlayerMarkingsRequest {
@@ -46,7 +49,17 @@ impl ServerRequest for QueuedLoadAutomaticPlayerMarkingsRequest {
             self.request.get_index(),
             self.request.get_coach().to_string(),
         );
-        let config = request.process(self.client.as_ref(), &self.markings_url_template, None);
+        // Java :37-44: the session's cached config (ReplaySessionManager.getAutoMarking), else
+        // loaded and cached there (addAutoMarking).
+        let cached = self.replay_session_manager.as_ref()
+            .and_then(|rsm| rsm.lock().unwrap().get_auto_marking(self.session_id).cloned());
+        let was_cached = cached.is_some();
+        let config = request.process(self.client.as_ref(), &self.markings_url_template, cached);
+        if !was_cached {
+            if let Some(rsm) = &self.replay_session_manager {
+                rsm.lock().unwrap().add_auto_marking(self.session_id, config.clone());
+            }
+        }
         if let Some(game) = self.game.clone() {
             let cmd = InternalServerCommandCalculateAutomaticPlayerMarkings::new(config, request.get_index(), game);
             let _ = self.dispatch_tx.send(ReceivedCommand::new_internal(
@@ -73,7 +86,17 @@ impl ServerCommandHandlerLoadAutomaticPlayerMarkings {
         markings_url_template: impl Into<String>,
         dispatch_tx: mpsc::UnboundedSender<ReceivedCommand>,
     ) -> Self {
-        Self { request_processor, client, markings_url_template: markings_url_template.into(), dispatch_tx }
+        Self { request_processor, client, markings_url_template: markings_url_template.into(), dispatch_tx,
+            replay_session_manager: None }
+    }
+
+    /// The server's ReplaySessionManager, which caches the session's AutoMarkingConfig.
+    pub fn with_replay_session_manager(
+        mut self,
+        replay_session_manager: Arc<Mutex<crate::net::replay_session_manager::ReplaySessionManager>>,
+    ) -> Self {
+        self.replay_session_manager = Some(replay_session_manager);
+        self
     }
 
     /// Java: getId() — returns NetCommandId for LOAD_AUTOMATIC_PLAYER_MARKINGS.
@@ -112,6 +135,7 @@ impl ServerCommandHandlerLoadAutomaticPlayerMarkings {
             game: command.get_game().cloned(),
             dispatch_tx: self.dispatch_tx.clone(),
             session_id,
+            replay_session_manager: self.replay_session_manager.clone(),
         };
         self.request_processor.lock().unwrap().add(Box::new(queued));
         true
@@ -182,6 +206,25 @@ mod tests {
         assert!(h.handle_command(&command, 1));
         assert!(processor.lock().unwrap().run().is_ok());
         assert_eq!(processor.lock().unwrap().queue_len(), 0);
+    }
+
+    /// Java ForGameVersion.process :37-44: the first request loads the config and caches it on
+    /// the session; the next one uses the cache without asking FUMBBL.
+    #[test]
+    fn the_session_caches_its_auto_marking_config() {
+        let processor = Arc::new(Mutex::new(ServerRequestProcessor::new()));
+        let (dispatch_tx, _dispatch_rx) = mpsc::unbounded_channel();
+        let rsm = Arc::new(Mutex::new(crate::net::replay_session_manager::ReplaySessionManager::new()));
+        let h = ServerCommandHandlerLoadAutomaticPlayerMarkings::new(
+            Arc::clone(&processor),
+            Arc::new(MockHttpClient { response: Ok(r#"{"autoMarkingSeparator":"-","autoMarkingRecords":[]}"#.to_string()) }),
+            "http://fumbbl/markings/$1",
+            dispatch_tx,
+        ).with_replay_session_manager(Arc::clone(&rsm));
+        let command = ClientCommandLoadAutomaticPlayerMarkings { entropy: None, index: 1, coach: Some("Coach".to_string()), game: None };
+        assert!(h.handle_command(&command, 4));
+        assert!(processor.lock().unwrap().run().is_ok());
+        assert_eq!(rsm.lock().unwrap().get_auto_marking(4).map(|c| c.get_separator().to_string()), Some("-".to_string()));
     }
 
     #[test]

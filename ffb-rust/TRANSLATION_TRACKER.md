@@ -2025,7 +2025,7 @@ its parity harness stays Java), `ffb-client` (the Swing GUI, which runs unchange
 | `server/net/CommandSocket.java` | `ffb-server` | `src/net/command_socket.rs` | ~ |  |
 | `server/net/FileServlet.java` | `ffb-server` | `src/net/file_servlet.rs` | ~ |  |
 | `server/net/ReceivedCommand.java` | `ffb-server` | `src/net/received_command.rs` | ~ |  |
-| `server/net/ReplaySessionManager.java` | `ffb-server` | `src/net/replay_session_manager.rs` | ~ |  |
+| `server/net/ReplaySessionManager.java` | `ffb-server` | `src/net/replay_session_manager.rs` | ✓ |  |
 | `server/net/ServerCommunication.java` | `ffb-server` | `src/net/server_communication.rs` | ~ |  |
 | `server/net/ServerDbKeepAliveTask.java` | `ffb-server` | `src/net/server_db_keep_alive_task.rs` | ~ |  |
 | `server/net/ServerGameTimeTask.java` | `ffb-server` | `src/net/server_game_time_task.rs` | ~ |  |
