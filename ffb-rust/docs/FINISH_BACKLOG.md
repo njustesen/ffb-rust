@@ -2863,6 +2863,26 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     the first kick-off: `startOfGame` + the replay's pregame syncs applied model-level (§O), the
     edition's kick-off sequence pushed. Gate: on the 10 replays the follower's game equals the
     replay's state at that sync (canonical JSON), and `init.json` loads in Rust.
+  - [~] **R6.1c + R6.1d, worked together (12-09 evening):** `simulation/ReplayFollow` (with
+    `ReplayFollower --follow`). Design as built: Java syncs once per step and so did FUMBBL, so
+    the replay's syncs are compared with the engine's -- per command, as a multiset of model
+    changes and reports over the smallest run of replay syncs that matches (the newer server moves
+    changes across step boundaries). Decisions are tried on a copy of the GameState (JSON round
+    trip plus reflection for what the JSON leaves out: ActingPlayer strength/dodging/..,
+    StepGoForIt.fBallandChainGfi, InjuryContext.fSufferedInjury -- three Java resume gaps, JD
+    candidates) and the candidate whose syncs match is played: coin, receive, setup player / end
+    setup / loaded setup, kick (walked back from kickoffScatter), touchback, select, move
+    (prefixes), block, blitz target, pushback, follow-up, block dice, re-rolls, skill use,
+    apothecary, deselect, end turn. Dice: per source (DiceRoller method, or Class.method for a
+    bare rollDice) to report field, up to 8 syncs ahead. Left out of the comparison: player
+    markers, Leader used-marks (drift D1), pushback squares (D2), the TargetSelectionState
+    fields a later step sets before the send queue serializes. Reached: November set 49-435
+    decisions (1966013 to sync 1104 of 3347); April window (`D:/ffb_replays/window` +
+    sample_strata 1875891 / 1892282) 49-155. **Next:** answers for DialogReRollProperties
+    (bb2025 re-roll dialog), HIGH_KICK (setup-player), the kick-off DialogPlayerChoice, a blitz
+    target ended without a target; then the stop causes in order of count. Known drift stop:
+    1965894's prayer BLESSING_OF_NUFFLE (unknown to this engine). Then write the tape
+    (commands.jsonl + dice.tape) for the followed prefix and replay it in Rust (R6.1e).
   - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
     per-source queue (DiceRoller method + step -> report kind + field; the learned table of
     `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or a named
