@@ -271,19 +271,54 @@ impl DbInitializer {
         Ok(updated_rows)
     }
 
-    /// Java reads team setups from a TeamSetupCache (filesystem-backed, dir = DIR_TEAM_SETUPS).
-    /// There is no Rust TeamSetupCache yet — that is a separate missing dependency, not a
-    /// DB-wiring gap. Left as a documented no-op returning 0 rows until TeamSetupCache is ported.
-    pub async fn init_table_team_setups(&self, _conn: &mut Conn) -> Result<u64, DbError> {
-        // TODO: port com.fumbbl.ffb.server.TeamSetupCache and iterate its team setups here,
-        // building "INSERT INTO ffb_team_setups VALUES(...)" per setup as Java does.
-        Ok(0)
+    /// Java `initTableTeamSetups` (:194-218): a TeamSetupCache read from the `setups` directory
+    /// (an IOException is a FantasyFootballException), then one INSERT per setup.
+    pub async fn init_table_team_setups(&self, conn: &mut Conn) -> Result<u64, DbError> {
+        let mut cache = crate::team_setup_cache::TeamSetupCache::new();
+        cache.init(std::path::Path::new(Self::DIR_TEAM_SETUPS))
+            .unwrap_or_else(|e| panic!("FantasyFootballException: {e}"));
+        let mut updated_rows: u64 = 0;
+        for team_setup in cache.get_team_setups() {
+            conn.query_drop(Self::team_setup_insert_sql(&team_setup)).await?;
+            updated_rows += conn.affected_rows();
+        }
+        Ok(updated_rows)
+    }
+
+    /// Java :203-215: `INSERT INTO ffb_team_setups VALUES('<teamId>','<name>',nr,x,y,...);` --
+    /// each player number with its coordinate, as many as the setup has.
+    pub fn team_setup_insert_sql(team_setup: &ffb_model::model::team_setup::TeamSetup) -> String {
+        let mut sql = String::new();
+        sql.push_str("INSERT INTO ");
+        sql.push_str(TableTeamSetups::TABLE_NAME);
+        sql.push_str(" VALUES(");
+        sql.push_str(&format!("'{}'", team_setup.team_id));
+        sql.push_str(&format!(",'{}'", team_setup.name));
+        let player_numbers = team_setup.get_player_numbers();
+        let coordinates = team_setup.get_coordinates();
+        for (nr, coordinate) in player_numbers.iter().zip(coordinates.iter()) {
+            sql.push_str(&format!(",{nr},{},{}", coordinate.x, coordinate.y));
+        }
+        sql.push_str(");");
+        sql
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java initTableTeamSetups (:203-215): team id and name quoted, then nr,x,y per player.
+    #[test]
+    fn a_team_setup_becomes_one_insert() {
+        let mut setup = ffb_model::model::team_setup::TeamSetup::new();
+        setup.team_id = "teamHuman".into();
+        setup.name = "Wide".into();
+        setup.coordinate_by_player_nr.insert(2, ffb_model::types::FieldCoordinate::new(12, 3));
+        setup.coordinate_by_player_nr.insert(1, ffb_model::types::FieldCoordinate::new(12, 7));
+        assert_eq!(DbInitializer::team_setup_insert_sql(&setup),
+            "INSERT INTO ffb_team_setups VALUES('teamHuman','Wide',1,12,7,2,12,3);");
+    }
 
     /// Java DbInitializer.java:24-26: four coaches, each with a 32-character MD5 hash.
     #[test]

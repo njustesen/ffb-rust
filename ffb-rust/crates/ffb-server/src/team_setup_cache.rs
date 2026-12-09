@@ -39,6 +39,11 @@ impl TeamSetupCache {
         setups.push(setup);
     }
 
+    /// Java: `getTeamSetups()` -- every setup in the cache.
+    pub fn get_team_setups(&self) -> Vec<TeamSetup> {
+        self.setups.lock().unwrap().clone()
+    }
+
     /// `DbTeamSetupsDelete(teamId, name)` on the table this cache stands in for.
     pub fn remove(&self, team_id: &str, name: &str) {
         self.setups.lock().unwrap().retain(|s| !(s.team_id == team_id && s.name == name));
