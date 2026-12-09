@@ -54,7 +54,16 @@ red seed matches, spikedBall human_sk 30/30 in three editions. Cross and star ru
 (`cert22b.cmd`, log `../cert22b_chain.log`). Also since 05:00: d6 DbInitializer seeds team
 setups, isStandalone from the server mode + initDb modes; R5.10 (a) gui_check --generate-setups
 (518 teams gain a setup; the 3 client-coach teams without one 2/2), human v agent 2/2, agent v
-agent 1/1. Open: f3 client stubs, R5.10 (b) scenarios (timer, resume, spectator, replay, admin,
+agent 1/1. **d6 DB review (12-09 05:50, read-only side-by-side of the 35 DB classes):** 24 rows
+✓ (21 no difference; DbUserSettingsQuery keyed by the property and DbGamesInfoUpdateParameter's
+NULL binds fixed; DbGamesSerializedQuery's TRACE line exists at its caller). Still listed: the
+DbTransaction / DbPlayerMarkersInsertParameter trait path returns Err (unused at run time: the
+server runs its statements inline, R5.4f) and DbQueryFactory never sets autocommit (the factory
+is not built at run time either); DbGamesSerializedInsert's TRACE size line (the first blob is
+empty by design); DbGamesInfoInsertQuery binds a game's empty strings as NULL and an unparsable
+date as NULL; DbUserSettingsInsert binds the command's name as sent (check the decode
+canonicalises it); DATETIME as UTC (equal when the server runs in UTC); DbPlayerMarkersQuery's
+empty-team early return (check the caller's reset). Open: f3 client stubs, R5.10 (b) scenarios (timer, resume, spectator, replay, admin,
 the Java server's command stream compared), R6.1, R8.1.
 
 **Update 2026-12-09 04:00:** cert21 tally: mirror 330, cross
