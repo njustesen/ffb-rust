@@ -1316,6 +1316,8 @@ impl StepEndTurn {
                     }
                 }
             } else if touchdown {
+                // Java :389: `sendSound(gameState, SoundId.TOUCHDOWN)` -- for the server.
+                game.server_sounds.push(ffb_model::model::SoundId::TOUCHDOWN);
                 // Java: mechanic.touchdownEndsGame(game) (bb2016: half == 3; bb2020/bb2025: half == 3
                 // && OVERTIME_GOLDEN_GOAL). The old "both teams at turn 8" stand-in was not Java's rule.
                 let td_ends_game = crate::mechanic::game_mechanic_for(game.rules).touchdown_ends_game(game);

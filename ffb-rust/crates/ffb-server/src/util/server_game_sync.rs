@@ -684,7 +684,9 @@ pub fn sync_game(game_state: &mut GameState, session_manager: &Mutex<SessionMana
     if let Some(game) = game_state.get_game_mut() {
         game.step_sound = None;
         game.step_animation = None;
+        game.server_sounds.clear();
     }
+    game_state.server_sounds_sent = 0;
 }
 
 /// Java `UtilServerInjury.sendRaisedPlayer` -> `ServerCommunication.sendAddPlayer`: a player that
@@ -823,9 +825,57 @@ fn client_add_player(
     pr.send_to_box_half = result.send_to_box_half;
 }
 
+/// Java `ServerCommunication.sendZapPlayer` / `sendUnzapPlayer` (:601-610), sent by
+/// StepSpecialEffect (Zap!) and StepEndTurn (the unzap) during the step, before its model sync:
+/// `serverZapPlayer` / `serverUnzapPlayer` (team id, player id) to every session
+/// (`sendAllSessions(.., true)`: logged, into the GameLog). The client's handler makes the player a
+/// ZappedPlayer or the roster player again, so the clients' copy (`before`) takes the engine's
+/// player as it now is.
+fn send_zap_changes(game_state: &mut GameState, before: &mut Game, after: &Game, session_manager: &Mutex<SessionManager>) {
+    for home in [true, false] {
+        let after_team = if home { &after.team_home } else { &after.team_away };
+        for player in &after_team.players {
+            let before_team = if home { &mut before.team_home } else { &mut before.team_away };
+            let Some(old) = before_team.player_mut(&player.id) else { continue };
+            if old.zapped == player.zapped {
+                continue;
+            }
+            *old = player.clone();
+            let text = if player.zapped {
+                ffb_protocol::commands::server_command_zap_player::ServerCommandZapPlayer::new(
+                    after_team.id.clone(), player.id.clone()).to_json_value().to_string()
+            } else {
+                ffb_protocol::commands::server_command_unzap_player::ServerCommandUnzapPlayer::new(
+                    after_team.id.clone(), player.id.clone()).to_json_value().to_string()
+            };
+            log_server_command(game_state, crate::debug_log::DebugLog::COMMAND_SERVER_ALL_CLIENTS, &text);
+            {
+                let sm = session_manager.lock().unwrap();
+                sm.send_home_and_spectators(game_state.get_id(), &text);
+                sm.send_away(game_state.get_id(), &text);
+            }
+            log_sent(game_state, &text);
+        }
+    }
+}
+
 /// One `serverModelSync` from the game the clients hold to `after`, with the engine's reports up
 /// to `upto` (all of them when `None`).
 fn sync_to(game_state: &mut GameState, after: Game, upto: Option<usize>, session_manager: &Mutex<SessionManager>) {
+    // Java `sendSound(gameState, sound)` from inside the step (bb2025 StepEndTurn :389): a
+    // `serverSound` with its own commandNr to every session (:586-590), before the step's sync.
+    // The step copies carry the sounds so far; those not yet sent go now.
+    let pending: Vec<ffb_model::model::SoundId> =
+        after.server_sounds.iter().skip(game_state.server_sounds_sent).copied().collect();
+    game_state.server_sounds_sent = after.server_sounds.len();
+    for sound in pending {
+        let mut command = ffb_protocol::commands::server_command_sound::ServerCommandSound::new(sound);
+        command.command_nr = game_state.generate_command_nr() as i32;
+        let text = command.to_json_value().to_string();
+        log_server_command(game_state, crate::debug_log::DebugLog::COMMAND_SERVER_ALL_CLIENTS, &text);
+        session_manager.lock().unwrap().send_all(game_state.get_id(), &text);
+        log_sent(game_state, &text);
+    }
     let Some(mut before) = game_state.synced.clone() else {
         send_game(game_state, Some(after), session_manager);
         return;
@@ -833,6 +883,7 @@ fn sync_to(game_state: &mut GameState, after: Game, upto: Option<usize>, session
     // Java StepBuyInducements.addStarPlayers sends the removals before the additions.
     send_removed_players(game_state, &mut before, &after, session_manager);
     send_added_players(game_state, &mut before, &after, session_manager);
+    send_zap_changes(game_state, &mut before, &after, session_manager);
     let list = match diff(&before, &after) {
         Ok(list) => list,
         Err(paths) => {
@@ -1107,6 +1158,66 @@ mod tests {
     /// its team; `sendRemovePlayer` reaches every session and the clients' copy drops it as
     /// ClientCommandHandlerRemovePlayer does (field model, team, player result), so the rest
     /// diffs.
+    #[test]
+    fn a_zapped_player_travels_as_zap_player_and_back_as_unzap() {
+        // Java sendZapPlayer / sendUnzapPlayer (:601-610): serverZapPlayer(teamId, playerId) to
+        // every session; the clients' copy then holds the player as the engine has it.
+        use ffb_model::enums::Rules;
+        use ffb_model::model::player::Player;
+        use ffb_model::model::team::Team;
+        use ffb_model::model::ClientMode;
+        let mut home = Team::default();
+        home.id = "h".into();
+        home.players.push(Player { id: "h1".into(), nr: 1, ..Default::default() });
+        let mut before = Game::new(home, Team { id: "a".into(), ..Default::default() }, Rules::Bb2025);
+        let mut after = before.clone();
+        after.team_home.players[0].zapped = true;
+        let mut sm = SessionManager::new();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.add_session(1, 9, "Home".into(), ClientMode::PLAYER, true, vec![], tx);
+        let sm = Mutex::new(sm);
+        let mut gs = GameState::new(9);
+        send_zap_changes(&mut gs, &mut before, &after, &sm);
+        let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("sent")).unwrap();
+        assert_eq!(sent["netCommandId"], json!("serverZapPlayer"));
+        assert_eq!((sent["teamId"].clone(), sent["playerId"].clone()), (json!("h"), json!("h1")));
+        assert!(before.team_home.players[0].zapped);
+        let mut back = after.clone();
+        back.team_home.players[0].zapped = false;
+        send_zap_changes(&mut gs, &mut before, &back, &sm);
+        let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("sent")).unwrap();
+        assert_eq!(sent["netCommandId"], json!("serverUnzapPlayer"));
+    }
+
+    #[test]
+    fn a_step_server_sound_is_sent_once_before_the_sync() {
+        // Java bb2025 StepEndTurn :389 sendSound(TOUCHDOWN) -> ServerCommunication.sendSound
+        // (:586-590): its own serverSound with a commandNr, to every session, once.
+        use ffb_model::model::ClientMode;
+        let mut gs = GameState::new(9);
+        gs.start_game(ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025, 3);
+        let mut sm = SessionManager::new();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        sm.add_session(1, 9, "Home".into(), ClientMode::PLAYER, true, vec![], tx);
+        let sm = Mutex::new(sm);
+        sync_game(&mut gs, &sm);
+        while rx.try_recv().is_ok() {}
+        gs.get_game_mut().unwrap().server_sounds.push(ffb_model::model::SoundId::TOUCHDOWN);
+        sync_game(&mut gs, &sm);
+        let mut sounds = 0;
+        while let Ok(text) = rx.try_recv() {
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if v["netCommandId"] == json!("serverSound") {
+                sounds += 1;
+                assert!(v["commandNr"].as_i64().unwrap_or(0) > 0);
+            }
+        }
+        assert_eq!(sounds, 1);
+        assert!(gs.get_game().unwrap().server_sounds.is_empty());
+    }
+
     #[test]
     fn a_removed_player_travels_as_remove_player() {
         use ffb_model::enums::Rules;

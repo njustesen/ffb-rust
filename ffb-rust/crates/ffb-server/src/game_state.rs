@@ -64,6 +64,8 @@ pub struct GameState {
     /// Java: the game's teams that are still `TeamSkeleton`s (FumbblRequestLoadTeam), by team id,
     /// with their XML; ServerCommandHandlerFumbblGameChecked inflates them with the game's rules.
     pub team_skeleton_xml: std::collections::HashMap<String, String>,
+    /// How many of the game's `server_sounds` this command's syncs have sent already.
+    pub server_sounds_sent: usize,
 }
 
 impl GameState {
@@ -82,6 +84,7 @@ impl GameState {
             debug_log: None,
             pre_engine_test_rolls: Vec::new(),
             team_skeleton_xml: std::collections::HashMap::new(),
+            server_sounds_sent: 0,
         }
     }
 

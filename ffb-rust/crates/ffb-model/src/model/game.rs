@@ -152,6 +152,12 @@ pub struct Game {
     /// the game's JSON.
     #[serde(skip)]
     pub fumbbl_update_pending: bool,
+    /// Java `server.getCommunication().sendSound(gameState, sound)` from inside a step (bb2025
+    /// StepEndTurn :389, the TOUCHDOWN on a touchdown): its own `serverSound`, apart from the
+    /// step's sound. The server sends and clears these before the step's model sync. Not game
+    /// state: never hashed, not in the game's JSON.
+    #[serde(skip)]
+    pub server_sounds: Vec<crate::model::SoundId>,
     /// Java `server.getMode() == ServerMode.FUMBBL`, as the steps read it (StepInitStartGame
     /// :94). The server sets it before it hands the engine a command; false everywhere else.
     /// Not game state: never hashed, not in the game's JSON.
@@ -320,6 +326,7 @@ impl Game {
             step_sound: None,
             step_animation: None,
             fumbbl_update_pending: false,
+            server_sounds: Vec::new(),
             fumbbl_mode: false,
             fumbbl_create_pending: false,
             remove_name_mapping_pending: false,
