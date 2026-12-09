@@ -30,6 +30,14 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-09 22:30:** **R6.1e: all four BB2025 April tapes replay on Rust to their end,
+every state equal to Java's** (1887697 414, 1887698 163, 1887699 142, 1897800 395 commands; head
+after the last R6.1e commit, smoke 11/11 after every engine change). Twelve Rust differences fixed
+this evening, each with a test from the Java (see the R6.1e entry). Open for R6.1: the bb2020 tape
+1875891 (bb2020 StepInitSelecting has no GUI DeclarePlayer arm; bb2020/bb2016 StepPushback do not
+take the GUI `Action::Pushback`); follower reach (R6.1c/d stop causes) so tapes cover whole games;
+then R6.1f (100 replays, a `replay` suite). cert23 view-star / view-cross still running.
+
 **Update 2026-12-09 evening:** **R6.1a closed** (`tape_replay` + Java `TapeReplay`; Java follows a
 recorded GUI game to the end, 942 commands; six Rust differences fixed on the way). Next: R6.1b,
 the Java `ReplayFollower` building the GameState at the first kick-off of a FUMBBL replay, then
@@ -2895,12 +2903,24 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     locked the game cache twice); dice decorations without RollMechanic.getTotalAttackerStrength
     (Cheering Fans assist, bb2025 Horns, bb2016/bb2020 weakenOpposingBlitzer). Follower side: a
     dialog is answered as its own coach (the Rust server takes the addressee's answer only;
-    whether Rust's general gate matches each Java step's sender check is an open item). Current
-    first Rust differences: 1887697 cmd 110, 1887698 cmd 74, 1887699 cmd 82, 1897800 cmd 79 (all
-    BB2025). **bb2020 tapes** (1875891) stop at the first selection: the bb2020 StepInitSelecting
-    has no DeclarePlayer arm (the GUI command split was ported for bb2025 only) -- needed for
-    bb2020 replays (R6.1f's bb2020 half). Tools: `fdump.cmd <id> <n>` (both state strings),
-    `ftrace.cmd <id>` (server debug log), `TapeBlockProbe` (Java block strengths at a command).
+    whether Rust's general gate matches each Java step's sender check is an open item).
+    **12-09 22:30: the four BB2025 tapes replay to their end, every state equal to Java's.** Fixed
+    on the way (each with a test from the Java): a blitz target is no defender until the block
+    (StepSelectBlitzTarget/End; the agents' folded target moved to the unhashed
+    `Game.folded_blitz_target`); a cancelled target selection releases the blitzer and pushes
+    Select; dice decorations skip blitz bystanders / lastDefender / needsNoDiceDecorations;
+    StepInitBlocking's BLITZ_MOVE -> BLITZ through changePlayerAction (move squares clear);
+    UtilActingPlayer's BLOCKED reset only `if (changed)`; StepPushback adds its squares before the
+    skill hooks, removes unlocked squares on a choice, keeps locked chain squares, and the field's
+    squares are a set by coordinate (`FieldModel::add_pushback_square`); a follow-up's track number
+    uses the coordinate it just published (Java publishParameter sets it on the step at once); a
+    GUI pushback moves the player its Pushback names (`Action::Pushback`); block assists see only
+    the player `getPlayer` returns per square; a named block re-roll (GUI Brawler) is the step's
+    source. **bb2020 tapes** (1875891) stop at the first selection: the bb2020 StepInitSelecting
+    has no DeclarePlayer arm (the GUI command split was ported for bb2025 only), and the bb2020 /
+    bb2016 StepPushback ignore `Action::Pushback` -- both needed for bb2020 replays (R6.1f's bb2020
+    half). Tools: `fdump.cmd <id> <n>` + `statediff.py <id> <n>` (both state strings, diffed),
+    `ftrace.cmd <id>` (server debug log), `bprobe.cmd` / `TapeBlockProbe` (Java block strengths).
   - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
     per-source queue (DiceRoller method + step -> report kind + field; the learned table of
     `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or a named
