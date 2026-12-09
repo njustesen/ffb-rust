@@ -1706,9 +1706,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     updateSearchMode (ForGameVersion ✓), FileServlet Content-Type + TRACE (✓), FUMBBL error status
     DEBUG line. No difference: FUMBBL error commandNr, UploadTalk charset, FumbblGameState.toXml,
     ReportList Clone (Java `copy()` has no server caller). **(f1a)** ReportList null keys: blocked on a
-    null-aware report compare (see RESUME HERE). Still open: d2, d5 Join without a DB, e1, e4
-    Update / Upload on the processor, LoadTeam skeleton (+ FumbblGameChecked inflation), f1a,
-    ReportSkillRoll base, UtilXml, f2 S3, f3 client.
+    null-aware report compare (see RESUME HERE). **e4** Update / Upload / SaveReplay now on the
+    processor (queued types, retried on an I/O failure; the upload's SaveReplay + RemoveGamestate
+    queued after it, Java :87-88). **e1 closed, no observable difference:** Java runs the handler
+    and then `handleByState`; Rust returns after a handled command. The 33 Java handler command ids
+    and the 68 CLIENT_ ids any step takes do not overlap (scratch script over the Java tree), the
+    only internal command a step takes is FUMBBL_GAME_CREATED (StepInitStartGame, routed by
+    `handle_fumbbl_game_created`), and the coach's last ping is stamped as handleByGameState does
+    (factory :883). Still open: d2, d5 Join without a DB, LoadTeam skeleton (+ FumbblGameChecked
+    inflation), f1a, ReportSkillRoll base, UtilXml, f2 S3, f3 client.
   - [x] **R4.6b `ffb-engine` comments** (closed 12-05: the last "not yet" / "stubbed" /
     "placeholder" pass found four real gaps, fixed above -- clearMultiBlockTargets, the
     Multiple Block injury events, Take Root's move squares and sound, three silently skipping
