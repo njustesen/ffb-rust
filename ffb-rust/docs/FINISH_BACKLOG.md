@@ -47,8 +47,15 @@ Java's wire leaves unset keys out (blockRoll defenderId, extraReRoll teamId, inj
 injury keys, turnEnd playerIdTouchdown) where Rust's reports write `null`; with the filter all 52
 match. (A strict null compare against the harness's Java report dump found no difference over
 8,813 pairs -- that dump is not the wire form, so it cannot decide this.) cert22 mirror 330/330
-green (frozen `d305a66f9`, 04:55); options, skill, cross, star running (`cert22b.cmd`, log
-`../cert22b_chain.log`). Open: f3 client stubs; then R5.10, R6.1, R8.1.
+green (frozen `d305a66f9`, 04:55); skill 116/116; options 112/113 -- the red (bb2020 human_sk
+spikedBall seed 1119902) is fixed on the head: a Spiked Ball drop on an unconverted deflection
+must bounce once (the re-pushed catch step consumes dropPlayer's SCATTER_BALL), both editions;
+red seed matches, spikedBall human_sk 30/30 in three editions. Cross and star running
+(`cert22b.cmd`, log `../cert22b_chain.log`). Also since 05:00: d6 DbInitializer seeds team
+setups, isStandalone from the server mode + initDb modes; R5.10 (a) gui_check --generate-setups
+(518 teams gain a setup; the 3 client-coach teams without one 2/2), human v agent 2/2, agent v
+agent 1/1. Open: f3 client stubs, R5.10 (b) scenarios (timer, resume, spectator, replay, admin,
+the Java server's command stream compared), R6.1, R8.1.
 
 **Update 2026-12-09 04:00:** cert21 tally: mirror 330, cross
 4,012, star 4,012, skill 116, view-m 3x330, view-s 4,012 green; options 112/113 (overtime cell,
