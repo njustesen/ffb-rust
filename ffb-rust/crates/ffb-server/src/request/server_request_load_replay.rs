@@ -210,9 +210,12 @@ impl ServerRequest for QueuedServerRequestLoadReplay {
             }
             // Java :80-81 `sendStatus(getSession(), ServerStatus.REPLAY_UNAVAILABLE, "")`.
             else if let Some(sm) = &self.session_manager {
+                // send(Session[], command, true): logged at DEBUG.
                 let status = ffb_protocol::commands::server_command_status::ServerCommandStatus::new(
                     ffb_model::enums::ServerStatus::ReplayUnavailable, String::new());
-                sm.lock().unwrap().send_to(self.session_id, &status.to_json_value().to_string());
+                let debug_log = self.game_cache.lock().unwrap().debug_log();
+                crate::util::server_game_sync::send_sessions_logged(
+                    debug_log.as_deref(), &sm.lock().unwrap(), &[self.session_id], &status.to_json_value().to_string());
             }
             return Ok(());
         }

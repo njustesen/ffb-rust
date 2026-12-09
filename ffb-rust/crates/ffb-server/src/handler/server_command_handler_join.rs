@@ -144,8 +144,12 @@ impl ServerCommandHandlerJoin {
                 }
             } else {
                 // Java :66 `sendStatus(session, ServerStatus.ERROR_WRONG_PASSWORD, null)`.
+                // sendStatus(Session) -> send(Session[], command, true): logged at DEBUG.
                 let status = ServerCommandStatus::with_null_message(ServerStatus::ErrorWrongPassword);
-                self.session_manager.lock().unwrap().send_to(session_id, &status.to_json_value().to_string());
+                let debug_log = self.game_cache.lock().unwrap().debug_log();
+                let sm = self.session_manager.lock().unwrap();
+                crate::util::server_game_sync::send_sessions_logged(
+                    debug_log.as_deref(), &sm, &[session_id], &status.to_json_value().to_string());
             }
 
             return true;
