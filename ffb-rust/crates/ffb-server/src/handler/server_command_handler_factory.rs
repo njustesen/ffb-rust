@@ -1881,7 +1881,14 @@ pub fn decode_command(cmd: AnyClientCommand, side: TeamSide) -> Result<Action, D
             }
             Some(name) => match parse_skill_id(&name) {
                 Some(skill_id) => Ok(Action::UseSkillReRoll { skill_id }),
-                None => Err(DecodeError::NotImplemented(format!("re-roll source {name}"))),
+                // Java ClientCommandUseReRoll reads the source with `ReRollSources.forName`: a
+                // known source that is no skill (Brilliant Coaching ReRoll, sent by newer FUMBBL
+                // clients) reaches the step, whose `useReRoll` finds no branch for it and returns
+                // false (bb2025 RollMechanic :294-401) -- no die, the roll stands (FUMBBL replay
+                // 1965389 cmd 92). An unknown name is null: a decline.
+                None if ffb_model::model::re_roll_sources::ReRollSources::new().for_name(&name).is_some() =>
+                    Ok(Action::UseNamedReRoll { source: name }),
+                None => Ok(Action::UseReRoll { use_reroll: false }),
             },
         },
         AnyClientCommand::ClientUseSkill(s) => {
@@ -2674,6 +2681,14 @@ mod tests {
         assert_eq!(d(serde_json::json!({"netCommandId": "clientUseConsummateReRollForBlock", "proIndex": 2})),
             Action::UseConsummateReRollForBlock { die_index: 2 });
         assert!(decode(serde_json::json!({"netCommandId": "clientUseConsummateReRollForBlock", "proIndex": -1}), TeamSide::Home).is_err());
+        // CLIENT_USE_RE_ROLL: `ReRollSources.forName` -- a known non-skill source reaches the step
+        // (its useReRoll then fails, bb2025 RollMechanic :294-401); an unknown name is null.
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientUseReRoll", "reRolledAction": "Really Stupid",
+            "reRollSource": "Brilliant Coaching ReRoll"})),
+            Action::UseNamedReRoll { source: "Brilliant Coaching ReRoll".into() });
+        assert_eq!(d(serde_json::json!({"netCommandId": "clientUseReRoll", "reRolledAction": "Really Stupid",
+            "reRollSource": "No Such Source"})),
+            Action::UseReRoll { use_reroll: false });
         // StepBlockRollMultiple CLIENT_USE_RE_ROLL_FOR_TARGET: the action, the source and the
         // target (`playerId` on the wire).
         assert_eq!(d(serde_json::json!({"netCommandId": "clientUseReRollForTarget", "reRolledAction": "block",

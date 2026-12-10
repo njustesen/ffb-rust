@@ -1157,6 +1157,21 @@ mod mascot_tests {
         g.turn_data_home.inducement_set.get("teamMascot").map(|i| i.get_uses()).unwrap_or(-1)
     }
 
+    /// bb2025 RollMechanic.useReRoll :294-401: BRILLIANT_COACHING named as the source is neither
+    /// TEAM_RE_ROLL nor a mascot nor a skill, so no branch runs and `successful` stays false: no
+    /// die, nothing spent, no report (FUMBBL replay 1965389 cmd 92).
+    #[test]
+    fn a_brilliant_coaching_source_re_rolls_nothing() {
+        let mut g = game(2);
+        let mut r = GameRng::new(0);
+        let ok = use_reroll(&mut g, &ReRollSource::new("Brilliant Coaching ReRoll"), "p1", &mut r);
+        assert!(!ok);
+        assert_eq!(g.turn_data_home.rerolls, 2);
+        assert_eq!(mascot_uses(&g), 0, "the mascot is not spent");
+        assert_eq!(r.call_count, 0);
+        assert!(!g.report_list.has_report(ReportId::RE_ROLL));
+    }
+
     /// RollMechanic.useReRoll :309-321: a Mascot roll of 4+ re-rolls (then Loner), the use is
     /// spent (no Team Captain), the bank untouched, ReportMascotUsed written.
     #[test]
