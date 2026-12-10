@@ -1114,6 +1114,32 @@ final class ReplayFollow {
             }
             return;
         }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogInterceptionParameter) {
+            // The interceptor the coming interceptionRoll report names (the thrower's opponent
+            // chooses; 1965586), else none.
+            com.fumbbl.ffb.dialog.DialogInterceptionParameter p = (com.fumbbl.ffb.dialog.DialogInterceptionParameter) dialog;
+            String interceptor = null;
+            for (int k = real.r; k < Math.min(real.r + 3, syncs.size()) && interceptor == null; k++) {
+                for (com.fumbbl.ffb.report.IReport report : syncs.get(k).getReportList().getReports()) {
+                    if (report instanceof com.fumbbl.ffb.report.ReportInterceptionRoll) {
+                        interceptor = ((com.fumbbl.ffb.report.ReportInterceptionRoll) report).getPlayerId();
+                    }
+                }
+            }
+            for (boolean home : new boolean[]{!game.isHomePlaying(), game.isHomePlaying()}) {
+                if (interceptor != null) {
+                    out.add(new Candidate("interceptor", "intercept " + interceptor,
+                        new com.fumbbl.ffb.net.commands.ClientCommandInterceptorChoice(interceptor, null), home));
+                    if (p.getInterceptionSkill() != null) {
+                        out.add(new Candidate("interceptor", "intercept " + interceptor + " " + p.getInterceptionSkill().getName(),
+                            new com.fumbbl.ffb.net.commands.ClientCommandInterceptorChoice(interceptor, p.getInterceptionSkill()), home));
+                    }
+                }
+                out.add(new Candidate("interceptor", "no interceptor",
+                    new com.fumbbl.ffb.net.commands.ClientCommandInterceptorChoice(null, null), home));
+            }
+            return;
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogReRollParameter) {
             com.fumbbl.ffb.dialog.DialogReRollParameter p = (com.fumbbl.ffb.dialog.DialogReRollParameter) dialog;
             List<com.fumbbl.ffb.ReRollSource> sources = new ArrayList<>();
@@ -1529,6 +1555,13 @@ final class ReplayFollow {
                         new com.fumbbl.ffb.net.commands.ClientCommandPass(acting, t), home));
                     out.add(new Candidate("throwTarget", "throw to " + target,
                         new com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate(acting, t), home));
+                    // A hand-off whose catcher no defender change names: the newer server sets
+                    // the pass coordinate to the catcher's square (1965586 sync 840).
+                    Player<?> catcher = game.getFieldModel().getPlayer(target);
+                    if (catcher != null) {
+                        out.add(new Candidate("handOver", "hand off to " + catcher.getId() + " (square)",
+                            new com.fumbbl.ffb.net.commands.ClientCommandHandOver(acting, catcher.getId()), home));
+                    }
                     break;
                 }
             }
@@ -1613,7 +1646,7 @@ final class ReplayFollow {
                         kept.add("gameSetFinished".equals(id)
                             ? new JsonObject().add("modelChangeId", id).add("modelChangeKey", JsonValue.NULL)
                                 .add("modelChangeValue", JsonValue.NULL)
-                            : withoutBrilliantCoaching(id, targetSelectionAsSent(id, mc)));
+                            : downNotConfused(id, withoutBrilliantCoaching(id, targetSelectionAsSent(id, mc))));
                     }
                 }
                 content |= !kept.isEmpty();
@@ -1624,7 +1657,7 @@ final class ReplayFollow {
                 JsonArray reports = new JsonArray();
                 for (JsonValue rep : v.asObject().get("reports").asArray()) {
                     if (!notStalledAfterAll(rep)) {
-                        reports.add(rep.isObject() ? sortedModifiers(rep.asObject()) : rep);
+                        reports.add(rep.isObject() ? sortedModifiers(mascotFallbackAsTeamReRoll(rep.asObject())) : rep);
                     }
                 }
                 content |= !reports.isEmpty();
@@ -1646,6 +1679,22 @@ final class ReplayFollow {
     static boolean notStalledAfterAll(JsonValue rep) {
         return rep.isObject() && "playerEvent".equals(rep.asObject().getString("reportId", ""))
             && "did not stall after all".equals(rep.asObject().getString("message", ""));
+    }
+
+    /**
+     * Known drift D7: a failed Mascot that falls back to the team re-roll. This engine's bb2025
+     * RollMechanic.useTeamReRoll (:445) reports the source it was given, "Mascot TRR"; the newer
+     * FUMBBL server reports "Team ReRoll" (1965586 sync 452: mascotUsed reRollUsed=true, then the
+     * reRoll report). Compared as "Team ReRoll" on both sides.
+     */
+    static JsonObject mascotFallbackAsTeamReRoll(JsonObject rep) {
+        if ("reRoll".equals(rep.getString("reportId", ""))
+            && "Mascot TRR".equals(rep.getString("reRollSource", ""))) {
+            JsonObject copy = new JsonObject(rep);
+            copy.set("reRollSource", "Team ReRoll");
+            return copy;
+        }
+        return rep;
     }
 
     static List<JsonValue> reports(ServerCommandModelSync sync) {
@@ -1740,6 +1789,31 @@ final class ReplayFollow {
      * (bb2025 RollMechanic :530). The property is left out of the dialogs' reRollProperties on
      * both sides (1964834, 1966030: the first block after a Brilliant Coaching kick-off).
      */
+    /**
+     * Known drift D8: a Really Stupid player who fails while standing up. This engine's bb2025
+     * ReallyStupidBehaviour (:164-166) makes him PRONE and inactive; the newer FUMBBL server also
+     * sets the confused bit (1965586 sync 1319: 515 = PRONE | CONFUSED where this engine sends 3),
+     * and the bit stays into his next activation (sync 1602: old state 771, standing 770). Player
+     * states are compared without the confused bit; a confusion difference still shows in the
+     * confusionRoll reports.
+     */
+    static JsonValue downNotConfused(String id, JsonValue mc) {
+        if (!("fieldModelSetPlayerState".equals(id) || "actingPlayerSetOldPlayerState".equals(id)) || !mc.isObject()) {
+            return mc;
+        }
+        JsonValue v = mc.asObject().get("modelChangeValue");
+        if (v == null || !v.isNumber()) {
+            return mc;
+        }
+        int state = v.asInt();
+        if ((state & 0x200) != 0) {
+            JsonObject copy = new JsonObject(mc.asObject());
+            copy.set("modelChangeValue", state & ~0x200);
+            return copy;
+        }
+        return mc;
+    }
+
     static JsonValue withoutBrilliantCoaching(String id, JsonValue mc) {
         if (!"gameSetDialogParameter".equals(id) || !mc.isObject()) {
             return mc;
