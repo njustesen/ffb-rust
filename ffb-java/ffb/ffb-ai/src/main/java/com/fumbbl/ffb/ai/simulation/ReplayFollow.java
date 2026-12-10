@@ -1315,7 +1315,20 @@ final class ReplayFollow {
             // A pushback: the next sync puts a player on his new square.
             if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_PLAYER_COORDINATE && !change.getKey().equals(acting)) {
                 FieldCoordinate c = (FieldCoordinate) change.getValue();
-                for (boolean side : new boolean[]{home, !home}) {
+                // The coach whose squares they are sends it first (PushbackLogicModule clicks
+                // only isHomeChoice() squares; Side Step hands them to the defender's coach).
+                // StepPushback takes either side, so the playing side first named the wrong
+                // coach for a Side Step push (1965452 cmd 74).
+                boolean chooser = home;
+                if (game.getFieldModel().getPushbackSquares() != null) {
+                    for (com.fumbbl.ffb.PushbackSquare square : game.getFieldModel().getPushbackSquares()) {
+                        if (!square.isLocked()) {
+                            chooser = square.isHomeChoice();
+                            break;
+                        }
+                    }
+                }
+                for (boolean side : new boolean[]{chooser, !chooser}) {
                     out.add(new Candidate("pushback", "push " + change.getKey() + " to " + c,
                         new com.fumbbl.ffb.net.commands.ClientCommandPushback(
                             new com.fumbbl.ffb.Pushback(change.getKey(), side ? c : c.transform())), side));
