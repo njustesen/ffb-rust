@@ -7,7 +7,7 @@ use crate::dice_interpreter::DiceInterpreter;
 use crate::drop_player_context::SteadyFootingContext;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
+use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source_regular_or_blitz};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, ask_for_reroll_if_available_for, use_reroll};
 use ffb_mechanics::modifiers::dodge_modifier_factory::DodgeModifierFactory;
 use ffb_mechanics::modifiers::dodge_context::DodgeContext;
@@ -181,7 +181,7 @@ impl Step for StepMoveDodge {
             {
                 self.using_modifying_skill = Some(*use_skill);
                 if !*use_skill {
-                    if let Some(source) = find_skill_reroll_source(game, "DODGE") {
+                    if let Some(source) = find_skill_reroll_source_regular_or_blitz(game, "DODGE") {
                         self.re_roll_state.re_roll_source = Some(source.clone());
                         let pid = game.acting_player.player_id.clone().unwrap_or_default();
                         use_reroll(game, &source, &pid, rng);
@@ -211,7 +211,7 @@ impl Step for StepMoveDodge {
             {
                 self.using_modifier_ignoring_skill = Some(*use_skill);
                 if !*use_skill {
-                    self.re_roll_state.re_roll_source = find_skill_reroll_source(game, "DODGE");
+                    self.re_roll_state.re_roll_source = find_skill_reroll_source_regular_or_blitz(game, "DODGE");
                 }
                 self.execute_step(game, rng)
             }
@@ -700,7 +700,7 @@ impl StepMoveDodge {
                         // unconditionally offered a cancelled Dodge re-roll (OWA seeds 68/93);
                         // dropping the skill term entirely broke slann bb2025 @1e6, where the source
                         // is uncancelled and Java DOES ask. Both terms are needed.
-                        let uncancelled_dodge_source = find_skill_reroll_source(game, "DODGE")
+                        let uncancelled_dodge_source = find_skill_reroll_source_regular_or_blitz(game, "DODGE")
                             .filter(|_| {
                                 use ffb_model::util::util_player::UtilPlayer;
                                 use ffb_model::model::property::NamedProperties;
@@ -763,7 +763,7 @@ impl StepMoveDodge {
                 self.re_roll_state.re_rolled_action = Some(ReRolledAction::new("DODGE"));
 
                 // Skill re-roll (Dodge property canRerollDodge) — auto-used
-                let skill_source = find_skill_reroll_source(game, "DODGE");
+                let skill_source = find_skill_reroll_source_regular_or_blitz(game, "DODGE");
                 // Java StepMoveDodge (bb2020) lines 342-354: the Dodge skill re-roll source is
                 // CANCELLED when an adjacent opposing player (with tacklezones) at the FROM square
                 // cancels it — `UtilCards.cancelsSkill(opponent, dodgeSkill)`; Tackle registers

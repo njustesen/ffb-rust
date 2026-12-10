@@ -8,7 +8,7 @@ use crate::action::Action;
 use crate::drop_player_context::SteadyFootingContext;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
+use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source_regular_or_blitz};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 use ffb_mechanics::modifiers::go_for_it_modifier_factory::GoForItModifierFactory;
 use ffb_mechanics::modifiers::go_for_it_context::GoForItContext;
@@ -120,7 +120,7 @@ impl Step for StepGoForIt {
             {
                 self.using_modifier_ignoring_skill = Some(*use_skill);
                 if !*use_skill {
-                    self.re_roll_state.re_roll_source = find_skill_reroll_source(game, "GFI");
+                    self.re_roll_state.re_roll_source = find_skill_reroll_source_regular_or_blitz(game, "GFI");
                 }
                 self.execute_step(game, rng)
             }
@@ -336,7 +336,7 @@ impl StepGoForIt {
             self.re_roll_state.re_rolled_action = Some(ReRolledAction::new("GFI"));
 
             // Java: findSkillReRollSource(ReRolledActions.RUSH) — auto-use skill re-roll if found
-            let skill_source = find_skill_reroll_source(game, "GFI");
+            let skill_source = find_skill_reroll_source_regular_or_blitz(game, "GFI");
             if let Some(source) = skill_source {
                 if let (None, Some(skill)) = (self.using_modifier_ignoring_skill, ignore_modifier_skill) {
                     // Java: setReRolledAction(null); showDialog(new DialogSkillUseParameter(pid, skill, 0)).

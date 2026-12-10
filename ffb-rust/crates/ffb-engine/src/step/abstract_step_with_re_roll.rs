@@ -90,6 +90,14 @@ pub fn find_skill_reroll_source(game: &Game, rerolled_action: &str) -> Option<Re
     find_skill_reroll_source_ignoring(game, rerolled_action, &[])
 }
 
+/// Java bb2025 `StepMoveDodge.findSkillReRollSource` (:574-582) and `StepGoForIt` (:276-283)
+/// override the base method: a skill re-roll is found in the REGULAR **or BLITZ** turn mode (the
+/// Charge kick-off's free turn), where the base allows REGULAR only. A FUMBBL replay (1965906)
+/// showed the Dodge skill re-roll used during Charge; Rust offered the team re-roll instead.
+pub fn find_skill_reroll_source_regular_or_blitz(game: &Game, rerolled_action: &str) -> Option<ReRollSource> {
+    find_skill_reroll_source_in(game, rerolled_action, &[], &[TurnMode::Regular, TurnMode::Blitz])
+}
+
 /// Java: `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction, ignoreSkills)` -- the
 /// overload `StepJump` uses so that an unused Bounding Leap is NOT offered as the jump re-roll
 /// (`askForReRollIfAvailable(..., ignoreSkills = {Bounding Leap})`).
@@ -98,7 +106,18 @@ pub fn find_skill_reroll_source_ignoring(
     rerolled_action: &str,
     ignore: &[ffb_model::enums::SkillId],
 ) -> Option<ReRollSource> {
-    if game.turn_mode != TurnMode::Regular {
+    // AbstractStepWithReRoll.findSkillReRollSource: `if (TurnMode.REGULAR == game.getTurnMode())`.
+    find_skill_reroll_source_in(game, rerolled_action, ignore, &[TurnMode::Regular])
+}
+
+/// The body of `findSkillReRollSource` with the turn modes its class allows.
+fn find_skill_reroll_source_in(
+    game: &Game,
+    rerolled_action: &str,
+    ignore: &[ffb_model::enums::SkillId],
+    modes: &[TurnMode],
+) -> Option<ReRollSource> {
+    if !modes.contains(&game.turn_mode) {
         return None;
     }
     let acting_id = game.acting_player.player_id.as_deref()?;
@@ -194,6 +213,22 @@ mod tests {
 
     fn add_player_with_skill(game: &mut Game, id: &str, skill: SkillId) {
         add_player_with_skills(game, id, &[skill]);
+    }
+
+    /// Java AbstractStepWithReRoll.findSkillReRollSource (:123-130) allows REGULAR only; bb2025
+    /// StepMoveDodge (:574-582) / StepGoForIt (:276-283) override it to REGULAR or BLITZ, so the
+    /// Dodge skill re-roll is used during a Charge kick-off's free turn (FUMBBL replay 1965906).
+    #[test]
+    fn the_bb2025_dodge_and_rush_re_roll_is_found_in_the_blitz_turn_mode() {
+        let mut game = make_game();
+        add_player_with_skill(&mut game, "p1", SkillId::Dodge);
+        game.acting_player.player_id = Some("p1".into());
+        game.set_turn_mode(TurnMode::Blitz);
+        assert!(find_skill_reroll_source(&game, "DODGE").is_none(), "the base method: REGULAR only");
+        assert_eq!(find_skill_reroll_source_regular_or_blitz(&game, "DODGE").map(|s| s.name),
+            Some("Dodge".to_string()));
+        game.set_turn_mode(TurnMode::Kickoff);
+        assert!(find_skill_reroll_source_regular_or_blitz(&game, "DODGE").is_none());
     }
 
     #[test]
