@@ -1548,13 +1548,15 @@ final class ReplayFollow {
                 content |= !kept.isEmpty();
                 v = new JsonObject().add("modelChangeArray", kept);
             } else if ("reportList".equals(key) && v.isObject() && v.asObject().get("reports") != null) {
-                content |= !v.asObject().get("reports").asArray().isEmpty();
                 // Roll modifiers are kept in hash sets: their order follows object identity, not
                 // the rules (a probe's copy listed "Dirty Player" first, the replay second).
                 JsonArray reports = new JsonArray();
                 for (JsonValue rep : v.asObject().get("reports").asArray()) {
-                    reports.add(rep.isObject() ? sortedModifiers(rep.asObject()) : rep);
+                    if (!notStalledAfterAll(rep)) {
+                        reports.add(rep.isObject() ? sortedModifiers(rep.asObject()) : rep);
+                    }
                 }
+                content |= !reports.isEmpty();
                 v = new JsonObject().add("reports", reports);
             } else {
                 content = true;
@@ -1562,6 +1564,17 @@ final class ReplayFollow {
             t.add(key, v);
         }
         return content ? t.toString() : null;
+    }
+
+    /**
+     * Known drift D6: this engine's StepStallingPlayer (:46-55) reports "did not stall after all"
+     * whenever the acting player scores, staller detected or not; the newer FUMBBL server only after
+     * a ReportStallerDetected (1965452: a touchdown with no detection carries no such report, syncs
+     * 1150 -> 1156 carry both). Left out on both sides.
+     */
+    static boolean notStalledAfterAll(JsonValue rep) {
+        return rep.isObject() && "playerEvent".equals(rep.asObject().getString("reportId", ""))
+            && "did not stall after all".equals(rep.asObject().getString("message", ""));
     }
 
     static List<JsonValue> reports(ServerCommandModelSync sync) {
