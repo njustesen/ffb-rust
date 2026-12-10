@@ -165,6 +165,22 @@ public class HeadlessFantasyFootballServer extends FantasyFootballServer {
         return fortuna;
     }
 
+    /** Requests (StepEndGame's replay save / result upload) are dropped: a headless game ends in
+     *  memory. The thread is never started. Without it a followed replay's last command threw a
+     *  NullPointerException at the final whistle (ReplayFollow, 1963933). */
+    private final com.fumbbl.ffb.server.request.ServerRequestProcessor requestProcessor =
+        new com.fumbbl.ffb.server.request.ServerRequestProcessor(this) {
+            @Override
+            public boolean add(com.fumbbl.ffb.server.request.ServerRequest pServerRequest) {
+                return true;
+            }
+        };
+
+    @Override
+    public com.fumbbl.ffb.server.request.ServerRequestProcessor getRequestProcessor() {
+        return requestProcessor;
+    }
+
     // Direct fDebugLog field accesses in FantasyFootballServer — override to be safe
     @Override
     public void logError(long gameId, String message) {}

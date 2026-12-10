@@ -220,6 +220,15 @@ final class ReplayFollow {
             }
             String method = rollingMethod();
             int ordinal = served - 1;
+            // A d1 has one face (randomPlayerId over a single nominee): no replay value to find.
+            if (sides == 1) {
+                log.add(method + " d1=1");
+                if (record) {
+                    tapeDice.append(1).append(' ').append(1).append('\n');
+                    diceServed++;
+                }
+                return 1;
+            }
             // The next die of a multi-die roll continues its group (an armour 2d6 stays in one
             // injury report; a both-down has two).
             if (method.equals(lastMethod) && lastPos >= 0) {
@@ -412,6 +421,13 @@ final class ReplayFollow {
             }
             if (real.r >= syncs.size()) {
                 return "END " + real.r + " syncs";
+            }
+            // The final whistle: StepEndGame set the game finished and cleared the stack. What the
+            // replay has left is the server's FUMBBL result upload (FumbblRequestUploadResults'
+            // report), no engine step's.
+            if (gameState.getGame().getFinished() != null && gameState.getStepStack().size() == 0
+                    && gameState.getCurrentStep() == null) {
+                return "END game finished at sync " + real.r + " of " + syncs.size();
             }
             List<Candidate> candidates = candidates(gameState.getGame(), real.r);
             if (candidates.isEmpty()) {
@@ -1189,6 +1205,32 @@ final class ReplayFollow {
                 out.add(new Candidate("playerChoice", "choose " + chosen.size() + " " + p.getPlayerChoiceMode(),
                     new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(), chosen.toArray(new Player<?>[0])), home));
             }
+            // MVP (StepMvp): the coach nominates, randomPlayerId draws among the nominees, and the
+            // replay shows only the winner (ReportMostValuablePlayers). Nominating the winner
+            // alone draws him on a d1 (1963933 sync 2946).
+            if (p.getPlayerChoiceMode() == com.fumbbl.ffb.PlayerChoiceMode.MVP) {
+                boolean homeTeam = game.getTeamHome().getId().equals(p.getTeamId());
+                for (int k = real.r; k < Math.min(real.r + LOOKAHEAD, syncs.size()); k++) {
+                    for (JsonValue rep : reports(syncs.get(k))) {
+                        if (!"mostValuablePlayers".equals(rep.asObject().getString("reportId", ""))) {
+                            continue;
+                        }
+                        JsonValue ids = rep.asObject().get(homeTeam ? "playerIdsHome" : "playerIdsAway");
+                        if (ids != null && ids.isArray()) {
+                            for (JsonValue id : ids.asArray()) {
+                                Player<?> mvp = id.isString() ? game.getPlayerById(id.asString()) : null;
+                                if (mvp != null) {
+                                    out.add(0, new Candidate("playerChoice", "nominate MVP " + mvp.getId(),
+                                        new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(),
+                                            new Player<?>[]{mvp}), homeTeam));
+                                }
+                            }
+                        }
+                        k = syncs.size();
+                        break;
+                    }
+                }
+            }
             return;
         }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogArgueTheCallParameter) {
@@ -1542,7 +1584,12 @@ final class ReplayFollow {
                     String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
                     if (!"fieldModelAddPlayerMarker".equals(id) && !"fieldModelRemovePlayerMarker".equals(id)
                         && !leaderMark(id, mc) && !id.endsWith("PushbackSquare") && !impossibleSquare(id, mc)) {
-                        kept.add(withoutBrilliantCoaching(id, targetSelectionAsSent(id, mc)));
+                        // gameSetFinished carries the server's wall clock (Game.setFinished(new
+                        // Date())): compared without its value.
+                        kept.add("gameSetFinished".equals(id)
+                            ? new JsonObject().add("modelChangeId", id).add("modelChangeKey", JsonValue.NULL)
+                                .add("modelChangeValue", JsonValue.NULL)
+                            : withoutBrilliantCoaching(id, targetSelectionAsSent(id, mc)));
                     }
                 }
                 content |= !kept.isEmpty();
