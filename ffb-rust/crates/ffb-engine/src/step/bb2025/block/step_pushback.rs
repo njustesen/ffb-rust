@@ -562,7 +562,8 @@ impl StepPushback {
             game.field_model.pushback_squares.clear();
             // Java: publishParameter(STARTING_PUSHBACK_SQUARE, null)
             self.starting_pushback_square = None;
-            // Java: game.setWaitingForOpponent(false)
+            // Java :221 game.setWaitingForOpponent(false)
+            game.waiting_for_opponent = false;
             // Java: getResult().setNextAction(StepAction.NEXT_STEP)
 
             let mut outcome = StepOutcome::next();

@@ -134,21 +134,33 @@ impl StepModifierTrait for SidestepStepModifier {
                 state.pushback_mode = PushbackMode::SIDE_STEP;
 
                 // Java: fieldModel.remove non-selected squares; rebuild in SIDE_STEP mode
-                let home_choice = game.home_playing;
-                let is_home = game.team_home.player(&defender_id).is_some();
-                // side_step gives the defender's team choice
-                let side_step_home_choice = if is_home { !game.home_playing } else { game.home_playing };
+                // Java :70-74: `sideStepHomePlayer = game.getTeamHome().hasPlayer(state.defender)`
+                // and every square gets `setHomeChoice(sideStepHomePlayer)` -- the square is the
+                // side-stepping player's team's choice, whoever is playing. Rust had inverted it
+                // when the home team was playing (FUMBBL replay 1965452 cmd 74).
+                let side_step_home_player = game.team_home.player(&defender_id).is_some();
 
                 if let Some(starting_sq) = state.starting_pushback_square {
-                    let new_squares = UtilServerPushback::find_pushback_squares_grab(
-                        starting_sq,
-                        &|c: FieldCoordinate| game.field_model.player_at(c).is_some(),
-                        &|_c| true,
-                        side_step_home_choice,
+                    let occupied = |c: FieldCoordinate| game.field_model.player_at(c).is_some();
+                    let mut new_squares = UtilServerPushback::find_pushback_squares_grab(
+                        starting_sq, &occupied, &|_c| true, game.home_playing,
                     );
+                    // UtilServerPushback.findPushbackSquares: no free adjacent square → the
+                    // regular squares of the starting direction.
+                    if new_squares.is_empty() {
+                        new_squares = UtilServerPushback::find_pushback_squares_standard(
+                            starting_sq, &occupied, game.home_playing);
+                    }
+                    for sq in &mut new_squares {
+                        sq.home_choice = side_step_home_player;
+                    }
                     state.pushback_squares = new_squares;
                 } else {
                     state.pushback_squares.clear();
+                }
+                // Java :76-79: the opponent of the playing team chooses → waiting for opponent.
+                if side_step_home_player != game.home_playing {
+                    game.waiting_for_opponent = true;
                 }
             }
 
@@ -400,6 +412,30 @@ mod tests {
         assert!(result, "side step handled (used) returns true");
         assert!(hs.pending_skill_use.is_none(), "an answered offer must not be re-asked");
         assert_eq!(hs.pushback_mode, PushbackMode::SIDE_STEP);
+    }
+
+    /// Java SidestepBehaviour :70-79: `sideStepHomePlayer = teamHome.hasPlayer(state.defender)`;
+    /// every square gets `setHomeChoice(sideStepHomePlayer)`, and when that is not the playing team
+    /// the game waits for the opponent. An away defender side-stepping in home's turn: squares are
+    /// away's choice (Rust inverted it while home played; FUMBBL replay 1965452 cmd 74).
+    #[test]
+    fn the_side_step_squares_are_the_side_steppers_choice() {
+        use ffb_model::enums::Direction;
+        use ffb_model::types::PushbackSquare;
+        let mut game = make_game();
+        game.home_playing = true;
+        game.team_away.players.push(player_with_skills("def1", vec![SkillId::Sidestep]));
+        game.defender_id = Some("def1".into());
+        game.field_model.set_player_coordinate("def1", FieldCoordinate::new(10, 7));
+        game.field_model.set_player_state("def1", PlayerState::new(PS_STANDING));
+        let mut hs = default_hook_state("def1", true);
+        hs.starting_pushback_square =
+            Some(PushbackSquare::new(FieldCoordinate::new(10, 7), Direction::North, true));
+        hs.side_stepping.insert("def1".to_string(), true);
+        SidestepStepModifier.handle_execute_step(&mut game, &mut GameRng::new(0), &mut hs);
+        assert!(!hs.pushback_squares.is_empty());
+        assert!(hs.pushback_squares.iter().all(|s| !s.home_choice), "away's choice");
+        assert!(game.waiting_for_opponent, "home plays, away chooses");
     }
 
     #[test]
