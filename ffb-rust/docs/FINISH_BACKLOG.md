@@ -2966,6 +2966,16 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     window across a partial sync (1897800 993) -- it regressed 1892282 291 -> 276 decisions and was
     reverted. Scripts (D:/ffb_scratch): `refollow40_pinned.cmd` (follow + Java/Rust tapes),
     `cycle40.cmd` (engine_cycle + Rust tapes), `fdump40.cmd` / `ftrace40.cmd`, `rank_stops.py`.
+    **12-10 06:15: first replay followed to the final whistle -- 1963933, 1,230 commands, Java and
+    Rust tapes identical to the end.** follow40 decisions 7,627 -> 11,145 (`cmp_follow.py <base>
+    <new>`; never down), Java 40/40 and Rust 40/40 tapes after every step. Follower: chain pushes
+    (only the player the open squares push; the first push of a chain taken when it puts the next
+    player's squares up) `6b5a7cba8`; drift D6 "did not stall after all" (this engine reports it on
+    every touchdown, the newer server only after a staller detection) `b219117cc`; MVP nominates
+    the replay's winner (a d1 is served as 1), the headless server drops end-of-game requests,
+    gameSetFinished without its wall clock, END at a finished game `a25644610`. Engine (Rust, test
+    from the Java): FieldModel.remove(Player) keeps the player state (crowd push, trap door)
+    `78a1f05d7`.
   - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
     per-source queue (DiceRoller method + step -> report kind + field; the learned table of
     `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or a named

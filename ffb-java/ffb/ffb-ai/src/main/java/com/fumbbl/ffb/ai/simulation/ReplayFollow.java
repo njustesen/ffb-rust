@@ -1691,7 +1691,9 @@ final class ReplayFollow {
      * FIELD_MODEL_SET_TARGET_SELECTION_STATE carries the FieldModel's TargetSelectionState object
      * itself, and the server serializes a sync when its send queue gets to it: the replay shows the
      * state as a later step left it (committed, with playerStateOld; that step sends
-     * targetSelectionCommitted on its own). Those two fields are left out on both sides.
+     * targetSelectionCommitted on its own). Those two fields are left out on both sides, and the
+     * status as well: a blitzer failing to stand up shows FAILED already in the selection's sync
+     * (1965086 sync 267, the failed stand-up roll in 269; 1964308 sync 990).
      */
     static JsonValue targetSelectionAsSent(String id, JsonValue mc) {
         if (!"fieldModelSetTargetSelectionState".equals(id)) {
@@ -1702,6 +1704,7 @@ final class ReplayFollow {
         if (value != null && value.isObject()) {
             value.asObject().remove("targetSelectionStatusIsCommitted");
             value.asObject().remove("playerStateOld");
+            value.asObject().remove("targetSelectionStatus");
         }
         return copy;
     }
