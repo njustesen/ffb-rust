@@ -1327,7 +1327,9 @@ impl StepInitSelecting {
         // so an ungated check both wrote `stallerDetected` reports Java never writes and set
         // `game.stalling`, which is BB2025-only STATE (chaos bb2020, 10 games: java 0, rust 2).
         // The whole method has to be skipped, not just the report.
-        if !game.options.is_enabled("enableStallingCheck") || game.stalling {
+        // Java :528-529 getOptionWithDefault(ENABLE_STALLING_CHECK): an unset option reads its
+        // factory default (GameOptionFactory :268, true) -- a FUMBBL game does not list it.
+        if !ffb_model::option::util_game_option::is_option_enabled(game, "enableStallingCheck") || game.stalling {
             return;
         }
         let Some(pid) = game.acting_player.player_id.clone() else {
@@ -2999,6 +3001,8 @@ mod tests {
         let mut off = make_game();
         off.home_playing = true;
         off.acting_player.player_id = Some("p1".into());
+        // explicitly off: an unset option reads the factory default, true (GameOptionFactory :268)
+        off.options.set("enableStallingCheck", "false");
         StepInitSelecting::check_for_staller(&mut off);
         assert!(!off.stalling, "with enableStallingCheck off nothing is detected");
     }

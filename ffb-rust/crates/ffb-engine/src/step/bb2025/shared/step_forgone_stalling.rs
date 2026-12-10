@@ -75,7 +75,9 @@ impl StepForgoneStalling {
         //       UtilGameOption.isOptionEnabled(game, GameOptionId.ENABLE_STALLING_CHECK)
         if game.turn_mode != TurnMode::Regular
             || !self.check_forgo
-            || !game.options.is_enabled("enableStallingCheck")
+            // Java UtilGameOption.isOptionEnabled: an unset option reads its factory default
+            // (GameOptionFactory :268, true).
+            || !ffb_model::option::util_game_option::is_option_enabled(game, "enableStallingCheck")
         {
             return StepOutcome::next();
         }
@@ -176,7 +178,8 @@ mod tests {
     fn option_disabled_skips() {
         let mut game = make_game();
         game.set_turn_mode(TurnMode::Regular);
-        // enableStallingCheck not set => disabled
+        // set to false explicitly: unset reads the factory default, true
+        game.options.set("enableStallingCheck", "false");
         let mut step = StepForgoneStalling::new();
         step.check_forgo = true;
         let out = step.start(&mut game, &mut GameRng::new(0));
@@ -208,7 +211,8 @@ mod tests {
         game.set_turn_mode(TurnMode::Regular);
         let mut step = StepForgoneStalling::new();
         step.check_forgo = true;
-        // enableStallingCheck not set -> skips without report
+        // set to false explicitly: unset reads the factory default, true
+        game.options.set("enableStallingCheck", "false");
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::PLAYER_EVENT));
     }

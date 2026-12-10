@@ -88,7 +88,10 @@ impl StepPrayers {
 
             // Java: PrayerFactory prayerFactory = game.getFactory(FactoryType.Factory.PRAYER);
             // Exhibition: rolls 1–8; league (INDUCEMENT_PRAYERS_USE_LEAGUE_TABLE): rolls 1–16.
-            let use_league = game.options.is_enabled(game_option_id::INDUCEMENT_PRAYERS_USE_LEAGUE_TABLE);
+            // bb2020 PrayerFactory :20-21 reads getOptionWithDefault: an unset option is the
+            // factory default, true (GameOptionFactory :260-261).
+            let use_league = ffb_model::option::util_game_option::is_option_enabled(
+                game, game_option_id::INDUCEMENT_PRAYERS_USE_LEAGUE_TABLE);
             let mut factory = PrayerFactory::new();
             factory.initialize(use_league);
 
@@ -317,7 +320,8 @@ mod tests {
     fn exhibition_mode_limits_rolls_to_1_8() {
         let mut game = make_game();
         game.options.set("inducementPrayersCost", "50000");
-        // INDUCEMENT_PRAYERS_USE_LEAGUE_TABLE not set → exhibition → rolls 1..=8 only
+        // INDUCEMENT_PRAYERS_USE_LEAGUE_TABLE off → exhibition → rolls 1..=8 only
+        game.options.set("inducementPrayersUseLeagueTable", "false");
         let mut step = StepPrayers::new();
         step.tv_home = 1_000_000;
         step.tv_away = 1_500_000; // large diff → many prayers, capped by available_rolls (8)
@@ -341,6 +345,21 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(7));
         let seq = &out.pushes[0];
         assert_eq!(seq.len(), 16, "league mode should allow up to 16 unique prayers");
+    }
+
+    /// Java bb2020 PrayerFactory :20-21 `getOptionWithDefault(INDUCEMENT_PRAYERS_USE_LEAGUE_TABLE)`:
+    /// an option the game never set reads its factory default, true (GameOptionFactory :260-261),
+    /// so the league table (16 prayers) is used.
+    #[test]
+    fn an_unset_league_table_option_is_the_league_table() {
+        let mut game = make_game();
+        game.options.set("inducementPrayersCost", "50000");
+        assert!(game.options.get("inducementPrayersUseLeagueTable").is_none());
+        let mut step = StepPrayers::new();
+        step.tv_home = 1_000_000;
+        step.tv_away = 1_900_000;
+        let out = step.start(&mut game, &mut GameRng::new(7));
+        assert_eq!(out.pushes[0].len(), 16, "unset reads the league table: up to 16 prayers");
     }
 
     #[test]

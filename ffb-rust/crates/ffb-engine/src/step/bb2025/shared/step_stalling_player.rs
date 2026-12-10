@@ -55,7 +55,9 @@ impl StepStallingPlayer {
     fn execute_step(&self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: player == null || !UtilGameOption.isOptionEnabled(game, ENABLE_STALLING_CHECK)
         let player_id = game.acting_player.player_id.clone();
-        let option_enabled = game.options.is_enabled("enableStallingCheck");
+        // Java UtilGameOption.isOptionEnabled: an unset option reads its factory default
+        // (GameOptionFactory :268, true).
+        let option_enabled = ffb_model::option::util_game_option::is_option_enabled(game, "enableStallingCheck");
 
         if player_id.is_none() || !option_enabled {
             // Java: getGameState().resetStalling();
@@ -174,7 +176,8 @@ mod tests {
         let pos = FieldCoordinate::new(5, 5);
         add_player_to_home(&mut game, "h1", pos, PS_STANDING);
         game.acting_player.set_player("h1".into(), PlayerAction::Move);
-        // enableStallingCheck not set → disabled
+        // set to false explicitly: unset reads the factory default, true
+        game.options.set("enableStallingCheck", "false");
         let mut step = StepStallingPlayer::new();
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
@@ -231,6 +234,27 @@ mod tests {
         assert!(!game.stalling, "stalling must be reset");
         // handle_staller was called → team marked stalled
         assert!(game.game_result.home.stalled);
+    }
+
+    /// Java StepStallingPlayer :39 `UtilGameOption.isOptionEnabled(game, ENABLE_STALLING_CHECK)`
+    /// reads `getOptionWithDefault` (UtilGameOption :15), whose factory default is true
+    /// (GameOptionFactory :268). A FUMBBL game does not list the option, so the staller is handled
+    /// (1965452: the newer server's throwAtStallingPlayer, roll 0 after turn 6, sets the stalled
+    /// flag; Rust read the unset option as off).
+    #[test]
+    fn an_unset_stalling_option_is_on() {
+        let mut game = make_game();
+        let pos = FieldCoordinate::new(5, 5);
+        add_player_to_home(&mut game, "h1", pos, PS_STANDING);
+        game.acting_player.set_player("h1".into(), PlayerAction::Move);
+        game.stalling = true;
+        game.field_model.ball_in_play = true;
+        game.field_model.ball_coordinate = Some(pos);
+        game.turn_data_mut().turn_nr = 7;
+        assert!(game.options.get("enableStallingCheck").is_none());
+        let mut step = StepStallingPlayer::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.game_result.home.stalled, "the unset option is enabled: the staller is handled");
     }
 
     #[test]

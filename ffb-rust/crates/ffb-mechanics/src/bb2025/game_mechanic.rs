@@ -148,7 +148,9 @@ impl GameMechanicTrait for GameMechanic {
     fn allow_movement_in_end_zone(&self) -> bool { false }
 
     fn players_for_go_activations(&self, game: &Game) -> bool {
-        game.options.is_enabled("enableStallingCheck")
+        // Java GameMechanic :228 UtilGameOption.isOptionEnabled: an unset option reads its
+        // factory default (GameOptionFactory :268, true).
+        ffb_model::option::util_game_option::is_option_enabled(game, "enableStallingCheck")
     }
 
     fn is_wisdom_available(&self, game: &Game, player: &Player) -> bool {
