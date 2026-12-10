@@ -30,6 +30,12 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-10 02:45:** **R6.1e on 40 new replays: Java 40/40, Rust 40/40 tapes identical
+to the end** (follow40; four engine fixes + one follower fix, see the R6.1e entry). The six April
+tapes and the smoke stay green. Next for R6.1: follower reach (`rank_stops.py follow40.log`; the
+top classes are INIT_SELECTING select/block mismatches and FOLLOWUP), so tapes cover whole games;
+then R6.1f (100 replays, a `replay` suite). Rust resume of SD-002 / SD-003 still unchecked.
+
 **Update 2026-12-09 23:45:** **R6.1e: all six April tapes replay on Rust to their end, every state
 equal to Java's**, the bb2020 1875891 included (482 commands): bb2020 GUI declaration, pushback,
 blitz target, BLITZ_MOVE -> BLITZ, pushback squares + Stand Firm / Side Step / Grab dialogs, the
@@ -2946,6 +2952,20 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     bb2016 StepPushback ignore `Action::Pushback` -- both needed for bb2020 replays (R6.1f's bb2020
     half). Tools: `fdump.cmd <id> <n>` + `statediff.py <id> <n>` (both state strings, diffed),
     `ftrace.cmd <id>` (server debug log), `bprobe.cmd` / `TapeBlockProbe` (Java block strengths).
+    **12-10 02:45: follow40 -- 40 November replays (every 54th of `fumbbl_night_20261122`,
+    `make_follow40.py`) followed and replayed: Java 40/40, Rust 40/40 tapes identical to the
+    end.** Rust started at 35/40; fixed (tests from the Java): the bb2025 dodge / rush skill re-roll
+    also in the BLITZ turn mode (StepMoveDodge :574-582 / StepGoForIt :276-283 override the base
+    REGULAR-only lookup; Charge kick-off) `5674b1c0e`; Side Step squares are the side-stepper's
+    team's choice + waitingForOpponent, and StepPushback :221 clears it (bb2025 + bb2020)
+    `3f268301a`; move squares carry skill GFI modifiers (Drunkard; UtilServerPlayerMove :173)
+    `3debfb6d4`; CLIENT_USE_RE_ROLL decodes a known non-skill source (newer clients' Brilliant
+    Coaching ReRoll) via ReRollSources.forName -- the step's useReRoll fails, no die -- and an
+    unknown name as a decline `7bc2b6c35`. Follower: a pushback is sent from the coach whose squares
+    they are (`isHomeChoice`), not the playing side `8dd14e0c6`. **Refuted:** carrying the dice
+    window across a partial sync (1897800 993) -- it regressed 1892282 291 -> 276 decisions and was
+    reverted. Scripts (D:/ffb_scratch): `refollow40_pinned.cmd` (follow + Java/Rust tapes),
+    `cycle40.cmd` (engine_cycle + Rust tapes), `fdump40.cmd` / `ftrace40.cmd`, `rank_stops.py`.
   - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
     per-source queue (DiceRoller method + step -> report kind + field; the learned table of
     `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or a named
