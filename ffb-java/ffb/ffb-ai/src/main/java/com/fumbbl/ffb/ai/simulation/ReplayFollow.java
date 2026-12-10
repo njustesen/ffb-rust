@@ -420,6 +420,7 @@ final class ReplayFollow {
             }
             Candidate pick = null;
             Map<Integer, Integer> pickForced = new HashMap<>();
+            boolean chainPush = false;
             List<String> misses = new ArrayList<>();
             List<Object[]> failed = new ArrayList<>();
             for (Candidate c : candidates) {
@@ -428,6 +429,17 @@ final class ReplayFollow {
                 run(copy, probe, c);
                 if (probe.stop == null && probe.r > real.r) {
                     pick = c;
+                    break;
+                }
+                // The first push of a chain: StepPushback only puts the next player's squares up
+                // (pushback squares are not compared, drift D2), and the newer server syncs both
+                // pushes with the second command (1964366 sync 112). Taken when the copy now
+                // pushes another player and nothing the replay lacks was sent.
+                if (probe.stop == null && probe.r == real.r && "pushback".equals(c.kind)
+                        && pushedNow(copy.getGame()) != null
+                        && !pushedNow(copy.getGame()).equals(pushedNow(gameState.getGame()))) {
+                    pick = c;
+                    chainPush = true;
                     break;
                 }
                 misses.add(c.label + " -> " + (probe.stop != null ? probe.stop : "no sync"));
@@ -519,7 +531,7 @@ final class ReplayFollow {
             }
             decisions++;
             chosen.merge(pick.kind, 1, Integer::sum);
-            if (real.stop == null && real.r == before) {
+            if (real.stop == null && real.r == before && !chainPush) {
                 return "NO_PROGRESS sync " + real.r + " after " + pick.label;
             }
         }
@@ -580,6 +592,25 @@ final class ReplayFollow {
         } catch (java.io.IOException e) {
             // a debugging aid only
         }
+    }
+
+    /** The player the unlocked pushback squares on the field push (the occupant of their origin),
+     *  or null when none are up. */
+    private static String pushedNow(Game game) {
+        if (game.getFieldModel().getPushbackSquares() == null) {
+            return null;
+        }
+        for (com.fumbbl.ffb.PushbackSquare square : game.getFieldModel().getPushbackSquares()) {
+            if (square.isLocked() || square.getCoordinate() == null) {
+                continue;
+            }
+            FieldCoordinate origin = pushOrigin(square.getCoordinate(), square.getDirection());
+            Player<?> pushed = origin != null ? game.getFieldModel().getPlayer(origin) : null;
+            if (pushed != null) {
+                return pushed.getId();
+            }
+        }
+        return null;
     }
 
     /** The square a push onto `to` in `direction` comes from (as ParityRunner.pushOrigin). */
@@ -1312,8 +1343,13 @@ final class ReplayFollow {
                         new com.fumbbl.ffb.net.commands.ClientCommandTargetSelected(target), home));
                 }
             }
-            // A pushback: the next sync puts a player on his new square.
-            if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_PLAYER_COORDINATE && !change.getKey().equals(acting)) {
+            // A pushback: the next sync puts a player on his new square. While StepPushback has
+            // squares up, only the player they push can be named: a chain push moves the second
+            // player in the same sync, and StepPushback takes a Pushback naming him, skipping
+            // the first push (1964366 sync 115: the chain-pushed player went first, the blocked
+            // defender never moved).
+            if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_PLAYER_COORDINATE && !change.getKey().equals(acting)
+                    && (pushedNow(game) == null || pushedNow(game).equals(change.getKey()))) {
                 FieldCoordinate c = (FieldCoordinate) change.getValue();
                 // The coach whose squares they are sends it first (PushbackLogicModule clicks
                 // only isHomeChoice() squares; Side Step hands them to the defender's coach).
