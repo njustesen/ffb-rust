@@ -1766,9 +1766,15 @@ pub fn takes_acting_player_command(waiting_step: Option<ffb_engine::step::StepId
 
 /// Whether the waiting step gets the command from this side: its addressee, except that Java
 /// StepInitPassing (mixed) :118 handles any coach's command in TurnMode.DUMP_OFF (the Dump-Off
-/// target prompt) -- CLIENT_END_TURN keeps its current-player check there (:164-165).
+/// target prompt) -- CLIENT_END_TURN keeps its current-player check there (:164-165); and that
+/// Java StepIntercept (bb2025 :102-110) takes CLIENT_INTERCEPTOR_CHOICE from either coach.
 pub fn command_reaches_step(game: Option<&ffb_model::model::game::Game>, prompt: Option<&ffb_model::prompts::AgentPrompt>,
                             side: TeamSide, action: &Action) -> bool {
+    if let Some(ffb_model::prompts::AgentPrompt::Interception { .. }) = prompt {
+        if matches!(action, Action::SelectPlayer { .. } | Action::InterceptWithSkill { .. }) {
+            return true;
+        }
+    }
     if let (Some(g), Some(ffb_model::prompts::AgentPrompt::DumpOffTarget { .. })) = (game, prompt) {
         if g.turn_mode == ffb_model::enums::TurnMode::DumpOff {
             let playing = if g.home_playing { TeamSide::Home } else { TeamSide::Away };
@@ -2544,6 +2550,25 @@ mod tests {
         }
         assert!(command_reaches_step(Some(&game), Some(&prompt), TeamSide::Home, &Action::EndTurn));
         assert!(!command_reaches_step(Some(&game), Some(&prompt), TeamSide::Away, &Action::EndTurn));
+    }
+
+    /// Java bb2025 StepIntercept :102-110 takes CLIENT_INTERCEPTOR_CHOICE without a sender check,
+    /// so the thrower's coach's answer reaches it too (a Dump-Off, FUMBBL replay 1964179 cmd 909:
+    /// the throwing team is not the playing one). Other commands keep the addressee rule.
+    #[test]
+    fn an_interceptor_choice_reaches_the_intercept_step_from_either_coach() {
+        use ffb_model::prompts::AgentPrompt;
+        let team = |id: &str| ffb_model::model::team::Team { id: id.into(), ..Default::default() };
+        let game = ffb_model::model::game::Game::new(team("home"), team("away"), ffb_model::enums::Rules::Bb2025);
+        let prompt = AgentPrompt::Interception {
+            player_id: "h1".into(), target_number: 3, candidates: vec!["h1".into()], interception_skill: None,
+        };
+        let pick = Action::SelectPlayer { player_id: "h1".into() };
+        let none = Action::SelectPlayer { player_id: String::new().into() };
+        for side in [TeamSide::Home, TeamSide::Away] {
+            assert!(command_reaches_step(Some(&game), Some(&prompt), side, &pick), "{side:?}");
+            assert!(command_reaches_step(Some(&game), Some(&prompt), side, &none), "{side:?}");
+        }
     }
 
     /// GUI audit item 5: while StepInitSelecting waits, a parking declaration (Java :107-142, not
