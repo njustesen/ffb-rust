@@ -30,12 +30,13 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**Update 2026-12-10 19:00:** R6.1: follow40 **17,187 decisions, six replays to the final
-whistle**, Java 40/40 tapes; Rust 37 -> 39/40 after the option-default fix (`f2702bff7`), the
-last one (1965586, Secure the Ball deselect) fixed on the head (see the R6.1e entry). **Next:**
-1964702 armour dice served from the wrong report; the stop classes in `rank_stops.py
-follow40.log`; then R6.1f (100 replays, a `replay` suite). Rust resume of SD-002 / SD-003 still
-unchecked.
+**Update 2026-12-10 21:15:** R6.1: follow40 **18,051 decisions**, Java 40/40 and Rust 40/40
+tapes. Tonight's Rust fixes: option defaults (stalling), Secure the Ball deselect, Dump-Off
+deselect (`f2702bff7`, `00909b7bb`, `43ee451c7`); follower: Steady Footing armour, Pitch
+Invasion inversion. Running: re-follow with Pro / Brawler / Hatred block commands. **Next:** the
+Hatred drift (1965516), the stop classes in `rank_stops.py follow40.log`; then R6.1f (100
+replays, a `replay` suite). Rust resume of SD-002 / SD-003 still unchecked. Bug chart:
+`D:/ffb_scratch/replay_bugs.png` (29 Rust bugs from the replays by 19:00, 30 now).
 
 **Update 2026-12-10 08:15 (end of the night run, user's 09:00 stop):** R6.1: follow40 **11,665
 decisions** (7,627 at 02:45; never down), **Java 40/40 and Rust 40/40 tapes identical**, and the
@@ -3005,7 +3006,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     GameOptionFactory default (true; Java getOptionWithDefault), so FUMBBL games had no stalling
     (1965205, 1965452) `f2702bff7`; a GUI SECURE_THE_BALL declaration parks in StepInitSelecting
     like MOVE (not forceDispatch), so a deselect before any move ends the action instead of the
-    failed-secure turnover of StepEndMoving (1965586).
+    failed-secure turnover of StepEndMoving (1965586) `00909b7bb`. Follower: an armour roll a
+    successful Steady Footing discards is served unreported (StepSteadyFooting :97, :264-266)
+    `7d62195c3`; Pitch Invasion dice inverted from the report (StepApplyKickoffResult :782-826)
+    `502e21e68` -- follow40 17,187 -> 18,051. The longer 1965025 tape found one more Rust
+    difference: in DUMP_OFF the Dump-Off target step takes either coach's command (StepInitPassing
+    :118; end turn keeps its sender check :164-165) `43ee451c7`; Rust 40/40 again. Next follower
+    work: Pro / Brawler / Hatred as their own block commands (StepBlockRoll :108-124; Pro as
+    CLIENT_USE_RE_ROLL left dieIndex -1; 1964366 105 -> 364); the newer server applies Hatred by
+    itself (1965516, a drift to add); 1964429 stops at the final touchdown's KO recovery.
   - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
     per-source queue (DiceRoller method + step -> report kind + field; the learned table of
     `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or a named
