@@ -1093,7 +1093,7 @@ impl ServerCommandHandlerFactory {
         // Java: a step returns UNHANDLED_COMMAND for a command it does not wait for and nothing
         // happens. CLIENT_START_GAME is only waited for by StepInitStartGame, which raises no prompt.
         let prompt = gs.driver.as_ref().and_then(|d| d.current_prompt()).cloned();
-        if !command_from_addressee(gs.get_game(), prompt.as_ref(), side) {
+        if !command_reaches_step(gs.get_game(), prompt.as_ref(), side, &action) {
             log::debug!("game {game_id}: {action:?} from {side:?} ignored: the prompt {prompt:?} is the other coach's");
             return;
         }
@@ -1762,6 +1762,20 @@ pub fn takes_acting_player_command(waiting_step: Option<ffb_engine::step::StepId
             | S::InitThrowTeamMate | S::InitKickTeamMate | S::InitPunt | S::EndThrowTeamMate
             | S::EndMoving | S::FirstMoveFuriousOutburst | S::SecondMoveFuriousOutburst),
     }
+}
+
+/// Whether the waiting step gets the command from this side: its addressee, except that Java
+/// StepInitPassing (mixed) :118 handles any coach's command in TurnMode.DUMP_OFF (the Dump-Off
+/// target prompt) -- CLIENT_END_TURN keeps its current-player check there (:164-165).
+pub fn command_reaches_step(game: Option<&ffb_model::model::game::Game>, prompt: Option<&ffb_model::prompts::AgentPrompt>,
+                            side: TeamSide, action: &Action) -> bool {
+    if let (Some(g), Some(ffb_model::prompts::AgentPrompt::DumpOffTarget { .. })) = (game, prompt) {
+        if g.turn_mode == ffb_model::enums::TurnMode::DumpOff {
+            let playing = if g.home_playing { TeamSide::Home } else { TeamSide::Away };
+            return !matches!(action, Action::EndTurn) || side == playing;
+        }
+    }
+    command_from_addressee(game, prompt, side)
 }
 
 pub fn command_from_addressee(game: Option<&ffb_model::model::game::Game>, prompt: Option<&ffb_model::prompts::AgentPrompt>, side: TeamSide) -> bool {
@@ -2511,6 +2525,25 @@ mod tests {
         let plain = password_challenge_handler_for(Some(ffb_engine::server_mode::ServerMode::Standalone), &props, &sm, &standalone);
         plain.handle_command(&cmd, 1, &client);
         assert!(rx.try_recv().unwrap().contains("\"challenge\":null"), "standalone sends null");
+    }
+
+    /// Java StepInitPassing (mixed) :118: in TurnMode.DUMP_OFF a command from either coach is
+    /// handled (the defender's Dump-Off pass, or the acting coach's deselect, FUMBBL 1965025);
+    /// CLIENT_END_TURN still checks the sender (:164-165).
+    #[test]
+    fn a_dump_off_target_takes_either_coach_but_end_turn_from_the_playing_one() {
+        use ffb_model::enums::TurnMode;
+        use ffb_model::prompts::AgentPrompt;
+        let team = |id: &str| ffb_model::model::team::Team { id: id.into(), ..Default::default() };
+        let mut game = ffb_model::model::game::Game::new(team("home"), team("away"), ffb_model::enums::Rules::Bb2025);
+        game.home_playing = true;
+        game.turn_mode = TurnMode::DumpOff;
+        let prompt = AgentPrompt::DumpOffTarget { thrower_id: "a4".into() };
+        for side in [TeamSide::Home, TeamSide::Away] {
+            assert!(command_reaches_step(Some(&game), Some(&prompt), side, &Action::EndPlayerAction), "{side:?}");
+        }
+        assert!(command_reaches_step(Some(&game), Some(&prompt), TeamSide::Home, &Action::EndTurn));
+        assert!(!command_reaches_step(Some(&game), Some(&prompt), TeamSide::Away, &Action::EndTurn));
     }
 
     /// GUI audit item 5: while StepInitSelecting waits, a parking declaration (Java :107-142, not
