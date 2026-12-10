@@ -5,6 +5,7 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.GameStatus;
+import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.TurnMode;
 import com.fumbbl.ffb.dialog.DialogCoinChoiceParameter;
 import com.fumbbl.ffb.dialog.DialogReceiveChoiceParameter;
@@ -83,6 +84,20 @@ final class ReplayFollow {
      * so the armour dice of a saved player are rolled and never shown (1964702).
      */
     final List<Boolean> steadyFootingSaved = new ArrayList<>();
+
+    /** The sync's first report with this reportId, or null. */
+    static JsonObject reportOf(ServerCommandModelSync sync, String reportId) {
+        JsonValue reports = sync.toJsonValue().get("reportList");
+        if (reports == null || !reports.isObject() || reports.asObject().get("reports") == null) {
+            return null;
+        }
+        for (JsonValue r : reports.asObject().get("reports").asArray()) {
+            if (r.isObject() && reportId.equals(r.asObject().getString("reportId", ""))) {
+                return r.asObject();
+            }
+        }
+        return null;
+    }
 
     static boolean steadyFootingSaved(ServerCommandModelSync sync) {
         JsonValue reports = sync.toJsonValue().get("reportList");
@@ -219,6 +234,83 @@ final class ReplayFollow {
             this.used.addAll(from.used);
             this.carry.putAll(from.carry);
             this.savesSpent.addAll(from.savesSpent);
+            this.invasionsSpent.addAll(from.invasionsSpent);
+        }
+
+        /** The game this attempt's command runs on (set by run). */
+        GameState gs;
+        /** Replay syncs whose Pitch Invasion report has been inverted into dice. */
+        final java.util.Set<Integer> invasionsSpent = new java.util.HashSet<>();
+        /** The stunned players of the Pitch Invasion being inverted, in report order. */
+        final java.util.ArrayDeque<String> invasionIds = new java.util.ArrayDeque<>();
+
+        /**
+         * Pitch Invasion (bb2025 StepApplyKickoffResult :782-826) reports only its outcome: the
+         * stun count (d3 :795) and the player picked per stun (rollDice(standing.size()) :819 over
+         * the team's STANDING players in roster order, the picked one leaving the list). The d3 is
+         * the largest per-team count of the report's playerIds (both teams stun as many on a
+         * tie); a pick is the next id's position in the team's standing list now.
+         */
+        private Integer pitchInvasion(String method, int sides) {
+            if ("StepApplyKickoffResult.handlePitchInvasion".equals(method) && sides == 3) {
+                JsonObject rep = null;
+                for (int k = r; k < Math.min(r + LOOKAHEAD, syncs.size()) && rep == null; k++) {
+                    if (invasionsSpent.contains(k)) {
+                        continue;
+                    }
+                    rep = reportOf(syncs.get(k), "kickoffPitchInvasion");
+                    if (rep != null) {
+                        invasionsSpent.add(k);
+                    }
+                }
+                if (rep == null || gs == null) {
+                    return null;
+                }
+                invasionIds.clear();
+                Map<Boolean, Integer> perTeam = new HashMap<>();
+                JsonValue ids = rep.get("playerIds");
+                if (ids != null && ids.isArray()) {
+                    for (JsonValue id : ids.asArray()) {
+                        invasionIds.add(id.asString());
+                        Player<?> p = gs.getGame().getPlayerById(id.asString());
+                        boolean home = p != null && gs.getGame().getTeamHome().hasPlayer(p);
+                        perTeam.merge(home, 1, Integer::sum);
+                    }
+                }
+                int stunned = Math.max(1, perTeam.values().stream().max(Integer::compare).orElse(1));
+                return stunned <= 3 ? invented(method, sides, stunned, "pitch invasion count") : null;
+            }
+            if ("StepApplyKickoffResult.stunPlayers".equals(method) && !invasionIds.isEmpty() && gs != null) {
+                Game game = gs.getGame();
+                Player<?> picked = game.getPlayerById(invasionIds.poll());
+                if (picked == null) {
+                    return null;
+                }
+                Team team = game.getTeamHome().hasPlayer(picked) ? game.getTeamHome() : game.getTeamAway();
+                List<Player<?>> standing = new ArrayList<>();
+                for (Player<?> p : team.getPlayers()) {
+                    PlayerState ps = game.getFieldModel().getPlayerState(p);
+                    if (ps != null && ps.getBase() == PlayerState.STANDING) {
+                        standing.add(p);
+                    }
+                }
+                int index = standing.indexOf(picked);
+                return index >= 0 && standing.size() == sides
+                    ? invented(method, sides, index + 1, "pitch invasion pick " + picked.getId()) : null;
+            }
+            return null;
+        }
+
+        /** A die the replay shows only as an outcome: served as v, no replay value taken. */
+        private int invented(String method, int sides, int v, String why) {
+            lastMethod = method;
+            lastPos = -1;
+            log.add(method + " d" + sides + "=" + v + " (" + why + ")");
+            if (record) {
+                tapeDice.append(sides).append(' ').append(v).append('\n');
+                diceServed++;
+            }
+            return v;
         }
 
         /** Replay syncs whose successful Steady Footing has taken its unreported armour roll. */
@@ -228,14 +320,7 @@ final class ReplayFollow {
 
         /** An unreported die: served as 1, no replay value taken. */
         private int unreported(String method, int sides) {
-            lastMethod = method;
-            lastPos = -1;
-            log.add(method + " d" + sides + "=1 (unreported)");
-            if (record) {
-                tapeDice.append(sides).append(' ').append(1).append('\n');
-                diceServed++;
-            }
-            return 1;
+            return invented(method, sides, 1, "unreported");
         }
 
         /** Replay items a previous command's partial match left for this one. */
@@ -268,6 +353,12 @@ final class ReplayFollow {
                     diceServed++;
                 }
                 return 1;
+            }
+            if (method.startsWith("StepApplyKickoffResult.")) {
+                Integer inverted = pitchInvasion(method, sides);
+                if (inverted != null) {
+                    return inverted;
+                }
             }
             if (unreportedLeft > 0 && method.equals(lastMethod)) {
                 unreportedLeft--;
@@ -725,6 +816,7 @@ final class ReplayFollow {
 
     private void run(GameState gs, Attempt attempt, Candidate c) {
         seedShuffle(attempt.r);
+        attempt.gs = gs;
         server.getFortuna().setDelegate(attempt);
         HeadlessFantasyFootballServer.SYNC_LISTENER = attempt::onSync;
         try {
