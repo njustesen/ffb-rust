@@ -1670,7 +1670,10 @@ pub fn gui_declaration(
     // BLITZ_MOVE only): Java parks it like MOVE (the tape replay found the difference, R6.1a).
     let parks = matches!(player_action,
         PA::Move | PA::Block | PA::Blitz | PA::Foul | PA::FoulMove | PA::Pass | PA::PassMove
-        | PA::HandOver | PA::HandOverMove | PA::Gaze | PA::GazeMove | PA::PuntMove);
+        | PA::HandOver | PA::HandOverMove | PA::Gaze | PA::GazeMove | PA::PuntMove
+        // SECURE_THE_BALL parks too: a deselect before the first move ends the action at :144-189
+        // and never reaches StepEndMoving's failed-secure turnover (FUMBBL 1965586, R6.1).
+        | PA::SecureTheBall);
     parks.then(|| Action::DeclarePlayer { player_id, player_action, jumping })
 }
 
@@ -2521,7 +2524,11 @@ mod tests {
         // BLITZ parks too (StepInitSelecting :114 opens the target selection for BLITZ_MOVE only;
         // BLITZ is no forceDispatch action, PlayerAction :123-125).
         for pa in [PlayerAction::Move, PlayerAction::Block, PlayerAction::Blitz, PlayerAction::Pass, PlayerAction::HandOver,
-                   PlayerAction::FoulMove, PlayerAction::GazeMove, PlayerAction::PuntMove] {
+                   PlayerAction::FoulMove, PlayerAction::GazeMove, PlayerAction::PuntMove,
+                   // SECURE_THE_BALL is no forceDispatch action either: a deselect before any
+                   // move ends the action in StepInitSelecting (:144-189), not as a failed secure
+                   // in StepEndMoving (:199-210) (FUMBBL 1965586, R6.1)
+                   PlayerAction::SecureTheBall] {
             assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true, Rules::Bb2025),
                 Some(Action::DeclarePlayer { ref player_id, player_action, jumping: false })
                     if player_id == "p" && player_action == pa), "{pa:?}");

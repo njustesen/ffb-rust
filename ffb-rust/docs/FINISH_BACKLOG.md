@@ -30,6 +30,13 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-10 19:00:** R6.1: follow40 **17,187 decisions, six replays to the final
+whistle**, Java 40/40 tapes; Rust 37 -> 39/40 after the option-default fix (`f2702bff7`), the
+last one (1965586, Secure the Ball deselect) fixed on the head (see the R6.1e entry). **Next:**
+1964702 armour dice served from the wrong report; the stop classes in `rank_stops.py
+follow40.log`; then R6.1f (100 replays, a `replay` suite). Rust resume of SD-002 / SD-003 still
+unchecked.
+
 **Update 2026-12-10 08:15 (end of the night run, user's 09:00 stop):** R6.1: follow40 **11,665
 decisions** (7,627 at 02:45; never down), **Java 40/40 and Rust 40/40 tapes identical**, and the
 **first replay followed to the final whistle** (1963933, 1,230 commands). Engine fixes tonight
@@ -2988,6 +2995,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     gameSetFinished without its wall clock, END at a finished game `a25644610`. Engine (Rust, test
     from the Java): FieldModel.remove(Player) keeps the player state (crowd push, trap door)
     `78a1f05d7`.
+    **12-10 evening: follow40 11,665 -> 17,187 decisions, six replays to the final whistle**
+    (1963863, 1963933, 1964308, 1965205, 1965586, 1965652), Java 40/40 tapes. Follower: drift D7 (a
+    failed Mascot's fallback reports "Mascot TRR" here, "Team ReRoll" on the newer server) and D8
+    (the newer server keeps a failed Really Stupid stand-up confused; bit 0x200 masked in player
+    state syncs), a hand-off to the player on the pass square, interception dialog answers
+    `a9d5a09d0`. The longer tapes reached three Rust differences (37/40), fixed with tests from
+    the Java: an unset `enableStallingCheck` / `inducementPrayersUseLeagueTable` is its
+    GameOptionFactory default (true; Java getOptionWithDefault), so FUMBBL games had no stalling
+    (1965205, 1965452) `f2702bff7`; a GUI SECURE_THE_BALL declaration parks in StepInitSelecting
+    like MOVE (not forceDispatch), so a deselect before any move ends the action instead of the
+    failed-secure turnover of StepEndMoving (1965586).
   - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
     per-source queue (DiceRoller method + step -> report kind + field; the learned table of
     `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or a named
