@@ -261,7 +261,11 @@ impl UtilServerPlayerMove {
                 let ctx = GoForItContext::new_with_moles(game, player, moles);
                 let mods = factory.find_applicable(&ctx);
                 let card_mods = factory.find_card_modifiers(&ctx);
-                let all: Vec<&GoForItModifier> = mods.iter().copied().chain(card_mods.iter()).collect();
+                // `factory.findModifiers` includes the skill-registered ones (Drunkard +1), as
+                // StepGoForIt's roll does; the move squares showed a Drunkard rushing at 2+ where
+                // Java shows 3+ (FUMBBL replay 1965652 cmd 91).
+                let skill_mods = factory.find_skill_modifiers(&ctx);
+                let all: Vec<&GoForItModifier> = mods.iter().copied().chain(card_mods.iter()).chain(skill_mods.iter()).collect();
                 GoForItModifierFactory::minimum_roll_going_for_it(&all)
             } else {
                 2
@@ -490,5 +494,26 @@ mod tests {
         let square = game.field_model.get_move_square(FieldCoordinate::new(11, 7)).unwrap();
         assert!(square.is_going_for_it(), "square beyond MA must be a GFI square");
         assert_eq!(square.minimum_roll_gfi, 2);
+    }
+
+    /// Java UtilServerPlayerMove :173-174: `factory.findModifiers(GoForItContext)` includes the
+    /// skill-registered GoForItModifier("Drunkard", 1) (mixed/Drunkard.java), so a Drunkard's
+    /// GFI squares read 3+ (FUMBBL replay 1965652 cmd 91).
+    #[test]
+    fn a_drunkards_gfi_squares_need_three() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::SkillWithValue;
+        let mut game = make_game();
+        let coord = FieldCoordinate::new(10, 7);
+        add_player(&mut game, true, "p1", coord);
+        game.team_home.players.iter_mut().find(|p| p.id == "p1").unwrap()
+            .starting_skills.push(SkillWithValue::new(SkillId::Drunkard));
+        game.acting_player.player_id = Some("p1".to_string());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        game.acting_player.current_move = 6;
+        game.acting_player.goes_for_it = true;
+        UtilServerPlayerMove::update_move_squares(&mut game, false);
+        let square = game.field_model.get_move_square(FieldCoordinate::new(11, 7)).unwrap();
+        assert_eq!(square.minimum_roll_gfi, 3);
     }
 }
