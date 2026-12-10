@@ -1150,6 +1150,24 @@ final class ReplayFollow {
                             new com.fumbbl.ffb.net.commands.ClientCommandUseReRoll(p.getReRolledAction(), source), home));
                     }
                 }
+                // The combined sources of bb2025 RollMechanic.useReRoll (:306-381): a Mascot that
+                // falls back to the team re-roll (1965266: mascotUsed failed, reRollUsed true),
+                // Pro then Mascot / team re-roll.
+                boolean trr = p.hasProperty(com.fumbbl.ffb.ReRollProperty.TRR);
+                boolean mascot = p.hasProperty(com.fumbbl.ffb.ReRollProperty.MASCOT);
+                boolean pro = p.hasProperty(com.fumbbl.ffb.ReRollProperty.PRO);
+                Object[][] combined = {
+                    {trr && mascot, com.fumbbl.ffb.ReRollSources.MASCOT_TRR},
+                    {pro && trr, com.fumbbl.ffb.ReRollSources.PRO_TRR},
+                    {pro && mascot, com.fumbbl.ffb.ReRollSources.PRO_MASCOT},
+                    {pro && mascot && trr, com.fumbbl.ffb.ReRollSources.PRO_MASCOT_TRR}};
+                for (Object[] c : combined) {
+                    if ((Boolean) c[0]) {
+                        com.fumbbl.ffb.ReRollSource source = (com.fumbbl.ffb.ReRollSource) c[1];
+                        out.add(new Candidate("reRoll", "re-roll " + source.getName(game),
+                            new com.fumbbl.ffb.net.commands.ClientCommandUseReRoll(p.getReRolledAction(), source), home));
+                    }
+                }
                 if (p.getReRollSkill() != null) {
                     out.add(new Candidate("reRoll", "re-roll skill " + p.getReRollSkill().getName(),
                         new com.fumbbl.ffb.net.commands.ClientCommandUseSkill(p.getReRollSkill(), true, p.getPlayerId(), p.getReRolledAction(), false), home));
