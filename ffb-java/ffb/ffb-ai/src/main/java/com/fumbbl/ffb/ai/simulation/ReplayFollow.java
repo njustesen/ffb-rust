@@ -74,6 +74,28 @@ final class ReplayFollow {
         texts.add(text);
         items.add(items(text));
         dice.add(dice(sync));
+        steadyFootingSaved.add(steadyFootingSaved(sync));
+    }
+
+    /**
+     * Per replay sync: whether a Steady Footing roll in it succeeded. StepSteadyFooting receives
+     * the knock-down's InjuryResult already rolled (:97) and reports it only from fail() (:264-266),
+     * so the armour dice of a saved player are rolled and never shown (1964702).
+     */
+    final List<Boolean> steadyFootingSaved = new ArrayList<>();
+
+    static boolean steadyFootingSaved(ServerCommandModelSync sync) {
+        JsonValue reports = sync.toJsonValue().get("reportList");
+        if (reports == null || !reports.isObject() || reports.asObject().get("reports") == null) {
+            return false;
+        }
+        for (JsonValue r : reports.asObject().get("reports").asArray()) {
+            if (r.isObject() && "steadyFootingRoll".equals(r.asObject().getString("reportId", ""))
+                && r.asObject().getBoolean("successful", false)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Per replay sync: its model changes, reports, animation and sound, one string each. */
@@ -196,6 +218,24 @@ final class ReplayFollow {
             this.r = from.r;
             this.used.addAll(from.used);
             this.carry.putAll(from.carry);
+            this.savesSpent.addAll(from.savesSpent);
+        }
+
+        /** Replay syncs whose successful Steady Footing has taken its unreported armour roll. */
+        final java.util.Set<Integer> savesSpent = new java.util.HashSet<>();
+        /** Dice left of an unreported armour roll (the second d6 of the pair). */
+        int unreportedLeft;
+
+        /** An unreported die: served as 1, no replay value taken. */
+        private int unreported(String method, int sides) {
+            lastMethod = method;
+            lastPos = -1;
+            log.add(method + " d" + sides + "=1 (unreported)");
+            if (record) {
+                tapeDice.append(sides).append(' ').append(1).append('\n');
+                diceServed++;
+            }
+            return 1;
         }
 
         /** Replay items a previous command's partial match left for this one. */
@@ -229,6 +269,11 @@ final class ReplayFollow {
                 }
                 return 1;
             }
+            if (unreportedLeft > 0 && method.equals(lastMethod)) {
+                unreportedLeft--;
+                return unreported(method, sides);
+            }
+            unreportedLeft = 0;
             // The next die of a multi-die roll continues its group (an armour 2d6 stays in one
             // injury report; a both-down has two).
             if (method.equals(lastMethod) && lastPos >= 0) {
@@ -258,6 +303,18 @@ final class ReplayFollow {
                         if (fieldFits && v >= 1 && v <= sides && !used.contains(k * 1000 + i) && groupStart) {
                             eligible.add(k * 1000 + i);
                         }
+                    }
+                }
+            }
+            // An armour roll a successful Steady Footing will discard before the next armour value
+            // the replay shows: the replay never reports it (StepSteadyFooting :97, :264-266).
+            if ("rollArmour".equals(method)) {
+                int until = Math.min(eligible.isEmpty() ? r + LOOKAHEAD : eligible.get(0) / 1000, dice.size());
+                for (int k = r; k < until; k++) {
+                    if (steadyFootingSaved.get(k) && !savesSpent.contains(k)) {
+                        savesSpent.add(k);
+                        unreportedLeft = 1;
+                        return unreported(method, sides);
                     }
                 }
             }
