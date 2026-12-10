@@ -253,7 +253,9 @@ final class ReplayFollow {
                         // a group's first value only: a pair is entered at its start
                         boolean groupStart = i == 0 || !values.get(i - 1)[2].equals(values.get(i)[2])
                             || used.contains(k * 1000 + i - 1);
-                        if (fieldFits && v <= sides && !used.contains(k * 1000 + i) && groupStart) {
+                        // v >= 1: a report's 0 is "not rolled" (ReportReRoll's roll for a team
+                        // re-roll), never a die (1965586: a Mascot die took the 0)
+                        if (fieldFits && v >= 1 && v <= sides && !used.contains(k * 1000 + i) && groupStart) {
                             eligible.add(k * 1000 + i);
                         }
                     }

@@ -30,6 +30,18 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-10 08:15 (end of the night run, user's 09:00 stop):** R6.1: follow40 **11,665
+decisions** (7,627 at 02:45; never down), **Java 40/40 and Rust 40/40 tapes identical**, and the
+**first replay followed to the final whistle** (1963933, 1,230 commands). Engine fixes tonight
+(Rust, tests from the Java): dodge/rush skill re-roll in BLITZ mode, Side Step choice + waiting,
+Drunkard on move squares, CLIENT_USE_RE_ROLL known non-skill sources, FieldModel.remove keeps the
+state. Follower: chain pushes, D6 stalling report, MVP, end of game, target-selection status,
+combined Mascot/Pro sources. **Open, next:** 1965586 still offers MASCOT after the replay spent it
+on a block re-roll (file sync 452: the follower took plain TRR; the Mascot TRR candidate fails --
+refuted: the 0-valued reRoll roll was not the cause, rejecting dice < 1 changed nothing); 1964702
+armour dice served from the wrong report; top stop classes INIT_SELECTING (12) / INIT_MOVING (6) /
+BLOCK_ROLL (5) in `rank_stops.py follow40.log`. Then R6.1f (100 replays, a `replay` suite).
+
 **Update 2026-12-10 02:45:** **R6.1e on 40 new replays: Java 40/40, Rust 40/40 tapes identical
 to the end** (follow40; four engine fixes + one follower fix, see the R6.1e entry). The six April
 tapes and the smoke stay green. Next for R6.1: follower reach (`rank_stops.py follow40.log`; the
