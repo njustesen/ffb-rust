@@ -1101,7 +1101,11 @@ final class ReplayFollow {
                     com.fumbbl.ffb.ReRollSources.TEAM_RE_ROLL, com.fumbbl.ffb.ReRollSources.PRO,
                     com.fumbbl.ffb.ReRollSources.BRAWLER, com.fumbbl.ffb.ReRollSources.MASCOT,
                     com.fumbbl.ffb.ReRollSources.BRILLIANT_COACHING, com.fumbbl.ffb.ReRollSources.PUMP_UP_THE_CROWD,
-                    com.fumbbl.ffb.ReRollSources.SHOW_STAR}) {
+                    com.fumbbl.ffb.ReRollSources.SHOW_STAR,
+                    // bb2025 RollMechanic.useReRoll's combined sources (1965586: a failed Mascot
+                    // fell back to the team re-roll on a block)
+                    com.fumbbl.ffb.ReRollSources.MASCOT_TRR, com.fumbbl.ffb.ReRollSources.PRO_TRR,
+                    com.fumbbl.ffb.ReRollSources.PRO_MASCOT, com.fumbbl.ffb.ReRollSources.PRO_MASCOT_TRR}) {
                     out.add(new Candidate("blockReRoll", "block re-roll " + source.getName(game),
                         new com.fumbbl.ffb.net.commands.ClientCommandUseReRoll(com.fumbbl.ffb.ReRolledActions.BLOCK, source), home));
                 }
