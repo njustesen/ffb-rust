@@ -226,7 +226,7 @@ impl StepTrapDoor {
             outcome = outcome.publish(p);
         }
         // Java: game.getFieldModel().remove(player)
-        game.field_model.remove_player(&player_id);
+        game.field_model.remove_player_coordinate(&player_id);
         outcome
     }
 

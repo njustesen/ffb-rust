@@ -220,6 +220,14 @@ impl FieldModel {
         self.player_states.remove(id);
     }
 
+    /// Java `FieldModel.remove(Player)` (:225-236): the coordinate only -- the player state stays
+    /// (a crowd-pushed defender keeps FALLING while the apothecary is asked; FUMBBL replay 1965452
+    /// cmd 265). `remove_player` also drops the state, for callers that take the player out of the
+    /// game, where Java nulls the state as well.
+    pub fn remove_player_coordinate(&mut self, id: &str) {
+        self.player_coordinates.remove(id);
+    }
+
     /// Java: FieldModel.addChomp — register chomper→chompee and set chomped bit on chompee's state.
     pub fn add_chomp(&mut self, chomper_id: &str, chompee_id: &str) {
         let chompees = self.chomped
@@ -1255,6 +1263,20 @@ mod tests {
         fm.remove_player("p1");
         assert!(fm.player_coordinate("p1").is_none());
         assert!(fm.player_state("p1").is_none());
+    }
+
+    /// FieldModel.java:225-236 `remove(Player)`: the coordinate maps lose the player, the player
+    /// state map does not (FUMBBL replay 1965452 cmd 265: a crowd-pushed defender stays FALLING).
+    #[test]
+    fn remove_player_coordinate_keeps_the_state() {
+        let mut fm = FieldModel::new();
+        let coord = FieldCoordinate::new(5, 7);
+        fm.set_player_coordinate("p1", coord);
+        fm.set_player_state("p1", PlayerState(11 | 0x100));
+        fm.remove_player_coordinate("p1");
+        assert!(fm.player_coordinate("p1").is_none());
+        assert!(fm.player_at(coord).is_none());
+        assert_eq!(fm.player_state("p1"), Some(PlayerState(11 | 0x100)));
     }
 
     /// FieldModel.java:137-159: add sets the STAB or BLOCK selection bit and records the player

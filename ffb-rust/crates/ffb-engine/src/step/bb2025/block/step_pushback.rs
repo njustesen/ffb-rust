@@ -452,7 +452,7 @@ impl StepPushback {
                     extra_params.push(StepParameter::InjuryResult(Box::new(injury_result)));
 
                     // Java: game.getFieldModel().remove(state.defender)
-                    game.field_model.remove_player(&defender_id);
+                    game.field_model.remove_player_coordinate(&defender_id);
 
                     // Java: if (defenderCoordinate.equals(game.getFieldModel().getBallCoordinate()))
                     //   setBallCoordinate(null)

@@ -321,7 +321,7 @@ impl StepPushback {
 
                     // Java: game.getFieldModel().remove(state.defender)
                     if !crowd_victim_id.is_empty() {
-                        game.field_model.remove_player(&crowd_victim_id);
+                        game.field_model.remove_player_coordinate(&crowd_victim_id);
                     }
 
                     // Java BB2016: if ball at defender square → clear ball, publish THROW_IN +
