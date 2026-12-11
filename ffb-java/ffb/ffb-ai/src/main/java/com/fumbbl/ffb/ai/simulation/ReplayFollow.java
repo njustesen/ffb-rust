@@ -245,6 +245,7 @@ final class ReplayFollow {
             this.invasionsSpent.addAll(from.invasionsSpent);
             this.mvpsSpent.addAll(from.mvpsSpent);
             this.snacksSpent.addAll(from.snacksSpent);
+            this.rockStartsSpent.addAll(from.rockStartsSpent);
         }
 
         /** The game this attempt's command runs on (set by run). */
@@ -787,6 +788,7 @@ final class ReplayFollow {
             Candidate pick = null;
             Map<Integer, Integer> pickForced = new HashMap<>();
             boolean chainPush = false;
+            boolean carryRest = false;
             List<String> misses = new ArrayList<>();
             List<Object[]> failed = new ArrayList<>();
             for (Candidate c : candidates) {
@@ -795,6 +797,14 @@ final class ReplayFollow {
                 run(copy, probe, c);
                 if (probe.stop == null && probe.r > real.r) {
                     pick = c;
+                    break;
+                }
+                // The rest of a replay sync two commands share: the command sent exactly what the
+                // previous one left over (1966030 sync 386: the last placement and the end of
+                // setup in one sync).
+                if (probe.stop == null && probe.r == real.r && !real.carry.isEmpty() && probe.carry.isEmpty()) {
+                    pick = c;
+                    carryRest = true;
                     break;
                 }
                 // The first push of a chain: StepPushback only puts the next player's squares up
@@ -913,7 +923,7 @@ final class ReplayFollow {
             }
             decisions++;
             chosen.merge(pick.kind, 1, Integer::sum);
-            if (real.stop == null && real.r == before && !chainPush) {
+            if (real.stop == null && real.r == before && !chainPush && !carryRest) {
                 return "NO_PROGRESS sync " + real.r + " after " + pick.label;
             }
         }
@@ -1798,6 +1808,13 @@ final class ReplayFollow {
                         out.add(new Candidate("argueTheCall", "argue " + id,
                             new com.fumbbl.ffb.net.commands.ClientCommandArgueTheCall(id), home));
                     }
+                    // The dialog lets the coach pick several players at once, sent as one command
+                    // (ClientCommandArgueTheCall(String[]) :32; 1966030 argued both its ejected
+                    // players together)
+                    if (p.getPlayerIds().length > 1) {
+                        out.add(new Candidate("argueTheCall", "argue all",
+                            new com.fumbbl.ffb.net.commands.ClientCommandArgueTheCall(p.getPlayerIds()), home));
+                    }
                 }
                 out.add(new Candidate("argueTheCall", "no argument",
                     new com.fumbbl.ffb.net.commands.ClientCommandArgueTheCall((String) null), home));
@@ -1838,7 +1855,11 @@ final class ReplayFollow {
             // bb2025 StepBribes :107-113: CLIENT_USE_INDUCEMENT of the AVOID_BAN type, naming the
             // fouler to bribe for him, naming nobody to decline.
             com.fumbbl.ffb.dialog.DialogBribesParameter p = (com.fumbbl.ffb.dialog.DialogBribesParameter) dialog;
-            com.fumbbl.ffb.inducement.InducementType bribes = game.getTurnData().getInducementSet()
+            // the bribing team's inducements, not the moving team's (1966030: the away team's
+            // touchdown ends the turn, the home team bribes)
+            com.fumbbl.ffb.model.TurnData turnData = game.getTeamHome().getId().equals(p.getTeamId())
+                ? game.getTurnDataHome() : game.getTurnDataAway();
+            com.fumbbl.ffb.inducement.InducementType bribes = turnData.getInducementSet()
                 .forUsage(com.fumbbl.ffb.inducement.Usage.AVOID_BAN);
             if (bribes != null) {
                 for (boolean home : sides) {

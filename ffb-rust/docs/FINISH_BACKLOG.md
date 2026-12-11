@@ -30,6 +30,14 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 20:00 (2):** R6.1: follow40 **33,907 -> 34,600** (1966030 142 -> 835, to the
+final whistle; 23 of 40 there), Java 40/40 and Rust 40/40 tapes. Follower: argue for all ejected
+players in one command (ClientCommandArgueTheCall(String[]) :32), the bribe from the bribing
+team's turn data, a command that sends exactly the carried rest of a shared sync is a match.
+1963805 and 1963744 stop on known limit K1 (R6.1 notes: a blitz against Foul Appearance rolls in
+the Move sequence here, only at the block on the newer server). **Next:** 1963679 Breathe Fire
+re-roll, 1965389 Projectile Vomit re-roll, 1964896 Throw a Rock inducement, 1965025 Java NPE.
+
 **Update 2026-12-11 20:00:** R6.1: follow40 **31,131 -> 33,907 decisions** (3 up, none down;
 1964247 397 -> 1,159 and 1965328 290 -> 1,372 to the final whistle, 1964834 389 -> 1,321), Java
 40/40 and Rust 40/40 tapes. Follower only: the rock thrown at a staller starts at
@@ -3089,6 +3097,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     either coach (:102-110), a Dump-Off thrower's coach included `bdcdb6b00`; Rust 40/40 again.
     Open: 1964114 stops at a Steady Footing where Java and the replay show the same items but a
     stale carry leaves one over (print the carry in the stop message first).
+    **Known limit K1 (server version, Java is the truth):** a blitz that moves against a Foul
+    Appearance target. This engine's bb2025 Move sequence carries FOUL_APPEARANCE (Move.java :30),
+    and FoulAppearanceBehaviour :47-67 takes the defender from the blitz target selection, commits
+    it and rolls. BlitzBlock.java :37 then rolls again at the block. The replay server commits the
+    target in StepInitMoving (:356; hasMoved + targetSelectionCommitted, no roll) and rolls once,
+    at the block. Seen in 1963805 (sync 2470 / 2478, stops at 68%) and 1963744 (sync 175 / 184,
+    5%); a blitz that blocks without moving matches (1963744 sync 368). No follower answer
+    reaches past it.
     The original specs of R6.1c-e, now worked in the two entries above: *dice* -- the Fortuna
     delegate serves each die from a per-source queue (DiceRoller method + step -> report kind +
     field; `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or
