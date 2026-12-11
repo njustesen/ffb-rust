@@ -44,6 +44,55 @@ pub enum SeriousInjuryKind {
 }
 
 impl SeriousInjuryKind {
+    /// Java `SeriousInjury.getName()` of the edition's enum (bb2025/bb2020 and bb2016
+    /// `SeriousInjury.java`): the string `IJsonOption.SERIOUS_INJURY` writes and
+    /// `SeriousInjuryFactory.forName` (:20-27) matches. `None` for a variant no Java enum has.
+    pub fn java_name(self) -> Option<&'static str> {
+        use SeriousInjuryKind as K;
+        Some(match self {
+            K::SeriouslyHurt => "Seriously Hurt (MNG)",
+            K::SeriousInjuryNi => "Serious Injury (NI)",
+            K::HeadInjuryAv => "Head Injury (-AV)",
+            K::SmashedKneeMa => "Smashed Knee (-MA)",
+            K::BrokenArmPa => "Broken Arm (-PA)",
+            K::NeckInjuryAg => "Neck Injury (-AG)",
+            K::DislocatedHipAg => "Dislocated Hip (-AG)",
+            K::DislocatedShoulderSt => "Dislocated Shoulder (-ST)",
+            K::Dead => "Dead (RIP)",
+            K::BrokenRibs => "Broken Ribs (MNG)",
+            K::Groin => "Groin Strain (MNG)",
+            K::GougedEye => "Gouged Eye (MNG)",
+            K::BrokenJaw => "Broken Jaw (MNG)",
+            K::FracturedArm => "Fractured Arm (MNG)",
+            K::FracturedLeg => "Fractured Leg (MNG)",
+            K::SmashedHand => "Smashed Hand (MNG)",
+            K::PinchedNerve => "Pinched Nerve (MNG)",
+            K::DamagedBack => "Damaged Back (NI)",
+            K::SmashedKneeB2016 => "Smashed Knee (NI)",
+            K::SmashedHip => "Smashed Hip (-MA)",
+            K::SmashedAnkle => "Smashed Ankle (-MA)",
+            K::SeriousConcussion => "Serious Concussion (-AV)",
+            K::FracturedSkull => "Fractured Skull (-AV)",
+            K::BrokenNeck => "Broken Neck (-AG)",
+            K::BrokenCollarBone => "Smashed Collar Bone (-ST)",
+            K::Poisoned => "Poisoned (MNG)",
+            _ => return None,
+        })
+    }
+
+    /// Java `SeriousInjuryFactory.forName(name)` (:20-27): the variant whose `getName()` is
+    /// `name`.
+    pub fn from_java_name(name: &str) -> Option<Self> {
+        use SeriousInjuryKind as K;
+        [K::SeriouslyHurt, K::SeriousInjuryNi, K::HeadInjuryAv, K::SmashedKneeMa, K::BrokenArmPa,
+         K::NeckInjuryAg, K::DislocatedHipAg, K::DislocatedShoulderSt, K::Dead, K::BrokenRibs, K::Groin,
+         K::GougedEye, K::BrokenJaw, K::FracturedArm, K::FracturedLeg, K::SmashedHand, K::PinchedNerve,
+         K::DamagedBack, K::SmashedKneeB2016, K::SmashedHip, K::SmashedAnkle, K::SeriousConcussion,
+         K::FracturedSkull, K::BrokenNeck, K::BrokenCollarBone, K::Poisoned]
+            .into_iter()
+            .find(|k| k.java_name() == Some(name))
+    }
+
     /// Java: enum constant `.name()` used as the wire string by
     /// `JsonEnumWithNameOption` (`IJsonOption.SERIOUS_INJURY`). BB2020/BB2025's
     /// `SeriousInjury.java` and BB2016's `SeriousInjury.java` are separate Java

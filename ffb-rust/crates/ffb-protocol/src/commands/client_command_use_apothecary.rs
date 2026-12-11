@@ -59,7 +59,9 @@ impl ClientCommandUseApothecary {
             map.insert("apothecaryType".to_string(), serde_json::json!(apothecary_type.name()));
         }
         if let Some(serious_injury) = self.serious_injury {
-            map.insert("seriousInjury".to_string(), serde_json::json!(serious_injury.name()));
+            // Java IJsonOption.SERIOUS_INJURY: SeriousInjury.getName().
+            map.insert("seriousInjury".to_string(),
+                serde_json::json!(serious_injury.java_name().unwrap_or(serious_injury.name())));
         }
         if let Some(player_state) = self.player_state {
             map.insert("playerState".to_string(), serde_json::json!(player_state.id()));
@@ -75,7 +77,9 @@ impl ClientCommandUseApothecary {
             player_id: json.get("playerId").and_then(|v| v.as_str()).map(|s| s.to_string()),
             apothecary_used: json.get("apothecaryUsed").and_then(|v| v.as_bool()).unwrap_or(false),
             apothecary_type: json.get("apothecaryType").and_then(|v| v.as_str()).and_then(ApothecaryType::from_name),
-            serious_injury: json.get("seriousInjury").and_then(|v| v.as_str()).and_then(SeriousInjuryKind::from_name),
+            // Java SeriousInjuryFactory.forName (:20-27): the injury of that getName().
+            serious_injury: json.get("seriousInjury").and_then(|v| v.as_str())
+                .and_then(|s| SeriousInjuryKind::from_java_name(s).or_else(|| SeriousInjuryKind::from_name(s))),
             player_state: json.get("playerState").and_then(|v| v.as_u64()).map(|id| PlayerState::new(id as u32)),
         }
     }
@@ -149,6 +153,17 @@ mod tests {
         assert_eq!(restored.get_apothecary_type(), Some(ApothecaryType::Wandering));
         assert_eq!(restored.get_serious_injury(), Some(SeriousInjuryKind::Dead));
         assert_eq!(restored.get_player_state(), Some(PlayerState::new(7)));
+    }
+
+    /// Java ClientCommandUseApothecary: IJsonOption.SERIOUS_INJURY writes and reads
+    /// SeriousInjury.getName(), as the GUI sends it (FUMBBL 1965838 tape line 336).
+    #[test]
+    fn the_serious_injury_is_java_s_name() {
+        let json = serde_json::json!({"netCommandId": "clientUseApothecary", "playerId": "p1",
+            "apothecaryUsed": true, "apothecaryType": "TEAM", "seriousInjury": "Dislocated Shoulder (-ST)"});
+        let cmd = ClientCommandUseApothecary::from_json(&json);
+        assert_eq!(cmd.get_serious_injury(), Some(SeriousInjuryKind::DislocatedShoulderSt));
+        assert_eq!(cmd.to_json_value()["seriousInjury"], "Dislocated Shoulder (-ST)");
     }
 
     #[test]

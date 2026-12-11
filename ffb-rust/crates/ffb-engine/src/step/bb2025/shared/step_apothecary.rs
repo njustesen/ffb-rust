@@ -1005,8 +1005,11 @@ impl Step for StepApothecary {
                 let defender = self.injury_result.as_ref().and_then(|ir| ir.injury_context.defender_id.clone());
                 if self.injury_result.is_some() && player_id.as_ref().is_none_or(|p| defender.as_ref() == Some(p)) {
                     let ps = PlayerState::new(*player_state);
+                    // Java's SeriousInjury name from the GUI (DialogApothecaryChoiceHandler :49-53),
+                    // or the Rust variant name the parity agents send.
                     let si: Option<SeriousInjuryKind> = serious_injury.as_deref().and_then(|s| {
-                        serde_json::from_str(&format!("\"{}\"", s)).ok()
+                        crate::mechanic::state_mechanic::serious_injury_from_display_name(s)
+                            .or_else(|| serde_json::from_str(&format!("\"{}\"", s)).ok())
                     });
                     self.handle_apothecary_choice(ps, si);
                 }
@@ -1686,6 +1689,25 @@ mod tests {
         let result = step.injury_result.as_ref().unwrap();
         assert_eq!(result.injury_context.serious_injury, Some(SeriousInjuryKind::HeadInjuryAv));
         assert_eq!(result.injury_context.apothecary_status, ApothecaryStatus::ResultChoice);
+    }
+
+    /// Java StepApothecary :134-142 + handleApothecaryChoice :512-523: the GUI sends the
+    /// seriousInjury of CLIENT_APOTHECARY_CHOICE as Java's SeriousInjury name
+    /// (DialogApothecaryChoiceHandler :49-53), and the chosen injury is kept (FUMBBL 1965838).
+    #[test]
+    fn apothecary_choice_takes_the_java_serious_injury_name() {
+        let mut game = make_game();
+        let mut step = StepApothecary::default();
+        step.apothecary_mode = Some(ApothecaryMode::Defender);
+        step.injury_result = Some(make_ir(ApothecaryMode::Defender, ApothecaryStatus::WaitForApothecaryUse));
+        let action = Action::ApothecaryChoice {
+            player_state: PS_SERIOUS_INJURY,
+            serious_injury: Some("Seriously Hurt (MNG)".into()),
+            player_id: Some("d1".into()),
+        };
+        step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        let result = step.injury_result.as_ref().unwrap();
+        assert_eq!(result.injury_context.serious_injury, Some(SeriousInjuryKind::SeriouslyHurt));
     }
 
     #[test]

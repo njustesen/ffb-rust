@@ -801,8 +801,11 @@ impl Step for StepApothecaryMultiple {
             }
             // Java CLIENT_APOTHECARY_CHOICE: the chosen state and serious injury (RESULT_CHOICE).
             Action::ApothecaryChoice { player_state, serious_injury, player_id } => {
+                // Java's SeriousInjury name from the GUI (DialogApothecaryChoiceHandler :49-53),
+                // or the Rust variant name the parity agents send.
                 let si: Option<ffb_model::enums::SeriousInjuryKind> = serious_injury.as_deref()
-                    .and_then(|s| serde_json::from_str(&format!("\"{s}\"")).ok());
+                    .and_then(|s| crate::mechanic::state_mechanic::serious_injury_from_display_name(s)
+                        .or_else(|| serde_json::from_str(&format!("\"{s}\"")).ok()));
                 // Java :197-202: that player's injury waiting for the choice.
                 if let Some(r) = self.injury_results.iter_mut()
                     .find(|r| r.injury_context().apothecary_status == ApothecaryStatus::WaitForApothecaryChoice
@@ -958,6 +961,35 @@ mod tests {
         assert_eq!(report, ("a1".to_string(), PS_STUNNED, None));
         assert_eq!(cure(PS_KNOCKED_OUT, "InjuryTypeCrowdPush").0, Some(PS_RESERVE));
         assert_eq!(cure(PS_BADLY_HURT, "InjuryTypeBlock").0, Some(PS_RESERVE));
+    }
+
+    /// Java StepApothecaryMultiple :197-202: CLIENT_APOTHECARY_CHOICE sets that player's injury
+    /// to the chosen state and serious injury. The GUI sends Java's SeriousInjury name
+    /// (DialogApothecaryChoiceHandler :49-53), "Seriously Hurt (MNG)".
+    #[test]
+    fn the_apothecary_choice_takes_the_java_serious_injury_name() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        let mut game = make_game();
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "home_03".into(), name: "home_03".into(), nr: 3, position_id: "lineman".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("home_03", FieldCoordinate::new(5, 7));
+        game.field_model.set_player_state("home_03", PlayerState::new(PS_STANDING));
+        let mut step = StepApothecaryMultiple::default();
+        step.team_id = Some("home".to_string());
+        let mut ir = make_injury("home_03", ApothecaryMode::Defender, ApothecaryStatus::WaitForApothecaryChoice);
+        ir.injury_context_mut().injury = Some(PlayerState::new(PS_SERIOUS_INJURY));
+        step.injury_results.push(ir);
+        let action = Action::ApothecaryChoice {
+            player_state: PS_SERIOUS_INJURY,
+            serious_injury: Some("Seriously Hurt (MNG)".into()),
+            player_id: Some("home_03".into()),
+        };
+        step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.game_result.home.player_result("home_03").and_then(|r| r.serious_injury),
+            Some(ffb_model::enums::SeriousInjuryKind::SeriouslyHurt));
     }
 
     #[test]

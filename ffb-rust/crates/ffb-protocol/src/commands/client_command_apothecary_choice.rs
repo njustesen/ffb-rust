@@ -56,10 +56,10 @@ impl ClientCommandApothecaryChoice {
         if let Some(player_state) = self.player_state {
             map.insert("playerState".to_string(), serde_json::json!(player_state.id()));
         }
+        // Java :59 IJsonOption.SERIOUS_INJURY: SeriousInjury.getName().
         if let Some(serious_injury) = self.serious_injury {
-            if let Ok(value) = serde_json::to_value(serious_injury) {
-                map.insert("seriousInjury".to_string(), value);
-            }
+            map.insert("seriousInjury".to_string(),
+                serde_json::json!(serious_injury.java_name().unwrap_or(serious_injury.name())));
         }
         if let Some(old_player_state) = self.old_player_state {
             map.insert("playerStateOld".to_string(), serde_json::json!(old_player_state.id()));
@@ -79,7 +79,9 @@ impl ClientCommandApothecaryChoice {
             player_id: json.get("playerId").and_then(|v| v.as_str()).map(|s| s.to_string()),
             player_state: json.get("playerState").and_then(|v| v.as_u64()).map(|v| PlayerState::new(v as u32)),
             old_player_state: json.get("playerStateOld").and_then(|v| v.as_u64()).map(|v| PlayerState::new(v as u32)),
-            serious_injury: json.get("seriousInjury").and_then(|v| serde_json::from_value(v.clone()).ok()),
+            // Java :69: the SeriousInjury of that name.
+            serious_injury: json.get("seriousInjury").and_then(|v| v.as_str())
+                .and_then(|s| SeriousInjuryKind::from_java_name(s).or_else(|| SeriousInjuryKind::from_name(s))),
         }
     }
 }
@@ -141,6 +143,17 @@ mod tests {
         assert_eq!(restored.player_state, Some(PlayerState::new(7)));
         assert_eq!(restored.old_player_state, Some(PlayerState::new(2)));
         assert_eq!(restored.serious_injury, Some(SeriousInjuryKind::Dead));
+    }
+
+    /// Java ClientCommandApothecaryChoice :59/:69: IJsonOption.SERIOUS_INJURY writes and reads
+    /// SeriousInjury.getName(), as the GUI sends it (FUMBBL 1965838).
+    #[test]
+    fn the_serious_injury_is_java_s_name() {
+        let json = serde_json::json!({"netCommandId": "clientApothecaryChoice", "playerId": "p1",
+            "playerState": 7, "seriousInjury": "Seriously Hurt (MNG)", "playerStateOld": 7});
+        let cmd = ClientCommandApothecaryChoice::from_json(&json);
+        assert_eq!(cmd.serious_injury, Some(SeriousInjuryKind::SeriouslyHurt));
+        assert_eq!(cmd.to_json_value()["seriousInjury"], "Seriously Hurt (MNG)");
     }
 
     #[test]

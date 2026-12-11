@@ -305,51 +305,14 @@ pub trait StateMechanic: Send + Sync {
 /// context stores the edition-neutral `SeriousInjuryKind`; this is the display half of each
 /// edition's `serious_injury.rs`.
 pub fn serious_injury_display_name(kind: ffb_model::enums::SeriousInjuryKind, _rules: ffb_model::enums::Rules) -> String {
-    use ffb_model::enums::SeriousInjuryKind as K;
-    let s = match kind {
-        K::SeriouslyHurt => "Seriously Hurt (MNG)",
-        K::SeriousInjuryNi => "Serious Injury (NI)",
-        K::HeadInjuryAv => "Head Injury (-AV)",
-        K::SmashedKneeMa => "Smashed Knee (-MA)",
-        K::BrokenArmPa => "Broken Arm (-PA)",
-        K::NeckInjuryAg => "Neck Injury (-AG)",
-        K::DislocatedHipAg => "Dislocated Hip (-AG)",
-        K::DislocatedShoulderSt => "Dislocated Shoulder (-ST)",
-        K::Dead => "Dead (RIP)",
-        K::BrokenRibs => "Broken Ribs (MNG)",
-        K::Groin => "Groin Strain (MNG)",
-        K::GougedEye => "Gouged Eye (MNG)",
-        K::BrokenJaw => "Broken Jaw (MNG)",
-        K::FracturedArm => "Fractured Arm (MNG)",
-        K::FracturedLeg => "Fractured Leg (MNG)",
-        K::SmashedHand => "Smashed Hand (MNG)",
-        K::PinchedNerve => "Pinched Nerve (MNG)",
-        K::DamagedBack => "Damaged Back (NI)",
-        K::SmashedKneeB2016 => "Smashed Knee (NI)",
-        K::SmashedHip => "Smashed Hip (-MA)",
-        K::SmashedAnkle => "Smashed Ankle (-MA)",
-        K::SeriousConcussion => "Serious Concussion (-AV)",
-        K::FracturedSkull => "Fractured Skull (-AV)",
-        K::BrokenNeck => "Broken Neck (-AG)",
-        K::BrokenCollarBone => "Smashed Collar Bone (-ST)",
-        K::Poisoned => "Poisoned (MNG)",
-        // Not in any edition's Java enum: keep the Rust name so the report diff shows it.
-        other => return format!("{other:?}"),
-    };
-    s.to_string()
+    // Not in any edition's Java enum: keep the Rust name so the report diff shows it.
+    kind.java_name().map(str::to_string).unwrap_or_else(|| format!("{kind:?}"))
 }
 
 /// The `SeriousInjuryKind` of a Java `SeriousInjury.getName()` (the inverse of
 /// `serious_injury_display_name`, R5.4c).
 pub fn serious_injury_from_display_name(name: &str) -> Option<ffb_model::enums::SeriousInjuryKind> {
-    use ffb_model::enums::SeriousInjuryKind as K;
-    [K::SeriouslyHurt, K::SeriousInjuryNi, K::HeadInjuryAv, K::SmashedKneeMa, K::BrokenArmPa,
-     K::NeckInjuryAg, K::DislocatedHipAg, K::DislocatedShoulderSt, K::Dead, K::BrokenRibs, K::Groin,
-     K::GougedEye, K::BrokenJaw, K::FracturedArm, K::FracturedLeg, K::SmashedHand, K::PinchedNerve,
-     K::DamagedBack, K::SmashedKneeB2016, K::SmashedHip, K::SmashedAnkle, K::SeriousConcussion,
-     K::FracturedSkull, K::BrokenNeck, K::BrokenCollarBone, K::Poisoned]
-        .into_iter()
-        .find(|k| serious_injury_display_name(*k, ffb_model::enums::Rules::Bb2025) == name)
+    ffb_model::enums::SeriousInjuryKind::from_java_name(name)
 }
 
 /// Java `InjuryType.getName()` for a report whose injury type recorded no report name: Java's
