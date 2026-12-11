@@ -30,6 +30,19 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 22:00:** R6.1: follow40 **37,813 -> 39,330** (1966096 158 -> 1,675, to the
+final whistle; **31 of 40 finish**, 2 stop on K1), Java 40/40 and Rust 40/40 tapes; 1966096's
+tape went 24 -> 1,675 commands. Two newer-server drifts, handled in the follower only:
+**D11** a move-square refresh (both servers re-send the squares once, at different points; a
+remove and an identical re-add in one sync cancel, both sides), **D12** the re-roll dialog
+`reRollModifierChoice` (unknown here, decoded to null): with no modifiers offered it is read as
+`reRollProperties`, one offering modifiers still stops. A loaded team setup is now a tape event
+(`setupLoad`, the setup as TeamSetup.toJsonValue; TapeReplay and Rust tape::apply_event apply
+it as UtilServerSetup.loadTeamSetup :40-43), so a tape no longer ends there. Debug aid:
+`FFB_FOLLOW_NO_PARTIAL_AT=sync:<r>` (D:/ffb_scratch/follow_at.cmd). Still open in the code:
+bb2025 canRaiseDead base strength vs Java getStrengthWithModifiers (:53). **Next:** 1964053
+kick, 1964366 push, 1963617 setup, 1964702 / 1965971 blocks, 1965266, 1964763.
+
 **Update 2026-12-11 21:15:** R6.1: follow40 **37,219 -> 37,813** (1965773 910 -> 1,235 and
 1965906 216 -> 398 to the end; 1965971 262 -> 349; **30 of 40 finish**, 2 stop on K1), Java
 40/40 and Rust 40/40 tapes. Rust bug 38: four sites read the roster from the data files by id

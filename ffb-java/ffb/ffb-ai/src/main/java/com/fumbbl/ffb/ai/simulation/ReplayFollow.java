@@ -907,10 +907,14 @@ final class ReplayFollow {
             // Third round: a command whose syncs are part of the replay's (the rest is the next
             // command's); the candidate leaving the least.
             boolean partial = false;
-            // FFB_FOLLOW_NO_PARTIAL_AT=<tape command n>: no partial pick there, so the follower stops
-            // at that decision and dumps its misses (a debugging aid).
+            // FFB_FOLLOW_NO_PARTIAL_AT=<decision n> (the tape command n while the tape runs): no
+            // partial pick there, so the follower stops at that decision and dumps its misses (a
+            // debugging aid).
             String noPartialAt = System.getenv("FFB_FOLLOW_NO_PARTIAL_AT");
-            boolean noPartial = noPartialAt != null && noPartialAt.trim().equals(String.valueOf(tapeCommands.size()));
+            // "sync:<r>": no partial pick from replay sync r on (the first one there stops).
+            boolean noPartial = noPartialAt != null && (noPartialAt.trim().startsWith("sync:")
+                ? real.r >= Integer.parseInt(noPartialAt.trim().substring(5))
+                : noPartialAt.trim().equals(String.valueOf(decisions)));
             if (pick == null && !noPartial) {
                 int least = Integer.MAX_VALUE;
                 for (Candidate c : candidates) {
@@ -952,6 +956,9 @@ final class ReplayFollow {
                         line.add("cmd", pick.command.toJsonValue());
                     } else {
                         line.add("event", pick.event);
+                        if (pick.eventData != null) {
+                            line.merge(pick.eventData);
+                        }
                     }
                     line.add("dice", diceBefore);
                     // every run of a command reseeds the shuffle stream (seedShuffle): the tape
@@ -1398,6 +1405,8 @@ final class ReplayFollow {
         final java.util.function.Consumer<GameState> action;
         /** An action both tape replayers know by this name (a tape "event" line), else null. */
         final String event;
+        /** The event's fields, written into its tape line next to "event", else null. */
+        final JsonObject eventData;
 
         Candidate(String kind, String label, ClientCommand command, boolean home) {
             this.kind = kind;
@@ -1406,6 +1415,7 @@ final class ReplayFollow {
             this.home = home;
             this.action = null;
             this.event = null;
+            this.eventData = null;
         }
 
         Candidate(String kind, String label, boolean home, java.util.function.Consumer<GameState> action) {
@@ -1413,17 +1423,30 @@ final class ReplayFollow {
         }
 
         Candidate(String kind, String label, boolean home, java.util.function.Consumer<GameState> action, String event) {
+            this(kind, label, home, action, event, null);
+        }
+
+        Candidate(String kind, String label, boolean home, java.util.function.Consumer<GameState> action, String event,
+                  JsonObject eventData) {
             this.kind = kind;
             this.label = label + (home ? "@home" : "@away");
             this.command = null;
             this.home = home;
             this.action = action;
             this.event = event;
+            this.eventData = eventData;
         }
     }
 
     /** The tape event of the turn timer running out (TapeReplay.applyEvent, Rust tape::apply_event). */
     static final String EVENT_TIMEOUT_POSSIBLE = "timeoutPossible";
+
+    /**
+     * The tape event of a saved setup loaded (CLIENT_TEAM_SETUP_LOAD answered from the database):
+     * the line carries the setup as TeamSetup.toJsonValue under "setup" (TapeReplay.applyEvent,
+     * Rust tape::apply_event).
+     */
+    static final String EVENT_SETUP_LOAD = "setupLoad";
 
     /**
      * ServerGameTimeTask :25-30: the wall clock passes the turn time, UtilServerTimer.syncTime :36-38
@@ -1558,7 +1581,8 @@ final class ReplayFollow {
                         setup.addCoordinate(home ? c : c.transform(), p.getNr());
                     }
                 }
-                out.add(new Candidate("setupLoad", "load setup", home, gs -> loadTeamSetup(gs, setup)));
+                out.add(new Candidate("setupLoad", "load setup", home, gs -> loadTeamSetup(gs, setup),
+                    EVENT_SETUP_LOAD, new JsonObject().add("setup", setup.toJsonValue())));
             }
             return out;
         }
@@ -2426,6 +2450,7 @@ final class ReplayFollow {
                             : downNotConfused(id, withoutBrilliantCoaching(id, targetSelectionAsSent(id, mc))));
                     }
                 }
+                kept = withoutMoveSquareRefresh(kept);
                 content |= !kept.isEmpty();
                 v = new JsonObject().add("modelChangeArray", kept);
             } else if ("reportList".equals(key) && v.isObject() && v.asObject().get("reports") != null) {
@@ -2445,6 +2470,46 @@ final class ReplayFollow {
             t.add(key, v);
         }
         return content ? t.toString() : null;
+    }
+
+    /**
+     * Known drift D11: a move-square refresh. Both servers re-send the move squares once more than
+     * a move needs (UtilServerPlayerMove.updateMoveSquares removes every square and adds the new
+     * set), at different points: the newer server when the move command arrives (1966096 sync 63,
+     * the old squares again), this engine when StepInitMoving waits again after the move (the new
+     * squares again). Within one sync a square removed and added back with the identical value
+     * changes nothing; such pairs are dropped on both sides. A square whose dodge or rush roll
+     * changed is not identical and stays.
+     */
+    static JsonArray withoutMoveSquareRefresh(JsonArray changes) {
+        List<JsonValue> list = new ArrayList<>();
+        changes.forEach(list::add);
+        boolean[] drop = new boolean[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            if (drop[i] || !isMoveSquare(list.get(i), "fieldModelRemoveMoveSquare")) {
+                continue;
+            }
+            JsonValue value = list.get(i).asObject().get("modelChangeValue");
+            for (int k = i + 1; k < list.size(); k++) {
+                if (!drop[k] && isMoveSquare(list.get(k), "fieldModelAddMoveSquare")
+                        && value != null && value.equals(list.get(k).asObject().get("modelChangeValue"))) {
+                    drop[i] = true;
+                    drop[k] = true;
+                    break;
+                }
+            }
+        }
+        JsonArray out = new JsonArray();
+        for (int i = 0; i < list.size(); i++) {
+            if (!drop[i]) {
+                out.add(list.get(i));
+            }
+        }
+        return out;
+    }
+
+    private static boolean isMoveSquare(JsonValue change, String id) {
+        return change.isObject() && id.equals(change.asObject().getString("modelChangeId", ""));
     }
 
     /**

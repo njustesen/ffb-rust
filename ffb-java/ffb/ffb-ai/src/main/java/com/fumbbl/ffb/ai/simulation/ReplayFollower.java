@@ -355,6 +355,36 @@ public final class ReplayFollower {
     }
 
     /** FumbblReplayParser.parseFile :897-923: drop what this engine version does not know, decode. */
+    /**
+     * Known drift D12: the newest server asks a failed roll's re-roll with "reRollModifierChoice",
+     * a dialog this engine does not have (it decodes to null): this engine's "reRollProperties"
+     * plus the rolled die and the modifiers the coach could add instead (1966096 sync 1518, a Pick
+     * Up offered only the team re-roll). With no modifier to choose it is the reRollProperties
+     * dialog; one that offers modifiers stays unknown and stops the follow there.
+     */
+    static JsonValue reRollWithoutModifierChoice(JsonValue mc) {
+        if (!mc.isObject() || !"gameSetDialogParameter".equals(mc.asObject().getString("modelChangeId", ""))) {
+            return mc;
+        }
+        JsonValue value = mc.asObject().get("modelChangeValue");
+        if (value == null || !value.isObject()
+                || !"reRollModifierChoice".equals(value.asObject().getString("dialogId", ""))) {
+            return mc;
+        }
+        for (String key : new String[]{"modifierOptions", "modifierCombinations"}) {
+            JsonValue v = value.asObject().get(key);
+            if (v != null && !(v.isArray() && v.asArray().isEmpty())) {
+                return mc;
+            }
+        }
+        JsonObject dialog = new JsonObject().merge(value.asObject());
+        dialog.set("dialogId", "reRollProperties");
+        dialog.remove("roll");
+        dialog.remove("modifierOptions");
+        dialog.remove("modifierCombinations");
+        return new JsonObject().merge(mc.asObject()).set("modelChangeValue", dialog);
+    }
+
     private static ServerCommandModelSync decodeSync(Game game, NetCommandFactory factory, JsonObject cmdObj,
                                                      JsonValue raw) {
         JsonValue mcl = cmdObj.get("modelChangeList");
@@ -365,7 +395,7 @@ public final class ReplayFollower {
                 if (!FumbblReplayParser.KNOWN_MODEL_CHANGES.contains(id)) {
                     FumbblReplayParser.countUnknown(id);
                 } else if (!FumbblReplayParser.dropUnknownValues(game, mc.asObject())) {
-                    kept.add(mc);
+                    kept.add(reRollWithoutModifierChoice(mc));
                 }
             }
             mcl.asObject().set("modelChangeArray", kept);

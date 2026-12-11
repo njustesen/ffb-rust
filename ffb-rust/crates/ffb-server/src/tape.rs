@@ -250,7 +250,7 @@ pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
         if let Some(event) = entry["event"].as_str() {
             let mut gc = game_cache.lock().unwrap();
             let game = gc.get_game_state_by_id_mut(game_id).and_then(|g| g.get_game_mut()).ok_or("no game")?;
-            apply_event(game, event)?;
+            apply_event(game, event, &entry)?;
             outcome.commands += 1;
             continue;
         }
@@ -275,14 +275,39 @@ pub fn seed_shuffle(game: &mut ffb_model::model::Game, seed: i64) {
 /// `timeoutPossible`: the turn timer ran out -- Java ServerGameTimeTask :25-30, where
 /// UtilServerTimer.syncTime :36-38 sets the timeout possible and the game model is synced with the
 /// whistle (`server_game_time_task.rs` here); the sync changes nothing else in the game.
-pub fn apply_event(game: &mut ffb_model::model::Game, event: &str) -> Result<(), String> {
+/// `setupLoad`: a coach loaded a saved setup, which the replay shows only as the squares it set;
+/// the line carries it as Java `TeamSetup.toJsonValue`, applied as UtilServerSetup.loadTeamSetup
+/// :40-43 (`teamSetup.applyTo(game); UtilBox.refreshBoxes(game)`).
+pub fn apply_event(game: &mut ffb_model::model::Game, event: &str, entry: &serde_json::Value) -> Result<(), String> {
     match event {
         "timeoutPossible" => {
             game.timeout_possible = true;
             Ok(())
         }
+        "setupLoad" => {
+            let setup = team_setup_from_json(&entry["setup"])?;
+            setup.apply_to(game);
+            ffb_model::util::util_box::UtilBox::refresh_boxes(game);
+            Ok(())
+        }
         other => Err(format!("unknown tape event {other}")),
     }
+}
+
+/// Java `TeamSetup.initFrom` (:203-213): name, teamId and playerPositions, each `{playerNr,
+/// coordinate: [x, y]}`.
+fn team_setup_from_json(json: &serde_json::Value) -> Result<ffb_model::model::team_setup::TeamSetup, String> {
+    let mut setup = ffb_model::model::team_setup::TeamSetup::new();
+    setup.name = json["name"].as_str().unwrap_or_default().to_string();
+    setup.team_id = json["teamId"].as_str().ok_or("setupLoad: no teamId")?.to_string();
+    for position in json["playerPositions"].as_array().ok_or("setupLoad: no playerPositions")? {
+        let nr = position["playerNr"].as_i64().ok_or("setupLoad: no playerNr")? as i32;
+        let c = position["coordinate"].as_array().ok_or("setupLoad: no coordinate")?;
+        let (x, y) = (c.first().and_then(|v| v.as_i64()), c.get(1).and_then(|v| v.as_i64()));
+        let (Some(x), Some(y)) = (x, y) else { return Err("setupLoad: bad coordinate".into()) };
+        setup.add_coordinate(ffb_model::types::FieldCoordinate::new(x as i32, y as i32), nr);
+    }
+    Ok(setup)
 }
 
 #[cfg(test)]
@@ -296,9 +321,39 @@ mod tests {
         let mut game = ffb_model::model::Game::new(ffb_model::model::team::Team::default(),
             ffb_model::model::team::Team::default(), ffb_model::enums::Rules::Bb2025);
         game.timeout_possible = false;
-        apply_event(&mut game, "timeoutPossible").unwrap();
+        apply_event(&mut game, "timeoutPossible", &serde_json::Value::Null).unwrap();
         assert!(game.timeout_possible);
-        assert!(apply_event(&mut game, "somethingElse").is_err());
+        assert!(apply_event(&mut game, "somethingElse", &serde_json::Value::Null).is_err());
+    }
+
+    /// UtilServerSetup.loadTeamSetup :40-43 with the setup as TeamSetup.toJsonValue (:185-199)
+    /// writes it: a player with a square stands there (the away team's mirrored, TeamSetup.applyTo
+    /// :105-124), one without goes to the reserve box.
+    #[test]
+    fn a_setup_load_event_places_the_team_as_the_setup_says() {
+        use ffb_model::model::player::Player;
+        let mut home = ffb_model::model::team::Team::default();
+        home.id = "home".into();
+        let mut away = ffb_model::model::team::Team::default();
+        away.id = "away".into();
+        for (id, nr) in [("a1", 1), ("a2", 2)] {
+            let mut p = Player::default();
+            p.id = id.into();
+            p.nr = nr;
+            away.players.push(p);
+        }
+        let mut game = ffb_model::model::Game::new(home, away, ffb_model::enums::Rules::Bb2025);
+        for id in ["a1", "a2"] {
+            game.field_model.set_player_state(id, ffb_model::enums::PlayerState(ffb_model::enums::PS_RESERVE));
+        }
+        let entry = serde_json::json!({"event": "setupLoad", "setup": {"name": "replay", "teamId": "away",
+            "playerPositions": [{"playerNr": 1, "coordinate": [7, 3]}]}});
+        apply_event(&mut game, "setupLoad", &entry).unwrap();
+        assert_eq!(game.field_model.player_coordinate("a1"),
+            Some(ffb_model::types::FieldCoordinate::new(7, 3).transform()));
+        assert_eq!(game.field_model.player_state("a1").map(|s| s.base()), Some(ffb_model::enums::PS_STANDING));
+        assert_eq!(game.field_model.player_state("a2").map(|s| s.base()), Some(ffb_model::enums::PS_RESERVE));
+        assert!(apply_event(&mut game, "setupLoad", &serde_json::json!({"setup": {}})).is_err());
     }
 
     /// TapeReplay.seedCollectionsShuffle (:216-222): a tape line's shuffle seed restarts the

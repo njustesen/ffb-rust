@@ -165,7 +165,7 @@ public final class TapeReplay {
             }
             if (entry.get("event") != null) {
                 // Not a command: the turn timer ran out (ReplayFollow.timeoutPossible).
-                applyEvent(gameState, entry.get("event").asString());
+                applyEvent(gameState, entry.get("event").asString(), entry);
                 game = gameState.getGame();
                 commands++;
                 continue;
@@ -188,11 +188,21 @@ public final class TapeReplay {
 
     /**
      * A tape event: "timeoutPossible" is ServerGameTimeTask :25-30 when the turn time has run out
-     * (UtilServerTimer.syncTime :36-38 sets it; the whistle sync changes nothing else).
+     * (UtilServerTimer.syncTime :36-38 sets it; the whistle sync changes nothing else);
+     * "setupLoad" a saved setup loaded, carried under "setup".
      */
-    static void applyEvent(com.fumbbl.ffb.server.GameState gameState, String event) {
+    static void applyEvent(com.fumbbl.ffb.server.GameState gameState, String event, JsonObject entry) {
         if ("timeoutPossible".equals(event)) {
             gameState.getGame().setTimeoutPossible(true);
+            return;
+        }
+        if ("setupLoad".equals(event)) {
+            // UtilServerSetup.loadTeamSetup :40-43 with the setup the coach loaded, written by the
+            // follower as TeamSetup.toJsonValue
+            Game game = gameState.getGame();
+            TeamSetup setup = new TeamSetup().initFrom(game.getRules(), entry.get("setup"));
+            setup.applyTo(game);
+            UtilBox.refreshBoxes(game);
             return;
         }
         throw new IllegalArgumentException("unknown tape event " + event);
