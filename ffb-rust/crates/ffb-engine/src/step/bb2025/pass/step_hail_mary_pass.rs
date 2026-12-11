@@ -344,6 +344,21 @@ mod tests {
         (game, step)
     }
 
+    /// Java bb2025 PassBehaviour :91-100: the hook sets the ball moving before it rolls, so a
+    /// fumble waiting on the Pass-skill dialog has the ball moving (FUMBBL replay 1963617 sync
+    /// 1384: fieldModelSetBallMoving true beside the skillUse dialog).
+    #[test]
+    fn a_hail_mary_sets_the_ball_moving_before_the_pass_skill_dialog() {
+        let (mut game, mut step) = fumbled_hmp_with_pass_thrower();
+        game.thrower_action = Some(ffb_model::enums::PlayerAction::HailMaryPass);
+        game.field_model.ball_moving = false;
+        let mut rng = GameRng::new(7);
+        let out = step.start(&mut game, &mut rng);
+        assert!(out.prompt.is_some(), "the fumble waits on the Pass-skill dialog");
+        assert!(game.field_model.ball_moving);
+        assert!(!game.field_model.bomb_moving);
+    }
+
     /// Java writes the fumbled roll's ReportPassRoll BEFORE the Pass-skill dialog, and the
     /// re-rolled one after `useReRoll` (reRolled=false — the source is cleared first), each with
     /// LONG_BOMB and its result (elf bb2025 seed 5).

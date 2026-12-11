@@ -170,6 +170,16 @@ impl StepHailMaryPassState {
         // Routing: FUMBLE / SAVED_FUMBLE -> GOTO_LABEL; INACCURATE -> NEXT_STEP.
         // Java PassBehaviour(bb2025) :80: UtilServerDialog.hideDialog(step.getGameState())
         crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
+        // Java :91-100: a Hail Mary bomb sets the bomb moving (and the original bombardier when
+        // none is set), any other Hail Mary the ball (FUMBBL replay 1963617 sync 1384).
+        if game.thrower_action == Some(ffb_model::enums::PlayerAction::HailMaryBomb) {
+            game.field_model.bomb_moving = true;
+            if game.original_bombardier.is_none() {
+                game.original_bombardier = game.thrower_id.clone();
+            }
+        } else {
+            game.field_model.ball_moving = true;
+        }
         if self.minimum_roll == 0 {
             let thrower = game.thrower_id.clone().and_then(|id| game.player(&id)).cloned();
             self.minimum_roll = thrower.as_ref().map(|t| {

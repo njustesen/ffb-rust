@@ -30,6 +30,18 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 23:55:** R6.1: follow40 **40,567 -> 40,791**; 1963617 now reaches the
+final whistle (808 -> 1032) in Java AND Rust; Java 40/40, Rust 40/40 tapes; smoke 15/15.
+Two Rust engine bugs the replay exposed (Hail Mary): bb2025 StepInitMoving's HAIL_MARY_PASS arm
+did not set the pass coordinate / thrower / thrower action (Java mixed StepInitPassing
+:125-139), and the bb2025 PassBehaviour Hail Mary hook never set the ball (or bomb) moving
+(Java :91-100); tests `handle_command_hail_mary_pass_sets_the_pass_coordinate_and_thrower`,
+`a_hail_mary_sets_the_ball_moving_before_the_pass_skill_dialog`, both red first. Follower: the
+Hail Mary toggle is a CLIENT_ACTING_PLAYER (bb2025 client PassLogicModule :137-147: HMP from a
+pass, PASS back from HMP; a wider version cost 1966096 half its game). smoke.cmd now uses the
+in-repo jar (the cert18 jar it named was cleaned up). **Next:** 1964702 / 1965971 blocks,
+1965266, 1964763.
+
 **Update 2026-12-11 23:30:** R6.1: follow40 **40,195 -> 40,567** (1963617 436 -> 808, now
 stops at sync 2116, a pushback), Java 40/40 and Rust 40/40 tapes. 1964366 stops on new **known
 limit K2** (Projectile Vomit in a blitz; see the R6.1 notes beside K1). Follower: a placement a

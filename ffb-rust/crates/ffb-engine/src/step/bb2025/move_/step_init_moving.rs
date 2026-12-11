@@ -303,8 +303,13 @@ impl Step for StepInitMoving {
                             .dispatch_player_action(PlayerAction::Pass)
                             .publish(StepParameter::CatcherId(catcher));
                     }
+                    // Java mixed StepInitPassing :125-139 takes the Hail Mary's CLIENT_PASS as any
+                    // other: coordinate, catcher, thrower, thrower action (HAIL_MARY_PASS).
                     Some(PlayerAction::HailMaryPass) => {
-                        return self.dispatch_player_action(PlayerAction::HailMaryPass);
+                        set_thrower(game);
+                        return self
+                            .dispatch_player_action(PlayerAction::HailMaryPass)
+                            .publish(StepParameter::CatcherId(catcher));
                     }
                     _ => {}
                 }
@@ -1103,6 +1108,25 @@ mod tests {
         assert_eq!(out.action, StepAction::GotoLabel);
         let has_dispatch = out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Pass))));
         assert!(has_dispatch, "should publish DispatchPlayerAction(Pass)");
+    }
+
+    /// Java mixed StepInitPassing CLIENT_PASS :125-139 runs for a Hail Mary as for any pass: the
+    /// pass coordinate, the thrower and the thrower action (the acting player's, HAIL_MARY_PASS)
+    /// are set from the command (bb2025 StepInitMoving :214-216 dispatches it). FUMBBL replay
+    /// 1963617, tape command 535.
+    #[test]
+    fn handle_command_hail_mary_pass_sets_the_pass_coordinate_and_thrower() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.acting_player.player_action = Some(PlayerAction::HailMaryPass);
+        let mut step = StepInitMoving::new("end".into());
+        let action = crate::action::Action::Pass { coord: FieldCoordinate::new(20, 1) };
+        let out = step.handle_command(&action, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::HailMaryPass)))));
+        assert_eq!(game.pass_coordinate, Some(FieldCoordinate::new(20, 1)));
+        assert_eq!(game.thrower_id, game.acting_player.player_id);
+        assert_eq!(game.thrower_action, Some(PlayerAction::HailMaryPass));
     }
 
     #[test]

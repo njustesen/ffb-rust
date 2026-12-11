@@ -2202,9 +2202,17 @@ final class ReplayFollow {
             }
         }
         // Only from a plain Move: a blitz turns blitzMove into blitz by itself (1964366 sync 126).
+        // A pass toggles Hail Mary the same way: the client sends the acting player again with
+        // HAIL_MARY_PASS or PASS (bb2025 PassLogicModule :137-147; 1963617 sync 1382).
+        com.fumbbl.ffb.PlayerAction current = game.getActingPlayer().getPlayerAction();
+        // actionIsHmp ? PASS : HAIL_MARY_PASS -- nothing else.
+        boolean passToggle = current == com.fumbbl.ffb.PlayerAction.HAIL_MARY_PASS
+            ? selectedAction == com.fumbbl.ffb.PlayerAction.PASS
+            : (current == com.fumbbl.ffb.PlayerAction.PASS || current == com.fumbbl.ffb.PlayerAction.PASS_MOVE)
+                && selectedAction == com.fumbbl.ffb.PlayerAction.HAIL_MARY_PASS;
         if (selected == null && selectedAction != null && switchOnly && game.getActingPlayer().getPlayerId() != null
-                && game.getActingPlayer().getPlayerAction() == com.fumbbl.ffb.PlayerAction.MOVE
-                && selectedAction != game.getActingPlayer().getPlayerAction()) {
+                && (current == com.fumbbl.ffb.PlayerAction.MOVE || passToggle)
+                && selectedAction != current) {
             // The coach switches the acting player to another action before he does anything:
             // the client sends the acting player again with the new action (1964366 sync 747,
             // move -> block), which StepInitSelecting takes as a new selection.
