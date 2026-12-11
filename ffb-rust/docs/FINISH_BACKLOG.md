@@ -30,6 +30,15 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 00:45:** R6.1 working set DONE: follow40 **41,511 decisions; 35/40 replays
+reach the final whistle in Java and Rust**, the other 5 stop on named known limits (K1 1963744,
+1963805, 1964702; K2 1964366; K3 1964763 -- K3 new: a Ball and Chain player knocked down by a
+block rolls injury twice in this engine). Java 40/40, Rust 40/40 tapes. Follower: Sweltering Heat
+picks inverted from the turnEnd heatExhaustionArray (1965266 565 -> 602, to the end); a
+hidden-die stop names the Java frames that asked. **Next: R6.1f** -- the 100-replay set and a
+`replay` suite (pick 60 more BB2025 replays from D:/ffb_replays/fumbbl_night_20261122, follow,
+classify every stop as a fix or a named limit).
+
 **Update 2026-12-12 00:20:** R6.1: follow40 **40,791 -> 41,474**; 1965971 to the final whistle
 (349 -> 1032), Java 40/40 and Rust 40/40 tapes. Follower: the block-defender scans look two
 syncs further (a declined Bloodlust re-roll whose dialog the replay server clears late, after a
@@ -3211,6 +3220,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     with new move squares (:398-405). The replay server ends his activation instead (1964366 sync
     1720 = file 2010-2019: actingPlayerSetHasTriggeredEffect, the target selection cleared, the
     player deactivated, no move squares). Stops at 59% (sync 1720 of 2926).
+    **Known limit K3 (server version, Java is the truth):** a Ball and Chain player knocked down
+    by a block rolls injury twice in this engine. The block's injury already counts his armour
+    as broken (UtilServerInjury.handleInjury :73-76, `placedProneCausesInjuryRoll`) and rolls
+    injury; then bb2025 StepHandleDropPlayerContext :137-139 drops him, and `dropPlayer`
+    (UtilServerInjury :339-342) rolls a second InjuryTypeBallAndChain injury for the same
+    player. The replay server rolls once (1964763 sync 225-229 = a BOTH DOWN against a fanatic:
+    one injury roll [4,3] for him, reported twice as the CAS / EVERYTHING_BUT_CAS halves, then
+    the attacker's armour [6,1]; the follower's stop names the asker, StepHandleDropPlayerContext
+    :139 -> UtilServerInjury :341). Stops at 8% (sync 225 of 2966).
     The original specs of R6.1c-e, now worked in the two entries above: *dice* -- the Fortuna
     delegate serves each die from a per-source queue (DiceRoller method + step -> report kind +
     field; `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or

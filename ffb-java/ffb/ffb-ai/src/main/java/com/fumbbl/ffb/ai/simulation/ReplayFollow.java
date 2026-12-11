@@ -285,6 +285,7 @@ final class ReplayFollow {
             this.mvpsSpent.addAll(from.mvpsSpent);
             this.snacksSpent.addAll(from.snacksSpent);
             this.rockStartsSpent.addAll(from.rockStartsSpent);
+            this.heatSpent.addAll(from.heatSpent);
         }
 
         /** The game this attempt's command runs on (set by run). */
@@ -464,6 +465,62 @@ final class ReplayFollow {
                 ? invented("randomPlayer", sides, index + 1, "dodgy snack " + picked.getId()) : null;
         }
 
+        /** Replay syncs whose turnEnd heat exhaustions have been inverted into dice. */
+        final java.util.Set<Integer> heatSpent = new java.util.HashSet<>();
+        final java.util.ArrayDeque<String> heatIds = new java.util.ArrayDeque<>();
+        boolean heatCountTaken;
+
+        /**
+         * Sweltering Heat: bb2025 StepEndTurn.getFaintingCount :617-630 rolls the count (a d3, the
+         * report's heatRoll, served as any other die), then per team picks
+         * {@code rollDice(onPitch.size()) - 1} from the players with a non-box coordinate, removing
+         * each pick. The replay names the picks only (turnEnd heatExhaustionArray, in pick order),
+         * so each pick is the reported player's place in his team's current on-pitch list
+         * (1965266 sync 1385).
+         */
+        private Integer heatExhaustion(int sides) {
+            if (gs == null) {
+                return null;
+            }
+            if (!heatCountTaken) {
+                heatCountTaken = true;
+                JsonObject rep = null;
+                for (int k = r; k < Math.min(r + LOOKAHEAD, syncs.size()) && rep == null; k++) {
+                    if (!heatSpent.contains(k)) {
+                        rep = reportOf(syncs.get(k), "turnEnd");
+                        if (rep != null) {
+                            heatSpent.add(k);
+                        }
+                    }
+                }
+                JsonValue arr = rep != null ? rep.get("heatExhaustionArray") : null;
+                if (arr != null && arr.isArray()) {
+                    for (JsonValue h : arr.asArray()) {
+                        if (h.isObject() && h.asObject().get("playerId") != null) {
+                            heatIds.add(h.asObject().get("playerId").asString());
+                        }
+                    }
+                }
+                return null; // the count itself: the report's heatRoll
+            }
+            Game game = gs.getGame();
+            Player<?> picked = heatIds.isEmpty() ? null : game.getPlayerById(heatIds.poll());
+            if (picked == null) {
+                return null;
+            }
+            Team team = game.getTeamHome().hasPlayer(picked) ? game.getTeamHome() : game.getTeamAway();
+            List<Player<?>> onPitch = new ArrayList<>();
+            for (Player<?> p : team.getPlayers()) {
+                FieldCoordinate c = game.getFieldModel().getPlayerCoordinate(p);
+                if (c != null && !c.isBoxCoordinate()) {
+                    onPitch.add(p);
+                }
+            }
+            int index = onPitch.indexOf(picked);
+            return index >= 0 && onPitch.size() == sides
+                ? invented("StepEndTurn.getFaintingCount", sides, index + 1, "heat exhaustion " + picked.getId()) : null;
+        }
+
         /** Replay syncs whose animation start square has been inverted into a die. */
         final java.util.Set<Integer> rockStartsSpent = new java.util.HashSet<>();
 
@@ -575,6 +632,12 @@ final class ReplayFollow {
                     return inverted;
                 }
             }
+            if ("StepEndTurn.getFaintingCount".equals(method)) {
+                Integer inverted = heatExhaustion(sides);
+                if (inverted != null) {
+                    return inverted;
+                }
+            }
             if ("rollXCoordinate".equals(method)) {
                 Integer inverted = rockStart(sides);
                 if (inverted != null) {
@@ -647,8 +710,18 @@ final class ReplayFollow {
             }
             alternatives.put(ordinal, eligible.size());
             if (eligible.isEmpty()) {
+                // Who asked: the first server frames (step, behaviour, injury type).
+                StringBuilder asker = new StringBuilder();
+                int frames = 0;
+                for (StackTraceElement e : new Throwable().getStackTrace()) {
+                    if (e.getClassName().startsWith("com.fumbbl.ffb.server") && !e.getClassName().contains("DiceRoller")
+                            && frames++ < 8) {
+                        asker.append(e.getClassName().substring(e.getClassName().lastIndexOf('.') + 1))
+                            .append(':').append(e.getLineNumber()).append(' ');
+                    }
+                }
                 stop = "hidden die d" + sides + " (" + method + ") within syncs " + r + "-" + (r + LOOKAHEAD - 1)
-                    + "; served " + log.subList(Math.max(0, log.size() - 6), log.size());
+                    + "; served " + log.subList(Math.max(0, log.size() - 6), log.size()) + "; asked by " + asker.toString().trim();
                 return 1;
             }
             int pick = eligible.get(Math.min(forced.getOrDefault(ordinal, 0), eligible.size() - 1));
