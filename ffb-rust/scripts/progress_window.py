@@ -20,6 +20,9 @@ from pathlib import Path
 
 import pygame
 
+import sys
+PNG_OUT = sys.argv[sys.argv.index("--png") + 1] if "--png" in sys.argv else None
+
 REPO = Path(__file__).resolve().parents[1]
 BACKLOG = REPO / "docs" / "FINISH_BACKLOG.md"
 VERDICTS = Path("D:/ffb_scratch/star_seeds/verdicts.log")
@@ -47,6 +50,7 @@ AMBER = (230, 170, 60)
 RED = (225, 85, 85)
 BAR = (52, 56, 70)
 BLUE = (95, 150, 235)
+WORK = (44, 58, 88)  # shaded work periods: a dim blue band, recessive behind the data
 
 
 def read_backlog():
@@ -127,6 +131,100 @@ def read_suite_progress(pattern):
     return done, red, newest
 
 
+FOLLOW_LOG = Path("D:/ffb_scratch/follow40.log")
+FOLLOW_BASE = Path("D:/ffb_scratch/follow40_base.log")
+TAPES_LOG = Path("D:/ffb_scratch/tapes40.log")
+REPLAYS = 40
+
+
+def read_follow(path):
+    """R6.1 follower log, one line per replay: {id: (decisions, share of the replay reached,
+    reached the final whistle)}. A line reads `<id> EQUAL sync n | END game finished at sync a of
+    b | decisions d ...` or `<id> EQUAL sync n | NO_MATCH sync s (...) ... | decisions d {...} |
+    t replay syncs`."""
+    out = {}
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        m = re.match(r"(\d{7}) ", line)
+        d = re.search(r"\| decisions (\d+)", line)
+        if not m or not d:
+            continue
+        whistle = "END game finished" in line
+        total = re.search(r"\| (\d+) replay syncs", line) or re.search(r"at sync \d+ of (\d+)", line)
+        stop = re.search(r"NO_MATCH sync (\d+)", line)
+        share = 1.0 if whistle else (int(stop.group(1)) / int(total.group(1)) if stop and total else 0.0)
+        out[m.group(1)] = (int(d.group(1)), min(1.0, share), whistle)
+    return out
+
+
+WHISTLE_HISTORY = Path("D:/ffb_scratch/whistle_history.json")
+DECISIONS_HISTORY = Path("D:/ffb_scratch/decisions_history.json")
+
+
+def read_history(path, base, base_mtime, value):
+    """[(epoch seconds, value)] of every green re-follow, from a JSON list of ["Y-m-d H:M", v].
+    Seeded from the R6.1 commit messages; a newer follow40_base.log (save_base40 after a green
+    run) adds a point with value(base)."""
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rows = []
+    points = [(time.mktime(time.strptime(t, "%Y-%m-%d %H:%M")), n) for t, n in rows]
+    if base and base_mtime and (not points or base_mtime > points[-1][0] + 60):
+        n = value(base)
+        rows.append([time.strftime("%Y-%m-%d %H:%M", time.localtime(base_mtime)), n])
+        points.append((base_mtime, n))
+        try:
+            path.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+    return points
+
+
+WORK_PERIODS = Path("D:/ffb_scratch/work_periods.json")
+TRANSCRIPTS = Path.home() / ".claude" / "projects" / "C--Users-Admin-niels-ffb-rust"
+
+
+def refresh_work_periods(since):
+    """Re-extract Claude's work periods from the session transcripts in the background
+    (scripts/work_periods.py); the window reads the JSON it leaves."""
+    files = [str(p) for p in TRANSCRIPTS.glob("*.jsonl") if p.stat().st_mtime >= since]
+    if not files:
+        return
+    subprocess.Popen([sys.executable, "-I", str(REPO / "scripts" / "work_periods.py"), *files,
+                      "--since", time.strftime("%Y-%m-%d %H:%M", time.localtime(since)), "--out", str(WORK_PERIODS)],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def read_work_periods():
+    try:
+        return json.loads(WORK_PERIODS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def read_tapes():
+    """(replayed, diverged) tape checks in the running re-follow: Java and Rust, one line each."""
+    try:
+        text = TAPES_LOG.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0, 0
+    ok = sum(1 for l in text.splitlines() if l.startswith("OK ") and "commands" in l)
+    bad = sum(1 for l in text.splitlines() if l.startswith("DIVERGED"))
+    return ok, bad
+
+
+def file_mtime(path):
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def read_status():
     try:
         return json.loads(STATUS.read_text(encoding="utf-8"))
@@ -171,7 +269,7 @@ def wrap(font, text, width, max_lines):
 
 def main():
     pygame.init()
-    screen = pygame.display.set_mode((1120, 760), pygame.RESIZABLE)
+    screen = pygame.display.set_mode((1200, 860), pygame.RESIZABLE)
     pygame.display.set_caption("FFB-Rust finishing campaign")
     big = pygame.font.SysFont("segoeui", 26, bold=True)
     mid = pygame.font.SysFont("segoeui", 19, bold=True)
@@ -186,6 +284,7 @@ def main():
     while running:
         for e in pygame.event.get():
             if e.type == pygame.QUIT or (e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE):
+                print(time.strftime("%H:%M:%S"), "window closed by", pygame.event.event_name(e.type), flush=True)
                 running = False
             elif e.type == pygame.MOUSEWHEEL:
                 scroll[0] -= e.y * 44
@@ -199,6 +298,18 @@ def main():
             data["backlog"] = read_backlog()
             data["verdicts"] = read_verdicts()
             data["status"] = read_status()
+            data["base"] = read_follow(FOLLOW_BASE)
+            data["whistle"] = read_history(WHISTLE_HISTORY, data["base"], file_mtime(FOLLOW_BASE),
+                                           lambda b: sum(1 for v in b.values() if v[2]))
+            data["decisions"] = read_history(DECISIONS_HISTORY, data["base"], file_mtime(FOLLOW_BASE),
+                                        lambda b: sum(v[0] for v in b.values()))
+            data["work"] = read_work_periods()
+            if data["whistle"] and now - data.get("work_at", 0) > 600 and not PNG_OUT:
+                data["work_at"] = now
+                refresh_work_periods(data["whistle"][0][0])
+            data["follow"] = read_follow(FOLLOW_LOG)
+            data["tapes"] = read_tapes()
+            data["follow_mtime"] = max(file_mtime(FOLLOW_LOG), file_mtime(TAPES_LOG))
             data["live"] = {row["glob"]: read_suite_progress(row["glob"])
                             for row in data["status"].get("suites", []) if row.get("glob")}
             if now - commits_at > 30 or "commits" not in data:
@@ -234,7 +345,7 @@ def main():
         top = 170
 
         # backlog: every group with its bar, every item under it; the mouse wheel scrolls
-        ph = max(320, H - top - 16 - 170)
+        ph = max(320, H - top - 16 - 230)
         items = data["backlog"]
         tot = {"x": 0, "~": 0, " ": 0, "!": 0}
         for it in items:
@@ -249,8 +360,19 @@ def main():
         list_top, list_h = y + 24, ph - 42 - 24 - 10
         rows = []  # ("group", g) or ("item", item)
         for g in GROUPS:
+            mine = [it for it in items if it[0] == g]
+            # A top-level item with its lettered sub-items; closed blocks are hidden (user, 12-11).
+            blocks = []
+            for it in mine:
+                if it[4] and blocks:
+                    blocks[-1].append(it)
+                else:
+                    blocks.append([it])
+            shown = [b for b in blocks if not all(it[2] == "x" for it in b)]
+            if not shown:
+                continue
             rows.append(("group", g))
-            rows += [("item", it) for it in items if it[0] == g]
+            rows += [("item", it) for b in shown for it in b]
         row_h = 22
         content_h = sum(30 if k == "group" else row_h for k, _ in rows)
         max_scroll = max(0, content_h - list_h)
@@ -297,9 +419,10 @@ def main():
         # star cells
         rx = 40 + col_w
         suites = st.get("suites")
-        if suites:
+        if suites is not None:
+            # An empty list is "no suite running": the title says so, never the old star log.
             # the sizes the user set: one row per suite, "cells x seeds = games"
-            x, y, w = panel(rx, top, col_w, 150, st.get("suites_title", "Parity suites"))
+            x, y, w = panel(rx, top, col_w, 150 if suites else 44, st.get("suites_title", "Parity suites"))
             shown = suites[:5]
             for i, row in enumerate(shown):
                 yy = y + i * 20
@@ -348,8 +471,40 @@ def main():
             t = f"{red} red lines in the log" + (f", {open_reds} still open" if open_reds is not None else "")
             screen.blit(font.render(t, True, AMBER if open_reds else TEXT), (x, y + 78))
 
+        # FUMBBL replays (R6.1): the last green run, one bar per replay, the live re-follow
+        ry = top + (162 if suites or suites is None else 56)
+        x, y, w = panel(rx, ry, col_w, 150, "FUMBBL replays (R6.1)")
+        base, live = data.get("base", {}), data.get("follow", {})
+        b_dec = sum(v[0] for v in base.values())
+        b_end = sum(1 for v in base.values() if v[2])
+        t = f"last green: {b_dec:,} decisions, {b_end}/{len(base) or REPLAYS} to the final whistle"
+        screen.blit(font.render(fit(font, t, w), True, TEXT), (x, y - 4))
+        ids = sorted(base) or sorted(live)
+        if ids:
+            cw = w / len(ids)
+            for i, rid in enumerate(ids):
+                dec, share, end = base.get(rid, (0, 0.0, False))
+                cx, ch = int(x + i * cw), 34
+                pygame.draw.rect(screen, BAR, (cx, y + 22, max(2, int(cw) - 2), ch), border_radius=2)
+                fh = max(2, int(ch * share))
+                pygame.draw.rect(screen, GREEN if end else AMBER,
+                                 (cx, y + 22 + ch - fh, max(2, int(cw) - 2), fh), border_radius=2)
+        tapes_ok, tapes_bad = data.get("tapes", (0, 0))
+        refollowing = live and (len(live) < REPLAYS or tapes_ok + tapes_bad < 2 * REPLAYS) \
+            and now - data.get("follow_mtime", 0) < 900
+        up = sum(1 for r, v in live.items() if r in base and v[0] > base[r][0])
+        down = sum(1 for r, v in live.items() if r in base and v[0] < base[r][0])
+        l_dec = sum(v[0] for v in live.values())
+        if refollowing:
+            t = f"re-follow running: {len(live)}/{REPLAYS} followed, {up} up, {down} down"
+        else:
+            t = f"last run: {l_dec:,} decisions, {up} up, {down} down"
+        screen.blit(font.render(fit(font, t, w), True, RED if down else TEXT), (x, y + 62))
+        t = f"tapes replayed by Java and Rust: {tapes_ok}/{2 * REPLAYS}" + (f", {tapes_bad} diverged" if tapes_bad else "")
+        screen.blit(font.render(fit(font, t, w), True, RED if tapes_bad else DIM), (x, y + 84))
+
         # certification
-        cy = top + 162
+        cy = ry + 162
         x, y, w = panel(rx, cy, col_w, 96, "Certification")
         for i, line in enumerate(wrap(font, st.get("cert", "cert14 is the published certification"), w, 2)):
             screen.blit(font.render(line, True, TEXT), (x, y + i * 22))
@@ -370,16 +525,134 @@ def main():
                 yy += 21
             yy += 4
 
-        # commits
+        # bottom row: two plots over the same time axis, then the commits
         ly = top + ph + 12
         lh = max(60, H - ly - 16)
-        x, y, w = panel(20, ly, W - 40, lh, "Last commits (cert13)")
+        bw3 = (W - 80) // 3
+        hist = [p for k in ("whistle", "decisions") for p in data.get(k, [])]
+        t0 = min((p[0] for p in hist), default=now - 3600)
+
+        def rate(pts):
+            """Least-squares slope (value per second, calendar time) through the points."""
+            if len(pts) < 2:
+                return 0.0
+            mt = sum(t for t, _ in pts) / len(pts)
+            mv = sum(v for _, v in pts) / len(pts)
+            den = sum((t - mt) ** 2 for t, _ in pts)
+            return sum((t - mt) * (v - mv) for t, v in pts) / den if den else 0.0
+
+        # projection: from the last green point at the fitted rate until all 40 reach the whistle
+        # (capped at 5 days out); the decisions target is 40 x a finished replay's mean decisions
+        wpts, dpts = data.get("whistle", []), data.get("decisions", [])
+        done = [v[0] for v in data.get("base", {}).values() if v[2]]
+        d_target = int(REPLAYS * sum(done) / len(done)) if done else 0
+        t_proj = None
+        if wpts and rate(wpts) > 0 and wpts[-1][1] < REPLAYS:
+            t_proj = min(wpts[-1][0] + (REPLAYS - wpts[-1][1]) / rate(wpts), wpts[-1][0] + 5 * 86400)
+        # the axis runs 40 % past now; the projection is drawn to its edge and its label says
+        # where it ends (value and time), so the history keeps its room
+        t1 = max(now, max((p[0] for p in hist), default=now)) + 0.4 * max(3600, now - t0)
+
+        def dashed(a, b, colour):
+            (ax, ay), (bx, by) = a, b
+            n = max(1, int(((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5 / 8))
+            for i in range(0, n, 2):
+                pygame.draw.line(screen, colour, (ax + (bx - ax) * i / n, ay + (by - ay) * i / n),
+                                 (ax + (bx - ax) * (i + 1) / n, ay + (by - ay) * (i + 1) / n), 2)
+
+        def plot(px0, title, pts, ymax, ticks, tick_label, dot_label, target=None):
+            """One series as a step line (the value holds until the next green re-follow), the
+            work periods shaded behind it, a value on each dot (skipped where it would overlap the
+            previous one; the last is always shown), recessive grid, day ticks."""
+            x, y, w = panel(px0, ly, bw3, lh, title)
+            gx, gy, gw, gh = x + 34, y + 6, w - 34 - 8, max(20, ly + lh - y - 32)
+            px = lambda t: gx + gw * (t - t0) / (t1 - t0)
+            py = lambda v: gy + gh - gh * v / ymax
+            for a, b in data.get("work", []):
+                a, b = max(a, t0), min(b, t1)
+                if b > a:
+                    pygame.draw.rect(screen, WORK, (px(a), gy, max(1, px(b) - px(a)), gh))
+            for v in ticks:
+                pygame.draw.line(screen, BAR, (gx, py(v)), (gx + gw, py(v)), 1)
+                lab = small.render(tick_label(v), True, DIM)
+                screen.blit(lab, (gx - 6 - lab.get_width(), py(v) - 8))
+            day = time.mktime(time.strptime(time.strftime("%Y-%m-%d", time.localtime(t0)), "%Y-%m-%d")) + 86400
+            while day < t1:
+                lab = small.render(time.strftime("%a %d", time.localtime(day)), True, DIM)
+                screen.blit(lab, (px(day) - lab.get_width() / 2, gy + gh + 6))
+                pygame.draw.line(screen, BAR, (px(day), gy + gh), (px(day), gy + gh + 4), 1)
+                day += 86400
+            if not pts:
+                return
+            line = []
+            for i, (t, v) in enumerate(pts):
+                if i:
+                    line.append((px(t), py(pts[i - 1][1])))
+                line.append((px(t), py(v)))
+            line.append((px(now), py(pts[-1][1])))
+            pygame.draw.lines(screen, GREEN, False, line, 2)
+            # projection, dashed and dim: the fitted rate from the last point to the target
+            r = rate(pts)
+            labels = []
+            if target and r > 0 and pts[-1][1] < target:
+                # from now at the current value: hours since the last green run count against it
+                tl, vl = max(now, pts[-1][0]), pts[-1][1]
+                t_hit = min(tl + (target - vl) / r, tl + 30 * 86400)
+                te = min(t_hit, t1)
+                dashed((px(tl), py(vl)), (px(te), py(vl + r * (te - tl))), DIM)
+                pygame.draw.line(screen, BAR, (gx, py(target)), (gx + gw, py(target)), 1)
+                when = time.strftime("%a %d %H:%M", time.localtime(t_hit))
+                lab = small.render(f"-> {dot_label(int(target))} {when}", True, DIM)
+                # above the end of the dashed line, inside the plot
+                r_lab = pygame.Rect(gx + gw - lab.get_width(), py(vl + r * (te - tl)) - 22, lab.get_width(), lab.get_height())
+                r_lab.top = max(r_lab.top, gy)
+                screen.blit(lab, r_lab.topleft)
+                labels.append(r_lab)
+            dots = [pygame.Rect(px(t) - 6, py(v) - 6, 12, 12) for t, v in pts]
+            for i in range(len(pts) - 1, -1, -1):  # from the last, so the newest value is placed first
+                t, v = pts[i]
+                lab = small.render(dot_label(v), True, TEXT)
+                lw, lh_ = lab.get_width(), lab.get_height()
+                # above, below, upper left, lower right of the dot: the first spot free of other
+                # labels and dots
+                for ox, oy in ((-lw / 2, -22), (-lw / 2, 8), (-lw - 8, -lh_ / 2), (8, -lh_ / 2),
+                               (-lw - 6, -18), (6, 4)):
+                    rr = pygame.Rect(px(t) + ox, py(v) + oy, lw, lh_)
+                    if not any(rr.inflate(2, 0).colliderect(o) for o in labels + dots):
+                        labels.append(rr)
+                        screen.blit(lab, rr.topleft)
+                        break
+            for t, v in pts:
+                pygame.draw.circle(screen, PANEL, (px(t), py(v)), 6)
+                pygame.draw.circle(screen, GREEN, (px(t), py(v)), 4)
+
+        plot(20, f"Replays to the final whistle (of {REPLAYS})", data.get("whistle", []), REPLAYS,
+             (0, 10, 20, 30, 40), str, str, target=REPLAYS)
+        top_dec = max([v for _, v in dpts] + [d_target, 1])
+        dmax = max(10000, -(-int(top_dec * 1.1) // 10000) * 10000)
+        plot(40 + bw3, "Decisions followed (green runs)", dpts, dmax, range(0, dmax + 1, 10000),
+             lambda v: f"{v // 1000}k" if v else "0", lambda v: f"{v / 1000:.1f}k", target=d_target or None)
+        # legend for the shading and the projection: under the first plot's title
+        lx, lyy = 20 + 14 + 34, ly + 40
+        pygame.draw.rect(screen, PANEL, (lx - 4, lyy - 2, 230, 20), border_radius=4)
+        pygame.draw.rect(screen, WORK, (lx, lyy + 2, 12, 12), border_radius=2)
+        lab = small.render("Claude at work", True, DIM)
+        screen.blit(lab, (lx + 18, lyy))
+        lx += 18 + lab.get_width() + 14
+        dashed((lx, lyy + 8), (lx + 22, lyy + 8), DIM)
+        screen.blit(small.render("projection", True, DIM), (lx + 28, lyy))
+
+        x, y, w = panel(60 + 2 * bw3, ly, bw3, lh, "Last commits (cert13)")
         for i, line in enumerate(data.get("commits", [])):
             if y + i * 19 + 16 > ly + lh - 4:
                 break
             screen.blit(small.render(fit(small, line, w), True, TEXT if i == 0 else DIM), (x, y + i * 19))
 
         pygame.display.flip()
+        if PNG_OUT:
+            # --png <path>: one frame to a file, for checking the layout without a screen
+            pygame.image.save(screen, PNG_OUT)
+            running = False
         clock.tick(4)
     pygame.quit()
 
