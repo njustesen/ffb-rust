@@ -9,7 +9,6 @@
 /// no-op: server.sendAddPlayer — headless has no server communication layer.
 /// no-op: HTTP name-generator (`UtilServerHttpClient`) — `rookieName()` uses fallback name.
 /// Implemented: box placement via `UtilBox::put_player_into_box`.
-use ffb_model::data::loader;
 use ffb_model::enums::{PlayerType, PlayerState, PS_RESERVE};
 use ffb_model::inducement::usage::Usage;
 use ffb_model::model::game::Game;
@@ -61,13 +60,11 @@ impl StepRiotousRookies {
         let add_linemen = turn_data.inducement_set.for_usage(Usage::ADD_LINEMEN).map(|s| s.to_string());
         if let Some(type_id) = add_linemen {
             let value = turn_data.inducement_set.get(&type_id).map_or(0, |i| i.get_value());
-            let (team_id, roster_id) = if home {
-                (game.team_home.id.clone(), game.team_home.roster_id.clone())
-            } else {
-                (game.team_away.id.clone(), game.team_away.roster_id.clone())
-            };
+            let team = if home { &game.team_home } else { &game.team_away };
+            let team_id = team.id.clone();
             let mechanic = game_mechanic_for(game.rules);
-            let roster = loader::find_roster(&roster_id, game.rules);
+            // Java :59 `team.getRoster()`: the roster the team carries, else its data file.
+            let roster = crate::step::game::start::util_inducement_catalog::roster_of(game, team);
             let mut rookie_counter = 0;
             for _ in 0..value {
                 let (roll, rookies) = Self::roll_rookies_count(rng);
@@ -229,6 +226,28 @@ mod tests {
             vec![PlayerGender::Female, PlayerGender::Nonbinary, PlayerGender::Neutral]);
         assert_eq!(rookies[0].name, "RiotousRookie #0");
         assert!(rookies.iter().all(|p| p.is_lineman), "updatePosition carries the LINEMAN keyword");
+    }
+
+    /// Java StepRiotousRookies :59 `mechanic.riotousRookiesPosition(team.getRoster())`: the roster
+    /// the team carries, which for a team decoded from a game's JSON (a FUMBBL replay) has an id
+    /// no data file knows.
+    #[test]
+    fn rookies_come_from_the_roster_the_team_carries() {
+        use ffb_model::inducement::inducement::Inducement;
+        let mut game = make_game();
+        let mut roster = ffb_model::data::loader::find_roster("human.lrb6", game.rules).expect("human roster");
+        game.team_home.roster_id = "fumbbl_roster_not_in_the_data_files".into();
+        roster.id = game.team_home.roster_id.clone();
+        game.team_home.roster = Some(Box::new(roster));
+        game.turn_data_home.inducement_set.add_inducement(
+            Inducement::new("riotousRookies", 1, vec![Usage::ADD_LINEMEN]));
+        let mut rng = GameRng::new(0);
+        for d in [1, 1, 2, 3, 4] {
+            rng.add_test_roll(ffb_model::util::rng::GENERAL_DICE_CATEGORY, d);
+        }
+        StepRiotousRookies::new().hire_riotous_rookies_for_team(&mut game, &mut rng, true);
+        let rookies = game.team_home.players.iter().filter(|p| p.player_type == PlayerType::RiotousRookie).count();
+        assert_eq!(rookies, 3, "three rookies from the carried roster's lineman position");
     }
 
     /// Java: roll = rollRiotousRookies()[0] + rollRiotousRookies()[1] + 1.

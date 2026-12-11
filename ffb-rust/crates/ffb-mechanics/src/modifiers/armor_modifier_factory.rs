@@ -368,7 +368,9 @@ fn defender_is_undead(game: &ffb_model::model::game::Game, team: &ffb_model::mod
     if team.necromancer || team.vampire_lord {
         return true;
     }
-    ffb_model::data::loader::find_roster(&team.roster_id, game.rules)
+    // Java `otherTeam.getRoster()`: the roster the team carries, else its data file.
+    team.roster.as_deref().cloned()
+        .or_else(|| ffb_model::data::loader::find_roster(&team.roster_id, game.rules))
         .map(|r| r.position(&defender.position_id).map(|p| p.is_undead)
             .unwrap_or_else(|| r.positions.iter().any(|p| p.is_undead)))
         .unwrap_or(false)
@@ -409,6 +411,23 @@ mod tests {
         let home = make_team("home", vec![dummy_player("a"), dummy_player("d")]);
         let away = make_team("away", vec![]);
         Game::new(home, away, rules)
+    }
+
+    /// Java bb2016 Stakes :34-35 `otherTeam.getRoster().isUndead()`: the roster the team carries,
+    /// which for a team decoded from a game's JSON (a FUMBBL replay) has an id no data file knows.
+    #[test]
+    fn stakes_reads_the_undead_flag_off_the_roster_the_team_carries() {
+        let game = make_game(Rules::Bb2016);
+        let mut team = make_team("away", vec![]);
+        team.roster_id = "fumbbl_roster_not_in_the_data_files".into();
+        team.roster = Some(Box::new(ffb_model::model::Roster {
+            id: team.roster_id.clone(),
+            positions: vec![ffb_model::model::RosterPosition {
+                id: "pos".into(), is_undead: true, ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        assert!(defender_is_undead(&game, &team, &dummy_player("d")));
     }
 
     #[test]

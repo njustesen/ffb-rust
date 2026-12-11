@@ -763,7 +763,8 @@ fn handle_raise_dead(
         }
     };
 
-    let zombie_position = match ffb_model::data::loader::find_roster(&necro_team.roster_id, game.rules)
+    // Java :237 `necroTeam.getRoster()`: the roster the team carries, else its data file.
+    let zombie_position = match crate::step::game::start::util_inducement_catalog::roster_of(game, &necro_team)
         .and_then(|roster| roster.raised_roster_position().cloned())
     {
         Some(pos) => pos,
@@ -1597,6 +1598,28 @@ mod tests {
         assert_eq!(game.team_away.players[0].position_id, "necromantic.zombie");
         assert_eq!(game.game_result.away.raised_dead, 1);
         assert!(events.iter().any(|e| matches!(e, GameEvent::PlayerAdded { team_id, .. } if team_id == "away")));
+    }
+
+    /// Java UtilServerInjury :237 / :274 `necroTeam.getRoster().getRaisedRosterPosition()`: the
+    /// roster the team carries, which for a team decoded from a game's JSON (a FUMBBL replay) has
+    /// an id no data file knows.
+    #[test]
+    fn handle_raise_dead_reads_the_roster_the_team_carries() {
+        use ffb_model::enums::PS_RIP;
+        let mut away = test_team("away", 0);
+        away.roster_id = "fumbbl_roster_not_in_the_data_files".into();
+        away.necromancer = true;
+        let mut roster = ffb_model::data::loader::find_roster("necromantic.lrb6", Rules::Bb2016)
+            .expect("necromantic roster");
+        roster.id = away.roster_id.clone();
+        away.roster = Some(Box::new(roster));
+        let mut game = Game::new(test_team("home", 0), away, Rules::Bb2016);
+        add_player(&mut game, "dead1", PS_RIP);
+
+        handle_injury_side_effects(&mut game, &make_rip_ir("dead1"));
+
+        assert_eq!(game.team_away.players.len(), 1, "the carried roster's zombie is raised");
+        assert_eq!(game.team_away.players[0].position_id, "necromantic.zombie");
     }
 
     /// Java handleRaiseDead reads `injuryContext().getPlayerState()`, the worse of the casualty and

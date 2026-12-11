@@ -87,7 +87,10 @@ impl InjuryMechanicTrait for InjuryMechanic {
     /// Order is Java's `HashMap` iteration order of the roster's position ids (declaration order
     /// within a bucket) -- see `java_hash_map_order`.
     fn raise_positions(&self, team: &Team, rules: Rules) -> Vec<RosterPosition> {
-        let roster = match ffb_model::data::loader::find_roster(&team.roster_id, rules) {
+        // Java `team.getRoster()`: the roster the team carries (a team decoded from a game's JSON,
+        // whose roster id no data file has), else the data file by id (an engine-built team).
+        let roster = match team.roster.as_deref().cloned()
+            .or_else(|| ffb_model::data::loader::find_roster(&team.roster_id, rules)) {
             Some(r) => r,
             None => return vec![],
         };
@@ -151,6 +154,35 @@ mod tests {
 
     fn bare_player() -> Player {
         Player::default()
+    }
+
+    /// Java bb2025 InjuryMechanic.raisePositions :68-73 reads `team.getRoster().getPositions()`:
+    /// the roster the team carries. A team decoded from a game's JSON (a FUMBBL replay) carries a
+    /// roster whose id no data file has (FUMBBL replay 1965906: an undead team raising a dead
+    /// player asked SELECT_POSITION in Java and raised nothing in Rust).
+    #[test]
+    fn raise_positions_come_from_the_roster_the_team_carries() {
+        let m = InjuryMechanic::new();
+        let mut team = empty_team(vec![]);
+        team.roster_id = "fumbbl_roster_not_in_the_data_files".into();
+        let position = |id: &str, keywords: &[&str]| RosterPosition {
+            id: id.into(),
+            keywords: keywords.iter().map(|k| k.to_string()).collect(),
+            player_type: PlayerType::Regular,
+            ..RosterPosition::default()
+        };
+        team.roster = Some(Box::new(ffb_model::model::Roster {
+            id: team.roster_id.clone(),
+            positions: vec![
+                position("zombie", &["Human", "Lineman", "Undead", "Zombie"]),
+                position("wight", &["Blitzer", "Undead"]),
+                position("skeleton", &["Human", "Lineman", "Skeleton", "Undead"]),
+            ],
+            ..ffb_model::model::Roster::default()
+        }));
+        let mut ids: Vec<String> = m.raise_positions(&team, Rules::Bb2025).into_iter().map(|p| p.id).collect();
+        ids.sort();
+        assert_eq!(ids, vec!["skeleton".to_string(), "zombie".to_string()]);
     }
 
     #[test]
