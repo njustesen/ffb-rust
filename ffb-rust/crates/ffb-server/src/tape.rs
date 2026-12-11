@@ -9,7 +9,8 @@
 //! - `commands.jsonl`: one line per client command a coach's session sent to the game,
 //!   `{"n": i, "home": bool, "hash": <state hash before>, "dice": <dice rolled before>, "cmd":
 //!   <the command's Java JSON>}`, and a last `{"end": true, "hash": .., "dice": ..}` line when
-//!   the game finishes;
+//!   the game finishes; a replay follower's line also carries `"shuffleSeed"`, the seed
+//!   `Collections.shuffle`'s stream is reset to before that command;
 //! - `dice.tape`: one `<sides> <value>` line per die the engine rolled, in call order.
 //!
 //! Recorded by the server (`FFB_TAPE_DIR=<folder>`: one sub-folder per game) in a game the Java
@@ -239,6 +240,13 @@ pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
             outcome.ended = true;
             break;
         }
+        // The Java follower reseeds Collections.shuffle's stream before every command (ReplayFollow
+        // seedShuffle, as TapeReplay); older tapes carry no seed.
+        if let Some(shuffle_seed) = entry["shuffleSeed"].as_i64() {
+            let mut gc = game_cache.lock().unwrap();
+            let driver = gc.get_game_state_by_id_mut(game_id).and_then(|g| g.driver.as_mut()).ok_or("no game")?;
+            seed_shuffle(&mut driver.game, shuffle_seed);
+        }
         if let Some(event) = entry["event"].as_str() {
             let mut gc = game_cache.lock().unwrap();
             let game = gc.get_game_state_by_id_mut(game_id).and_then(|g| g.get_game_mut()).ok_or("no game")?;
@@ -254,6 +262,13 @@ pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
         outcome.commands += 1;
     }
     Ok(outcome)
+}
+
+/// The shuffle stream reset as Java's TapeReplay.seedCollectionsShuffle (:216-222) and the
+/// follower's seedShuffle reset `Collections.r`: `new Random(seed ^ 0x5EEDC0113C7104L)`.
+pub fn seed_shuffle(game: &mut ffb_model::model::Game, seed: i64) {
+    game.collections_rng = ffb_model::model::game::CollectionsRng::new(
+        ffb_model::util::java_random::JavaRandom::new(seed ^ 0x5EED_C011_3C71_04));
 }
 
 /// A tape line that is no command (`{"event": ..}`, written by the Java replay follower).
@@ -284,6 +299,20 @@ mod tests {
         apply_event(&mut game, "timeoutPossible").unwrap();
         assert!(game.timeout_possible);
         assert!(apply_event(&mut game, "somethingElse").is_err());
+    }
+
+    /// TapeReplay.seedCollectionsShuffle (:216-222): a tape line's shuffle seed restarts the
+    /// stream at `new Random(seed ^ 0x5EEDC0113C7104L)`, whatever it had drawn before.
+    #[test]
+    fn a_shuffle_seed_restarts_the_shuffle_stream() {
+        let mut game = ffb_model::model::Game::new(ffb_model::model::team::Team::default(),
+            ffb_model::model::team::Team::default(), ffb_model::enums::Rules::Bb2025);
+        game.collections_rng.lock().next_int(1000);
+        seed_shuffle(&mut game, 1_000_266);
+        let mut fresh = ffb_model::util::java_random::JavaRandom::new(1_000_266 ^ 0x5EED_C011_3C71_04);
+        let drawn: Vec<i32> = (0..5).map(|_| game.collections_rng.lock().next_int(11)).collect();
+        let expected: Vec<i32> = (0..5).map(|_| fresh.next_int(11)).collect();
+        assert_eq!(drawn, expected);
     }
 
     /// A recording serves the wrapped stream unchanged and writes it; the tape serves it back.

@@ -158,6 +158,11 @@ public final class TapeReplay {
             if (end) {
                 return "OK " + dir + " " + commands + " commands, ended";
             }
+            // The follower reseeds the shuffle stream before every command (ReplayFollow
+            // seedShuffle; a shuffle-picked outcome chooses its seed); older tapes carry none.
+            if (entry.get("shuffleSeed") != null) {
+                seedCollectionsShuffle(entry.get("shuffleSeed").asLong());
+            }
             if (entry.get("event") != null) {
                 // Not a command: the turn timer ran out (ReplayFollow.timeoutPossible).
                 applyEvent(gameState, entry.get("event").asString());

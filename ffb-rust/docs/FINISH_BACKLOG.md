@@ -30,6 +30,18 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 20:30:** R6.1: follow40 **34,600 -> 35,970** (4 up, none down: 1963679
+1,162 -> 1,406 and 1965389 379 -> 1,163 to the final whistle, 1964896 131 -> 255 to the end of its
+conceded game, 1965266 347 -> 565), Java 40/40 and Rust 40/40 tapes. Rust bug 37 (StepPlayerLoss
+took the position's skills from starting_skills, empty for a JSON-decoded player; now the team
+roster's position). Follower: drift D10 (a self-hit Breathe Fire / Projectile Vomit injury names
+the user as attacker on the newer server); Getting Even keyword answers; concession request /
+confirm / deny; MVP nominations in report order; Throw a Rock's Collections.shuffle target found
+by trying shuffle seeds. **Tape format:** every follower line carries `shuffleSeed`, and both tape
+replayers (TapeReplay, ffb-server tape.rs) reseed the shuffle stream before that command, as the
+follower always did. **Next:** 1965025 Java NPE, 1965773 wizard, 1966096 (728 items), 1963990
+end turn (54 items).
+
 **Update 2026-12-11 20:00 (2):** R6.1: follow40 **33,907 -> 34,600** (1966030 142 -> 835, to the
 final whistle; 23 of 40 there), Java 40/40 and Rust 40/40 tapes. Follower: argue for all ejected
 players in one command (ClientCommandArgueTheCall(String[]) :32), the bribe from the bribing

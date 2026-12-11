@@ -166,6 +166,22 @@ final class ReplayFollow {
     /** The second round's retries for the decision at hand: candidate and its dice alternatives. */
     final StringBuilder retryLog = new StringBuilder();
 
+    /** The MVPs nominated so far, one per StepMvp dialog answered. */
+    final List<String> mvpNominated = new ArrayList<>();
+
+    /** Shuffle seeds tried for a shuffle-picked outcome (a 1-in-11 pick misses 64 seeds ~0.2%). */
+    static final int SHUFFLE_TRIES = 64;
+
+    /** Whether the replay's next syncs hold an outcome the engine picks by Collections.shuffle. */
+    boolean shuffledPickAhead(int from) {
+        for (int k = from; k < Math.min(from + 3, syncs.size()); k++) {
+            if (reportOf(syncs.get(k), "throwAtPlayer") != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** How many replay syncs ahead a die's value may show. */
     static final int LOOKAHEAD = 30;
 
@@ -234,6 +250,13 @@ final class ReplayFollow {
 
         Attempt(int r) {
             this.r = r;
+        }
+
+        /** The Collections.shuffle seed this run of a command starts from; null = the sync index. */
+        Long shuffleSeed;
+
+        long shuffleSeed() {
+            return shuffleSeed != null ? shuffleSeed : r;
         }
 
         Attempt(Attempt from) {
@@ -781,6 +804,15 @@ final class ReplayFollow {
                 return "END game finished at sync " + real.r + " of " + syncs.size();
             }
             List<Candidate> candidates = candidates(gameState.getGame(), real.r);
+            // The game menu's concession (StandardGameMenu :52): the playing coach asks, the server
+            // shows the confirm dialog (AbstractStep.handleConcedeGame :257-261). Tried last.
+            Game current = gameState.getGame();
+            if (current.isConcessionPossible() && current.getFinished() == null
+                    && !(current.getDialogParameter() instanceof com.fumbbl.ffb.dialog.DialogConcedeGameParameter)) {
+                candidates = new ArrayList<>(candidates);
+                candidates.add(new Candidate("concede", "concede", new com.fumbbl.ffb.net.commands.ClientCommandConcedeGame(
+                    com.fumbbl.ffb.ConcedeGameStatus.REQUESTED), current.isHomePlaying()));
+            }
             if (candidates.isEmpty()) {
                 dumpNext(real.r, 10);
                 return "NO_DECISION sync " + real.r + ": " + waiting(gameState);
@@ -845,6 +877,26 @@ final class ReplayFollow {
                     }
                 }
             }
+            // Shuffle round: a pick the engine makes with Collections.shuffle, not the dice (bb2025
+            // StepThrowARock :103-104 shuffles the targets and takes the first; 1964896). The replay
+            // shows only the outcome, so other shuffle seeds are tried; the tape carries the seed.
+            Long pickSeed = null;
+            if (pick == null && shuffledPickAhead(real.r)) {
+                for (Candidate c : candidates) {
+                    for (long s = 1; s <= SHUFFLE_TRIES && pick == null; s++) {
+                        Attempt probe = new Attempt(real);
+                        probe.shuffleSeed = real.r + s * 1_000_003L;
+                        run(copy(gameState), probe, c);
+                        if (probe.stop == null && probe.r > real.r) {
+                            pick = c;
+                            pickSeed = probe.shuffleSeed;
+                        }
+                    }
+                    if (pick != null) {
+                        break;
+                    }
+                }
+            }
             // Third round: a command whose syncs are part of the replay's (the rest is the next
             // command's); the candidate leaving the least.
             boolean partial = false;
@@ -874,6 +926,7 @@ final class ReplayFollow {
             Attempt next = new Attempt(real);
             next.allowPartial = partial;
             next.forced.putAll(pickForced);
+            next.shuffleSeed = pickSeed;
             next.record = true;
             real = next;
             String hashBefore = com.fumbbl.ffb.ai.parity.ParityRunner.stateHash(gameState.getGame());
@@ -890,6 +943,9 @@ final class ReplayFollow {
                         line.add("event", pick.event);
                     }
                     line.add("dice", diceBefore);
+                    // every run of a command reseeds the shuffle stream (seedShuffle): the tape
+                    // replays reseed it the same way before this command
+                    line.add("shuffleSeed", next.shuffleSeed());
                     line.add("hash", hashBefore);
                     line.add("home", pick.home);
                     line.add("n", tapeCommands.size());
@@ -923,6 +979,9 @@ final class ReplayFollow {
             }
             decisions++;
             chosen.merge(pick.kind, 1, Integer::sum);
+            if (pick.label.startsWith("nominate MVP ")) {
+                mvpNominated.add(pick.label.substring("nominate MVP ".length()));
+            }
             if (real.stop == null && real.r == before && !chainPush && !carryRest) {
                 return "NO_PROGRESS sync " + real.r + " after " + pick.label;
             }
@@ -1041,7 +1100,7 @@ final class ReplayFollow {
     }
 
     private void run(GameState gs, Attempt attempt, Candidate c) {
-        seedShuffle(attempt.r);
+        seedShuffle(attempt.shuffleSeed());
         attempt.gs = gs;
         server.getFortuna().setDelegate(attempt);
         HeadlessFantasyFootballServer.SYNC_LISTENER = attempt::onSync;
@@ -1784,10 +1843,23 @@ final class ReplayFollow {
                         }
                         JsonValue ids = rep.asObject().get(homeTeam ? "playerIdsHome" : "playerIdsAway");
                         if (ids != null && ids.isArray()) {
+                            // One dialog per MVP, the report in draw order (StepMvp :121-129,
+                            // :187-199): the winners not nominated yet, the next one first
+                            // (1964896: two away MVPs after a concession).
+                            List<String> left = new ArrayList<>();
                             for (JsonValue id : ids.asArray()) {
-                                Player<?> mvp = id.isString() ? game.getPlayerById(id.asString()) : null;
+                                if (id.isString()) {
+                                    left.add(id.asString());
+                                }
+                            }
+                            for (String done : mvpNominated) {
+                                left.remove(done);
+                            }
+                            int at = 0;
+                            for (String id : left) {
+                                Player<?> mvp = game.getPlayerById(id);
                                 if (mvp != null) {
-                                    out.add(0, new Candidate("playerChoice", "nominate MVP " + mvp.getId(),
+                                    out.add(at++, new Candidate("playerChoice", "nominate MVP " + mvp.getId(),
                                         new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(),
                                             new Player<?>[]{mvp}), homeTeam));
                                 }
@@ -1847,6 +1919,33 @@ final class ReplayFollow {
                 for (boolean home : sides) {
                     out.add(new Candidate("wizard", "wizard " + spell.getName() + " " + target,
                         new com.fumbbl.ffb.net.commands.ClientCommandWizardSpell(spell, home ? target : target.transform()), home));
+                }
+            }
+            return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogConcedeGameParameter) {
+            // DialogGameConcessionHandler :41-43: the coach confirms or takes back the concession
+            // (AbstractStep.handleConcedeGame :263-273).
+            for (boolean home : sides) {
+                out.add(new Candidate("concede", "concede confirmed", new com.fumbbl.ffb.net.commands.ClientCommandConcedeGame(
+                    com.fumbbl.ffb.ConcedeGameStatus.CONFIRMED), home));
+                out.add(new Candidate("concede", "concede denied", new com.fumbbl.ffb.net.commands.ClientCommandConcedeGame(
+                    com.fumbbl.ffb.ConcedeGameStatus.DENIED), home));
+            }
+            return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogSelectKeywordParameter) {
+            // DialogSelectKeywordHandler :54 -> ClientCommunication.sendKeywordSelection :502-503:
+            // CLIENT_KEYWORD_SELECTION with the player and the keywords picked (Getting Even names
+            // one; 1964896, 1965266).
+            com.fumbbl.ffb.dialog.DialogSelectKeywordParameter p = (com.fumbbl.ffb.dialog.DialogSelectKeywordParameter) dialog;
+            for (boolean home : sides) {
+                if (p.getKeywords() != null) {
+                    for (com.fumbbl.ffb.model.Keyword keyword : p.getKeywords()) {
+                        out.add(new Candidate("keyword", "keyword " + keyword.getName(),
+                            new com.fumbbl.ffb.net.commands.ClientCommandKeywordSelection(p.getPlayerId(),
+                                java.util.Collections.singletonList(keyword)), home));
+                    }
                 }
             }
             return;
@@ -2269,7 +2368,7 @@ final class ReplayFollow {
                 JsonArray reports = new JsonArray();
                 for (JsonValue rep : v.asObject().get("reports").asArray()) {
                     if (!notStalledAfterAll(rep)) {
-                        reports.add(rep.isObject() ? sortedModifiers(mascotFallbackAsTeamReRoll(rep.asObject())) : rep);
+                        reports.add(rep.isObject() ? sortedModifiers(selfBreatheFireWithoutAttacker(mascotFallbackAsTeamReRoll(rep.asObject()))) : rep);
                     }
                 }
                 content |= !reports.isEmpty();
@@ -2304,6 +2403,25 @@ final class ReplayFollow {
             && "Mascot TRR".equals(rep.getString("reRollSource", ""))) {
             JsonObject copy = new JsonObject(rep);
             copy.set("reRollSource", "Team ReRoll");
+            return copy;
+        }
+        return rep;
+    }
+
+    /**
+     * Known drift D10: a Breathe Fire or Projectile Vomit that hits the player using it (a roll of
+     * 1). This engine's injury report has no attacker; the newer FUMBBL server names that player
+     * as the attacker of his own injury (1963679 sync 2767, 1965389 sync 941). Compared without the
+     * attacker on both sides when it is the defender.
+     */
+    static JsonObject selfBreatheFireWithoutAttacker(JsonObject rep) {
+        String injuryType = rep.getString("injuryType", "");
+        if ("injury".equals(rep.getString("reportId", ""))
+            && ("breatheFire".equals(injuryType) || "projectileVomit".equals(injuryType))
+            && rep.get("attackerId") != null && rep.get("attackerId").isString()
+            && rep.getString("attackerId", "").equals(rep.getString("defenderId", null))) {
+            JsonObject copy = new JsonObject(rep);
+            copy.set("attackerId", JsonValue.NULL);
             return copy;
         }
         return rep;
