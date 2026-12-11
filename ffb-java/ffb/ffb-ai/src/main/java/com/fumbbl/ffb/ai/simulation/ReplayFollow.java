@@ -1844,6 +1844,19 @@ final class ReplayFollow {
                     new com.fumbbl.ffb.net.commands.ClientCommandUseApothecary(p.getPlayerId(), false, types.get(0), p.getSeriousInjury()), home));
             }
         }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogApothecaryChoiceParameter) {
+            // The two answers as the client sends them (DialogApothecaryChoiceHandler :46-54);
+            // bb2025 StepApothecary :134-142 keeps the one chosen.
+            com.fumbbl.ffb.dialog.DialogApothecaryChoiceParameter p = (com.fumbbl.ffb.dialog.DialogApothecaryChoiceParameter) dialog;
+            for (boolean home : sides) {
+                out.add(new Candidate("apothecary", "keep old injury",
+                    new com.fumbbl.ffb.net.commands.ClientCommandApothecaryChoice(p.getPlayerId(),
+                        p.getPlayerStateOld(), p.getSeriousInjuryOld(), p.getPlayerStateOld()), home));
+                out.add(new Candidate("apothecary", "take new injury",
+                    new com.fumbbl.ffb.net.commands.ClientCommandApothecaryChoice(p.getPlayerId(),
+                        p.getPlayerStateNew(), p.getSeriousInjuryNew(), p.getPlayerStateOld()), home));
+            }
+        }
     }
 
     /**

@@ -560,7 +560,12 @@ def main():
                 pygame.draw.line(screen, colour, (ax + (bx - ax) * i / n, ay + (by - ay) * i / n),
                                  (ax + (bx - ax) * (i + 1) / n, ay + (by - ay) * (i + 1) / n), 2)
 
-        def plot(px0, title, pts, ymax, ticks, tick_label, dot_label, target=None):
+        # the run in progress (follow40.log), shown as a hollow dot at now until it is saved green
+        live = data.get("follow", {})
+        live_whistle = sum(1 for v in live.values() if v[2]) if live else None
+        live_dec = sum(v[0] for v in live.values()) if live else None
+
+        def plot(px0, title, pts, ymax, ticks, tick_label, dot_label, target=None, pending=None):
             """One series as a step line (the value holds until the next green re-follow), the
             work periods shaded behind it, a value on each dot (skipped where it would overlap the
             previous one; the last is always shown), recessive grid, day ticks."""
@@ -625,13 +630,22 @@ def main():
             for t, v in pts:
                 pygame.draw.circle(screen, PANEL, (px(t), py(v)), 6)
                 pygame.draw.circle(screen, GREEN, (px(t), py(v)), 4)
+            if pending is not None and pending != pts[-1][1]:
+                # hollow: the run in progress, not yet saved green
+                pygame.draw.circle(screen, PANEL, (px(now), py(pending)), 7)
+                pygame.draw.circle(screen, GREEN, (px(now), py(pending)), 5, width=2)
+                # under the step line at now: the line runs above it, the projection rises away
+                lab = small.render(f"{dot_label(pending)} running", True, TEXT)
+                yb = max(py(pending), py(pts[-1][1])) + 5
+                screen.blit(lab, (min(px(now) - lab.get_width() / 2, gx + gw - lab.get_width()), yb))
 
         plot(20, f"Replays to the final whistle (of {REPLAYS})", data.get("whistle", []), REPLAYS,
-             (0, 10, 20, 30, 40), str, str, target=REPLAYS)
+             (0, 10, 20, 30, 40), str, str, target=REPLAYS, pending=live_whistle)
         top_dec = max([v for _, v in dpts] + [d_target, 1])
         dmax = max(10000, -(-int(top_dec * 1.1) // 10000) * 10000)
         plot(40 + bw3, "Decisions followed (green runs)", dpts, dmax, range(0, dmax + 1, 10000),
-             lambda v: f"{v // 1000}k" if v else "0", lambda v: f"{v / 1000:.1f}k", target=d_target or None)
+             lambda v: f"{v // 1000}k" if v else "0", lambda v: f"{v / 1000:.1f}k", target=d_target or None,
+             pending=live_dec)
         # legend for the shading and the projection: under the first plot's title
         lx, lyy = 20 + 14 + 34, ly + 40
         pygame.draw.rect(screen, PANEL, (lx - 4, lyy - 2, 230, 20), border_radius=4)

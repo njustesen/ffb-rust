@@ -30,6 +30,15 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 17:45:** R6.1: follow40 **29,867 decisions** (3 up, none down), **17 replays
+to the final whistle**, Java 40/40 and Rust 40/40 tapes, workspace green, smoke 11/11. Follower
+answers the apothecary choice dialog (DialogApothecaryChoiceHandler :46-54); **Rust bug 34:** the
+apothecary commands and steps used Rust variant names for the serious injury where Java writes and
+reads `getName()` ("Seriously Hurt (MNG)", SeriousInjuryFactory.forName :20-27; `c0ddab373`).
+1965838 337 -> 1,219 (final whistle), 1965452 920 -> 1,124, 1965086 934 -> 1,088. **Next:**
+`rank_stops.py follow40.log` -- 1963805 (Charge kick-off scatter die), 1964896 (Throw a Rock
+armour), 1965025 (Java NPE on a move in DUMP_OFF), 1966030 argue the call; then R6.1f.
+
 **Update 2026-12-11 07:45 (end of the night window):** R6.1: follow40 **28,627 decisions** (8 up,
 none down), **15 replays to the final whistle**, Java 40/40 and Rust 40/40 tapes. Committed the
 05:45 list below plus: Leap switched off again before moving (1966030, 1964498 had dropped while
