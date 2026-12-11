@@ -190,6 +190,10 @@ final class ReplayFollow {
         dieFields("rollThrowInDirection", "directionRoll", "rolls");
         dieFields("rollMasterChef", "masterChefRoll");
         dieFields("throwCoin", "coin");
+        // the end-of-game fan rolls, home then away (StepDedicatedFans mixed :69-70); unmapped
+        // they took dedicatedFansModifierHome as the home die (1965086). Not claimed: kick-off
+        // events report rollHome / rollAway from their own bare rolls.
+        DIE_FIELDS.put("StepDedicatedFans.start", new java.util.HashSet<>(java.util.Arrays.asList("rollHome", "rollAway")));
     }
 
     private static void dieFields(String method, String... fields) {
@@ -1684,8 +1688,21 @@ final class ReplayFollow {
             }
             // The complement too: Charge deactivates the players NOT chosen (state 1 in the next
             // sync), so the chosen ones are the dialog's players the sync does not name (1964114).
+            // When every offered player is chosen the sync names none of them and deactivates only
+            // the team's others (StepApplyKickoffResult :714-723; 1963805 sync 1098).
+            boolean deactivatesOthers = false;
+            if (p.getPlayerIds() != null) {
+                List<String> offered = java.util.Arrays.asList(p.getPlayerIds());
+                for (ModelChange change : syncs.get(real.r).getModelChanges().getChanges()) {
+                    Player<?> pl = game.getPlayerById(change.getKey());
+                    if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_PLAYER_STATE && pl != null
+                        && pl.getTeam() != null && pl.getTeam().getId().equals(p.getTeamId()) && !offered.contains(pl.getId())) {
+                        deactivatesOthers = true;
+                    }
+                }
+            }
             List<Player<?>> unnamed = new ArrayList<>();
-            if (p.getPlayerIds() != null && !named.isEmpty()) {
+            if (p.getPlayerIds() != null && (!named.isEmpty() || deactivatesOthers)) {
                 for (String id : p.getPlayerIds()) {
                     Player<?> pl = id != null ? game.getPlayerById(id) : null;
                     if (pl != null && !named.contains(pl)) {
@@ -1956,6 +1973,21 @@ final class ReplayFollow {
         // the coordinate rule above finds nothing (1887698 sync 405). The pushed player is the
         // occupant of the square the push comes from (PushbackLogicModule.findPushback).
         if (game.getFieldModel().getPushbackSquares() != null) {
+            // The chosen square: StepPushback re-adds it selected and locked (bb2025 StepPushback
+            // :137-145), so the next sync names it; it goes first. A chain push into a Stand Firm
+            // player moves nobody, and the first square in field order matched partly instead
+            // (1963805 sync 2001: (13,4) taken for (12,3)).
+            FieldCoordinate chosenSquare = null;
+            for (ModelChange change : syncs.get(real.r).getModelChanges().getChanges()) {
+                if (change.getChangeId() == ModelChangeId.FIELD_MODEL_ADD_PUSHBACK_SQUARE
+                    && change.getValue() instanceof com.fumbbl.ffb.PushbackSquare) {
+                    com.fumbbl.ffb.PushbackSquare added = (com.fumbbl.ffb.PushbackSquare) change.getValue();
+                    if (added.isSelected() && added.isLocked()) {
+                        chosenSquare = added.getCoordinate();
+                    }
+                }
+            }
+            int firstSquare = out.size();
             for (com.fumbbl.ffb.PushbackSquare square : game.getFieldModel().getPushbackSquares()) {
                 if (square.isLocked() || square.getCoordinate() == null) {
                     continue;
@@ -1967,9 +1999,14 @@ final class ReplayFollow {
                 }
                 FieldCoordinate c = square.getCoordinate();
                 boolean side = square.isHomeChoice();
-                out.add(new Candidate("pushback", "push " + pushed.getId() + " to " + c + " (square)",
+                Candidate cand = new Candidate("pushback", "push " + pushed.getId() + " to " + c + " (square)",
                     new com.fumbbl.ffb.net.commands.ClientCommandPushback(
-                        new com.fumbbl.ffb.Pushback(pushed.getId(), side ? c : c.transform())), side));
+                        new com.fumbbl.ffb.Pushback(pushed.getId(), side ? c : c.transform())), side);
+                if (c.equals(chosenSquare)) {
+                    out.add(firstSquare, cand);
+                } else {
+                    out.add(cand);
+                }
             }
         }
         // A block: the coming syncs name the defender (gameSetDefenderId carries him in its key;

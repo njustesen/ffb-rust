@@ -30,6 +30,26 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 19:00:** R6.1: follower answers the Charge player choice (complement
+candidate when the next sync deactivates others), takes the locked pushback square first, maps
+the end-of-game fan rolls; 1963805 479 -> 1,075, 1965516 550 -> 1,112, 1965086 to the final
+whistle. Two Rust tape divergences fixed, tests red then green: **bug 35** bb2025/bb2020
+StepInitBlocking ended the turn itself on a Putrid Regurgitation / Maximum Carnage / publish-
+defender re-block with no defender, copying ParityRunner's UNHANDLED_STEP answer; Java waits
+(:186-243), so a tape's deselect (1963805 cmd 816) ended the half in Rust. Now `cont()` with the
+new `AgentPrompt::ReBlockTarget`, answered `EndTurn` by the three agents (ParityRunner :1279-1281)
+and dialog-less on the server; bb2020 InitBlocking also gained Java's CLIENT_BLOCK flags and
+CLIENT_ACTING_PLAYER arms (:129-170). **Bug 36** UtilServerPlayerMove's jump rush read the bare
+`has_acted` flag where Java's hasActed() is computed (ActingPlayer :461-464; 1965516 cmd 1060).
+A first theory (StepEndBlocking keeps CONTINUE) was wrong and is refuted: executeStep sets
+NEXT_STEP at :211; the StepEndBlocking tests now assert that. Gate: follow40 **29,867 -> 31,131
+decisions** (4 up, none down; 1963805 479 -> 1,075, 1965516 550 -> 1,112, 1965328 185 -> 290,
+1965086 to the final whistle), Java 40/40 and Rust 40/40 tapes, workspace green, smoke 11/11,
+the two re-block star cells 10/10 each (Bilerot bb2025 black_orc v renegades, Scyla bb2020
+skaven v chaos_chaostroll). **Next:** `rank_stops.py follow40.log`: 1963805 (blitz move took the
+replay's foulAppearanceRoll), 1964896 Throw a Rock, 1965025 Java NPE, 1966030 argue the call;
+then R6.1f.
+
 **Update 2026-12-11 17:45:** R6.1: follow40 **29,867 decisions** (3 up, none down), **17 replays
 to the final whistle**, Java 40/40 and Rust 40/40 tapes, workspace green, smoke 11/11. Follower
 answers the apothecary choice dialog (DialogApothecaryChoiceHandler :46-54); **Rust bug 34:** the
@@ -2946,7 +2966,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     the first kick-off: `startOfGame` + the replay's pregame syncs applied model-level (§O), the
     edition's kick-off sequence pushed. Gate: on the 10 replays the follower's game equals the
     replay's state at that sync (canonical JSON), and `init.json` loads in Rust.
-  - [~] **R6.1c + R6.1d, worked together (12-09 evening):** `simulation/ReplayFollow` (with
+  - [~] **R6.1c Dice and decisions from the replay (N2; R6.1d worked with it since 12-09).** `simulation/ReplayFollow` (with
     `ReplayFollower --follow`). Design as built: Java syncs once per step and so did FUMBBL, so
     the replay's syncs are compared with the engine's -- per command, as a multiset of model
     changes and reports over the smallest run of replay syncs that matches (the newer server moves
@@ -2982,7 +3002,7 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     1887699 280 (a 1-die block where the replay rolls 2 -- the follower's block strength or an
     earlier drift); 1897800 993 move; 1875891 1094 stand-up select (bb2020); 1892282 750 (a loaded
     setup ends its tape at 2 commands). Rust's resume of the SD-002 / SD-003 fields is unchecked.
-  - [~] **R6.1e started (12-09 evening).** The follower writes its tape (commands.jsonl,
+  - [~] **R6.1e Tape parity, Java and Rust (N4; started 12-09).** The follower writes its tape (commands.jsonl,
     dice.tape, end state) for the followed part; Java's TapeReplay replays all six April tapes to
     the end, `tape_replay` (Rust) is the parity check. Rust differences found and fixed (tests
     from the Java): the server deadlock on StepEndTurn's FUMBBL update (after_engine_command
@@ -3059,15 +3079,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     either coach (:102-110), a Dump-Off thrower's coach included `bdcdb6b00`; Rust 40/40 again.
     Open: 1964114 stops at a Steady Footing where Java and the replay show the same items but a
     stale carry leaves one over (print the carry in the stop message first).
-  - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
-    per-source queue (DiceRoller method + step -> report kind + field; the learned table of
-    `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or a named
-    stop; the fidelity check compares Java's reports with the replay's per sync.
-  - [ ] **R6.1d Decisions from the replay (N2 decisions).** The follower agent answers each
-    prompt by looking ahead (the parser's ~20 inference records), writes the tapes for the
-    followed prefix. Gate: at least 1 of the 10 followed to the final whistle, every other with
-    a named stopping cause.
-  - [ ] **R6.1e Parity on the 10 (N4)**, then **R6.1f 100 and a `replay` suite (N5)**.
+    The original specs of R6.1c-e, now worked in the two entries above: *dice* -- the Fortuna
+    delegate serves each die from a per-source queue (DiceRoller method + step -> report kind +
+    field; `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or
+    a named stop; *decisions* -- the follower answers each prompt by looking ahead and writes the
+    tapes for the followed prefix (gate: at least 1 of the 10 to the final whistle, every other
+    with a named stopping cause); *parity* on the followed replays (N4).
+  - [ ] **R6.1f 100 replays and a `replay` suite (N5).**
 
 ## R7 — Unit tests
 

@@ -208,14 +208,22 @@ def read_work_periods():
 
 
 def read_tapes():
-    """(replayed, diverged) tape checks in the running re-follow: Java and Rust, one line each."""
+    """Tape checks of the last re-follow, per engine: {"java": (ok, bad), "rust": (ok, bad)}.
+    tapes40.log has a '=== java' section, then '=== rust'."""
+    out = {"java": [0, 0], "rust": [0, 0]}
     try:
         text = TAPES_LOG.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return 0, 0
-    ok = sum(1 for l in text.splitlines() if l.startswith("OK ") and "commands" in l)
-    bad = sum(1 for l in text.splitlines() if l.startswith("DIVERGED"))
-    return ok, bad
+        return {k: tuple(v) for k, v in out.items()}
+    side = "java"
+    for l in text.splitlines():
+        if l.startswith("=== "):
+            side = "rust" if "rust" in l else "java"
+        elif l.startswith("OK ") and "commands" in l:
+            out[side][0] += 1
+        elif l.startswith("DIVERGED"):
+            out[side][1] += 1
+    return {k: tuple(v) for k, v in out.items()}
 
 
 def file_mtime(path):
@@ -489,7 +497,9 @@ def main():
                 fh = max(2, int(ch * share))
                 pygame.draw.rect(screen, GREEN if end else AMBER,
                                  (cx, y + 22 + ch - fh, max(2, int(cw) - 2), fh), border_radius=2)
-        tapes_ok, tapes_bad = data.get("tapes", (0, 0))
+        tapes = data.get("tapes", {"java": (0, 0), "rust": (0, 0)})
+        tapes_ok = tapes["java"][0] + tapes["rust"][0]
+        tapes_bad = tapes["java"][1] + tapes["rust"][1]
         refollowing = live and (len(live) < REPLAYS or tapes_ok + tapes_bad < 2 * REPLAYS) \
             and now - data.get("follow_mtime", 0) < 900
         up = sum(1 for r, v in live.items() if r in base and v[0] > base[r][0])
@@ -500,7 +510,12 @@ def main():
         else:
             t = f"last run: {l_dec:,} decisions, {up} up, {down} down"
         screen.blit(font.render(fit(font, t, w), True, RED if down else TEXT), (x, y + 62))
-        t = f"tapes replayed by Java and Rust: {tapes_ok}/{2 * REPLAYS}" + (f", {tapes_bad} diverged" if tapes_bad else "")
+        # each engine replays the 40 tapes; a tape that does not match is an engine bug to fix
+        parts = []
+        for eng, name in (("java", "Java"), ("rust", "Rust")):
+            ok, bad = tapes[eng]
+            parts.append(f"{name} {ok}/{REPLAYS} match" + (f" ({bad} differ: bugs to fix)" if bad else ""))
+        t = "tapes: " + ", ".join(parts)
         screen.blit(font.render(fit(font, t, w), True, RED if tapes_bad else DIM), (x, y + 84))
 
         # certification
@@ -631,13 +646,17 @@ def main():
                 pygame.draw.circle(screen, PANEL, (px(t), py(v)), 6)
                 pygame.draw.circle(screen, GREEN, (px(t), py(v)), 4)
             if pending is not None and pending != pts[-1][1]:
-                # hollow: the run in progress, not yet saved green
+                # hollow: the last re-follow, not saved green -- still running, or finished with a
+                # tape diverged or a replay down (amber then)
+                colour = GREEN if refollowing else AMBER
                 pygame.draw.circle(screen, PANEL, (px(now), py(pending)), 7)
-                pygame.draw.circle(screen, GREEN, (px(now), py(pending)), 5, width=2)
+                pygame.draw.circle(screen, colour, (px(now), py(pending)), 5, width=2)
                 # under the step line at now: the line runs above it, the projection rises away
-                lab = small.render(f"{dot_label(pending)} running", True, TEXT)
+                # finished but not green: the value alone, in amber; the note under the plots says why
+                lab = small.render(f"{dot_label(pending)} running" if refollowing else dot_label(pending),
+                                   True, TEXT if refollowing else AMBER)
                 yb = max(py(pending), py(pts[-1][1])) + 5
-                screen.blit(lab, (min(px(now) - lab.get_width() / 2, gx + gw - lab.get_width()), yb))
+                screen.blit(lab, (min(px(now) + 8, gx + gw - lab.get_width()), yb))
 
         plot(20, f"Replays to the final whistle (of {REPLAYS})", data.get("whistle", []), REPLAYS,
              (0, 10, 20, 30, 40), str, str, target=REPLAYS, pending=live_whistle)
@@ -646,6 +665,11 @@ def main():
         plot(40 + bw3, "Decisions followed (green runs)", dpts, dmax, range(0, dmax + 1, 10000),
              lambda v: f"{v // 1000}k" if v else "0", lambda v: f"{v / 1000:.1f}k", target=d_target or None,
              pending=live_dec)
+        # what "not counted" means, under the plots' row when a finished run was not saved
+        if not refollowing and live and (tapes_bad or down):
+            why = (f"{tapes_bad} tape(s) differ" if tapes_bad else f"{down} replay(s) shorter")
+            note = small.render(f"Amber ring: the last run, not counted until it is green ({why}).", True, AMBER)
+            screen.blit(note, (20, H - 18))
         # legend for the shading and the projection: under the first plot's title
         lx, lyy = 20 + 14 + 34, ly + 40
         pygame.draw.rect(screen, PANEL, (lx - 4, lyy - 2, 230, 20), border_radius=4)
