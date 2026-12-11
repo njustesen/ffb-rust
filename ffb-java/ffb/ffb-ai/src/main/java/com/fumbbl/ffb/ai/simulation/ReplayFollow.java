@@ -1307,6 +1307,16 @@ final class ReplayFollow {
     }
 
     /**
+     * The same without the whistle: the newer server's timer sync sometimes carries no sound
+     * (1964635 sync 2788; 1964763 sync 209 has it). The sound is output only; the tape event is
+     * the same.
+     */
+    static void timeoutPossibleSilent(GameState gs) {
+        gs.getGame().setTimeoutPossible(true);
+        com.fumbbl.ffb.server.util.UtilServerGame.syncGameModel(gs, null, null, null);
+    }
+
+    /**
      * CLIENT_TEAM_SETUP_LOAD (StepSetup, every edition: {@code UtilServerSetup.loadTeamSetup} then
      * SKIP_STEP, and GameState.executeStep syncs the step): the setup comes from the server's
      * database, which the headless server does not have, so it is the setup the replay shows,
@@ -1330,6 +1340,8 @@ final class ReplayFollow {
                     // the turn timer ran out (1964763 sync 209): the clock, not a coach
                     out.add(new Candidate("timer", "turn time out", game.isHomePlaying(),
                         ReplayFollow::timeoutPossible, EVENT_TIMEOUT_POSSIBLE));
+                    out.add(new Candidate("timer", "turn time out (no whistle)", game.isHomePlaying(),
+                        ReplayFollow::timeoutPossibleSilent, EVENT_TIMEOUT_POSSIBLE));
                     return out;
                 }
             }
@@ -1497,6 +1509,21 @@ final class ReplayFollow {
                 for (int i = 0; i < 3; i++) {
                     out.add(new Candidate("blockReRoll", "block re-roll Pro die " + i,
                         new com.fumbbl.ffb.net.commands.ClientCommandUseProReRollForBlock(i), home));
+                }
+                // :137-144: a single-die re-roll skill (Unstoppable Momentum, 1964635) names its
+                // die and its source, SINGLE_BLOCK_DIE
+                Player<?> blocker = game.getActingPlayer().getPlayer();
+                if (blocker != null) {
+                    for (com.fumbbl.ffb.model.skill.Skill skill : blocker.getSkills()) {
+                        com.fumbbl.ffb.ReRollSource single = skill.getRerollSource(com.fumbbl.ffb.ReRolledActions.SINGLE_BLOCK_DIE);
+                        if (single == null) {
+                            continue;
+                        }
+                        for (int i = 0; i < 3; i++) {
+                            out.add(new Candidate("blockReRoll", "block re-roll " + skill.getName() + " die " + i,
+                                new com.fumbbl.ffb.net.commands.ClientCommandUseSingleBlockDieReRoll(i, single), home));
+                        }
+                    }
                 }
                 out.add(new Candidate("blockReRoll", "block re-roll Brawler (command)",
                     new com.fumbbl.ffb.net.commands.ClientCommandUseBrawler(game.getDefenderId()), home));
@@ -1829,6 +1856,7 @@ final class ReplayFollow {
         ServerCommandModelSync next = syncs.get(r);
         String selected = null;
         com.fumbbl.ffb.PlayerAction selectedAction = null;
+        boolean leaping = false;
         for (ModelChange change : next.getModelChanges().getChanges()) {
             if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_PLAYER_ID && change.getValue() != null) {
                 selected = (String) change.getValue();
@@ -1836,11 +1864,34 @@ final class ReplayFollow {
             if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_PLAYER_ACTION && change.getValue() != null) {
                 selectedAction = (com.fumbbl.ffb.PlayerAction) change.getValue();
             }
+            if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_JUMPING && Boolean.TRUE.equals(change.getValue())) {
+                leaping = true;
+            }
         }
         if (selected != null && selectedAction != null) {
             for (boolean side : new boolean[]{home, !home}) {
-                out.add(new Candidate("select", "select " + selected + " " + selectedAction.getName(),
-                    new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(selected, selectedAction, false), side));
+                out.add(new Candidate("select", "select " + selected + " " + selectedAction.getName() + (leaping ? " leaping" : ""),
+                    new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(selected, selectedAction, leaping), side));
+            }
+        }
+        if (selected == null && leaping && game.getActingPlayer().getPlayerId() != null) {
+            // The coach switches Leap on for the player already acting: the client sends the
+            // acting player again with leaping set (1964635, file sync 1251).
+            out.add(new Candidate("select", "leap " + game.getActingPlayer().getPlayerId(),
+                new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(game.getActingPlayer().getPlayerId(),
+                    game.getActingPlayer().getPlayerAction(), true), home));
+        }
+        if (selected == null && game.getActingPlayer().getPlayerId() != null && game.getActingPlayer().isJumping()) {
+            for (ModelChange change : next.getModelChanges().getChanges()) {
+                if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_JUMPING && Boolean.FALSE.equals(change.getValue())) {
+                    // ... and off again before moving: the acting player re-sent with leaping unset
+                    // and the plain move squares back (1966030 sync 123). A failed or finished
+                    // leap unsets it in the engine, with a roll; this sync has none.
+                    out.add(new Candidate("select", "no leap " + game.getActingPlayer().getPlayerId(),
+                        new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(game.getActingPlayer().getPlayerId(),
+                            game.getActingPlayer().getPlayerAction(), false), home));
+                    break;
+                }
             }
         }
         String acting = game.getActingPlayer().getPlayerId();

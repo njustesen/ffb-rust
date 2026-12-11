@@ -30,6 +30,30 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 07:45 (end of the night window):** R6.1: follow40 **28,627 decisions** (8 up,
+none down), **15 replays to the final whistle**, Java 40/40 and Rust 40/40 tapes. Committed the
+05:45 list below plus: Leap switched off again before moving (1966030, 1964498 had dropped while
+only "on" existed), and **Rust bug 33:** BLITZ_MOVE re-sent with Leap after the blitz target was
+decoded as a plain MOVE activation (Java bb2025 StepInitSelecting :113-140, `fcf94f2c4`). Smoke
+11/11, workspace green. **Next:** `rank_stops.py follow40.log` -- 1963805 (Charge kick-off scatter
+die d8 not served), 1964896 (Throw a Rock armour), 1965025 (Java NPE on a move in DUMP_OFF),
+1965452 / 1965838 apothecary "no sync" pushes, 1966030 argue the call; then R6.1f.
+
+**Update 2026-12-11 05:45:** R6.1: follow40 **25,019 decisions** at the last green re-follow (12
+replays to the final whistle), Java 40/40 and Rust 40/40 tapes. Since 00:45: follower probes
+cloned the InjuryTypeServer instead of sharing it (a probe's armour roll stood in the real game,
+`3f9d47cd5`); drift D9 (Pass Block's actingPlayerSetOldPlayerState); a **tape event line**
+`{"event":"timeoutPossible"}` for the turn timer running out (ServerGameTimeTask :25-30; 24
+expiries in 10 of the 40 replays; Java TapeReplay.applyEvent + Rust `tape::apply_event`,
+`ec57a8858`); Weather Mage answers; Ball & Chain as one click on an offered square; **Rust bug 32:**
+Ball & Chain never marked its scatter square as a move square (Java mixed StepMoveBallAndChain :190,
+`4d940ed4c`). Uncommitted, re-follow running: Unstoppable Momentum single-die block re-roll
+(bb2025 StepBlockRoll :137-144), Leap switched on for the acting player (clientActingPlayer with
+leaping), the timer sync without its whistle -- these take 1964635 from 64 decisions to the final
+whistle (1,324, both tapes OK). **Next:** commit when the re-follow is green (none down); then
+`rank_stops.py follow40.log` (1963805 Charge scatter die, 1964896 Throw a Rock armour, 1965025
+Java NPE in DUMP_OFF, apothecary "no sync" pushes); then R6.1f.
+
 **Update 2026-12-11 00:45:** R6.1: follow40 **22,362 decisions** (7 replays to the final
 whistle), Java 40/40 and Rust 40/40 tapes. Rust fixes 12-10/11: option defaults (stalling),
 Secure the Ball deselect, Dump-Off deselect, interceptor choice from either coach (`f2702bff7`,
