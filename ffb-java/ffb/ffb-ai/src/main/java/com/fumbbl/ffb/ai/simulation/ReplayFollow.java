@@ -233,6 +233,7 @@ final class ReplayFollow {
             this.r = from.r;
             this.used.addAll(from.used);
             this.carry.putAll(from.carry);
+            this.carryFrom.putAll(from.carryFrom);
             this.savesSpent.addAll(from.savesSpent);
             this.invasionsSpent.addAll(from.invasionsSpent);
             this.mvpsSpent.addAll(from.mvpsSpent);
@@ -458,6 +459,8 @@ final class ReplayFollow {
 
         /** Replay items a previous command's partial match left for this one. */
         final Map<String, Integer> carry = new HashMap<>();
+        /** Per carried item, the replay syncs it was first left from (for the stop message). */
+        final Map<String, String> carryFrom = new HashMap<>();
         boolean allowPartial;
         int partialLeft = -1;
         int partialM;
@@ -668,12 +671,18 @@ final class ReplayFollow {
                         left.merge(item, 1, Integer::sum);
                     }
                 }
+                Map<String, Integer> before = new HashMap<>(carry);
                 carry.clear();
+                String range = "syncs " + r + "-" + (r + partialM - 1);
                 left.forEach((item, n) -> {
                     if (n > 0) {
                         carry.put(item, n);
+                        if (!before.containsKey(item)) {
+                            carryFrom.put(item, range);
+                        }
                     }
                 });
+                carryFrom.keySet().retainAll(carry.keySet());
                 r += partialM;
                 javaItems.clear();
                 return;
@@ -686,7 +695,7 @@ final class ReplayFollow {
             javaText = String.join("\n", javaItems) + "\n";
             replayText = replay.toString();
             stop = "the command's syncs differ from replay syncs " + r + "-" + (r + Math.max(bestM, 1) - 1)
-                + " by " + best + " items";
+                + " by " + best + " items" + (carry.isEmpty() ? "" : " (carried in: " + carry + " from " + carryFrom.values() + ")");
         }
     }
 
@@ -824,6 +833,18 @@ final class ReplayFollow {
                     line.add("hash", hashBefore);
                     line.add("home", pick.home);
                     line.add("n", tapeCommands.size());
+                    // FFB_FOLLOW_DUMP_AT=<n>: the state string behind tape line n's hash, to diff
+                    // with TapeReplay's java_state_<n>.txt.
+                    String dumpAt = System.getenv("FFB_FOLLOW_DUMP_AT");
+                    if (outDir != null && dumpAt != null && dumpAt.trim().equals(String.valueOf(tapeCommands.size()))) {
+                        try {
+                            java.nio.file.Files.write(new java.io.File(outDir, "follow_state_" + tapeCommands.size() + ".txt").toPath(),
+                                com.fumbbl.ffb.ai.parity.ParityRunner.stateString(gameState.getGame())
+                                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        } catch (java.io.IOException e) {
+                            // a debugging aid only
+                        }
+                    }
                     tapeCommands.add(line.toString());
                 }
             }
@@ -1137,10 +1158,14 @@ final class ReplayFollow {
                     }
                     Object fv = f.get(from);
                     Object tv = f.get(to);
-                    // An InjuryTypeServer the JSON could not carry (stripInjuryTypeServer): share it.
+                    // An InjuryTypeServer the JSON could not carry (stripInjuryTypeServer): a clone,
+                    // never the same object -- it owns an InjuryContext the injury rolls fill
+                    // (InjuryTypeServer :23, :27), so a shared one let a probe's armour roll stand
+                    // in the real game (1964114 cmd 1529: the tape rolled armour 3+2, the follow
+                    // had the probe's 3+6).
                     if (fv instanceof com.fumbbl.ffb.server.injury.injuryType.InjuryTypeServer && tv == null
                         && !java.lang.reflect.Modifier.isFinal(mod)) {
-                        f.set(to, fv);
+                        f.set(to, shallowClone(fv));
                         continue;
                     }
                     if (fv == null || tv == null || fv == tv) {
@@ -1169,6 +1194,42 @@ final class ReplayFollow {
                     // a field the JVM keeps closed is left as the JSON copy has it
                 }
             }
+        }
+    }
+
+    /**
+     * A field-by-field copy of an object no JSON carries: its InjuryContext cloned the same way,
+     * its collections and maps copied (same class), everything else shared (types, model objects).
+     */
+    static Object shallowClone(Object o) {
+        try {
+            java.lang.reflect.Field uf = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+            uf.setAccessible(true);
+            Object unsafe = uf.get(null);
+            Object c = unsafe.getClass().getMethod("allocateInstance", Class.class).invoke(unsafe, o.getClass());
+            for (Class<?> k = o.getClass(); k != null && k != Object.class; k = k.getSuperclass()) {
+                for (java.lang.reflect.Field f : k.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    f.setAccessible(true);
+                    Object v = f.get(o);
+                    if (v instanceof com.fumbbl.ffb.injury.context.InjuryContext) {
+                        v = shallowClone(v);
+                    } else if (v instanceof java.util.Collection || v instanceof Map) {
+                        try {
+                            v = v.getClass().getConstructor(v instanceof Map ? Map.class : java.util.Collection.class)
+                                .newInstance(v);
+                        } catch (ReflectiveOperationException e) {
+                            // an unmodifiable view has no copy constructor: nothing adds to it
+                        }
+                    }
+                    f.set(c, v);
+                }
+            }
+            return c;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("clone " + o.getClass().getSimpleName() + ": " + e, e);
         }
     }
 
@@ -1952,8 +2013,12 @@ final class ReplayFollow {
             }
             if ("modelChangeList".equals(key) && v.isObject() && v.asObject().get("modelChangeArray") != null) {
                 JsonArray kept = new JsonArray();
+                boolean passBlockEnd = endsPassBlock(v.asObject().get("modelChangeArray").asArray());
                 for (JsonValue mc : v.asObject().get("modelChangeArray").asArray()) {
                     String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
+                    if (passBlockEnd && "actingPlayerSetOldPlayerState".equals(id)) {
+                        continue; // drift D9
+                    }
                     if (!"fieldModelAddPlayerMarker".equals(id) && !"fieldModelRemovePlayerMarker".equals(id)
                         && !leaderMark(id, mc) && !id.endsWith("PushbackSquare") && !impossibleSquare(id, mc)) {
                         // gameSetFinished carries the server's wall clock (Game.setFinished(new
@@ -2112,6 +2177,25 @@ final class ReplayFollow {
      * states are compared without the confused bit; a confusion difference still shows in the
      * confusionRoll reports.
      */
+    /**
+     * Known drift D9: the end of a Pass Block. This engine's StepPassBlock (mixed :194-199) gives
+     * the turn back to the thrower with ActingPlayer.setPlayer, setPlayerAction, setHasPassed and
+     * the saved move, never setOldPlayerState; the newer FUMBBL server also sends
+     * actingPlayerSetOldPlayerState (1964114 sync 3188: 257, in the sync whose
+     * gameSetLastTurnMode is "passBlock"). That sync's old-state change is left out on both sides.
+     */
+    static boolean endsPassBlock(JsonArray changes) {
+        for (JsonValue mc : changes) {
+            if (mc.isObject() && "gameSetLastTurnMode".equals(mc.asObject().getString("modelChangeId", ""))) {
+                JsonValue value = mc.asObject().get("modelChangeValue");
+                if (value != null && value.isString() && "passBlock".equals(value.asString())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     static JsonValue downNotConfused(String id, JsonValue mc) {
         if (!("fieldModelSetPlayerState".equals(id) || "actingPlayerSetOldPlayerState".equals(id)) || !mc.isObject()) {
             return mc;
