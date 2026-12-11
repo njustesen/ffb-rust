@@ -1673,7 +1673,11 @@ pub fn gui_declaration(
         | PA::HandOver | PA::HandOverMove | PA::Gaze | PA::GazeMove | PA::PuntMove
         // SECURE_THE_BALL parks too: a deselect before the first move ends the action at :144-189
         // and never reaches StepEndMoving's failed-secure turnover (FUMBBL 1965586, R6.1).
-        | PA::SecureTheBall);
+        | PA::SecureTheBall
+        // BLITZ_MOVE with a target selected (the one without returned above, :114) is no
+        // forceDispatch action either: :118-140 changePlayerAction(id, BLITZ_MOVE, isJumping()).
+        // The GUI re-sends it with Leap on after the target selection (FUMBBL 1965145).
+        | PA::BlitzMove);
     parks.then(|| Action::DeclarePlayer { player_id, player_action, jumping })
 }
 
@@ -2593,6 +2597,12 @@ mod tests {
         }
         assert!(gui_declaration(cmd(PlayerAction::Punt), Some(StepId::InitSelecting), true, Rules::Bb2025).is_none());
         assert!(gui_declaration(cmd(PlayerAction::BlitzMove), Some(StepId::InitSelecting), true, Rules::Bb2025).is_none());
+        // :113-140: BLITZ_MOVE once a target is selected (the coach re-sends it with Leap on after
+        // the target selection, FUMBBL 1965145 tape command 299) takes the else branch: the same
+        // action, changePlayerAction with isJumping(). It was decoded as a plain MOVE activation.
+        assert!(matches!(
+            gui_declaration(Some(("p".to_string(), PlayerAction::BlitzMove, true)), Some(StepId::InitSelecting), false, Rules::Bb2025),
+            Some(Action::DeclarePlayer { ref player_id, player_action: PlayerAction::BlitzMove, jumping: true }) if player_id == "p"));
         assert!(gui_declaration(cmd(PlayerAction::StandUp), Some(StepId::InitSelecting), true, Rules::Bb2025).is_none());
         assert!(gui_declaration(cmd(PlayerAction::Move), Some(StepId::InitMoving), true, Rules::Bb2025).is_none());
         assert!(gui_declaration(None, Some(StepId::InitSelecting), true, Rules::Bb2025).is_none());
