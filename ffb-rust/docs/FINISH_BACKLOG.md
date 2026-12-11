@@ -30,6 +30,13 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 00:20:** R6.1: follow40 **40,791 -> 41,474**; 1965971 to the final whistle
+(349 -> 1032), Java 40/40 and Rust 40/40 tapes. Follower: the block-defender scans look two
+syncs further (a declined Bloodlust re-roll whose dialog the replay server clears late, after a
+dice-decoration refresh), and the Bloodlust action dialog is answered (CLIENT_BLOODLUST_ACTION,
+StepBloodLust :69-74). 1964702 is K1 (added to K1's list, 24%). **Next:** 1965266, 1964763,
+then a fresh census of the 40 stops.
+
 **Update 2026-12-11 23:55:** R6.1: follow40 **40,567 -> 40,791**; 1963617 now reaches the
 final whistle (808 -> 1032) in Java AND Rust; Java 40/40, Rust 40/40 tapes; smoke 15/15.
 Two Rust engine bugs the replay exposed (Hail Mary): bb2025 StepInitMoving's HAIL_MARY_PASS arm
@@ -3194,8 +3201,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     and FoulAppearanceBehaviour :47-67 takes the defender from the blitz target selection, commits
     it and rolls. BlitzBlock.java :37 then rolls again at the block. The replay server commits the
     target in StepInitMoving (:356; hasMoved + targetSelectionCommitted, no roll) and rolls once,
-    at the block. Seen in 1963805 (sync 2470 / 2478, stops at 68%) and 1963744 (sync 175 / 184,
-    5%); a blitz that blocks without moving matches (1963744 sync 368). No follower answer
+    at the block. Seen in 1963805 (sync 2470 / 2478, stops at 68%), 1963744 (sync 175 / 184,
+    5%) and 1964702 (sync 653-656: Java's 3-square blitz move adds a foulAppearanceRoll the
+    replay lacks; 24%); a blitz that blocks without moving matches (1963744 sync 368). No follower answer
     reaches past it.
     **Known limit K2 (server version, Java is the truth):** Projectile Vomit in a blitz. This
     engine's bb2025 StepEndBlocking :388 lets a blitzer move on after his block unless he used

@@ -1721,6 +1721,16 @@ final class ReplayFollow {
         // should carry the one a client sends (the Rust server takes the addressee's only).
         boolean owner = dialogOwnerIsHome(game, dialog);
         boolean[] sides = {owner, !owner};
+        // Bloodlust's action dialog (bb2025 BloodLustBehaviour :120): keep the action or change
+        // it (StepBloodLust :69-74, CLIENT_BLOODLUST_ACTION; 1965971 sync 1577).
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogBloodlustActionParameter) {
+            for (boolean home : sides) {
+                out.add(new Candidate("bloodlustAction", "bloodlust keep action",
+                    new com.fumbbl.ffb.net.commands.ClientCommandBloodlustAction(false), home));
+                out.add(new Candidate("bloodlustAction", "bloodlust change action",
+                    new com.fumbbl.ffb.net.commands.ClientCommandBloodlustAction(true), home));
+            }
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollParameter
             || dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollPartialReRollParameter
             || dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollPropertiesParameter) {
@@ -2336,7 +2346,7 @@ final class ReplayFollow {
         // A block whose defender no model change names (the replay's server set him earlier, so
         // gameSetDefenderId is not sent again): the coming block report does (1897800 sync 993).
         if (acting != null) {
-            for (int k = r; k < Math.min(r + 4, syncs.size()); k++) {
+            for (int k = r; k < Math.min(r + 6, syncs.size()); k++) {
                 String defender = null;
                 for (com.fumbbl.ffb.report.IReport report : syncs.get(k).getReportList().getReports()) {
                     if (report instanceof com.fumbbl.ffb.report.ReportBlock) {
@@ -2353,7 +2363,10 @@ final class ReplayFollow {
             }
         }
         if (acting != null) {
-            for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
+            // Two syncs wider for a re-roll dialog the replay server clears late, after a dice
+            // decoration refresh (1965971 sync 743-746: declined Bloodlust re-roll, then a blitz
+            // block without a move).
+            for (int k = r; k < Math.min(r + 5, syncs.size()); k++) {
                 String defender = null;
                 for (ModelChange change : syncs.get(k).getModelChanges().getChanges()) {
                     if (change.getChangeId() == ModelChangeId.GAME_SET_DEFENDER_ID) {
