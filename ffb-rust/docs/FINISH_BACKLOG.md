@@ -30,13 +30,15 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**Update 2026-12-10 21:15:** R6.1: follow40 **18,051 decisions**, Java 40/40 and Rust 40/40
-tapes. Tonight's Rust fixes: option defaults (stalling), Secure the Ball deselect, Dump-Off
-deselect (`f2702bff7`, `00909b7bb`, `43ee451c7`); follower: Steady Footing armour, Pitch
-Invasion inversion. Running: re-follow with Pro / Brawler / Hatred block commands. **Next:** the
-Hatred drift (1965516), the stop classes in `rank_stops.py follow40.log`; then R6.1f (100
-replays, a `replay` suite). Rust resume of SD-002 / SD-003 still unchecked. Bug chart:
-`D:/ffb_scratch/replay_bugs.png` (29 Rust bugs from the replays by 19:00, 30 now).
+**Update 2026-12-11 00:45:** R6.1: follow40 **22,362 decisions** (7 replays to the final
+whistle), Java 40/40 and Rust 40/40 tapes. Rust fixes 12-10/11: option defaults (stalling),
+Secure the Ball deselect, Dump-Off deselect, interceptor choice from either coach (`f2702bff7`,
+`00909b7bb`, `43ee451c7`, `bdcdb6b00`). Follower: Steady Footing armour, Pitch Invasion, block
+re-roll commands, MVP, Hit and Run, Dodgy Snack (the last four commit after the running
+re-follow). **Next:** the Steady Footing carry (1964114), the Hatred drift (1965516), the stop
+classes in `rank_stops.py follow40.log`; then R6.1f (100 replays, a `replay` suite). Rust resume
+of SD-002 / SD-003 still unchecked. Bug chart: `D:/ffb_scratch/replay_bugs.png` (31 Rust bugs
+from the replays now).
 
 **Update 2026-12-10 08:15 (end of the night run, user's 09:00 stop):** R6.1: follow40 **11,665
 decisions** (7,627 at 02:45; never down), **Java 40/40 and Rust 40/40 tapes identical**, and the
@@ -3015,6 +3017,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     work: Pro / Brawler / Hatred as their own block commands (StepBlockRoll :108-124; Pro as
     CLIENT_USE_RE_ROLL left dieIndex -1; 1964366 105 -> 364); the newer server applies Hatred by
     itself (1965516, a drift to add); 1964429 stops at the final touchdown's KO recovery.
+    12-10/11 night: follower Pro / Brawler / Hatred block commands (18,051 -> 19,993), MVP picks
+    inverted from mostValuablePlayers (bb2025 StepMvp :172-181, randomPlayerId :289; 1964957 to
+    the final whistle, Rust rolls them identically), Hit and Run as CLIENT_FIELD_COORDINATE
+    (StepHitAndRun :94-101; 19,994 -> 22,362, six up, none down), Dodgy Snack victims inverted
+    from kickoffDodgySnack (handleDodgySnack :728-768, randomPlayer :281; 1964114 669 -> 1,529).
+    The longer 1964179 tape found Rust bug 31: the interceptor choice reaches StepIntercept from
+    either coach (:102-110), a Dump-Off thrower's coach included `bdcdb6b00`; Rust 40/40 again.
+    Open: 1964114 stops at a Steady Footing where Java and the replay show the same items but a
+    stale carry leaves one over (print the carry in the stop message first).
   - [ ] **R6.1c Dice from the replay (N2 dice).** The Fortuna delegate serves each die from a
     per-source queue (DiceRoller method + step -> report kind + field; the learned table of
     `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or a named

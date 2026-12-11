@@ -235,6 +235,8 @@ final class ReplayFollow {
             this.carry.putAll(from.carry);
             this.savesSpent.addAll(from.savesSpent);
             this.invasionsSpent.addAll(from.invasionsSpent);
+            this.mvpsSpent.addAll(from.mvpsSpent);
+            this.snacksSpent.addAll(from.snacksSpent);
         }
 
         /** The game this attempt's command runs on (set by run). */
@@ -301,6 +303,137 @@ final class ReplayFollow {
             return null;
         }
 
+        /** Replay syncs whose MVP report has been inverted into dice. */
+        final java.util.Set<Integer> mvpsSpent = new java.util.HashSet<>();
+        /** The MVPs being inverted, home then away, in report order. */
+        final java.util.ArrayDeque<String> mvpIds = new java.util.ArrayDeque<>();
+
+        /**
+         * The MVP (bb2025 StepMvp :172-181, no nominations) is randomPlayerId over the team's
+         * findPlayerIdsForMvp list (:209-224: no star, mercenary or infamous staff, not killed, not
+         * MISSING; roster order), home MVPs first; DiceRoller.randomPlayerId :289 takes
+         * playerIds[rollDice(n) - 1]. The replay reports only the picked ids
+         * (mostValuablePlayers), so each die is the next id's position in that list.
+         */
+        private Integer mvp(int sides) {
+            if (gs == null || !onStack(".StepMvp")) {
+                return null;
+            }
+            if (mvpIds.isEmpty()) {
+                JsonObject rep = null;
+                for (int k = r; k < Math.min(r + LOOKAHEAD, syncs.size()) && rep == null; k++) {
+                    if (!mvpsSpent.contains(k)) {
+                        rep = reportOf(syncs.get(k), "mostValuablePlayers");
+                        if (rep != null) {
+                            mvpsSpent.add(k);
+                        }
+                    }
+                }
+                if (rep == null) {
+                    return null;
+                }
+                for (String field : new String[]{"playerIdsHome", "playerIdsAway"}) {
+                    JsonValue ids = rep.get(field);
+                    if (ids != null && ids.isArray()) {
+                        for (JsonValue id : ids.asArray()) {
+                            mvpIds.add(id.asString());
+                        }
+                    }
+                }
+            }
+            Game game = gs.getGame();
+            Player<?> picked = mvpIds.isEmpty() ? null : game.getPlayerById(mvpIds.poll());
+            if (picked == null) {
+                return null;
+            }
+            Team team = game.getTeamHome().hasPlayer(picked) ? game.getTeamHome() : game.getTeamAway();
+            List<Player<?>> eligible = new ArrayList<>();
+            for (Player<?> p : team.getPlayers()) {
+                com.fumbbl.ffb.PlayerType type = p.getPlayerType();
+                if (type == com.fumbbl.ffb.PlayerType.STAR || type == com.fumbbl.ffb.PlayerType.MERCENARY
+                    || type == com.fumbbl.ffb.PlayerType.INFAMOUS_STAFF) {
+                    continue;
+                }
+                PlayerState ps = game.getFieldModel().getPlayerState(p);
+                if (ps.isKilled() || ps.getBase() == PlayerState.MISSING) {
+                    continue;
+                }
+                eligible.add(p);
+            }
+            int index = eligible.indexOf(picked);
+            return index >= 0 && eligible.size() == sides
+                ? invented("randomPlayerId", sides, index + 1, "mvp " + picked.getId()) : null;
+        }
+
+        /** Replay syncs whose Dodgy Snack report has been inverted into dice. */
+        final java.util.Set<Integer> snacksSpent = new java.util.HashSet<>();
+        /** The Dodgy Snack victims being inverted, home then away. */
+        final java.util.ArrayDeque<String> snackIds = new java.util.ArrayDeque<>();
+
+        /**
+         * Dodgy Snack (bb2025 StepApplyKickoffResult.handleDodgySnack :728-768) picks the victim
+         * with randomPlayer(playersOnField(team)) (:743, :749; playersOnField :828-841 = the
+         * team's players in roster order whose square is in FIELD bounds), home first;
+         * DiceRoller.randomPlayer :281 takes players[rollDice(n) - 1]. The report carries only
+         * the picked ids (kickoffDodgySnack playerIds): each die is the next id's position.
+         */
+        private Integer dodgySnack(int sides) {
+            if (gs == null || !onStack(".StepApplyKickoffResult", "handleDodgySnack")) {
+                return null;
+            }
+            if (snackIds.isEmpty()) {
+                JsonObject rep = null;
+                for (int k = r; k < Math.min(r + LOOKAHEAD, syncs.size()) && rep == null; k++) {
+                    if (!snacksSpent.contains(k)) {
+                        rep = reportOf(syncs.get(k), "kickoffDodgySnack");
+                        if (rep != null) {
+                            snacksSpent.add(k);
+                        }
+                    }
+                }
+                JsonValue ids = rep != null ? rep.get("playerIds") : null;
+                if (ids == null || !ids.isArray()) {
+                    return null;
+                }
+                for (JsonValue id : ids.asArray()) {
+                    snackIds.add(id.asString());
+                }
+            }
+            Game game = gs.getGame();
+            Player<?> picked = snackIds.isEmpty() ? null : game.getPlayerById(snackIds.poll());
+            if (picked == null) {
+                return null;
+            }
+            Team team = game.getTeamHome().hasPlayer(picked) ? game.getTeamHome() : game.getTeamAway();
+            List<Player<?>> onField = new ArrayList<>();
+            for (Player<?> p : team.getPlayers()) {
+                if (com.fumbbl.ffb.FieldCoordinateBounds.FIELD.isInBounds(game.getFieldModel().getPlayerCoordinate(p))) {
+                    onField.add(p);
+                }
+            }
+            int index = onField.indexOf(picked);
+            return index >= 0 && onField.size() == sides
+                ? invented("randomPlayer", sides, index + 1, "dodgy snack " + picked.getId()) : null;
+        }
+
+        private boolean onStack(String classSuffix, String methodName) {
+            for (StackTraceElement e : Thread.currentThread().getStackTrace()) {
+                if (e.getClassName().endsWith(classSuffix) && e.getMethodName().equals(methodName)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean onStack(String classSuffix) {
+            for (StackTraceElement e : Thread.currentThread().getStackTrace()) {
+                if (e.getClassName().endsWith(classSuffix)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /** A die the replay shows only as an outcome: served as v, no replay value taken. */
         private int invented(String method, int sides, int v, String why) {
             lastMethod = method;
@@ -345,6 +478,18 @@ final class ReplayFollow {
             }
             String method = rollingMethod();
             int ordinal = served - 1;
+            if ("randomPlayerId".equals(method)) {
+                Integer inverted = mvp(sides);
+                if (inverted != null) {
+                    return inverted;
+                }
+            }
+            if ("randomPlayer".equals(method)) {
+                Integer inverted = dodgySnack(sides);
+                if (inverted != null) {
+                    return inverted;
+                }
+            }
             // A d1 has one face (randomPlayerId over a single nominee): no replay value to find.
             if (sides == 1) {
                 log.add(method + " d1=1");
@@ -1248,6 +1393,17 @@ final class ReplayFollow {
                     out.add(new Candidate("blockChoice", "block die " + i,
                         new com.fumbbl.ffb.net.commands.ClientCommandBlockChoice(i), home));
                 }
+                // bb2025 StepBlockRoll :108-124: Brawler, Hatred and Pro (one die, by index) come
+                // as their own commands; Pro sent as CLIENT_USE_RE_ROLL leaves dieIndex -1
+                // (1964366, 1964957: "Index -1 out of bounds")
+                for (int i = 0; i < 3; i++) {
+                    out.add(new Candidate("blockReRoll", "block re-roll Pro die " + i,
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseProReRollForBlock(i), home));
+                }
+                out.add(new Candidate("blockReRoll", "block re-roll Brawler (command)",
+                    new com.fumbbl.ffb.net.commands.ClientCommandUseBrawler(game.getDefenderId()), home));
+                out.add(new Candidate("blockReRoll", "block re-roll Hatred",
+                    new com.fumbbl.ffb.net.commands.ClientCommandUseHatred(game.getDefenderId()), home));
                 for (com.fumbbl.ffb.ReRollSource source : new com.fumbbl.ffb.ReRollSource[]{
                     com.fumbbl.ffb.ReRollSources.TEAM_RE_ROLL, com.fumbbl.ffb.ReRollSources.PRO,
                     com.fumbbl.ffb.ReRollSources.BRAWLER, com.fumbbl.ffb.ReRollSources.MASCOT,
@@ -1713,6 +1869,16 @@ final class ReplayFollow {
                     }
                     break;
                 }
+            }
+        }
+        // Hit and Run: bb2025 StepHitAndRun takes CLIENT_FIELD_COORDINATE, one of the squares it
+        // put up, in the home coach's frame (:94-101); a move there is not its command
+        // (1964114, 1965328, 1965838: "block again ... no sync").
+        if (acting != null && game.getTurnMode() == com.fumbbl.ffb.TurnMode.HIT_AND_RUN) {
+            for (com.fumbbl.ffb.MoveSquare square : game.getFieldModel().getMoveSquares()) {
+                FieldCoordinate c = square.getCoordinate();
+                out.add(new Candidate("hitAndRun", "hit and run to " + c,
+                    new com.fumbbl.ffb.net.commands.ClientCommandFieldCoordinate(home ? c : c.transform()), home));
             }
         }
         if (acting != null) {
