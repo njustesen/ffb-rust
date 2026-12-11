@@ -59,6 +59,8 @@ final class ReplayFollow {
     Attempt real;
     java.io.File outDir;
     int decisions;
+    /** The home team's id: a Cheering Fans report names re-rolling teams by id (dice()). */
+    String homeTeamId;
     final Map<String, Integer> chosen = new java.util.TreeMap<>();
 
     ReplayFollow(HeadlessFantasyFootballServer server) {
@@ -74,7 +76,7 @@ final class ReplayFollow {
         syncs.add(sync);
         texts.add(text);
         items.add(items(text));
-        dice.add(dice(sync));
+        dice.add(dice(sync, homeTeamId));
         steadyFootingSaved.add(steadyFootingSaved(sync));
     }
 
@@ -752,6 +754,7 @@ final class ReplayFollow {
                         }
                     }
                 });
+                cancelMoveSquareRefresh(carry);
                 carryFrom.keySet().retainAll(carry.keySet());
                 r += partialM;
                 javaItems.clear();
@@ -2273,6 +2276,13 @@ final class ReplayFollow {
                         defender = change.getKey() != null ? change.getKey() : (String) change.getValue();
                     }
                 }
+                if (defender != null && reportOf(syncs.get(k), "animalSavagery") != null) {
+                    // An Animal Savagery lash-out names its victim the same way (bb2025
+                    // AnimalSavageryBehaviour.lashOut :218-221), for any action: no block
+                    // target. A block command there returns to the block after the lash-out
+                    // (:269-275) and rolls block dice a moving player never rolls (1964053).
+                    break;
+                }
                 if (defender != null) {
                     // A special block (the GUI's block-kind choice): the coming syncs show which
                     // (a Stab: no block roll, the "stab" sound and a stab armour roll; 1964957).
@@ -2349,9 +2359,16 @@ final class ReplayFollow {
         }
         if (acting != null) {
             List<FieldCoordinate> path = new ArrayList<>();
+            // How far the replay's server moved before it waited again: the first sync that
+            // puts up move squares after a step (StepInitMoving waits with the squares shown).
+            int waitedAt = 0;
             for (int k = r; k < Math.min(r + 40, syncs.size()); k++) {
                 boolean activationChange = false;
+                boolean squaresUp = false;
                 for (ModelChange change : syncs.get(k).getModelChanges().getChanges()) {
+                    if (change.getChangeId() == ModelChangeId.FIELD_MODEL_ADD_MOVE_SQUARE) {
+                        squaresUp = true;
+                    }
                     if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_PLAYER_ID) {
                         activationChange = true;
                     }
@@ -2361,6 +2378,9 @@ final class ReplayFollow {
                             path.add(c);
                         }
                     }
+                }
+                if (squaresUp && waitedAt == 0 && !path.isEmpty()) {
+                    waitedAt = path.size();
                 }
                 if (activationChange) {
                     break;
@@ -2388,7 +2408,20 @@ final class ReplayFollow {
                     break;
                 }
             }
+            // The length where the replay waited is tried first: a move whose first syncs stop at a
+            // dialog (an Animal Savagery lash-out, then Getting Even; 1964053 sync 2200) matches
+            // at every length until the dialog is answered, and a longer one then runs on past
+            // the replay's wait.
+            List<Integer> lengths = new ArrayList<>();
+            if (waitedAt > 0 && waitedAt < path.size()) {
+                lengths.add(waitedAt);
+            }
             for (int n = path.size(); n >= 1; n--) {
+                if (n != waitedAt || lengths.isEmpty()) {
+                    lengths.add(n);
+                }
+            }
+            for (int n : lengths) {
                 FieldCoordinate[] to = new FieldCoordinate[n];
                 for (int i = 0; i < n; i++) {
                     to[i] = home ? path.get(i) : path.get(i).transform();
@@ -2506,6 +2539,36 @@ final class ReplayFollow {
             }
         }
         return out;
+    }
+
+    /**
+     * D11 across syncs: the newer server's move-square refresh can fall into two syncs (1964053
+     * syncs 399-409), so the within-sync cancel misses it and the pair rides the carry to the end.
+     * A carried remove and a carried add of the identical square are the same refresh and cancel.
+     */
+    static void cancelMoveSquareRefresh(Map<String, Integer> carry) {
+        for (String item : new ArrayList<>(carry.keySet())) {
+            if (!item.contains("\"fieldModelRemoveMoveSquare\"")) {
+                continue;
+            }
+            String add = item.replace("\"fieldModelRemoveMoveSquare\"", "\"fieldModelAddMoveSquare\"");
+            Integer removes = carry.get(item);
+            Integer adds = carry.get(add);
+            if (removes == null || adds == null) {
+                continue;
+            }
+            int n = Math.min(removes, adds);
+            if (removes == n) {
+                carry.remove(item);
+            } else {
+                carry.put(item, removes - n);
+            }
+            if (adds == n) {
+                carry.remove(add);
+            } else {
+                carry.put(add, adds - n);
+            }
+        }
     }
 
     private static boolean isMoveSquare(JsonValue change, String id) {
@@ -2775,7 +2838,7 @@ final class ReplayFollow {
     }
 
     /** The dice a sync's reports show, as (field, value), in report order. */
-    static List<Object[]> dice(ServerCommandModelSync sync) {
+    static List<Object[]> dice(ServerCommandModelSync sync, String homeTeamId) {
         List<Object[]> out = new ArrayList<>();
         JsonValue reports = sync.toJsonValue().get("reportList");
         if (reports != null && reports.isObject() && reports.asObject().get("reports") != null) {
@@ -2790,6 +2853,27 @@ final class ReplayFollow {
                 }
                 if ("injury".equals(reportId) && "EVERYTHING_BUT_CAS".equals(report.getString("skipInjuryParts", ""))) {
                     continue; // the second report of an injury pair (the CAS one carries the same dice)
+                }
+                if ("cheeringFans".equals(reportId) && homeTeamId != null) {
+                    // bb2025 StepApplyKickoffResult.handleCheeringFans :478-487: home, then away,
+                    // each re-rolled once on a 1 with a Team Mascot. The report shows only the
+                    // final die and which teams re-rolled, so a re-rolled team's first die was a 1.
+                    java.util.Set<String> reRolled = new java.util.HashSet<>();
+                    JsonValue ids = report.get("teamIdsReRolledCheeringFangs");
+                    if (ids != null && ids.isArray()) {
+                        ids.asArray().forEach(x -> reRolled.add(x.isString() ? x.asString() : ""));
+                    }
+                    String group = "r" + out.size();
+                    for (String side : new String[]{"rollHome", "rollAway"}) {
+                        boolean home = "rollHome".equals(side);
+                        boolean again = home ? reRolled.contains(homeTeamId)
+                            : reRolled.stream().anyMatch(id -> !id.equals(homeTeamId));
+                        if (again) {
+                            out.add(new Object[]{side, 1, group + "." + side + "First"});
+                        }
+                        out.add(new Object[]{side, report.getInt(side, 0), group + "." + side});
+                    }
+                    continue;
                 }
                 if ("coinThrow".equals(reportId)) {
                     JsonValue heads = report.get("coinThrowHeads");

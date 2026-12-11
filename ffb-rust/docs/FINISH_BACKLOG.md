@@ -30,6 +30,15 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 22:30:** R6.1: follow40 **39,330 -> 39,729** (1964053 529 -> 928, to the
+final whistle; **32 of 40 finish**, 2 stop on K1), Java 40/40 and Rust 40/40 tapes. Follower
+only, no engine difference found: D11 also cancels a refresh split over two syncs (in the carry);
+a Cheering Fans report's re-rolled team gets its hidden first die, a 1 (bb2025
+StepApplyKickoffResult :478-487); a defender named beside an `animalSavagery` report is the
+lash-out victim, no block target (AnimalSavageryBehaviour :218-221, :269-275); a move is tried
+first at the length where the replay's server waited (move squares put up after a step). **Next:**
+1964366 push, 1963617 setup, 1964702 / 1965971 blocks, 1965266, 1964763.
+
 **Update 2026-12-11 22:00:** R6.1: follow40 **37,813 -> 39,330** (1966096 158 -> 1,675, to the
 final whistle; **31 of 40 finish**, 2 stop on K1), Java 40/40 and Rust 40/40 tapes; 1966096's
 tape went 24 -> 1,675 commands. Two newer-server drifts, handled in the follower only:

@@ -128,6 +128,7 @@ public final class ReplayFollower {
         java.util.Set<String> unknownPrayers = new java.util.HashSet<>();
         ReplayFollow follow = new ReplayFollow(server);
         follow.outDir = outDir;
+        follow.homeTeamId = game.getTeamHome().getId();
         outDir.mkdirs();
         for (int i = startIdx; i < commandArray.size(); i++) {
             JsonObject cmdObj = commandArray.get(i).asObject();
