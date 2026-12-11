@@ -900,7 +900,11 @@ final class ReplayFollow {
             // Third round: a command whose syncs are part of the replay's (the rest is the next
             // command's); the candidate leaving the least.
             boolean partial = false;
-            if (pick == null) {
+            // FFB_FOLLOW_NO_PARTIAL_AT=<tape command n>: no partial pick there, so the follower stops
+            // at that decision and dumps its misses (a debugging aid).
+            String noPartialAt = System.getenv("FFB_FOLLOW_NO_PARTIAL_AT");
+            boolean noPartial = noPartialAt != null && noPartialAt.trim().equals(String.valueOf(tapeCommands.size()));
+            if (pick == null && !noPartial) {
                 int least = Integer.MAX_VALUE;
                 for (Candidate c : candidates) {
                     Attempt probe = new Attempt(real);
@@ -1180,12 +1184,17 @@ final class ReplayFollow {
      * from the sounds and the injury types / report ids of the next 6 syncs, up to a block roll.
      */
     boolean[] blockKind(int r) {
-        for (int k = r; k < Math.min(r + 6, texts.size()); k++) {
+        // Up to this block's end: a Rush, its re-roll and a Dump-Off can come first (1965025: the
+        // Stab shows 12 syncs on); a block roll or the next activation ends the search.
+        for (int k = r; k < Math.min(r + 20, texts.size()); k++) {
             String t = texts.get(k);
             if (t == null) {
                 continue;
             }
             if (t.contains("\"reportId\":\"blockRoll\"")) {
+                return null;
+            }
+            if (k > r && t.contains("\"modelChangeId\":\"actingPlayerSetPlayerId\"")) {
                 return null;
             }
             if (t.contains("\"sound\":\"stab\"") || t.contains("\"injuryType\":\"stab\"")) {
@@ -2204,16 +2213,18 @@ final class ReplayFollow {
                     }
                 }
                 if (defender != null) {
-                    out.add(new Candidate("block", "block " + defender,
-                        new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, defender, false, false, false, false, false), home));
                     // A special block (the GUI's block-kind choice): the coming syncs show which
                     // (a Stab: no block roll, the "stab" sound and a stab armour roll; 1964957).
+                    // Tried first: a block that stops at a Dump-Off matches either way until the
+                    // throw is done (1965025).
                     boolean[] kind = blockKind(r);
                     if (kind != null) {
                         out.add(new Candidate("block", "block " + defender + " kind",
                             new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, defender,
                                 kind[0], kind[1], kind[2], kind[3], kind[4]), home));
                     }
+                    out.add(new Candidate("block", "block " + defender,
+                        new com.fumbbl.ffb.net.commands.ClientCommandBlock(acting, defender, false, false, false, false, false), home));
                     // A foul names its victim the same way (the action turns into FOUL first),
                     // and Throw Team-Mate its thrown player; a hand-off its catcher.
                     out.add(new Candidate("foul", "foul " + defender,

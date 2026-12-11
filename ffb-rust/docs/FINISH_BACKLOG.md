@@ -30,6 +30,14 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 20:45:** R6.1: follow40 **35,970 -> 36,280** (1965025 746 -> 1,056, to the
+final whistle; 27 of 40 finish), Java 40/40 and Rust 40/40 tapes. Follower: the block kind is
+read up to 20 syncs ahead (to the next block roll or activation) and tried before the plain block
+(a Stab after a Rush re-roll and a Dump-Off; the plain block matched until the throw);
+`FFB_FOLLOW_NO_PARTIAL_AT=<n>` (D:/ffb_scratch/follow_at.cmd) stops at a decision a partial pick
+hid. **Next:** 1965773 wizard, 1966096 (728 items), 1963990 end turn (54 items), 1964053 kick,
+1964366 push, 1963617 setup, 1964702 / 1965971 / 1965906 blocks and blitzes.
+
 **Update 2026-12-11 20:30:** R6.1: follow40 **34,600 -> 35,970** (4 up, none down: 1963679
 1,162 -> 1,406 and 1965389 379 -> 1,163 to the final whistle, 1964896 131 -> 255 to the end of its
 conceded game, 1965266 347 -> 565), Java 40/40 and Rust 40/40 tapes. Rust bug 37 (StepPlayerLoss
