@@ -73,9 +73,23 @@ final class ReplayFollow {
             markerSyncs++;
             return; // player markers only
         }
+        List<String> syncItems = items(text);
+        // D8, the bit itself: the newer server's confusion of a player gone down PRONE, which this
+        // engine never sets, is cleared again when he is next activated (StepInitActivation
+        // recoverTacklezones); this engine has nothing to clear and sends no change
+        // (FieldModel.setPlayerState :323 skips an equal state). 1964366 sync 774: 770 -> 258.
+        // A confusion both engines set (a standing player failing) is cleared on both sides.
+        for (Object[] change : confusedBitOnly(sync)) {
+            syncItems.remove("{\"modelChangeId\":\"fieldModelSetPlayerState\",\"modelChangeKey\":\"" + change[0]
+                + "\",\"modelChangeValue\":" + change[1] + "}");
+        }
+        if (syncItems.isEmpty()) {
+            markerSyncs++;
+            return;
+        }
         syncs.add(sync);
         texts.add(text);
-        items.add(items(text));
+        items.add(syncItems);
         dice.add(dice(sync, homeTeamId));
         steadyFootingSaved.add(steadyFootingSaved(sync));
     }
@@ -2136,6 +2150,26 @@ final class ReplayFollow {
                     new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(selected, selectedAction, leaping), side));
             }
         }
+        boolean switchOnly = next.getReportList().getReports().length == 0;
+        for (ModelChange change : next.getModelChanges().getChanges()) {
+            ModelChangeId id = change.getChangeId();
+            if (id != ModelChangeId.ACTING_PLAYER_SET_PLAYER_ACTION && id != ModelChangeId.FIELD_MODEL_ADD_MOVE_SQUARE
+                && id != ModelChangeId.FIELD_MODEL_REMOVE_MOVE_SQUARE && id != ModelChangeId.FIELD_MODEL_ADD_DICE_DECORATION
+                && id != ModelChangeId.FIELD_MODEL_REMOVE_DICE_DECORATION) {
+                switchOnly = false;
+            }
+        }
+        // Only from a plain Move: a blitz turns blitzMove into blitz by itself (1964366 sync 126).
+        if (selected == null && selectedAction != null && switchOnly && game.getActingPlayer().getPlayerId() != null
+                && game.getActingPlayer().getPlayerAction() == com.fumbbl.ffb.PlayerAction.MOVE
+                && selectedAction != game.getActingPlayer().getPlayerAction()) {
+            // The coach switches the acting player to another action before he does anything:
+            // the client sends the acting player again with the new action (1964366 sync 747,
+            // move -> block), which StepInitSelecting takes as a new selection.
+            out.add(new Candidate("select", "switch " + game.getActingPlayer().getPlayerId() + " to " + selectedAction.getName(),
+                new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(game.getActingPlayer().getPlayerId(),
+                    selectedAction, leaping), home));
+        }
         if (selected == null && leaping && game.getActingPlayer().getPlayerId() != null) {
             // The coach switches Leap on for the player already acting: the client sends the
             // acting player again with leaping set (1964635, file sync 1251).
@@ -2773,6 +2807,49 @@ final class ReplayFollow {
             }
         }
         return false;
+    }
+
+    /** The replay's last raw state per player, for confusedBitOnly. */
+    final Map<String, Integer> replayStates = new HashMap<>();
+    /** Players whose confused bit the replay set as they went down PRONE (D8; this engine has none). */
+    final java.util.Set<String> proneConfused = new java.util.HashSet<>();
+
+    /**
+     * The replay sync's player-state changes that differ from the player's previous state in the
+     * confused bit only, as (playerId, state without the bit); records every state it reads.
+     */
+    List<Object[]> confusedBitOnly(ServerCommandModelSync sync) {
+        List<Object[]> out = new ArrayList<>();
+        JsonValue mcl = sync.toJsonValue().get("modelChangeList");
+        if (mcl == null || !mcl.isObject() || mcl.asObject().get("modelChangeArray") == null) {
+            return out;
+        }
+        for (JsonValue mc : mcl.asObject().get("modelChangeArray").asArray()) {
+            if (!mc.isObject() || !"fieldModelSetPlayerState".equals(mc.asObject().getString("modelChangeId", ""))) {
+                continue;
+            }
+            JsonValue key = mc.asObject().get("modelChangeKey");
+            JsonValue value = mc.asObject().get("modelChangeValue");
+            if (key == null || !key.isString() || value == null || !value.isNumber()) {
+                continue;
+            }
+            int state = value.asInt();
+            Integer before = replayStates.put(key.asString(), state);
+            boolean wasConfused = before != null && (before & 0x200) != 0;
+            if ((state & 0x200) != 0 && !wasConfused) {
+                // D8's origin: the bit set as the player goes down PRONE (this engine: PRONE alone)
+                if ((state & 0xff) == com.fumbbl.ffb.PlayerState.PRONE) {
+                    proneConfused.add(key.asString());
+                } else {
+                    proneConfused.remove(key.asString());
+                }
+            }
+            if (wasConfused && (state & 0x200) == 0 && proneConfused.remove(key.asString())
+                    && (before ^ state) == 0x200) {
+                out.add(new Object[]{key.asString(), state});
+            }
+        }
+        return out;
     }
 
     static JsonValue downNotConfused(String id, JsonValue mc) {

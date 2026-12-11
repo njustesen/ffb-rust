@@ -30,6 +30,17 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 23:00:** R6.1: follow40 **39,729 -> 40,195** (1964366 364 -> 830, now
+stops at sync 1720, a block kind), Java 40/40 and Rust 40/40 tapes. Follower only: D8 extended,
+the newer server clears the confusion it set on a player gone down PRONE (which this engine never
+sets) at his next activation; that state change is dropped from the replay. A first version that
+dropped every confused-bit-only change measured 15 replays down (this engine clears a confusion
+both set, StepInitActivation :35): narrowed to the PRONE origin. A coach switching a plain Move to
+another action before acting (a sync holding only the action change, squares and dice
+decorations) is a new candidate, the acting player re-sent; a first version also replaced a
+blitz's own blitzMove -> blitz (1964366 n=72). **Next:** 1964366 sync 1720, 1963617 setup,
+1964702 / 1965971 blocks, 1965266, 1964763.
+
 **Update 2026-12-11 22:30:** R6.1: follow40 **39,330 -> 39,729** (1964053 529 -> 928, to the
 final whistle; **32 of 40 finish**, 2 stop on K1), Java 40/40 and Rust 40/40 tapes. Follower
 only, no engine difference found: D11 also cancels a refresh split over two syncs (in the carry);
