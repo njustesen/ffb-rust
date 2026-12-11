@@ -239,6 +239,13 @@ pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
             outcome.ended = true;
             break;
         }
+        if let Some(event) = entry["event"].as_str() {
+            let mut gc = game_cache.lock().unwrap();
+            let game = gc.get_game_state_by_id_mut(game_id).and_then(|g| g.get_game_mut()).ok_or("no game")?;
+            apply_event(game, event)?;
+            outcome.commands += 1;
+            continue;
+        }
         let Some(AnyNetCommand::Client(command)) = NetCommandFactory::new().for_json_value(&entry["cmd"]) else {
             return Err(format!("command {}: not a client command: {}", outcome.commands, entry["cmd"]));
         };
@@ -249,9 +256,35 @@ pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
     Ok(outcome)
 }
 
+/// A tape line that is no command (`{"event": ..}`, written by the Java replay follower).
+/// `timeoutPossible`: the turn timer ran out -- Java ServerGameTimeTask :25-30, where
+/// UtilServerTimer.syncTime :36-38 sets the timeout possible and the game model is synced with the
+/// whistle (`server_game_time_task.rs` here); the sync changes nothing else in the game.
+pub fn apply_event(game: &mut ffb_model::model::Game, event: &str) -> Result<(), String> {
+    match event {
+        "timeoutPossible" => {
+            game.timeout_possible = true;
+            Ok(())
+        }
+        other => Err(format!("unknown tape event {other}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UtilServerTimer.syncTime :36-38: the timer's event makes a timeout possible; an event the
+    /// replayer does not know is an error, never skipped.
+    #[test]
+    fn the_timer_event_makes_a_timeout_possible() {
+        let mut game = ffb_model::model::Game::new(ffb_model::model::team::Team::default(),
+            ffb_model::model::team::Team::default(), ffb_model::enums::Rules::Bb2025);
+        game.timeout_possible = false;
+        apply_event(&mut game, "timeoutPossible").unwrap();
+        assert!(game.timeout_possible);
+        assert!(apply_event(&mut game, "somethingElse").is_err());
+    }
 
     /// A recording serves the wrapped stream unchanged and writes it; the tape serves it back.
     #[test]

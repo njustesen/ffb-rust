@@ -185,6 +185,9 @@ final class ReplayFollow {
         dieFields("rollScatterDistance", "rollScatterDistance");
         // the kick (kickoffScatter) and every bounce (scatterBall.rolls)
         dieFields("rollScatterDirection", "rollScatterDirection", "rolls");
+        // a throw-in (throwIn.directionRoll) and a Ball & Chain step (StepMoveBallAndChain mixed
+        // :176-189: scatterPlayer.rolls; 1964763)
+        dieFields("rollThrowInDirection", "directionRoll", "rolls");
         dieFields("rollMasterChef", "masterChefRoll");
         dieFields("throwCoin", "coin");
     }
@@ -824,11 +827,15 @@ final class ReplayFollow {
             long diceBefore = diceServed;
             int tapeDiceBefore = tapeDice.length();
             if (!tapeEnded) {
-                if (pick.command == null) {
+                if (pick.command == null && pick.event == null) {
                     endTape(hashBefore, diceBefore);
                 } else {
                     JsonObject line = new JsonObject();
-                    line.add("cmd", pick.command.toJsonValue());
+                    if (pick.command != null) {
+                        line.add("cmd", pick.command.toJsonValue());
+                    } else {
+                        line.add("event", pick.event);
+                    }
                     line.add("dice", diceBefore);
                     line.add("hash", hashBefore);
                     line.add("home", pick.home);
@@ -1261,6 +1268,8 @@ final class ReplayFollow {
         final boolean home;
         /** Instead of a command: what the server does for a command it answers from its database. */
         final java.util.function.Consumer<GameState> action;
+        /** An action both tape replayers know by this name (a tape "event" line), else null. */
+        final String event;
 
         Candidate(String kind, String label, ClientCommand command, boolean home) {
             this.kind = kind;
@@ -1268,15 +1277,33 @@ final class ReplayFollow {
             this.command = command;
             this.home = home;
             this.action = null;
+            this.event = null;
         }
 
         Candidate(String kind, String label, boolean home, java.util.function.Consumer<GameState> action) {
+            this(kind, label, home, action, null);
+        }
+
+        Candidate(String kind, String label, boolean home, java.util.function.Consumer<GameState> action, String event) {
             this.kind = kind;
             this.label = label + (home ? "@home" : "@away");
             this.command = null;
             this.home = home;
             this.action = action;
+            this.event = event;
         }
+    }
+
+    /** The tape event of the turn timer running out (TapeReplay.applyEvent, Rust tape::apply_event). */
+    static final String EVENT_TIMEOUT_POSSIBLE = "timeoutPossible";
+
+    /**
+     * ServerGameTimeTask :25-30: the wall clock passes the turn time, UtilServerTimer.syncTime :36-38
+     * sets the timeout possible, and the game model is synced with the whistle. No coach sends it.
+     */
+    static void timeoutPossible(GameState gs) {
+        gs.getGame().setTimeoutPossible(true);
+        com.fumbbl.ffb.server.util.UtilServerGame.syncGameModel(gs, null, null, com.fumbbl.ffb.SoundId.WHISTLE);
     }
 
     /**
@@ -1297,6 +1324,16 @@ final class ReplayFollow {
         Object dialog = game.getDialogParameter();
         ServerCommandModelSync next = syncs.get(r);
         boolean owner = dialog != null && dialogOwnerIsHome(game, dialog);
+        if (!game.isTimeoutPossible()) {
+            for (ModelChange change : next.getModelChanges().getChanges()) {
+                if (change.getChangeId() == ModelChangeId.GAME_SET_TIMEOUT_POSSIBLE && Boolean.TRUE.equals(change.getValue())) {
+                    // the turn timer ran out (1964763 sync 209): the clock, not a coach
+                    out.add(new Candidate("timer", "turn time out", game.isHomePlaying(),
+                        ReplayFollow::timeoutPossible, EVENT_TIMEOUT_POSSIBLE));
+                    return out;
+                }
+            }
+        }
         if (dialog instanceof DialogCoinChoiceParameter) {
             for (boolean home : new boolean[]{owner, !owner}) {
                 out.add(new Candidate("coinChoice", "heads", new ClientCommandCoinChoice(true), home));
@@ -1477,6 +1514,27 @@ final class ReplayFollow {
                     out.add(new Candidate("blockReRoll", "block re-roll " + source.getName(game),
                         new com.fumbbl.ffb.net.commands.ClientCommandUseReRoll(com.fumbbl.ffb.ReRolledActions.BLOCK, source), home));
                 }
+            }
+            return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogSelectWeatherParameter) {
+            // StepWeatherMage (mixed) :54-64: CLIENT_SELECT_WEATHER with the weather and modifier
+            // the coming weatherMageResult report names, or CLIENT_CONFIRM to keep it (1964763).
+            for (int k = real.r; k < Math.min(real.r + 3, syncs.size()); k++) {
+                for (com.fumbbl.ffb.report.IReport report : syncs.get(k).getReportList().getReports()) {
+                    if (report instanceof com.fumbbl.ffb.report.mixed.ReportWeatherMageResult) {
+                        com.fumbbl.ffb.report.mixed.ReportWeatherMageResult w = (com.fumbbl.ffb.report.mixed.ReportWeatherMageResult) report;
+                        if (w.getNewWeather() != null) {
+                            for (boolean home : new boolean[]{game.isHomePlaying(), !game.isHomePlaying()}) {
+                                out.add(new Candidate("weatherMage", "weather " + w.getNewWeather().getName(),
+                                    new com.fumbbl.ffb.net.commands.ClientCommandSelectWeather(w.getModifier(), w.getNewWeather().name()), home));
+                            }
+                        }
+                    }
+                }
+            }
+            for (boolean home : new boolean[]{game.isHomePlaying(), !game.isHomePlaying()}) {
+                out.add(new Candidate("weatherMage", "keep the weather", new com.fumbbl.ffb.net.commands.ClientCommandConfirm(), home));
             }
             return;
         }
@@ -1962,7 +2020,20 @@ final class ReplayFollow {
                 }
             }
             FieldCoordinate from = game.getFieldModel().getPlayerCoordinate(game.getPlayerById(acting));
-            if (path.isEmpty()) {
+            Player<?> mover = game.getPlayerById(acting);
+            if (mover != null && mover.hasSkillProperty(com.fumbbl.ffb.model.property.NamedProperties.movesRandomly)) {
+                // Ball & Chain: the coach clicks one offered square and StepMoveBallAndChain
+                // (mixed :170-190) scatters from its direction; the squares he ends on are no path
+                // (1964763 sync 42-44).
+                for (com.fumbbl.ffb.MoveSquare square : game.getFieldModel().getMoveSquares()) {
+                    FieldCoordinate c = square.getCoordinate();
+                    out.add(new Candidate("move", "ball and chain " + acting + " toward " + c,
+                        new com.fumbbl.ffb.net.commands.ClientCommandMove(acting, home ? from : from.transform(),
+                            new FieldCoordinate[]{home ? c : c.transform()}, null), home));
+                }
+                path.clear();
+            }
+            if (path.isEmpty() && !(mover != null && mover.hasSkillProperty(com.fumbbl.ffb.model.property.NamedProperties.movesRandomly))) {
                 // A move that fails before the first square (Really Stupid, Bone-head, ...) shows
                 // no square: one step onto an offered move square stands for the coach's click.
                 for (com.fumbbl.ffb.MoveSquare square : game.getFieldModel().getMoveSquares()) {

@@ -158,6 +158,13 @@ public final class TapeReplay {
             if (end) {
                 return "OK " + dir + " " + commands + " commands, ended";
             }
+            if (entry.get("event") != null) {
+                // Not a command: the turn timer ran out (ReplayFollow.timeoutPossible).
+                applyEvent(gameState, entry.get("event").asString());
+                game = gameState.getGame();
+                commands++;
+                continue;
+            }
             NetCommand command = commandFactory.forJsonValue(game.getRules(), entry.get("cmd"));
             if (!(command instanceof ClientCommand)) {
                 return "DIVERGED " + dir + ": command " + commands + ": not a client command: " + entry.get("cmd");
@@ -172,6 +179,18 @@ public final class TapeReplay {
             commands++;
         }
         return "OK " + dir + " " + commands + " commands";
+    }
+
+    /**
+     * A tape event: "timeoutPossible" is ServerGameTimeTask :25-30 when the turn time has run out
+     * (UtilServerTimer.syncTime :36-38 sets it; the whistle sync changes nothing else).
+     */
+    static void applyEvent(com.fumbbl.ffb.server.GameState gameState, String event) {
+        if ("timeoutPossible".equals(event)) {
+            gameState.getGame().setTimeoutPossible(true);
+            return;
+        }
+        throw new IllegalArgumentException("unknown tape event " + event);
     }
 
     /** UtilServerSetup.loadTeamSetup with the setup read from {@code setups/*.xml}. */
