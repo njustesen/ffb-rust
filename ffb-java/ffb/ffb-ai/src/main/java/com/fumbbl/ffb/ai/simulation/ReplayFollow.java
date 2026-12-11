@@ -424,6 +424,39 @@ final class ReplayFollow {
                 ? invented("randomPlayer", sides, index + 1, "dodgy snack " + picked.getId()) : null;
         }
 
+        /** Replay syncs whose animation start square has been inverted into a die. */
+        final java.util.Set<Integer> rockStartsSpent = new java.util.HashSet<>();
+
+        /**
+         * The square a rock is thrown from: bb2025 StallingExtension.handleStaller :87-96 takes
+         * (rollXCoordinate(), 0 or 14), and DiceRoller.rollXCoordinate :262-264 is rollDice(26) - 1.
+         * The replay shows it only as the THROW_A_ROCK animation's startCoordinate (1964247: the
+         * die read the roll report and threw from x 1 where the replay threw from x 7).
+         */
+        private Integer rockStart(int sides) {
+            if (sides != 26) {
+                return null;
+            }
+            for (int k = r; k < Math.min(r + LOOKAHEAD, syncs.size()); k++) {
+                if (rockStartsSpent.contains(k)) {
+                    continue;
+                }
+                JsonValue anim = syncs.get(k).toJsonValue().get("animation");
+                if (anim == null || !anim.isObject()
+                    || !"throwARock".equals(anim.asObject().getString("animationType", ""))) {
+                    continue;
+                }
+                JsonValue start = anim.asObject().get("startCoordinate");
+                if (start == null || !start.isArray() || start.asArray().size() < 1) {
+                    continue;
+                }
+                rockStartsSpent.add(k);
+                int x = start.asArray().get(0).asInt();
+                return invented("rollXCoordinate", sides, x + 1, "rock from x " + x);
+            }
+            return null;
+        }
+
         private boolean onStack(String classSuffix, String methodName) {
             for (StackTraceElement e : Thread.currentThread().getStackTrace()) {
                 if (e.getClassName().endsWith(classSuffix) && e.getMethodName().equals(methodName)) {
@@ -496,6 +529,12 @@ final class ReplayFollow {
             }
             if ("randomPlayer".equals(method)) {
                 Integer inverted = dodgySnack(sides);
+                if (inverted != null) {
+                    return inverted;
+                }
+            }
+            if ("rollXCoordinate".equals(method)) {
+                Integer inverted = rockStart(sides);
                 if (inverted != null) {
                     return inverted;
                 }

@@ -125,6 +125,7 @@ public final class ReplayFollower {
         String expected = null;
         long expectedGameTime = 0;
         JsonObject stateJson = null;
+        java.util.Set<String> unknownPrayers = new java.util.HashSet<>();
         ReplayFollow follow = new ReplayFollow(server);
         follow.outDir = outDir;
         outDir.mkdirs();
@@ -151,6 +152,9 @@ public final class ReplayFollower {
                 }
                 continue;
             }
+            if (coinChoiceSync == null) {
+                collectUnknownPrayers(game, cmdObj, unknownPrayers);
+            }
             ServerCommandModelSync sync = decodeSync(game, factory, cmdObj, commandArray.get(i));
             if (sync == null) {
                 if (coinChoiceSync == null) {
@@ -161,6 +165,7 @@ public final class ReplayFollower {
             if (coinChoiceSync == null && opensCoinChoice(sync)) {
                 coinChoiceSync = sync;
                 cut = i;
+                addUnknownPrayerSkills(game, commandArray, unknownPrayers);
                 // The GameState, loaded as a tape is loaded, from the game before this sync.
                 stateJson = new JsonObject();
                 stateJson.add("game", game.toJsonValue());
@@ -270,6 +275,82 @@ public final class ReplayFollower {
                         break;
                 }
             }
+        }
+    }
+
+    /**
+     * The pregame prayers this engine version has no constant for (FumbblReplayParser
+     * .dropUnknownValues drops their inducementSetAddPrayer / fieldModelAddPrayer): a newer FUMBBL
+     * server's Blessing of Nuffle gives a player Pro for the game, and without it the engine
+     * offered no Pro re-roll the replay offers (1965328).
+     */
+    private static void collectUnknownPrayers(Game game, JsonObject cmdObj, java.util.Set<String> out) {
+        com.fumbbl.ffb.factory.PrayerFactory prayers = game.getFactory(com.fumbbl.ffb.FactoryType.Factory.PRAYER);
+        JsonValue mcl = cmdObj.get("modelChangeList");
+        if (prayers == null || mcl == null || !mcl.isObject() || mcl.asObject().get("modelChangeArray") == null) {
+            return;
+        }
+        for (JsonValue mc : mcl.asObject().get("modelChangeArray").asArray()) {
+            if (!mc.isObject() || !"inducementSetAddPrayer".equals(mc.asObject().getString("modelChangeId", ""))) {
+                continue;
+            }
+            JsonValue value = mc.asObject().get("modelChangeValue");
+            if (value != null && value.isString() && prayers.forName(value.asString()) == null) {
+                out.add(value.asString());
+            }
+        }
+    }
+
+    /**
+     * What an unknown prayer gave, carried in from the replay's game state: the temporary skills
+     * a player holds under that prayer's name (the replay's game state is the game's end; the
+     * prayer's skills last the game). The prayer itself stays out: this engine cannot hold it.
+     */
+    private static void addUnknownPrayerSkills(Game game, JsonArray commandArray, java.util.Set<String> unknownPrayers) {
+        if (unknownPrayers.isEmpty()) {
+            return;
+        }
+        com.fumbbl.ffb.factory.SkillFactory skills = game.getFactory(com.fumbbl.ffb.FactoryType.Factory.SKILL);
+        for (JsonValue c : commandArray) {
+            if (!c.isObject() || !"serverGameState".equals(c.asObject().getString("netCommandId", ""))) {
+                continue;
+            }
+            JsonValue g = c.asObject().get("game");
+            if (g == null || !g.isObject()) {
+                return;
+            }
+            for (String side : new String[]{"teamHome", "teamAway"}) {
+                JsonValue team = g.asObject().get(side);
+                JsonValue players = team != null && team.isObject() ? team.asObject().get("playerArray") : null;
+                if (players == null || !players.isArray()) {
+                    continue;
+                }
+                for (JsonValue p : players.asArray()) {
+                    JsonValue temp = p.isObject() ? p.asObject().get("temporarySkillsMap") : null;
+                    com.fumbbl.ffb.model.Player<?> player = p.isObject()
+                        ? game.getPlayerById(p.asObject().getString("playerId", "")) : null;
+                    if (temp == null || !temp.isObject() || player == null) {
+                        continue;
+                    }
+                    for (String source : unknownPrayers) {
+                        JsonValue names = temp.asObject().get(source);
+                        if (names == null || !names.isArray() || names.asArray().isEmpty()) {
+                            continue;
+                        }
+                        java.util.Set<com.fumbbl.ffb.model.skill.SkillWithValue> set = new java.util.HashSet<>();
+                        for (JsonValue n : names.asArray()) {
+                            com.fumbbl.ffb.model.skill.Skill skill = n.isString() ? skills.forName(n.asString()) : null;
+                            if (skill != null) {
+                                set.add(new com.fumbbl.ffb.model.skill.SkillWithValue(skill));
+                            }
+                        }
+                        if (!set.isEmpty()) {
+                            player.addTemporarySkills(source, set);
+                        }
+                    }
+                }
+            }
+            return;
         }
     }
 

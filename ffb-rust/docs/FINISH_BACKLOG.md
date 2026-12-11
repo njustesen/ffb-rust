@@ -30,6 +30,16 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 20:00:** R6.1: follow40 **31,131 -> 33,907 decisions** (3 up, none down;
+1964247 397 -> 1,159 and 1965328 290 -> 1,372 to the final whistle, 1964834 389 -> 1,321), Java
+40/40 and Rust 40/40 tapes. Follower only: the rock thrown at a staller starts at
+(rollXCoordinate(), 0|14) (StallingExtension :87-96, DiceRoller :262-264 d26 - 1), served from the
+THROW_A_ROCK animation's startCoordinate; a pregame prayer this engine version does not know (a
+newer server's Blessing of Nuffle, dropped by FumbblReplayParser.dropUnknownValues) has its
+temporary skills carried in from the replay's game state (Pro; Rust reads them from init.json).
+**Next:** 1963805 -- an earlier command takes the foulAppearanceRoll 3, so the blitz block serves
+Foul Appearance from the block roll (follow_one with the probe, look at the served-dice log).
+
 **Update 2026-12-11 19:00:** R6.1: follower answers the Charge player choice (complement
 candidate when the next sync deactivates others), takes the locked pushback square first, maps
 the end-of-game fan rolls; 1963805 479 -> 1,075, 1965516 550 -> 1,112, 1965086 to the final
