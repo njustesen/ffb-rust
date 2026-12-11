@@ -116,6 +116,8 @@ impl StepMoveBallAndChain {
 
             // Java: getResult().addReport(new ReportScatterPlayer(fCoordinateFrom, fCoordinateTo, new Direction[]{playerScatter}, new int[]{scatterRoll}))
             game.report_list.add(ReportScatterPlayer::new(coord_from, new_coord, vec![scatter_dir], vec![scatter_roll], None));
+            // Java :190 `game.getFieldModel().add(new MoveSquare(fCoordinateTo, 0, 0))`
+            game.field_model.add_move_square(ffb_model::types::MoveSquare::new(new_coord, 0, 0));
             scatter_event = Some(ffb_model::events::GameEvent::ScatterPlayer {
                 player_id: game.acting_player.player_id.clone().unwrap_or_default(),
                 coords: vec![new_coord],
@@ -620,6 +622,25 @@ mod tests {
         let mut rng = GameRng::new(2);
         step.start(&mut game, &mut rng);
         assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::SCATTER_PLAYER));
+    }
+
+    /// Java `mixed/move/StepMoveBallAndChain` :187-190: after the scatter report the square the
+    /// player scatters to becomes a move square, `fieldModel.add(new MoveSquare(fCoordinateTo, 0,
+    /// 0))` (FUMBBL replay 1964763 tape command 34: Rust left it out and the state hash differed).
+    #[test]
+    fn the_scatter_square_becomes_a_move_square() {
+        let mut step = StepMoveBallAndChain::new();
+        step.coordinate_from = Some(FieldCoordinate::new(10, 8));
+        step.coordinate_to = Some(FieldCoordinate::new(11, 8));
+        step.original_coordinate_to = Some(FieldCoordinate::new(11, 8));
+        step.goto_label_on_end = "end".into();
+        step.goto_label_on_fall_down = "fall".into();
+        let mut game = make_game();
+        add_ball_and_chain_acting_player(&mut game);
+        step.start(&mut game, &mut GameRng::new(2));
+        let to = step.coordinate_to.expect("scattered");
+        let square = game.field_model.move_squares.get(&to).expect("a move square on the scatter square");
+        assert_eq!((square.minimum_roll_dodge, square.minimum_roll_gfi), (0, 0));
     }
 
     /// Java `mixed/move/StepMoveBallAndChain` adds the ReportScatterPlayer inside `if (doRoll)`,
