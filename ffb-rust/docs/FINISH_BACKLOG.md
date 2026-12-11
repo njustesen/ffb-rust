@@ -30,6 +30,14 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 21:00:** R6.1: follow40 **36,280 -> 37,219** (1963990 387 -> 1,326, to the
+final whistle; 28 of 40 finish, 2 stop on K1), Java 40/40 and Rust 40/40 tapes. Follower: a sync
+holding only a coach's field marker (ServerCommandHandlerSetMarker, outside the step stack) is
+not compared, like player markers; the turn timer flushed in one sync with a coach's command is
+set unsynced (`timerWithCommand`) and the command answers the same sync. Target stays R6.1f:
+100 replays, each at the final whistle or on a named known limit (K1, ...). **Next:** 1965773
+wizard, 1966096, 1964053 kick, 1964366 push, 1963617 setup, 1964702 / 1965971 / 1965906.
+
 **Update 2026-12-11 20:45:** R6.1: follow40 **35,970 -> 36,280** (1965025 746 -> 1,056, to the
 final whistle; 27 of 40 finish), Java 40/40 and Rust 40/40 tapes. Follower: the block kind is
 read up to 20 syncs ahead (to the next block roll or activation) and tried before the plain block

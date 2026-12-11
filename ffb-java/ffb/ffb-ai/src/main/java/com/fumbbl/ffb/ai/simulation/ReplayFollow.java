@@ -839,6 +839,13 @@ final class ReplayFollow {
                     carryRest = true;
                     break;
                 }
+                // The timer set unsynced: nothing was sent, the next command answers this sync.
+                if (probe.stop == null && probe.r == real.r && "timerWithCommand".equals(c.kind)
+                        && copy.getGame().isTimeoutPossible()) {
+                    pick = c;
+                    carryRest = true;
+                    break;
+                }
                 // The first push of a chain: StepPushback only puts the next player's squares up
                 // (pushback squares are not compared, drift D2), and the newer server syncs both
                 // pushes with the second command (1964366 sync 112). Taken when the copy now
@@ -1438,6 +1445,14 @@ final class ReplayFollow {
     }
 
     /**
+     * The timer without a sync of its own: Game.setTimeoutPossible's model change waits in the
+     * game's change list and goes out with the next command's sync. The tape event is the same.
+     */
+    static void timeoutPossibleUnsynced(GameState gs) {
+        gs.getGame().setTimeoutPossible(true);
+    }
+
+    /**
      * CLIENT_TEAM_SETUP_LOAD (StepSetup, every edition: {@code UtilServerSetup.loadTeamSetup} then
      * SKIP_STEP, and GameState.executeStep syncs the step): the setup comes from the server's
      * database, which the headless server does not have, so it is the setup the replay shows,
@@ -1463,6 +1478,13 @@ final class ReplayFollow {
                         ReplayFollow::timeoutPossible, EVENT_TIMEOUT_POSSIBLE));
                     out.add(new Candidate("timer", "turn time out (no whistle)", game.isHomePlaying(),
                         ReplayFollow::timeoutPossibleSilent, EVENT_TIMEOUT_POSSIBLE));
+                    // The timer's change flushed with a coach's command in one sync (1963990 sync
+                    // 2958: a block selection and the timeout): set unsynced, the command answers
+                    // the same sync next.
+                    if (items.get(r).stream().anyMatch(i -> !i.startsWith("sound:") && !i.contains("gameSetTimeoutPossible"))) {
+                        out.add(new Candidate("timerWithCommand", "turn time out (with the next command)", game.isHomePlaying(),
+                            ReplayFollow::timeoutPossibleUnsynced, EVENT_TIMEOUT_POSSIBLE));
+                    }
                     return out;
                 }
             }
@@ -2346,6 +2368,9 @@ final class ReplayFollow {
      */
     static String text(ServerCommandModelSync sync) {
         JsonObject o = sync.toJsonValue();
+        if (fieldMarkersOnly(o)) {
+            return null;
+        }
         JsonObject t = new JsonObject();
         boolean content = false;
         for (String key : new String[]{"modelChangeList", "reportList", "animation", "sound"}) {
@@ -2390,6 +2415,41 @@ final class ReplayFollow {
             t.add(key, v);
         }
         return content ? t.toString() : null;
+    }
+
+    /**
+     * A coach's field marker: ServerCommandHandlerSetMarker (:54-67) answers CLIENT_SET_MARKER
+     * outside the step stack with a sync holding only the marker's change; like player markers it
+     * is no rules decision (1963990 sync after the end of a move). A sync that also holds anything
+     * else (bb2020 StepApplyKickoffResult :287-309 marks players during a kick-off) is kept whole.
+     */
+    static boolean fieldMarkersOnly(JsonObject o) {
+        for (String key : new String[]{"animation", "sound"}) {
+            JsonValue v = o.get(key);
+            if (v != null && !v.isNull()) {
+                return false;
+            }
+        }
+        JsonValue reports = o.get("reportList");
+        if (reports != null && reports.isObject() && reports.asObject().get("reports") != null
+            && !reports.asObject().get("reports").asArray().isEmpty()) {
+            return false;
+        }
+        JsonValue list = o.get("modelChangeList");
+        if (list == null || !list.isObject() || list.asObject().get("modelChangeArray") == null) {
+            return false;
+        }
+        JsonArray changes = list.asObject().get("modelChangeArray").asArray();
+        if (changes.isEmpty()) {
+            return false;
+        }
+        for (JsonValue mc : changes) {
+            String id = mc.isObject() ? mc.asObject().getString("modelChangeId", "") : "";
+            if (!"fieldModelAddFieldMarker".equals(id) && !"fieldModelRemoveFieldMarker".equals(id)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
