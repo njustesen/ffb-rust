@@ -30,7 +30,17 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
-**Update 2026-12-11 21:00:** R6.1: follow40 **36,280 -> 37,219** (1963990 387 -> 1,326, to the
+**Update 2026-12-11 21:15:** R6.1: follow40 **37,219 -> 37,813** (1965773 910 -> 1,235 and
+1965906 216 -> 398 to the end; 1965971 262 -> 349; **30 of 40 finish**, 2 stop on K1), Java
+40/40 and Rust 40/40 tapes. Rust bug 38: four sites read the roster from the data files by id
+where Java reads team.getRoster(), the roster a JSON-decoded team carries (bb2025 raisePositions,
+handleRaiseDead, Riotous Rookies, bb2016 Stakes). Follower: Hypnotic Gaze (CLIENT_GAZE), Safe
+Pair of Hands (StepPlaceBall CLIENT_FIELD_COORDINATE), raise-dead position
+(CLIENT_POSITION_SELECTION). Open in the code: bb2025 canRaiseDead reads base strength, Java
+getStrengthWithModifiers (:53). **Next:** 1966096, 1964053 kick, 1964366 push, 1963617 setup,
+1964702 / 1965971 blocks, 1965266, 1964763.
+
+**Update 2026-12-11 20:27:** R6.1: follow40 **36,280 -> 37,219** (1963990 387 -> 1,326, to the
 final whistle; 28 of 40 finish, 2 stop on K1), Java 40/40 and Rust 40/40 tapes. Follower: a sync
 holding only a coach's field marker (ServerCommandHandlerSetMarker, outside the step stack) is
 not compared, like player markers; the turn timer flushed in one sync with a coach's command is

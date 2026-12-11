@@ -1981,6 +1981,21 @@ final class ReplayFollow {
             }
             return;
         }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogSelectPositionParameter) {
+            // Raise the dead with several Lineman positions (bb2025 StepApothecary :394-404):
+            // CLIENT_POSITION_SELECTION with one position id and the raising team (:221-231;
+            // 1965906). The raised player's position shows in the coming syncs only.
+            com.fumbbl.ffb.dialog.DialogSelectPositionParameter p = (com.fumbbl.ffb.dialog.DialogSelectPositionParameter) dialog;
+            for (boolean home : sides) {
+                if (p.getPositions() != null) {
+                    for (String position : p.getPositions()) {
+                        out.add(new Candidate("position", "position " + position,
+                            new com.fumbbl.ffb.net.commands.ClientCommandPositionSelection(new String[]{position}, p.getTeamId()), home));
+                    }
+                }
+            }
+            return;
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogBribesParameter) {
             // bb2025 StepBribes :107-113: CLIENT_USE_INDUCEMENT of the AVOID_BAN type, naming the
             // fouler to bribe for him, naming nobody to decline.
@@ -2251,6 +2266,9 @@ final class ReplayFollow {
                     // and Throw Team-Mate its thrown player; a hand-off its catcher.
                     out.add(new Candidate("foul", "foul " + defender,
                         new com.fumbbl.ffb.net.commands.ClientCommandFoul(acting, defender, false), home));
+                    // Hypnotic Gaze names its victim too (bb2025 StepInitMoving :232-238; 1965773).
+                    out.add(new Candidate("gaze", "gaze " + defender,
+                        new com.fumbbl.ffb.net.commands.ClientCommandGaze(acting, defender), home));
                     out.add(new Candidate("throwTeamMate", "throw " + defender,
                         new com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate(acting, defender), home));
                     out.add(new Candidate("handOver", "hand off to " + defender,
@@ -2291,6 +2309,18 @@ final class ReplayFollow {
                 FieldCoordinate c = square.getCoordinate();
                 out.add(new Candidate("hitAndRun", "hit and run to " + c,
                     new com.fumbbl.ffb.net.commands.ClientCommandFieldCoordinate(home ? c : c.transform()), home));
+            }
+        }
+        // Safe Pair of Hands: bb2025 StepPlaceBall takes CLIENT_FIELD_COORDINATE, one of the
+        // adjacent squares it put up, in the home coach's frame (:79-92), from the knocked-down
+        // carrier's coach, who need not be the acting one (1965773 sync 2594).
+        if (game.getTurnMode() == com.fumbbl.ffb.TurnMode.SAFE_PAIR_OF_HANDS) {
+            for (boolean side : new boolean[]{home, !home}) {
+                for (com.fumbbl.ffb.MoveSquare square : game.getFieldModel().getMoveSquares()) {
+                    FieldCoordinate c = square.getCoordinate();
+                    out.add(new Candidate("placeBall", "place ball at " + c,
+                        new com.fumbbl.ffb.net.commands.ClientCommandFieldCoordinate(side ? c : c.transform()), side));
+                }
             }
         }
         if (acting != null) {
