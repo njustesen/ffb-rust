@@ -30,6 +30,15 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 23:30:** R6.1: follow40 **40,195 -> 40,567** (1963617 436 -> 808, now
+stops at sync 2116, a pushback), Java 40/40 and Rust 40/40 tapes. 1964366 stops on new **known
+limit K2** (Projectile Vomit in a blitz; see the R6.1 notes beside K1). Follower: a placement a
+partial pick left in the carry is a setup candidate, and a partial pick may come from the carry
+alone without taking the next sync (`fromCarry`; 1963617 sync 1123: two placements and the
+setup error in one sync). Lesson: follow_one.cmd runs the old jar when the build fails; grep
+mvn_jar.log for ERROR after every build. **Next:** 1963617 sync 2116, 1964702 / 1965971
+blocks, 1965266, 1964763.
+
 **Update 2026-12-11 23:00:** R6.1: follow40 **39,729 -> 40,195** (1964366 364 -> 830, now
 stops at sync 1720, a block kind), Java 40/40 and Rust 40/40 tapes. Follower only: D8 extended,
 the newer server clears the confusion it set on a player gone down PRONE (which this engine never
@@ -3176,6 +3185,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     at the block. Seen in 1963805 (sync 2470 / 2478, stops at 68%) and 1963744 (sync 175 / 184,
     5%); a blitz that blocks without moving matches (1963744 sync 368). No follower answer
     reaches past it.
+    **Known limit K2 (server version, Java is the truth):** Projectile Vomit in a blitz. This
+    engine's bb2025 StepEndBlocking :388 lets a blitzer move on after his block unless he used
+    Stab, Chainsaw or Breathe Fire (`canMoveOn`), so a vomiting blitzer goes back to blitzMove
+    with new move squares (:398-405). The replay server ends his activation instead (1964366 sync
+    1720 = file 2010-2019: actingPlayerSetHasTriggeredEffect, the target selection cleared, the
+    player deactivated, no move squares). Stops at 59% (sync 1720 of 2926).
     The original specs of R6.1c-e, now worked in the two entries above: *dice* -- the Fortuna
     delegate serves each die from a per-source queue (DiceRoller method + step -> report kind +
     field; `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or

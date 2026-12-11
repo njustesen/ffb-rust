@@ -543,6 +543,8 @@ final class ReplayFollow {
         final Map<String, String> carryFrom = new HashMap<>();
         boolean allowPartial;
         int partialLeft = -1;
+        /** A partial pick that took its items from the carry alone (settle). */
+        boolean fromCarry;
         int partialM;
 
         /**
@@ -716,6 +718,26 @@ final class ReplayFollow {
                 javaItems.clear();
                 return;
             }
+            // Partial from the carry alone: the command sent part of what an earlier sync left over
+            // and nothing else (1963617 sync 1123: two placements and the end of the setup in one
+            // sync; the second placement comes out of the carry, the end of the setup is next).
+            if (allowPartial && !carry.isEmpty() && balance.values().stream().noneMatch(v -> v > 0)) {
+                Map<String, Integer> before = new HashMap<>(carry);
+                carry.clear();
+                balance.forEach((item, n) -> {
+                    if (n < 0) {
+                        carry.put(item, -n);
+                    }
+                });
+                carryFrom.keySet().retainAll(carry.keySet());
+                int left = carry.values().stream().mapToInt(Integer::intValue).sum();
+                if (partialLeft < 0) {
+                    partialLeft = left;
+                }
+                fromCarry = !before.equals(carry);
+                javaItems.clear();
+                return;
+            }
             int best = Integer.MAX_VALUE;
             int bestM = 0;
             for (int m = 1; m <= SEGMENT && r + m - 1 < items.size(); m++) {
@@ -820,6 +842,7 @@ final class ReplayFollow {
                     && gameState.getCurrentStep() == null) {
                 return "END game finished at sync " + real.r + " of " + syncs.size();
             }
+            carriedNow = real.carry;
             List<Candidate> candidates = candidates(gameState.getGame(), real.r);
             // The game menu's concession (StandardGameMenu :52): the playing coach asks, the server
             // shows the confirm dialog (AbstractStep.handleConcedeGame :257-261). Tried last.
@@ -938,7 +961,7 @@ final class ReplayFollow {
                     Attempt probe = new Attempt(real);
                     probe.allowPartial = true;
                     run(copy(gameState), probe, c);
-                    if (probe.stop == null && probe.r > real.r) {
+                    if (probe.stop == null && (probe.r > real.r || probe.fromCarry)) {
                         int left = probe.partialLeft < 0 ? 0 : probe.partialLeft;
                         if (left < least) {
                             least = left;
@@ -1017,7 +1040,7 @@ final class ReplayFollow {
             if (pick.label.startsWith("nominate MVP ")) {
                 mvpNominated.add(pick.label.substring("nominate MVP ".length()));
             }
-            if (real.stop == null && real.r == before && !chainPush && !carryRest) {
+            if (real.stop == null && real.r == before && !chainPush && !carryRest && !real.fromCarry) {
                 return "NO_PROGRESS sync " + real.r + " after " + pick.label;
             }
         }
@@ -1504,6 +1527,9 @@ final class ReplayFollow {
         com.fumbbl.ffb.server.util.UtilServerGame.syncGameModel(gs, null, null, null);
     }
 
+    /** What the replay's syncs left over for the next command (the real attempt's carry). */
+    Map<String, Integer> carriedNow = new HashMap<>();
+
     /** The commands that may have led to the replay's sync {@code r} from the waiting state. */
     List<Candidate> candidates(Game game, int r) {
         List<Candidate> out = new ArrayList<>();
@@ -1554,6 +1580,22 @@ final class ReplayFollow {
         if (turnMode == TurnMode.SETUP || turnMode == TurnMode.QUICK_SNAP || turnMode == TurnMode.SOLID_DEFENCE
             || turnMode == TurnMode.HIGH_KICK) {
             boolean home = game.isHomePlaying();
+            // A placement a partial pick left over: the replay's server synced two placements and
+            // the end of the setup at once (1963617 sync 1123), so the second is in the carry.
+            for (String item : carriedNow.keySet()) {
+                if (!item.contains("\"fieldModelSetPlayerCoordinate\"")) {
+                    continue;
+                }
+                JsonObject mc = JsonValue.readFrom(item).asObject();
+                JsonValue v = mc.get("modelChangeValue");
+                if (v == null || !v.isArray() || v.asArray().size() != 2 || !mc.get("modelChangeKey").isString()) {
+                    continue;
+                }
+                FieldCoordinate c = new FieldCoordinate(v.asArray().get(0).asInt(), v.asArray().get(1).asInt());
+                String playerId = mc.get("modelChangeKey").asString();
+                out.add(new Candidate("setupPlayer", "setup " + playerId + " " + c + " (carried)",
+                    new ClientCommandSetupPlayer(playerId, home ? c : c.transform()), home));
+            }
             for (ModelChange change : next.getModelChanges().getChanges()) {
                 if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_PLAYER_COORDINATE) {
                     FieldCoordinate c = (FieldCoordinate) change.getValue();
