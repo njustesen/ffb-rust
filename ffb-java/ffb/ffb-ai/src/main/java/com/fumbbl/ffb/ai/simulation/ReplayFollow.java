@@ -1650,8 +1650,9 @@ final class ReplayFollow {
         TurnMode turnMode = game.getTurnMode();
         // StepSetup and bb2025 StepApplyKickoffResult :168-190: players are placed one
         // CLIENT_SETUP_PLAYER at a time and CLIENT_END_TURN ends it (Solid Defence reads its map).
+        // Swarming takes the same two commands (bb2025 StepSwarming :79-85; 1965689 sync 38).
         if (turnMode == TurnMode.SETUP || turnMode == TurnMode.QUICK_SNAP || turnMode == TurnMode.SOLID_DEFENCE
-            || turnMode == TurnMode.HIGH_KICK) {
+            || turnMode == TurnMode.HIGH_KICK || turnMode == TurnMode.SWARMING) {
             boolean home = game.isHomePlaying();
             // A placement a partial pick left over: the replay's server synced two placements and
             // the end of the setup at once (1963617 sync 1123), so the second is in the carry.
@@ -2203,6 +2204,23 @@ final class ReplayFollow {
                 out.add(new Candidate("followup", "stay", new com.fumbbl.ffb.net.commands.ClientCommandFollowupChoice(false), home));
             }
             return;
+        }
+        // Kick at kick-off: the client asks with the kicker's canReduceKickDistance skill and
+        // sends CLIENT_USE_SKILL for the dialog's player (DialogKickSkillHandler :44, :79-81;
+        // 1964479 sync 44).
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogKickSkillParameter) {
+            com.fumbbl.ffb.dialog.DialogKickSkillParameter p = (com.fumbbl.ffb.dialog.DialogKickSkillParameter) dialog;
+            Player<?> kicker = game.getPlayerById(p.getPlayerId());
+            com.fumbbl.ffb.model.skill.Skill kick = kicker == null ? null
+                : kicker.getSkillWithProperty(com.fumbbl.ffb.model.property.NamedProperties.canReduceKickDistance);
+            if (kick != null) {
+                for (boolean home : sides) {
+                    for (boolean use : new boolean[]{true, false}) {
+                        out.add(new Candidate("skillUse", (use ? "use " : "decline ") + kick.getName(),
+                            new com.fumbbl.ffb.net.commands.ClientCommandUseSkill(kick, use, p.getPlayerId(), null, false), home));
+                    }
+                }
+            }
         }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogSkillUseParameter) {
             com.fumbbl.ffb.dialog.DialogSkillUseParameter p = (com.fumbbl.ffb.dialog.DialogSkillUseParameter) dialog;

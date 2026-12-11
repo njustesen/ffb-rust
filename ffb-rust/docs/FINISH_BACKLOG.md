@@ -30,6 +30,24 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-11 23:40 (R6.1f):** follow60 picked (`D:/ffb_scratch/make_follow60.py`, 60
+replays spread over fumbbl_night_20261122, none from follow40) and run once
+(`refollow_set.py follow60 6`): **34/60 to the final whistle, Java 60/60 tapes, Rust 59/60**.
+The Rust red (1965012) was two engine bugs, fixed in `57dbdd361`: the Zap! frog got No Hands in
+every edition (Java ZappedPosition :41 `forProperty(preventHoldBall)`: bb2025 No Ball), and
+StepEndTurn never unzapped (Java bb2025 :592-599, all editions): tests
+`the_frog_gets_the_editions_prevent_hold_ball_skill`,
+`a_zapped_player_gets_his_original_player_back_at_the_half_end`, both red first; ws + smoke
+15/15 green; 1965012 tape now OK to the end. Follower (uncommitted until the follow40 gate):
+the Kick dialog (DialogKickSkillParameter -> CLIENT_USE_SKILL with the kicker's
+canReduceKickDistance skill, DialogKickSkillHandler :44, :79-81; 1964479 44 -> 1116) and the
+Swarming placements (turn mode SWARMING takes CLIENT_SETUP_PLAYER / CLIENT_END_TURN, bb2025
+StepSwarming :79-85; 1965689, 1964184, 1965858 and probably 1964394 stop on it). Follow-up
+noted: Rust's GUI sync logs "teamHome.playerArray (order)" at a zap and an unzap and sends the
+whole game (tapes unaffected). **Next:** follow40 gate on the Kick + Swarming jar, commit,
+re-run follow60, then the rest of the 26 stops (pushes 1963680 / 1963936 / 1964229 / 1964574,
+apothecary 1965989, MVP hidden die 1963846, 1965136 / 1965904 / 1964527 block reports …).
+
 **Update 2026-12-12 00:45:** R6.1 working set DONE: follow40 **41,511 decisions; 35/40 replays
 reach the final whistle in Java and Rust**, the other 5 stop on named known limits (K1 1963744,
 1963805, 1964702; K2 1964366; K3 1964763 -- K3 new: a Ball and Chain player knocked down by a
