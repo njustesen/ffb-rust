@@ -528,6 +528,7 @@ pub fn prompt_without_dialog(prompt: &ffb_model::prompts::AgentPrompt) -> bool {
             | P::KickBall
             | P::Pushback { .. }
             | P::BlockTarget { .. }
+            | P::ReBlockTarget { .. }
             | P::ThrowTeamMateTarget { .. }
             | P::PuntTarget { .. }
             | P::SwoopTarget { .. }
@@ -1005,6 +1006,14 @@ fn sync_to(game_state: &mut GameState, after: Game, upto: Option<usize>, session
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Java StepInitBlocking (bb2025 :186-243) waits for a re-block with no dialog shown: the
+    /// client picks the target from the dice decorations or deselects.
+    #[test]
+    fn a_re_block_target_wait_has_no_java_dialog() {
+        let p = ffb_model::prompts::AgentPrompt::ReBlockTarget { attacker_id: "a".into() };
+        assert!(prompt_without_dialog(&p));
+    }
 
     /// Java StepEndGame :50-65: the server tail runs once, when the game first finishes, and
     /// carries the game's test flag (a test game is not backed up).

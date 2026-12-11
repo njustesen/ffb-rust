@@ -224,7 +224,9 @@ impl UtilServerPlayerMove {
                 .unwrap_or((0, false));
             let distance = player_coord.distance_in_steps(coordinate);
             let ap = &game.acting_player;
-            go_for_it = if ap.standing_up && !ap.has_acted && !can_stand_free {
+            // Java `!actingPlayer.hasActed()` is computed (ActingPlayer :461-464): acted(), never
+            // the bare stored flag, which stays false after a move (1965516 tape command 1060).
+            go_for_it = if ap.standing_up && !ap.acted() && !can_stand_free {
                 (3 + distance) > movement
             } else {
                 (ap.current_move + distance) > movement
@@ -515,5 +517,30 @@ mod tests {
         UtilServerPlayerMove::update_move_squares(&mut game, false);
         let square = game.field_model.get_move_square(FieldCoordinate::new(11, 7)).unwrap();
         assert_eq!(square.minimum_roll_gfi, 3);
+    }
+
+    /// Java UtilServerPlayerMove :155-160: a jump square is a rush when `currentMove + distance`
+    /// exceeds MA, unless the player is standing up and `!actingPlayer.hasActed()` -- and
+    /// hasActed() is computed (ActingPlayer :461-464: moved, fouled, blocked, ...). Rust read the
+    /// bare stored flag, which stays false, so a player who stood up and then moved four squares
+    /// was priced as 3 + 2 and lost the rush (FUMBBL 1965516 tape command 1060: MA 5, moved 4,
+    /// Leap on -- Java 2+, Rust none).
+    #[test]
+    fn a_jump_after_standing_up_and_moving_counts_the_squares_moved() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::SkillWithValue;
+        let mut game = make_game();
+        let coord = FieldCoordinate::new(10, 7);
+        add_player(&mut game, true, "p1", coord); // MA 6
+        game.team_home.players.iter_mut().find(|p| p.id == "p1").unwrap()
+            .starting_skills.push(SkillWithValue::new(SkillId::Leap));
+        game.acting_player.player_id = Some("p1".to_string());
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        game.acting_player.set_standing_up(true);
+        game.acting_player.has_moved = true;
+        game.acting_player.current_move = 5;
+        UtilServerPlayerMove::add_move_square(&mut game, true, FieldCoordinate::new(12, 7));
+        let square = game.field_model.get_move_square(FieldCoordinate::new(12, 7)).unwrap();
+        assert_eq!(square.minimum_roll_gfi, 2, "5 moved + 2 > MA 6: a rush");
     }
 }

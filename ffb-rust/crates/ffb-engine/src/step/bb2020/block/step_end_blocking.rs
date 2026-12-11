@@ -1222,6 +1222,39 @@ mod tests {
         assert_eq!(step.use_putrid_regurgitation, Some(false));
     }
 
+    /// Java bb2020 StepEndBlocking :345-357: "use" pushes the Block sequence, changes the action
+    /// to PUTRID_REGURGITATION_BLOCK and returns with the NEXT_STEP set at the top of
+    /// executeStep, so the pushed sequence starts at once.
+    #[test]
+    fn putrid_regurgitation_used_pushes_the_block_and_starts_it() {
+        use ffb_model::model::skill_def::{SkillId, SkillWithValue};
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PlayerAction, PlayerState, PS_MOVING};
+        use ffb_model::types::FieldCoordinate;
+
+        let mut game = make_game();
+        game.home_playing = true;
+        let atk_id = "home_atk".to_string();
+        let mut atk = Player { id: atk_id.clone(), nr: 1, ..Default::default() };
+        atk.starting_skills.push(SkillWithValue { skill_id: SkillId::PutridRegurgitation, value: None });
+        game.team_home.players.push(atk);
+        game.field_model.set_player_state(&atk_id, PlayerState::new(PS_MOVING));
+        game.field_model.set_player_coordinate(&atk_id, FieldCoordinate::new(10, 5));
+        game.acting_player.player_id = Some(atk_id.clone());
+        game.acting_player.player_action = Some(PlayerAction::Block);
+        let def_id = "away_def".to_string();
+        game.team_away.players.push(Player { id: def_id.clone(), nr: 2, ..Default::default() });
+        game.field_model.set_player_state(&def_id, PlayerState::new(PS_STANDING));
+        game.field_model.set_player_coordinate(&def_id, FieldCoordinate::new(11, 5));
+
+        let mut step = StepEndBlocking::new();
+        step.use_putrid_regurgitation = Some(true);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep, "NEXT_STEP set at the top of executeStep starts the pushed Block");
+        assert_eq!(out.pushes.len(), 1, "the Block sequence is pushed");
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::PutridRegurgitationBlock));
+    }
+
     #[test]
     fn no_hit_and_run_skill_auto_declines_and_proceeds() {
         let mut step = StepEndBlocking::new();

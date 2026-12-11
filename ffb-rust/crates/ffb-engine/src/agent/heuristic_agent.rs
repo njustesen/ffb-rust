@@ -4207,6 +4207,10 @@ impl Agent for HeuristicAgent {
         if let AgentPrompt::BlockKind { defender_id, .. } = &prompt {
             return Action::Block { defender_id: defender_id.clone() };
         }
+        // A re-block with no defender: ParityRunner's INIT_BLOCKING default, EndTurn, zero draws.
+        if let AgentPrompt::ReBlockTarget { .. } = &prompt {
+            return Action::EndTurn;
+        }
         if !self.classes.has(prompt_class_of(&prompt)) {
             return self.parity.act(gs);
         }

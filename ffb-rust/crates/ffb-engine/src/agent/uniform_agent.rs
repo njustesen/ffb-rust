@@ -94,6 +94,7 @@ impl Agent for UniformAgent {
                 Action::Block { defender_id: defender_id.clone() },
             Some(AgentPrompt::BlockKind { defender_id, .. }) =>
                 Action::Block { defender_id: defender_id.clone() },
+            Some(AgentPrompt::ReBlockTarget { .. }) => Action::EndTurn,
             // Bomb re-throw window: decline, mirroring ParityRunner's INIT_PASSING case.
             // A decline cannot advance the re-throw park (the thrower==null early return swallows
             // EndTurn) — the bomb must be thrown, like the parity agent does.

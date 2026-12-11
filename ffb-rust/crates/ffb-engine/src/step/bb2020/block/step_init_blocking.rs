@@ -105,6 +105,18 @@ impl Step for StepInitBlocking {
                     self.using_chomp = false;
                 }
             }
+            // Java bb2020 CLIENT_BLOCK :129-140: the defender and the block-kind flags (no Chomp
+            // in bb2020).
+            Action::BlockKind { defender_id, using_stab, using_chainsaw, using_vomit, using_breathe_fire, .. } => {
+                let is_multi_block_same = self.multi_block_defender_id.as_deref() == Some(defender_id.as_str());
+                if !is_multi_block_same {
+                    self.block_defender_id = Some(defender_id.clone());
+                    self.using_stab = *using_stab;
+                    self.using_chainsaw = *using_chainsaw;
+                    self.using_vomit = *using_vomit;
+                    self.using_breathe_fire = *using_breathe_fire;
+                }
+            }
             Action::Stab { defender_id } => {
                 self.block_defender_id = Some(defender_id.clone());
                 self.using_stab = true;
@@ -112,6 +124,14 @@ impl Step for StepInitBlocking {
                 self.using_vomit = false;
                 self.using_breathe_fire = false;
                 self.using_chomp = false;
+            }
+            // Java bb2020 CLIENT_ACTING_PLAYER :161-170: with a player id `changePlayerAction(id,
+            // action, isJumping())`, without one `fEndPlayerAction = true`; EXECUTE_STEP both ways.
+            Action::ChangePlayerAction { player_id, player_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *player_action, *jumping);
+            }
+            Action::EndPlayerAction => {
+                self.end_player_action = true;
             }
             _ => {}
         }
@@ -221,12 +241,18 @@ impl StepInitBlocking {
                 // resets hasBlocked; with no defender folded in it is the same unhandled
                 // INIT_BLOCKING → EndTurn in ParityRunner (star tier: Scyla Anfingrimm, bb2020
                 // skaven vs chaos_chaostroll seed 2 — Rust stalled and the game ended at step 52).
+                // Java sets no next action here and waits (CLIENT_BLOCK, the deselect or
+                // CLIENT_END_TURN); the step used to end the turn itself, which a GUI or a FUMBBL
+                // tape that deselects never does (1963805 tape command 816). The prompt lets the
+                // agents send ParityRunner's EndTurn through handle_command instead.
                 if matches!(game.acting_player.player_action,
                     Some(PlayerAction::PutridRegurgitationBlock) | Some(PlayerAction::MaximumCarnage))
                     || self.publish_defender
                 {
-                    return StepOutcome::goto(&label)
-                        .publish(StepParameter::EndTurn(true));
+                    if let Some(attacker_id) = game.acting_player.player_id.clone() {
+                        return StepOutcome::cont()
+                            .with_prompt(ffb_model::prompts::AgentPrompt::ReBlockTarget { attacker_id });
+                    }
                 }
                 return StepOutcome::cont();
             }
@@ -397,6 +423,37 @@ mod tests {
         game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Continue);
+    }
+
+    /// Java bb2020 StepInitBlocking :181-236: with no defender, executeStep sets no next action,
+    /// so a Putrid Regurgitation re-block waits; the client's deselect (:161-170) ends the
+    /// player action. Rust ended the turn itself (the bb2025 twin: FUMBBL 1963805 command 816).
+    #[test]
+    fn a_putrid_re_block_waits_and_the_deselect_ends_the_action() {
+        use ffb_model::enums::{PlayerState, PlayerAction};
+        use ffb_model::types::FieldCoordinate;
+        let mut step = StepInitBlocking::new("end".into());
+        let mut game = make_game();
+        game.home_playing = true;
+        game.acting_player.player_id = Some("atk".into());
+        game.acting_player.player_action = Some(PlayerAction::PutridRegurgitationBlock);
+        let mut atk = ffb_model::model::player::Player::default();
+        atk.id = "atk".into();
+        game.team_home.players.push(atk);
+        game.field_model.set_player_coordinate("atk", FieldCoordinate::new(5, 5));
+        let mut def = ffb_model::model::player::Player::default();
+        def.id = "def".into();
+        game.team_away.players.push(def);
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(5, 6));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue, "Java waits for the client");
+        assert!(out.published.is_empty(), "no END_TURN of its own");
+        assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::ReBlockTarget { .. })));
+        let out = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
     }
 
     #[test]

@@ -2041,6 +2041,8 @@ impl Agent for RandomAgent {
             // SELECT_BLOCK_KIND: the plain block (ParityRunner's INIT_BLOCKING arm), zero draws.
             Some(AgentPrompt::BlockKind { defender_id, .. }) =>
                 Action::Block { defender_id: defender_id.clone() },
+            // A re-block with no defender: ParityRunner's INIT_BLOCKING default sends EndTurn.
+            Some(AgentPrompt::ReBlockTarget { .. }) => Action::EndTurn,
             // R3.5e FFB_BUY_CARDS: a team holding no card that can afford a Magic Item buys one;
             // otherwise done buying (ParityRunner's BUY_CARDS arm, same rule). JD-003: the drawn
             // card differs between the engines.

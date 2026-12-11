@@ -26,6 +26,12 @@ pub enum AgentPrompt {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         multi_block_defender_id: Option<PlayerId>,
     },
+    /// Java: bb2020/bb2025 `StepInitBlocking` of a block sequence an ENGINE step pushed with no
+    /// defender (Putrid Regurgitation, Maximum Carnage, a PUBLISH_DEFENDER second block) sets no
+    /// next action and waits for `CLIENT_BLOCK`, the deselect or `CLIENT_END_TURN`. ParityRunner
+    /// has no arm for it: its INIT_BLOCKING default sends `ClientCommandEndTurn` (UNHANDLED_STEP),
+    /// so the agents answer `Action::EndTurn`; a GUI or a tape answers with its own command.
+    ReBlockTarget { attacker_id: PlayerId },
     /// Java: `StepSelectBlitzTarget` CONTINUEs on a `DialogSelectBlitzTargetParameter`, waiting
     /// for `CLIENT_TARGET_SELECTED`. Distinct from `BlockTarget`, which is the mid-sequence
     /// "no defender" ask that both agents answer by deselecting - this one carries the real
