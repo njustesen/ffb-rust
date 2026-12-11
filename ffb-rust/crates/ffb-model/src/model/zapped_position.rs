@@ -4,7 +4,7 @@ use crate::model::skill_def::SkillWithValue;
 
 /// Java: ZappedPosition — wraps a RosterPosition and provides fixed "frog" stats + skills.
 /// Stat values are edition-specific (from GameMechanic.zappedPlayerStats()).
-/// Skills are always: Dodge, NoHands, Titchy, Stunty, VeryLongLegs, Leap.
+/// Skills are always: Dodge, NoHands (bb2025: NoBall), Titchy, Stunty, VeryLongLegs, Leap.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ZappedPosition {
     pub original_position_id: String,
@@ -49,11 +49,17 @@ impl ZappedPosition {
     pub fn get_race(&self) -> &str { "Transmogrified Frog" }
     pub fn get_shorthand(&self) -> &str { "zf" }
 
-    /// Fixed skill set for all zapped players (Java: ZappedPosition constructor).
-    pub fn get_skills() -> Vec<SkillWithValue> {
+    /// Skill set for all zapped players (Java: ZappedPosition constructor :40-45). The second
+    /// skill is factory.forProperty(preventHoldBall) (:41), the edition's only skill with that
+    /// property: bb2016/bb2020 NoHands, bb2025 NoBall.
+    pub fn get_skills_for(rules: crate::enums::Rules) -> Vec<SkillWithValue> {
+        let prevent_hold_ball = match rules {
+            crate::enums::Rules::Bb2025 => SkillId::NoBall,
+            _ => SkillId::NoHands,
+        };
         vec![
             SkillWithValue { skill_id: SkillId::Dodge, value: None },
-            SkillWithValue { skill_id: SkillId::NoHands, value: None },
+            SkillWithValue { skill_id: prevent_hold_ball, value: None },
             SkillWithValue { skill_id: SkillId::Titchy, value: None },
             SkillWithValue { skill_id: SkillId::Stunty, value: None },
             SkillWithValue { skill_id: SkillId::VeryLongLegs, value: None },
@@ -71,6 +77,18 @@ impl Default for ZappedPosition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java ZappedPosition :41 adds factory.forProperty(preventHoldBall): the edition's only
+    /// skill with that property -- bb2016/bb2020 NoHands, bb2025 NoBall (1965012 command 1032).
+    #[test]
+    fn the_frog_gets_the_editions_prevent_hold_ball_skill() {
+        use crate::enums::Rules;
+        let ids = |r| ZappedPosition::get_skills_for(r).into_iter().map(|s| s.skill_id).collect::<Vec<_>>();
+        assert!(ids(Rules::Bb2025).contains(&SkillId::NoBall));
+        assert!(!ids(Rules::Bb2025).contains(&SkillId::NoHands));
+        assert!(ids(Rules::Bb2020).contains(&SkillId::NoHands));
+        assert!(ids(Rules::Bb2016).contains(&SkillId::NoHands));
+    }
 
     #[test]
     fn delegates_id_to_original() {

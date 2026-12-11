@@ -228,6 +228,7 @@ impl StepEndTurn {
         let mut ko_recoveries: Vec<KnockoutRecovery> = Vec::new();
         let mut heat_exhaustions: Vec<HeatExhaustion> = Vec::new();
         let mut fainting_count: i32 = 0;
+        let mut unzapped_players: Vec<String> = Vec::new();
         // Java: getFaintingCount / heatExhaustions / KO recovery — only on new half or touchdown
         if self.new_half || touchdown {
             // BB2016 and BB2020+ resolve Sweltering-Heat fainting DIFFERENTLY. BB2016
@@ -247,6 +248,12 @@ impl StepEndTurn {
                 .map(|p| p.id.clone())
                 .collect();
             for player_id in &all_player_ids {
+                // Java StepEndTurn getFaintingCount (bb2025 :592-599; bb2020 :571-578; bb2016
+                // :270-277): a ZappedPlayer gets its original player back first (the server sends
+                // serverUnzapPlayer from the zapped flag) and goes into the report's unzap array.
+                if game.unzap_player(player_id) {
+                    unzapped_players.push(player_id.clone());
+                }
                 let player_state = match game.field_model.player_state(player_id) {
                     Some(s) => s,
                     None => continue,
@@ -354,7 +361,7 @@ impl StepEndTurn {
             td_player_id,
             ko_recoveries,
             heat_exhaustions,
-            vec![],
+            unzapped_players,
             fainting_count,
         ));
     }
@@ -2110,6 +2117,31 @@ mod tests {
             .filter(|p| game.field_model.player_state(&p.id).map(|s| s.base() == PS_EXHAUSTED).unwrap_or(false))
             .count();
         assert!(exhausted >= 2, "sweltering heat should faint at least one player per team, got {exhausted}");
+    }
+
+    #[test]
+    fn a_zapped_player_gets_his_original_player_back_at_the_half_end() {
+        // Java bb2025 StepEndTurn.getFaintingCount :592-599: on a new half or a touchdown every
+        // ZappedPlayer is replaced by getOriginalPlayer() and removed from the zapped ids
+        // (replay 1965012: the frog zapped at command 1032 is a roster player again at 1125).
+        use ffb_model::model::zapped_player::ZappedPlayer;
+        use ffb_model::model::zapped_position::ZappedPosition;
+        let mut game = make_game();
+        game.team_home.players.push(make_player("frog"));
+        game.field_model.set_player_coordinate("frog", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("frog", PlayerState::new(PS_STANDING));
+        let original = game.player("frog").unwrap().clone();
+        game.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020("pos".into(), "frog".into())));
+        assert_eq!(game.player("frog").unwrap().strength, 1);
+        game.turn_data_home.turn_nr = 8;
+        game.turn_data_away.turn_nr = 8;
+        let mut step = StepEndTurn::new();
+        let mut rng = GameRng::new(3);
+        step.start(&mut game, &mut rng);
+        let p = game.player("frog").unwrap();
+        assert_eq!(p.strength, 3);
+        assert!(!p.zapped);
+        assert!(game.zapped_players.is_empty());
     }
 
     #[test]

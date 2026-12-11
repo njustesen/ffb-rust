@@ -525,6 +525,7 @@ impl Game {
     /// saves the original player, then overwrites the in-team player with ZAP stats and skills.
     pub fn add_zapped_player(&mut self, zapped: ZappedPlayer) {
         let id = zapped.original_player.id.clone();
+        let rules = self.rules;
         // Apply zap stats to the live player in the team.
         if let Some(p) = self.player_mut(&id) {
             p.movement = zapped.position.movement;
@@ -532,7 +533,7 @@ impl Game {
             p.agility = zapped.position.agility;
             p.passing = zapped.position.passing;
             p.armour = zapped.position.armour;
-            p.starting_skills = ZappedPosition::get_skills();
+            p.starting_skills = ZappedPosition::get_skills_for(rules);
             p.extra_skills.clear();
             p.temporary_skills.clear();
             p.zapped = true;
@@ -548,6 +549,20 @@ impl Game {
     /// Java: GameState.isZapped(player).
     pub fn is_zapped_player(&self, player_id: &str) -> bool {
         self.zapped_players.iter().any(|z| z.original_player.id == player_id)
+    }
+
+    /// Java StepEndTurn's per-player unzap (bb2025 :592-599, bb2020 :571-578, bb2016 :270-277):
+    /// a ZappedPlayer is replaced in its team by `getOriginalPlayer()` (`team.addPlayer`) and
+    /// `GameState.removeZappedPlayer`. Returns whether the player was zapped.
+    pub fn unzap_player(&mut self, player_id: &str) -> bool {
+        let Some(i) = self.zapped_players.iter().position(|z| z.original_player.id == player_id) else {
+            return false;
+        };
+        let z = self.zapped_players.remove(i);
+        if let Some(p) = self.player_mut(player_id) {
+            *p = z.original_player;
+        }
+        true
     }
 
     /// Java: end-of-drive unzap loop in StepEndTurn — restores all zapped players to their original stats.

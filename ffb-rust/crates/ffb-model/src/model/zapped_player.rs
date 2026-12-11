@@ -47,8 +47,8 @@ impl ZappedPlayer {
     pub fn get_strength(&self) -> i32 { self.position.get_strength() }
 
     /// Java: ZappedPlayer.getSkills() returns position.getSkills().
-    pub fn get_skills(&self) -> Vec<crate::model::skill_def::SkillWithValue> {
-        ZappedPosition::get_skills()
+    pub fn get_skills(&self, rules: crate::enums::Rules) -> Vec<crate::model::skill_def::SkillWithValue> {
+        ZappedPosition::get_skills_for(rules)
     }
 
     /// Java: ZappedPlayer.getLastingInjuries() delegates to originalPlayer.
@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn get_skills_returns_six_zap_skills() {
         let zapped = zap_bb2020(player_for_test());
-        assert_eq!(zapped.get_skills().len(), 6);
+        assert_eq!(zapped.get_skills(crate::enums::Rules::Bb2020).len(), 6);
     }
 
     #[test]
