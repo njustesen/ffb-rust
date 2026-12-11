@@ -53,14 +53,19 @@ impl StepPlayerLoss {
         //       if (playerSkillCount - positionSkillCount >= 3
         //           && (seriousInjury == null || !seriousInjury.isDead()))
         // `player.getSkills()` is the position's skills plus the learned ones (no temporary skills);
-        // the position's skills are the player's `starting_skills`.
+        // a JSON-decoded player has them all in `extra_skills`.
         let rules = game.rules;
         let player_ids: Vec<String> = {
             let team = if home_team { &game.team_home } else { &game.team_away };
             let results = &game.game_result.team_result(home_team).player_results;
             team.players.iter()
                 .filter(|p| {
-                    let position: Vec<_> = p.starting_skills.iter().map(|s| s.skill_id).collect();
+                    // Java player.getPosition().getSkills(): the team roster's position when the
+                    // team carries one (a game decoded from JSON, whose skillArray holds the
+                    // position's skills too), else the engine-built player's starting skills.
+                    let position: Vec<_> = team.roster.as_ref().and_then(|r| r.position(&p.position_id))
+                        .map(|pos| pos.skills.iter().map(|s| s.skill_id).collect())
+                        .unwrap_or_else(|| p.starting_skills.iter().map(|s| s.skill_id).collect());
                     let all: Vec<_> = p.starting_skills.iter().chain(p.extra_skills.iter()).map(|s| s.skill_id).collect();
                     let dead = results.get(&p.id)
                         .and_then(|r| r.serious_injury)
@@ -305,6 +310,27 @@ mod tests {
         game.game_result.home.player_results.insert("h1".into(), PlayerResult::default());
         StepPlayerLoss.start(&mut game, &mut GameRng::new(seed_for_d6(6)));
         assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::DEFECTING_PLAYERS));
+    }
+
+    /// Java bb2020 `player.getPosition().getSkills()` (StepPlayerLoss :65) is the roster position's
+    /// skills: a JSON-decoded rookie whose skillArray holds the three position skills does not roll.
+    #[test]
+    fn a_json_player_s_position_skills_come_from_the_team_roster() {
+        use ffb_model::report::report_id::ReportId;
+        let mut game = make_game();
+        game.game_result.home.conceded = true;
+        let mut p = make_player_with_extra_skills("h1", 3);
+        p.position_id = "blitzer".into();
+        game.team_home.players.push(p);
+        let mut position = ffb_model::model::roster_position::RosterPosition::default();
+        position.id = "blitzer".into();
+        position.skills = vec![SkillWithValue::new(SkillId::Block), SkillWithValue::new(SkillId::Dodge),
+            SkillWithValue::new(SkillId::Guard)];
+        game.team_home.roster = Some(Box::new(ffb_model::model::roster::Roster { positions: vec![position], ..Default::default() }));
+        game.game_result.home.player_results.insert("h1".into(), PlayerResult::default());
+        StepPlayerLoss.start(&mut game, &mut GameRng::new(seed_for_d6(1)));
+        assert!(!game.report_list.has_report(ReportId::DEFECTING_PLAYERS));
+        assert!(!game.game_result.home.player_results["h1"].defecting);
     }
 
     /// No report is added when no players exceed the threshold.
