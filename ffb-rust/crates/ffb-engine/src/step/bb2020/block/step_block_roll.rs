@@ -91,7 +91,7 @@ impl Step for StepBlockRoll {
         obj.insert("blockResult".into(), self.block_result.map(|r| r.name()).into());
         obj.insert("successfulDauntless".into(), self.successful_dauntless.into());
         obj.insert("reRolledDice".into(), self.re_rolled_dice_indexes.clone().into());
-        let pro_source = matches!(self.re_roll_source.as_deref(), Some("Pro") | Some("ConsummateProfessional"));
+        let pro_source = is_single_die_source(self.re_roll_source.as_deref());
         let (pro_index, die_index) = if pro_source { (self.die_index, -1) } else { (0, self.die_index) };
         obj.insert("proIndex".into(), pro_index.into());
         obj.insert("brawlerIndex".into(), self.brawler_index.into());
@@ -112,7 +112,7 @@ impl Step for StepBlockRoll {
         self.block_result = j.opt_str("blockResult").and_then(|r| BlockResult::from_name(&r));
         self.successful_dauntless = j.bool("successfulDauntless");
         self.re_rolled_dice_indexes = j.ints("reRolledDice");
-        let pro_source = matches!(self.re_roll_source.as_deref(), Some("Pro") | Some("ConsummateProfessional"));
+        let pro_source = is_single_die_source(self.re_roll_source.as_deref());
         self.die_index = if pro_source { j.i32("proIndex") } else { j.opt_i32("blockDieIndex").unwrap_or(-1) };
         self.brawler_index = j.opt_i32("brawlerIndex").unwrap_or(-1);
     }
@@ -233,6 +233,17 @@ impl Step for StepBlockRoll {
 /// The block-die skill re-roll sources by class name. The agents answer with Java's
 /// `ReRollSource` name ("Unstoppable Momentum", which `ReportBlockReRoll` carries); older call
 /// sites and tests use the class name. Both mean the same source (Java compares by identity).
+/// Java :202-210: Pro, or the re-roll source of a canRerollSingleDieOncePerPeriod skill
+/// (Consummate Professional, Thinking Man's Troll) -- the sources that re-roll the one die at
+/// proIndex.
+fn is_single_die_source(source: Option<&str>) -> bool {
+    let Some(source) = source else { return false };
+    source == "Pro" || source == "ConsummateProfessional"
+        || ffb_model::enums::SkillId::from_class_name(source)
+            .or_else(|| ffb_model::enums::SkillId::from_class_name(&source.replace([' ', '\''], "")))
+            .is_some_and(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD))
+}
+
 fn canon_source(source: &str) -> &str {
     match source {
         "Unstoppable Momentum" => "UnstoppableMomentum",
@@ -760,7 +771,7 @@ impl StepBlockRoll {
 
         // Java: if (source == PRO || (reRollSkill != null && reRollSkill.hasSkillProperty(canRerollSingleDieOncePerPeriod)))
         // Consummate Professional has canRerollSingleDieOncePerPeriod
-        let is_pro_type = source == "Pro" || source == "ConsummateProfessional";
+        let is_pro_type = is_single_die_source(Some(source));
 
         let source_owned = source.to_string();
         let report = |game: &mut Game, dice: Vec<i32>| {
@@ -871,6 +882,26 @@ mod tests {
             ..Default::default()
         });
         game.field_model.set_player_coordinate(id, coord);
+    }
+
+    /// Java bb2020 StepBlockRoll :106-112 + :202-217: the consummate command takes the source of
+    /// the blocker's canRerollSingleDieOncePerPeriod skill, and that source re-rolls one die at
+    /// proIndex -- Thinking Man's Troll too, not only Consummate Professional.
+    #[test]
+    fn thinking_mans_troll_rerolls_one_block_die() {
+        let mut step = StepBlockRoll::new();
+        step.block_roll = vec![2, 3];
+        step.nr_of_dice = 2;
+        let mut game = make_game();
+        add_player_with_skill(&mut game, "p1", SkillId::ThinkingMansTroll);
+        game.acting_player.player_id = Some("p1".into());
+        game.home_playing = true;
+        step.handle_command(&Action::UseConsummateReRollForBlock { die_index: 0 }, &mut game, &mut GameRng::new(6));
+        let re_rolls = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::BLOCK_RE_ROLL).count();
+        assert_eq!(re_rolls, 1, "one block re-roll report");
+        assert_eq!(step.block_roll.len(), 2);
+        assert_eq!(step.block_roll[1], 3, "the other die is kept");
     }
 
     // ── start() with no block_result ─────────────────────────────────────────
