@@ -3640,7 +3640,29 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       1965255, 1964006, 1963820, 1964878, 1966080, 1964076, 1964668, 1964220, 1964919.
       1966098 has no saved Leader re-roll and is still open.
 
-    **Next:** 1966098 (the Leader stop without a save), then the 8 hidden armour dice.
+    1966098 is **not** K10. Java's state dump before tape command 614 (`FFB_FOLLOW_DUMP_AT`)
+    has the away team's Leader re-roll `available` and home's `used`, so the Leader states
+    agree. The Team ReRoll candidate still differs from replay sync 1202 by 3 items. Open: the
+    miss files don't name their candidate, so dump that candidate's own syncs first.
+
+    **Hidden armour dice (InjuryTypeBlock:83), 10 stops in the current classifier:**
+    - 4 were a block re-roll with Thinking Man's Troll. It was a follower gap plus a Rust engine
+      bug.
+      - The follower never offered `CLIENT_USE_CONSUMMATE_RE_ROLL_FOR_BLOCK` (StepBlockRoll
+        :125-135), so its best match was a block die that knocks the defender down
+        (7c2055664).
+      - Rust bb2025 `StepBlockRoll` re-rolled only Pro and Consummate Professional as one die.
+        Java :239-251 does it for every `canRerollSingleDieOncePerPeriod` skill. With Thinking
+        Man's Troll Rust re-rolled the whole block, one die too many (f7659404e, test
+        `thinking_mans_troll_rerolls_one_block_die`).
+      - 1964183, 1965034, 1965129, 1964074 now follow to the whistle; tapes 20/20 OK; 5-seed
+        gates 15/15.
+    - 4 are K10 (a saved Leader re-roll spent again): 1963648, 1965588, 1964967, 1964401.
+    - Open: 1964311 and 1966137, with no re-roll source in their misses.
+    - Not checked: the bb2020 `step_block_roll.rs` single-die branch, which bb2020 dispatch
+      does not reach yet (R4).
+
+    **Next:** 1964311 and 1966137, then the 7 c10/c11 dialog stops.
 
 ## R7 — Unit tests
 
