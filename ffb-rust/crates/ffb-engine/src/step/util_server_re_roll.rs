@@ -767,8 +767,10 @@ pub fn use_reroll_with_events(
     let name = re_roll_source.name.clone();
     let mut events = Vec::new();
     // Java RollMechanic.useReRoll: `teamReRoll = TEAM_RE_ROLL == reRollSource` ("TRR" is Rust's
-    // tag for TEAM_RE_ROLL).
-    let mut team_re_roll = name == "TRR" || name == "BRILLIANT_COACHING";
+    // tag for TEAM_RE_ROLL). A step that keeps the client's source spells it as Java names it,
+    // "Team ReRoll" (bb2025 StepBlockRollMultiple :157-171, :258: a Multiple Block's team
+    // re-roll spent nothing before; replay 1965521 file 73).
+    let mut team_re_roll = name == "TRR" || name == "Team ReRoll" || name == "BRILLIANT_COACHING";
     // Java bb2025 RollMechanic.useReRoll :306-326: the Team Mascot (sources MASCOT and
     // MASCOT_TRR exist only in bb2025's mechanic). A failed Mascot TRR falls back to the team
     // re-roll when the bank holds one.

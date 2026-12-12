@@ -946,6 +946,40 @@ mod tests {
         assert!(!out.pushes.is_empty());
     }
 
+    /// Java bb2025 StepBlockRollMultiple.handleCommand :157-171 takes the client's source
+    /// (ReRollSources.TEAM_RE_ROLL, named "Team ReRoll"); executeStep :244-258 spends it through
+    /// UtilServerReRoll.useReRoll, whose RollMechanic.useReRoll tests `TEAM_RE_ROLL ==
+    /// reRollSource` (bb2025 :306), and re-rolls the target's dice. Rust only knew its own "TRR"
+    /// tag, so a team re-roll on a Multiple Block spent nothing and rolled nothing (replay
+    /// 1965521 file 73).
+    #[test]
+    fn a_team_re_roll_for_a_target_is_spent_and_rerolls_its_dice() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.home_playing = true;
+        add_player(&mut game, true, "att", 7);
+        add_player(&mut game, false, "d1", 3);
+        add_player(&mut game, false, "d2", 3);
+        for (id, x, y) in [("att", 5, 5), ("d1", 6, 5), ("d2", 6, 6)] {
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(x, y));
+            game.field_model.set_player_state(id, ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
+        }
+        game.acting_player.player_id = Some("att".into());
+        game.turn_data_mut().rerolls = 2;
+        let mut step = StepBlockRollMultiple::new();
+        step.set_parameter(&StepParameter::BlockTargets(vec!["d1".into(), "d2".into()]));
+        let mut rng = GameRng::new(0);
+        step.start(&mut game, &mut rng);
+        step.handle_command(&Action::BlockOrReRollChoiceForTarget {
+            target_id: "d1".into(), selected_index: -1, pro_index: 0,
+            re_roll_source: Some("Team ReRoll".into()), any_dice_indexes: vec![],
+        }, &mut game, &mut rng);
+        assert_eq!(game.turn_data().rerolls, 1, "the team re-roll is spent");
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::RE_ROLL),
+            "useTeamReRoll reports the source");
+        assert!(game.report_list.has_report(ffb_model::report::report_id::ReportId::BLOCK_ROLL));
+    }
+
     /// Java bb2025 StepBlockRollMultiple.toJsonValue (:512-519) with State.toJsonValue (:539-550);
     /// initFrom (:522-530) with State.initFrom (:553-564).
     #[test]
