@@ -93,8 +93,43 @@ final class ReplayFollow {
         syncs.add(sync);
         texts.add(text);
         items.add(syncItems);
-        dice.add(dice(sync, homeTeamId));
+        List<Object[]> syncDice = dice(sync, homeTeamId);
+        syncDice.addAll(0, multiBlockFirstRolls(sync));
+        dice.add(syncDice);
         steadyFootingSaved.add(steadyFootingSaved(sync));
+    }
+
+    /** The multiple-block re-roll dialog is open (its first roll already taken). */
+    private boolean multiBlockDialogOpen;
+
+    /**
+     * bb2025 StepBlockRollMultiple.executeStep :222-235 rolls every target's block dice
+     * (rollBlockDice) before any report; the replay shows these first rolls only in the
+     * re-roll dialog it opens (reRollBlockForTargetsProperties blockRolls, one per target in
+     * roll order; 1965521 file 72). The dialog's first appearance carries them; its repeats
+     * after a re-roll carry the re-rolled dice, which the blockRoll report shows.
+     */
+    private List<Object[]> multiBlockFirstRolls(ServerCommandModelSync sync) {
+        List<Object[]> out = new ArrayList<>();
+        for (ModelChange change : sync.getModelChanges().getChanges()) {
+            if (change.getChangeId() != ModelChangeId.GAME_SET_DIALOG_PARAMETER) {
+                continue;
+            }
+            Object value = change.getValue();
+            boolean isMulti = value instanceof com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter;
+            if (isMulti && !multiBlockDialogOpen) {
+                int t = 0;
+                for (com.fumbbl.ffb.model.BlockRollProperties roll
+                    : ((com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter) value).getBlockRolls()) {
+                    for (int v : roll.getBlockRoll()) {
+                        out.add(new Object[]{"blockRoll", v, "multiBlock" + t});
+                    }
+                    t++;
+                }
+            }
+            multiBlockDialogOpen = isMulti;
+        }
+        return out;
     }
 
     /**
@@ -1208,6 +1243,29 @@ final class ReplayFollow {
         }
         JsonObject change = mc.asObject();
         JsonValue value = change.get("modelChangeValue");
+        if ("gameSetDialogParameter".equals(change.getString("modelChangeId", null))
+            && value != null && value.isObject()
+            && "reRollBlockForTargetsProperties".equals(value.asObject().getString("dialogId", null))) {
+            // The newer server fills the multiple-block re-roll dialog differently: it numbers
+            // the rolls in marking order, preselects a die and leaves reRollProperties empty
+            // while offering the re-roll (1965521 file 72-73: a Team ReRoll is used from a
+            // dialog listing none). Java 3.2.0 numbers them in roll order with nothing
+            // selected and the sources listed (StepBlockRollMultiple :222-235, addReRollData).
+            // The dice, the targets and their order stay compared; the choices show in the
+            // blockChoice and reRoll reports.
+            JsonObject copy = JsonValue.readFrom(mc.toString()).asObject();
+            JsonValue rolls = copy.get("modelChangeValue").asObject().get("blockRolls");
+            if (rolls != null && rolls.isArray()) {
+                for (JsonValue roll : rolls.asArray()) {
+                    if (roll.isObject()) {
+                        roll.asObject().set("blockRollId", JsonValue.NULL);
+                        roll.asObject().set("selectedIndex", JsonValue.NULL);
+                        roll.asObject().set("reRollProperties", JsonValue.NULL);
+                    }
+                }
+            }
+            return copy.toString();
+        }
         if (!"gameSetDialogParameter".equals(change.getString("modelChangeId", null))
             || value == null || !value.isObject()
             || !"skillUse".equals(value.asObject().getString("dialogId", null))
@@ -1900,6 +1958,38 @@ final class ReplayFollow {
                     new com.fumbbl.ffb.net.commands.ClientCommandBloodlustAction(true), home));
             }
         }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter) {
+            // bb2025 StepBlockRollMultiple.handleCommand :157-185: per target, a die
+            // (CLIENT_BLOCK_OR_RE_ROLL_CHOICE_FOR_TARGET with selectedIndex, no source) or a
+            // re-roll (the source, Pro's die as proIndex), Brawler and Hatred as their own
+            // commands (1965521 file 73: a Team ReRoll on the second target).
+            for (boolean home : sides) {
+                for (com.fumbbl.ffb.model.BlockRollProperties roll
+                    : ((com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter) dialog).getBlockRolls()) {
+                    String target = roll.getTargetId();
+                    for (int i = 0; i < roll.getNrOfDice(); i++) {
+                        out.add(new Candidate("blockChoice", "target " + target + " die " + i,
+                            new com.fumbbl.ffb.net.commands.ClientCommandBlockOrReRollChoiceForTarget(target, i, 0, null, new int[0]), home));
+                        out.add(new Candidate("blockReRoll", "target " + target + " re-roll Pro die " + i,
+                            new com.fumbbl.ffb.net.commands.ClientCommandBlockOrReRollChoiceForTarget(target, -1, i,
+                                com.fumbbl.ffb.ReRollSources.PRO, new int[0]), home));
+                    }
+                    for (com.fumbbl.ffb.ReRollSource source : new com.fumbbl.ffb.ReRollSource[]{
+                        com.fumbbl.ffb.ReRollSources.TEAM_RE_ROLL, com.fumbbl.ffb.ReRollSources.MASCOT,
+                        com.fumbbl.ffb.ReRollSources.BRILLIANT_COACHING, com.fumbbl.ffb.ReRollSources.PUMP_UP_THE_CROWD,
+                        com.fumbbl.ffb.ReRollSources.SHOW_STAR, com.fumbbl.ffb.ReRollSources.MASCOT_TRR,
+                        com.fumbbl.ffb.ReRollSources.LORD_OF_CHAOS}) {
+                        out.add(new Candidate("blockReRoll", "target " + target + " re-roll " + source.getName(game),
+                            new com.fumbbl.ffb.net.commands.ClientCommandBlockOrReRollChoiceForTarget(target, -1, 0, source, new int[0]), home));
+                    }
+                    out.add(new Candidate("blockReRoll", "target " + target + " re-roll Brawler",
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseBrawler(target), home));
+                    out.add(new Candidate("blockReRoll", "target " + target + " re-roll Hatred",
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseHatred(target), home));
+                }
+            }
+            return;
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollParameter
             || dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollPartialReRollParameter
             || dialog instanceof com.fumbbl.ffb.dialog.DialogBlockRollPropertiesParameter) {
@@ -2588,6 +2678,47 @@ final class ReplayFollow {
         // A block: the coming syncs name the defender (gameSetDefenderId carries him in its key;
         // Game.setDefenderId notifies (GAME_SET_DEFENDER_ID, id, null)); in a blitz one sync later,
         // after the action turns into BLITZ.
+        // Multiple Block (bb2025 StepInitSelecting :322-336, :514-525): the coach marks targets
+        // (CLIENT_SET_BLOCK_TARGET_SELECTION; the replay's next sync sets the target's selected
+        // block / stab bit and the dice decorations), may unmark one, then starts the block with
+        // the marked targets (CLIENT_SYNCHRONOUS_MULTI_BLOCK). 1964534 file 2394.
+        if (acting != null && game.getActingPlayer().getPlayerAction() == com.fumbbl.ffb.PlayerAction.MULTIPLE_BLOCK) {
+            for (ModelChange change : syncs.get(r).getModelChanges().getChanges()) {
+                if (change.getChangeId() != ModelChangeId.FIELD_MODEL_SET_PLAYER_STATE || change.getKey() == null
+                    || !(change.getValue() instanceof com.fumbbl.ffb.PlayerState)) {
+                    continue;
+                }
+                com.fumbbl.ffb.PlayerState state = (com.fumbbl.ffb.PlayerState) change.getValue();
+                if ((state.isSelectedBlockTarget() || state.isSelectedStabTarget())
+                    && !game.getFieldModel().isMultiBlockTarget(change.getKey())) {
+                    out.add(new Candidate("multiBlock", "set block target " + change.getKey(),
+                        new com.fumbbl.ffb.net.commands.ClientCommandSetBlockTargetSelection(change.getKey(),
+                            state.isSelectedStabTarget() ? com.fumbbl.ffb.model.BlockKind.STAB : com.fumbbl.ffb.model.BlockKind.BLOCK), home));
+                }
+            }
+            List<com.fumbbl.ffb.model.BlockTarget> targets = new ArrayList<>();
+            for (String id : new java.util.TreeSet<>(game.getFieldModel().getMultiBlockTargets())) {
+                Player<?> target = game.getPlayerById(id);
+                com.fumbbl.ffb.PlayerState state = game.getFieldModel().getPlayerState(target);
+                out.add(new Candidate("multiBlock", "unset block target " + id,
+                    new com.fumbbl.ffb.net.commands.ClientCommandUnsetBlockTargetSelection(id), home));
+                targets.add(new com.fumbbl.ffb.model.BlockTarget(id,
+                    state.isSelectedStabTarget() ? com.fumbbl.ffb.model.BlockKind.STAB : com.fumbbl.ffb.model.BlockKind.BLOCK,
+                    state.changeSelectedStabTarget(false).changeSelectedBlockTarget(false)));
+            }
+            // The client sends the targets in the coach's order and StepBlockRollMultiple rolls
+            // them in that order (:222); the replay does not show it, so each order is offered
+            // (1965521 file 72: the second-marked target rolled first).
+            if (targets.size() == 1) {
+                out.add(new Candidate("multiBlock", "multi block " + targets.get(0).getPlayerId(),
+                    new com.fumbbl.ffb.net.commands.ClientCommandSynchronousMultiBlock(targets), home));
+            }
+            for (int a = 0; targets.size() == 2 && a < 2; a++) {
+                List<com.fumbbl.ffb.model.BlockTarget> order = java.util.Arrays.asList(targets.get(a), targets.get(1 - a));
+                out.add(new Candidate("multiBlock", "multi block " + order.get(0).getPlayerId() + "," + order.get(1).getPlayerId(),
+                    new com.fumbbl.ffb.net.commands.ClientCommandSynchronousMultiBlock(new ArrayList<>(order)), home));
+            }
+        }
         // A second block on the same defender (Frenzy, a blitz's next block) names nobody new.
         if (acting != null && game.getDefenderId() != null) {
             out.add(new Candidate("block", "block again " + game.getDefenderId(),
