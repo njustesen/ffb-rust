@@ -3699,6 +3699,29 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
         stops from a block partial: 8 now to the whistle, 18 later, none earlier; tapes 172/172
         OK.
     - Classified: 1965509 (no sync at INIT_SELECTING) is K2.
+    - **Direct INIT_SELECTING, 81 stops, sub-classed.** K1 26, K7 10, K3 3. Of the next group of
+      9 (the replay rolls Blood Lust or Animal Savagery at selection), 7 are K6: a Gaze or Throw
+      Team-Mate re-declared as its move variant. The other 2 are Multiple Block (1964534,
+      1965521), which the follower could not play at all.
+    - **Multiple Block** (e2d624aa4, e3932d70e; engine eed21f831, da4e85392):
+      - Follower: mark and unmark targets and start the block in either target order
+        (StepInitSelecting :322-336, :514-525). Each target's first roll is read from the re-roll
+        dialog, the only place the replay shows it (StepBlockRollMultiple :222-235), in
+        blockRollId order, which is the command's order. The dialog is compared without the fields
+        the newer server fills differently: roll ids, a preselected die, the listed sources.
+        Answers per target are a die (only the one the replay's blockChoice names) or a re-roll by
+        source. Java re-sends the dialog after each kept die, and the newer server does not; that
+        re-send is dropped.
+      - **Engine bug 1:** a Multiple Block's team re-roll was never spent in Rust. The step keeps
+        Java's source name "Team ReRoll", and `use_reroll` knew only Rust's "TRR" tag (Java
+        RollMechanic.useReRoll tests `TEAM_RE_ROLL == reRollSource`). Test
+        `a_team_re_roll_for_a_target_is_spent_and_rerolls_its_dice`.
+      - **Engine bug 2:** a multiple block's roll took the target's state from the field, with
+        the selected-target mark, instead of the original state the client sent (init bb2025
+        :111-116, bb2020 :76-79). A skull's target kept the mark. Tests
+        `a_roll_keeps_the_targets_original_state_from_the_command`, both editions.
+      - 1964534 now follows to the whistle and its 1,301-command tape replays on Rust; 1965521
+        reaches a pushback. Gates 15/15 after each engine fix.
 
     **Next:** the following unclassified groups.
     - INIT_SELECTING move-square, 16 and 9.
