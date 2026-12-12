@@ -1891,6 +1891,15 @@ final class ReplayFollow {
                 // :137-144: a single-die re-roll skill (Unstoppable Momentum, 1964635) names its
                 // die and its source, SINGLE_BLOCK_DIE
                 Player<?> blocker = game.getActingPlayer().getPlayer();
+                // :125-135: a once-per-half single-die skill (Thinking Man's Troll, 1964183) comes
+                // as CLIENT_USE_CONSUMMATE_RE_ROLL_FOR_BLOCK with the die index
+                if (blocker != null && blocker.hasSkillProperty(
+                    com.fumbbl.ffb.model.property.NamedProperties.canRerollSingleDieOncePerPeriod)) {
+                    for (int i = 0; i < 3; i++) {
+                        out.add(new Candidate("blockReRoll", "block re-roll single die (consummate) die " + i,
+                            new com.fumbbl.ffb.net.commands.ClientCommandUseConsummateReRollForBlock(i), home));
+                    }
+                }
                 if (blocker != null) {
                     for (com.fumbbl.ffb.model.skill.Skill skill : blocker.getSkills()) {
                         com.fumbbl.ffb.ReRollSource single = skill.getRerollSource(com.fumbbl.ffb.ReRolledActions.SINGLE_BLOCK_DIE);
