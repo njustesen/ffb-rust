@@ -39,8 +39,10 @@ server lists MASCOT first) -- compared sorted, both sides, in withoutBrilliantCo
 Follower: a Chainsaw foul candidate (ClientCommandFoul usingChainsaw) and one bribe per named
 player when the dialog has fewer bribes than players (DialogBribesParameter maxNrOfBribes):
 **1964620 565 -> 2604 (93%) = K1**, Java + Rust tapes OK (1,246 commands).
-Open follow60 stops left: 1963638 (2026 PUSHBACK), 1965769 (2007), 1965813 (2720 PUSHBACK),
-1966075 (2285), 1965136 (2042), 1966155 (1299 PUSHBACK).
+Classified 07:00: 1966075 (2285, 73%) = K6 (re-declared gaze, Blood Lust), 1965136 (2042,
+51%) = K1, 1965769 (2007, 72%) = K3 (crowd push), 1966155 (1299, 38%) = **K8** (new: Grab vs
+Sidestep in a Blitz, below). **Open follow60 stops left: 1963638 (2026 PUSHBACK), 1965813
+(2720 PUSHBACK).** Every other non-whistle follow60 replay ends on a named K.
 
 **Update 2026-12-12 05:45 (R6.1f):** follow60 **44/60 to the final whistle** (39 at 03:00).
 Follower: CLIENT_CONFIRM for DialogConfirmEndAction (StepInitSelecting :103-106/:149-154) ->
@@ -3363,7 +3365,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     player. The replay server rolls once (1964763 sync 225-229 = a BOTH DOWN against a fanatic:
     one injury roll [4,3] for him, reported twice as the CAS / EVERYTHING_BUT_CAS halves, then
     the attacker's armour [6,1]; the follower's stop names the asker, StepHandleDropPlayerContext
-    :139 -> UtilServerInjury :341). Stops at 8% (sync 225 of 2966).
+    :139 -> UtilServerInjury :341). Stops at 8% (sync 225 of 2966). Also 1965769 (follower sync
+    2007 of 2794, 72%): a Ball and Chain move scatters him into the crowd (scatterPlayer, one
+    crowdpush injury in the replay); this engine's StepFallDown :70-88 then drops him and
+    UtilServerInjury :341 rolls a second InjuryTypeBallAndChain injury.
     **Known limit K4 (server version, Java is the truth):** a concession out of turn. The replay
     server concedes the away team during the home team's turn (1963846: sync 538 = file 538
     gameSetHomePlaying true, file 541 teamResultSetConceded away) and rolls no defection. This
@@ -3390,7 +3395,10 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     (1963724 file 3067-3072: gaze, bloodLustRoll 1, action move, then a 4-square move with
     dodges). The same server sets `gaze` / `move` around a failed Blood Lust on a first MOVE too
     (file 2389-2391): two action items the follower carries harmlessly. Stops at 94% (sync 2820
-    of 2999).
+    of 2999). Also 1966075 (follower sync 2285 = file 2513-2518, 73%): a prone gazeMove vampire
+    re-declared to `gaze` (clientActingPlayer); the replay server rolls Blood Lust at once (1,
+    failed), then "failed to bite anyone causing a turnover" with no gaze; this engine waits in
+    StepInitSelecting for the gaze target and rolls nothing on a deselect.
     **Known limit K7 (server version, Java is the truth):** Break Tackle on a dodge. This
     engine's bb2025 BreakTackle (ffb-common skill/bb2025/BreakTackle.java :28-45) is a dodge
     modifier applied whenever the skill is unused: the dodgeRoll report carries "Break Tackle ST
@@ -3399,6 +3407,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     dodgeRoll 3 vs 5+ failed, a dialog, then skillUse Break Tackle). Same die, same outcome,
     different reports and minimum roll; no follower answer matches. Stops at 25% (sync 665 of
     2655).
+    **Known limit K8 (server version, Java is the truth):** Grab against Sidestep in a Blitz.
+    This engine's Grab (ffb-common skill/mixed/Grab.java, CancelSkillProperty
+    canChooseOwnPushedBackSquare) cancels Sidestep on a block or a blitz, so bb2025
+    SidestepBehaviour (:44-56) shows no dialog; the newer FUMBBL server follows the BB2025 FAQ
+    (rules/core_rules/11_latest_faq.md:237-239, Grab is not used in a Blitz) and asks the
+    defender's coach (1966155 follower sync 456 = file 527-528: a Grab blitzer, Sidestep dialog,
+    pushbackMode sideStep). The follower carries the dialog items and goes on until the next
+    pushback (sync 1299 of 3389, 38%).
     The original specs of R6.1c-e, now worked in the two entries above: *dice* -- the Fortuna
     delegate serves each die from a per-source queue (DiceRoller method + step -> report kind +
     field; `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or
