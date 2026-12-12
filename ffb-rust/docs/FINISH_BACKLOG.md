@@ -38,8 +38,8 @@ Run it: `cmd //c D:/ffb_scratch/pinned.cmd python -I scripts/replay_suite.py run
 **Next (16:00):** R6.1's remaining stages: (a) the 39 bb2020 replays (smaller, engine work:
 the bb2020 tape 1875891 stop at cmd 360 is the known start; edition twins live per R4); (b)
 every BB2025 replay of the fixed 2,224 through the follower in resumable night chunks, new stops
-classified as in R6.1f (fix Rust, or name a K with the Java line). Also open in R6.1: the 113
-files on disk outside the 2,224 run (find out why).
+classified as in R6.1f (fix Rust, or name a K with the Java line). The 113 files on disk
+outside the 2,224 run are answered (12-12 08:40: the `sample_strata` ruleset-mix sample, see R6.1).
 
 **Update 2026-12-12 06:10 (R6.1f):** follower drift **D13**: the order of a dialog's
 reRollProperties (this engine adds TRR before MASCOT, bb2025 StepBlockRoll :333-345; the newer
@@ -3205,7 +3205,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   tape, `ffb-parity --tape`, 10 of 10, then 100, then every BB2025 replay; then bb2020 (39
   replays). The corpus is the fixed 2,224; no new downloads to look for work. Known limits to record: the oracle is 3.2.0 against a live 3.4 / 3.5; six
   newer-server change kinds are dropped on both sides; 113 files on disk are not in the 2,224 run
-  (find out why).
+  (find out why). **Answered 2026-12-12:** all 113 are `D:/ffb_replays/sample_strata/*.ffbr`,
+  the ruleset-mix sample of `scripts/sample_fumbbl_rulesets.py` (one replay per id stratum over
+  FUMBBL's history, `--rules ALL`, log `sample_v2.jsonl`: 120 strata = 83 BB2016, 25 BB2020,
+  5 BB2025, 7 not found). They were fetched to estimate the edition mix, not as parity corpus;
+  the corpus stays the fixed 2,224 (no new replays are added to look for work).
   **Split 12-09 afternoon** (already in place from §O: `FumbblReplayParser.startOfGame`, the
   Rust Java-JSON game loader reproducing it byte for byte -- N3a). Tape infrastructure first: it
   fixes the format the follower writes and is checkable without FUMBBL data.
