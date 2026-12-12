@@ -148,7 +148,17 @@ impl StepPassBlock {
                 }
 
                 // Java: actingPlayer.setPlayer(thrower); setPlayerAction(throwerAction); setHasPassed(true)
-                game.acting_player.player_id = game.thrower_id.clone();
+                // setPlayer -> ActingPlayer.setPlayerId :70-100: the per-activation reset (the
+                // window cleared the acting player at :237, so the id differs) and
+                // setStrength(thrower.getStrengthWithModifiers()).
+                match game.thrower_id.clone() {
+                    Some(thrower) => {
+                        let strength = game.player(&thrower).map_or(0, |p| p.strength_with_modifiers());
+                        game.acting_player.set_player(thrower, game.thrower_action.unwrap_or(PlayerAction::Pass));
+                        game.acting_player.strength = strength;
+                    }
+                    None => game.acting_player.clear_player_id(),
+                }
                 game.acting_player.player_action = game.thrower_action;
                 game.acting_player.has_passed = true;
                 if resume.current_move >= 0 {
@@ -555,6 +565,12 @@ mod tests {
         assert!(game.home_playing, "homePlaying flipped back to the throwing team");
         assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
         assert!(game.acting_player.has_passed);
+        // Java :194 actingPlayer.setPlayer(thrower) -> ActingPlayer.setPlayerId :70-100, which ends
+        // with setStrength(player.getStrengthWithModifiers()) (FUMBBL 1964479 tape command 961:
+        // Rust kept the window's strength 0).
+        let thrower_strength = game.player("p1").unwrap().strength_with_modifiers();
+        assert!(thrower_strength > 0);
+        assert_eq!(game.acting_player.strength, thrower_strength);
         assert!(game.field_model.player_state("plain1").unwrap().is_active(),
             "saved (active) state restored for non-blocker defenders");
     }

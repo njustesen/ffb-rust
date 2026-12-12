@@ -2627,6 +2627,31 @@ final class ReplayFollow {
             }
             FieldCoordinate from = game.getFieldModel().getPlayerCoordinate(game.getPlayerById(acting));
             Player<?> mover = game.getPlayerById(acting);
+            // A coach's move onto the square the player stands on: UtilServerPlayerMove.isValidMove
+            // (:45-53) checks only the from-square, so the server takes a step there (a track number
+            // on that square, the move count up, no coordinate change; 1964479 sync 196, a Bone
+            // Head player who had just stood up and stepped).
+            if (path.isEmpty() && from != null) {
+                boolean ownSquareTrack = false;
+                for (int k = r; k < Math.min(r + 3, syncs.size()) && !ownSquareTrack; k++) {
+                    for (ModelChange change : syncs.get(k).getModelChanges().getChanges()) {
+                        if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_PLAYER_ID) {
+                            break;
+                        }
+                        if (change.getChangeId() == ModelChangeId.FIELD_MODEL_ADD_TRACK_NUMBER
+                            && change.getValue() instanceof com.fumbbl.ffb.TrackNumber
+                            && from.equals(((com.fumbbl.ffb.TrackNumber) change.getValue()).getCoordinate())) {
+                            ownSquareTrack = true;
+                            break;
+                        }
+                    }
+                }
+                if (ownSquareTrack) {
+                    FieldCoordinate own = home ? from : from.transform();
+                    out.add(new Candidate("move", "move " + acting + " onto its own square " + from,
+                        new com.fumbbl.ffb.net.commands.ClientCommandMove(acting, own, new FieldCoordinate[]{own}, null), home));
+                }
+            }
             if (mover != null && mover.hasSkillProperty(com.fumbbl.ffb.model.property.NamedProperties.movesRandomly)) {
                 // Ball & Chain: the coach clicks one offered square and StepMoveBallAndChain
                 // (mixed :170-190) scatters from its direction; the squares he ends on are no path

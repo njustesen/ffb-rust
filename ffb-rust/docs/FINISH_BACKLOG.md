@@ -40,8 +40,14 @@ null` discards a real path at StepEndSelecting -- the Rust-only discard debt
 tests red first), else the coach's resent move was thrown away too (Rust tape diverged at
 command 880). Rust tape 1963724 OK; ws, smoke 15/15, vampire mirrors 3 editions 15/15
 (`602dee58d`). 1963724 now ends on **K6** (failed Blood Lust before a gaze: Java still gazes,
-the replay server moves; sync 2820, the follower's partial picks reach 2864). Next stops:
-1964479, 1964011, 1965299, 1965813, ...
+the replay server moves; sync 2820, the follower's partial picks reach 2864).
+**1964479 reaches the final whistle** (stopped at 1116, carry from 196): the follower offers a
+move onto the mover's own square when the replay shows a track number there (isValidMove checks
+only the from-square; a Bone Head player stepped "in place"). Its Rust tape then diverged at
+command 961: the Pass Block window handed the pass back to the thrower without
+ActingPlayer.setPlayerId's strength (mixed and bb2016 StepPassBlock :194 / :208 `setPlayer`) --
+fixed in both twins, tests red first; ws, smoke 15/15, high elf mirrors 3 editions 15/15.
+Next stops: 1964011, 1965299, 1965813, 1963807, ...
 
 **Update 2026-12-12 03:00 (R6.1f):** harness `a1eccdb85` (timeout enforcement, D12 net move
 squares, shadow check, K4/K5) -> follow60 **39/60 to the final whistle** (36 before; 1963936 and
