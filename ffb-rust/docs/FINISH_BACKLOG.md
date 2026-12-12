@@ -3584,8 +3584,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     - The rest (~16) are single cases.
     - The 791-replay re-run tapes (old build): 1582/1582 OK.
 
-    **Next:** (a) re-follow all of stops25 on the punt follower (night or weekend). (b) Sub-class
-    the 79 direct INIT_SELECTING stops by their J/R signature.
+    **Re-follow of stops25 on the punt follower: 27 to the end (12 Pile Driver, 15 punt), 763
+    stop.** The 78 direct INIT_SELECTING stops break down as follows:
+    - K1 25, K7 7, K3 3.
+    - **8 are the K6 shape, wider than Blood Lust.** The coach declares a move variant, re-declares
+      the plain action, then deselects. 4 are gazeMove → gaze (Blood Lust rolled by the replay:
+      1963841, 1964030, 1963923, 1964002). 4 are throwTeamMateMove → throwTeamMate: Bone Head
+      `confusionRoll` (1964639, 1965645) or `standUpRoll` (1963669, 1965649). The newer server
+      re-runs the activation start on the re-declaration, Java 3.2.0 does not. K6 now names the
+      re-declaration, not the gaze alone.
+    - The rest are groups of 4 or fewer.
+
+    **Next:** sub-class the 64 direct PUSHBACK stops (mostly K8?) and the 53 direct BLOCK_ROLL.
 
 ## R7 — Unit tests
 
