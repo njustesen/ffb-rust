@@ -141,6 +141,8 @@ impl StepInitFeeding {
         let has_tackle_zones = player_state.map(|s| s.has_tacklezones()).unwrap_or(false);
 
         if has_tackle_zones && self.feed_on_player_choice.is_none() {
+            // Java :149 (bb2020 :192, bb2016 :149) `game.setDefenderId(null)` (FUMBBL 1963734).
+            game.defender_id = None;
             let acting_coord = game.field_model.player_coordinate(&acting_id)
                 .unwrap_or(FieldCoordinate::new(0, 0));
             let acting_team = if game.home_playing { game.team_home.clone() } else { game.team_away.clone() };
@@ -456,6 +458,24 @@ mod tests {
         step.start(&mut game, &mut GameRng::new(0));
         assert!(!game.report_list.has_report(ReportId::PLAYER_EVENT),
             "no PLAYER_EVENT when vampire successfully feeds");
+    }
+
+    /// Java bb2025 StepInitFeeding :148-149: a hungry vampire with tacklezones and no feed choice
+    /// yet clears the game's defender before offering the victims (FUMBBL 1963734 cmd 860: the
+    /// fouled player stayed the defender in Rust).
+    #[test]
+    fn the_feed_offer_clears_the_defender() {
+        let mut step = StepInitFeeding::new();
+        step.goto_label_on_end = Some("lbl".into());
+        step.feeding_allowed = Some(true);
+        let mut game = make_game();
+        add_player(&mut game, "vamp", FieldCoordinate::new(5, 5), true);
+        add_player(&mut game, "thrall", FieldCoordinate::new(6, 5), true);
+        game.acting_player.player_id = Some("vamp".into());
+        game.acting_player.suffering_blood_lust = true;
+        game.defender_id = Some("fouled".into());
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.defender_id.is_none());
     }
 
     #[test]
