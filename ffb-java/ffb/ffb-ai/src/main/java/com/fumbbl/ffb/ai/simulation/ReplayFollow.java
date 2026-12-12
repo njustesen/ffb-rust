@@ -2502,13 +2502,16 @@ final class ReplayFollow {
             // :137-145), so the next sync names it; it goes first. A chain push into a Stand Firm
             // player moves nobody, and the first square in field order matched partly instead
             // (1963805 sync 2001: (13,4) taken for (12,3)).
-            FieldCoordinate chosenSquare = null;
+            // Every square the sync re-adds selected and locked: a chain push locks the chosen
+            // square and the next one in the same sync, so the last one is not the coach's choice
+            // (1964649 file 1253: (14,4) chosen, (13,5) the chain push into a Stand Firm player).
+            java.util.Set<FieldCoordinate> chosenSquares = new java.util.HashSet<>();
             for (ModelChange change : syncs.get(real.r).getModelChanges().getChanges()) {
                 if (change.getChangeId() == ModelChangeId.FIELD_MODEL_ADD_PUSHBACK_SQUARE
                     && change.getValue() instanceof com.fumbbl.ffb.PushbackSquare) {
                     com.fumbbl.ffb.PushbackSquare added = (com.fumbbl.ffb.PushbackSquare) change.getValue();
                     if (added.isSelected() && added.isLocked()) {
-                        chosenSquare = added.getCoordinate();
+                        chosenSquares.add(added.getCoordinate());
                     }
                 }
             }
@@ -2527,7 +2530,7 @@ final class ReplayFollow {
                 Candidate cand = new Candidate("pushback", "push " + pushed.getId() + " to " + c + " (square)",
                     new com.fumbbl.ffb.net.commands.ClientCommandPushback(
                         new com.fumbbl.ffb.Pushback(pushed.getId(), side ? c : c.transform())), side);
-                if (c.equals(chosenSquare)) {
+                if (chosenSquares.contains(c)) {
                     out.add(firstSquare, cand);
                 } else {
                     out.add(cand);
