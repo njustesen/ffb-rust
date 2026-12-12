@@ -35,7 +35,11 @@ class. If the audit was wrong, close the item with the evidence.
 `scripts/replay_suite.py` + `docs/replay_suite.json` written (checker GREEN on today's runs, RED
 on a doctored copy); its first run (07:35, 665 s pinned) GREEN 100/100 -> **R6.1f closed.**
 Run it: `cmd //c D:/ffb_scratch/pinned.cmd python -I scripts/replay_suite.py run <outdir>`.
-**Next (16:00):** the next open R item after R6.1f.
+**Next (16:00):** R6.1's remaining stages: (a) the 39 bb2020 replays (smaller, engine work:
+the bb2020 tape 1875891 stop at cmd 360 is the known start; edition twins live per R4); (b)
+every BB2025 replay of the fixed 2,224 through the follower in resumable night chunks, new stops
+classified as in R6.1f (fix Rust, or name a K with the Java line). Also open in R6.1: the 113
+files on disk outside the 2,224 run (find out why).
 
 **Update 2026-12-12 06:10 (R6.1f):** follower drift **D13**: the order of a dialog's
 reRollProperties (this engine adds TRR before MASCOT, bb2025 StepBlockRoll :333-345; the newer
