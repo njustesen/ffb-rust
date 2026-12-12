@@ -3719,6 +3719,16 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       whole game for the pending flag: Java ActingPlayer.setFumblerooskiePending :445 has no
       model change, so the diff now sends nothing for it (test
       `fumblerooskie_pending_travels_as_nothing`); cargo test green, gates 15/15.
+    - **Known limit K13 (server version, Java is the truth): a gaze after a failed Blood Lust.**
+      Java bb2025 BloodLustBehaviour :113-129: a failed roll on an action outside the :114-115
+      list (GAZE is outside it) publishes an empty move stack and goes to the failure label,
+      END_MOVING, so no gaze roll. The replay server rolls the gaze anyway (1963937 file
+      2624-2627: bloodLustRoll 1, re-roll declined, hypnoticGazeRoll 6, then the feed). 5 stops:
+      1965068, 1963937, 1964087, 1964047, 1964786.
+    - **Classifier tally (12-12 night, same 706 stops):** K1 265 (187 direct, 74 through a carry,
+      4 hidden block die), K3 42, K8 33, K5 29, K7 23, K2 13 (5 direct, 8 carried), K12 10,
+      K13 5, K4 4 = **424 named**. The rest are small groups (largest: 12 INIT_SELECTING
+      "no sync", 10 MOVE_DODGE injury, 9 INIT_MOVING move squares, 9 setup carries).
 
     **Fresh stops25 tally (12-12 evening, after the fixes above):**
     - 64/791 follow to the whistle (28 before); 53 stop later; none earlier. Tapes 1582/1582 OK.
