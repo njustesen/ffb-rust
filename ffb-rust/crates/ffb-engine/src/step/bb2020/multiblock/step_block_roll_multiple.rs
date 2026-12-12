@@ -633,12 +633,16 @@ impl Step for StepBlockRollMultiple {
                 }
                 false
             }
+            // Java bb2020 init :76-79: new BlockRoll(target.getPlayerId(),
+            // target.getOriginalPlayerState(), targets.indexOf(target)) -- the state the client
+            // sent, without the selected-target mark. A target without one (an agent that sends
+            // ids only) is filled from the field at the first roll.
             StepParameter::BlockTargets(ids) => {
                 self.block_rolls.extend(
                     ids.iter().enumerate().map(|(i, target)| {
                         BlockRoll::new_with(
                             target.get_player_id().map(|p| p.as_str()).unwrap_or(""),
-                            None,
+                            target.original_player_state,
                             i as i32,
                         )
                     })
@@ -820,6 +824,24 @@ mod tests {
         assert_eq!(roll.get_nr_of_dice(), 2,
             "ST3 (-2 MB, +1 assist) v ST3 must be a 2-dice block, got {}", roll.get_nr_of_dice());
         assert!(!roll.is_own_choice(), "attacker weaker → defender's choice");
+    }
+
+    /// Java bb2020 StepBlockRollMultiple.init :76-79: each roll takes the target's
+    /// originalPlayerState from the BlockTarget the client sent, not the field's state (which
+    /// carries the selected-target mark).
+    #[test]
+    fn a_roll_keeps_the_targets_original_state_from_the_command() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::model::block_target::BlockTarget;
+        use ffb_model::model::block_kind::BlockKind;
+        let mut game = make_game();
+        add_player(&mut game, false, "d1", 3);
+        let original = PlayerState::new(PS_STANDING).change_active(true);
+        game.field_model.set_player_state("d1", original.change_selected_block_target(true));
+        let mut step = StepBlockRollMultiple::new();
+        step.set_parameter(&StepParameter::BlockTargets(vec![BlockTarget::new("d1", BlockKind::BLOCK, Some(original))]));
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(step.block_rolls[0].get_old_player_state(), Some(original));
     }
 
     #[test]

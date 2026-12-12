@@ -673,12 +673,16 @@ impl Step for StepBlockRollMultiple {
                 }
                 false
             }
+            // Java init :111-116: new BlockRollProperties(target.getPlayerId(),
+            // target.getOriginalPlayerState(), targets.indexOf(target)) -- the state the client
+            // sent, without the selected-target mark (replay 1965521 file 76). A target without
+            // one (an agent that sends ids only) is filled from the field at the first roll.
             StepParameter::BlockTargets(ids) => {
                 self.block_rolls.extend(
                     ids.iter().enumerate().map(|(i, target)| {
                         BlockRoll::new_with(
                             target.get_player_id().map(|p| p.as_str()).unwrap_or(""),
-                            None,
+                            target.original_player_state,
                             i as i32,
                         )
                     })
@@ -944,6 +948,25 @@ mod tests {
         let out = step.handle_command(&Action::BlockChoice { die_index: 0, target_id: Some(second) }, &mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep, "both dice chosen: evaluation sequences follow");
         assert!(!out.pushes.is_empty());
+    }
+
+    /// Java bb2025 StepBlockRollMultiple.init :111-116: each roll takes the target's
+    /// originalPlayerState from the BlockTarget the client sent (without the selected-target
+    /// bit), not the state on the field (which carries it). A target restored to its old state
+    /// (a skull, a both-down) loses the mark (replay 1965521 file 76: 17990288 back to 257).
+    #[test]
+    fn a_roll_keeps_the_targets_original_state_from_the_command() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::model::block_target::BlockTarget;
+        use ffb_model::model::block_kind::BlockKind;
+        let mut game = make_game();
+        add_player(&mut game, false, "d1", 3);
+        let original = PlayerState::new(PS_STANDING).change_active(true);
+        game.field_model.set_player_state("d1", original.change_selected_block_target(true));
+        let mut step = StepBlockRollMultiple::new();
+        step.set_parameter(&StepParameter::BlockTargets(vec![BlockTarget::new("d1", BlockKind::BLOCK, Some(original))]));
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(step.block_rolls[0].get_old_player_state(), Some(original));
     }
 
     /// Java bb2025 StepBlockRollMultiple.handleCommand :157-171 takes the client's source
