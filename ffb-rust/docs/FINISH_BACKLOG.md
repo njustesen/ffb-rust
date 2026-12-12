@@ -30,6 +30,13 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 07:50 (R6.1f):** follow60 re-run **46/60 to the whistle, 14 on named K,
+120/120 tapes**; with follow40 (35 + 5 K) the 100 replays are 81 whistle + 19 K, every tape OK.
+`scripts/replay_suite.py` + `docs/replay_suite.json` written (checker GREEN on today's runs, RED
+on a doctored copy). **Next (16:00):** `cmd //c D:/ffb_scratch/pinned.cmd python -I
+scripts/replay_suite.py run D:/ffb_scratch/replay_suite` -> GREEN -> tick R6.1f, then the next
+open item (R6.2 bb2020 replays or what the R6 list names next).
+
 **Update 2026-12-12 06:10 (R6.1f):** follower drift **D13**: the order of a dialog's
 reRollProperties (this engine adds TRR before MASCOT, bb2025 StepBlockRoll :333-345; the newer
 server lists MASCOT first) -- compared sorted, both sides, in withoutBrilliantCoaching.
@@ -3429,7 +3436,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     a named stop; *decisions* -- the follower answers each prompt by looking ahead and writes the
     tapes for the followed prefix (gate: at least 1 of the 10 to the final whistle, every other
     with a named stopping cause); *parity* on the followed replays (N4).
-  - [ ] **R6.1f 100 replays and a `replay` suite (N5).**
+  - [~] **R6.1f 100 replays and a `replay` suite (N5).** 2026-12-12 07:50: **the 100 replays
+    are done** -- follow40 + follow60 on harness `b96c29709`: 81 reach the final whistle, 19 stop
+    on named known limits (K1 x10, K2 x4, K3 x2, K4, K5, K6, K7, K8 -- one each), Java 100/100
+    and Rust 100/100 tapes OK. The suite: `scripts/replay_suite.py` (run / check / write) over
+    the manifest `docs/replay_suite.json` (each replay's end sync and its expected end, whistle
+    or K); a stop before the manifest sync or a failed tape is RED, one after it asks for a
+    manifest update. The checker was shown GREEN on the two runs (100/100) and RED on a doctored
+    copy (a lost whistle, a moved K stop, a DIVERGED Rust tape: all three named). **Left:** the
+    first `replay_suite.py run` (about 20 min pinned, night window) to GREEN, then tick.
 
 ## R7 — Unit tests
 
