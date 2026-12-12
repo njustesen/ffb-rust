@@ -263,6 +263,8 @@ impl StepTrickster {
                 game.field_model.set_player_coordinate(&def_id, to);
                 let mut outcome = StepOutcome::next()
                     .publish(StepParameter::DefenderPosition(to));
+                // Java bb2020 :190 `ServerUtilBlock.updateDiceDecorations(getGameState())`.
+                crate::util::server_util_block::ServerUtilBlock::update_dice_decorations(game);
                 if self.with_ball {
                     game.field_model.ball_coordinate = Some(to);
                 }
@@ -575,6 +577,28 @@ mod tests {
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::DefenderPosition(c) if *c == to)));
         assert_eq!(game.home_playing, home_playing, "turn handed back");
         assert_ne!(game.turn_mode, TurnMode::Trickster);
+    }
+
+    /// Java bb2020 StepTrickster :188-190: after moving the defender,
+    /// `ServerUtilBlock.updateDiceDecorations` -- the decoration leaves the defender's old square.
+    #[test]
+    fn the_trickster_move_redraws_the_dice_decorations() {
+        let mut game = make_game_with_trickster_defender();
+        crate::util::server_util_block::ServerUtilBlock::update_dice_decorations(&mut game);
+        let old = FieldCoordinate::new(6, 5);
+        assert!(game.field_model.dice_decorations.iter().any(|d| d.coordinate == Some(old)),
+            "precondition: the defender's square is decorated");
+        let mut step = StepTrickster::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        let out = step.handle_command(&Action::UseSkill { skill_id: SkillId::Trickster, use_skill: true },
+            &mut game, &mut GameRng::new(0));
+        let to = match out.prompt {
+            Some(AgentPrompt::TricksterMove { squares, .. }) => squares[0],
+            other => panic!("expected TricksterMove, got {other:?}"),
+        };
+        step.handle_command(&Action::TricksterMove { coord: to }, &mut game, &mut GameRng::new(0));
+        assert!(!game.field_model.dice_decorations.iter().any(|d| d.coordinate == Some(old)),
+            "{:?}", game.field_model.dice_decorations);
     }
 
     /// After leave(), move_squares are cleared.

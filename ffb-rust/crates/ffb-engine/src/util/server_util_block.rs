@@ -22,9 +22,6 @@ impl ServerUtilBlock {
     /// Clears dice decorations and rebuilds them based on the acting player's action
     /// and adjacent blockable opponents. Uses ServerUtilPlayer::find_block_strength for
     /// per-target assist counting (Guard is handled in server_util_player.rs).
-    ///
-    /// client-only: TurnMode::force_dice_decoration_update — dice decorations are client-side display only;
-    /// headless always uses the conservative path (decorations not rebuilt).
     pub fn update_dice_decorations_with_frenzy(game: &mut Game, decorate_for_frenzy_blitz: bool) {
         let player_action = game.acting_player.player_action;
 
@@ -59,8 +56,13 @@ impl ServerUtilBlock {
             .unwrap_or(false);
         let has_blocked = game.acting_player.has_blocked;
 
+        // Java :48 `game.getTurnMode().forceDiceDecorationUpdate()` (TRICKSTER): a server-side
+        // condition, not client-only -- the Trickster move rebuilds the decorations although the
+        // blocker has blocked (FUMBBL 1963825).
+        let force_update = game.turn_mode.force_dice_decoration_update();
         let guard = blocks_during_move
-            || ((!has_blocked || decorate_for_frenzy_blitz) && (is_blitz || is_block || is_multi_block || kicks_downed))
+            || ((!has_blocked || decorate_for_frenzy_blitz || force_update)
+                && (is_blitz || is_block || is_multi_block || kicks_downed))
             || is_carnage || is_putrid;
 
         if guard && acting_player_id.is_some() {
@@ -770,6 +772,35 @@ mod tests {
         if home { game.team_home.players.push(p); } else { game.team_away.players.push(p); }
         game.field_model.set_player_coordinate(id, coord);
         game.field_model.set_player_state(id, PlayerState(PS_STANDING | 0x100)); // active+standing
+    }
+
+    /// Java ServerUtilBlock :48: `(!hasBlocked || decorateForFrenzyBlitz ||
+    /// game.getTurnMode().forceDiceDecorationUpdate())` -- in the TRICKSTER turn mode the
+    /// decorations are rebuilt although the blocker has blocked (FUMBBL 1963825: the decoration
+    /// stayed on the square the Trickster had left).
+    #[test]
+    fn the_trickster_turn_mode_rebuilds_after_the_block_started() {
+        let mut game = make_game();
+        add_player(&mut game, true, "att", FieldCoordinate::new(5, 7), 3);
+        add_player(&mut game, false, "def", FieldCoordinate::new(6, 7), 3);
+        game.acting_player.player_id = Some("att".into());
+        game.acting_player.player_action = Some(PlayerAction::Block);
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        assert_eq!(game.field_model.dice_decorations.len(), 1);
+        game.acting_player.has_blocked = true;
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(7, 7)); // out of reach
+        game.turn_mode = ffb_model::enums::TurnMode::Trickster;
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        assert!(game.field_model.dice_decorations.is_empty(), "{:?}", game.field_model.dice_decorations);
+        // Outside TRICKSTER a blocker who has blocked keeps the old decorations.
+        game.turn_mode = ffb_model::enums::TurnMode::Regular;
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(6, 7));
+        game.acting_player.has_blocked = false;
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        game.acting_player.has_blocked = true;
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(7, 7));
+        ServerUtilBlock::update_dice_decorations(&mut game);
+        assert_eq!(game.field_model.dice_decorations.len(), 1);
     }
 
     #[test]
