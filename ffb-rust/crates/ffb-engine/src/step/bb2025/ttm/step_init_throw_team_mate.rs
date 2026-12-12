@@ -240,12 +240,13 @@ impl StepInitThrowTeamMate {
             let has_ball = coord
                 .map(|c| game.field_model.ball_coordinate == Some(c) && !game.field_model.ball_moving)
                 .unwrap_or(false);
-            // Java: UtilServerSteps.changePlayerAction(actingPlayer, KICK_TEAM_MATE or THROW_TEAM_MATE)
-            if self.kicked {
-                game.acting_player.player_action = Some(PlayerAction::KickTeamMate);
-            } else {
-                game.acting_player.player_action = Some(PlayerAction::ThrowTeamMate);
-            }
+            // Java :165 UtilServerSteps.changePlayerAction(this, actingPlayer.getPlayerId(),
+            // kicked ? KICK_TEAM_MATE : THROW_TEAM_MATE, false): the action, plus its move-square
+            // refresh and dice decorations (FUMBBL 1964011: a re-declared throw left the squares
+            // of THROW_TEAM_MATE_MOVE up).
+            let action = if self.kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+            let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
+            crate::step::util_server_steps::change_player_action(game, &acting_id, action, false);
             // Headless parity bridge: the real GUI client picks the throw target itself; the
             // deterministic agent needs a prompt to respond to, so surface one now that the thrown
             // player is picked up. The engine still waits (Continue) for the resulting
@@ -336,6 +337,32 @@ mod tests {
             &mut game, &mut GameRng::new(0));
         assert_eq!(step.thrown_player_id.as_deref(), Some("p1"), "the square does not replace the player");
         assert_eq!(step.target_coordinate, Some(coord.transform()));
+    }
+
+    /// Java :114-118 CLIENT_ACTING_PLAYER with a player: changePlayerAction(id, THROW_TEAM_MATE_MOVE)
+    /// shows the move squares; executeStep :165 re-picks the thrown team-mate with
+    /// `UtilServerSteps.changePlayerAction(this, id, THROW_TEAM_MATE, false)`, whose
+    /// updateMoveSquares clears them again (not a moving action). Rust set the action field alone
+    /// and left the squares up (FUMBBL 1964011, Rust tape diverged at command 94).
+    #[test]
+    fn a_redeclared_throw_re_picks_through_change_player_action() {
+        use ffb_model::model::Player;
+        let mut game = make_game();
+        game.team_home.players.push(Player { id: "thrower".into(), movement: 6, strength: 5, ..Player::default() });
+        game.team_home.players.push(Player { id: "mate".into(), movement: 6, strength: 2, ..Player::default() });
+        game.field_model.set_player_coordinate("thrower", FieldCoordinate::new(10, 7));
+        game.field_model.set_player_coordinate("mate", FieldCoordinate::new(11, 7));
+        game.field_model.set_player_state("thrower", PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_state("mate", PlayerState::new(PS_STANDING));
+        game.home_playing = true;
+        game.acting_player.set_player("thrower".into(), PlayerAction::ThrowTeamMate);
+        let mut step = StepInitThrowTeamMate::new("end".into());
+        step.thrown_player_id = Some("mate".into());
+        step.handle_command(
+            &Action::ChangePlayerAction { player_id: "thrower".into(), player_action: PlayerAction::ThrowTeamMateMove, jumping: false },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::ThrowTeamMate));
+        assert!(game.field_model.move_squares.is_empty(), "THROW_TEAM_MATE is no moving action");
     }
 
     #[test]

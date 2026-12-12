@@ -30,6 +30,17 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 04:30 (R6.1f):** 1964011 183 -> 672 = **K2** (vomit blitz). Follower: the
+coach re-declares the acting player's action (CLIENT_ACTING_PLAYER with a player while a step
+takes it, e.g. bb2025 StepInitThrowTeamMate :114-118; the replay shows two throwTeamMateMove ->
+throwTeamMate toggles) -- candidate "redeclare" from the sync's actingPlayerSetPlayerAction.
+Its Rust tape then diverged at command 94: all three StepInitThrowTeamMate twins set the
+THROW_TEAM_MATE action field alone where Java calls UtilServerSteps.changePlayerAction (bb2025
+:165, bb2020 :171, bb2016 :169), so the THROW_TEAM_MATE_MOVE squares stayed up. Fixed in all
+three, tests red first (bb2016 fixture now has an acting player, as Java's step always does);
+TTM tests 419 ok, ws 20/20, smoke 15/15, goblin + halfling mirrors 3 editions 30/30, Rust tape
+1964011 OK. Next stops: 1965299, 1965813, 1963807, ...
+
 **Update 2026-12-12 03:30 (R6.1f):** `70b67dac2` end-of-drive dice by field (secret-weapon 2d6
 inverted from its total, knock-out recovery) -> 1964574 604 -> 785 = K1. 1963724 1808 -> 2864:
 (a) follower D8 only when the bit arrives as the player goes down (a failed Blood Lust bite
@@ -3293,7 +3304,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     1720 = file 2010-2019: actingPlayerSetHasTriggeredEffect, the target selection cleared, the
     player deactivated, no move squares). Stops at 59% (sync 1720 of 2926). Also 1965989
     (sync 652 = file 736-739: the vomit badly hurts a Stunty, "no apothecary" matches every
-    replay item, Java alone adds blitzMove + 7 move squares; 22%).
+    replay item, Java alone adds blitzMove + 7 move squares; 22%). Also 1964011 (sync 672, the
+    vomit blitz's opening command: target bit 16652, GFI, hasBlocked, vomit 675, KO 677, then
+    678-679 the replay ends the activation -- K2's divergence follows whatever answers 672; 27%).
     **Known limit K3 (server version, Java is the truth):** a Ball and Chain player knocked down
     by a block rolls injury twice in this engine. The block's injury already counts his armour
     as broken (UtilServerInjury.handleInjury :73-76, `placedProneCausesInjuryRoll`) and rolls

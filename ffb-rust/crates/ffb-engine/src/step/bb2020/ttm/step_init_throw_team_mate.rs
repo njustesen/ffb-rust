@@ -220,12 +220,12 @@ impl StepInitThrowTeamMate {
             let has_ball = coord
                 .map(|c| game.field_model.ball_coordinate == Some(c) && !game.field_model.ball_moving)
                 .unwrap_or(false);
-            // Java: UtilServerSteps.changePlayerAction(actingPlayer, KICK_TEAM_MATE or THROW_TEAM_MATE)
-            if self.kicked {
-                game.acting_player.player_action = Some(PlayerAction::KickTeamMate);
-            } else {
-                game.acting_player.player_action = Some(PlayerAction::ThrowTeamMate);
-            }
+            // Java bb2020 :171 UtilServerSteps.changePlayerAction(this, actingPlayer.getPlayerId(),
+            // kicked ? KICK_TEAM_MATE : THROW_TEAM_MATE, false): the action plus its move-square
+            // refresh and dice decorations (FUMBBL 1964011).
+            let action = if self.kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+            let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
+            crate::step::util_server_steps::change_player_action(game, &acting_id, action, false);
             // Headless parity bridge: the real GUI client picks the throw target itself; the
             // deterministic agent needs a prompt to respond to, so surface one now that the thrown
             // player is picked up. The engine still waits (Continue) for the resulting
@@ -368,5 +368,29 @@ mod tests {
         step.target_coordinate = Some(FieldCoordinate { x: 7, y: 5 });
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java bb2020 :171 picks through UtilServerSteps.changePlayerAction(this, id,
+    /// kicked ? KICK_TEAM_MATE : THROW_TEAM_MATE, false), whose updateMoveSquares clears the
+    /// THROW_TEAM_MATE_MOVE squares (THROW_TEAM_MATE is no moving action). Rust set the field alone.
+    #[test]
+    fn the_pick_changes_the_action_through_change_player_action() {
+        use ffb_model::model::Player;
+        let mut game = make_game();
+        game.team_home.players.push(Player { id: "thrower".into(), movement: 6, strength: 5, ..Player::default() });
+        game.team_home.players.push(Player { id: "p1".into(), movement: 6, strength: 2, ..Player::default() });
+        game.field_model.set_player_coordinate("thrower", FieldCoordinate::new(10, 7));
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(11, 7));
+        game.field_model.set_player_state("thrower", PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING));
+        game.home_playing = true;
+        game.acting_player.set_player("thrower".into(), PlayerAction::ThrowTeamMateMove);
+        crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(&mut game, false);
+        assert!(!game.field_model.move_squares.is_empty(), "the move action shows its squares");
+        let mut step = StepInitThrowTeamMate::new("end".into());
+        step.thrown_player_id = Some("p1".into());
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::ThrowTeamMate));
+        assert!(game.field_model.move_squares.is_empty());
     }
 }

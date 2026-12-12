@@ -87,7 +87,10 @@ impl StepInitThrowTeamMate {
                         .unwrap_or(false);
 
                     game.field_model.set_player_state(&thrown_id, state.change_base(PS_PICKED_UP));
-                    game.acting_player.player_action = Some(PlayerAction::ThrowTeamMate);
+                    // Java bb2016 :169 UtilServerSteps.changePlayerAction(this, id, THROW_TEAM_MATE,
+                    // false): the action plus its move-square refresh and dice decorations.
+                    let acting_id = game.acting_player.player_id.clone().unwrap_or_default();
+                    crate::step::util_server_steps::change_player_action(game, &acting_id, PlayerAction::ThrowTeamMate, false);
 
                     let thrower_id = game.acting_player.player_id.clone().unwrap_or_default();
                     let mut outcome = StepOutcome::cont()
@@ -290,10 +293,34 @@ mod tests {
         step.set_parameter(&StepParameter::ThrownPlayerId(Some("p1".into())));
         let mut game = make_game();
         add_player(&mut game, "p1");
+        add_player(&mut game, "thrower");
+        // The step runs inside the thrower's activation (Java :169 reads actingPlayer.getPlayerId()).
+        game.acting_player.set_player("thrower".into(), PlayerAction::ThrowTeamMateMove);
         let mut rng = GameRng::new(0);
         step.start(&mut game, &mut rng);
         assert_eq!(game.defender_id.as_deref(), Some("p1"));
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::ThrowTeamMate));
+    }
+
+    /// Java bb2016 :169 picks through UtilServerSteps.changePlayerAction(this, id,
+    /// THROW_TEAM_MATE, false), whose updateMoveSquares clears the THROW_TEAM_MATE_MOVE squares
+    /// (THROW_TEAM_MATE is no moving action). Rust set the action field alone.
+    #[test]
+    fn the_pick_changes_the_action_through_change_player_action() {
+        let mut step = StepInitThrowTeamMate::new();
+        step.set_parameter(&StepParameter::ThrownPlayerId(Some("p1".into())));
+        let mut game = make_game();
+        add_player(&mut game, "p1");
+        add_player(&mut game, "thrower");
+        game.field_model.set_player_coordinate("thrower", FieldCoordinate::new(4, 5));
+        game.field_model.set_player_state("thrower", ffb_model::enums::PlayerState::new(PS_STANDING).change_active(true));
+        game.home_playing = true;
+        game.acting_player.set_player("thrower".into(), PlayerAction::ThrowTeamMateMove);
+        crate::util::util_server_player_move::UtilServerPlayerMove::update_move_squares(&mut game, false);
+        assert!(!game.field_model.move_squares.is_empty(), "the move action shows its squares");
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::ThrowTeamMate));
+        assert!(game.field_model.move_squares.is_empty());
     }
 
     #[test]
