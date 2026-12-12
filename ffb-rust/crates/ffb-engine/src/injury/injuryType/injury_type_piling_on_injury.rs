@@ -32,7 +32,7 @@ impl InjuryTypeServer for InjuryTypePilingOnInjury {
         // Java: ((InjuryModifierFactory) game.getFactory(...)).getNigglingInjuryModifier(pDefender)
         //         .ifPresent(injuryContext::addInjuryModifier);
         if let Some(defender) = game.player(defender_id) {
-            if let Some(m) = niggling_injury_modifier(defender.niggling_injury_count()) {
+            if let Some(m) = ffb_mechanics::modifiers::injury_modifier_factory::InjuryModifierFactory::new(game.rules).get_niggling_injury_modifier(defender).map(|m| crate::injury::injuryType::modification_aware_injury_type_server::leak_injury_modifier(m.as_ref(), None, defender, game.rules)) {
                 self.ctx.add_injury_modifier(m);
             }
             // Java: `if (!UtilGameOption.isOptionEnabled(game, GameOptionId.PILING_ON_DOES_NOT_STACK))
@@ -193,6 +193,8 @@ mod tests {
     fn piling_on_does_not_stack_suppresses_mighty_blow_but_not_niggling() {
         use ffb_model::enums::SkillId;
         let mut game = game_with_attacker_and_defender(vec![SkillId::MightyBlow]);
+        // Only bb2016 registers niggling injury modifiers (factory/bb2016/InjuryModifiers.java).
+        game.rules = ffb_model::enums::Rules::Bb2016;
         game.options.set(game_option_id::PILING_ON_DOES_NOT_STACK, "true");
         game.team_away.players[0].lasting_injuries = vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi)];
         let mut t = InjuryTypePilingOnInjury::new();

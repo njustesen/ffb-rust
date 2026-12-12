@@ -28,7 +28,7 @@ impl InjuryTypeServer for InjuryTypeBitten {
         self.ctx.armor_broken = true;
         let defender = game.player(defender_id);
         if let Some(defender) = defender {
-            if let Some(m) = niggling_injury_modifier(defender.niggling_injury_count()) {
+            if let Some(m) = ffb_mechanics::modifiers::injury_modifier_factory::InjuryModifierFactory::new(game.rules).get_niggling_injury_modifier(defender).map(|m| crate::injury::injuryType::modification_aware_injury_type_server::leak_injury_modifier(m.as_ref(), None, defender, game.rules)) {
                 self.ctx.add_injury_modifier(m);
             }
         }
@@ -137,6 +137,20 @@ mod tests {
         assert_eq!(t.ctx.injury.map(|s| s.base()), Some(PS_BADLY_HURT));
         assert!(t.ctx.casualty_roll.is_none(), "Bitten must never roll casualty dice");
     }
+    /// Java `getNigglingInjuryModifier` searches the edition's registered injury modifiers, and
+    /// only `factory/bb2016/InjuryModifiers.java` registers niggling ones: a BB2025 niggling
+    /// injury never touches the injury roll (it is a casualty modifier there). FUMBBL c01:
+    /// five replays rolled a casualty d16 where Java rolled a d6.
+    #[test]
+    fn a_bb2025_niggling_defender_gets_no_injury_modifier() {
+        let mut t = InjuryTypeBitten::new();
+        let mut rng = GameRng::new(1);
+        let mut game = game_with_niggling_defender(2);
+        game.rules = Rules::Bb2025;
+        t.handle_injury(&game, &mut rng, None, "p1", coord(), None, None, ApothecaryMode::Defender);
+        assert!(!t.ctx.injury_modifiers.iter().any(|m| m.name.contains("Niggling")));
+    }
+
     #[test]
     fn non_niggling_defender_gets_no_niggling_injury_modifier() {
         let mut t = InjuryTypeBitten::new();

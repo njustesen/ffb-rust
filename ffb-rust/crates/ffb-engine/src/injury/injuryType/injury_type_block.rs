@@ -281,7 +281,7 @@ impl ModificationAwareInjuryType for InjuryTypeBlock {
         // with-niggling `findInjuryModifiers` variant (Block always adds niggling regardless of
         // the mode gate below, unlike the mode-gated skill modifiers).
         if let Some(defender) = game.player(defender_id) {
-            if let Some(m) = niggling_injury_modifier(defender.niggling_injury_count()) {
+            if let Some(m) = ffb_mechanics::modifiers::injury_modifier_factory::InjuryModifierFactory::new(game.rules).get_niggling_injury_modifier(defender).map(|m| crate::injury::injuryType::modification_aware_injury_type_server::leak_injury_modifier(m.as_ref(), None, defender, game.rules)) {
                 self.ctx.add_injury_modifier(m);
             }
             // Java (BEFORE the mode gate, so also for DO_NOT_USE_MODIFIERS, e.g. the bb2020
