@@ -3707,6 +3707,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       Appearance (1965916: the blitz move to (13,6) carried from follower sync 583; also 1965722,
       1964493, 1965801, 1964507) or a Wisdom of the White Dwarf choice before a kick-off
       (1965996, carry from sync 1365, not yet classified).
+    - **K1 counted through its carries (12-12 night).** `classify_stops.py` now groups a carried
+      stop by the command whose leftover items started the carry (partials.txt). A carry that
+      starts at a block on a Foul Appearance player (34), or at the move of a player whose blitz
+      target has Foul Appearance in a replay that rolls Foul Appearance for him (27), is K1; so
+      is a hidden block die that Java's Foul Appearance roll took (9). K1 stands at **257 of 706**.
+    - **Fumblerooskie.** The follower never sent `ClientCommandUseFumblerooskie` (bb2025
+      StepInitSelecting :337-345, StepInitMoving :270-278); it now offers it when the replay
+      reports `fumblerooskie` for the acting player. 1964586 follows to the whistle (was 47 %),
+      1966129 goes from sync 571 to 780; tapes 2/2 OK both engines. The Rust server sent the
+      whole game for the pending flag: Java ActingPlayer.setFumblerooskiePending :445 has no
+      model change, so the diff now sends nothing for it (test
+      `fumblerooskie_pending_travels_as_nothing`); cargo test green, gates 15/15.
 
     **Fresh stops25 tally (12-12 evening, after the fixes above):**
     - 64/791 follow to the whistle (28 before); 53 stop later; none earlier. Tapes 1582/1582 OK.

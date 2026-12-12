@@ -505,7 +505,7 @@ impl Differ {
             }
             self.scalars("actingPlayer", &reset, a, ACTING_PLAYER_KEYS, None, &["playerId", "usedSkills", "skillsGrantedBy", "fumblerooskiePending", "playerStateOld"]);
         } else {
-            self.scalars("actingPlayer", b, a, ACTING_PLAYER_KEYS, None, &["playerId", "usedSkills", "skillsGrantedBy", "playerStateOld"]);
+            self.scalars("actingPlayer", b, a, ACTING_PLAYER_KEYS, None, &["playerId", "usedSkills", "skillsGrantedBy", "fumblerooskiePending", "playerStateOld"]);
         }
         let as_set = |v: &Value| -> Vec<Value> { v.as_array().cloned().unwrap_or_default() };
         let (bu, au) = (as_set(get(b, "usedSkills")), as_set(get(a, "usedSkills")));
@@ -532,9 +532,8 @@ impl Differ {
         if get(b, "skillsGrantedBy") != get(a, "skillsGrantedBy") {
             self.uncovered.push("actingPlayer.skillsGrantedBy".into());
         }
-        if id_changed && get(a, "fumblerooskiePending") != &Value::Bool(false) || !id_changed && get(b, "fumblerooskiePending") != get(a, "fumblerooskiePending") {
-            self.uncovered.push("actingPlayer.fumblerooskiePending".into());
-        }
+        // fumblerooskiePending: Java ActingPlayer.setFumblerooskiePending :445-447 has no model
+        // change, so the client is never told; nothing is sent (self_check takes it as is).
     }
 
     fn field_model(&mut self, b: &Map<String, Value>, a: &Map<String, Value>) -> Result<(), String> {
@@ -845,6 +844,8 @@ pub fn self_check_with(before: &Game, after: &Game, list: &ModelChangeList, norm
     }
     game.turn_time = after.turn_time;
     game.game_time = after.game_time;
+    // Server-only in Java too: ActingPlayer.setFumblerooskiePending :445 notifies nobody.
+    game.acting_player.fumblerooskie_pending = after.acting_player.fumblerooskie_pending;
     for (g, a) in [(&mut game.game_result.home, &after.game_result.home), (&mut game.game_result.away, &after.game_result.away)] {
         g.petty_cash_from_tv_diff = a.petty_cash_from_tv_diff;
         g.treasury_spent_on_inducements = a.treasury_spent_on_inducements;
@@ -956,6 +957,19 @@ mod tests {
         let list = diff(&before, &after).unwrap();
         let away = transform_list(&before, &list).unwrap();
         self_check(&before.transform(), &after.transform(), &away).unwrap();
+    }
+
+    /// Java ActingPlayer.setFumblerooskiePending :445-447 is a bare setter (no notifyObservers,
+    /// no ModelChangeId): StepInitMoving :277 sets it and the client is never told. The sync is
+    /// the other changes only, not a whole-game send (1966129 / 1964586 replays, 12-12).
+    #[test]
+    fn fumblerooskie_pending_travels_as_nothing() {
+        let before = game();
+        let mut after = before.clone();
+        after.acting_player.fumblerooskie_pending = true;
+        let list = diff(&before, &after).unwrap();
+        assert!(list.iter().next().is_none());
+        self_check(&before, &after, &list).unwrap();
     }
 
     #[test]

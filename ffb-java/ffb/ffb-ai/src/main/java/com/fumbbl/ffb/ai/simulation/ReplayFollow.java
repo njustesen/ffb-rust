@@ -3142,6 +3142,18 @@ final class ReplayFollow {
                     }
                 }
             }
+            // Fumblerooskie: the acting ball carrier drops the ball in the square it is about to
+            // leave (bb2025 StepInitSelecting :337-345, StepInitMoving :270-278: ballMoving,
+            // ReportFumblerooskie, fumblerooskiePending). The replay shows the report in the
+            // move's sync (1966129 file 382-393, 1964586).
+            for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
+                JsonObject fr = reportOf(syncs.get(k), "fumblerooskie");
+                if (fr != null && acting.equals(fr.getString("playerId", null))) {
+                    out.add(new Candidate("fumblerooskie", "use fumblerooskie " + acting,
+                        new com.fumbbl.ffb.net.commands.ClientCommandUseFumblerooskie(), home));
+                    break;
+                }
+            }
             out.add(new Candidate("deselect", "deselect " + acting,
                 new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(null, null, false), home));
         }
