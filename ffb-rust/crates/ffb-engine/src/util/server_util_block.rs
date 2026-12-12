@@ -195,8 +195,9 @@ impl ServerUtilBlock {
     /// Java `RollMechanic.getTotalAttackerStrength(gameState, attacker, defender, usingMultiBlock,
     /// false, false, defenderStrength)` per edition, as addDiceDecorations reaches it through
     /// findNrOfBlockDice (the multi-block attacker modifier stays in `find_nr_of_block_dice`):
-    /// - bb2016 / bb2020 `getAttackerBaseStrength` (:364-377 / :397-410): -1 against a
-    ///   `weakenOpposingBlitzer` defender once the blitzer (BLITZ / BLITZ_MOVE) has moved;
+    /// - bb2016 / bb2020 `getAttackerBaseStrength` (:364-384 / :397-417): -1 against a
+    ///   `weakenOpposingBlitzer` defender once the blitzer (BLITZ / BLITZ_MOVE) has moved, +1 for
+    ///   `addStrengthOnBlitz` on BLITZ / BLITZ_MOVE, at least 1;
     /// - bb2025 :555-559: +1 for `addStrengthOnBlitz` on BLITZ / BLITZ_MOVE;
     /// - then `ServerUtilPlayer.findBlockStrength` (the assists);
     /// - bb2025 :565-578: the Cheering Fans additional assists of the acting team, unless a
@@ -221,6 +222,15 @@ impl ServerUtilBlock {
                 if is_blitz && game.acting_player.has_moved && weakens {
                     strength -= 1;
                 }
+                // Java :411-417 / :378-384: Horns +1 on a blitz, then `Math.max(strength, 1)`.
+                let horns = game.acting_player.player_id.as_deref()
+                    .and_then(|id| game.player(id))
+                    .map(|p| p.has_skill_property(NamedProperties::ADD_STRENGTH_ON_BLITZ))
+                    .unwrap_or(false);
+                if horns && is_blitz {
+                    strength += 1;
+                }
+                strength = strength.max(1);
             }
             _ => {
                 let horns = game.acting_player.player_id.as_deref()
@@ -781,6 +791,28 @@ mod tests {
         // client gets no `blockKind`; Java's harness hashes it as "-").
         assert_eq!(game.field_model.dice_decorations[0].block_kind, None);
         assert!(game.field_model.dice_decorations[0].to_json_value().get("blockKind").is_none());
+    }
+
+    /// Java bb2020 / bb2016 `RollMechanic.getAttackerBaseStrength` (:411-417 / :378-384): Horns
+    /// (`addStrengthOnBlitz`) adds 1 on BLITZ / BLITZ_MOVE, and the decoration reaches it through
+    /// `findNrOfBlockDice -> getTotalAttackerStrength` (FUMBBL bb2020 replay 1744825 cmd 71: a
+    /// Horns blitzer ST3 v ST3 showed 2 dice in Java, 1 in Rust).
+    #[test]
+    fn horns_counts_on_the_blitz_decoration_in_every_edition() {
+        use ffb_model::enums::{Rules, SkillId};
+        use ffb_model::model::skill_def::SkillWithValue;
+        for rules in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+            let mut game = make_game();
+            game.rules = rules;
+            add_player(&mut game, true, "att", FieldCoordinate::new(5, 7), 3);
+            add_player(&mut game, false, "def", FieldCoordinate::new(6, 7), 3);
+            game.team_home.players[0].starting_skills.push(SkillWithValue::new(SkillId::Horns));
+            game.acting_player.player_id = Some("att".into());
+            game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+            ServerUtilBlock::update_dice_decorations(&mut game);
+            assert_eq!(game.field_model.dice_decorations.len(), 1, "{rules:?}");
+            assert_eq!(game.field_model.dice_decorations[0].nr_of_dice, 2, "{rules:?}: ST 3+1 v 3");
+        }
     }
 
     #[test]

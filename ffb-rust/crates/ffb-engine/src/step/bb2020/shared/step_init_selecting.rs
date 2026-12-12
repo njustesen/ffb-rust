@@ -46,6 +46,10 @@ pub struct StepInitSelecting {
     /// the Bull). Java's client sends either CLIENT_BLOCK or CLIENT_USE_SKILL(gored) here; Rust's
     /// fold has no command at that point, so it raises `AgentPrompt::BlitzBlockSkill` instead.
     pub blitz_block_skill_pending: bool,
+    /// Rust bridging, live for one handle_command only: the thrown player arrived in the GUI's
+    /// CLIENT_THROW_TEAM_MATE (Java :271-292 publishes it and sets no defender), so the
+    /// agents' no-defender deselect in execute_step does not apply.
+    thrown_by_command: bool,
 }
 
 impl StepInitSelecting {
@@ -58,6 +62,7 @@ impl StepInitSelecting {
             force_goto_on_dispatch: false,
             update_persistence: false,
             blitz_block_skill_pending: false,
+            thrown_by_command: false,
         }
     }
 }
@@ -455,6 +460,33 @@ impl StepInitSelecting {
             }
             Action::DeclarePlayer { player_id, player_action, jumping } => {
                 return self.declare_player(player_id, *player_action, *jumping, game, rng);
+            }
+            // Java CLIENT_THROW_TEAM_MATE (:271-292) for a parked THROW_TEAM_MATE_MOVE: unless the
+            // turn's pass is used (a kick may still go; bb2025 tests isTtmUsed), publish the
+            // (un-mirrored) target square, THROWN_PLAYER_ID and IS_KICKED_PLAYER, changePlayerAction
+            // to THROW_TEAM_MATE / KICK_TEAM_MATE and dispatch it (FUMBBL bb2020 1965665 cmd 109).
+            Action::ThrowTeamMateCommand { thrown_player_id, target_coordinate, kicked } => {
+                if game.acting_player.player_id.is_some() && (!game.turn_data().pass_used || *kicked) {
+                    let ttm_action = if *kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+                    let target = target_coordinate.map(|c| if game.home_playing { c } else { c.transform() });
+                    if let Some(pid) = game.acting_player.player_id.clone() {
+                        crate::step::util_server_steps::change_player_action(game, &pid, ttm_action, false);
+                    }
+                    self.dispatch_player_action = Some(ttm_action);
+                    // No defender here (Java :271-292): StepEndSelecting dispatches with the
+                    // published THROWN_PLAYER_ID, and StepInitThrowTeamMate sets the defender.
+                    self.thrown_by_command = thrown_player_id.is_some();
+                    let mut out = self.execute_step(game, rng);
+                    self.thrown_by_command = false;
+                    if let Some(c) = target {
+                        out = out.publish(StepParameter::TargetCoordinate(c));
+                    }
+                    return out
+                        .publish(StepParameter::ThrownPlayerId(thrown_player_id.clone()))
+                        .publish(StepParameter::IsKickedPlayer(*kicked));
+                }
+                let eligible = crate::legal_actions::eligible_players_for_activation(game);
+                return StepOutcome::cont().with_prompt(AgentPrompt::ActivatePlayer { eligible_players: eligible });
             }
             Action::EndTurn => {
                 self.end_turn = true;
@@ -1245,6 +1277,8 @@ impl StepInitSelecting {
                         | PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb
                         | PlayerAction::HailMaryPass | PlayerAction::ThrowKeg)
                     && game.defender_id.is_none()
+                    && !(self.thrown_by_command
+                        && matches!(dispatch, PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate))
                 {
                     return StepOutcome::goto(label)
                         .publish(StepParameter::EndPlayerAction(true));
@@ -2233,6 +2267,39 @@ mod tests {
             &mut GameRng::new(0));
         assert!(out.published.iter().any(|p|
             matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Block)))));
+    }
+
+    /// Java bb2020 StepInitSelecting.java:271-292: the GUI's CLIENT_THROW_TEAM_MATE for a parked
+    /// THROW_TEAM_MATE_MOVE (here the first of the pair: the thrown player, no target) publishes
+    /// THROWN_PLAYER_ID and IS_KICKED_PLAYER, changes the action to THROW_TEAM_MATE and dispatches
+    /// it -- unless the turn's pass is used (bb2020 `isPassUsed`, bb2025 `isTtmUsed`). FUMBBL
+    /// bb2020 replay 1965665 cmd 109 was ignored.
+    #[test]
+    fn a_parked_ttm_takes_the_throw_team_mate_command() {
+        let mut game = gored_second_pass(4);
+        game.field_model.target_selection_state = None;
+        game.defender_id = None;
+        game.acting_player.player_action = Some(PlayerAction::ThrowTeamMateMove);
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::ThrowTeamMateCommand {
+            thrown_player_id: Some("tm".into()), target_coordinate: None, kicked: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::ThrowTeamMate)))), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerId(Some(t)) if t == "tm")));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::IsKickedPlayer(false))));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::ThrowTeamMate));
+
+        // Java :274: with the turn's pass used, only a kick goes.
+        let mut game = gored_second_pass(4);
+        game.field_model.target_selection_state = None;
+        game.acting_player.player_action = Some(PlayerAction::ThrowTeamMateMove);
+        game.turn_data_mut().pass_used = true;
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::ThrowTeamMateCommand {
+            thrown_player_id: Some("tm".into()), target_coordinate: None, kicked: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(_))));
     }
 
     /// Java bb2020 StepInitSelecting.java:211-227: CLIENT_BLOCK publishes the command's own Stab /
