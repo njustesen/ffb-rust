@@ -479,6 +479,34 @@ impl StepInitSelecting {
             Action::DeclarePlayer { player_id, player_action, jumping } => {
                 return self.declare_player(player_id, *player_action, *jumping, game, rng);
             }
+            // Java CLIENT_THROW_TEAM_MATE (:290-311) for a parked THROW_TEAM_MATE_MOVE: unless the
+            // turn's TTM is used (a kick may still go), publish the (un-mirrored) target square,
+            // THROWN_PLAYER_ID and IS_KICKED_PLAYER, changePlayerAction to THROW_TEAM_MATE /
+            // KICK_TEAM_MATE and dispatch it (FUMBBL 1964184 tape command 177).
+            Action::ThrowTeamMateCommand { thrown_player_id, target_coordinate, kicked } => {
+                if game.acting_player.player_id.is_some() && (!game.turn_data().ttm_used || *kicked) {
+                    let ttm_action = if *kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+                    let target = target_coordinate.map(|c| if game.home_playing { c } else { c.transform() });
+                    if let Some(pid) = game.acting_player.player_id.clone() {
+                        util_server_steps::change_player_action(game, &pid, ttm_action, false);
+                    }
+                    self.dispatch_player_action = Some(ttm_action);
+                    // The dispatch takes the thrown player from defender_id, as for the agents'
+                    // folded declaration (Java's state after the command has defender = thrown).
+                    if thrown_player_id.is_some() {
+                        game.defender_id = thrown_player_id.clone();
+                    }
+                    let mut out = self.execute_step(game, rng);
+                    if let Some(c) = target {
+                        out = out.publish(StepParameter::TargetCoordinate(c));
+                    }
+                    return out
+                        .publish(StepParameter::ThrownPlayerId(thrown_player_id.clone()))
+                        .publish(StepParameter::IsKickedPlayer(*kicked));
+                }
+                let eligible = crate::legal_actions::eligible_players_for_activation(game);
+                return StepOutcome::cont().with_prompt(AgentPrompt::ActivatePlayer { eligible_players: eligible });
+            }
             // Java CLIENT_USE_TEAM_MATES_WISDOM (:425-428): dispatch WISDOM_OF_THE_WHITE_DWARF,
             // forceGotoOnDispatch, EXECUTE_STEP. The declared action is not changed.
             Action::UseTeamMatesWisdom => {
@@ -2825,6 +2853,26 @@ mod tests {
             assert!(out.published.is_empty(), "{pa:?}: {:?}", out.published);
             assert!(matches!(out.prompt, Some(AgentPrompt::ActivatePlayer { .. })), "{pa:?} parks");
         }
+    }
+
+    /// Java bb2025 StepInitSelecting CLIENT_THROW_TEAM_MATE (:290-311): a parked
+    /// THROW_TEAM_MATE_MOVE takes the GUI's throw command in this step: THROWN_PLAYER_ID and
+    /// IS_KICKED_PLAYER are published, the action becomes THROW_TEAM_MATE and is dispatched
+    /// (FUMBBL 1964184 tape command 177).
+    #[test]
+    fn a_parked_throw_team_mate_move_takes_the_throw_command() {
+        let (mut game, mut step, _) = declared(PlayerAction::ThrowTeamMateMove);
+        let out = step.handle_command(&Action::ThrowTeamMateCommand {
+            thrown_player_id: Some("p2".into()), target_coordinate: None, kicked: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::ThrowTeamMate));
+        assert!(dispatches(&out, PlayerAction::ThrowTeamMate), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerId(Some(t)) if t == "p2")),
+            "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::IsKickedPlayer(false))),
+            "{:?}", out.published);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))),
+            "the throw must not end the action: {:?}", out.published);
     }
 
     /// Java :132-135: a forceDispatch declaration (PUNT, FORGO, FURIOUS_OUTBURST) dispatches itself.

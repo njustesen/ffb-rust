@@ -1674,6 +1674,9 @@ pub fn gui_declaration(
         // SECURE_THE_BALL parks too: a deselect before the first move ends the action at :144-189
         // and never reaches StepEndMoving's failed-secure turnover (FUMBBL 1965586, R6.1).
         | PA::SecureTheBall
+        // THROW_TEAM_MATE_MOVE: no forceDispatch action; :479-486 parks it like MOVE, so a prone
+        // thrower stands up with the CLIENT_MOVE that follows (FUMBBL 1964184, R6.1f).
+        | PA::ThrowTeamMateMove
         // BLITZ_MOVE with a target selected (the one without returned above, :114) is no
         // forceDispatch action either: :118-140 changePlayerAction(id, BLITZ_MOVE, isJumping()).
         // The GUI re-sends it with Leap on after the target selection (FUMBBL 1965145).
@@ -2590,7 +2593,12 @@ mod tests {
                    // SECURE_THE_BALL is no forceDispatch action either: a deselect before any
                    // move ends the action in StepInitSelecting (:144-189), not as a failed secure
                    // in StepEndMoving (:199-210) (FUMBBL 1965586, R6.1)
-                   PlayerAction::SecureTheBall] {
+                   PlayerAction::SecureTheBall,
+                   // THROW_TEAM_MATE_MOVE: no forceDispatch action, and :479-486 goes on at once
+                   // only for REMOVE_CONFUSION / STAND_UP / STAND_UP_BLITZ, so a prone thrower
+                   // parks and stands up with the CLIENT_MOVE that follows (FUMBBL 1964184 tape
+                   // command 531: Rust stood him up at the declaration, has_moved one command early)
+                   PlayerAction::ThrowTeamMateMove] {
             assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true, Rules::Bb2025),
                 Some(Action::DeclarePlayer { ref player_id, player_action, jumping: false })
                     if player_id == "p" && player_action == pa), "{pa:?}");

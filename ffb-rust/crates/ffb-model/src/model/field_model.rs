@@ -451,8 +451,10 @@ impl FieldModel {
     }
 
     /// Java: FieldModel.add(MoveSquare) — inserts with coordinate as key.
+    /// Java FieldModel.add(MoveSquare) :679-685: HashSet.add with equality on the coordinate
+    /// (MoveSquare :54-60), so a square already on the coordinate stays.
     pub fn add_move_square(&mut self, ms: MoveSquare) {
-        self.move_squares.insert(ms.coordinate, ms);
+        self.move_squares.entry(ms.coordinate).or_insert(ms);
     }
 
     /// Adjacent coordinates within the field bounds.
@@ -1124,6 +1126,20 @@ mod tests {
     use crate::enums::{PlayerState, PS_STANDING};
     use crate::types::FieldCoordinate;
     use crate::model::block_kind::BlockKind;
+
+    /// Java FieldModel.add(MoveSquare) :679-685 is `fMoveSquares.add` on a HashSet, and
+    /// MoveSquare.equals / hashCode (:54-60) compare the coordinate only: a second square on the
+    /// same coordinate is NOT added and the first one stays (FUMBBL 1965769 tape command 774,
+    /// a Ball and Chain move: Java kept (10,1) gfi 2, Rust replaced it with gfi 0).
+    #[test]
+    fn a_move_square_on_a_taken_coordinate_keeps_the_first() {
+        let mut fm = FieldModel::new();
+        let c = FieldCoordinate::new(10, 1);
+        fm.add_move_square(MoveSquare { coordinate: c, minimum_roll_dodge: 0, minimum_roll_gfi: 2 });
+        fm.add_move_square(MoveSquare { coordinate: c, minimum_roll_dodge: 0, minimum_roll_gfi: 0 });
+        assert_eq!(fm.move_squares.get(&c).map(|m| m.minimum_roll_gfi), Some(2));
+        assert_eq!(fm.move_squares.len(), 1);
+    }
 
     #[test]
     fn set_and_get_player_position() {
