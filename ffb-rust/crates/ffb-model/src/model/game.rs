@@ -551,6 +551,14 @@ impl Game {
         self.zapped_players.iter().any(|z| z.original_player.id == player_id)
     }
 
+    /// The unzap puts the original back. Java ZappedPlayer :392-409 sends isUsed / markUsed /
+    /// markUnused / resetUsedSkills to `originalPlayer`, which the live (zapped) Rust player stands
+    /// in for, so its used skills are the original's (FUMBBL 1963882).
+    fn restore_original(live: &mut crate::model::player::Player, mut original: crate::model::player::Player) {
+        original.used_skills = std::mem::take(&mut live.used_skills);
+        *live = original;
+    }
+
     /// Java StepEndTurn's per-player unzap (bb2025 :592-599, bb2020 :571-578, bb2016 :270-277):
     /// a ZappedPlayer is replaced in its team by `getOriginalPlayer()` (`team.addPlayer`) and
     /// `GameState.removeZappedPlayer`. Returns whether the player was zapped.
@@ -560,7 +568,7 @@ impl Game {
         };
         let z = self.zapped_players.remove(i);
         if let Some(p) = self.player_mut(player_id) {
-            *p = z.original_player;
+            Self::restore_original(p, z.original_player);
         }
         true
     }
@@ -573,7 +581,7 @@ impl Game {
         for z in zapped {
             let id = z.original_player.id.clone();
             if let Some(p) = self.player_mut(&id) {
-                *p = z.original_player;
+                Self::restore_original(p, z.original_player);
             }
             ids.push(id);
         }
@@ -812,6 +820,25 @@ impl Game {
 mod tests {
     use super::*;
     use crate::enums::Rules;
+
+    /// Java ZappedPlayer :397-409: markUsed / markUnused / resetUsedSkills go to `originalPlayer`,
+    /// and StepEndTurn's unzap puts that same `originalPlayer` back -- so a skill used while zapped
+    /// stays used after the unzap (FUMBBL 1963882: a zapped frog's Dodge re-roll).
+    #[test]
+    fn the_unzapped_player_keeps_the_skills_used_while_zapped() {
+        use crate::enums::SkillId;
+        use crate::model::zapped_player::ZappedPlayer;
+        use crate::model::zapped_position::ZappedPosition;
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        g.team_home.players.push(crate::model::player::Player { id: "p1".into(), nr: 1, ..Default::default() });
+        g.team_home.players[0].used_skills.insert(SkillId::Block);
+        let original = g.team_home.players[0].clone();
+        g.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2020("p".into(), "P".into())));
+        g.player_mut("p1").unwrap().used_skills.insert(SkillId::Dodge);
+        assert!(g.unzap_player("p1"));
+        let used = &g.player("p1").unwrap().used_skills;
+        assert!(used.contains(&SkillId::Dodge) && used.contains(&SkillId::Block), "{used:?}");
+    }
 
     fn empty_team(id: &str) -> Team {
         Team {

@@ -330,7 +330,8 @@ fn player_skill_part(game: &Game, player: &crate::model::player::Player) -> Stri
     }
     format!("{}/{}/{}/{}/{}",
         sorted_or_dash(player.get_skills().iter().map(skill).collect()),
-        sorted_or_dash(player.used_skills.iter().map(skill).collect()),
+        // Java reads RosterPlayer.usedSkills; a ZappedPlayer is no RosterPlayer, so empty.
+        if player.zapped { "-".to_string() } else { sorted_or_dash(player.used_skills.iter().map(skill).collect()) },
         sorted_or_dash(player.lasting_injuries.iter().map(|k| si(*k).unwrap_or_else(|| "null".to_string())).collect()),
         si(player.recovering_injury).unwrap_or_else(|| "-".to_string()),
         sorted_or_dash(sources))
@@ -649,6 +650,20 @@ mod tests {
         g.team_home.players[0].used_skills.insert(SkillId::Dodge);
         g.team_home.players[0].add_skill_enhancement("Wisdom", &[SkillId::Sprint]);
         assert!(state_string(&g).contains(",kBlock;Dodge/Dodge/-/-/Wisdom"), "{}", state_string(&g));
+    }
+
+    /// `ParityRunner.playerSkillPart` reads `RosterPlayer.usedSkills` by reflection and an empty set
+    /// for any other Player: a ZappedPlayer (its used skills live on `originalPlayer`, ZappedPlayer
+    /// :392-399) shows `-` (FUMBBL 1963882).
+    #[test]
+    fn a_zapped_player_shows_no_used_skills() {
+        use crate::enums::SkillId;
+        let mut g = Game::new(empty_team("home"), empty_team("away"), Rules::Bb2025);
+        g.team_home.players.push(crate::model::player::Player { id: "p1".into(), nr: 1, ..Default::default() });
+        g.team_home.players[0].add_skill(SkillId::Dodge);
+        g.team_home.players[0].used_skills.insert(SkillId::Dodge);
+        g.team_home.players[0].zapped = true;
+        assert!(state_string(&g).contains(",kDodge/-/-/-/-"), "{}", state_string(&g));
     }
 
     #[test]

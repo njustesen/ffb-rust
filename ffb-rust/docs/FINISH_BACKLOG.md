@@ -30,6 +30,18 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 ~12:40 (R6.1 BB2025 chunk reds):** today's fixes, each with a Java-derived
+test and a 5-seed gate: regeneration refreshes the state-dependent properties (`670a5275d`);
+Niggling counted from NI lasting injuries + the edition's InjuryModifierFactory (`9fbff8bfe`,
+`1af934628`); the blitz block takes the CLIENT_BLOCK defender (`5aa8ddca6`); a parked declaration
+runs the timeout / end-turn branches first (`e32ae8269`); the feed offer clears the defender
+(`23ef36d0e`); Trickster redraws the dice decorations + TRICKSTER forces the rebuild
+(`483cd4580`); a zapped player's used skills (hash `-`, kept over the unzap; FUMBBL 1963882).
+On the head, every c01 red named above (incl. 1963825, 1963821) and every c02 red (1963937,
+1963963, 1964009, 1964047, 1964056, 1964064, 1964087) replays to the end; 1963882 pending the
+release rebuild. The chain (`bb6zbbrag`) is producing c09. **Next:** rust_tapes over c01..c08
+on the head, fix the reds, then the bb2020 seven.
+
 **Update 2026-12-12 ~13:00 (R6.1 bb2020 + BB2025 chunks; weekend, machine open all day):**
 (a) bb2020_39: Java tapes 39/39; Rust tapes 19 -> **32/39** over five commits (`7eb9aee05`
 Solid Defence as Java + blitz follow-up track number; `91cb13b85` GUI CLIENT_BLOCK block-kind
