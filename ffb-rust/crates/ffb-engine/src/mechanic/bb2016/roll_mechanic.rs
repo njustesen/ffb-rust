@@ -181,8 +181,8 @@ impl RollMechanicTrait for RollMechanic {
             game.field_model.player_coordinates.get(&attacker.id),
             game.field_model.player_coordinates.get(&defender.id),
         ) {
-            strength = crate::util::server_util_player::ServerUtilPlayer::find_block_strength(
-                game, atk_coord, strength, def_coord,
+            strength = crate::util::server_util_player::ServerUtilPlayer::find_block_strength_for(
+                game, atk_coord, strength, def_coord, is_multi_block,
             );
         }
         strength

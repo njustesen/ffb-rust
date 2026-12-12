@@ -20,11 +20,24 @@ impl ServerUtilPlayer {
         attacker_strength
     }
 
+    /// Java `findBlockStrength(game, attacker, attackerStrength, defender, false)`.
     pub fn find_block_strength(
         game: &Game,
         attacker_coord: FieldCoordinate,
         attacker_strength: i32,
         defender_coord: FieldCoordinate,
+    ) -> i32 {
+        Self::find_block_strength_for(game, attacker_coord, attacker_strength, defender_coord, false)
+    }
+
+    /// Java `ServerUtilPlayer.findBlockStrength(game, attacker, attackerStrength, defender,
+    /// isMultiBlock)`.
+    pub fn find_block_strength_for(
+        game: &Game,
+        attacker_coord: FieldCoordinate,
+        attacker_strength: i32,
+        defender_coord: FieldCoordinate,
+        is_multi_block: bool,
     ) -> i32 {
         let mut block_strength = attacker_strength;
 
@@ -137,7 +150,23 @@ impl ServerUtilPlayer {
                             ffb_model::model::property::NamedProperties::ASSISTS_BLOCKS_IN_TACKLEZONES))
                         .unwrap_or(false))
             };
-            if (has_guard && !guard_cancel_applies) || opponents_other_than_defender == 0 {
+            // Java :64: `mechanic.isValidAssist(isMultiBlock, fieldModel, offensiveAssist)` --
+            // bb2020 / bb2025: no assist from a marked multiple-block target; bb2016: always.
+            let is_valid_assist = {
+                use ffb_mechanics::skill_mechanic::SkillMechanic as SkillMechanicTrait;
+                match game.player(id) {
+                    Some(assist) => match game.rules {
+                        ffb_model::enums::Rules::Bb2016 => ffb_mechanics::bb2016::skill_mechanic::SkillMechanic::new()
+                            .is_valid_assist(is_multi_block, &game.field_model, assist),
+                        ffb_model::enums::Rules::Bb2020 => ffb_mechanics::bb2020::skill_mechanic::SkillMechanic::new()
+                            .is_valid_assist(is_multi_block, &game.field_model, assist),
+                        _ => ffb_mechanics::bb2025::skill_mechanic::SkillMechanic::new()
+                            .is_valid_assist(is_multi_block, &game.field_model, assist),
+                    },
+                    None => true,
+                }
+            };
+            if ((has_guard && !guard_cancel_applies) || opponents_other_than_defender == 0) && is_valid_assist {
                 block_strength += 1;
             }
         }
@@ -386,6 +415,33 @@ mod tests {
         game.field_model.set_player_state("assist", PlayerState(PS_STANDING));
         let result = ServerUtilPlayer::find_block_strength(&game, att_coord, 3, def_coord);
         assert_eq!(result, 4);
+    }
+
+    /// Java ServerUtilPlayer.findBlockStrength :64: `mechanic.isValidAssist(isMultiBlock,
+    /// fieldModel, offensiveAssist)`. bb2020 / bb2025 SkillMechanic: no assist from a marked
+    /// multiple-block target while a multiple block is counted; bb2016: always valid. (Replay
+    /// 1966023: the marked target assisted its neighbour, whose decoration showed 1 die in Rust,
+    /// 2 in Java.)
+    #[test]
+    fn a_marked_multi_block_target_gives_no_assist_in_a_multiple_block() {
+        for rules in [Rules::Bb2016, Rules::Bb2020, Rules::Bb2025] {
+            let mut game = Game::new(empty_team("home"), empty_team("away"), rules);
+            game.team_home.players.push(make_player("att", 1));
+            game.team_away.players.push(make_player("def", 1));
+            game.team_home.players.push(make_player("assist", 2));
+            let att_coord = FieldCoordinate::new(5, 7);
+            let def_coord = FieldCoordinate::new(6, 7);
+            game.field_model.set_player_coordinate("att", att_coord);
+            game.field_model.set_player_coordinate("def", def_coord);
+            game.field_model.set_player_coordinate("assist", FieldCoordinate::new(6, 8));
+            for id in ["att", "def", "assist"] {
+                game.field_model.set_player_state(id, PlayerState(PS_STANDING));
+            }
+            game.field_model.add_multi_block_target("assist", ffb_model::model::block_kind::BlockKind::BLOCK);
+            let expected = if rules == Rules::Bb2016 { 4 } else { 3 };
+            assert_eq!(ServerUtilPlayer::find_block_strength_for(&game, att_coord, 3, def_coord, true), expected, "{rules:?}");
+            assert_eq!(ServerUtilPlayer::find_block_strength_for(&game, att_coord, 3, def_coord, false), 4, "{rules:?}");
+        }
     }
 
     #[test]

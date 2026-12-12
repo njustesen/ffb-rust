@@ -260,8 +260,8 @@ impl StepBlockRollMultiple {
                             let atk_coord = game.field_model.player_coordinates.get(&acting_player_id).copied();
                             let def_coord = game.field_model.player_coordinates.get(&defender.id).copied();
                             let block_strength_defender = match (def_coord, atk_coord) {
-                                (Some(dc), Some(ac)) => crate::util::server_util_player::ServerUtilPlayer::find_block_strength(
-                                    game, dc, defender_strength, ac),
+                                (Some(dc), Some(ac)) => crate::util::server_util_player::ServerUtilPlayer::find_block_strength_for(
+                                    game, dc, defender_strength, ac, true),
                                 _ => defender_strength,
                             };
                             let same_team = game.team_home.has_player(&acting_player_id)
