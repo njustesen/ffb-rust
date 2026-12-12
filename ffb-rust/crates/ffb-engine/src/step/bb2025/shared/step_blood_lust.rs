@@ -228,10 +228,13 @@ mod tests {
     /// §K: a failed Blood Lust owes the deferred move-stack discard to the activation's first
     /// client command. For a GAZE that command is CLIENT_GAZE, already folded into the
     /// declaration, so nothing is owed and the next path is a real delivery (vampire bb2025 seed
-    /// 19). A plain MOVE still owes it.
+    /// 19). A plain MOVE still owes it. REMOVE_CONFUSION delivers no path before the roll either:
+    /// Java's StepInitSelecting :481 goes NEXT_STEP on the bare declaration, so the CLIENT_MOVE
+    /// that follows the switch to MOVE is a real delivery (FUMBBL 1964327 cmd 286).
     #[test]
     fn failed_blood_lust_owes_no_discard_for_a_gaze() {
-        for (action, owed) in [(PlayerAction::Gaze, false), (PlayerAction::Move, true)] {
+        for (action, owed) in [(PlayerAction::Gaze, false), (PlayerAction::RemoveConfusion, false),
+                               (PlayerAction::Move, true)] {
             let mut game = make_game(vec![SkillId::BloodLust], Some(action));
             crate::skill_behaviour::bb2025::blood_lust_behaviour::owe_move_stack_discard(&mut game);
             assert_eq!(game.acting_player.blood_lust_discards_move_stack, owed, "{action:?}");

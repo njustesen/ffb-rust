@@ -119,11 +119,14 @@ impl StepEndFeeding {
                         .push_seq(pick_me_up);
                 }
                 TurnMode::KickoffReturn => {
+                    // Java :102 changePlayerAction(null) runs for every mode but PASS_BLOCK.
+                    crate::step::util_server_steps::change_player_action_to_none(game);
                     let seq = EndTurn::build_sequence(&EndTurnParams { check_forgo: false });
                     return StepOutcome::next().push_seq(seq);
                 }
                 _ => {
-                    // Other turn modes: just next
+                    // Java :102 (e.g. a kick-off Blitz! turnover, FUMBBL 1964104); nothing pushed.
+                    crate::step::util_server_steps::change_player_action_to_none(game);
                     return StepOutcome::next();
                 }
             }
@@ -224,6 +227,24 @@ mod tests {
             "expected CheckForgo(true) to be forwarded to opponent-turn EndInducement, got {:?}",
             end_inducement.params
         );
+    }
+
+    /// Java StepEndFeeding :97-117: with fEndTurn, every turn mode but PASS_BLOCK runs
+    /// `changePlayerAction(this, null, null, false)` -- a kick-off Blitz! turnover too (FUMBBL
+    /// 1964104: the fallen blitzer stayed the acting player). PASS_BLOCK keeps it.
+    #[test]
+    fn end_turn_outside_pass_block_clears_the_acting_player() {
+        for (mode, cleared) in [(TurnMode::Blitz, true), (TurnMode::KickoffReturn, true),
+                                (TurnMode::Regular, true), (TurnMode::PassBlock, false)] {
+            let mut game = make_game();
+            game.set_turn_mode(mode);
+            game.acting_player.player_id = Some("p".into());
+            game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::BlitzMove);
+            let mut step = StepEndFeeding::new();
+            step.end_turn = true;
+            step.start(&mut game, &mut GameRng::new(0));
+            assert_eq!(game.acting_player.player_id.is_none(), cleared, "{mode:?}");
+        }
     }
 
     #[test]

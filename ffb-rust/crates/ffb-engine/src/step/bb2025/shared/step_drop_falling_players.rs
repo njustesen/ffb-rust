@@ -224,12 +224,11 @@ impl StepDropFallingPlayers {
         let defender_coord = game.field_model.player_coordinate(&defender_id)
             .unwrap_or(FieldCoordinate::new(0, 0));
 
-        // Java: if (FALLING && isRooted) changeRooted(false)
+        // Java :127-129: if (FALLING && isRooted) changeRooted(false) -- on the LOCAL state only;
+        // the field keeps the bit until the drop (FUMBBL 1964641).
         if let Some(s) = defender_state {
             if s.base() == PS_FALLING && s.is_rooted() {
-                let new_s = s.change_rooted(false);
-                game.field_model.set_player_state(&defender_id, new_s);
-                defender_state = Some(new_s);
+                defender_state = Some(s.change_rooted(false));
             }
         }
         // Java: `if (defenderState.getBase() == HIT_ON_GROUND) defenderState =
@@ -325,12 +324,11 @@ impl StepDropFallingPlayers {
         let attacker_coord = game.field_model.player_coordinate(&attacker_id)
             .unwrap_or(FieldCoordinate::new(0, 0));
 
-        // Java: if (FALLING && isRooted) changeRooted(false)
+        // Java :124-126: if (FALLING && isRooted) changeRooted(false) -- on the LOCAL state only;
+        // the field keeps the bit until the deferred drop runs (FUMBBL 1964641).
         if let Some(s) = attacker_state {
             if s.base() == PS_FALLING && s.is_rooted() {
-                let new_s = s.change_rooted(false);
-                game.field_model.set_player_state(&attacker_id, new_s);
-                attacker_state = Some(new_s);
+                attacker_state = Some(s.change_rooted(false));
             }
         }
 
@@ -522,6 +520,28 @@ mod tests {
         // ...but only locally: Java leaves the FIELD state HIT_ON_GROUND, which is what makes
         // StepSteadyFooting skip its dialog.
         assert_eq!(game.field_model.player_state("def").map(|s| s.base()), Some(PS_HIT_ON_GROUND));
+    }
+
+    /// Java StepDropFallingPlayers :124-129: `changeRooted(false)` is applied to the LOCAL
+    /// attackerState / defenderState only; the field keeps the rooted bit until the drop
+    /// (UtilServerInjury.dropPlayer :345-347) runs. A rooted Take Root treeman knocked down by its
+    /// own block stays rooted on the field while the defender's apothecary is asked (FUMBBL
+    /// 1964641 cmd 47).
+    #[test]
+    fn a_falling_players_rooted_bit_stays_on_the_field() {
+        let mut game = make_game();
+        add_player(&mut game, "home", "atk", FieldCoordinate::new(5, 5), PS_FALLING);
+        add_player(&mut game, "away", "def", FieldCoordinate::new(6, 5), PS_FALLING);
+        for id in ["atk", "def"] {
+            let s = game.field_model.player_state(id).unwrap().change_rooted(true);
+            game.field_model.set_player_state(id, s);
+        }
+        game.acting_player.player_id = Some("atk".into());
+        game.defender_id = Some("def".into());
+        let mut step = StepDropFallingPlayers::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.field_model.player_state("atk").unwrap().is_rooted());
+        assert!(game.field_model.player_state("def").unwrap().is_rooted());
     }
 
     #[test]

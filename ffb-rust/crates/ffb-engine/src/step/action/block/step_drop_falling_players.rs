@@ -161,12 +161,11 @@ impl StepDropFallingPlayers {
         let defender_coord = game.field_model.player_coordinate(&defender_id)
             .unwrap_or(FieldCoordinate::new(0, 0));
 
-        // Java: if (FALLING && isRooted) changeRooted(false)
+        // Java PilingOnBehaviour (bb2020 :61-66, bb2016 :66-71): changeRooted(false) on the LOCAL
+        // state only; the field keeps the bit until the drop (bb2025 twin: FUMBBL 1964641).
         if let Some(s) = defender_state {
             if s.base() == PS_FALLING && s.is_rooted() {
-                let new_s = s.change_rooted(false);
-                game.field_model.set_player_state(&defender_id, new_s);
-                defender_state = Some(new_s);
+                defender_state = Some(s.change_rooted(false));
             }
         }
         // Java: `if (defenderState.getBase() == HIT_ON_GROUND) defenderState =
@@ -431,12 +430,10 @@ impl StepDropFallingPlayers {
         let attacker_coord = game.field_model.player_coordinate(&attacker_id)
             .unwrap_or(FieldCoordinate::new(0, 0));
 
-        // Java: if (FALLING && isRooted) changeRooted(false)
+        // Local only, as above.
         if let Some(s) = attacker_state {
             if s.base() == PS_FALLING && s.is_rooted() {
-                let new_s = s.change_rooted(false);
-                game.field_model.set_player_state(&attacker_id, new_s);
-                attacker_state = Some(new_s);
+                attacker_state = Some(s.change_rooted(false));
             }
         }
 
@@ -573,6 +570,22 @@ mod tests {
     fn unknown_parameter_rejected() {
         let mut step = StepDropFallingPlayers::default();
         assert!(!step.set_parameter(&StepParameter::EndTurn(true)));
+    }
+
+    /// Java bb2020 PilingOnBehaviour :64-66 clears a falling defender's rooted bit on the LOCAL
+    /// state only, and the defender's drop comes later (StepSteadyFooting): the field keeps it.
+    #[test]
+    fn a_falling_defenders_rooted_bit_stays_on_the_field() {
+        let mut game = make_game_with_rules(Rules::Bb2020);
+        add_player(&mut game, "home", "atk", FieldCoordinate::new(5, 5), PS_STANDING);
+        add_player(&mut game, "away", "def", FieldCoordinate::new(6, 5), PS_FALLING);
+        let s = game.field_model.player_state("def").unwrap().change_rooted(true);
+        game.field_model.set_player_state("def", s);
+        game.acting_player.player_id = Some("atk".into());
+        game.defender_id = Some("def".into());
+        let mut step = StepDropFallingPlayers::new();
+        step.start(&mut game, &mut GameRng::new(0));
+        assert!(game.field_model.player_state("def").unwrap().is_rooted());
     }
 
     #[test]

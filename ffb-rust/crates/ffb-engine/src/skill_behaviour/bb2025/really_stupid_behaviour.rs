@@ -98,10 +98,10 @@ impl StepModifierTrait for ReallyStupidStepModifier {
             do_roll = !already_used;
         }
 
-        // goodConditions: TTM/KTM actions override, or adjacent non-RS teammate present
+        // goodConditions (:71-84): forced for THROW_TEAM_MATE / KICK_TEAM_MATE only -- not their
+        // _MOVE forms (FUMBBL 1964323) -- else an adjacent non-RS teammate.
         let good_conditions = matches!(game.acting_player.player_action,
-            Some(PlayerAction::ThrowTeamMate) | Some(PlayerAction::ThrowTeamMateMove)
-            | Some(PlayerAction::KickTeamMate) | Some(PlayerAction::KickTeamMateMove)
+            Some(PlayerAction::ThrowTeamMate) | Some(PlayerAction::KickTeamMate)
         ) || has_non_really_stupid_adjacent_teammate(game, &player_id);
 
         let min_roll = minimum_roll_confusion(good_conditions);
@@ -270,5 +270,37 @@ mod tests {
         assert_eq!(outcome.action, StepAction::NextStep, "already-used skill must silently pass through");
         assert!(!game.report_list.has_report(ReportId::CONFUSION_ROLL),
             "no roll (and thus no report) should occur when the skill was already used this action");
+    }
+
+    /// Java bb2025 ReallyStupidBehaviour :71-84: goodConditions is forced only for THROW_TEAM_MATE
+    /// and KICK_TEAM_MATE; a THROW_TEAM_MATE_MOVE / KICK_TEAM_MATE_MOVE player with no adjacent
+    /// non-Really-Stupid team-mate rolls at the bad-conditions target (FUMBBL 1964323 cmd 1043).
+    #[test]
+    fn a_lone_ttm_move_thrower_rolls_without_good_conditions() {
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::model::field_coordinate::FieldCoordinate;
+        for (action, good) in [
+            (PlayerAction::ThrowTeamMateMove, false), (PlayerAction::KickTeamMateMove, false),
+            (PlayerAction::ThrowTeamMate, true), (PlayerAction::KickTeamMate, true),
+        ] {
+            let mut game = test_game();
+            game.team_home.players.push(Player {
+                id: "p1".into(), name: "p1".into(), nr: 1, position_id: "pos".into(),
+                movement: 5, strength: 5, agility: 5, passing: 5, armour: 10,
+                starting_skills: vec![SkillWithValue { skill_id: SkillId::ReallyStupid, value: None }],
+                ..Default::default()
+            });
+            game.field_model.set_player_coordinate("p1", FieldCoordinate::new(10, 7));
+            game.acting_player.player_id = Some("p1".into());
+            game.acting_player.player_action = Some(action);
+            let mut hook = StepReallyStupidHookState {
+                goto_label_on_failure: "FAIL".into(), re_rolled_action: None, re_roll_source: None,
+                outcome: None, updated_re_rolled_action: None, updated_re_roll_source: None,
+            };
+            ReallyStupidStepModifier.handle_execute_step(&mut game, &mut GameRng::new(0), &mut hook);
+            let json = game.report_list.get_reports().last().and_then(|r| r.to_json()).expect("a confusion roll");
+            assert_eq!(json["minimumRoll"].as_i64(), Some(minimum_roll_confusion(good) as i64), "{action:?}");
+        }
     }
 }

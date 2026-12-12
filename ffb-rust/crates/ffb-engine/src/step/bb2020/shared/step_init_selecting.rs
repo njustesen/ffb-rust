@@ -1498,7 +1498,12 @@ impl StepInitSelecting {
                 } else {
                     StepOutcome::goto(label)
                 };
-                outcome = outcome.publish(StepParameter::DispatchPlayerAction(Some(dispatch)));
+                // REMOVE_CONFUSION is no forceDispatch action: Java publishes no dispatch, and
+                // StepEndSelecting dispatches the acting player's action -- MOVE once Blood Lust
+                // has failed (:211-230; bb2025 twin FUMBBL 1964327).
+                if dispatch != PlayerAction::RemoveConfusion {
+                    outcome = outcome.publish(StepParameter::DispatchPlayerAction(Some(dispatch)));
+                }
                 for p in target_params { outcome = outcome.publish(p); }
                 return outcome;
             }
@@ -2344,6 +2349,24 @@ mod tests {
         }, &mut game, &mut GameRng::new(0));
         assert!(game.acting_player.standing_up);
         assert_eq!(out.action, StepAction::GotoLabel, "{:?}", out.published);
+    }
+
+    /// Java bb2020 StepInitSelecting :131-134: fDispatchPlayerAction only for a forceDispatch action,
+    /// so REMOVE_CONFUSION dispatches nothing and executeStep ends in NEXT_STEP; StepEndSelecting
+    /// :211-230 then turns a Blood-Lusted confused vampire's action into MOVE (bb2025 twin: FUMBBL
+    /// 1964327).
+    #[test]
+    fn remove_confusion_dispatches_nothing() {
+        let mut game = make_game();
+        game.rules = Rules::Bb2020;
+        game.acting_player.player_id = Some("p1".into());
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::ActivatePlayer {
+            player_id: "p1".into(), player_action: PlayerActionChoice::RemoveConfusion, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(_)))),
+            "{:?}", out.published);
     }
 
     /// Java bb2020 StepInitSelecting :200-209: CLIENT_FOUL from the acting player (foul unused)

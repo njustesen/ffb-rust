@@ -296,6 +296,8 @@ impl StepKickoffScatterRollAskAfter {
         self.touchback = self.kickoff_bounds.is_none();
         // Java: if (fTouchback) getResult().addReport(new ReportEvent("The ball lands out of bounds -> TOUCHBACK!!"))
         if self.touchback {
+            // Java :174 setOutOfBounds(true) (FUMBBL 1964279).
+            game.field_model.out_of_bounds = true;
             game.report_list.add(ReportEvent::new(Some("The ball lands out of bounds -> TOUCHBACK!!".into())));
         }
 
@@ -373,6 +375,20 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(1));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::KickingPlayerCoordinate(_))));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::Touchback(_))));
+    }
+
+    /// Java StepKickoffScatterRollAskAfter :173-176: on a touchback the field model goes out of
+    /// bounds (`setOutOfBounds(true)`), as in StepKickoffScatterRoll :163 (FUMBBL 1964279).
+    #[test]
+    fn a_touchback_sets_the_ball_out_of_bounds() {
+        let mut game = make_game();
+        game.home_playing = true;
+        let mut step = StepKickoffScatterRollAskAfter::new();
+        // A kick from the kicking team's own half never reaches HALF_AWAY: always a touchback.
+        step.kickoff_start_coordinate = Some(FieldCoordinate::new(1, 7));
+        let out = step.start(&mut game, &mut GameRng::new(1));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::Touchback(true))), "{out:?}");
+        assert!(game.field_model.out_of_bounds);
     }
 
     #[test]

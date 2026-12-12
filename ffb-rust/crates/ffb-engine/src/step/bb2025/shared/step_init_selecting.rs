@@ -1644,7 +1644,12 @@ impl StepInitSelecting {
                 } else {
                     StepOutcome::goto(label)
                 };
-                outcome = outcome.publish(StepParameter::DispatchPlayerAction(Some(dispatch)));
+                // REMOVE_CONFUSION is no forceDispatch action: Java publishes no dispatch, and
+                // StepEndSelecting dispatches the acting player's action -- which differs once
+                // Blood Lust has failed (MOVE, :252-269; FUMBBL 1964327).
+                if dispatch != PlayerAction::RemoveConfusion {
+                    outcome = outcome.publish(StepParameter::DispatchPlayerAction(Some(dispatch)));
+                }
                 for p in target_params { outcome = outcome.publish(p); }
                 return outcome;
             }
@@ -2217,6 +2222,25 @@ mod tests {
         assert_eq!(out.action, StepAction::GotoLabel);
         assert_eq!(out.goto_label.as_deref(), Some("end_label"));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+    }
+
+    /// Java StepInitSelecting :132-135 sets fDispatchPlayerAction only for a forceDispatch action
+    /// (PlayerAction :123-125: FURIOUS_OUTBURST, FORGO, PUNT), so REMOVE_CONFUSION dispatches
+    /// nothing: :481 NEXT_STEP. StepEndSelecting :252-269 then turns a Blood-Lusted confused
+    /// vampire's action into MOVE; a published REMOVE_CONFUSION dispatch ended it instead
+    /// (FUMBBL 1964327 cmd 285).
+    #[test]
+    fn remove_confusion_dispatches_nothing() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("p1".into());
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::ActivatePlayer {
+            player_id: "p1".into(), player_action: PlayerActionChoice::RemoveConfusion, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(_)))),
+            "{:?}", out.published);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::RemoveConfusion));
     }
 
     #[test]

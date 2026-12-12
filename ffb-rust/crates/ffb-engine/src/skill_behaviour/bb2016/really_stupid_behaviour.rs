@@ -171,9 +171,9 @@ impl StepModifierTrait for ReallyStupidStepModifier {
         // goodConditions: TTM/KTM actions get good conditions, or adjacent non-RS teammate present
         // Java BB2016: actingPlayer.getPlayerAction() != THROW_TEAM_MATE && != KICK_TEAM_MATE →
         //              search adjacents. If TTM or KTM → goodConditions = true.
+        // Java :70-81: not the _MOVE forms.
         let good_conditions = matches!(game.acting_player.player_action,
-            Some(PlayerAction::ThrowTeamMate) | Some(PlayerAction::ThrowTeamMateMove)
-            | Some(PlayerAction::KickTeamMate) | Some(PlayerAction::KickTeamMateMove)
+            Some(PlayerAction::ThrowTeamMate) | Some(PlayerAction::KickTeamMate)
         ) || has_non_really_stupid_adjacent_teammate(game, &player_id);
 
         let min_roll = minimum_roll_confusion(good_conditions);

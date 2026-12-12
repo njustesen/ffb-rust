@@ -227,9 +227,12 @@ pub fn fail_blood_lust(game: &mut Game, state: &StepBloodLustHookState) -> StepO
 /// (`ActingPlayer::blood_lust_discards_move_stack`). `has_moved` tells the two apart: when it is
 /// already true the publish has a real stack to throw away (bb2020 seed 7 i=29 / i=30). Not for a
 /// GAZE, whose first command (CLIENT_GAZE) is already folded into the activation (vampire bb2025
-/// seed 19).
+/// seed 19). Nor for a REMOVE_CONFUSION: Java's StepInitSelecting :481 goes NEXT_STEP on the bare
+/// declaration, so no path was delivered before the roll (FUMBBL 1964327).
 pub fn owe_move_stack_discard(game: &mut Game) {
-    if !game.acting_player.has_moved && game.acting_player.player_action != Some(PlayerAction::Gaze) {
+    if !game.acting_player.has_moved
+        && !matches!(game.acting_player.player_action, Some(PlayerAction::Gaze) | Some(PlayerAction::RemoveConfusion))
+    {
         game.acting_player.blood_lust_discards_move_stack = true;
     }
 }
