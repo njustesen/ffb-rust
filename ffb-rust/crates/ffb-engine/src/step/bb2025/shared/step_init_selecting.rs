@@ -252,9 +252,8 @@ impl StepInitSelecting {
         if self.force_goto_on_dispatch {
             self.dispatch_player_action = Some(pa);
         }
-        // :137-138
+        // :137-138 (no defender reset: Java leaves `defenderId` alone here, FUMBBL 1965764)
         util_server_steps::change_player_action(game, player_id, pa, jumping);
-        game.defender_id = None;
         // :141
         Self::check_for_staller(game);
         // :142 EXECUTE_STEP. executeStep's first two branches (:457-465: an enforced timeout or
@@ -2870,6 +2869,22 @@ mod tests {
             player_id: "p1".into(), player_action: pa, jumping: false,
         }, &mut game, &mut GameRng::new(0));
         (game, step, out)
+    }
+
+    /// Java bb2025 StepInitSelecting :107-142: the CLIENT_ACTING_PLAYER declaration never touches
+    /// `game.defenderId` (changePlayerAction / UtilActingPlayer.changeActingPlayer neither). A
+    /// pass blocker declared after a pass keeps the defender the pass set (FUMBBL 1965764 cmd 656).
+    #[test]
+    fn a_gui_declaration_keeps_the_game_defender() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(10, 7));
+        game.defender_id = Some("away_1".into());
+        let mut step = StepInitSelecting::new("end".into());
+        step.handle_command(&Action::DeclarePlayer {
+            player_id: "p1".into(), player_action: PlayerAction::Move, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.defender_id.as_deref(), Some("away_1"));
     }
 
     fn dispatches(out: &StepOutcome, pa: PlayerAction) -> bool {

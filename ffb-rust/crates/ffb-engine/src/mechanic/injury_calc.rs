@@ -6,6 +6,15 @@
 /// 1:1 translation of `com.fumbbl.ffb.server.mechanic.InjuryCalc`.
 pub struct InjuryCalc;
 
+/// Java RollMechanic.interpretInjuryRoll (bb2016 :56-57, bb2020 :75-76, bb2025 :110-111):
+/// `isStunty = injuryModifiers.anyMatch(isRegisteredToSkillWithProperty(isHurtMoreEasily))`.
+/// Stunty is the only skill with that property and registers the injury modifier "Stunty", so
+/// the context carries it exactly when Java counts the defender as stunty -- an injury type that
+/// skips the modifier factory (InjuryTypeBitten) never does (FUMBBL 1965609).
+pub fn has_stunty_injury_modifier(ctx: &crate::injury::InjuryContext) -> bool {
+    ctx.injury_modifiers.iter().any(|m| m.name == "Stunty")
+}
+
 // PlayerState constants matching Java's PlayerState.STUNNED / KNOCKED_OUT / BADLY_HURT
 pub const PLAYER_STATE_STUNNED: i32 = 3;
 pub const PLAYER_STATE_KNOCKED_OUT: i32 = 4;

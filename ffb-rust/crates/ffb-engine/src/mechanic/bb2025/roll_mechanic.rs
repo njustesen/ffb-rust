@@ -131,9 +131,9 @@ impl RollMechanicTrait for RollMechanic {
             Some(r) => r,
         };
 
-        let is_stunty = defender
-            .map(|d| d.has_skill_property(NamedProperties::IS_HURT_MORE_EASILY))
-            .unwrap_or(false);
+        // Java :110-111: isStunty from the injury MODIFIERS (`isRegisteredToSkillWithProperty(
+        // isHurtMoreEasily)`: Stunty's "Stunty" modifier), not the defender's skills (FUMBBL 1965609).
+        let is_stunty = crate::mechanic::injury_calc::has_stunty_injury_modifier(ctx);
         let has_thick_skull = defender
             .map(|d| d.has_skill_property(NamedProperties::CONVERT_KO_TO_STUN_ON_8))
             .unwrap_or(false);
@@ -496,5 +496,27 @@ mod tests {
         let mut ctx = InjuryContext::new(ApothecaryMode::Attacker);
         ctx.injury_roll = Some([5, 5]); // total 10 → casualty → None
         assert!(m.interpret_injury_roll(&g, &mut ctx).is_none());
+    }
+
+    /// Java bb2025 RollMechanic :110-111: `isStunty` is read from the injury MODIFIERS (one
+    /// registered to an isHurtMoreEasily skill, i.e. Stunty's "Stunty" modifier), not from the
+    /// defender's skills. InjuryTypeBitten adds only the Niggling modifier, so a bitten Stunty
+    /// player rolling 9 is KO, not Badly Hurt (FUMBBL 1965609 cmd 867).
+    #[test]
+    fn a_stunty_defender_without_the_stunty_modifier_rolls_the_normal_table() {
+        use ffb_model::enums::{PS_BADLY_HURT, PS_KNOCKED_OUT};
+        use ffb_model::model::skill_def::SkillWithValue;
+        let m = RollMechanic::new();
+        let mut g = make_game();
+        let mut defender = Player::default();
+        defender.id = "d1".into();
+        defender.starting_skills.push(SkillWithValue::new(ffb_model::enums::SkillId::Stunty));
+        g.team_away.players.push(defender);
+        let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+        ctx.defender_id = Some("d1".into());
+        ctx.injury_roll = Some([6, 3]);
+        assert_eq!(m.interpret_injury_roll(&g, &mut ctx.clone()).map(|s| s.base()), Some(PS_KNOCKED_OUT));
+        ctx.add_injury_modifier(ffb_mechanics::modifiers::Modifier::new("Stunty", 0, g.rules));
+        assert_eq!(m.interpret_injury_roll(&g, &mut ctx).map(|s| s.base()), Some(PS_BADLY_HURT));
     }
 }

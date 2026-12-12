@@ -427,6 +427,35 @@ mod tests {
         assert!(game.active_shadowers.contains(&"def".to_string()));
     }
 
+    /// Java bb2025 ShadowingBehaviour :116-119: the shadower's move is followed by
+    /// `updateMoveSquares` AND `ServerUtilBlock.updateDiceDecorations` -- a blitzer's block dice
+    /// are redrawn for the new assists (FUMBBL 1965676 cmd 872).
+    #[test]
+    fn a_shadowing_move_redraws_the_dice_decorations() {
+        use ffb_model::model::player::Player;
+        use ffb_model::enums::{PS_STANDING, PlayerState, PlayerAction};
+        use ffb_model::model::block_kind::BlockKind;
+        use ffb_model::model::dice_decoration::DiceDecoration;
+        let seed = (0u64..).find(|&s| GameRng::new(s).d6() >= 4).unwrap();
+        let mut game = make_game();
+        game.acting_player.player_id = Some("actor".into());
+        game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+        game.home_playing = true;
+        game.field_model.set_player_coordinate("actor", FieldCoordinate::new(10, 5));
+        game.team_away.players.push(Player { id: "def".into(), agility: 3, movement: 5, ..Default::default() });
+        game.field_model.set_player_coordinate("def", FieldCoordinate::new(10, 4));
+        game.field_model.set_player_state("def", PlayerState::new(PS_STANDING));
+        game.defender_id = Some("def".into());
+        game.field_model.add_dice_decoration(DiceDecoration::new(FieldCoordinate::new(1, 1), 2, BlockKind::BLOCK));
+        let mut step = StepShadowing::new();
+        step.coordinate_from = Some(FieldCoordinate::new(10, 6));
+        step.using_shadowing = Some(true);
+        step.start(&mut game, &mut GameRng::new(seed));
+        assert!(game.active_shadowers.contains(&"def".to_string()));
+        assert!(!game.field_model.dice_decorations.iter().any(|d| d.coordinate == Some(FieldCoordinate::new(1, 1))),
+            "{:?}", game.field_model.dice_decorations);
+    }
+
     #[test]
     fn shadowing_roll_emits_tentacles_shadowing_roll_report() {
         // Java ShadowingBehaviour.handleExecuteStepHook always adds a

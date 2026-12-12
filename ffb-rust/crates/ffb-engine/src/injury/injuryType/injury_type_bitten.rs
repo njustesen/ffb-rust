@@ -5,12 +5,12 @@
 /// injuryContext.setInjury(new PlayerState(BADLY_HURT)); }` — `interpretInjury` returns `null`
 /// for any Casualty-range total, and Bitten caps that at BADLY_HURT directly instead of rolling
 /// the casualty dice (`setInjury`'s normal fallback). No turnover.
-use ffb_model::enums::{ApothecaryMode, PlayerState, PS_PRONE, PS_STUNNED, PS_KNOCKED_OUT, PS_BADLY_HURT, Rules, SkillId};
+use ffb_model::enums::{ApothecaryMode, PlayerState, PS_BADLY_HURT};
+#[cfg(test)]
+use ffb_model::enums::PS_PRONE;
 use ffb_model::types::FieldCoordinate;
 use ffb_model::util::rng::GameRng;
 use ffb_model::model::game::Game;
-use ffb_mechanics::mechanics::{interpret_injury_total_bb2016, interpret_injury_total_bb2020, InjuryOutcome};
-use ffb_mechanics::modifiers::niggling_injury_modifier;
 use crate::injury::{InjuryContext, InjuryTypeServer};
 
 pub struct InjuryTypeBitten { ctx: InjuryContext }
@@ -36,27 +36,12 @@ impl InjuryTypeServer for InjuryTypeBitten {
         let d1 = rng.d6();
         let d2 = rng.d6();
         self.ctx.injury_roll = Some([d1, d2]);
-        let modifier_sum: i32 = self.ctx.injury_modifiers.iter().map(|m| m.value).sum();
-        let total = d1 + d2 + modifier_sum;
-
-        let outcome = match defender {
-            Some(defender) => {
-                let is_stunty = defender.has_skill(SkillId::Stunty);
-                let has_thick_skull = defender.has_skill(SkillId::ThickSkull);
-                match game.rules {
-                    Rules::Bb2016 => interpret_injury_total_bb2016(total, is_stunty, has_thick_skull),
-                    _ => interpret_injury_total_bb2020(total, is_stunty, has_thick_skull),
-                }
-            }
-            None => None,
-        };
-        // Java: `interpretInjury` returning null (Casualty-range total) is capped at BADLY_HURT
-        // here instead of falling through to `setInjury`'s casualty-roll fallback.
-        self.ctx.injury = Some(match outcome {
-            Some(InjuryOutcome::Stunned) => PlayerState::new(PS_STUNNED),
-            Some(InjuryOutcome::KnockedOut) => PlayerState::new(PS_KNOCKED_OUT),
-            Some(InjuryOutcome::BadlyHurt) | Some(InjuryOutcome::Casualty) | None => PlayerState::new(PS_BADLY_HURT),
-        });
+        // Java: `injuryContext.setInjury(interpretInjury(gameState, injuryContext))` -- the
+        // edition's RollMechanic.interpretInjuryRoll, which reads Stunty from the injury modifiers
+        // (none here but Niggling: a bitten Stunty player rolls the normal table, FUMBBL 1965609).
+        // A casualty-range total (null) is capped at BADLY_HURT, never a casualty roll.
+        let interpreted = crate::mechanic::roll_mechanic_for(game.rules).interpret_injury_roll(game, &mut self.ctx);
+        self.ctx.injury = Some(interpreted.unwrap_or_else(|| PlayerState::new(PS_BADLY_HURT)));
     }
     fn injury_context(&self) -> &InjuryContext { &self.ctx }
     fn injury_context_mut(&mut self) -> &mut InjuryContext { &mut self.ctx }

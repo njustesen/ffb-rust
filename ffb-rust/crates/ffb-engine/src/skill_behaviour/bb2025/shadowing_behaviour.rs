@@ -256,6 +256,8 @@ impl StepShadowingState {
                                 let outcome = StepOutcome::next()
                                     .publish(StepParameter::PlayerEnteringSquare(defender_id.clone()));
                                 UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
+                                // Java :119 (FUMBBL 1965676).
+                                crate::util::server_util_block::ServerUtilBlock::update_dice_decorations(game);
                                 if let Some(def_pos) = self.defender_position {
                                     let defender_at_pos = game.field_model.player_at(def_pos).cloned();
                                     game.defender_id = defender_at_pos;

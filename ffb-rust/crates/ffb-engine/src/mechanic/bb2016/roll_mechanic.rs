@@ -50,9 +50,8 @@ impl RollMechanicTrait for RollMechanic {
             Some(r) => r,
         };
 
-        let is_stunty = defender
-            .map(|d| d.has_skill_property(NamedProperties::IS_HURT_MORE_EASILY))
-            .unwrap_or(false);
+        // Java :56-57: from the injury modifiers, not the defender's skills.
+        let is_stunty = crate::mechanic::injury_calc::has_stunty_injury_modifier(ctx);
         let has_thick_skull = defender
             .map(|d| d.has_skill_property(NamedProperties::CONVERT_KO_TO_STUN_ON_8))
             .unwrap_or(false);

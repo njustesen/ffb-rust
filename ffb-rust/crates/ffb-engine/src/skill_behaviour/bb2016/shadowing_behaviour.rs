@@ -156,6 +156,8 @@ impl StepShadowingState {
                         game.field_model.ball_coordinate = Some(coord);
                     }
                     UtilServerPlayerMove::update_move_squares(game, game.acting_player.jumping);
+                    // Java bb2016 ShadowingBehaviour: updateDiceDecorations after the move.
+                    crate::util::server_util_block::ServerUtilBlock::update_dice_decorations(game);
                 }
             }
         }
