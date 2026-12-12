@@ -46,6 +46,10 @@ pub struct StepInitSelecting {
     /// the Bull). Java's client sends either CLIENT_BLOCK or CLIENT_USE_SKILL(gored) here; Rust's
     /// fold has no command at that point, so it raises `AgentPrompt::BlitzBlockSkill` instead.
     pub blitz_block_skill_pending: bool,
+    /// Rust bridging, live for one handle_command only: the thrown player arrived in the GUI's
+    /// CLIENT_THROW_TEAM_MATE (Java :290-308 publishes it and sets no defender), so the
+    /// agents' no-defender deselect in execute_step does not apply.
+    thrown_by_command: bool,
 }
 
 impl StepInitSelecting {
@@ -58,6 +62,7 @@ impl StepInitSelecting {
             force_goto_on_dispatch: false,
             update_persistence: false,
             blitz_block_skill_pending: false,
+            thrown_by_command: false,
         }
     }
 }
@@ -491,12 +496,12 @@ impl StepInitSelecting {
                         util_server_steps::change_player_action(game, &pid, ttm_action, false);
                     }
                     self.dispatch_player_action = Some(ttm_action);
-                    // The dispatch takes the thrown player from defender_id, as for the agents'
-                    // folded declaration (Java's state after the command has defender = thrown).
-                    if thrown_player_id.is_some() {
-                        game.defender_id = thrown_player_id.clone();
-                    }
+                    // No defender here (Java :290-308): StepEndSelecting dispatches with the
+                    // published THROWN_PLAYER_ID, and StepInitThrowTeamMate sets the defender after
+                    // the Really Stupid / Bone Head check (FUMBBL 1964394 tape command 696).
+                    self.thrown_by_command = thrown_player_id.is_some();
                     let mut out = self.execute_step(game, rng);
+                    self.thrown_by_command = false;
                     if let Some(c) = target {
                         out = out.publish(StepParameter::TargetCoordinate(c));
                     }
@@ -1428,6 +1433,8 @@ impl StepInitSelecting {
                         | PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb
                         | PlayerAction::HailMaryPass | PlayerAction::ThrowKeg)
                     && game.defender_id.is_none()
+                    && !(self.thrown_by_command
+                        && matches!(dispatch, PlayerAction::ThrowTeamMate | PlayerAction::KickTeamMate))
                 {
                     // Java's deselect (CLIENT_ACTING_PLAYER with no player) calls
                     // `getGameState().resetStalling()` in each of its three arms, so a staller
@@ -2866,6 +2873,10 @@ mod tests {
             thrown_player_id: Some("p2".into()), target_coordinate: None, kicked: false,
         }, &mut game, &mut GameRng::new(0));
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::ThrowTeamMate));
+        // :290-308 sets no defender; StepInitThrowTeamMate does, after the Really Stupid / Bone
+        // Head check (FUMBBL 1964394 tape command 696: a failed Really Stupid waits for its
+        // re-roll with no defender in Java).
+        assert_eq!(game.defender_id, None);
         assert!(dispatches(&out, PlayerAction::ThrowTeamMate), "{:?}", out.published);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerId(Some(t)) if t == "p2")),
             "{:?}", out.published);

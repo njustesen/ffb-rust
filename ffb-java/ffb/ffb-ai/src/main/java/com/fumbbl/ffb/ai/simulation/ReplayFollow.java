@@ -5,6 +5,7 @@ import com.eclipsesource.json.JsonObject;
 import com.eclipsesource.json.JsonValue;
 import com.fumbbl.ffb.FieldCoordinate;
 import com.fumbbl.ffb.GameStatus;
+import com.fumbbl.ffb.PlayerAction;
 import com.fumbbl.ffb.PlayerState;
 import com.fumbbl.ffb.TurnMode;
 import com.fumbbl.ffb.dialog.DialogCoinChoiceParameter;
@@ -2544,6 +2545,10 @@ final class ReplayFollow {
                         new com.fumbbl.ffb.net.commands.ClientCommandGaze(acting, defender), home));
                     out.add(new Candidate("throwTeamMate", "throw " + defender,
                         new com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate(acting, defender), home));
+                    // Kick Team-Mate is the same command with kicked set (bb2025 StepInitMoving
+                    // :226-229, StepInitSelecting :293-306; 1964394 file sync 1520-1525).
+                    out.add(new Candidate("kickTeamMate", "kick " + defender,
+                        new com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate(acting, defender, true), home));
                     out.add(new Candidate("handOver", "hand off to " + defender,
                         new com.fumbbl.ffb.net.commands.ClientCommandHandOver(acting, defender), home));
                     break;
@@ -2592,6 +2597,19 @@ final class ReplayFollow {
                 for (com.fumbbl.ffb.MoveSquare square : game.getFieldModel().getMoveSquares()) {
                     FieldCoordinate c = square.getCoordinate();
                     out.add(new Candidate("placeBall", "place ball at " + c,
+                        new com.fumbbl.ffb.net.commands.ClientCommandFieldCoordinate(side ? c : c.transform()), side));
+                }
+            }
+        }
+        // Trickster: bb2025 StepTrickster puts up the eligible squares, flips homePlaying to the
+        // defender's coach (:186-191) and takes CLIENT_FIELD_COORDINATE from him, transformed
+        // when the away coach sends it (:128-139); the replay shows the choice as the trickster
+        // animation (1965813 sync 661).
+        if (game.getTurnMode() == com.fumbbl.ffb.TurnMode.TRICKSTER) {
+            for (boolean side : new boolean[]{home, !home}) {
+                for (com.fumbbl.ffb.MoveSquare square : game.getFieldModel().getMoveSquares()) {
+                    FieldCoordinate c = square.getCoordinate();
+                    out.add(new Candidate("trickster", "trickster to " + c,
                         new com.fumbbl.ffb.net.commands.ClientCommandFieldCoordinate(side ? c : c.transform()), side));
                 }
             }
@@ -2692,6 +2710,24 @@ final class ReplayFollow {
                 }
                 out.add(new Candidate("move", "move " + acting + " " + n + " to " + path.get(n - 1),
                     new com.fumbbl.ffb.net.commands.ClientCommandMove(acting, home ? from : from.transform(), to, null), home));
+            }
+            // The coach re-declares the acting player's action (the GUI's action menu on the
+            // acting player): steps that take CLIENT_ACTING_PLAYER with a player run
+            // UtilServerSteps.changePlayerAction (bb2025 StepInitThrowTeamMate :116-118, which
+            // then re-picks the thrown team-mate: throwTeamMateMove, throwTeamMate; 1964011 sync 183).
+            if (r < syncs.size()) {
+                for (ModelChange change : syncs.get(r).getModelChanges().getChanges()) {
+                    if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_PLAYER_ID) {
+                        break;
+                    }
+                    if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_PLAYER_ACTION
+                        && change.getValue() instanceof PlayerAction
+                        && change.getValue() != game.getActingPlayer().getPlayerAction()) {
+                        out.add(new Candidate("select", "redeclare " + acting + " " + change.getValue(),
+                            new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(acting, (PlayerAction) change.getValue(), false), home));
+                        break;
+                    }
+                }
             }
             out.add(new Candidate("deselect", "deselect " + acting,
                 new com.fumbbl.ffb.net.commands.ClientCommandActingPlayer(null, null, false), home));

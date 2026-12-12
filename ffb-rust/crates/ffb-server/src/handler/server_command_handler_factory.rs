@@ -1677,6 +1677,12 @@ pub fn gui_declaration(
         // THROW_TEAM_MATE_MOVE: no forceDispatch action; :479-486 parks it like MOVE, so a prone
         // thrower stands up with the CLIENT_MOVE that follows (FUMBBL 1964184, R6.1f).
         | PA::ThrowTeamMateMove
+        // THROW_TEAM_MATE / KICK_TEAM_MATE (the action menu's re-declaration): no forceDispatch
+        // action either; :137-138 changePlayerAction, then executeStep's else branch parks them
+        // (FUMBBL 1964394 tape command 695).
+        | PA::ThrowTeamMate | PA::KickTeamMate
+        // KICK_TEAM_MATE_MOVE: parks like THROW_TEAM_MATE_MOVE (FUMBBL 1964394 tape command 922).
+        | PA::KickTeamMateMove
         // BLITZ_MOVE with a target selected (the one without returned above, :114) is no
         // forceDispatch action either: :118-140 changePlayerAction(id, BLITZ_MOVE, isJumping()).
         // The GUI re-sends it with Leap on after the target selection (FUMBBL 1965145).
@@ -2598,7 +2604,14 @@ mod tests {
                    // only for REMOVE_CONFUSION / STAND_UP / STAND_UP_BLITZ, so a prone thrower
                    // parks and stands up with the CLIENT_MOVE that follows (FUMBBL 1964184 tape
                    // command 531: Rust stood him up at the declaration, has_moved one command early)
-                   PlayerAction::ThrowTeamMateMove] {
+                   PlayerAction::ThrowTeamMateMove,
+                   // THROW_TEAM_MATE / KICK_TEAM_MATE re-declared from the action menu: no forceDispatch
+                   // action, :137-138 changePlayerAction and :479-486 parks them too (FUMBBL 1964394
+                   // tape command 695: Rust folded the declaration and ended the activation)
+                   PlayerAction::ThrowTeamMate, PlayerAction::KickTeamMate,
+                   // KICK_TEAM_MATE_MOVE parks like THROW_TEAM_MATE_MOVE; the Bone Head roll waits for
+                   // the first move (FUMBBL 1964394 tape command 922)
+                   PlayerAction::KickTeamMateMove] {
             assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true, Rules::Bb2025),
                 Some(Action::DeclarePlayer { ref player_id, player_action, jumping: false })
                     if player_id == "p" && player_action == pa), "{pa:?}");

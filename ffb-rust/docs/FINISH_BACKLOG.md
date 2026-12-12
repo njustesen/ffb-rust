@@ -30,6 +30,23 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 05:30 (R6.1f):** follower: a Trickster candidate (bb2025 StepTrickster
+:128-139/:186-191, the defender's coach picks one of the put-up squares) and a Kick Team-Mate
+candidate (CLIENT_THROW_TEAM_MATE with kicked, StepInitMoving :226-229). 1965813 748 -> 2720
+(Trickster; Rust tape OK). 1963807 711 = the Trickster carry-in is gone, a deselect at a
+DialogConfirmEndAction (2 items) remains. **1964394 reaches the final whistle** (stopped at
+1406, the kick), and its Rust tape needed three server/engine fixes, all tests red first:
+(1) the GUI decoder parks THROW_TEAM_MATE / KICK_TEAM_MATE re-declarations (no forceDispatch
+action; StepInitSelecting :137-138 then executeStep's else branch; command 695);
+(2) bb2025 StepInitSelecting's CLIENT_THROW_TEAM_MATE sets no defender (Java :290-308; the
+defender comes in StepInitThrowTeamMate after Really Stupid -- a failed Really Stupid waited
+for its re-roll with Rust's defender set; command 696); the agents' no-defender deselect no
+longer applies when the thrown player came in the command;
+(3) KICK_TEAM_MATE_MOVE parks like THROW_TEAM_MATE_MOVE (Rust rolled Bone Head at the
+declaration; command 922). 1965299 = K2 (vomit blitz, file 108-118). ws 20/20, smoke 15/15,
+goblin + halfling mirrors x3 30/30.
+Next stops: 1963807 (confirm-end-action deselect), 1964352, 1964527, 1964620, ...
+
 **Update 2026-12-12 04:30 (R6.1f):** 1964011 183 -> 672 = **K2** (vomit blitz). Follower: the
 coach re-declares the acting player's action (CLIENT_ACTING_PLAYER with a player while a step
 takes it, e.g. bb2025 StepInitThrowTeamMate :114-118; the replay shows two throwTeamMateMove ->
@@ -3307,6 +3324,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     replay item, Java alone adds blitzMove + 7 move squares; 22%). Also 1964011 (sync 672, the
     vomit blitz's opening command: target bit 16652, GFI, hasBlocked, vomit 675, KO 677, then
     678-679 the replay ends the activation -- K2's divergence follows whatever answers 672; 27%).
+    Also 1965299 (follower sync 98 = file 108-118: Foul Appearance passed 111, vomit 113, the
+    replay ends the activation 117-118).
     **Known limit K3 (server version, Java is the truth):** a Ball and Chain player knocked down
     by a block rolls injury twice in this engine. The block's injury already counts his armour
     as broken (UtilServerInjury.handleInjury :73-76, `placedProneCausesInjuryRoll`) and rolls
