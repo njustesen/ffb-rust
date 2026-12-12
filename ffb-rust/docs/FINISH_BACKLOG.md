@@ -35,8 +35,9 @@ class. If the audit was wrong, close the item with the evidence.
 `scripts/replay_suite.py` + `docs/replay_suite.json` written (checker GREEN on today's runs, RED
 on a doctored copy); its first run (07:35, 665 s pinned) GREEN 100/100 -> **R6.1f closed.**
 Run it: `cmd //c D:/ffb_scratch/pinned.cmd python -I scripts/replay_suite.py run <outdir>`.
-**Next (16:00):** R6.1's remaining stages: (a) the 39 bb2020 replays (smaller, engine work:
-the bb2020 tape 1875891 stop at cmd 360 is the known start; edition twins live per R4); (b)
+**Next (16:00):** R6.1's remaining stages: (a) the 39 bb2020 replays (14 in the 2,224 + 25 in
+sample_strata; `refollow_set.py bb2020_39 6`; tape 1875891 already equal to Java for its 482
+commands since 12-09, so the follower's reach is the first limit); (b)
 every BB2025 replay of the fixed 2,224 through the follower in resumable night chunks, new stops
 classified as in R6.1f (fix Rust, or name a K with the Java line). The 113 files on disk
 outside the 2,224 run are answered (12-12 08:40: the `sample_strata` ruleset-mix sample, see R6.1).
@@ -3208,8 +3209,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   (find out why). **Answered 2026-12-12:** all 113 are `D:/ffb_replays/sample_strata/*.ffbr`,
   the ruleset-mix sample of `scripts/sample_fumbbl_rulesets.py` (one replay per id stratum over
   FUMBBL's history, `--rules ALL`, log `sample_v2.jsonl`: 120 strata = 83 BB2016, 25 BB2020,
-  5 BB2025, 7 not found). They were fetched to estimate the edition mix, not as parity corpus;
-  the corpus stays the fixed 2,224 (no new replays are added to look for work).
+  5 BB2025, 7 not found). They were fetched to estimate the edition mix, so the model-level run
+  never took them. Rulesets by `rulesVersion` game option (all files read 12-12): the 2,224 =
+  2,201 BB2025 + 14 BB2020 + 9 BB2016; sample_strata = 83 BB2016 + 25 BB2020 + 5 BB2025. **The
+  "39 bb2020" of this item = the 14 in the 2,224 + the 25 in sample_strata** (1875891, the bb2020
+  April tape, is one of the 25); list in `D:/ffb_scratch/bb2020_39.txt`.
   **Split 12-09 afternoon** (already in place from §O: `FumbblReplayParser.startOfGame`, the
   Rust Java-JSON game loader reproducing it byte for byte -- N3a). Tape infrastructure first: it
   fixes the format the follower writes and is checkable without FUMBBL data.
