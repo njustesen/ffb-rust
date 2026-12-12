@@ -3692,6 +3692,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       - **bb2020 `StepBlockRoll`.** Same single-die fix as bb2025 (2bd81da06, test
         `thinking_mans_troll_rerolls_one_block_die`); gates 15/15.
 
+      - **Dodge question.** The newer server asks a defender's coach about Dodge on every block;
+        Java 3.2.0 asks only when there is a choice (mixed StepBlockDodge :82-83) and otherwise
+        uses Dodge with the same result. The replay's question round trip rode the follower's
+        carry for hundreds of decisions; a complete round trip in the carry now cancels. Of 86
+        stops from a block partial: 8 now to the whistle, 18 later, none earlier; tapes 172/172
+        OK.
+    - Classified: 1965509 (no sync at INIT_SELECTING) is K2.
+
     **Next:** the following unclassified groups.
     - INIT_SELECTING move-square, 16 and 9.
     - "no sync INIT_SELECTING", 15.
