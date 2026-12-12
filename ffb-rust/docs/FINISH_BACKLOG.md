@@ -3571,8 +3571,21 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       the replay's own over-the-limit or admin syncs and have not been looked into yet.
     - The rest are groups of 5 or fewer.
 
-    **Next:** (a) the 42 deselect-origin stops: pick two and trace them. (b) The 79 direct
-    INIT_SELECTING stops: sub-class them by the J/R signature already printed.
+    **2026-12-12 evening, the deselect-origin group (42), by the reports they carry:**
+    - **Punt, 15: follower fixed (`14021891e`).** StepInitPunt waits for CLIENT_FIELD_COORDINATE
+      (:92-101, :159-163) or CLIENT_PUNT_TO_CROWD (:102-106), and the follower offered neither.
+      All 15 now follow to the whistle.
+    - **One engine bug found by them, fixed (`98ddc4610`).** A Kick answer to the punt re-roll
+      spent the team re-roll in Rust (Team Captain die). 1965615 now replays all 1140 commands.
+      The other 29 punt tapes were already OK.
+    - Projectile Vomit carried: 7 (K2). Hypnotic Gaze after a failed Blood Lust: 4 (K6; 1964087
+      replay sync 3050-3051, the newer server applies the gaze after the Blood Lust roll fails,
+      Java 3.2.0 goes to feeding).
+    - The rest (~16) are single cases.
+    - The 791-replay re-run tapes (old build): 1582/1582 OK.
+
+    **Next:** (a) re-follow all of stops25 on the punt follower (night or weekend). (b) Sub-class
+    the 79 direct INIT_SELECTING stops by their J/R signature.
 
 ## R7 — Unit tests
 
