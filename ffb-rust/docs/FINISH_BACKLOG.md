@@ -3614,7 +3614,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     re-roll. Java's AbstractStepWithReRoll takes a re-roll answer from either coach; the Rust
     bridge dropped it.
 
-    **Next:** the K9 check above, then the 53 direct BLOCK_ROLL stops.
+    **K9 withdrawn: it was the follower.** A chain push locks the chosen square and the next one
+    in the same sync (file 1253: (14,4) and (13,5)). The follower ranked only the last one, which
+    Java does not offer, so it fell back to field order. The replay server never chose the push.
+    Fixed in the follower; of the 11, 6 now follow to the whistle and 5 stop later. Tapes 22/22 OK.
+
+    **Next:** the 53 direct BLOCK_ROLL stops.
 
 ## R7 — Unit tests
 
