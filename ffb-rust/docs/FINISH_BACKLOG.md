@@ -3682,7 +3682,22 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       - 1966039, follower sync 428: the replay reports "Leader"; Java reports "Brilliant
         Coaching ReRoll" and zeroes `reRollsBrilliantCoachingOneDrive`.
 
-    **Next:** re-run all of stops25 for a fresh tally and re-group it.
+    **Fresh stops25 tally (12-12 evening, after the fixes above):**
+    - 64/791 follow to the whistle (28 before); 53 stop later; none earlier. Tapes 1582/1582 OK.
+    - 727 stops. Known limits lead: K1 187, K3 42, K8 37, K5 28, K7 23.
+    - Fixed since then:
+      - **Diving Catch.** The follower offers each declared catcher. The declaration sync names
+        nobody, so it only offered declining. 14 stops: 11 now to the whistle, 3 later; tapes
+        28/28 OK.
+      - **bb2020 `StepBlockRoll`.** Same single-die fix as bb2025 (2bd81da06, test
+        `thinking_mans_troll_rerolls_one_block_die`); gates 15/15.
+
+    **Next:** the following unclassified groups.
+    - INIT_SELECTING move-square, 16 and 9.
+    - "no sync INIT_SELECTING", 15.
+    - FOLLOWUP, 11.
+    - Hidden casualty die (`RollMechanic:93`), 10.
+    - Hidden block dice (`StepBlockRoll:276`), 10.
 
 ## R7 — Unit tests
 
