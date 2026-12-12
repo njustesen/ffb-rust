@@ -2737,7 +2737,18 @@ final class ReplayFollow {
             // acting player): steps that take CLIENT_ACTING_PLAYER with a player run
             // UtilServerSteps.changePlayerAction (bb2025 StepInitThrowTeamMate :116-118, which
             // then re-picks the thrown team-mate: throwTeamMateMove, throwTeamMate; 1964011 sync 183).
-            if (r < syncs.size()) {
+            // A FOUL_MOVE player's foul click turns the action into FOUL in one sync and names
+            // the victim in the next (bb2025 StepInitMoving :192-197 dispatchPlayerAction(FOUL);
+            // 1963638 file 597-598): that is the foul command, not a re-declaration.
+            boolean namesDefender = false;
+            for (int k = r + 1; k < Math.min(r + 3, syncs.size()); k++) {
+                for (ModelChange change : syncs.get(k).getModelChanges().getChanges()) {
+                    if (change.getChangeId() == ModelChangeId.GAME_SET_DEFENDER_ID && change.getKey() != null) {
+                        namesDefender = true;
+                    }
+                }
+            }
+            if (r < syncs.size() && !namesDefender) {
                 for (ModelChange change : syncs.get(r).getModelChanges().getChanges()) {
                     if (change.getChangeId() == ModelChangeId.ACTING_PLAYER_SET_PLAYER_ID) {
                         break;

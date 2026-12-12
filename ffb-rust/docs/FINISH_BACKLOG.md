@@ -41,8 +41,13 @@ player when the dialog has fewer bribes than players (DialogBribesParameter maxN
 **1964620 565 -> 2604 (93%) = K1**, Java + Rust tapes OK (1,246 commands).
 Classified 07:00: 1966075 (2285, 73%) = K6 (re-declared gaze, Blood Lust), 1965136 (2042,
 51%) = K1, 1965769 (2007, 72%) = K3 (crowd push), 1966155 (1299, 38%) = **K8** (new: Grab vs
-Sidestep in a Blitz, below). **Open follow60 stops left: 1963638 (2026 PUSHBACK), 1965813
-(2720 PUSHBACK).** Every other non-whistle follow60 replay ends on a named K.
+Sidestep in a Blitz, below). Follower: the re-declaration candidate is skipped when the next
+syncs name a defender (a FOUL_MOVE player's foul click: StepInitMoving :192-197 turns the
+action into FOUL, then the victim; the re-declaration left Java in StepInitMoving where
+CLIENT_FOUL needs FOUL_MOVE) -> **1963638 to the final whistle** (1,177 commands, tapes OK).
+**Open follow60 stop left: 1965813 (2720 PUSHBACK).** Every other non-whistle follow60
+replay ends on a named K. **Next:** 1965813, then a follow60 re-run for the tally, then the
+100-replay `replay` suite (R6.1f done-criterion).
 
 **Update 2026-12-12 05:45 (R6.1f):** follow60 **44/60 to the final whistle** (39 at 03:00).
 Follower: CLIENT_CONFIRM for DialogConfirmEndAction (StepInitSelecting :103-106/:149-154) ->
