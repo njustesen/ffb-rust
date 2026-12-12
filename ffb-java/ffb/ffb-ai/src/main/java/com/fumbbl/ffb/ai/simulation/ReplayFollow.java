@@ -229,6 +229,9 @@ final class ReplayFollow {
         // a throw-in (throwIn.directionRoll) and a Ball & Chain step (StepMoveBallAndChain mixed
         // :176-189: scatterPlayer.rolls; 1964763)
         dieFields("rollThrowInDirection", "directionRoll", "rolls");
+        // a corner throw-in (bb2025 StepCatchScatterThrowIn :793-794); unmapped it took the
+        // following scatterBall die (1964311, ball out at corner (25,0))
+        dieFields("rollCornerThrowInDirection", "directionRoll");
         dieFields("rollMasterChef", "masterChefRoll");
         dieFields("throwCoin", "coin");
         // the end-of-game fan rolls, home then away (StepDedicatedFans mixed :69-70); unmapped
@@ -1192,6 +1195,29 @@ final class ReplayFollow {
         }
     }
 
+    /**
+     * A skill-use dialog's defaultValueKey is a client-setting hint ("dodgeBlockAlways", with a
+     * menuProperty this engine's parser drops) the newer server sends; Java 3.2.0 builds the
+     * Dodge dialog without one (AbstractDodgingBehaviour :47). Left out on both sides
+     * (1966137 file 1413 / 1426; 22 stops of stops25, all from the newest replays).
+     */
+    static String withoutSkillUseDefaultKey(JsonValue mc) {
+        if (!mc.isObject()) {
+            return mc.toString();
+        }
+        JsonObject change = mc.asObject();
+        JsonValue value = change.get("modelChangeValue");
+        if (!"gameSetDialogParameter".equals(change.getString("modelChangeId", null))
+            || value == null || !value.isObject()
+            || !"skillUse".equals(value.asObject().getString("dialogId", null))
+            || value.asObject().get("defaultValueKey") == null) {
+            return mc.toString();
+        }
+        JsonObject copy = JsonValue.readFrom(mc.toString()).asObject();
+        copy.get("modelChangeValue").asObject().set("defaultValueKey", JsonValue.NULL);
+        return copy.toString();
+    }
+
     /** A sync's comparison text as items: each model change, each report, the animation, the sound. */
     static List<String> items(String text) {
         List<String> out = new ArrayList<>();
@@ -1199,7 +1225,7 @@ final class ReplayFollow {
         JsonValue mcl = t.get("modelChangeList");
         if (mcl != null && mcl.isObject() && mcl.asObject().get("modelChangeArray") != null) {
             for (JsonValue mc : mcl.asObject().get("modelChangeArray").asArray()) {
-                out.add(mc.toString());
+                out.add(withoutSkillUseDefaultKey(mc));
             }
         }
         JsonValue rl = t.get("reportList");
