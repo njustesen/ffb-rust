@@ -2198,6 +2198,15 @@ final class ReplayFollow {
                     new com.fumbbl.ffb.net.commands.ClientCommandConfirm(), home));
             }
         }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogPuntToCrowdParameter) {
+            // Punt to the crowd: bb2025 StepInitPunt :102-106 takes CLIENT_PUNT_TO_CROWD.
+            for (boolean home : sides) {
+                for (boolean crowd : new boolean[]{true, false}) {
+                    out.add(new Candidate("puntToCrowd", "punt to crowd " + crowd,
+                        new com.fumbbl.ffb.net.commands.ClientCommandPuntToCrowd(crowd), home));
+                }
+            }
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogPileDriverParameter) {
             // Pile Driver: bb2025 StepEndBlocking :78-81 takes CLIENT_PILE_DRIVER, a player of the
             // dialog's list to foul or none to decline (:370-377; 1964025 sync 1090: action foul,
@@ -2637,6 +2646,16 @@ final class ReplayFollow {
             for (com.fumbbl.ffb.MoveSquare square : game.getFieldModel().getMoveSquares()) {
                 FieldCoordinate c = square.getCoordinate();
                 out.add(new Candidate("hitAndRun", "hit and run to " + c,
+                    new com.fumbbl.ffb.net.commands.ClientCommandFieldCoordinate(home ? c : c.transform()), home));
+            }
+        }
+        // Punt: bb2025 StepInitPunt puts up the adjacent squares and takes CLIENT_FIELD_COORDINATE,
+        // in the home coach's frame (:92-101, :159-163); a move there is not its command (1964845
+        // sync 81: the punt was carried by a deselect).
+        if (acting != null && game.getActingPlayer().getPlayerAction() == com.fumbbl.ffb.PlayerAction.PUNT) {
+            for (com.fumbbl.ffb.MoveSquare square : game.getFieldModel().getMoveSquares()) {
+                FieldCoordinate c = square.getCoordinate();
+                out.add(new Candidate("punt", "punt to " + c,
                     new com.fumbbl.ffb.net.commands.ClientCommandFieldCoordinate(home ? c : c.transform()), home));
             }
         }
