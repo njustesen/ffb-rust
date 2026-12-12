@@ -1339,6 +1339,25 @@ final class ReplayFollow {
             }
             return copy.toString();
         }
+        if ("gameSetDialogParameter".equals(change.getString("modelChangeId", null))
+            && value != null && value.isObject()
+            && "useInducement".equals(value.asObject().getString("dialogId", null))
+            && value.asObject().get("inducementTypeArray") != null
+            && value.asObject().get("inducementTypeArray").isArray()) {
+            // StepInitInducement.findUseableInducements collects the types in a HashSet of
+            // InducementType objects (bb2025 :155, bb2020 / bb2016 alike): the array's order
+            // follows identity hashes and changes from one JVM to the next (1964222 sync 514:
+            // throwARock, wizard against the replay's wizard, throwARock). Compared as a set.
+            JsonObject copy = JsonValue.readFrom(mc.toString()).asObject();
+            List<String> types = new ArrayList<>();
+            copy.get("modelChangeValue").asObject().get("inducementTypeArray").asArray()
+                .forEach(v -> types.add(v.toString()));
+            java.util.Collections.sort(types);
+            JsonArray sorted = new JsonArray();
+            types.forEach(t -> sorted.add(JsonValue.readFrom(t)));
+            copy.get("modelChangeValue").asObject().set("inducementTypeArray", sorted);
+            return copy.toString();
+        }
         if (!"gameSetDialogParameter".equals(change.getString("modelChangeId", null))
             || value == null || !value.isObject()
             || !"skillUse".equals(value.asObject().getString("dialogId", null))
