@@ -2173,6 +2173,15 @@ final class ReplayFollow {
             }
             return;
         }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogConfirmEndActionParameter) {
+            // A deselect of a committed blitz / gaze target asks first (bb2025 StepInitSelecting
+            // :149-154); the coach's yes is CLIENT_CONFIRM, which ends the action (:103-106;
+            // 1963807 sync 711). No return: the coach may also go on with the action.
+            for (boolean home : sides) {
+                out.add(new Candidate("confirmEndAction", "confirm the end of the action",
+                    new com.fumbbl.ffb.net.commands.ClientCommandConfirm(), home));
+            }
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogConcedeGameParameter) {
             // DialogGameConcessionHandler :41-43: the coach confirms or takes back the concession
             // (AbstractStep.handleConcedeGame :263-273).

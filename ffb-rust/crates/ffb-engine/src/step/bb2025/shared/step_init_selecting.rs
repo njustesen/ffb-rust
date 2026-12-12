@@ -388,10 +388,14 @@ impl StepInitSelecting {
         // the acting player in place and ParityRunner's phase 2 moves him (sendMoveAction). The
         // `acted` gate below (Rust-only) saw has_fouled and handed the activation to another
         // player (star tier: Dribl & Drull, slann vs khemri bb2025 seed 2).
-        if game.acting_player.has_fouled
+        // StepEndFouling marks the continuation (`move_after_foul`): Java pushes it whether or not
+        // the foul was made, so a deselect before the foul (has_fouled false) continues too
+        // (FUMBBL 1963638 command 243).
+        if (game.acting_player.has_fouled || game.acting_player.move_after_foul)
             && game.acting_player.player_action == Some(PlayerAction::Move)
             && game.acting_player.player_id.is_some()
         {
+            game.acting_player.move_after_foul = false;
             self.dispatch_player_action = Some(PlayerAction::Move);
             return self.execute_step(game, _rng);
         }
@@ -2841,6 +2845,25 @@ mod tests {
 
     fn dispatches(out: &StepOutcome, pa: PlayerAction) -> bool {
         out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(a)) if *a == pa))
+    }
+
+    /// Java bb2025 StepEndFouling :95-101 pushes the Select sequence with MOVE for a
+    /// canMoveAfterFoul player whether or not he fouled (a deselect at StepInitFouling ends the
+    /// foul with no victim); Java's StepInitSelecting keeps him acting. Rust's `acted` gate
+    /// (has_moved) handed the activation away (FUMBBL 1963638 tape command 243).
+    #[test]
+    fn the_move_after_foul_continuation_keeps_an_unfouled_player_acting() {
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(10, 7));
+        crate::step::util_server_steps::change_player_action(&mut game, "p1", PlayerAction::Move, false);
+        game.acting_player.has_moved = true;
+        game.acting_player.move_after_foul = true;
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
+        assert!(dispatches(&out, PlayerAction::Move), "{:?}", out.published);
     }
 
     /// GUI audit item 5. Java bb2025 StepInitSelecting CLIENT_ACTING_PLAYER (:107-142) changes the

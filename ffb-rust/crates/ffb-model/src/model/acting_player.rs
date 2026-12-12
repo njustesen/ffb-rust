@@ -65,6 +65,11 @@ pub struct ActingPlayer {
     /// the roll fails there is no stack to discard yet; this flag defers the discard to the first
     /// path that arrives. Reset with the rest of the per-activation state in `set_player`.
     pub blood_lust_discards_move_stack: bool,
+    /// Rust-only bridge flag (no Java field): bb2025 StepEndFouling (:95-101) pushed the Select
+    /// sequence with MOVE for a canMoveAfterFoul player, fouled or not. Java's StepInitSelecting
+    /// simply waits with him acting; the Rust-only  gate there would hand the activation
+    /// away, so it continues the MOVE instead while this is set (FUMBBL 1963638 command 243).
+    pub move_after_foul: bool,
     /// Java: forgone — player chose to forgo their action (e.g. held by Take Root or flagged as stalling).
     pub forgone: bool,
     /// Java: fStrength — effective strength at block time (with modifiers; 0 = not set).
@@ -164,6 +169,7 @@ impl ActingPlayer {
             self.was_prone = false;
             self.suffering_blood_lust = false;
             self.blood_lust_discards_move_stack = false;
+            self.move_after_foul = false;
             self.suffering_animosity = false;
             self.fumblerooskie_pending = false;
             // ActingPlayer.java:93.

@@ -216,6 +216,7 @@ fn java_set_acting_player_id(game: &mut Game, player_id: Option<String>) {
     ap.has_acted = false;
     ap.took_square = false;
     ap.blood_lust_discards_move_stack = false;
+    ap.move_after_foul = false;
     let strength = match game.acting_player.player_id.clone() {
         // ZappedPlayer: getStatWithModifiers(ST, position strength) over the original's modifiers.
         Some(id) => match game.zapped_players.iter().find(|z| z.original_player.id == id) {

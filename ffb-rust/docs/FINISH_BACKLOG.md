@@ -30,6 +30,21 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 05:45 (R6.1f):** follow60 **44/60 to the final whistle** (39 at 03:00).
+Follower: CLIENT_CONFIRM for DialogConfirmEndAction (StepInitSelecting :103-106/:149-154) ->
+**1963807 to the whistle** (Java + Rust tapes OK); 1964352 to the whistle (Trickster). The
+follow60 re-run exposed a Rust divergence in 1963638 (command 243, a deselect at
+StepInitFouling with no foul made): (1) bb2025 StepInitFouling with no victim / already fouled /
+unfoulable victim WAITS (Java :137-154 sets no next action); Rust went NEXT_STEP into the foul
+sequence -- the old test that asserted NextStep without an acting player contradicted the Java
+and now asserts Continue; (2) StepEndFouling's move-after-foul Select (Java :95-101, fouled or
+not) is marked with a Rust-only `ActingPlayer.move_after_foul` so StepInitSelecting's Rust-only
+`acted` gate keeps the Quick Foul player acting (it keyed on has_fouled alone). Tests red
+first; ws 20/20, smoke 15/15, vampire + goblin mirrors x3 30/30; Rust tape 1963638 OK.
+Remaining follow60 stops (16): K-named 1963680 K5, 1963846 K4, 1965989 K2, 1964011 K2,
+1965299 K2, 1964574 K1; open 1963638 (2026 PUSHBACK), 1965769, 1964527, 1965813 (2720
+PUSHBACK), 1966075, 1966117, 1964620, 1965136, 1965904, 1966155.
+
 **Update 2026-12-12 05:30 (R6.1f):** follower: a Trickster candidate (bb2025 StepTrickster
 :128-139/:186-191, the defender's coach picks one of the put-up squares) and a Kick Team-Mate
 candidate (CLIENT_THROW_TEAM_MATE with kicked, StepInitMoving :226-229). 1965813 748 -> 2720

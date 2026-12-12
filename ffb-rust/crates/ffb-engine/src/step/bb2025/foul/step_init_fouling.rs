@@ -115,11 +115,11 @@ impl StepInitFouling {
 
         let fouler_id = match game.acting_player.player_id.clone() {
             Some(id) => id,
-            None => return StepOutcome::next(),
+            None => return StepOutcome::cont(),
         };
         let foul_defender_id = match self.foul_defender_id.clone() {
             Some(id) => id,
-            None => return StepOutcome::next(),
+            None => return StepOutcome::cont(),
         };
 
         let fouler_player = game.team_home.players.iter()
@@ -138,8 +138,9 @@ impl StepInitFouling {
             .map(|p| p.has_skill_property(NamedProperties::PREVENT_BEING_FOULED))
             .unwrap_or(false);
 
+        // Java :139-140: any miss sets no next action, so the step waits (CONTINUE).
         if game.acting_player.has_fouled || !defender_exists || defender_prevents_fouling {
-            return StepOutcome::next();
+            return StepOutcome::cont();
         }
 
         game.acting_player.defender_id = Some(foul_defender_id.clone());
@@ -227,13 +228,27 @@ mod tests {
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
     }
 
-    // 2. No acting player yet → NextStep (waiting for activation)
+    // 2. Java :137-154: without an acting player or a foul defender no next action is set, so
+    //    the step waits (CONTINUE) for CLIENT_FOUL / CLIENT_ACTING_PLAYER. Rust went on with
+    //    NEXT_STEP and ran the foul sequence with no victim when the GUI moved a FOUL-declared
+    //    player next to his target (FUMBBL 1963638 tape command 242-243).
     #[test]
-    fn no_acting_player_returns_next() {
+    fn no_acting_player_waits() {
         let mut game = make_game();
         let mut step = StepInitFouling::new("end".into());
         let out = step.start(&mut game, &mut GameRng::new(0));
-        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(out.action, StepAction::Continue);
+    }
+
+    #[test]
+    fn no_foul_defender_waits_for_the_foul_command() {
+        let mut game = make_game();
+        game.team_home.players.push(bare_player("fouler1"));
+        game.acting_player.player_id = Some("fouler1".into());
+        let mut step = StepInitFouling::new("end".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(out.published.is_empty());
     }
 
     // 3. Valid foul: acting player + defender present → NextStep, publishes BlockDefenderId

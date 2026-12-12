@@ -132,6 +132,10 @@ impl StepEndFouling {
             }
             // Java: actingPlayer.setStandingUp(false)
             game.acting_player.standing_up = false;
+            // Rust bridge: tell StepInitSelecting this is the move-after-foul continuation, so
+            // its Rust-only `acted` gate keeps him acting as Java does (FUMBBL 1963638 command
+            // 243: a deselect before the foul, has_fouled false).
+            game.acting_player.move_after_foul = true;
             return StepOutcome::next().push_seq(seq);
         }
 
