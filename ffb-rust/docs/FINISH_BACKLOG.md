@@ -3609,6 +3609,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     - Open: whether Java 3.2.0 (UtilServerPushback square choice) can reach the same result if the
       follower sends (14,4). Try FFB_FOLLOW forcing that candidate on 1964649 before naming K9.
 
+    **The tapes of the second stops25 re-run: 1582/1582 OK after one fix (`df302eb35`).**
+    1964222 diverged at tape command 185, where the home coach declines the away player's Rush
+    re-roll. Java's AbstractStepWithReRoll takes a re-roll answer from either coach; the Rust
+    bridge dropped it.
+
     **Next:** the K9 check above, then the 53 direct BLOCK_ROLL stops.
 
 ## R7 — Unit tests
