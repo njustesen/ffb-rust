@@ -3595,7 +3595,21 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       re-declaration, not the gaze alone.
     - The rest are groups of 4 or fewer.
 
-    **Next:** sub-class the 64 direct PUSHBACK stops (mostly K8?) and the 53 direct BLOCK_ROLL.
+    **The 64 direct PUSHBACK stops:** K8 37 and K3 4. **11 are a new class, candidate K9: an
+    automatic chain push into a Stand Firm player without a tackle zone.**
+    - In 1964649 (replay file 1252-1254) the blitz pushes 17810980. The replay server shows the
+      squares with West (14,4) already `selected+locked`, sends no client command, and pushes
+      into 18436755 at (14,4). That player has Stand Firm but no tackle zone, so the replay
+      reports `skillUse Stand Firm used=false noTackleZone` and pushes him on to (13,5).
+    - Java 3.2.0 waits for the coach. The follower can't see which square was chosen, because it
+      drops every PushbackSquare change from the comparison. It chose North (15,3), into
+      18482102, and stopped at the next sync.
+    - Stops: 1964649, 1963766, 1965047, 1966010, 1964601, 1964911, 1965157, 1964246, 1964110,
+      1964344, 1964012.
+    - Open: whether Java 3.2.0 (UtilServerPushback square choice) can reach the same result if the
+      follower sends (14,4). Try FFB_FOLLOW forcing that candidate on 1964649 before naming K9.
+
+    **Next:** the K9 check above, then the 53 direct BLOCK_ROLL stops.
 
 ## R7 — Unit tests
 
