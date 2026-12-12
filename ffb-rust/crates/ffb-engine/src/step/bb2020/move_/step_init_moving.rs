@@ -319,6 +319,17 @@ impl Step for StepInitMoving {
 
             // (Java bb2020 has no PUNT arm in CLIENT_ACTING_PLAYER: the punt is BB2025's.)
 
+            // Java bb2020 :215-225 CLIENT_THROW_TEAM_MATE during a TTM / KTM move: THROWN_PLAYER_ID,
+            // dispatch THROW_TEAM_MATE (KICK_TEAM_MATE when kicked) -- FUMBBL bb2020 1965515.
+            Action::ThrowTeamMateCommand { thrown_player_id, kicked, .. }
+                if matches!(player_action,
+                    Some(PlayerAction::ThrowTeamMateMove) | Some(PlayerAction::KickTeamMateMove)) =>
+            {
+                let ttm_action = if *kicked { PlayerAction::KickTeamMate } else { PlayerAction::ThrowTeamMate };
+                return self.dispatch_player_action(ttm_action)
+                    .publish(StepParameter::ThrownPlayerId(thrown_player_id.clone()));
+            }
+
             // Java: CLIENT_GAZE → fGazeVictimId = victimId, EXECUTE_STEP
             Action::HypnoticGaze { target_id } => {
                 self.gaze_victim_id = Some(target_id.clone());
@@ -378,6 +389,17 @@ impl Step for StepInitMoving {
                     if let Some(pa) = game.acting_player.player_action {
                         crate::step::util_server_steps::change_player_action(game, &pid, pa, true);
                     }
+                }
+                return self.execute_step(game, rng);
+            }
+
+            // Java bb2020 :233-247 CLIENT_ACTING_PLAYER as the GUI sends it (the Leap toggle
+            // mid-move, FUMBBL 1965058): changePlayerAction with the command's action and jumping
+            // flag; PUTRID_REGURGITATION_BLITZ drops the target selection; EXECUTE_STEP.
+            Action::ChangePlayerAction { player_id, player_action: new_action, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *new_action, *jumping);
+                if game.acting_player.player_action == Some(PlayerAction::PutridRegurgitationBlitz) {
+                    game.field_model.target_selection_state = None;
                 }
                 return self.execute_step(game, rng);
             }
@@ -1046,6 +1068,32 @@ mod tests {
         assert_eq!(first_square(&out), Some(FieldCoordinate::new(4, 5)), "a held stack is kept");
     }
 
+    /// Java bb2020 StepInitMoving :233-247: CLIENT_ACTING_PLAYER with a player id runs
+    /// changePlayerAction with the command's action and jumping flag (PUTRID_REGURGITATION_BLITZ
+    /// also drops the target selection), without one it ends the action; then EXECUTE_STEP. The
+    /// GUI's Leap toggle mid-move is this command (FUMBBL bb2020 replay 1965058 cmd 501).
+    #[test]
+    fn an_acting_player_command_changes_the_action_and_its_jumping_flag() {
+        let (mut game, pid) = rooted_mover(PlayerAction::Move, true);
+        game.field_model.set_player_state(&pid,
+            ffb_model::enums::PlayerState::new(ffb_model::enums::PS_MOVING).change_active(true));
+        let mut step = StepInitMoving::new("end".into());
+        step.handle_command(&Action::ChangePlayerAction {
+            player_id: pid.clone(), player_action: PlayerAction::Move, jumping: true,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(game.acting_player.jumping, "the command's jumping flag is taken");
+
+        let (mut game, pid) = rooted_mover(PlayerAction::BlitzMove, true);
+        game.field_model.target_selection_state =
+            Some(ffb_model::model::target_selection_state::TargetSelectionState::new("away_01"));
+        let mut step = StepInitMoving::new("end".into());
+        step.handle_command(&Action::ChangePlayerAction {
+            player_id: pid, player_action: PlayerAction::PutridRegurgitationBlitz, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::PutridRegurgitationBlitz));
+        assert!(game.field_model.target_selection_state.is_none());
+    }
+
     #[test]
     fn handle_command_end_turn_goes_to_label() {
         let mut game = make_game();
@@ -1094,6 +1142,29 @@ mod tests {
         assert_eq!(out.action, StepAction::GotoLabel);
         let has_dispatch = out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Foul))));
         assert!(has_dispatch, "should publish DispatchPlayerAction(Foul)");
+    }
+
+    /// Java bb2020 StepInitMoving :215-225: CLIENT_THROW_TEAM_MATE during THROW_TEAM_MATE_MOVE /
+    /// KICK_TEAM_MATE_MOVE publishes THROWN_PLAYER_ID and dispatches THROW_TEAM_MATE (KICK_ when
+    /// kicked); in any other action it is not taken (FUMBBL bb2020 replay 1965515 cmd 359).
+    #[test]
+    fn handle_command_throw_team_mate_on_ttm_move_dispatches_ttm() {
+        let ttm = crate::action::Action::ThrowTeamMateCommand {
+            thrown_player_id: Some("thrown".into()), target_coordinate: None, kicked: false,
+        };
+        let mut game = make_game();
+        game.acting_player.player_action = Some(PlayerAction::ThrowTeamMateMove);
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(&ttm, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::ThrowTeamMate)))), "{out:?}");
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerId(Some(t)) if t == "thrown")));
+
+        let mut game = make_game();
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(&ttm, &mut game, &mut GameRng::new(0));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(_)))), "{out:?}");
     }
 
     #[test]

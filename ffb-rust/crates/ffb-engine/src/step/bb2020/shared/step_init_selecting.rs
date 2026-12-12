@@ -463,6 +463,26 @@ impl StepInitSelecting {
             Action::DeclarePlayer { player_id, player_action, jumping } => {
                 return self.declare_player(player_id, *player_action, *jumping, game, rng);
             }
+            // Java CLIENT_FOUL (:200-209): from the acting player, with the foul unused or
+            // allowsAdditionalFoul -- FOUL_DEFENDER_ID + USING_CHAINSAW, changePlayerAction(FOUL),
+            // dispatch FOUL (FUMBBL bb2020 1964464).
+            Action::Foul { target_id } | Action::FoulWithChainsaw { target_id } => {
+                let chainsaw = matches!(action, Action::FoulWithChainsaw { .. });
+                let Some(pid) = game.acting_player.player_id.clone() else {
+                    return self.skip_inactive_selection(game);
+                };
+                let foul_used = if game.home_playing { game.turn_data_home.foul_used } else { game.turn_data_away.foul_used };
+                let additional = game.player(&pid)
+                    .map_or(false, |p| p.has_skill_property(NamedProperties::ALLOWS_ADDITIONAL_FOUL));
+                if foul_used && !additional {
+                    return self.skip_inactive_selection(game);
+                }
+                util_server_steps::change_player_action(game, &pid, PlayerAction::Foul, false);
+                self.dispatch_player_action = Some(PlayerAction::Foul);
+                return self.execute_step(game, rng)
+                    .publish(StepParameter::FoulDefenderId(target_id.clone()))
+                    .publish(StepParameter::UsingChainsaw(chainsaw));
+            }
             // Java CLIENT_GAZE (:228-235): publish GAZE_VICTIM_ID, changePlayerAction(GAZE),
             // dispatch GAZE. The victim rides on game.defender_id into execute_step's GAZE_VICTIM_ID
             // (the route the folded declarations take).
@@ -2324,6 +2344,37 @@ mod tests {
         }, &mut game, &mut GameRng::new(0));
         assert!(game.acting_player.standing_up);
         assert_eq!(out.action, StepAction::GotoLabel, "{:?}", out.published);
+    }
+
+    /// Java bb2020 StepInitSelecting :200-209: CLIENT_FOUL from the acting player (foul unused)
+    /// publishes FOUL_DEFENDER_ID + USING_CHAINSAW, changes the action to FOUL and dispatches it.
+    /// The Rust bb2020 step had no arm, so a GUI coach's FOUL_MOVE + CLIENT_FOUL pair never fouled
+    /// (FUMBBL bb2020 replay 1964464 cmd 246).
+    #[test]
+    fn a_parked_foul_move_takes_the_foul_command() {
+        let declared = |foul_used: bool| {
+            let mut game = make_game();
+            game.rules = Rules::Bb2020;
+            game.field_model.set_player_coordinate("p1", ffb_model::types::FieldCoordinate::new(5, 5));
+            game.turn_data_home.foul_used = foul_used;
+            let mut step = StepInitSelecting::new("end_label".into());
+            let out = step.handle_command(&Action::DeclarePlayer {
+                player_id: "p1".into(), player_action: PlayerAction::FoulMove, jumping: false,
+            }, &mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::Continue, "{out:?}");
+            (game, step)
+        };
+        let (mut game, mut step) = declared(false);
+        let out = step.handle_command(&Action::Foul { target_id: "def".into() }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Foul)))), "{:?}", out);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::FoulDefenderId(d) if d == "def")));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Foul));
+        // A used foul without allowsAdditionalFoul: the command is not taken.
+        let (mut game, mut step) = declared(true);
+        let out = step.handle_command(&Action::Foul { target_id: "def".into() }, &mut game, &mut GameRng::new(0));
+        assert!(!out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Foul)))), "{:?}", out.published);
     }
 
     /// Java bb2020 StepInitSelecting, the gaze's second pass: StepSelectGazeTargetEnd sets GAZE_MOVE
