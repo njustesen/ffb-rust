@@ -59,6 +59,8 @@ final class ReplayFollow {
     GameState gameState;
     Attempt real;
     java.io.File outDir;
+    /** The partial picks (R6.1g): "n=<tape n> sync=<replay sync> left=<items> <candidate>". */
+    final StringBuilder partialLines = new StringBuilder();
     int decisions;
     /** The home team's id: a Cheering Fans report names re-rolling teams by id (dice()). */
     String homeTeamId;
@@ -167,6 +169,12 @@ final class ReplayFollow {
         end.add("end", true);
         end.add("hash", hash);
         end.add("dice", dice);
+        try {
+            java.nio.file.Files.write(new java.io.File(outDir, "partials.txt").toPath(),
+                partialLines.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException e) {
+            // a debugging aid only
+        }
         StringBuilder sb = new StringBuilder();
         tapeCommands.forEach(l -> sb.append(l).append('\n'));
         sb.append(end).append('\n');
@@ -1024,6 +1032,7 @@ final class ReplayFollow {
             // Third round: a command whose syncs are part of the replay's (the rest is the next
             // command's); the candidate leaving the least.
             boolean partial = false;
+            int partialLeast = -1;
             // FFB_FOLLOW_NO_PARTIAL_AT=<decision n> (the tape command n while the tape runs): no
             // partial pick there, so the follower stops at that decision and dumps its misses (a
             // debugging aid).
@@ -1044,6 +1053,7 @@ final class ReplayFollow {
                             least = left;
                             pick = c;
                             partial = true;
+                            partialLeast = left;
                         }
                     }
                 }
@@ -1054,6 +1064,12 @@ final class ReplayFollow {
                     + " || retried " + retryLog;
             }
             retryLog.setLength(0);
+            // A partial pick leaves replay items for the next commands to carry; the first one
+            // is where a later carried-in stop began (R6.1g). partials.txt: one line per pick.
+            if (partial) {
+                partialLines.append("n=").append(tapeCommands.size()).append(" sync=").append(real.r)
+                    .append(" left=").append(partialLeast).append(' ').append(pick.label).append('\n');
+            }
             int before = real.r;
             Attempt next = new Attempt(real);
             next.allowPartial = partial;
