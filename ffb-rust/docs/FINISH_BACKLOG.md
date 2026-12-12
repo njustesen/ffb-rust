@@ -30,6 +30,18 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 ~16:30 (R6.1 BB2025 c09..c11):** c09 186/193, c10 185/188, c11 82/84 on the old
+build; on `94c3dc3d9` only 1965609, 1965676 and 1965764 stayed red, and `c17470ebe` takes all three
+to the end:
+- Stunty is read from the injury modifiers as in Java RollMechanic (×3 editions), and Bitten uses
+  the edition mechanic. A bitten Stunty player rolls the normal table.
+- Shadowing redraws the dice decorations (×3).
+- A bb2025 GUI declaration keeps `game.defenderId`.
+
+Gates were 5/5 on 13 cells. **Next:** tally the full re-run of c01..c11 + bb2020_39 on the
+`c17470ebe` release `tape_replay` (job started ~16:30, pinned, 8 workers), fix any red, then the
+bb2020 seven and the follower stops.
+
 **Update 2026-12-12 ~15:15 (R6.1 BB2025 c03..c08):** `rust_tapes_many.py` (job started on
 `95eb48376`) gave c02 200/200, c03 196/200, c04 197/200, c05 199/200, c06 195/200, c07 176/177,
 c08 198/200. Every one of those 17 reds replays to the end on the head (debug tape_replay):
