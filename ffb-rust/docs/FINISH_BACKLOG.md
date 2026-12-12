@@ -30,6 +30,18 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 ~15:15 (R6.1 BB2025 c03..c08):** `rust_tapes_many.py` (job started on
+`95eb48376`) gave c02 200/200, c03 196/200, c04 197/200, c05 199/200, c06 195/200, c07 176/177,
+c08 198/200. Every one of those 17 reds replays to the end on the head (debug tape_replay):
+`c8ed14cb6` (touchback out-of-bounds; EndFeeding clears the acting player; REMOVE_CONFUSION
+publishes no dispatch and owes no Blood Lust move-stack discard; Really Stupid good conditions not
+for the TTM/KTM _MOVE forms, ×3 editions; DropFallingPlayers' changeRooted(false) local only) and
+`904e78127` (GUI KICK_EM_BLOCK / STAB park; a failed leap asks when only the after-roll skill is
+there). The rest went green on earlier commits. Tools: `tape_diff.py` takes `TAPE_EXE=` (use the
+debug exe while a job holds the release one); a "before the end" red is diffed with `n = last+1`;
+a tape line's `hash` is the state BEFORE that command. **Next:** tally c09..c11 when the job ends,
+re-run all chunks on a fresh release `tape_replay`, then the bb2020 seven and the follower stops.
+
 **Update 2026-12-12 ~12:40 (R6.1 BB2025 chunk reds):** today's fixes, each with a Java-derived
 test and a 5-seed gate: regeneration refreshes the state-dependent properties (`670a5275d`);
 Niggling counted from NI lasting injuries + the edition's InjuryModifierFactory (`9fbff8bfe`,
