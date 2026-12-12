@@ -764,6 +764,24 @@ final class ReplayFollow {
                     }
                 }
             }
+            // An injury roll takes the injured player's report first (injuredPlayer).
+            if (eligible.size() > 1 && gs != null
+                && ("rollArmour".equals(method) || "rollInjury".equals(method) || "rollCasualty".equals(method))) {
+                String injured = injuredPlayer(gs.getGame());
+                if (injured != null) {
+                    List<Integer> own = new ArrayList<>();
+                    for (int e : eligible) {
+                        Object[] d = dice.get(e / 1000).get(e % 1000);
+                        if (d.length > 3 && injured.equals(d[3])) {
+                            own.add(e);
+                        }
+                    }
+                    if (!own.isEmpty()) {
+                        eligible.removeAll(own);
+                        eligible.addAll(0, own);
+                    }
+                }
+            }
             // An armour roll a successful Steady Footing will discard before the next armour value
             // the replay shows: the replay never reports it (StepSteadyFooting :97, :264-266).
             if ("rollArmour".equals(method)) {
@@ -802,6 +820,20 @@ final class ReplayFollow {
             lastPos = k * 1000 + i;
             int v = (Integer) dice.get(k).get(i)[1];
             log.add(method + " d" + sides + "=" + v + " @" + k + "." + dice.get(k).get(i)[0]);
+            if (System.getenv("FFB_FOLLOW_DICE_TRACE") != null) {
+                // Debugging aid: each die dealt and the server frames that asked for it.
+                StringBuilder asker = new StringBuilder();
+                int frames = 0;
+                for (StackTraceElement e : new Throwable().getStackTrace()) {
+                    if (e.getClassName().startsWith("com.fumbbl.ffb.server") && !e.getClassName().contains("DiceRoller")
+                            && frames++ < 6) {
+                        asker.append(e.getClassName().substring(e.getClassName().lastIndexOf('.') + 1))
+                            .append(':').append(e.getLineNumber()).append(' ');
+                    }
+                }
+                System.err.println("DICE r=" + r + " " + method + " d" + sides + "=" + v + " @" + k + "."
+                    + dice.get(k).get(i)[0] + " by " + asker.toString().trim());
+            }
             if (record) {
                 tapeDice.append(sides).append(' ').append(v).append('\n');
                 diceServed++;
@@ -3741,10 +3773,48 @@ final class ReplayFollow {
                     }
                     continue;
                 }
+                int start = out.size();
                 walk(report, out, "r" + out.size());
+                if ("injury".equals(reportId) && report.get("defenderId") != null && report.get("defenderId").isString()) {
+                    // Tagged with the injured player (see injuredPlayer): Java rolls an injury
+                    // when the player drops and reports it later, at the apothecary step.
+                    String injured = report.getString("defenderId", null);
+                    for (int i = start; i < out.size(); i++) {
+                        Object[] d = out.get(i);
+                        out.set(i, new Object[]{d[0], d[1], d[2], injured});
+                    }
+                }
             }
         }
         return out;
+    }
+
+    /**
+     * The player a StepDropFallingPlayers injury roll is for, from the asking frame (bb2025
+     * StepDropFallingPlayers: :156 the defender, :192 / :202 the acting player); null otherwise.
+     * Java rolls the injury when the player drops and reports it at the apothecary step, where a
+     * multiple block lists the defending team first (MultiBlock :40-41). So the attacker's roll in
+     * one target's block comes before the other target's in time but after it in the reports
+     * (1965521 follower syncs 66 and 71: the attacker took the target's 6,6 / 1,6).
+     */
+    static String injuredPlayer(Game game) {
+        if (game == null || game.getActingPlayer() == null) {
+            return null;
+        }
+        for (StackTraceElement e : new Throwable().getStackTrace()) {
+            if (e.getClassName().equals("com.fumbbl.ffb.server.step.bb2025.shared.StepDropFallingPlayers")) {
+                switch (e.getLineNumber()) {
+                    case 156:
+                        return game.getDefenderId();
+                    case 192:
+                    case 202:
+                        return game.getActingPlayer().getPlayerId();
+                    default:
+                        return null;
+                }
+            }
+        }
+        return null;
     }
 
     /** (field, value, group): the group is the report and field path, one multi-die roll. */
