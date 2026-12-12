@@ -30,6 +30,12 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 06:10 (R6.1f):** follower drift **D13**: the order of a dialog's
+reRollProperties (this engine adds TRR before MASCOT, bb2025 StepBlockRoll :333-345; the newer
+server lists MASCOT first) -- compared sorted, both sides, in withoutBrilliantCoaching.
+1966075 83 -> 2285 (tapes OK). 1964527 (file 106-109) and 1965904 (file 107-110) = **K1**
+(Java's blitz move rolls Foul Appearance, the replay does not).
+
 **Update 2026-12-12 05:45 (R6.1f):** follow60 **44/60 to the final whistle** (39 at 03:00).
 Follower: CLIENT_CONFIRM for DialogConfirmEndAction (StepInitSelecting :103-106/:149-154) ->
 **1963807 to the whistle** (Java + Rust tapes OK); 1964352 to the whistle (Trickster). The
@@ -3327,7 +3333,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     at the block. Seen in 1963805 (sync 2470 / 2478, stops at 68%), 1963744 (sync 175 / 184,
     5%) and 1964702 (sync 653-656: Java's 3-square blitz move adds a foulAppearanceRoll the
     replay lacks; 24%), 1964574 (sync 785, after the end-of-drive dice mapping moved it from
-    604: Java's blitz adds foulAppearanceRoll 4 the replay lacks; 26%); a blitz that blocks without moving matches (1963744 sync 368). No follower answer
+    604: Java's blitz adds foulAppearanceRoll 4 the replay lacks; 26%), 1964527 (file 106-109,
+    foulAppearanceRoll 5; 4%), 1965904 (file 107-110, foulAppearanceRoll 6; 4%); a blitz that blocks without moving matches (1963744 sync 368). No follower answer
     reaches past it.
     **Known limit K2 (server version, Java is the truth):** Projectile Vomit in a blitz. This
     engine's bb2025 StepEndBlocking :388 lets a blitzer move on after his block unless he used

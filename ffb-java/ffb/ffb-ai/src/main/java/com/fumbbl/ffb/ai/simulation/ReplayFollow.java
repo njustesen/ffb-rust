@@ -3187,17 +3187,29 @@ final class ReplayFollow {
         if (props == null || !props.isArray()) {
             return mc;
         }
-        JsonArray kept = new JsonArray();
+        // Known drift D13: the order of reRollProperties. This engine adds TRR before MASCOT
+        // (bb2025 StepBlockRoll :333-345); the newer FUMBBL server lists MASCOT first (1966075
+        // sync 85: [MASCOT, TRR]). The dialog offers a set either way, so the list is compared
+        // sorted, on both sides.
+        List<String> names = new ArrayList<>();
+        List<String> original = new ArrayList<>();
         boolean dropped = false;
         for (JsonValue p : props.asArray()) {
-            if (p.isString() && "BRILLIANT_COACHING".equals(p.asString())) {
+            String name = p.isString() ? p.asString() : p.toString();
+            original.add(name);
+            if ("BRILLIANT_COACHING".equals(name)) {
                 dropped = true;
             } else {
-                kept.add(p);
+                names.add(name);
             }
         }
-        if (!dropped) {
+        java.util.Collections.sort(names);
+        if (!dropped && names.equals(original)) {
             return mc;
+        }
+        JsonArray kept = new JsonArray();
+        for (String name : names) {
+            kept.add(name);
         }
         JsonObject newValue = JsonValue.readFrom(value.toString()).asObject();
         newValue.set("reRollProperties", kept);
