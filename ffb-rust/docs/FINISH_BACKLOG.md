@@ -30,6 +30,16 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 03:00 (R6.1f):** harness `a1eccdb85` (timeout enforcement, D12 net move
+squares, shadow check, K4/K5) -> follow60 **39/60 to the final whistle** (36 before; 1963936 and
+1964229 were the D12 touchdown drift too), tapes Java 60/60 Rust 60/60; follow40 41,511 down 0.
+bb2025 `can_raise_dead` now compares `strength_with_modifiers` (Java InjuryMechanic :51-55;
+bb2020 :45-49 stays base); test red first, ws + smoke 15/15. Open stops (21): K-classified
+1963680 (K5), 1963846 (K4), 1965989 (K2); unclassified 1963724 1963807 1964011 1964352 1964394
+1964479 1964527 1964574 1964620 1964885 1965136 1965299 1965769 1965813 1965904 1966075
+1966117 1966155. Tool: `FFB_FOLLOW_NO_PARTIAL_AT=sync:<r>` stops at a sync and dumps every
+candidate's miss -- it found 1963680's cause at once; use it first.
+
 **Update 2026-12-12 01:45 (R6.1f):** Kick + Swarming follower committed (`d6b7b94bf`, follow40
 41,511 down 0, Java 40/40 Rust 40/40); follow60 re-run: **36/60 to the final whistle**, Java
 60/60 tapes, Rust 58/60. Both Rust reds were engine bugs, now fixed: (1) a GUI

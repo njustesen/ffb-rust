@@ -58,7 +58,8 @@ impl InjuryMechanicTrait for InjuryMechanic {
     ) -> bool {
         team.special_rules.iter().any(|r| r == SpecialRule::MASTERS_OF_UNDEATH.get_rule_name())
             && team_result.raised_dead == 0
-            && dead_player.strength <= 4
+            // Java :53 `deadPlayer.getStrengthWithModifiers() <= 4`
+            && dead_player.strength_with_modifiers() <= 4
             && !dead_player.has_skill_property(NamedProperties::PREVENT_RAISE_FROM_DEAD)
     }
 
@@ -154,6 +155,20 @@ mod tests {
 
     fn bare_player() -> Player {
         Player::default()
+    }
+
+    /// Java bb2025 InjuryMechanic.canRaiseDead :51-55 compares `getStrengthWithModifiers()` (base
+    /// strength plus the temporary stat modifiers), where bb2020 :45-49 compares `getStrength()`.
+    #[test]
+    fn can_raise_dead_compares_the_strength_with_modifiers() {
+        let m = InjuryMechanic::new();
+        let team = empty_team(vec![SpecialRule::MASTERS_OF_UNDEATH.get_rule_name().to_string()]);
+        let mut dead = bare_player();
+        dead.strength = 5;
+        assert!(!m.can_raise_dead(&team, &empty_team_result(), &dead));
+        dead.add_temporary_stat_mod_limited("test", ffb_model::model::player::STAT_ST, -1, (1, 8));
+        assert_eq!(dead.strength_with_modifiers(), 4);
+        assert!(m.can_raise_dead(&team, &empty_team_result(), &dead));
     }
 
     /// Java bb2025 InjuryMechanic.raisePositions :68-73 reads `team.getRoster().getPositions()`:
