@@ -3629,9 +3629,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     - 8 are a hidden armour die (InjuryTypeBlock:83) and 7 are c10/c11 stops where Java puts up a
       dialog the replay does not. Neither is traced yet.
 
-    **Next:** trace one Leader stop back to where the two leader states split (Java
-    `leaderState` against the replay's Leader report history) and decide follower or K5. Then
-    the 8 hidden armour dice.
+    **Known limit K10 (server version, Java is the truth): a Team Captain roll saves a Leader
+    re-roll.**
+    - Java 3.2.0 bb2025 `RollMechanic.useTeamReRoll` (:432-448) rolls Team Captain first, then
+      sets `leaderState = USED` whether or not the re-roll was saved.
+    - The newer server keeps the Leader re-roll and spends it again later in the half.
+    - 1964084: Leader with Team Captain 6 at file 2527, then Leader again at file 2944, where
+      Java has only the team re-roll and reports "Team ReRoll".
+    - Confirmed in 10 of the 11 Leader stops (`D:/ffb_scratch/leader_saved.py`): 1964084,
+      1965255, 1964006, 1963820, 1964878, 1966080, 1964076, 1964668, 1964220, 1964919.
+      1966098 has no saved Leader re-roll and is still open.
+
+    **Next:** 1966098 (the Leader stop without a save), then the 8 hidden armour dice.
 
 ## R7 — Unit tests
 
