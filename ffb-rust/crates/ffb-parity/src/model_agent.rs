@@ -854,7 +854,8 @@ impl ModelAgent {
                 let t = Self::player_at(game, &r).filter(|t| candidates.contains(t))?;
                 Some(Action::SelectPlayer { player_id: t })
             }
-            AgentPrompt::Move { player_id, .. } => self.moving(gs, player_id),
+            AgentPrompt::Move { player_id, .. } => ffb_engine::agent::bb2020_gaze_second_pass(&gs.game)
+                .or_else(|| self.moving(gs, player_id)),
             AgentPrompt::BlockChoice { attacker_id, defender_id, dice, own_choice, .. } => {
                 let att_home = game.team_home.has_player(attacker_id);
                 let home = if *own_choice { att_home } else { !att_home };

@@ -112,6 +112,19 @@ pub(crate) fn secure_the_ball_path(game: &ffb_model::model::game::Game, player_i
     random_agent::secure_the_ball_path(game, player_id)
 }
 
+/// ParityRunner.sendGazeAction :3975-3984, the bb2020 gaze's second pass: with the acting player
+/// back on GAZE_MOVE and a SELECTED target selection, the client sends CLIENT_GAZE naming the
+/// selected target, with no draw. bb2020 StepInitSelecting waits for it at a move prompt; every
+/// agent answers that prompt with this before its own move logic.
+pub fn bb2020_gaze_second_pass(game: &ffb_model::model::game::Game) -> Option<Action> {
+    use ffb_model::enums::{PlayerAction, Rules};
+    if game.rules != Rules::Bb2020 || game.acting_player.player_action != Some(PlayerAction::GazeMove) {
+        return None;
+    }
+    let tss = game.field_model.target_selection_state.as_ref().filter(|t| t.is_selected())?;
+    tss.get_selected_player_id().cloned().map(|target_id| Action::HypnoticGaze { target_id })
+}
+
 pub fn kickoff_blitz_open(game: &ffb_model::model::game::Game) -> bool {
     crate::agent::heuristic_agent::coverage_bias() > 0.0
         && game.turn_mode == ffb_model::enums::TurnMode::Blitz
@@ -185,6 +198,28 @@ mod filter_stale_actions_tests {
         let mut g = Game::new(test_team("home", 0), test_team("away", 0), rules);
         g.home_playing = true;
         g
+    }
+
+    /// ParityRunner.sendGazeAction :3975-3984: bb2020 only, GAZE_MOVE with a SELECTED target ->
+    /// CLIENT_GAZE on it; anything else is left to the agent's own move logic.
+    #[test]
+    fn the_bb2020_gaze_second_pass_names_the_selected_target() {
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        let mut g = game(Rules::Bb2020);
+        g.acting_player.player_action = Some(PlayerAction::GazeMove);
+        g.field_model.target_selection_state = Some(TargetSelectionState::new("v"));
+        assert!(super::bb2020_gaze_second_pass(&g).is_none(), "not yet selected");
+        g.field_model.target_selection_state.as_mut().unwrap().select();
+        assert!(matches!(super::bb2020_gaze_second_pass(&g),
+            Some(crate::action::Action::HypnoticGaze { ref target_id }) if target_id == "v"));
+        g.acting_player.player_action = Some(PlayerAction::Move);
+        assert!(super::bb2020_gaze_second_pass(&g).is_none());
+        let mut g25 = game(Rules::Bb2025);
+        g25.acting_player.player_action = Some(PlayerAction::GazeMove);
+        let mut t = TargetSelectionState::new("v");
+        t.select();
+        g25.field_model.target_selection_state = Some(t);
+        assert!(super::bb2020_gaze_second_pass(&g25).is_none());
     }
 
     /// ITER22 regression. The heuristic scored the engine's live action list RAW while Java ran

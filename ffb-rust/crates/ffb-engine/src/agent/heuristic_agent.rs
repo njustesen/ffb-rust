@@ -4310,6 +4310,11 @@ impl HeuristicAgent {
         // Lust sends the Block sequence to END_BLOCKING, which turns the blitzer back to BLITZ_MOVE
         // and pushes a Move sequence, bb2016 StepEndBlocking.java:157-164), the next move prompt
         // replays the unfired plan and blocks then (vampire bb2016 seed 4 i=11).
+        if matches!(prompt, AgentPrompt::Move { .. }) {
+            if let Some(gaze) = crate::agent::bb2020_gaze_second_pass(g) {
+                return gaze;
+            }
+        }
         if std::mem::take(&mut self.bb2016_blitz_phase2) {
             if let AgentPrompt::Move { ref player_id, .. } = prompt {
                 let victim = self.plan.as_ref().filter(|pl| &pl.player == player_id).and_then(|pl| match &pl.kind {

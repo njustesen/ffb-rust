@@ -930,6 +930,9 @@ impl Agent for RandomAgent {
                 if std::env::var("FFB_TRACE").is_ok() {
                     eprintln!("RUST_SMA pid={} N={}", player_id, squares.len());
                 }
+                if let Some(gaze) = crate::agent::bb2020_gaze_second_pass(&gs.game) {
+                    return gaze;
+                }
                 // Pass-block window (On The Ball): Java's engine flow never re-presents
                 // INIT_SELECTING phase 2 for the window mover, so ParityRunner's INIT_MOVING
                 // handler deselects immediately — the mover activates but never moves and no

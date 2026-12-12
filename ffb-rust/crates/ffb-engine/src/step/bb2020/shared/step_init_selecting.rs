@@ -345,19 +345,19 @@ impl StepInitSelecting {
             || game.acting_player.has_triggered_effect
             || game.acting_player.forgone;
         // bb2020 post-GAZE_SELECT continuation (BACKLOG §K). StepSelectGazeTargetEnd sets the
-        // action back to GAZE_MOVE and pushes the Select sequence; the client then sends
-        // CLIENT_GAZE on the selected target (ParityRunner.sendGazeAction's bb2020 arm, no draw),
-        // whose `StepInitSelecting:228` arm publishes GAZE_VICTIM_ID, changes the action to GAZE
-        // and dispatches it -- no USE_ALTERNATE_LABEL, unlike the blitz's CLIENT_BLOCK.
-        if game.acting_player.player_action == Some(PlayerAction::GazeMove) {
-            let selected = game.field_model.target_selection_state.as_ref()
-                .filter(|t| t.is_selected())
-                .and_then(|t| t.get_selected_player_id().cloned());
-            if let (Some(victim), Some(pid)) = (selected, game.acting_player.player_id.clone()) {
-                util_server_steps::change_player_action(game, &pid, PlayerAction::Gaze, false);
-                game.defender_id = Some(victim);
-                self.dispatch_player_action = Some(PlayerAction::Gaze);
-                return self.execute_step(game, _rng);
+        // action back to GAZE_MOVE and pushes the Select sequence. Java's :113 needs
+        // `targetSelectionState == null`, so this step WAITS for the coach: a CLIENT_MOVE first, or
+        // CLIENT_GAZE on the selected target (the `Action::HypnoticGaze` arm, :228-235). The agents
+        // see the wait as a move prompt, like the blitz's, and answer it with CLIENT_GAZE
+        // (ParityRunner.sendGazeAction's bb2020 arm, no draw; `agent::bb2020_gaze_second_pass`).
+        // Rust used to send that command itself, so a coach who moved first was gazed at once
+        // (FUMBBL bb2020 replay 1964816 cmd 142).
+        if game.acting_player.player_action == Some(PlayerAction::GazeMove)
+            && game.field_model.target_selection_state.as_ref().is_some_and(|t| t.is_selected())
+        {
+            if let Some(player_id) = game.acting_player.player_id.clone() {
+                let squares = crate::legal_actions::legal_move_targets(game, &player_id);
+                return StepOutcome::cont().with_prompt(AgentPrompt::Move { player_id, squares });
             }
         }
 
@@ -460,6 +460,18 @@ impl StepInitSelecting {
             }
             Action::DeclarePlayer { player_id, player_action, jumping } => {
                 return self.declare_player(player_id, *player_action, *jumping, game, rng);
+            }
+            // Java CLIENT_GAZE (:228-235): publish GAZE_VICTIM_ID, changePlayerAction(GAZE),
+            // dispatch GAZE. The victim rides on game.defender_id into execute_step's GAZE_VICTIM_ID
+            // (the route the folded declarations take).
+            Action::HypnoticGaze { target_id } => {
+                let Some(pid) = game.acting_player.player_id.clone() else {
+                    return self.skip_inactive_selection(game);
+                };
+                util_server_steps::change_player_action(game, &pid, PlayerAction::Gaze, false);
+                game.defender_id = Some(target_id.clone());
+                self.dispatch_player_action = Some(PlayerAction::Gaze);
+                return self.execute_step(game, rng);
             }
             // Java CLIENT_THROW_TEAM_MATE (:271-292) for a parked THROW_TEAM_MATE_MOVE: unless the
             // turn's pass is used (a kick may still go; bb2025 tests isTtmUsed), publish the
@@ -632,7 +644,11 @@ impl StepInitSelecting {
                 //     fDispatchPlayerAction = GAZE_SELECT; changeActingPlayer(pid, GAZE_MOVE, ..);
                 //     forceGotoOnDispatch = true; }   // then the shared CLIENT_ACTING_PLAYER tail
                 // The victim is asked later, by StepSelectGazeTarget (AgentPrompt::GazeTarget).
-                if *player_action == PlayerActionChoice::HypnoticGaze && game.field_model.target_selection_state.is_none() {
+                // The GUI sends GAZE_MOVE itself (`GazeMove`); the agents declare `HypnoticGaze`
+                // (FUMBBL bb2020 replay 1964816 cmd 137).
+                if matches!(*player_action, PlayerActionChoice::HypnoticGaze | PlayerActionChoice::GazeMove)
+                    && game.field_model.target_selection_state.is_none()
+                {
                     game.original_bombardier = None;
                     util_server_steps::change_player_action(game, player_id, PlayerAction::GazeMove, false);
                     game.defender_id = None;
@@ -1450,7 +1466,10 @@ impl StepInitSelecting {
                 // NEXT_STEP (`:481`), so the Select sequence's activation block runs before
                 // StepEndSelecting ends the activation. Only `PlayerActionChoice::RemoveConfusion`
                 // dispatches it.
-                let mut outcome = if (standing_up && dispatch != PlayerAction::BlitzSelect)
+                // GAZE_SELECT likewise: Java :113 sets forceGotoOnDispatch, so :431 gotos for a
+                // prone gazer too (FUMBBL bb2020 replay 1964816 cmd 137).
+                let mut outcome = if (standing_up
+                        && !matches!(dispatch, PlayerAction::BlitzSelect | PlayerAction::GazeSelect))
                     || dispatch == PlayerAction::RemoveConfusion
                 {
                     StepOutcome::next()
@@ -2267,6 +2286,70 @@ mod tests {
             &mut GameRng::new(0));
         assert!(out.published.iter().any(|p|
             matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Block)))));
+    }
+
+    /// Java bb2020 StepInitSelecting.java:113-116: CLIENT_ACTING_PLAYER(GAZE_MOVE) with no target
+    /// selection dispatches GAZE_SELECT with forceGotoOnDispatch, the action staying GAZE_MOVE.
+    /// The GUI sends GAZE_MOVE (`PlayerActionChoice::GazeMove`); only the agents' HypnoticGaze
+    /// took that route (FUMBBL bb2020 replay 1964816 cmd 137).
+    #[test]
+    fn a_gui_gaze_move_opens_the_gaze_target_selection() {
+        let mut game = gored_second_pass(4);
+        game.field_model.target_selection_state = None;
+        game.defender_id = None;
+        game.acting_player = Default::default();
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::ActivatePlayer {
+            player_id: "atk".into(), player_action: PlayerActionChoice::GazeMove, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::GazeSelect)))), "{:?}", out.published);
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::GazeMove));
+
+        // Java :431-438: standing up goes NEXT_STEP only without forceGotoOnDispatch, which :113
+        // sets - a prone gazer still reaches StepSelectGazeTarget first (1964816 cmd 137: Rust
+        // ran the Select sequence's activation block and rolled Blood Lust before the target).
+        let mut game = gored_second_pass(4);
+        game.field_model.target_selection_state = None;
+        game.defender_id = None;
+        game.acting_player = Default::default();
+        game.field_model.set_player_state("atk",
+            ffb_model::enums::PlayerState::new(ffb_model::enums::PS_PRONE).change_active(true));
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::ActivatePlayer {
+            player_id: "atk".into(), player_action: PlayerActionChoice::GazeMove, block_defender_id: None,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(game.acting_player.standing_up);
+        assert_eq!(out.action, StepAction::GotoLabel, "{:?}", out.published);
+    }
+
+    /// Java bb2020 StepInitSelecting, the gaze's second pass: StepSelectGazeTargetEnd sets GAZE_MOVE
+    /// and pushes the Select sequence; :113 needs `targetSelectionState == null`, so the step waits
+    /// for the coach -- a CLIENT_MOVE first, or CLIENT_GAZE (:228-235: GAZE_VICTIM_ID, the action
+    /// becomes GAZE, dispatch GAZE). Rust dispatched the gaze on its own (FUMBBL bb2020 replay
+    /// 1964816 cmd 142: the coach moved first, Rust had already rolled Hypnotic Gaze).
+    #[test]
+    fn the_gaze_second_pass_waits_for_the_coach_then_takes_client_gaze() {
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        let mut game = gored_second_pass(4);
+        game.defender_id = None;
+        let mut tss = TargetSelectionState::new("def");
+        tss.select();
+        game.field_model.target_selection_state = Some(tss);
+        game.acting_player.player_action = Some(PlayerAction::GazeMove);
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(_))), "{:?}", out.published);
+        assert!(matches!(out.prompt, Some(AgentPrompt::Move { ref player_id, .. }) if player_id == "atk"), "{:?}", out.prompt);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::GazeMove));
+
+        let out = step.handle_command(&Action::HypnoticGaze { target_id: "def".into() }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Gaze)))), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::GazeVictimId(Some(v)) if v == "def")));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Gaze));
     }
 
     /// Java bb2020 StepInitSelecting.java:271-292: the GUI's CLIENT_THROW_TEAM_MATE for a parked

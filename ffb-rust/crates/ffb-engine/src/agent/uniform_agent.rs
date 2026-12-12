@@ -250,6 +250,9 @@ impl Agent for UniformAgent {
                 Action::ActivatePlayer { player_id: player_id.clone(), player_action, block_defender_id }
             }
             Some(AgentPrompt::Move { player_id, squares }) => {
+                if let Some(gaze) = crate::agent::bb2020_gaze_second_pass(&gs.game) {
+                    return gaze;
+                }
                 // bb2016 blitz, still at its declaration (BLITZ_MOVE, nothing moved or blocked):
                 // the second command is the CLIENT_BLOCK, or a deselect when no opponent is adjacent.
                 let ap = &gs.game.acting_player;
