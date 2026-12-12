@@ -1793,6 +1793,14 @@ pub fn command_reaches_step(game: Option<&ffb_model::model::game::Game>, prompt:
             return true;
         }
     }
+    // Java AbstractStepWithReRoll.handleCommand (:43-73) takes CLIENT_USE_RE_ROLL and the single-
+    // die CLIENT_USE_SKILL with no `checkCommandIsFrom…`: the re-roll answer reaches the step
+    // from either coach (FUMBBL replay 1964222 tape command 185).
+    if let Some(ffb_model::prompts::AgentPrompt::ReRollOffer { .. }) = prompt {
+        if matches!(action, Action::UseReRoll { .. } | Action::UseSkillReRoll { .. } | Action::UseNamedReRoll { .. }) {
+            return true;
+        }
+    }
     if let (Some(g), Some(ffb_model::prompts::AgentPrompt::DumpOffTarget { .. })) = (game, prompt) {
         if g.turn_mode == ffb_model::enums::TurnMode::DumpOff {
             let playing = if g.home_playing { TeamSide::Home } else { TeamSide::Away };
@@ -2691,6 +2699,30 @@ mod tests {
         assert!(command_from_addressee(Some(&game), Some(&activate), TeamSide::Home));
         assert!(!command_from_addressee(Some(&game), Some(&activate), TeamSide::Away));
         assert!(command_from_addressee(Some(&game), None, TeamSide::Away));
+    }
+
+    /// Java AbstractStepWithReRoll.handleCommand (:43-73) takes CLIENT_USE_RE_ROLL with no
+    /// `checkCommandIsFrom…` call, so a re-roll answer reaches the waiting step from either coach
+    /// (FUMBBL replay 1964222 tape command 185: the home coach declines the away player's Rush
+    /// re-roll; Java fails the Rush, the Rust bridge dropped the command).
+    #[test]
+    fn a_re_roll_answer_reaches_the_step_from_either_coach() {
+        let mut game = ffb_model::model::game::Game::new(
+            ffb_model::model::team::Team { id: "h".into(), ..Default::default() },
+            ffb_model::model::team::Team { id: "a".into(), ..Default::default() },
+            ffb_model::enums::Rules::Bb2025);
+        game.home_playing = false;
+        let offer = ffb_model::prompts::AgentPrompt::ReRollOffer {
+            source: ffb_model::enums::ReRollSource::new("TRR"),
+            action: "GFI".into(),
+            team_id: "a".into(),
+            re_roll_skill: None,
+            team_re_roll_option: true,
+        };
+        for action in [Action::UseReRoll { use_reroll: false }, Action::UseReRoll { use_reroll: true }] {
+            assert!(command_reaches_step(Some(&game), Some(&offer), TeamSide::Home, &action), "{action:?}");
+            assert!(command_reaches_step(Some(&game), Some(&offer), TeamSide::Away, &action), "{action:?}");
+        }
     }
 
     #[test]
