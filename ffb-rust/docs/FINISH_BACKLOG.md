@@ -3619,7 +3619,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Java does not offer, so it fell back to field order. The replay server never chose the push.
     Fixed in the follower; of the 11, 6 now follow to the whistle and 5 stop later. Tapes 22/22 OK.
 
-    **Next:** the 53 direct BLOCK_ROLL stops.
+    **The 53 direct BLOCK_ROLL stops:**
+    - K3 13, K7 1.
+    - **11 are K5 the other way round: the replay re-rolls the block with a Leader re-roll (source
+      `Leader`, through the team re-roll with a Team Captain roll), and Java's team has no Leader
+      re-roll.** The "block re-roll Team ReRoll" candidate differs only in that report's source
+      ("Team ReRoll" against "Leader"). Stops: 1964084, 1965255, 1964006, 1963820, 1964878,
+      1966080, 1964076, 1964668, 1966098, 1964220, 1964919.
+    - 8 are a hidden armour die (InjuryTypeBlock:83) and 7 are c10/c11 stops where Java puts up a
+      dialog the replay does not. Neither is traced yet.
+
+    **Next:** trace one Leader stop back to where the two leader states split (Java
+    `leaderState` against the replay's Leader report history) and decide follower or K5. Then
+    the 8 hidden armour dice.
 
 ## R7 — Unit tests
 
