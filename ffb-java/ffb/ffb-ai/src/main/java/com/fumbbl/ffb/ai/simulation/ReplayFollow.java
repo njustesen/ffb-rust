@@ -817,10 +817,7 @@ final class ReplayFollow {
                 for (String item : items.get(r + m - 1)) {
                     balance.merge(item, -1, Integer::sum);
                 }
-                int off = 0;
-                for (int v : balance.values()) {
-                    off += Math.abs(v);
-                }
+                int off = offWithNetMoveSquares(balance);
                 if (off == 0) {
                     r += m;
                     carry.clear();
@@ -1108,6 +1105,9 @@ final class ReplayFollow {
                 return "STOP sync " + before + " after " + pick.label + " (partial " + partial + ", forced "
                     + pickForced + "): " + real.stop;
             }
+            if (shadow != null && shadowFirst == null && real.carry.isEmpty()) {
+                shadowCheck(gameState.getGame(), real.r, pick.label, tapeCommands.size());
+            }
             decisions++;
             chosen.merge(pick.kind, 1, Integer::sum);
             if (pick.label.startsWith("nominate MVP ")) {
@@ -1115,6 +1115,41 @@ final class ReplayFollow {
             }
             if (real.stop == null && real.r == before && !chainPush && !carryRest && !real.fromCarry) {
                 return "NO_PROGRESS sync " + real.r + " after " + pick.label;
+            }
+        }
+    }
+
+    /**
+     * FFB_FOLLOW_SHADOW=1 (a debugging aid): the replay's game, advanced by its own syncs as the
+     * replay client advances it. After each decision that leaves no carry, it is advanced to the
+     * sync the follower reached, and the first player whose square or state base differs from
+     * the followed game is printed once as a SHADOW line: where a wrong path passed the item
+     * comparison (1963680: a block the replay never had).
+     */
+    Game shadow;
+    private int shadowAt;
+    private String shadowFirst;
+
+    private void shadowCheck(Game game, int r, String label, int tapeLine) {
+        while (shadowAt < r && shadowAt < syncs.size()) {
+            syncs.get(shadowAt++).getModelChanges().applyTo(shadow, FumbblReplayParser.IGNORE_PLAYER_MARKER);
+        }
+        for (Player<?> player : game.getPlayers()) {
+            Player<?> other = shadow.getPlayerById(player.getId());
+            if (other == null) {
+                continue;
+            }
+            FieldCoordinate mine = game.getFieldModel().getPlayerCoordinate(player);
+            FieldCoordinate theirs = shadow.getFieldModel().getPlayerCoordinate(other);
+            PlayerState myState = game.getFieldModel().getPlayerState(player);
+            PlayerState theirState = shadow.getFieldModel().getPlayerState(other);
+            int myBase = myState == null ? -1 : myState.getBase();
+            int theirBase = theirState == null ? -1 : theirState.getBase();
+            if (!java.util.Objects.equals(mine, theirs) || myBase != theirBase) {
+                shadowFirst = "SHADOW sync " + r + " after " + label + " (tape line " + tapeLine + "): player "
+                    + player.getId() + " followed " + mine + "/" + myBase + ", replay " + theirs + "/" + theirBase;
+                System.out.println(shadowFirst);
+                return;
             }
         }
     }
@@ -1609,6 +1644,16 @@ final class ReplayFollow {
         Object dialog = game.getDialogParameter();
         ServerCommandModelSync next = syncs.get(r);
         boolean owner = dialog != null && dialogOwnerIsHome(game, dialog);
+        if (game.isTimeoutPossible() && items.get(r).stream().anyMatch(i -> i.contains("\"reportId\":\"timeoutEnforced\""))) {
+            // A coach enforced the timeout (1965689 sync 54, the Blitz! turn): CLIENT_ILLEGAL_PROCEDURE,
+            // which any step takes while the timeout is possible (AbstractStep.handleIllegalProcedure
+            // :287-300: ReportTimeoutEnforced(coach), timeoutEnforced, not possible, whistle).
+            for (boolean home : new boolean[]{!game.isHomePlaying(), game.isHomePlaying()}) {
+                out.add(new Candidate("timer", "enforce timeout",
+                    new com.fumbbl.ffb.net.commands.ClientCommandIllegalProcedure(), home));
+            }
+            return out;
+        }
         if (!game.isTimeoutPossible()) {
             for (ModelChange change : next.getModelChanges().getChanges()) {
                 if (change.getChangeId() == ModelChangeId.GAME_SET_TIMEOUT_POSSIBLE && Boolean.TRUE.equals(change.getValue())) {
@@ -2757,6 +2802,34 @@ final class ReplayFollow {
                 carry.put(add, adds - n);
             }
         }
+    }
+
+    /**
+     * Known drift D12: move squares shown and taken back within one command. After a move into the
+     * end zone this engine adds the squares around the scorer and removes them when the activation
+     * ends (StepInitMoving waits once more, then the touchdown ends the drive), where the newer
+     * server sends neither (1963680 sync 2017-2024, five squares). Move squares are compared by
+     * their net effect over the matched syncs: for each identical square, its adds less its
+     * removes, the engine's against the replay's. Equal nets leave equal squares in both models.
+     * Every other item counts one by one. Returns how many items the two sides differ by.
+     */
+    static int offWithNetMoveSquares(Map<String, Integer> balance) {
+        int off = 0;
+        Map<String, Integer> net = new HashMap<>();
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            if (item.startsWith("{\"modelChangeId\":\"fieldModelAddMoveSquare\"")) {
+                net.merge(item.substring(item.indexOf(",\"modelChangeKey\"")), e.getValue(), Integer::sum);
+            } else if (item.startsWith("{\"modelChangeId\":\"fieldModelRemoveMoveSquare\"")) {
+                net.merge(item.substring(item.indexOf(",\"modelChangeKey\"")), -e.getValue(), Integer::sum);
+            } else {
+                off += Math.abs(e.getValue());
+            }
+        }
+        for (int v : net.values()) {
+            off += Math.abs(v);
+        }
+        return off;
     }
 
     private static boolean isMoveSquare(JsonValue change, String id) {

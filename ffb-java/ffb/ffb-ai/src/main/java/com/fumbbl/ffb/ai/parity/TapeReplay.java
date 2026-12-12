@@ -115,6 +115,8 @@ public final class TapeReplay {
         JsonObject meta = JsonValue.readFrom(read(new File(dir, "meta.json"))).asObject();
         long seed = meta.get("seed").asLong();
         long diceAtInit = meta.get("diceAtInit") != null ? meta.get("diceAtInit").asLong() : 0;
+        // the coaches of the two sessions, as tape.rs adds them (a timeout report names its coach)
+        server.setCoaches(meta.getString("home", "home"), meta.getString("away", "away"));
 
         GameState gameState = new GameState(server);
         gameState.initFrom(gameState.getGame().getRules(), JsonValue.readFrom(read(new File(dir, "init.json"))));

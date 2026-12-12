@@ -160,6 +160,11 @@ public class HeadlessFantasyFootballServer extends FantasyFootballServer {
         return sessionManager;
     }
 
+    /** The coaches the home and away sessions belong to (see HeadlessSessionManager.setCoaches). */
+    public void setCoaches(String home, String away) {
+        ((HeadlessSessionManager) sessionManager).setCoaches(home, away);
+    }
+
     @Override
     public Fortuna getFortuna() {
         return fortuna;
@@ -216,6 +221,30 @@ public class HeadlessFantasyFootballServer extends FantasyFootballServer {
      * checks in steps work correctly without real WebSocket connections.
      */
     static class HeadlessSessionManager extends SessionManager {
+        private String homeCoach;
+        private String awayCoach;
+
+        /**
+         * The coaches of the two sentinel sessions, for the steps that name the sender
+         * (AbstractStep.handleIllegalProcedure :293: ReportTimeoutEnforced(coach of the session)).
+         * Rust: tape.rs adds the two sessions with the coaches of meta.json.
+         */
+        void setCoaches(String home, String away) {
+            homeCoach = home;
+            awayCoach = away;
+        }
+
+        @Override
+        public synchronized String getCoachForSession(Session session) {
+            if (session == HOME_SESSION) {
+                return homeCoach;
+            }
+            if (session == AWAY_SESSION) {
+                return awayCoach;
+            }
+            return super.getCoachForSession(session);
+        }
+
         @Override
         public synchronized Session getSessionOfHomeCoach(long gameId) {
             return HOME_SESSION;

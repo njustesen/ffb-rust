@@ -190,6 +190,13 @@ public final class ReplayFollower {
         Game followed = gameState.getGame();
         restorePrayerState(gameState);
         UtilSkillBehaviours.registerBehaviours(followed, server.getDebugLog());
+        server.setCoaches(followed.getTeamHome().getCoach(), followed.getTeamAway().getCoach());
+        if (System.getenv("FFB_FOLLOW_SHADOW") != null) {
+            // the replay's own game from the same start, advanced by its syncs (ReplayFollow.shadowCheck)
+            GameState shadowState = new GameState(server);
+            shadowState.initFrom(game.getRules(), stateJson);
+            follow.shadow = shadowState.getGame();
+        }
         SequenceGeneratorFactory seqFactory = followed.getFactory(FactoryType.Factory.SEQUENCE_GENERATOR);
         ((Kickoff) seqFactory.forName(SequenceGenerator.Type.Kickoff.name()))
             .pushSequence(new Kickoff.SequenceParams(gameState, true));

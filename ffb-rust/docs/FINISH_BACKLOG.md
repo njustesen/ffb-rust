@@ -30,6 +30,30 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 01:45 (R6.1f):** Kick + Swarming follower committed (`d6b7b94bf`, follow40
+41,511 down 0, Java 40/40 Rust 40/40); follow60 re-run: **36/60 to the final whistle**, Java
+60/60 tapes, Rust 58/60. Both Rust reds were engine bugs, now fixed: (1) a GUI
+THROW_TEAM_MATE_MOVE was taken as the folded engine declaration and stood the prone thrower up
+at once (has_moved one command early, 1964184 cmd 531): the server now parks it (Java
+StepInitSelecting :479-486) and the bb2025 InitSelecting takes CLIENT_THROW_TEAM_MATE
+(:290-311, it had no arm); (2) `FieldModel::add_move_square` replaced a square on a taken
+coordinate, Java's HashSet.add keeps the first (FieldModel :679-685, MoveSquare.equals :54-60;
+1965769 cmd 774, Ball and Chain). Tests red first: `a_gui_acting_player_parks_while_init_selecting_waits`
+(+TTM_MOVE), `a_parked_throw_team_mate_move_takes_the_throw_command`,
+`a_move_square_on_a_taken_coordinate_keeps_the_first`; ws + smoke 15/15 green; both tapes OK.
+Gotcha: `tapes40.cmd` ran the stale DEBUG tape_replay (now release); `rust_tapes100.cmd` replays
+all 100 Rust tapes. Committed `9252a34ac` (Rust 100/100 tapes). Then: 1965689 reaches the final
+whistle (686/687, Java + Rust tapes OK) once the follower sends CLIENT_ILLEGAL_PROCEDURE (a coach
+enforcing the timeout, AbstractStep.handleIllegalProcedure :287-300) and the headless sessions
+know their coaches (the report names one; TapeReplay takes them from meta.json as tape.rs does).
+Classified: 1963846 = new **K4** (concession out of turn), 1965989 = K2 (vomit in a blitz).
+1963680: the item multiset let a wrong path through (tape 759-763: a block by 18154571 the
+replay never has) -- `FFB_FOLLOW_SHADOW=1` now prints the first player whose square or state
+differs from the replay's own game after a carry-free decision. Refuted: dropping
+fieldModelRemoveSkillEnhancements from the comparison (1965689 unchanged). **Next:** the 24 follow60 stops (pushes 1963680 / 1963936 / 1964229 /
+1964574; 1965689 sync 326; apothecary 1965989; MVP hidden die 1963846; block reports 1964527 /
+1965136 / 1965904 / 1966075; pushbacks 1964479 / 1964885 / 1966155 …).
+
 **Update 2026-12-11 23:40 (R6.1f):** follow60 picked (`D:/ffb_scratch/make_follow60.py`, 60
 replays spread over fumbbl_night_20261122, none from follow40) and run once
 (`refollow_set.py follow60 6`): **34/60 to the final whistle, Java 60/60 tapes, Rust 59/60**.
@@ -3237,7 +3261,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     Stab, Chainsaw or Breathe Fire (`canMoveOn`), so a vomiting blitzer goes back to blitzMove
     with new move squares (:398-405). The replay server ends his activation instead (1964366 sync
     1720 = file 2010-2019: actingPlayerSetHasTriggeredEffect, the target selection cleared, the
-    player deactivated, no move squares). Stops at 59% (sync 1720 of 2926).
+    player deactivated, no move squares). Stops at 59% (sync 1720 of 2926). Also 1965989
+    (sync 652 = file 736-739: the vomit badly hurts a Stunty, "no apothecary" matches every
+    replay item, Java alone adds blitzMove + 7 move squares; 22%).
     **Known limit K3 (server version, Java is the truth):** a Ball and Chain player knocked down
     by a block rolls injury twice in this engine. The block's injury already counts his armour
     as broken (UtilServerInjury.handleInjury :73-76, `placedProneCausesInjuryRoll`) and rolls
@@ -3247,6 +3273,24 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     one injury roll [4,3] for him, reported twice as the CAS / EVERYTHING_BUT_CAS halves, then
     the attacker's armour [6,1]; the follower's stop names the asker, StepHandleDropPlayerContext
     :139 -> UtilServerInjury :341). Stops at 8% (sync 225 of 2966).
+    **Known limit K4 (server version, Java is the truth):** a concession out of turn. The replay
+    server concedes the away team during the home team's turn (1963846: sync 538 = file 538
+    gameSetHomePlaying true, file 541 teamResultSetConceded away) and rolls no defection. This
+    engine concedes only the playing coach's team (AbstractStep :263-266), and outside SETUP
+    every concession is illegal (bb2025 GameMechanic.isLegalConcession :142-147), so
+    StepPlayerLoss :59-74 rolls `rollPlayerLoss` for each player of the conceding team with 3+
+    advancements (Skre Tabakis: Hatred, Juggernaut, Stand Firm over the Rat Ogre's five; KO'd,
+    not dead). The replay has no defectingPlayers report to serve the die from (10 of the 135
+    conceded replays in the set do have one, so the server rolls it for an in-turn concession).
+    Stops at the end-game MVP, after the last turn (sync 495).
+    **Known limit K5 (server version, Java is the truth):** a Leader who misses the start of a
+    half. This engine registers every Leader at the half's first turn (bb2025 StepMasterChef
+    :45-57, on the pitch or not) and grants the Leader re-roll at any later kick-off where one is
+    on the pitch (bb2025 StateMechanic.updateLeaderReRollsForTeam :37-43). The replay server
+    follows the rule text ("on the pitch at the start of a half"): 1963680's Leader 18154578 was
+    knocked out in half 1 (file 960), still in the KO box at half 2, recovered at the touchdown's
+    turn end and set up for the next drive (file 2219), and the replay grants nothing there, where
+    Java reports leaderState AVAILABLE and a second home re-roll. Stops at 78% (sync 2059 of 2637).
     The original specs of R6.1c-e, now worked in the two entries above: *dice* -- the Fortuna
     delegate serves each die from a per-source queue (DiceRoller method + step -> report kind +
     field; `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or
