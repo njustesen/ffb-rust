@@ -35,6 +35,12 @@ reRollProperties (this engine adds TRR before MASCOT, bb2025 StepBlockRoll :333-
 server lists MASCOT first) -- compared sorted, both sides, in withoutBrilliantCoaching.
 1966075 83 -> 2285 (tapes OK). 1964527 (file 106-109) and 1965904 (file 107-110) = **K1**
 (Java's blitz move rolls Foul Appearance, the replay does not).
+1966117 = **K7** (new, below: Break Tackle a modifier here, a post-roll skill use there).
+Follower: a Chainsaw foul candidate (ClientCommandFoul usingChainsaw) and one bribe per named
+player when the dialog has fewer bribes than players (DialogBribesParameter maxNrOfBribes):
+**1964620 565 -> 2604 (93%) = K1**, Java + Rust tapes OK (1,246 commands).
+Open follow60 stops left: 1963638 (2026 PUSHBACK), 1965769 (2007), 1965813 (2720 PUSHBACK),
+1966075 (2285), 1965136 (2042), 1966155 (1299 PUSHBACK).
 
 **Update 2026-12-12 05:45 (R6.1f):** follow60 **44/60 to the final whistle** (39 at 03:00).
 Follower: CLIENT_CONFIRM for DialogConfirmEndAction (StepInitSelecting :103-106/:149-154) ->
@@ -3334,7 +3340,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     5%) and 1964702 (sync 653-656: Java's 3-square blitz move adds a foulAppearanceRoll the
     replay lacks; 24%), 1964574 (sync 785, after the end-of-drive dice mapping moved it from
     604: Java's blitz adds foulAppearanceRoll 4 the replay lacks; 26%), 1964527 (file 106-109,
-    foulAppearanceRoll 5; 4%), 1965904 (file 107-110, foulAppearanceRoll 6; 4%); a blitz that blocks without moving matches (1963744 sync 368). No follower answer
+    foulAppearanceRoll 5; 4%), 1965904 (file 107-110, foulAppearanceRoll 6; 4%), 1964620
+    (file 2604-2610, foulAppearanceRoll 2; 93%); a blitz that blocks without moving matches (1963744 sync 368). No follower answer
     reaches past it.
     **Known limit K2 (server version, Java is the truth):** Projectile Vomit in a blitz. This
     engine's bb2025 StepEndBlocking :388 lets a blitzer move on after his block unless he used
@@ -3384,6 +3391,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     dodges). The same server sets `gaze` / `move` around a failed Blood Lust on a first MOVE too
     (file 2389-2391): two action items the follower carries harmlessly. Stops at 94% (sync 2820
     of 2999).
+    **Known limit K7 (server version, Java is the truth):** Break Tackle on a dodge. This
+    engine's bb2025 BreakTackle (ffb-common skill/bb2025/BreakTackle.java :28-45) is a dodge
+    modifier applied whenever the skill is unused: the dodgeRoll report carries "Break Tackle ST
+    5+" and the lower minimum, and the skill is marked used with it. The replay server rolls the
+    dodge plain and offers Break Tackle afterwards (1966117 follower sync 665 = file 665-670:
+    dodgeRoll 3 vs 5+ failed, a dialog, then skillUse Break Tackle). Same die, same outcome,
+    different reports and minimum roll; no follower answer matches. Stops at 25% (sync 665 of
+    2655).
     The original specs of R6.1c-e, now worked in the two entries above: *dice* -- the Fortuna
     delegate serves each die from a per-source queue (DiceRoller method + step -> report kind +
     field; `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or

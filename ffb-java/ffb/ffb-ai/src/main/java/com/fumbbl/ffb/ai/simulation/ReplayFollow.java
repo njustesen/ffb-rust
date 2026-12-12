@@ -2239,6 +2239,15 @@ final class ReplayFollow {
                     out.add(new Candidate("bribe", "bribe",
                         new com.fumbbl.ffb.net.commands.ClientCommandUseInducement(bribes,
                             p.getPlayerIds() != null ? p.getPlayerIds() : new String[0]), home));
+                    // Fewer bribes than banned players: one bribe per player named (1964620
+                    // file 908: maxNrOfBribes 1 for two secret weapons, the bribesRoll names one).
+                    if (p.getPlayerIds() != null && p.getPlayerIds().length > 1) {
+                        for (String id : p.getPlayerIds()) {
+                            out.add(new Candidate("bribe", "bribe " + id,
+                                new com.fumbbl.ffb.net.commands.ClientCommandUseInducement(bribes,
+                                    new String[]{id}), home));
+                        }
+                    }
                     out.add(new Candidate("bribe", "no bribe",
                         new com.fumbbl.ffb.net.commands.ClientCommandUseInducement(bribes, new String[0]), home));
                 }
@@ -2549,6 +2558,10 @@ final class ReplayFollow {
                     // and Throw Team-Mate its thrown player; a hand-off its catcher.
                     out.add(new Candidate("foul", "foul " + defender,
                         new com.fumbbl.ffb.net.commands.ClientCommandFoul(acting, defender, false), home));
+                    // A Chainsaw foul (ClientCommandFoul usingChainsaw; 1964620 file 540-546:
+                    // chainsawRoll, then a foulWithChainsaw injury).
+                    out.add(new Candidate("foul", "foul " + defender + " chainsaw",
+                        new com.fumbbl.ffb.net.commands.ClientCommandFoul(acting, defender, true), home));
                     // Hypnotic Gaze names its victim too (bb2025 StepInitMoving :232-238; 1965773).
                     out.add(new Candidate("gaze", "gaze " + defender,
                         new com.fumbbl.ffb.net.commands.ClientCommandGaze(acting, defender), home));
