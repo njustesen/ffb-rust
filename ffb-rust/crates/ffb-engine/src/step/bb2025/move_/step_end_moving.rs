@@ -223,9 +223,11 @@ impl StepEndMoving {
                 let jumping = game.acting_player.jumping;
                 change_player_action(game, pid, dispatch_action, jumping);
             }
-            // the defender named when the action was declared, else the one the block command
-            // itself carried (a blitz whose target was chosen after the declaration)
-            let defender = game.defender_id.clone().or_else(|| self.block_defender_id.clone());
+            // Java's StepInitBlocking (:132-136) takes the defender from the replayed CLIENT_BLOCK
+            // command, so the id that command carried wins; `game.defender_id` is only the
+            // fallback for a dispatch with no command id. It can be stale: a Shadowing roll just
+            // before leaves the shadower there (FUMBBL 1963651).
+            let defender = self.block_defender_id.clone().or_else(|| game.defender_id.clone());
             if let Some(seq) = self.push_sequence_for_player_action(dispatch_action, game.rules, defender) {
                 return StepOutcome::next().push_seq(seq);
             }
@@ -954,6 +956,24 @@ mod tests {
         step.end_player_action = true;
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::NextStep);
+    }
+
+    /// Java bb2025 StepInitBlocking :132-136 takes the defender from the CLIENT_BLOCK command the
+    /// blitz dispatch replays (`fBlockDefenderId = blockCommand.getDefenderId()`), whatever
+    /// `game.getDefenderId()` holds. A Shadowing roll just before leaves the SHADOWER there
+    /// (FUMBBL 1963651 cmd 452: Rust blocked the shadower instead of the blitz target).
+    #[test]
+    fn the_blitz_block_takes_the_command_defender_over_a_stale_game_defender() {
+        let mut game = make_game();
+        game.defender_id = Some("shadower".into());
+        let mut step = StepEndMoving::new();
+        step.dispatch_player_action = Some(PlayerAction::Blitz);
+        step.block_defender_id = Some("target".into());
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        let params: Vec<&StepParameter> = out.pushes.iter().flatten().flat_map(|s| s.params.iter()).collect();
+        assert!(params.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(id) if id == "target")),
+            "the block must name the command's defender: {params:?}");
+        assert!(!params.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(id) if id == "shadower")));
     }
 
     #[test]
