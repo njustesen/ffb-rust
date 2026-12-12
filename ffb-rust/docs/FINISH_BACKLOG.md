@@ -3725,6 +3725,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       END_MOVING, so no gaze roll. The replay server rolls the gaze anyway (1963937 file
       2624-2627: bloodLustRoll 1, re-roll declined, hypnoticGazeRoll 6, then the feed). 5 stops:
       1965068, 1963937, 1964087, 1964047, 1964786.
+    - **Raiding Party.** The follower never used it: Java takes the acting player's skill use at
+      INIT_SELECTING (bb2025 StepInitSelecting :358-361), a RAIDING_PARTY player choice and a
+      CLIENT_FIELD_COORDINATE in the home frame (StepRaidingParty :98-118). The team-mate shows
+      only as the raidingParty report's playerIdOtherPlayer. 1964685 follows to the whistle (was
+      45 %, two uses); tapes OK both engines.
+    - **Re-follow of all 791 (12-13 ~00:30, after Arm Bar, injury dice by player, Fumblerooskie):**
+      99 to the whistle (85), 15 further, **0 earlier**; Java tapes 791/791 OK.
+    - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
+      blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
+      hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
+      K4 4 = **445 of 692**.
     - **Classifier tally (12-12 night, same 706 stops):** K1 265 (187 direct, 74 through a carry,
       4 hidden block die), K3 42, K8 33, K5 29, K7 23, K2 13 (5 direct, 8 carried), K12 10,
       K13 5, K4 4 = **424 named**. The rest are small groups (largest: 12 INIT_SELECTING

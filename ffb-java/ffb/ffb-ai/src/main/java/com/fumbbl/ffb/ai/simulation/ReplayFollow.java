@@ -2360,6 +2360,26 @@ final class ReplayFollow {
                     }
                 }
             }
+            // Raiding Party (bb2025 StepRaidingParty :178-193): the moved team-mate shows only as
+            // the raidingParty report's playerIdOtherPlayer after the square choice (1964685
+            // file 1506-1508).
+            if (p.getPlayerChoiceMode() == com.fumbbl.ffb.PlayerChoiceMode.RAIDING_PARTY && p.getPlayerIds() != null) {
+                List<String> offered = java.util.Arrays.asList(p.getPlayerIds());
+                String raided = null;
+                for (int k = real.r; k < Math.min(real.r + LOOKAHEAD, syncs.size()) && raided == null; k++) {
+                    JsonObject rep = reportOf(syncs.get(k), "raidingParty");
+                    if (rep != null && offered.contains(rep.getString("playerIdOtherPlayer", null))) {
+                        raided = rep.getString("playerIdOtherPlayer", null);
+                    }
+                }
+                if (raided != null && game.getPlayerById(raided) != null) {
+                    for (boolean home : sides) {
+                        out.add(new Candidate("playerChoice", "choose raiding party " + raided,
+                            new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(),
+                                new Player<?>[]{game.getPlayerById(raided)}), home));
+                    }
+                }
+            }
             // The named choice first: a partial match of "nobody" carries the rest and passes.
             for (boolean home : sides) {
                 if (!unnamed.isEmpty() && unnamed.size() <= Math.max(p.getMaxSelects(), 1)) {
@@ -2981,6 +3001,15 @@ final class ReplayFollow {
                     new com.fumbbl.ffb.net.commands.ClientCommandFieldCoordinate(home ? c : c.transform()), home));
             }
         }
+        // Raiding Party: bb2025 StepRaidingParty puts up the team-mate's free adjacent squares and
+        // takes CLIENT_FIELD_COORDINATE, in the home coach's frame (:112-118, :250-259).
+        if (acting != null && game.getTurnMode() == com.fumbbl.ffb.TurnMode.RAIDING_PARTY) {
+            for (com.fumbbl.ffb.MoveSquare square : game.getFieldModel().getMoveSquares()) {
+                FieldCoordinate c = square.getCoordinate();
+                out.add(new Candidate("raidingParty", "raiding party to " + c,
+                    new com.fumbbl.ffb.net.commands.ClientCommandFieldCoordinate(home ? c : c.transform()), home));
+            }
+        }
         // Punt: bb2025 StepInitPunt puts up the adjacent squares and takes CLIENT_FIELD_COORDINATE,
         // in the home coach's frame (:92-101, :159-163); a move there is not its command (1964845
         // sync 81: the punt was carried by a deselect).
@@ -3146,6 +3175,22 @@ final class ReplayFollow {
             // leave (bb2025 StepInitSelecting :337-345, StepInitMoving :270-278: ballMoving,
             // ReportFumblerooskie, fumblerooskiePending). The replay shows the report in the
             // move's sync (1966129 file 382-393, 1964586).
+            // Raiding Party: the acting player's skill use at INIT_SELECTING dispatches
+            // RAIDING_PARTY (bb2025 StepInitSelecting :358-361); the replay reports the skillUse
+            // with skillUse moveOpenTeamMate (1964685 file 1506).
+            for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
+                JsonObject su = reportOf(syncs.get(k), "skillUse");
+                Player<?> raider = game.getPlayerById(acting);
+                if (su != null && acting.equals(su.getString("playerId", null))
+                    && "moveOpenTeamMate".equals(su.getString("skillUse", null)) && raider != null) {
+                    com.fumbbl.ffb.model.skill.Skill raid = raider.getSkillWithProperty(com.fumbbl.ffb.model.property.NamedProperties.canMoveOpenTeamMate);
+                    if (raid != null) {
+                        out.add(new Candidate("skillUse", "use raiding party " + acting,
+                            new com.fumbbl.ffb.net.commands.ClientCommandUseSkill(raid, true, acting, null, false), home));
+                    }
+                    break;
+                }
+            }
             for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
                 JsonObject fr = reportOf(syncs.get(k), "fumblerooskie");
                 if (fr != null && acting.equals(fr.getString("playerId", null))) {
