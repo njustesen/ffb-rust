@@ -3722,6 +3722,19 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
         `a_roll_keeps_the_targets_original_state_from_the_command`, both editions.
       - 1964534 now follows to the whistle and its 1,301-command tape replays on Rust; 1965521
         reaches a pushback. Gates 15/15 after each engine fix.
+      - **Engine bug 3** (57cf55ed8): a marked multiple-block target still assisted. Java
+        ServerUtilPlayer.findBlockStrength :64 asks `isValidAssist(isMultiBlock, ...)`, which in
+        bb2020 / bb2025 refuses a marked target; Rust had neither the check nor the flag. The roll
+        mechanics, both multi-block roll steps and the dice decoration now pass it. Rust tapes
+        1966023 and 1964730 diverged on a decoration (1 die against Java's 2); both replay now.
+        Test `a_marked_multi_block_target_gives_no_assist_in_a_multiple_block`, three editions.
+    - **Inducement dialog order** (3d9f204da): StepInitInducement.findUseableInducements builds a
+      HashSet of InducementType objects, so the dialog's type order changes per JVM. The follower
+      compares it as a set; 1964222 (sync 514) now follows to the whistle.
+    - **Re-follow 12-12 evening, all 791:** 84 to the whistle (63 before), 44 further, 747 same,
+      0 earlier. Tapes: all replay on both engines after the fixes above (two Java-side
+      ClassNotFoundException failures at start-up were a load glitch; re-run OK). follow40
+      unchanged at 35 / 40 (none of its five stops is in today's classes); base saved.
 
     **Next:** the following unclassified groups.
     - INIT_SELECTING move-square, 16 and 9.
