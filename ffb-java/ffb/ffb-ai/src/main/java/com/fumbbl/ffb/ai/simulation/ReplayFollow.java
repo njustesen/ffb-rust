@@ -2131,6 +2131,18 @@ final class ReplayFollow {
                 }
                 out.add(new Candidate("playerChoice", "choose " + chosen.size() + " " + p.getPlayerChoiceMode(),
                     new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(), chosen.toArray(new Player<?>[0])), home));
+                // A diving catcher (bb2025 StepCatchScatterThrowIn :136-160): the declaration
+                // sync names nobody, the catch roll comes later (1964334 file 2020-2022).
+                if ((p.getPlayerChoiceMode() == com.fumbbl.ffb.PlayerChoiceMode.DECLARE_DIVING_CATCH
+                    || p.getPlayerChoiceMode() == com.fumbbl.ffb.PlayerChoiceMode.DIVING_CATCH) && p.getPlayerIds() != null) {
+                    for (String id : p.getPlayerIds()) {
+                        Player<?> pl = id != null ? game.getPlayerById(id) : null;
+                        if (pl != null) {
+                            out.add(new Candidate("playerChoice", "choose diving catcher " + id,
+                                new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(), new Player<?>[]{pl}), home));
+                        }
+                    }
+                }
             }
             // MVP (StepMvp): the coach nominates, randomPlayerId draws among the nominees, and the
             // replay shows only the winner (ReportMostValuablePlayers). Nominating the winner
