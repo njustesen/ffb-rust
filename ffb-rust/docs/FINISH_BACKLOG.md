@@ -30,6 +30,12 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 ~17:00 (R6.1): every Rust tape replays to its end on `c17470ebe`.**
+Results: c01 194, c02 200, c03 200, c04 200, c05 200, c06 200, c07 177, c08 200, c09 193,
+c10 188, c11 84 = **2,036/2,036 BB2025**, and bb2020_39 **39/39**. The tape half of R6.1 has no
+open red. What R6.1 still needs is the follower's reach, item R6.1g: 791 stops, of which about
+330 are named Ks so far.
+
 **Update 2026-12-12 ~16:30 (R6.1 BB2025 c09..c11):** c09 186/193, c10 185/188, c11 82/84 on the old
 build; on `94c3dc3d9` only 1965609, 1965676 and 1965764 stayed red, and `c17470ebe` takes all three
 to the end:
