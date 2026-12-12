@@ -37,10 +37,12 @@ Niggling counted from NI lasting injuries + the edition's InjuryModifierFactory 
 runs the timeout / end-turn branches first (`e32ae8269`); the feed offer clears the defender
 (`23ef36d0e`); Trickster redraws the dice decorations + TRICKSTER forces the rebuild
 (`483cd4580`); a zapped player's used skills (hash `-`, kept over the unzap; FUMBBL 1963882).
-On the head, every c01 red named above (incl. 1963825, 1963821) and every c02 red (1963937,
-1963963, 1964009, 1964047, 1964056, 1964064, 1964087) replays to the end; 1963882 pending the
-release rebuild. The chain (`bb6zbbrag`) is producing c09. **Next:** rust_tapes over c01..c08
-on the head, fix the reds, then the bb2020 seven.
+(`44c5ce336`); bb2020 GUI commands CLIENT_FOUL after FOUL_MOVE, CLIENT_ACTING_PLAYER mid-move
+(Leap toggle), CLIENT_THROW_TEAM_MATE in a TTM move (`8f9b0a397`). **c01 194/194** on
+`44c5ce336` (the "193" was `rust_tapes.py` counting a tape whose WARN lines precede its `OK`;
+fixed to read the last line); every c02 red replays to the end; the bb2020 seven all replay to
+the end on `8f9b0a397`. The chain (`bb6zbbrag`) is producing c09. **Next:** rust_tapes over
+bb2020_39 and c02..c08 on the head, fix the reds, then classify the follower stops.
 
 **Update 2026-12-12 ~13:00 (R6.1 bb2020 + BB2025 chunks; weekend, machine open all day):**
 (a) bb2020_39: Java tapes 39/39; Rust tapes 19 -> **32/39** over five commits (`7eb9aee05`
