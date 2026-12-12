@@ -2807,7 +2807,8 @@ final class ReplayFollow {
                         continue; // drift D9
                     }
                     if (!"fieldModelAddPlayerMarker".equals(id) && !"fieldModelRemovePlayerMarker".equals(id)
-                        && !leaderMark(id, mc) && !id.endsWith("PushbackSquare") && !impossibleSquare(id, mc)) {
+                        && !leaderMark(id, mc) && !id.endsWith("PushbackSquare") && !impossibleSquare(id, mc)
+                        && !goingForItUnset(id, mc)) {
                         // gameSetFinished carries the server's wall clock (Game.setFinished(new
                         // Date())): compared without its value.
                         kept.add("gameSetFinished".equals(id)
@@ -3124,6 +3125,22 @@ final class ReplayFollow {
      * actingPlayerSetOldPlayerState (1964114 sync 3188: 257, in the sync whose
      * gameSetLastTurnMode is "passBlock"). That sync's old-state change is left out on both sides.
      */
+    /**
+     * Known drift D14: the newer FUMBBL server unsets the going-for-it flag before it lets go of
+     * the acting player (1965813 file 1117: a failed Take Root, the re-roll declined, then
+     * actingPlayerSetGoingForIt false and the acting player cleared); this engine sends no such
+     * change. Nothing reads the flag of a released acting player. The unset is left out of the
+     * comparison on both sides; it was carried on for 1,600 syncs and spoilt a later chain push
+     * into a Sidestep player (sync 2720).
+     */
+    static boolean goingForItUnset(String id, JsonValue mc) {
+        if (!"actingPlayerSetGoingForIt".equals(id) || !mc.isObject()) {
+            return false;
+        }
+        JsonValue v = mc.asObject().get("modelChangeValue");
+        return v != null && v.isBoolean() && !v.asBoolean();
+    }
+
     static boolean endsPassBlock(JsonArray changes) {
         for (JsonValue mc : changes) {
             if (mc.isObject() && "gameSetLastTurnMode".equals(mc.asObject().getString("modelChangeId", ""))) {

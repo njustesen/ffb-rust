@@ -45,9 +45,12 @@ Sidestep in a Blitz, below). Follower: the re-declaration candidate is skipped w
 syncs name a defender (a FOUL_MOVE player's foul click: StepInitMoving :192-197 turns the
 action into FOUL, then the victim; the re-declaration left Java in StepInitMoving where
 CLIENT_FOUL needs FOUL_MOVE) -> **1963638 to the final whistle** (1,177 commands, tapes OK).
-**Open follow60 stop left: 1965813 (2720 PUSHBACK).** Every other non-whistle follow60
-replay ends on a named K. **Next:** 1965813, then a follow60 re-run for the tally, then the
-100-replay `replay` suite (R6.1f done-criterion).
+Follower drift **D14** (newer server unsets actingPlayerSetGoingForIt before releasing the
+acting player, 1965813 file 1117 after a failed Take Root; compared without the unset, both
+sides): carried 1,600 syncs it spoilt a chain push into a Sidestep player ->
+**1965813 to the final whistle** (1,274 commands, tapes OK). **No open follow60 stop left:**
+every follow60 replay ends at the whistle or on a named K. **Next:** a follow60 re-run for
+the tally (night), then the 100-replay `replay` suite (R6.1f done-criterion).
 
 **Update 2026-12-12 05:45 (R6.1f):** follow60 **44/60 to the final whistle** (39 at 03:00).
 Follower: CLIENT_CONFIRM for DialogConfirmEndAction (StepInitSelecting :103-106/:149-154) ->
