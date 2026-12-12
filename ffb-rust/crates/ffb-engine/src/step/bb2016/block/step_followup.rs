@@ -224,6 +224,9 @@ impl StepFollowup {
                     let current_coord = game.field_model.player_coordinate(attacker_id)
                         .unwrap_or(FieldCoordinate::new(0, 0));
                     outcome = outcome.publish(StepParameter::CoordinateFrom(Some(current_coord)));
+                    // Java AbstractStep.publishParameter :185 sets the parameter on the
+                    // publishing step at once, so the TrackNumber below uses THIS coordinate.
+                    self.coordinate_from = Some(current_coord);
 
                     // Java: updatePlayerAndBallPosition — ball follows if carried
                     if !game.field_model.ball_moving {
@@ -356,6 +359,30 @@ mod tests {
 
     fn make_game() -> Game {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2016)
+    }
+
+    /// Java bb2016 StepFollowup :171-178 publishes COORDINATE_FROM (the attacker's square before
+    /// the follow-up) and AbstractStep.publishParameter :185 sets it on the step itself, so a
+    /// blitzer's TrackNumber lands on the square he left, numbered currentMove - 1.
+    #[test]
+    fn a_blitz_follow_up_leaves_a_track_number_on_the_square_left() {
+        use ffb_model::enums::{PlayerAction, PlayerState};
+        use ffb_model::model::player::Player;
+        let mut game = make_game();
+        game.team_home.players.push(Player { id: "att".into(), name: "att".into(), nr: 1,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default() });
+        game.acting_player.set_player("att".into(), PlayerAction::Blitz);
+        game.acting_player.current_move = 4;
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(4, 5));
+        game.field_model.set_player_state("att", PlayerState::new(ffb_model::enums::PS_MOVING));
+        let mut step = StepFollowup::new();
+        step.followup_choice = Some(true);
+        step.defender_position = Some(FieldCoordinate::new(5, 5));
+        step.using_skill_preventing_follow_up = Some(false);
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.field_model.player_coordinate("att"), Some(FieldCoordinate::new(5, 5)));
+        let tn: Vec<_> = game.field_model.track_numbers.iter().map(|t| (t.coordinate, t.number)).collect();
+        assert_eq!(tn, vec![(Some(FieldCoordinate::new(4, 5)), 3)]);
     }
 
     #[test]

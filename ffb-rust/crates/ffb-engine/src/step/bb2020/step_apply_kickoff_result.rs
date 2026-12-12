@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use ffb_model::events::GameEvent;
-use ffb_model::enums::{KickoffResult, Rules, TurnMode, Weather, PS_EXHAUSTED, PS_RESERVE, PS_STANDING};
+use ffb_model::enums::{KickoffResult, Rules, TurnMode, Weather, PS_EXHAUSTED, PS_PRONE, PS_RESERVE, PS_STANDING};
 use ffb_model::inducement::inducement::Inducement;
 use ffb_model::inducement::usage::Usage;
 use ffb_model::report::mixed::report_kickoff_sequence_activations_count::ReportKickoffSequenceActivationsCount;
@@ -632,6 +632,19 @@ impl StepApplyKickoffResult {
                     // Java: leaveSolidDefence → setKickingSwarmers(0)
                     game.kicking_swarmers = 0;
                     game.set_turn_mode(TurnMode::Kickoff);
+                    // Java :287-293: the markers go, and the PRONE reserves turn back.
+                    let marked: Vec<FieldCoordinate> = self.players_at_coordinates.values().copied().collect();
+                    for coord in marked {
+                        game.field_model.remove_field_marker(coord);
+                    }
+                    let acting_ids: Vec<String> = game.active_team().players.iter().map(|p| p.id.clone()).collect();
+                    for id in &acting_ids {
+                        if let Some(state) = game.field_model.player_state(id) {
+                            if state.base() == PS_PRONE {
+                                game.field_model.set_player_state(id, state.change_base(PS_RESERVE));
+                            }
+                        }
+                    }
                     StepOutcome::next()
                 } else {
                     self.end_kickoff = false;
@@ -660,33 +673,49 @@ impl StepApplyKickoffResult {
                 StepOutcome::cont()
             }
         } else {
-            let roll = rng.d3();
-            self.nr_of_players_allowed = roll + 3;
+            // Java bb2020 :299-300.
+            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_SOLID_DEFENSE);
+            game.set_turn_mode(TurnMode::SolidDefence);
             let acting_team_id = game.active_team().id.clone();
-            // (the animation is set below, after the roll report)
-            let acting_team_ids: Vec<String> = game.active_team().players.iter()
-                .map(|p| p.id.clone())
+            let other_is_home = !game.home_playing;
+            let acting_players: Vec<(String, i32)> = game.active_team().players.iter()
+                .map(|p| (p.id.clone(), p.nr))
                 .collect();
-            for id in &acting_team_ids {
-                if let Some(coord) = game.field_model.player_coordinate(id) {
-                    if FieldCoordinateBounds::FIELD.is_in_bounds(coord) {
-                        self.players_at_coordinates.insert(id.clone(), coord);
+            // Java :302-317: a player next to an opposing tackle zone is deactivated; any other
+            // on-pitch player is recorded and marked with its number; a reserve goes PRONE.
+            for (id, nr) in &acting_players {
+                match game.field_model.player_coordinate(id) {
+                    Some(coord) if FieldCoordinateBounds::FIELD.is_in_bounds(coord) => {
+                        let other_team = if other_is_home { &game.team_home } else { &game.team_away };
+                        let adjacent = UtilPlayer::find_adjacent_players_with_tacklezones(game, other_team, coord, false);
+                        if !adjacent.is_empty() {
+                            if let Some(state) = game.field_model.player_state(id) {
+                                game.field_model.set_player_state(id, state.change_active(false));
+                            }
+                        } else {
+                            self.players_at_coordinates.insert(id.clone(), coord);
+                            game.field_model.add_field_marker(
+                                ffb_model::marking::field_marker::FieldMarker::with_all(coord, nr.to_string(), nr.to_string()));
+                        }
+                    }
+                    _ => {
+                        if let Some(state) = game.field_model.player_state(id) {
+                            if state.base() == PS_RESERVE {
+                                game.field_model.set_player_state(id, state.change_base(PS_PRONE));
+                            }
+                        }
                     }
                 }
             }
-            // Java bb2025: `nrOfPlayersAllowed = Math.min(roll + 3, eligiblePlayers.size())`, the
-            // eligible set being on-pitch players with NO adjacent opposing tackle-zone player
-            // (amazon_vs_goblin bb2025 seed 3: Java 5, Rust 6). BB2020 keeps the bare roll + 3.
-            // (bb2025 never reaches this branch: `handle_solid_defence` hands it to
-            // `handle_solid_defence_bb2025`, the 1:1 player-choice flow.)
-            game.set_turn_mode(TurnMode::SolidDefence);
+            // Java :318-320. BB2020 keeps the bare roll + 3 (bb2025's
+            // `Math.min(roll + 3, eligiblePlayers.size())` lives in `handle_solid_defence_bb2025`).
+            let roll = rng.d3();
+            self.nr_of_players_allowed = roll + 3;
             game.report_list.add(ReportSolidDefenceRoll::new(
                 Some(acting_team_id.clone()),
                 roll,
                 self.nr_of_players_allowed,
             ));
-            // Java bb2020 :299.
-            Self::animate(game, ffb_model::model::animation_type::AnimationType::KICKOFF_SOLID_DEFENSE);
             // bb2016/bb2020: free re-setup, no selection dialog (Java shows
             // DialogPlayerChoiceParameter(SOLID_DEFENCE) in bb2025 only -- see handle_solid_defence_bb2025).
             StepOutcome::cont().with_event(GameEvent::SolidDefenceRoll {
@@ -1622,6 +1651,63 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStep, "should skip HighKick when no active players remain");
         assert_eq!(game.turn_mode, TurnMode::Kickoff);
         assert!(game.home_playing, "home_playing toggle must be undone when skipping");
+    }
+
+    // ── SolidDefence: Java bb2020 StepApplyKickoffResult.handleSolidDefense ───
+
+    /// Java bb2020 `StepApplyKickoffResult.java:302-316`: when Solid Defence starts, an acting
+    /// player on the pitch next to an opposing tackle zone is deactivated (and not recorded);
+    /// any other on-pitch player is recorded and gets a FieldMarker with its number; a reserve
+    /// goes PRONE (the client draws it as movable). FUMBBL bb2020 replay 1963713 diverged here.
+    #[test]
+    fn solid_defence_start_deactivates_pinned_players_and_marks_the_rest() {
+        use ffb_model::enums::{PS_PRONE, PS_RESERVE, PS_STANDING, PlayerState};
+
+        let mut game = make_game();
+        game.home_playing = true;
+        let mut pinned = make_min_player("hp1");
+        pinned.nr = 4;
+        let mut free = make_min_player("hp2");
+        free.nr = 7;
+        let reserve = make_min_player("hp3");
+        game.team_home.players.extend([pinned, free, reserve]);
+        game.team_away.players.push(make_min_player("ap1"));
+        game.field_model.set_player_coordinate("hp1", FieldCoordinate::new(12, 7));
+        game.field_model.set_player_state("hp1", PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_coordinate("hp2", FieldCoordinate::new(5, 3));
+        game.field_model.set_player_state("hp2", PlayerState::new(PS_STANDING).change_active(true));
+        game.field_model.set_player_state("hp3", PlayerState::new(PS_RESERVE));
+        game.field_model.set_player_coordinate("ap1", FieldCoordinate::new(13, 7));
+        game.field_model.set_player_state("ap1", PlayerState::new(PS_STANDING).change_active(true));
+
+        let mut step = make_step();
+        step.kickoff_result = Some(KickoffResult::SolidDefence);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(game.turn_mode, TurnMode::SolidDefence);
+        assert!(!game.field_model.player_state("hp1").unwrap().is_active(), "Java :305-306");
+        assert!(game.field_model.player_state("hp2").unwrap().is_active());
+        assert_eq!(game.field_model.player_state("hp3").unwrap().base(), PS_PRONE, "Java :312-314");
+        assert!(!step.players_at_coordinates.contains_key("hp1"), "a pinned player is not recorded");
+        assert_eq!(step.players_at_coordinates.get("hp2"), Some(&FieldCoordinate::new(5, 3)));
+        let marker = game.field_model.get_field_marker(FieldCoordinate::new(5, 3)).expect("Java :309");
+        assert_eq!(marker.get_home_text(), Some("7"));
+        assert_eq!(marker.get_away_text(), Some("7"));
+        assert!(game.field_model.get_field_marker(FieldCoordinate::new(12, 7)).is_none());
+
+        // Java :284-293: a valid end removes the markers and turns PRONE reserves back. The
+        // options make the two-player setup legal for SetupMechanic.checkSetup.
+        use ffb_model::option::game_option_id;
+        game.options.set(game_option_id::MAX_PLAYERS_ON_FIELD, "2");
+        game.options.set(game_option_id::MAX_PLAYERS_IN_WIDE_ZONE, "2");
+        game.options.set(game_option_id::MIN_PLAYERS_ON_LOS, "0");
+        step.end_kickoff = true;
+        let out = step.execute_step(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.turn_mode, TurnMode::Kickoff);
+        assert!(game.field_model.get_field_marker(FieldCoordinate::new(5, 3)).is_none(), "Java :287");
+        assert_eq!(game.field_model.player_state("hp3").unwrap().base(), PS_RESERVE, "Java :288-292");
     }
 
     // ── SolidDefence: invalid setup must not end the sub-phase ────────────────
