@@ -432,6 +432,21 @@ impl StepJump {
                         }
                         self.re_roll_state.re_roll_source = Some(ReRollSource::new("TRR"));
                         status = LeapStatus::WaitingForReRoll(prompt);
+                    } else if let Some(skill) = after_roll_skill {
+                        // Java RollMechanic :280-282: `dialogShown` also holds for a modificationSkill
+                        // alone, with no re-roll to offer (FUMBBL 1964934). The coach answers with
+                        // the skill (CLIENT_USE_SKILL) or declines.
+                        let acting = game.acting_player.player_id.clone();
+                        crate::step::util_server_re_roll::show_re_roll_properties_dialog(
+                            game, acting.as_deref(), "JUMP", minimum_roll, false, None, Some(skill), Vec::new());
+                        let team_id = if game.home_playing { game.team_home.id.clone() } else { game.team_away.id.clone() };
+                        status = LeapStatus::WaitingForReRoll(ffb_model::prompts::AgentPrompt::ReRollOffer {
+                            source: ReRollSource::new("TRR"),
+                            action: "JUMP".into(),
+                            team_id,
+                            re_roll_skill: None,
+                            team_re_roll_option: false,
+                        });
                     }
                 }
             } else if let (None, Some(skill)) = (self.use_ignore_modifier_after_roll_skill, after_roll_skill) {
@@ -1006,5 +1021,37 @@ mod tests {
             assert_eq!(game.defender_id.as_deref(), Some("dt"));
         }
         assert!(asked, "some roll passes the leap but not the Diving Tackle +2");
+    }
+
+    /// Java bb2025 RollMechanic.askForReRollIfAvailable :280-282: `dialogShown` holds when a
+    /// `modificationSkill` is passed, even with no re-roll to offer. StepJump.leap() passes its
+    /// unused canChooseToIgnoreJumpModifierAfterRoll skill (Swift As The Breeze), so a leap failed
+    /// by the Diving Tackle +2 waits for the coach instead of failing (FUMBBL 1964934 cmd 393).
+    #[test]
+    fn an_after_roll_skill_keeps_the_failed_leap_waiting_without_re_rolls() {
+        let mut game = make_game_with_leaper();
+        game.home_playing = true;
+        game.set_turn_mode(TurnMode::Regular);
+        game.turn_data_home.rerolls = 0;
+        game.team_home.players[0].starting_skills.push(SkillWithValue::new(SkillId::SwiftAsTheBreeze));
+        let mut tackler = Player::default();
+        tackler.id = "dt".into();
+        tackler.starting_skills.push(SkillWithValue::new(SkillId::DivingTackle));
+        game.team_away.players.push(tackler);
+        game.field_model.set_player_state("dt", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING).change_active(true));
+        game.field_model.set_player_coordinate("dt", ffb_model::types::FieldCoordinate::new(4, 5));
+        game.field_model.set_player_coordinate("p1", ffb_model::types::FieldCoordinate::new(7, 5));
+        game.defender_id = Some("dt".into());
+        let mut step = StepJump::new("fail".into());
+        step.move_start = Some(ffb_model::types::FieldCoordinate::new(5, 5));
+        step.using_diving_tackle = Some(true); // the opposing coach took the Diving Tackle
+        step.leapt = true;
+        step.roll = 3; // agility 3: passes unmodified, fails with the +2
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue, "{:?}", out.prompt);
+        assert!(game.acting_player.jumping);
+        assert!(matches!(game.dialog_parameter,
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::ReRollProperties(ref p))
+                if p.modifying_skill == Some(SkillId::SwiftAsTheBreeze)), "{:?}", game.dialog_parameter);
     }
 }

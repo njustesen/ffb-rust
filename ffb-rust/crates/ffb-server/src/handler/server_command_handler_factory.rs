@@ -1683,6 +1683,11 @@ pub fn gui_declaration(
         | PA::ThrowTeamMate | PA::KickTeamMate
         // KICK_TEAM_MATE_MOVE: parks like THROW_TEAM_MATE_MOVE (FUMBBL 1964394 tape command 922).
         | PA::KickTeamMateMove
+        // KICK_EM_BLOCK: no forceDispatch action; parks, and the CLIENT_BLOCK that follows
+        // dispatches BLOCK (:229-246; FUMBBL 1964907 tape command 656).
+        | PA::KickEmBlock
+        // STAB likewise: the CLIENT_BLOCK with usingStab follows (FUMBBL 1965101 command 121).
+        | PA::Stab
         // BLITZ_MOVE with a target selected (the one without returned above, :114) is no
         // forceDispatch action either: :118-140 changePlayerAction(id, BLITZ_MOVE, isJumping()).
         // The GUI re-sends it with Leap on after the target selection (FUMBBL 1965145).
@@ -2611,7 +2616,12 @@ mod tests {
                    PlayerAction::ThrowTeamMate, PlayerAction::KickTeamMate,
                    // KICK_TEAM_MATE_MOVE parks like THROW_TEAM_MATE_MOVE; the Bone Head roll waits for
                    // the first move (FUMBBL 1964394 tape command 922)
-                   PlayerAction::KickTeamMateMove] {
+                   PlayerAction::KickTeamMateMove,
+                   // KICK_EM_BLOCK: no forceDispatch action; it parks and the CLIENT_BLOCK that
+                   // follows (:229-246) dispatches BLOCK (FUMBBL 1964907 tape command 656)
+                   PlayerAction::KickEmBlock,
+                   // STAB likewise: CLIENT_BLOCK with usingStab follows (FUMBBL 1965101 command 121)
+                   PlayerAction::Stab] {
             assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true, Rules::Bb2025),
                 Some(Action::DeclarePlayer { ref player_id, player_action, jumping: false })
                     if player_id == "p" && player_action == pa), "{pa:?}");
