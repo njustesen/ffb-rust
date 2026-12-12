@@ -3669,7 +3669,20 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       both sides. Of the 22 replays, 4 stop later (1966046 and 1966082 to the whistle) and none
       earlier; tapes 22/22 OK.
 
-    **Next:** the 7 c10/c11 dialog stops, then re-run all of stops25 for a fresh tally.
+    **The "Java shows a dialog the replay lacks" stops at BLOCK_ROLL (9, all newest-server):**
+    - 8 were the skill-use `defaultValueKey` (fixed above). They now stop later: 1966141,
+      1966153 and 1966176 reach the whistle; 1966071, 1966150, 1966183, 1966066 and 1966090
+      move on. Tapes 18/18 OK.
+    - **Known limit K11 (server version, Java is the truth): which team re-roll is spent
+      first.**
+      - Java 3.2.0 `RollMechanic.useTeamReRoll` spends a one-drive re-roll (Brilliant Coaching,
+        Pump Up The Crowd, Star of the Show) before the Leader re-roll
+        (`updateTurnDataAfterReRollUsage` :464-480, then :441-443).
+      - The newer server spends Leader first.
+      - 1966039, follower sync 428: the replay reports "Leader"; Java reports "Brilliant
+        Coaching ReRoll" and zeroes `reRollsBrilliantCoachingOneDrive`.
+
+    **Next:** re-run all of stops25 for a fresh tally and re-group it.
 
 ## R7 — Unit tests
 
