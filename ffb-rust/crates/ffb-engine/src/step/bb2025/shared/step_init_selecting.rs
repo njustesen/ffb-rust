@@ -257,8 +257,13 @@ impl StepInitSelecting {
         game.defender_id = None;
         // :141
         Self::check_for_staller(game);
-        // :142 EXECUTE_STEP
-        if self.dispatch_player_action.is_some() {
+        // :142 EXECUTE_STEP. executeStep's first two branches (:457-465: an enforced timeout or
+        // fEndTurn ends the turn, fEndPlayerAction the action) come before the dispatch; the
+        // no-dispatch tail below is only its last branch (FUMBBL 1963659: a timeout enforced on
+        // the opponent's CLIENT_ILLEGAL_PROCEDURE ends the turn at the next declaration).
+        if self.dispatch_player_action.is_some() || game.timeout_enforced || self.end_turn
+            || self.end_player_action
+        {
             return self.execute_step(game, rng);
         }
         // :479-486 no dispatch: prepareStandingUp() (:489-512), NEXT_STEP only for these three.
@@ -2864,6 +2869,24 @@ mod tests {
         assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
         assert!(dispatches(&out, PlayerAction::Move), "{:?}", out.published);
+    }
+
+    /// Java bb2025 StepInitSelecting CLIENT_ACTING_PLAYER ends in EXECUTE_STEP (:142), and
+    /// executeStep's first branch (:457-462) ends the turn when a timeout was enforced
+    /// (AbstractStep.handleIllegalProcedure on the opponent's CLIENT_ILLEGAL_PROCEDURE). FUMBBL
+    /// 1963659 cmd 292: Rust parked the MOVE and the away turn went on.
+    #[test]
+    fn a_declaration_after_an_enforced_timeout_ends_the_turn() {
+        let mut game = make_game();
+        game.field_model.set_player_coordinate("p1", ffb_model::types::FieldCoordinate::new(10, 7));
+        game.timeout_enforced = true;
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::DeclarePlayer {
+            player_id: "p1".into(), player_action: PlayerAction::Move, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(true))), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::CheckForgo(true))));
     }
 
     /// GUI audit item 5. Java bb2025 StepInitSelecting CLIENT_ACTING_PLAYER (:107-142) changes the
