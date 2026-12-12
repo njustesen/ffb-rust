@@ -879,6 +879,7 @@ final class ReplayFollow {
                     }
                 });
                 cancelMoveSquareRefresh(carry);
+                cancelDialogRoundTrip(carry);
                 carryFrom.keySet().retainAll(carry.keySet());
                 r += partialM;
                 javaItems.clear();
@@ -2978,6 +2979,42 @@ final class ReplayFollow {
      * syncs 399-409), so the within-sync cancel misses it and the pair rides the carry to the end.
      * A carried remove and a carried add of the identical square are the same refresh and cancel.
      */
+    static final String DIALOG_CLOSE =
+        "{\"modelChangeId\":\"gameSetDialogParameter\",\"modelChangeKey\":null,\"modelChangeValue\":null}";
+    static final String WAITING_ON =
+        "{\"modelChangeId\":\"gameSetWaitingForOpponent\",\"modelChangeKey\":null,\"modelChangeValue\":true}";
+    static final String WAITING_OFF =
+        "{\"modelChangeId\":\"gameSetWaitingForOpponent\",\"modelChangeKey\":null,\"modelChangeValue\":false}";
+
+    /**
+     * The newer server asks a defender's coach about Dodge on every block; Java 3.2.0 asks only
+     * when there is a choice (mixed StepBlockDodge :82-83 findDodgeChoice) and otherwise uses it
+     * with the same report and state. The replay's question -- a skill-use dialog, its close and
+     * the waiting flag on and off -- is left in the carry with nothing to match it and spoils a
+     * later comparison (1966060 file 72-73, carried for hundreds of decisions). A complete round
+     * trip in the carry cancels.
+     */
+    static void cancelDialogRoundTrip(Map<String, Integer> carry) {
+        for (String item : new ArrayList<>(carry.keySet())) {
+            if (!item.startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")
+                || !item.contains("\"dialogId\":\"skillUse\"")) {
+                continue;
+            }
+            if (!(carry.getOrDefault(DIALOG_CLOSE, 0) > 0 && carry.getOrDefault(WAITING_ON, 0) > 0
+                && carry.getOrDefault(WAITING_OFF, 0) > 0)) {
+                return;
+            }
+            for (String k : new String[]{item, DIALOG_CLOSE, WAITING_ON, WAITING_OFF}) {
+                int n = carry.get(k) - 1;
+                if (n == 0) {
+                    carry.remove(k);
+                } else {
+                    carry.put(k, n);
+                }
+            }
+        }
+    }
+
     static void cancelMoveSquareRefresh(Map<String, Integer> carry) {
         for (String item : new ArrayList<>(carry.keySet())) {
             if (!item.contains("\"fieldModelRemoveMoveSquare\"")) {
