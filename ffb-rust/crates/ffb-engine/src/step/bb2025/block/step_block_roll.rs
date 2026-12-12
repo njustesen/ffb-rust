@@ -875,8 +875,12 @@ impl StepBlockRoll {
         let source = self.re_roll_source.as_deref().unwrap_or("");
 
         // Java: if (source == PRO || (reRollSkill != null && reRollSkill.hasSkillProperty(canRerollSingleDieOncePerPeriod)))
-        // Consummate Professional has canRerollSingleDieOncePerPeriod
-        let is_pro_type = source == "Pro" || source == "ConsummateProfessional";
+        // Every skill with canRerollSingleDieOncePerPeriod (Consummate Professional, Thinking
+        // Man's Troll) re-rolls the one die, not the whole block (1964183).
+        let single_die_skill = ffb_model::enums::SkillId::from_class_name(source)
+            .or_else(|| ffb_model::enums::SkillId::from_class_name(&source.replace([' ', '\''], "")))
+            .is_some_and(|id| id.properties().contains(&NamedProperties::CAN_REROLL_SINGLE_DIE_ONCE_PER_PERIOD));
+        let is_pro_type = source == "Pro" || source == "ConsummateProfessional" || single_die_skill;
 
         let source_owned = source.to_string();
         let report = |game: &mut Game, dice: Vec<i32>| {
@@ -1410,6 +1414,26 @@ mod tests {
         assert_eq!(step.block_roll[0], 1);
         assert_eq!(step.block_roll[2], 3);
         // die at index 1 was re-rolled (might be same value but was processed)
+    }
+
+    /// Java bb2025 StepBlockRoll :125-135 + :239-251: CLIENT_USE_CONSUMMATE_RE_ROLL_FOR_BLOCK
+    /// takes the source of the blocker's canRerollSingleDieOncePerPeriod skill, and every such
+    /// skill re-rolls one die, not only Consummate Professional (Thinking Man's Troll, 1964183).
+    #[test]
+    fn thinking_mans_troll_rerolls_one_block_die() {
+        let mut step = StepBlockRoll::new();
+        step.block_roll = vec![2, 3];
+        step.nr_of_dice = 2;
+        let mut game = make_game();
+        add_player_with_skill(&mut game, "p1", SkillId::ThinkingMansTroll);
+        game.acting_player.player_id = Some("p1".into());
+        game.home_playing = true;
+        step.handle_command(&Action::UseConsummateReRollForBlock { die_index: 0 }, &mut game, &mut GameRng::new(6));
+        let re_rolls: Vec<_> = game.report_list.get_reports().iter()
+            .filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::BLOCK_RE_ROLL).collect();
+        assert_eq!(re_rolls.len(), 1, "one block re-roll report");
+        assert_eq!(step.block_roll.len(), 2);
+        assert_eq!(step.block_roll[1], 3, "the other die is kept");
     }
 
     // ── Savage Blow multi-die re-roll ─────────────────────────────────────────
