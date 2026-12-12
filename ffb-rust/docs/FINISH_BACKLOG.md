@@ -3533,6 +3533,24 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     (21), INIT_SELECTING move squares (17), the catch scatter's hidden d8 (14) and the FOLLOWUP
     blitz move-on (13).
 
+    Findings so far:
+    - **"No sync" at INIT_SELECTING is not one cause.** Three of the 22 follow a K1 blitz within
+      the last 12 tape commands (`tape_tail_probe.py FoulAppearance 12`: 1963778, 1964354,
+      1964944). In 1963778 the K1 blitz half-matched and its block items were carried to the turn
+      end. "Wisdom of the White Dwarf" items appear at every turn end of the replay server and
+      are noise, not a cause.
+    - **1966186 is a follower window problem.** A Bone Head 1 on a blitzer is re-rolled. Java
+      3.2.0 takes the Leader re-roll through the team re-roll command (bb2025 RollMechanic
+      useTeamReRoll :441-443 reports source LEADER), so "Team ReRoll" was the right answer. But
+      the re-roll's window swallowed the blitz move and block syncs as carried-in items, and no
+      single move candidate matches afterwards.
+    - **The move-square class is mixed** (`dodge_diff.py`): Java's dodge minimums are +1, +2,
+      +3, +5 or −1 against the replay's on a few squares. It looks like a tackle-zone drift from
+      earlier, not a local cause.
+
+    **Next:** a tool that names the first sync whose items were carried. Carried-in stops should
+    be classified by that sync, not by where they stopped.
+
 ## R7 — Unit tests
 
 Unit tests are written in Rust and derived from the Java class under test (user, 2026-12-04;
