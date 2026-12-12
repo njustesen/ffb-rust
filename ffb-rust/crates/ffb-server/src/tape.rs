@@ -258,6 +258,12 @@ pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
             return Err(format!("command {}: not a client command: {}", outcome.commands, entry["cmd"]));
         };
         let session = if entry["home"].as_bool() == Some(true) { 1 } else { 2 };
+        // FFB_TAPE_TRACE: which step takes each command (the step waiting when it arrives).
+        if std::env::var_os("FFB_TAPE_TRACE").is_some() {
+            let step = game_cache.lock().unwrap().get_game_state_by_id(game_id)
+                .and_then(|g| g.driver.as_ref()).and_then(|d| d.current_step_id());
+            eprintln!("TAPE n={} step={step:?} cmd={}", outcome.commands, entry["cmd"]["netCommandId"]);
+        }
         factory.handle_command(ReceivedCommand::new(command, session)).await;
         outcome.commands += 1;
     }

@@ -144,7 +144,9 @@ impl Step for StepInitSelecting {
         // and the debt Rust records for that discard (`ActingPlayer::blood_lust_discards_move_stack`,
         // settled by the activation's first command) is settled by this command, whatever it is.
         // Without it the debt ate the blitzer's post-block move (vampire bb2025 seed 1 i=63).
-        if game.acting_player.player_action == Some(PlayerAction::BlitzMove)
+        // The gaze's second pass likewise: bb2020 rolls Blood Lust in the SelectGazeTarget sequence,
+        // before any client move (FUMBBL bb2020 replay 1964816 cmd 144).
+        if matches!(game.acting_player.player_action, Some(PlayerAction::BlitzMove) | Some(PlayerAction::GazeMove))
             && game.field_model.target_selection_state.is_some()
         {
             game.acting_player.blood_lust_discards_move_stack = false;
@@ -2350,6 +2352,26 @@ mod tests {
             matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Gaze)))), "{:?}", out.published);
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::GazeVictimId(Some(v)) if v == "def")));
         assert_eq!(game.acting_player.player_action, Some(PlayerAction::Gaze));
+    }
+
+    /// The gaze twin of the blitz's settled discard: Java bb2020 rolls Blood Lust inside the
+    /// SelectGazeTarget sequence (generator bb2020/SelectGazeTarget), before any client move, so
+    /// its `MOVE_STACK null` throws nothing away; the first command of the second pass settles the
+    /// debt Rust records (FUMBBL bb2020 replay 1964816 cmd 144: the coach's second move was eaten).
+    #[test]
+    fn the_gaze_second_pass_settles_the_blood_lust_discard() {
+        use ffb_model::model::target_selection_state::TargetSelectionState;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = gored_second_pass(4);
+        let mut tss = TargetSelectionState::new("def");
+        tss.select();
+        game.field_model.target_selection_state = Some(tss);
+        game.acting_player.player_action = Some(PlayerAction::GazeMove);
+        game.acting_player.blood_lust_discards_move_stack = true;
+        let mut step = StepInitSelecting::new("end_label".into());
+        let _ = step.handle_command(&Action::Move { path: vec![FieldCoordinate::new(4, 5)] },
+            &mut game, &mut GameRng::new(0));
+        assert!(!game.acting_player.blood_lust_discards_move_stack);
     }
 
     /// Java bb2020 StepInitSelecting.java:271-292: the GUI's CLIENT_THROW_TEAM_MATE for a parked

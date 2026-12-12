@@ -369,6 +369,10 @@ pub fn handle_regeneration_with_state(
                 }
                 ffb_model::util::util_box::UtilBox::put_player_into_box(game, player_id);
                 ffb_model::util::util_box::UtilBox::refresh_boxes(game);
+                // Java :199: `UtilServerGame.updatePlayerStateDependentProperties(pStep)` -- a
+                // Leader regenerated into the reserves takes the Leader re-roll with him
+                // (FUMBBL 1963746 cmd 38).
+                crate::util::util_server_game::UtilServerGame::update_player_state_dependent_properties(game);
             }
             // Java: `addReport(new ReportRegenerationRoll(pid, successful, roll, 4, rerolled, null))`.
             // Rust rolled and evented the die but never REPORTED it (`REGENERATION_ROLL` was one of
@@ -1299,6 +1303,25 @@ mod tests {
         assert!(success);
         let state = game.field_model.player_state("p1").unwrap();
         assert_eq!(state.base(), PS_RESERVE);
+    }
+
+    /// Java `UtilServerInjury.handleRegeneration` success branch (:191-199) ends with
+    /// `UtilServerGame.updatePlayerStateDependentProperties(pStep)`: a Leader regenerated into the
+    /// reserves takes the team's Leader re-roll with him (bb2025 StateMechanic :37-52; FUMBBL
+    /// 1963746 cmd 38: Java home re-rolls 2 / leader NONE, Rust 3 / AVAILABLE).
+    #[test]
+    fn a_regenerated_leader_takes_the_leader_re_roll_off() {
+        use ffb_model::enums::LeaderState;
+        let mut game = make_game();
+        add_player_with_skill(&mut game, "p1", PS_BADLY_HURT, SkillId::Regeneration);
+        game.team_home.players.iter_mut().find(|p| p.id == "p1").unwrap()
+            .starting_skills.push(SkillWithValue { skill_id: SkillId::Leader, value: None });
+        game.turn_data_home.leader_state = LeaderState::Available;
+        game.turn_data_home.rerolls = 3;
+        let mut rng = GameRng::new(4); // first d6 = 4: success
+        assert!(handle_regeneration(&mut game, &mut rng, "p1"));
+        assert_eq!(game.turn_data_home.leader_state, LeaderState::None);
+        assert_eq!(game.turn_data_home.rerolls, 2);
     }
 
     #[test]

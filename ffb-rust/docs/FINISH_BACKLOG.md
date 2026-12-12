@@ -30,6 +30,25 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 ~13:00 (R6.1 bb2020 + BB2025 chunks; weekend, machine open all day):**
+(a) bb2020_39: Java tapes 39/39; Rust tapes 19 -> **32/39** over five commits (`7eb9aee05`
+Solid Defence as Java + blitz follow-up track number; `91cb13b85` GUI CLIENT_BLOCK block-kind
+flags in bb2020 InitSelecting / InitMoving; `37f19cf67` Horns on the bb2016/bb2020 blitz
+decoration + the GUI Throw Team-Mate pair; `bf755cc5d` GUI GAZE_MOVE opens the gaze target
+selection for a prone gazer too, and the gaze's second pass waits for CLIENT_GAZE, which the
+agents now send, `agent::bb2020_gaze_second_pass`). Left: 1964276 (cmd 364), 1964381 (398),
+1964464 (247), 1964816 (145: the clientMove after a Pro-re-rolled dodge is not taken, Rust keeps
+`dodging`; `FFB_TAPE_TRACE=1` added to `tape.rs` to name the waiting step), 1965058 (502),
+1965515 (360), 1966013 (436). Follower: 2 whistle, 37 stops (not yet classified; many are old
+sample_strata replays stopping at `end setup`). Tools: `D:/ffb_scratch/rust_tapes.py <set> 3`,
+`tape_diff.py <dir> [n]`, `tape_trace.py <dir> ENV=1 <regex> [max] [start-regex]`,
+`tally_chunk.py <set>...`.
+(b) BB2025 chain `D:/ffb_scratch/bb25_chain.py` (11 chunks of ~200, frozen jar `b96c29709` +
+tape_replay `7eb9aee05`; resumable, `D:/ffb_scratch/bb25_STOP` stops it): c01 follower 193
+(129 END, 64 stopped), tapes Java 194/194, Rust 182/194; c02 200 (133 END), Java 200/200, Rust
+192/200. Rust tapes of both being re-run on the head build. **Next:** the Rust tape reds of c01/c02
+on the head, then the bb2020 seven, then classify the stops.
+
 **Update 2026-12-12 07:50 (R6.1f):** follow60 re-run **46/60 to the whistle, 14 on named K,
 120/120 tapes**; with follow40 (35 + 5 K) the 100 replays are 81 whistle + 19 K, every tape OK.
 `scripts/replay_suite.py` + `docs/replay_suite.json` written (checker GREEN on today's runs, RED
