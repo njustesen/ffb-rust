@@ -3681,6 +3681,32 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       - The newer server spends Leader first.
       - 1966039, follower sync 428: the replay reports "Leader"; Java reports "Brilliant
         Coaching ReRoll" and zeroes `reRollsBrilliantCoachingOneDrive`.
+    - **Known limit K12 (server version, Java is the truth): an apothecary on a casualty without
+      the second roll.**
+      - Java 3.2.0 bb2025 `StepApothecary` :472-490 always makes the second casualty roll
+        (`rollCasualty` :479, the rules' "the opposing Coach makes a second Casualty Roll") and
+        shows `DialogApothecaryChoice` unless the new result is Badly Hurt.
+      - The newer server mostly makes no second roll: `apothecaryRoll` with `casualtyRoll` null,
+        no choice dialog, the casualty kept (1965939 file 985-986: Seriously Hurt (MNG) stays;
+        34 casualty patch-ups in the group's 10 replays, 5 rolled). No pattern by modifiers,
+        result or apothecary type was found.
+      - The follower stops at "hidden die d16 (RollMechanic.rollCasualty) ... StepApothecary:479"
+        (10 stops: 1965939, 1964926, 1965045, 1965453, 1966034, 1966000, 1964251, 1965745,
+        1965529, 1965634).
+    - **Arm Bar** (f23fac115): bb2025 StepMoveDodge.failDodge (:276-293) asks the opposing coach
+      to choose among two or more Arm Bar players; the follower now picks the coming injury's
+      attacker. 13 of the 16 stops at an Arm Bar choice follow to the whistle.
+    - **Injury dice by player** (cf810ffa2): Java rolls an injury when the player drops and
+      reports it at the apothecary step (a multiple block reports the defending team first), so
+      dealing dice in report order gave the attacker the target's dice. Injury dice are tagged
+      with the report's defenderId and preferred for the player being injured
+      (StepDropFallingPlayers :156 / :192 / :202). 1965521 (12 multiple blocks) follows to the
+      whistle. Re-follow of all 791: 85 to the whistle (83), 3 further, 0 earlier, tapes OK.
+    - **The INIT_SELECTING dice-decoration group (11) is a symptom.** Each stop sits downstream
+      of an earlier divergence the follower carried as a partial: a K1 blitz against Foul
+      Appearance (1965916: the blitz move to (13,6) carried from follower sync 583; also 1965722,
+      1964493, 1965801, 1964507) or a Wisdom of the White Dwarf choice before a kick-off
+      (1965996, carry from sync 1365, not yet classified).
 
     **Fresh stops25 tally (12-12 evening, after the fixes above):**
     - 64/791 follow to the whistle (28 before); 53 stop later; none earlier. Tapes 1582/1582 OK.
