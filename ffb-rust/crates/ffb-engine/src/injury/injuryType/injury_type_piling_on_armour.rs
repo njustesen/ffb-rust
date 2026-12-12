@@ -265,7 +265,7 @@ mod tests {
         use ffb_model::option::game_option_id;
         let mut game = game_with_attacker_and_defender(vec![SkillId::MightyBlow], 2);
         game.options.set(game_option_id::PILING_ON_DOES_NOT_STACK, "true");
-        game.team_away.players[0].niggling_injuries = 1;
+        game.team_away.players[0].lasting_injuries = vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi)];
         // Bb2016 has a niggling injury modifier; Bb2025's factory has none (see
         // injury_modifier_factory.rs test `special_effect_bomb_not_in_bb2025` and friends).
         game.rules = Rules::Bb2016;

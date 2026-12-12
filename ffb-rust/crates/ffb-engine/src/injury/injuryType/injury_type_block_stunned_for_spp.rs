@@ -60,7 +60,7 @@ mod tests {
             gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
             passing: 4, armour, starting_skills: vec![], extra_skills: vec![],
             temporary_skills: vec![], used_skills: HashSet::new(),
-            niggling_injuries: 0, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            niggling_injuries: 0, lasting_injuries: vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi); (0) as usize], stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
             ..Default::default() });
         Game::new(home, crate::step::framework::test_team("away", 0), Rules::Bb2025)
@@ -118,7 +118,7 @@ mod tests {
             gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
             passing: 4, armour: 2, starting_skills: vec![], extra_skills: vec![],
             temporary_skills: vec![], used_skills: HashSet::new(),
-            niggling_injuries: 3, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            niggling_injuries: 0, lasting_injuries: vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi); (3) as usize], stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
             ..Default::default() });
         let game = Game::new(home, crate::step::framework::test_team("away", 0), Rules::Bb2016);

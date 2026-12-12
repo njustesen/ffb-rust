@@ -38,7 +38,7 @@ impl CasualtyModifierFactory {
             modifiers.push(Modifier::new("Decay", 1, Rules::Common));
         }
         // Java: nigglings
-        if let Some(m) = self.for_number(player.niggling_injuries) {
+        if let Some(m) = self.for_number(player.niggling_injury_count()) {
             modifiers.push(m);
         }
         modifiers
@@ -113,10 +113,24 @@ mod tests {
             movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
             starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
             used_skills: Default::default(),
-            niggling_injuries: count, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
+            // Java counts nigglings from the lasting injuries with attribute NI.
+            lasting_injuries: vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi); count as usize],
             ..Default::default()
         }
+    }
+
+    /// Java `findModifiers` counts only lasting injuries whose attribute is NI (FUMBBL 1963821:
+    /// a rostered "Serious Injury (NI)" turns a d16 of 8 into 9, Seriously Hurt).
+    #[test]
+    fn find_modifiers_counts_only_ni_lasting_injuries() {
+        let f = CasualtyModifierFactory::new();
+        let mut p = player_with_nigglings(1);
+        p.lasting_injuries.push(Some(ffb_model::enums::SeriousInjuryKind::SmashedKneeMa));
+        let mods = f.find_modifiers(&p);
+        assert_eq!(mods.len(), 1);
+        assert_eq!(mods[0].name, "1 Niggling Injury");
     }
 
     #[test]
@@ -142,7 +156,7 @@ mod tests {
         assert_eq!(mods[0].value, 1);
 
         // Decay + a niggling → both modifiers (total +2).
-        p.niggling_injuries = 1;
+        p.lasting_injuries = vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi)];
         let mods2 = f.find_modifiers(&p);
         assert_eq!(mods2.iter().map(|m| m.value).sum::<i32>(), 2);
     }

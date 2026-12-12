@@ -215,7 +215,7 @@ mod tests {
         // modifiers only exist in BB2016's InjuryModifiers collection (bb2020/bb2025 have none).
         let mut game = game_with_armor(7);
         game.rules = Rules::Bb2016;
-        game.team_home.players[0].niggling_injuries = 1;
+        game.team_home.players[0].lasting_injuries = vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi)];
         let mut t = InjuryTypeChainsaw::new();
         let mut rng = GameRng::new(1);
         t.ctx.armor_broken = true;

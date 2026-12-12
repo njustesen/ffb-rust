@@ -289,7 +289,7 @@ mod tests {
         // never apply, unlike bb2020/bb2025's `new InjuryTypeStab(true)`.
         let seed = seed_for_2d6(12);
         let mut game = make_stab_game(Rules::Bb2016, vec![SkillId::Stab], 2);
-        game.team_away.players.iter_mut().find(|p| p.id == "def").unwrap().niggling_injuries = 1;
+        game.team_away.players.iter_mut().find(|p| p.id == "def").unwrap().lasting_injuries = vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi)];
         let mut step = StepStab::new();
         step.goto_label_on_success = "STAB_HURT".into();
         step.using_stab = Some(true);

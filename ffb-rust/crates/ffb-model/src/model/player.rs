@@ -117,6 +117,9 @@ pub struct Player {
     pub skill_categories_normal: Vec<crate::enums::SkillCategory>,
 
     /// Permanent serious injuries reducing stats.
+    /// NOT read by the engine: Java counts nigglings from `lastingInjuries` -- use
+    /// [`Player::niggling_injury_count`]. Nothing ever wrote this field, so a rostered Niggling
+    /// Injury was ignored (FUMBBL 1963821).
     pub niggling_injuries: i32,
     pub stat_injuries: Vec<SeriousInjuryKind>,
 
@@ -513,6 +516,15 @@ impl Player {
             crate::skill_touch::touch(id);
         }
         has
+    }
+
+    /// Java `Arrays.stream(player.getLastingInjuries()).filter(si -> si.getInjuryAttribute() ==
+    /// InjuryAttribute.NI).count()` -- the count both `InjuryModifierFactory` (:70-71) and
+    /// `CasualtyModifierFactory.findModifiers` take for the Niggling Injury modifiers.
+    pub fn niggling_injury_count(&self) -> i32 {
+        self.lasting_injuries.iter().flatten()
+            .filter(|si| si.injury_attribute() == Some(crate::model::injury_attribute::InjuryAttribute::NI))
+            .count() as i32
     }
 
     /// 1:1 translation of hasSkillProperty — checks if any of the player's skills has the given
@@ -1406,6 +1418,8 @@ impl IXmlReadable for Player {
                         factory.initialize(game);
                         if let Some(injury) = factory.for_name(value) {
                             let kind = injury.to_kind();
+                            // Java :554 `fLastingInjuries.add(injury)`.
+                            self.lasting_injuries.push(Some(kind));
                             self.stat_injuries.push(kind);
                             if self.injury_current {
                                 self.recovering_injury = Some(kind);

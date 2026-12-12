@@ -95,7 +95,7 @@ impl InjuryModifierFactory {
 
     /// Java: getNigglingInjuryModifier(Player) — finds niggling modifier matching player's NI count.
     pub fn get_niggling_injury_modifier(&self, player: &Player) -> Option<Box<dyn InjuryModifier>> {
-        let count = player.niggling_injuries;
+        let count = player.niggling_injury_count();
         if count <= 0 { return None; }
         self.injury_modifiers.values()
             .into_iter()
@@ -334,7 +334,7 @@ mod tests {
             movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
             starting_skills: vec![], extra_skills: vec![], temporary_skills: vec![],
             used_skills: Default::default(),
-            niggling_injuries: count, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            niggling_injuries: 0, lasting_injuries: vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi); (count) as usize], stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
             ..Default::default()
         }

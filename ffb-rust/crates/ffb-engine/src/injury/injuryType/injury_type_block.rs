@@ -281,7 +281,7 @@ impl ModificationAwareInjuryType for InjuryTypeBlock {
         // with-niggling `findInjuryModifiers` variant (Block always adds niggling regardless of
         // the mode gate below, unlike the mode-gated skill modifiers).
         if let Some(defender) = game.player(defender_id) {
-            if let Some(m) = niggling_injury_modifier(defender.niggling_injuries) {
+            if let Some(m) = niggling_injury_modifier(defender.niggling_injury_count()) {
                 self.ctx.add_injury_modifier(m);
             }
             // Java (BEFORE the mode gate, so also for DO_NOT_USE_MODIFIERS, e.g. the bb2020

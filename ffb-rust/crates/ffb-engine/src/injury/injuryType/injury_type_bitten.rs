@@ -28,7 +28,7 @@ impl InjuryTypeServer for InjuryTypeBitten {
         self.ctx.armor_broken = true;
         let defender = game.player(defender_id);
         if let Some(defender) = defender {
-            if let Some(m) = niggling_injury_modifier(defender.niggling_injuries) {
+            if let Some(m) = niggling_injury_modifier(defender.niggling_injury_count()) {
                 self.ctx.add_injury_modifier(m);
             }
         }
@@ -108,7 +108,7 @@ mod tests {
             gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
             passing: 4, armour: 8, starting_skills: vec![], extra_skills: vec![],
             temporary_skills: vec![], used_skills: HashSet::new(),
-            niggling_injuries, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            niggling_injuries: 0, lasting_injuries: vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi); niggling_injuries as usize], stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
     ..Default::default() });
         Game::new(home, crate::step::framework::test_team("away", 0), Rules::Bb2016)

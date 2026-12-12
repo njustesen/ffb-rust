@@ -32,7 +32,7 @@ impl InjuryTypeServer for InjuryTypePilingOnInjury {
         // Java: ((InjuryModifierFactory) game.getFactory(...)).getNigglingInjuryModifier(pDefender)
         //         .ifPresent(injuryContext::addInjuryModifier);
         if let Some(defender) = game.player(defender_id) {
-            if let Some(m) = niggling_injury_modifier(defender.niggling_injuries) {
+            if let Some(m) = niggling_injury_modifier(defender.niggling_injury_count()) {
                 self.ctx.add_injury_modifier(m);
             }
             // Java: `if (!UtilGameOption.isOptionEnabled(game, GameOptionId.PILING_ON_DOES_NOT_STACK))
@@ -119,7 +119,7 @@ mod tests {
             gender: PlayerGender::Male, movement: 6, strength: 3, agility: 3,
             passing: 4, armour: 8, starting_skills: vec![], extra_skills: vec![],
             temporary_skills: vec![], used_skills: HashSet::new(),
-            niggling_injuries, stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
+            niggling_injuries: 0, lasting_injuries: vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi); niggling_injuries as usize], stat_injuries: vec![], current_spps: 0, career_spps: 0, race: None,
             is_big_guy: false,
     ..Default::default() });
         Game::new(home, crate::step::framework::test_team("away", 0), Rules::Bb2016)
@@ -194,7 +194,7 @@ mod tests {
         use ffb_model::enums::SkillId;
         let mut game = game_with_attacker_and_defender(vec![SkillId::MightyBlow]);
         game.options.set(game_option_id::PILING_ON_DOES_NOT_STACK, "true");
-        game.team_away.players[0].niggling_injuries = 1;
+        game.team_away.players[0].lasting_injuries = vec![Some(ffb_model::enums::SeriousInjuryKind::SeriousInjuryNi)];
         let mut t = InjuryTypePilingOnInjury::new();
         let mut rng = GameRng::new(1);
         t.handle_injury(&game, &mut rng, Some("attacker"), "defender", coord(), None, None, ApothecaryMode::Defender);
