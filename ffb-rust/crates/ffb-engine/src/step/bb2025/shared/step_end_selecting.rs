@@ -90,6 +90,9 @@ pub struct StepEndSelecting {
     /// Java `StepEndSelecting.fBlockTargets` is `List<BlockTarget>` - each carries its own
     /// `BlockKind`, which BB2020's multiple-block STAB group is grouped by.
     pub block_targets: Vec<ffb_model::model::block_target::BlockTarget>,
+    /// Rust only, not serialized: the last MOVE_STACK publish emptied a delivered path (a failed
+    /// Blood Lust's `MOVE_STACK null`), read by `set_parameter_in_game`.
+    delivered_stack_discarded: bool,
 }
 
 impl StepEndSelecting {
@@ -119,6 +122,7 @@ impl StepEndSelecting {
             ball_and_chain_rr_setting: None,
             check_forgo: false,
             block_targets: Vec::new(),
+            delivered_stack_discarded: false,
         }
     }
 }
@@ -210,7 +214,11 @@ impl Step for StepEndSelecting {
             // Java: HAIL_MARY_PASS (published from a client command field, FINISH_BACKLOG R5.1).
             StepParameter::HailMaryPassFlag(v) => { self.hail_mary_pass = *v; true }
             StepParameter::MoveStart(v) => { self.move_start = Some(*v); true }
-            StepParameter::MoveStack(v) => { self.move_stack = v.clone(); true }
+            StepParameter::MoveStack(v) => {
+                self.delivered_stack_discarded = v.is_empty() && !self.move_stack.is_empty();
+                self.move_stack = v.clone();
+                true
+            }
             StepParameter::TargetCoordinate(v) => { self.target_coordinate = Some(*v); true }
             StepParameter::ThrownPlayerId(v) => { self.thrown_player_id = v.clone(); true }
             StepParameter::KickedPlayerId(v) => { self.kicked_player_id = v.clone(); true }
@@ -227,6 +235,16 @@ impl Step for StepEndSelecting {
             StepParameter::BallAndChainRrSetting(v) => { self.ball_and_chain_rr_setting = v.clone(); true }
             StepParameter::CheckForgo(v) => { self.check_forgo = *v; true }
             _ => false,
+        }
+    }
+
+    /// A failed Blood Lust's `MOVE_STACK null` (BloodLustBehaviour :124) that emptied the path the
+    /// client delivered at StepInitSelecting has made its discard: the debt Rust records for it
+    /// (`blood_lust_discards_move_stack`, for paths Rust asks for after the roll) is settled.
+    fn set_parameter_in_game(&mut self, param: &StepParameter, game: &mut Game) {
+        if matches!(param, StepParameter::MoveStack(_)) && self.delivered_stack_discarded {
+            self.delivered_stack_discarded = false;
+            game.acting_player.blood_lust_discards_move_stack = false;
         }
     }
 
@@ -1018,6 +1036,37 @@ mod tests {
         let accepted = step.set_parameter(&StepParameter::BlockDefenderId("def1".into()));
         assert!(accepted);
         assert_eq!(step.block_defender_id.as_deref(), Some("def1"));
+    }
+
+    /// Java StepEndSelecting :171-174 stores MOVE_STACK; BloodLustBehaviour :124 (failure)
+    /// publishes `MOVE_STACK null`. When the client delivered its path at StepInitSelecting
+    /// before the roll (the GUI's first move), that publish throws the delivered path away here,
+    /// so the discard Rust records as owed (`blood_lust_discards_move_stack`) is settled: the
+    /// coach's resent move must walk (FUMBBL replay 1963724, tape command 880).
+    #[test]
+    fn a_failed_blood_lust_discarding_a_delivered_stack_settles_the_debt() {
+        let mut game = make_game();
+        let mut step = StepEndSelecting::default();
+        let path = vec![FieldCoordinate::new(7, 7)];
+        step.set_parameter(&StepParameter::MoveStack(path.clone()));
+        step.set_parameter_in_game(&StepParameter::MoveStack(path), &mut game);
+        game.acting_player.blood_lust_discards_move_stack = true; // owed by the failed roll
+        step.set_parameter(&StepParameter::MoveStack(vec![]));
+        step.set_parameter_in_game(&StepParameter::MoveStack(vec![]), &mut game);
+        assert!(step.move_stack.is_empty());
+        assert!(!game.acting_player.blood_lust_discards_move_stack);
+    }
+
+    /// The agents' path: nothing was delivered before the roll, so the publish discards nothing
+    /// and the debt stays owed to the first path that arrives.
+    #[test]
+    fn a_failed_blood_lust_with_no_delivered_stack_keeps_the_debt() {
+        let mut game = make_game();
+        let mut step = StepEndSelecting::default();
+        game.acting_player.blood_lust_discards_move_stack = true;
+        step.set_parameter(&StepParameter::MoveStack(vec![]));
+        step.set_parameter_in_game(&StepParameter::MoveStack(vec![]), &mut game);
+        assert!(game.acting_player.blood_lust_discards_move_stack);
     }
 
     #[test]

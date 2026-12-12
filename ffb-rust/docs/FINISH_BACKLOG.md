@@ -30,6 +30,17 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-12 03:30 (R6.1f):** `70b67dac2` end-of-drive dice by field (secret-weapon 2d6
+inverted from its total, knock-out recovery) -> 1964574 604 -> 785 = K1. 1963724 1808 -> 2864:
+(a) follower D8 only when the bit arrives as the player goes down (a failed Blood Lust bite
+confuses an already-PRONE vampire in both engines: 3 -> 515); (b) Rust engine: on the GUI path
+the first move is delivered at StepInitSelecting before Blood Lust, so its failure's `MOVE_STACK
+null` discards a real path at StepEndSelecting -- the Rust-only discard debt
+(`blood_lust_discards_move_stack`) is now settled there (StepEndSelecting.set_parameter_in_game;
+tests red first), else the coach's resent move was thrown away too (Rust tape diverged at
+command 880). Rust tape 1963724 OK; ws, smoke 15/15, vampire mirrors 3 editions 15/15. The
+2864 stop is a follower carry left at sync 2188 (the same gazeMove): next.
+
 **Update 2026-12-12 03:00 (R6.1f):** harness `a1eccdb85` (timeout enforcement, D12 net move
 squares, shadow check, K4/K5) -> follow60 **39/60 to the final whistle** (36 before; 1963936 and
 1964229 were the D12 touchdown drift too), tapes Java 60/60 Rust 60/60; follow40 41,511 down 0.

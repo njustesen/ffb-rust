@@ -3070,8 +3070,11 @@ final class ReplayFollow {
             Integer before = replayStates.put(key.asString(), state);
             boolean wasConfused = before != null && (before & 0x200) != 0;
             if ((state & 0x200) != 0 && !wasConfused) {
-                // D8's origin: the bit set as the player goes down PRONE (this engine: PRONE alone)
-                if ((state & 0xff) == com.fumbbl.ffb.PlayerState.PRONE) {
+                // D8's origin: the bit set as the player goes down PRONE (this engine: PRONE alone).
+                // A player already PRONE confused afterwards is not D8: a failed Blood Lust bite
+                // confuses him in both engines (1963724 file 1794-1796: 3 -> 515).
+                boolean goesDown = before == null || (before & 0xff) != com.fumbbl.ffb.PlayerState.PRONE;
+                if ((state & 0xff) == com.fumbbl.ffb.PlayerState.PRONE && goesDown) {
                     proneConfused.add(key.asString());
                 } else {
                     proneConfused.remove(key.asString());
