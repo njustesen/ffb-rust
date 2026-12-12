@@ -226,6 +226,12 @@ final class ReplayFollow {
         // they took dedicatedFansModifierHome as the home die (1965086). Not claimed: kick-off
         // events report rollHome / rollAway from their own bare rolls.
         DIE_FIELDS.put("StepDedicatedFans.start", new java.util.HashSet<>(java.util.Arrays.asList("rollHome", "rollAway")));
+        // The end of a drive (bb2025 StepEndTurn): the secret-weapon ban's 2d6, inverted from the
+        // reported total (dice(): secretWeaponDie), and each knock-out recovery (ReportTurnEnd
+        // knockoutRecoveryArray[].roll). Unmapped, the ban die took the recovery's value (1964574
+        // sync 603). "roll" is not claimed: other reports carry a bare "roll" too.
+        dieFields("rollSecretWeapon", "secretWeaponDie");
+        DIE_FIELDS.put("rollKnockoutRecovery", new java.util.HashSet<>(java.util.Collections.singletonList("roll")));
     }
 
     private static void dieFields(String method, String... fields) {
@@ -3176,6 +3182,24 @@ final class ReplayFollow {
                             out.add(new Object[]{side, 1, group + "." + side + "First"});
                         }
                         out.add(new Object[]{side, report.getInt(side, 0), group + "." + side});
+                    }
+                    continue;
+                }
+                if ("secretWeaponBan".equals(reportId)) {
+                    // bb2025 StepEndTurn.reportSecretWeaponsUsed :716-719: a 2d6 per player, reported
+                    // as its total (0 = an automatic ban, no roll). Inverted: two dice with that
+                    // total (the ban reads only the total).
+                    JsonValue rolls = report.get("rolls");
+                    if (rolls != null && rolls.isArray()) {
+                        for (JsonValue t : rolls.asArray()) {
+                            int total = t.isNumber() ? t.asInt() : 0;
+                            if (total >= 2) {
+                                int first = Math.max(1, total - 6);
+                                String group = "r" + out.size();
+                                out.add(new Object[]{"secretWeaponDie", first, group});
+                                out.add(new Object[]{"secretWeaponDie", total - first, group});
+                            }
+                        }
                     }
                     continue;
                 }

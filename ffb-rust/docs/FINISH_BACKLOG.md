@@ -3264,7 +3264,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     target in StepInitMoving (:356; hasMoved + targetSelectionCommitted, no roll) and rolls once,
     at the block. Seen in 1963805 (sync 2470 / 2478, stops at 68%), 1963744 (sync 175 / 184,
     5%) and 1964702 (sync 653-656: Java's 3-square blitz move adds a foulAppearanceRoll the
-    replay lacks; 24%); a blitz that blocks without moving matches (1963744 sync 368). No follower answer
+    replay lacks; 24%), 1964574 (sync 785, after the end-of-drive dice mapping moved it from
+    604: Java's blitz adds foulAppearanceRoll 4 the replay lacks; 26%); a blitz that blocks without moving matches (1963744 sync 368). No follower answer
     reaches past it.
     **Known limit K2 (server version, Java is the truth):** Projectile Vomit in a blitz. This
     engine's bb2025 StepEndBlocking :388 lets a blitzer move on after his block unless he used
