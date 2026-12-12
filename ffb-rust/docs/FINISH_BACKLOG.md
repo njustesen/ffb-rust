@@ -38,8 +38,10 @@ the first move is delivered at StepInitSelecting before Blood Lust, so its failu
 null` discards a real path at StepEndSelecting -- the Rust-only discard debt
 (`blood_lust_discards_move_stack`) is now settled there (StepEndSelecting.set_parameter_in_game;
 tests red first), else the coach's resent move was thrown away too (Rust tape diverged at
-command 880). Rust tape 1963724 OK; ws, smoke 15/15, vampire mirrors 3 editions 15/15. The
-2864 stop is a follower carry left at sync 2188 (the same gazeMove): next.
+command 880). Rust tape 1963724 OK; ws, smoke 15/15, vampire mirrors 3 editions 15/15
+(`602dee58d`). 1963724 now ends on **K6** (failed Blood Lust before a gaze: Java still gazes,
+the replay server moves; sync 2820, the follower's partial picks reach 2864). Next stops:
+1964479, 1964011, 1965299, 1965813, ...
 
 **Update 2026-12-12 03:00 (R6.1f):** harness `a1eccdb85` (timeout enforcement, D12 net move
 squares, shadow check, K4/K5) -> follow60 **39/60 to the final whistle** (36 before; 1963936 and
@@ -3313,6 +3315,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     knocked out in half 1 (file 960), still in the KO box at half 2, recovered at the touchdown's
     turn end and set up for the next drive (file 2219), and the replay grants nothing there, where
     Java reports leaderState AVAILABLE and a second home re-roll. Stops at 78% (sync 2059 of 2637).
+    **Known limit K6 (server version, Java is the truth):** a gazeMove vampire whose first command
+    is the gaze and whose Blood Lust fails. This engine keeps the gaze victim (StepInitSelecting
+    publishes GAZE_VICTIM_ID; GAZE_MOVE is not in BloodLustBehaviour's action-change list
+    :114-116, so the failure publishes only MOVE_STACK null) and rolls the Hypnotic Gaze when the
+    next command arrives. The replay server switches the action to `move` and never gazes
+    (1963724 file 3067-3072: gaze, bloodLustRoll 1, action move, then a 4-square move with
+    dodges). The same server sets `gaze` / `move` around a failed Blood Lust on a first MOVE too
+    (file 2389-2391): two action items the follower carries harmlessly. Stops at 94% (sync 2820
+    of 2999).
     The original specs of R6.1c-e, now worked in the two entries above: *dice* -- the Fortuna
     delegate serves each die from a per-source queue (DiceRoller method + step -> report kind +
     field; `scripts/replay_feasibility/dice_exp_fields.py`), outcome-only randomness inverted or
