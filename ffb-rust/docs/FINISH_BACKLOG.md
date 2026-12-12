@@ -3662,7 +3662,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     - Not checked: the bb2020 `step_block_roll.rs` single-die branch, which bb2020 dispatch
       does not reach yet (R4).
 
-    **Next:** 1964311 and 1966137, then the 7 c10/c11 dialog stops.
+    - 1964311: the follower had no die mapping for `rollCornerThrowInDirection`. Fixed; now to
+      the whistle.
+    - 1966137 and 21 more: the newer server's skill-use dialog carries a `defaultValueKey`
+      ("dodgeBlockAlways") that Java 3.2.0 never sets. It is now left out of the comparison on
+      both sides. Of the 22 replays, 4 stop later (1966046 and 1966082 to the whistle) and none
+      earlier; tapes 22/22 OK.
+
+    **Next:** the 7 c10/c11 dialog stops, then re-run all of stops25 for a fresh tally.
 
 ## R7 — Unit tests
 
