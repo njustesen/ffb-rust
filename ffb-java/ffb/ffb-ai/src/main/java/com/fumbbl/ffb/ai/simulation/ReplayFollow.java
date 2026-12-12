@@ -119,8 +119,12 @@ final class ReplayFollow {
             boolean isMulti = value instanceof com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter;
             if (isMulti && !multiBlockDialogOpen) {
                 int t = 0;
-                for (com.fumbbl.ffb.model.BlockRollProperties roll
-                    : ((com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter) value).getBlockRolls()) {
+                // In blockRollId order: the command's target order, which Java rolls and
+                // evaluates in (the newer server lists them otherwise; 1965521 file 72-76).
+                List<com.fumbbl.ffb.model.BlockRollProperties> rolls = new ArrayList<>(
+                    ((com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter) value).getBlockRolls());
+                rolls.sort(java.util.Comparator.comparingInt(com.fumbbl.ffb.model.BlockRollProperties::getId));
+                for (com.fumbbl.ffb.model.BlockRollProperties roll : rolls) {
                     for (int v : roll.getBlockRoll()) {
                         out.add(new Object[]{"blockRoll", v, "multiBlock" + t});
                     }
@@ -200,6 +204,17 @@ final class ReplayFollow {
         }
         String hash = tapeEnded ? tapeEndHash : com.fumbbl.ffb.ai.parity.ParityRunner.stateHash(gameState.getGame());
         long dice = tapeEnded ? tapeEndDice : diceServed;
+        // FFB_FOLLOW_DUMP_AT=<n> naming the end line: the state behind the end hash
+        String dumpAt = System.getenv("FFB_FOLLOW_DUMP_AT");
+        if (!tapeEnded && dumpAt != null && dumpAt.trim().equals(String.valueOf(tapeCommands.size()))) {
+            try {
+                java.nio.file.Files.write(new java.io.File(outDir, "follow_state_" + tapeCommands.size() + ".txt").toPath(),
+                    com.fumbbl.ffb.ai.parity.ParityRunner.stateString(gameState.getGame())
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                // a debugging aid only
+            }
+        }
         JsonObject end = new JsonObject();
         end.add("end", true);
         end.add("hash", hash);
@@ -823,6 +838,19 @@ final class ReplayFollow {
             }
         }
 
+        /** The last dialog the replay showed before sync r (a closed dialog: null). */
+        String lastReplayDialog(int r) {
+            for (int k = Math.min(r, items.size()) - 1; k >= 0 && k >= r - 40; k--) {
+                List<String> sync = items.get(k);
+                for (int i = sync.size() - 1; i >= 0; i--) {
+                    if (sync.get(i).startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")) {
+                        return sync.get(i).equals(DIALOG_CLOSE) ? null : sync.get(i);
+                    }
+                }
+            }
+            return null;
+        }
+
         /**
          * After a command: the syncs it made must hold the same model changes and reports as the
          * replay's next syncs, as a multiset. Not sync by sync: the newer server moves some changes
@@ -918,6 +946,16 @@ final class ReplayFollow {
                 carryFrom.keySet().retainAll(carry.keySet());
                 r += partialM;
                 javaItems.clear();
+                return;
+            }
+            // Java re-sends the multiple-block re-roll dialog after each die the coach keeps
+            // (StepBlockRollMultiple.decideNextStep); the newer server had preselected that die
+            // and sends nothing when only the selection changes (1965521 file 74-75). Compared
+            // without the selection, the re-send equals the dialog the replay last showed: it
+            // is dropped, once, and only when the command would otherwise stop.
+            String resent = lastReplayDialog(r);
+            if (resent != null && resent.contains("\"reRollBlockForTargetsProperties\"") && javaItems.remove(resent)) {
+                settle();
                 return;
             }
             StringBuilder replay = new StringBuilder();
@@ -1020,6 +1058,30 @@ final class ReplayFollow {
                     pick = c;
                     chainPush = true;
                     break;
+                }
+                // A die kept for one target of a Multiple Block while another still waits: Java
+                // re-sends the dialog, the newer server sends nothing (the re-send is dropped in
+                // settle). Taken when the replay's coming blockChoice report for that target names
+                // that die (1965521 file 76: 17990288 die 1).
+                if (probe.stop == null && probe.r == real.r && c.command
+                        instanceof com.fumbbl.ffb.net.commands.ClientCommandBlockOrReRollChoiceForTarget
+                        && ((com.fumbbl.ffb.net.commands.ClientCommandBlockOrReRollChoiceForTarget) c.command).getReRollSource() == null
+                        && copy.getGame().getDialogParameter()
+                        instanceof com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter) {
+                    com.fumbbl.ffb.net.commands.ClientCommandBlockOrReRollChoiceForTarget kept =
+                        (com.fumbbl.ffb.net.commands.ClientCommandBlockOrReRollChoiceForTarget) c.command;
+                    if (replayKeeps(real.r, kept.getTargetId(), kept.getSelectedIndex())
+                        && !dieKept(gameState.getGame(), kept.getTargetId())
+                        && dieKept(copy.getGame(), kept.getTargetId())) {
+                        pick = c;
+                        carryRest = true;
+                        break;
+                    }
+                    misses.add(c.label + " -> kept die not taken (replay " + replayKeeps(real.r, kept.getTargetId(), kept.getSelectedIndex())
+                        + ", before " + dieKept(gameState.getGame(), kept.getTargetId())
+                        + ", after " + dieKept(copy.getGame(), kept.getTargetId()) + ")");
+                    dump("miss" + misses.size(), probe);
+                    continue;
                 }
                 misses.add(c.label + " -> " + (probe.stop != null ? probe.stop : "no sync"));
                 dump("miss" + misses.size(), probe);
@@ -1256,6 +1318,17 @@ final class ReplayFollow {
             JsonObject copy = JsonValue.readFrom(mc.toString()).asObject();
             JsonValue rolls = copy.get("modelChangeValue").asObject().get("blockRolls");
             if (rolls != null && rolls.isArray()) {
+                // Listed in blockRollId order, the command's target order (the newer server
+                // lists them otherwise, 1965521 file 72).
+                List<JsonValue> sorted = new ArrayList<>();
+                rolls.asArray().forEach(sorted::add);
+                sorted.sort(java.util.Comparator.comparingInt(
+                    v -> v.isObject() && v.asObject().get("blockRollId") != null && v.asObject().get("blockRollId").isNumber()
+                        ? v.asObject().get("blockRollId").asInt() : 0));
+                JsonArray ordered = new JsonArray();
+                sorted.forEach(ordered::add);
+                copy.get("modelChangeValue").asObject().set("blockRolls", ordered);
+                rolls = ordered;
                 for (JsonValue roll : rolls.asArray()) {
                     if (roll.isObject()) {
                         roll.asObject().set("blockRollId", JsonValue.NULL);
@@ -1968,6 +2041,11 @@ final class ReplayFollow {
                     : ((com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter) dialog).getBlockRolls()) {
                     String target = roll.getTargetId();
                     for (int i = 0; i < roll.getNrOfDice(); i++) {
+                        // the die the replay's blockChoice report names, only: the dialog shows
+                        // no selection (normalised), so any die would match its repeats
+                        if (!replayKeepsAhead(real.r, target, i)) {
+                            continue;
+                        }
                         out.add(new Candidate("blockChoice", "target " + target + " die " + i,
                             new com.fumbbl.ffb.net.commands.ClientCommandBlockOrReRollChoiceForTarget(target, i, 0, null, new int[0]), home));
                         out.add(new Candidate("blockReRoll", "target " + target + " re-roll Pro die " + i,
@@ -3110,6 +3188,48 @@ final class ReplayFollow {
      * syncs 399-409), so the within-sync cancel misses it and the pair rides the carry to the end.
      * A carried remove and a carried add of the identical square are the same refresh and cancel.
      */
+    /** The open multiple-block dialog holds a kept die for the target. */
+    static boolean dieKept(Game game, String targetId) {
+        if (!(game.getDialogParameter() instanceof com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter)) {
+            return false;
+        }
+        for (com.fumbbl.ffb.model.BlockRollProperties roll
+            : ((com.fumbbl.ffb.dialog.DialogReRollBlockForTargetsPropertiesParameter) game.getDialogParameter()).getBlockRolls()) {
+            if (targetId.equals(roll.getTargetId())) {
+                return roll.getSelectedIndex() >= 0;
+            }
+        }
+        return false;
+    }
+
+    /** The replay's next blockChoice report for the target (within 20 syncs) names this die. */
+    boolean replayKeepsAhead(int r, String targetId, int dieIndex) {
+        return replayKeeps(r, targetId, dieIndex, false);
+    }
+
+    /** As replayKeepsAhead, and the target is not re-rolled before that report. */
+    boolean replayKeeps(int r, String targetId, int dieIndex) {
+        return replayKeeps(r, targetId, dieIndex, true);
+    }
+
+    private boolean replayKeeps(int r, String targetId, int dieIndex, boolean notReRolledFirst) {
+        for (int k = r; k < Math.min(r + 20, syncs.size()); k++) {
+            for (com.fumbbl.ffb.report.IReport report : syncs.get(k).getReportList().getReports()) {
+                // the target is re-rolled first (StepBlockRollMultiple :247: a ReportBlock opens
+                // each re-roll): no die is kept yet (1965521 file 73)
+                if (notReRolledFirst && report instanceof com.fumbbl.ffb.report.ReportBlock
+                    && targetId.equals(((com.fumbbl.ffb.report.ReportBlock) report).getDefenderId())) {
+                    return false;
+                }
+                if (report instanceof com.fumbbl.ffb.report.ReportBlockChoice
+                    && targetId.equals(((com.fumbbl.ffb.report.ReportBlockChoice) report).getDefenderId())) {
+                    return ((com.fumbbl.ffb.report.ReportBlockChoice) report).getDiceIndex() == dieIndex;
+                }
+            }
+        }
+        return false;
+    }
+
     static final String DIALOG_CLOSE =
         "{\"modelChangeId\":\"gameSetDialogParameter\",\"modelChangeKey\":null,\"modelChangeValue\":null}";
     static final String WAITING_ON =
