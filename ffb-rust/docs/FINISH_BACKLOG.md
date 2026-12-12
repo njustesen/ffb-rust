@@ -3554,8 +3554,25 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       +3, +5 or −1 against the replay's on a few squares. It looks like a tackle-zone drift from
       earlier, not a local cause.
 
-    **Next:** a tool that names the first sync whose items were carried. Carried-in stops should
-    be classified by that sync, not by where they stopped.
+    **2026-12-12 ~18:00, the tool exists (`0ba967041`).** The follower writes `partials.txt`, one
+    line per partial pick (tape n, replay sync, items left, candidate). The 791 stopped replays
+    were followed again on the new jar (set `stops25`, scratch `D:/ffb_scratch/make_stop_set.py`,
+    `partial_origin.py`). **12 now run to the end**: the Pile Driver answer. 779 stop.
+    Grouped by origin (the last partial pick at or before the first carried sync):
+    - 408 have no carried items, so the stop is direct. The largest groups are INIT_SELECTING 79,
+      PUSHBACK 64 (mostly K8 Sidestep), BLOCK_ROLL 53 and KICKOFF 29 (mostly K5).
+    - 187 come from a partial **move** pick. 140 of them are K1 at the stop. Most of the other
+      ~47 also have the K1 blitz move as their origin (7 stop inside FOUL_APPEARANCE). Count K1
+      as roughly **230** of the 779.
+    - 55 come from a partial **block** and 22 from a partial **block die**. These are blitz blocks
+      after a skipped Foul Appearance / Grab move, plus Break Tackle (K7, the c10/c11 block-die
+      group).
+    - 42 come from a partial **deselect**, 11 from **setup** and 4 from **end setup**. These are
+      the replay's own over-the-limit or admin syncs and have not been looked into yet.
+    - The rest are groups of 5 or fewer.
+
+    **Next:** (a) the 42 deselect-origin stops: pick two and trace them. (b) The 79 direct
+    INIT_SELECTING stops: sub-class them by the J/R signature already printed.
 
 ## R7 — Unit tests
 
