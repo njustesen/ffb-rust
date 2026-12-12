@@ -61,9 +61,16 @@ impl Step for StepPuntDistance {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: CLIENT_USE_SKILL — if (command.isSkillUsed()) setReRollSource(...); else leave unset (declined).
-        if let Action::UseReRoll { use_reroll: false } = action {
-            self.re_roll_source = None;
+        match action {
+            // Java :76-85 CLIENT_USE_SKILL: `if (command.isSkillUsed()) setReRollSource(command
+            // .getSkill().getRerollSource(getReRolledAction()))`; Java's source is null until then
+            // (the skill dialog is shown instead of the re-roll dialog), so a decline leaves none.
+            // Rust records "TRR" at the offer: replace it with the skill (Kick → KICK).
+            Action::UseSkill { skill_id, use_skill } => {
+                self.re_roll_source = use_skill.then(|| format!("{:?}", skill_id));
+            }
+            Action::UseReRoll { use_reroll: false } => self.re_roll_source = None,
+            _ => {}
         }
         self.execute_step(game, rng)
     }
@@ -197,6 +204,27 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// Java bb2025 StepPuntDistance :76-85: CLIENT_USE_SKILL with `isSkillUsed()` sets the
+    /// re-roll source to `command.getSkill().getRerollSource(PUNT_DISTANCE)` (Kick :22 → KICK);
+    /// :99-103 `useReRoll(KICK)` spends the skill, not the team re-roll.
+    #[test]
+    fn a_kick_answer_re_rolls_the_distance_with_kick_not_the_team_re_roll() {
+        use ffb_model::enums::SkillId;
+        let mut game = crate::step::bb2025::punt::step_punt_direction::tests::kick_punter_game();
+        let mut rng = GameRng::new(0);
+        let mut step = StepPuntDistance::new();
+        step.direction = Some(Direction::East);
+        step.coordinate_from = Some(FieldCoordinate::new(5, 7));
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue, "the re-roll is offered");
+        step.handle_command(&Action::UseSkill { skill_id: SkillId::Kick, use_skill: true }, &mut game, &mut rng);
+        assert_eq!(game.turn_data().rerolls, 1, "the team re-roll stays in the bank");
+        // bb2025 RollMechanic.useReRoll :391-395: ReportReRoll(player, KICK, successful, 0). Kick
+        // is a REGULAR skill, so :397-404 does not mark it used.
+        assert_eq!(game.report_list.get_reports().iter().filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::RE_ROLL).count(), 1);
+        assert!(!game.acting_player.used_skills.contains(&SkillId::Kick));
     }
 
     // 1. Missing direction → NextStep (guard)

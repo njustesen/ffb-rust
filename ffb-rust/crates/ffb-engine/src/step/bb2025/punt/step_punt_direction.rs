@@ -76,9 +76,16 @@ impl Step for StepPuntDirection {
     }
 
     fn handle_command(&mut self, action: &Action, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
-        // Java: CLIENT_USE_SKILL — if (command.isSkillUsed()) setReRollSource(...); else leave source unset (declined).
-        if let Action::UseReRoll { use_reroll: false } = action {
-            self.re_roll_source = None;
+        match action {
+            // Java :97-104 CLIENT_USE_SKILL: `if (command.isSkillUsed()) setReRollSource(command
+            // .getSkill().getRerollSource(getReRolledAction()))`; Java's source is null until then
+            // (the skill dialog is shown instead of the re-roll dialog), so a decline leaves none.
+            // Rust records "TRR" at the offer: replace it with the skill (Kick → KICK).
+            Action::UseSkill { skill_id, use_skill } => {
+                self.re_roll_source = use_skill.then(|| format!("{:?}", skill_id));
+            }
+            Action::UseReRoll { use_reroll: false } => self.re_roll_source = None,
+            _ => {}
         }
         self.execute_step(game, rng)
     }
@@ -201,7 +208,7 @@ impl StepPuntDirection {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::step::framework::test_team;
     use crate::step::framework::StepAction;
@@ -211,6 +218,48 @@ mod tests {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
         Game::new(home, away, Rules::Bb2025)
+    }
+
+    /// A punter with Punt + Kick on the home team, home playing, one team re-roll in the bank.
+    pub(crate) fn kick_punter_game() -> Game {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        let mut game = make_game();
+        game.team_home.players.push(Player {
+            id: "punter".into(), name: "p".into(), nr: 1, position_id: "lineman".into(),
+            movement: 6, strength: 3, agility: 3, passing: 3, armour: 8,
+            starting_skills: vec![SkillWithValue::new(SkillId::Punt), SkillWithValue::new(SkillId::Kick)],
+            ..Default::default()
+        });
+        game.home_playing = true;
+        game.acting_player.player_id = Some("punter".into());
+        game.field_model.set_player_coordinate("punter", FieldCoordinate::new(12, 7));
+        game.turn_data_mut().rerolls = 1;
+        game
+    }
+
+    /// Java bb2025 StepPuntDirection :97-104: CLIENT_USE_SKILL with `isSkillUsed()` sets the
+    /// re-roll source to `command.getSkill().getRerollSource(PUNT_DIRECTION)` (Kick :21 → KICK),
+    /// and :133-137 `useReRoll(KICK)` spends the skill, not the team re-roll. Rust kept the "TRR"
+    /// it recorded at the offer, spent the team re-roll and rolled the Team Captain die (FUMBBL
+    /// replay 1965615 tape command 743: one die more than Java).
+    #[test]
+    fn a_kick_answer_re_rolls_the_direction_with_kick_not_the_team_re_roll() {
+        use ffb_model::enums::SkillId;
+        let mut game = kick_punter_game();
+        let mut rng = GameRng::new(0);
+        let mut step = StepPuntDirection::new("end".into());
+        step.coordinate_from = Some(FieldCoordinate::new(12, 7));
+        step.coordinate_to = Some(FieldCoordinate::new(13, 7));
+        let out = step.start(&mut game, &mut rng);
+        assert_eq!(out.action, StepAction::Continue, "the re-roll is offered");
+        step.handle_command(&Action::UseSkill { skill_id: SkillId::Kick, use_skill: true }, &mut game, &mut rng);
+        assert_eq!(game.turn_data().rerolls, 1, "the team re-roll stays in the bank");
+        // bb2025 RollMechanic.useReRoll :391-395: ReportReRoll(player, KICK, successful, 0). Kick
+        // is a REGULAR skill, so :397-404 does not mark it used (the replay uses it twice).
+        assert_eq!(game.report_list.get_reports().iter().filter(|r| r.get_id() == ffb_model::report::report_id::ReportId::RE_ROLL).count(), 1);
+        assert!(!game.acting_player.used_skills.contains(&SkillId::Kick));
     }
 
     // 1. out_of_bounds = true → GotoLabel + ThrowIn + EndTurn published
