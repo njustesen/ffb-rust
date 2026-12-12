@@ -2339,6 +2339,27 @@ final class ReplayFollow {
                     }
                 }
             }
+            // Arm Bar (bb2025 StepMoveDodge.failDodge :276-293, two or more Arm Bar players): the
+            // choice shows only as the dodge injury's attacker (InjuryTypeDropDodgeForSpp), in the
+            // report the next syncs carry (1965607 sync 168: dropDodgeForSpp by 18441432).
+            if (p.getPlayerChoiceMode() == com.fumbbl.ffb.PlayerChoiceMode.ARM_BAR && p.getPlayerIds() != null) {
+                List<String> offered = java.util.Arrays.asList(p.getPlayerIds());
+                String armBar = null;
+                for (int k = real.r; k < Math.min(real.r + LOOKAHEAD, syncs.size()) && armBar == null; k++) {
+                    JsonObject rep = reportOf(syncs.get(k), "injury");
+                    if (rep != null && rep.get("attackerId") != null && rep.get("attackerId").isString()
+                        && offered.contains(rep.getString("attackerId", null))) {
+                        armBar = rep.getString("attackerId", null);
+                    }
+                }
+                if (armBar != null && game.getPlayerById(armBar) != null) {
+                    for (boolean home : sides) {
+                        out.add(new Candidate("playerChoice", "choose arm bar " + armBar,
+                            new com.fumbbl.ffb.net.commands.ClientCommandPlayerChoice(p.getPlayerChoiceMode(),
+                                new Player<?>[]{game.getPlayerById(armBar)}), home));
+                    }
+                }
+            }
             // The named choice first: a partial match of "nobody" carries the rest and passes.
             for (boolean home : sides) {
                 if (!unnamed.isEmpty() && unnamed.size() <= Math.max(p.getMaxSelects(), 1)) {
