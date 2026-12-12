@@ -221,6 +221,30 @@ impl Step for StepInitMoving {
                 }
             }
 
+            // The same CLIENT_BLOCK arm with a block-kind flag set (the GUI's command). Java
+            // :183-184 publishes USING_CHAINSAW and USING_VOMIT and replays the command into the
+            // block sequence, whose StepInitBlocking reads Stab and Breathe Fire as well; here they
+            // travel as parameters with the defender id (bb2020 has no Chomp).
+            Action::BlockKind { defender_id, using_stab, using_chainsaw, using_vomit, using_breathe_fire, .. } => {
+                let is_blitz_dispatch = matches!(player_action,
+                    Some(PlayerAction::BlitzMove) | Some(PlayerAction::KickEmBlitz)
+                    | Some(PlayerAction::PutridRegurgitationBlitz))
+                    && (!has_blocked || matches!(player_action, Some(PlayerAction::PutridRegurgitationBlitz)));
+                if is_blitz_dispatch {
+                    let dispatch = if player_action == Some(PlayerAction::KickEmBlitz) {
+                        PlayerAction::KickEmBlitz
+                    } else {
+                        PlayerAction::Blitz
+                    };
+                    return self.dispatch_player_action(dispatch)
+                        .publish(StepParameter::UsingChainsaw(*using_chainsaw))
+                        .publish(StepParameter::UsingVomit(*using_vomit))
+                        .publish(StepParameter::UsingStab(*using_stab))
+                        .publish(StepParameter::UsingBreatheFire(*using_breathe_fire))
+                        .publish(StepParameter::BlockDefenderId(defender_id.clone()));
+                }
+            }
+
             // Java: CLIENT_FOUL → dispatchPlayerAction(FOUL)
             // Guard: FOUL_MOVE && !hasFouled
             Action::Foul { target_id } => {
@@ -830,6 +854,27 @@ mod tests {
             &mut game, &mut GameRng::new(0));
         assert!(out.published.iter().any(|p| matches!(p, StepParameter::CoordinateTo(_))),
             "the post-block movement must NOT be discarded");
+    }
+
+    /// Java bb2020 StepInitMoving.java:173-187: a blitzer's CLIENT_BLOCK dispatches BLITZ and
+    /// publishes the command's Chainsaw and Vomit flags; the command itself goes on into the block
+    /// sequence, whose StepInitBlocking reads the rest (Stab, Breathe Fire), so here they travel
+    /// as parameters with the defender.
+    #[test]
+    fn a_blitzers_block_kind_carries_its_flags() {
+        let mut game = make_game();
+        game.acting_player.player_id = Some("h1".into());
+        game.acting_player.player_action = Some(PlayerAction::BlitzMove);
+        let mut step = StepInitMoving::new("end".into());
+        let out = step.handle_command(&Action::BlockKind {
+            defender_id: "a1".into(), using_stab: true, using_chainsaw: false,
+            using_vomit: false, using_breathe_fire: false, using_chomp: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Blitz)))), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingStab(true))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingVomit(false))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "a1")));
     }
 
     /// Java bb2020: END_TURN only (bb2025 also publishes CHECK_FORGO).

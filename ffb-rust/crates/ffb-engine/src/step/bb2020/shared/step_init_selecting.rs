@@ -149,7 +149,7 @@ impl Step for StepInitSelecting {
         // CLIENT_USE_SKILL canAddBlockDie arm below.
         if self.blitz_block_skill_pending {
             match action {
-                Action::Block { .. } => {
+                Action::Block { .. } | Action::BlockKind { .. } => {
                     self.blitz_block_skill_pending = false;
                 }
                 Action::UseSkill { use_skill: false, .. } => {
@@ -193,14 +193,20 @@ impl StepInitSelecting {
     /// GOTO_LABEL(goto=NEXT, alternate=END_SELECTING) skip the negatraits already rolled on the
     /// first pass (goblin seed 1 i=47 rolled Bone Head / Really Stupid twice without it).
     fn client_block(&mut self, defender_id: String, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        self.client_block_with([false; 4], defender_id, game, rng)
+    }
+
+    /// Java :211-227 with the command's own flags `[stab, chainsaw, vomit, breatheFire]` (the
+    /// GUI's `Action::BlockKind`; bb2020's CLIENT_BLOCK has no Chomp).
+    fn client_block_with(&mut self, flags: [bool; 4], defender_id: String, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         let blitz = game.field_model.target_selection_state.is_some();
         self.dispatch_player_action = Some(if blitz { PlayerAction::Blitz } else { PlayerAction::Block });
         self.execute_step(game, rng)
             .publish(StepParameter::BlockDefenderId(defender_id))
-            .publish(StepParameter::UsingStab(false))
-            .publish(StepParameter::UsingChainsaw(false))
-            .publish(StepParameter::UsingVomit(false))
-            .publish(StepParameter::UsingBreatheFire(false))
+            .publish(StepParameter::UsingStab(flags[0]))
+            .publish(StepParameter::UsingChainsaw(flags[1]))
+            .publish(StepParameter::UsingVomit(flags[2]))
+            .publish(StepParameter::UsingBreatheFire(flags[3]))
             .publish(StepParameter::UseAlternateLabel(true))
     }
 
@@ -440,6 +446,12 @@ impl StepInitSelecting {
         match action {
             Action::Block { defender_id } => {
                 return self.client_block(defender_id.clone(), game, rng);
+            }
+            // Java CLIENT_BLOCK (:211-227) with a block-kind flag, as the GUI sends it.
+            Action::BlockKind { defender_id, using_stab, using_chainsaw, using_vomit, using_breathe_fire, .. } => {
+                return self.client_block_with(
+                    [*using_stab, *using_chainsaw, *using_vomit, *using_breathe_fire],
+                    defender_id.clone(), game, rng);
             }
             Action::DeclarePlayer { player_id, player_action, jumping } => {
                 return self.declare_player(player_id, *player_action, *jumping, game, rng);
@@ -2221,6 +2233,27 @@ mod tests {
             &mut GameRng::new(0));
         assert!(out.published.iter().any(|p|
             matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Block)))));
+    }
+
+    /// Java bb2020 StepInitSelecting.java:211-227: CLIENT_BLOCK publishes the command's own Stab /
+    /// Chainsaw / Vomit / Breathe Fire flags (FUMBBL bb2020 replay 1630141 cmd 38: a GUI block
+    /// with usingStab was ignored, so no stab was rolled).
+    #[test]
+    fn client_block_carries_the_block_kind_flags() {
+        let mut game = gored_second_pass(4);
+        game.field_model.target_selection_state = None;
+        game.acting_player.player_action = Some(PlayerAction::Block);
+        let mut step = StepInitSelecting::new("end_label".into());
+        let out = step.handle_command(&Action::BlockKind {
+            defender_id: "def".into(), using_stab: true, using_chainsaw: false,
+            using_vomit: false, using_breathe_fire: false, using_chomp: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p|
+            matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Block)))), "{:?}", out.published);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "def")));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingStab(true))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingChainsaw(false))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UseAlternateLabel(true))));
     }
 
     /// Java bb2025 StepInitSelecting :378-398: a 1-die blitz takes the die (selection state +
