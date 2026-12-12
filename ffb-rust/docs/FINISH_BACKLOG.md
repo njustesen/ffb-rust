@@ -3516,6 +3516,22 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     manifest update. The checker was shown GREEN on the two runs (100/100) and RED on a doctored
     copy (a lost whistle, a moved K stop, a DIVERGED Rust tape: all three named). **Left:** the
     first `replay_suite.py run` (about 20 min pinned, night window) to GREEN, then tick.
+  - [~] **R6.1g Classify the BB2025 follower stops (all 11 chunks).** Done when every stop of
+    bb25_c01..c11 is a named K (Java line + replay evidence), a follower fix, or a Rust fix.
+    Tool: `D:/ffb_scratch/classify_stops.py <set>...` (stop text + the `miss1` diff -> a K
+    signature, else step + the item kinds only one side has). **12-12 evening, on the chain
+    logs: 791 stops;** by signature K1 186, K8 46 (a Sidestep dialog only in the replay: Java
+    asks only without a cancelling skill, bb2025 SidestepBehaviour :43-58, i.e. Grab; 1963780 is a
+    Grab blitz, `skillArray` in init.json), K3 41, K5 27, K7 20, K2 5, K4 3 = **328**. K3 / K5 /
+    K7 each spot-checked on one replay (1964097: InjuryTypeBallAndChain from dropPlayer via
+    StepSteadyFooting :259; 1963762: Java alone `leader` available + a second re-roll; 1965510:
+    Break Tackle reports). Follower fix: the 17 "no sync" stops at END_BLOCKING are all an
+    open DialogPileDriverParameter, which the follower never answered; it now sends
+    CLIENT_PILE_DRIVER per listed player or none (StepEndBlocking :78-81, :370-377). 1964025
+    goes from 442 decisions to the final whistle (1,018), and its Java and Rust tapes are both
+    OK to the end. Left: about 445 in a long tail; the largest are "no sync" at INIT_SELECTING
+    (21), INIT_SELECTING move squares (17), the catch scatter's hidden d8 (14) and the FOLLOWUP
+    blitz move-on (13).
 
 ## R7 — Unit tests
 

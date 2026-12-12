@@ -2182,6 +2182,19 @@ final class ReplayFollow {
                     new com.fumbbl.ffb.net.commands.ClientCommandConfirm(), home));
             }
         }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogPileDriverParameter) {
+            // Pile Driver: bb2025 StepEndBlocking :78-81 takes CLIENT_PILE_DRIVER, a player of the
+            // dialog's list to foul or none to decline (:370-377; 1964025 sync 1090: action foul,
+            // then the foul's injury).
+            for (boolean home : sides) {
+                for (String target : ((com.fumbbl.ffb.dialog.DialogPileDriverParameter) dialog).getKnockedDownPlayers()) {
+                    out.add(new Candidate("pileDriver", "pile driver " + target,
+                        new com.fumbbl.ffb.net.commands.ClientCommandPileDriver(target), home));
+                }
+                out.add(new Candidate("pileDriver", "pile driver none",
+                    new com.fumbbl.ffb.net.commands.ClientCommandPileDriver(null), home));
+            }
+        }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogConcedeGameParameter) {
             // DialogGameConcessionHandler :41-43: the coach confirms or takes back the concession
             // (AbstractStep.handleConcedeGame :263-273).
