@@ -3997,6 +3997,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       that an earlier partial pick left in the carry -> taken (`onlyLateDialogClose`, only when
       the close is the carry's: allowing any lone replay close set 1966087 and 1966071 back).
       The 67: 11 further, 5 to the whistle, none back, tapes 134/134 OK.
+    - **Full re-follow after K20 + carried close (12-13, df0d1272a):** 430/791 to the whistle
+      (425 before), tapes 1,582/1,582 OK.
+    - **Follower: the turn timer's flag inside a command's window (12-13).** The replay's only
+      extra items are gameSetTimeoutPossible changes (the wall clock, UtilServerTimer.syncTime
+      :36-38) and Java's game already ends with the replay's last value -> taken
+      (`onlyTimeoutFlag`; 1887699 sync 691 flag already up in Java, 1964506 sync 335-339 up
+      and down around a turn end). The timer candidates only cover a flag that leads a sync.
+      The 67 carried: 6 more further, all 6 to the whistle, none back, tapes OK.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

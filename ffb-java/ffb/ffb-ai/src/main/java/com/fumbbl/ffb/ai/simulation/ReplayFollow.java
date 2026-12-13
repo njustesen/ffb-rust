@@ -914,6 +914,37 @@ final class ReplayFollow {
             return false;
         }
 
+        /**
+         * The only difference is the turn timer's flag in the replay (gameSetTimeoutPossible, set
+         * by the wall clock, UtilServerTimer.syncTime :36-38), and Java's game already ends with
+         * the replay's last value: true when the replay only sets it (1887699 sync 691: Java's
+         * clock flag already up), false when it also takes it down (1964506 sync 335-339: up and
+         * down around a turn end). The timer candidates take it when it leads a sync; this is
+         * the flag inside a command's window.
+         */
+        boolean onlyTimeoutFlag(Map<String, Integer> balance) {
+            boolean up = false;
+            boolean down = false;
+            for (Map.Entry<String, Integer> e : balance.entrySet()) {
+                String item = e.getKey();
+                int n = e.getValue();
+                if (n == 0) {
+                    continue;
+                }
+                if (n == -1 && item.equals("{\"modelChangeId\":\"gameSetTimeoutPossible\",\"modelChangeKey\":null,\"modelChangeValue\":true}")) {
+                    up = true;
+                } else if (n == -1 && item.equals("{\"modelChangeId\":\"gameSetTimeoutPossible\",\"modelChangeKey\":null,\"modelChangeValue\":false}")) {
+                    down = true;
+                } else {
+                    return false;
+                }
+            }
+            if (gs == null || !(up || down)) {
+                return false;
+            }
+            return gs.getGame().isTimeoutPossible() == (up && !down);
+        }
+
         /** Replay dice this command's Foul Appearance rolls took (K1: see blitzMoveFoulAppearance). */
         final List<Integer> foulAppearanceTaken = new ArrayList<>();
 
@@ -1055,7 +1086,7 @@ final class ReplayFollow {
                     || onlyBreakTackleDodge(balance) || onlyVomitBlitzMovesOn(balance)
                     || vomitMovedOn && onlyVomitDeactivation(balance)
                     || carry.getOrDefault(DIALOG_CLOSE, 0) > 0 && onlyLateDialogClose(balance)
-                    || onlyMoveSquareTargets(balance)) {
+                    || onlyMoveSquareTargets(balance) || onlyTimeoutFlag(balance)) {
                     vomitMovedOn = off != 0 && onlyVomitBlitzMovesOn(balance);
                     r += m;
                     carry.clear();
