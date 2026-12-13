@@ -121,3 +121,19 @@ new ReRollSources, DialogId RE_ROLL_FALLBACK, `reRollForTargetsProperties`;
 (DWARFEN_WISDOM, PLACE_CARRIED_PLAYER, DUMP_OFF_PASS_BLOCK), inducement types, model-change ids
 and game options. Whether a 3.2.0 Swing client can still join and play on a head server (the
 join command gained fields; the new dialogs it cannot show) is to be tried in U1.7, not assumed.
+
+## U1.4 The series on the head (started 2026-12-14)
+
+The patch series applied onto upstream head `25e2eec3e` (2026-12-13, 3.6.1), branch `u14-head`
+of the upstream clone `D:/ffb_upstream` (worktree `D:/ffb_scratch/u14_head`):
+
+| patch | on the head |
+|---|---|
+| 0001 RNG hook | applied cleanly (`dcf2a32aa`) |
+| 0002 depth guard | conflict in `GameState.startNextStep`: upstream moved step execution into `StepExecutor`, an iterative do/while (no recursion). Resolved by keeping the guard's API and wrapping the one `stepExecutor.startNextStep()` call (`afa67e16a`). On the head the guard counts nested entries only, so it is nominal; it serves only the MCTS rollouts (out of scope) and keeps ffb-ai compiling. |
+| 0003 debug probes | conflicts in bb2025 `StepPickUp` and `StepCatchScatterThrowIn` (upstream rewrote both for the modifier-choice dialogs); upstream's code kept, those two files lose their probes (`a17629391`). Debug output only. |
+| 0004 upstream `421834c89` | not applied: the head contains it. |
+| 0005 Prehensile Tail | applied cleanly (`2460697ca`). Still engine-neutral on the head: every `DodgeContext` site, the new bb2025 `DodgeModifierSelectionService` and `OptionalDodgeModifierService` callers included (`StepMoveDodge`, `StepJump`, `DivingTackleBehaviour`, `UtilServerPlayerMove.minimumRollDodgePreview`), passes `game.getActingPlayer()`. |
+
+Not compiled yet. Next: build the head jar under its own name (`ffb-ai-head.jar`, never the
+in-repo or cert jar), the harness (`ffb-ai`) compiled against it, then the measurement.
