@@ -1,6 +1,9 @@
 # The Heuristic Agent — a probabilistic policy over every decision in the game
 
-**Status:** design specification. Nothing in this document is implemented yet.
+**Status:** implemented (`crates/ffb-engine/src/agent/heuristic_agent.rs` and
+`setup_heuristic.rs`, mirrored in the Java harness), the agent of every parity suite
+(`--agent heuristic --heur-classes all`). This file was the design specification; where the code
+and the text disagree, the code is current.
 **Target:** a third agent, `HeuristicAgent`, alongside `RandomAgent` (parity) and `UniformAgent`
 (coverage), living in `crates/ffb-engine/src/agent/`.
 

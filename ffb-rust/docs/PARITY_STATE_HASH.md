@@ -1,26 +1,28 @@
 # Parity state-hash widening
 
-## What the hash covers today (2026-12-02)
+## What the hash covers today (2026-12-13)
 
 Read from `crates/ffb-model/src/util/state_hash.rs` and `ParityRunner.java` (`stateString`). The
 hash is taken at every agent decision, not after every engine step.
 
-**Covered:** half, both turn numbers, active team, score · ball x / y and in-play · per team the
-blitz / foul / hand-over / pass used flags, re-rolls, apothecaries · bomb square and moving flag ·
-each team's inducement set as `type:value:uses` · acting player (index, current move, declared
-action, 10 flags) · weather, turn mode · every rostered player: x / y, state label, MA / ST / AG /
-AV / PA with modifiers, active bit, full PlayerState id, 11 game-result counters, number of
+**Covered (2026-12-02):** half, both turn numbers, active team, score · ball x / y and in-play · per
+team the blitz / foul / hand-over / pass used flags, re-rolls, apothecaries · bomb square and moving
+flag · each team's inducement set as `type:value:uses` · acting player (index, current move,
+declared action, 10 flags) · weather, turn mode · every rostered player: x / y, state label, MA / ST
+/ AG / AV / PA with modifiers, active bit, full PlayerState id, 11 game-result counters, number of
 temporary skills.
 
-**Not covered** (owned by `FINISH_BACKLOG.md` R2.1): the rest of TurnData (ttm / ktm / bomb / punt /
-secure-the-ball / re-roll used, coach banned, single-use and one-drive re-rolls, wandering
-apothecaries, plague doctors, leader state) · cards, star-player ids, prayers · all of TeamResult ·
-PlayerResult SPP, turns played, serious injury, send-to-box fields · pass coordinate, defender and
-thrower, conceded, timeout flags · ActingPlayer used skills, strength, dodging, hasJumped, wasProne
-and others · FieldModel move squares, track numbers, card effects, trap doors · a player's permanent
-and used skills and lasting injuries. The client-view check (`scripts/client_view_check.py`)
-compares most of these through `Game.toJsonValue()`; neither check sees the step stack or
-step-local state.
+**Added by FINISH_BACKLOG R2.1 (done 2026-12-05), one part each, both engines:** ` td` the rest
+of TurnData · ` tr` TeamResult · `,r` PlayerResult (send-to-box-by left out: ids differ) · ` ic`
+cards, star-player ids, prayers · ` g` Game fields (pass coordinate, defender, thrower, conceded,
+timeout flags) · ` aq` the rest of ActingPlayer · ` fm` FieldModel rules state (ball moving,
+out of bounds, trap doors, multi-block targets, Trickster squares, chomped, card effects) · ` fx`
+FieldModel markers (move / pushback squares, track numbers, dice decorations) · `,k` a player's
+permanent and used skills, lasting and recovering injuries, enhancement sources.
+
+**Beside the hash:** the step-stack digest at each decision (R2.3, the `STACK` verdict), the
+GameEvent stream (R2.2, `EVENTS`) and the client view (`scripts/client_view_check.py`, through
+`Game.toJsonValue()`). Step-local state is seen only through its effects.
 
 The rest of this file is the log of the widening up to 2026-08; the §Q1.3 additions (PlayerState
 id, PA, flags, results, apothecaries, bombs, temporary skills, inducement set, weather, turn mode)

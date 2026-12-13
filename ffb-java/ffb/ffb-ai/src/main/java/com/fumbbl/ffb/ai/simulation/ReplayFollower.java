@@ -394,7 +394,8 @@ public final class ReplayFollower {
 
     /** FumbblReplayParser.parseFile :897-923: drop what this engine version does not know, decode. */
     /**
-     * Known drift D12: the newest server asks a failed roll's re-roll with "reRollModifierChoice",
+     * Known drift D3 (logged as a second "D12" until 2026-12-13; D12 is ReplayFollow's move squares
+     * shown and taken back): the newest server asks a failed roll's re-roll with "reRollModifierChoice",
      * a dialog this engine does not have (it decodes to null): this engine's "reRollProperties"
      * plus the rolled die and the modifiers the coach could add instead (1966096 sync 1518, a Pick
      * Up offered only the team re-roll). With no modifier to choose it is the reRollProperties

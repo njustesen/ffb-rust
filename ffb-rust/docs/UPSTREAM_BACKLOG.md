@@ -17,7 +17,9 @@ of R9.1 is still open then moves to U5.1. The speed backlog (`FINISH_BACKLOG.md`
 
 ## RESUME HERE
 
-Nothing started. First item: U0.1.
+2026-12-13 ~23:00: U0.1, U0.2 done; U0.3 waits on cert24's views (README table). §R still
+runs (cert24 views, replay lanes, R9.1 round 3). U0.4 is `[!]`. Next: U1.1 (read-only: pin the
+upstream base commit).
 
 ## Decisions (user)
 
@@ -56,16 +58,33 @@ The ground rules of `FINISH_BACKLOG.md` and `docs/TEST_STRATEGY.md` hold unchang
 
 Before any further certificate.
 
-- [ ] **U0.1 A gate cannot pass on absent data.** A missing REPORTS, EVENTS or STACK verdict line
+- [x] **U0.1** done 2026-12-13 (commit "U0.1"): the mirror / cross / star workers and
+  `sksweep.py` now record EVENTS and STACK (before, those suites' verdict lines carried PARITY and
+  REPORTS only); `gate.py` and `cert_tally.py` judge strictly (all three lines n/n, 0 differ, 0
+  skipped; games = the line's seed range = the suite's size per cell); a run from before U0.1 is
+  judged through its per-cell raw outputs. `scripts/test_cert_tally.py` 14/14 doctored cases;
+  cert24 still tallies green (its 8,354 game-suite and 116 skill raw outputs all clean on EVENTS
+  and STACK); smoke 15/15 on the cert24 pair through the strict gate. Engine untouched, so no
+  `cargo test`.
+  Item as written: **A gate cannot pass on absent data.** A missing REPORTS, EVENTS or STACK verdict line
   is red (`scripts/gate.py:97-98`). A game with a file on one side only is red, not skipped
   (`crates/ffb-parity/src/main.rs:894-901`); a log without stack digests is red
   (`comparator.rs:93-95`). `scripts/cert_tally.py` checks the games judged against the schedule
   (cells × seeds) per suite. Done: a doctored run (a line removed, a game file removed) is red;
   cert24's logs still tally green; `cargo test --workspace` and the smoke green.
-- [ ] **U0.2 `raiseDead` 50 / 49.** The cert21 census counts 50 in Java and 49 in Rust for bb2025
+- [x] **U0.2** closed 2026-12-13, no change: the one cell is cert21's red view game bb2025
+  nurgle vs slann_fumbbl seed 1116352 (`D:/ffb_view_cert21_cross/summary.txt`, REPORTS 0/1), the
+  Kroxigor raised by Nurgle's Rot; fixed with a unit test from `InjuryMechanic.canRaiseInfectedPlayers`
+  :36-43 in `1d73388ab`, green since cert22. The census summed a red game; U4.1's census is to
+  count green games only.
+  Item as written: **`raiseDead` 50 / 49.** The cert21 census counts 50 in Java and 49 in Rust for bb2025
   (`docs/COVERAGE_CENSUS.md:131`). Find the game, root-cause it, close with a unit test or with
   the proof that the census counted wrongly.
-- [ ] **U0.3 Records.** The README certification table on cert24; the headers of
+- [~] **U0.3** 2026-12-13: headers of `PARITY_STATE_HASH.md` (R2.1's parts listed) and
+  `HEURISTIC_AGENT.md` (implemented) rewritten; the follower's second D12 (`ReplayFollower`
+  reRollModifierChoice) renumbered D3. **Left:** the README certification table, when cert24's
+  view-c and view-s are tallied.
+  Item as written: **Records.** The README certification table on cert24; the headers of
   `docs/PARITY_STATE_HASH.md` ("not covered" predates R2.1) and `docs/HEURISTIC_AGENT.md`
   ("nothing implemented"); the follower drift numbering (no D3, D12 twice).
 - [!] **U0.4 `ml/` under version control** (the model code, `serve.py`, the paper; not data or

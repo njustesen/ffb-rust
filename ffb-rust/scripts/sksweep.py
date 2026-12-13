@@ -68,8 +68,11 @@ def run(job):
         txt = fh.read()
     par = re.search(r"PARITY: (\d+)/(\d+)", txt)
     rep = re.search(r"REPORTS: (\d+)/(\d+) games identical", txt)
+    # U0.1: the REPORTS / EVENTS / STACK lines go into the result whole (cert_tally needs their
+    # "0 differ, 0 skipped"); a missing one is written as NONE and tallies red.
+    full = "  ".join((re.findall(rf"^{k}: .*$", txt, re.M) or [f"{k}: NONE"])[-1] for k in ("REPORTS", "EVENTS", "STACK"))
     line = f"{ed} {lab} parity={par.group(1)+'/'+par.group(2) if par else 'NONE'} " \
-           f"reports={rep.group(1)+'/'+rep.group(2) if rep else 'NONE'} rc={p.returncode} seeds={rng}"
+           f"reports={rep.group(1)+'/'+rep.group(2) if rep else 'NONE'} rc={p.returncode} seeds={rng}  {full}"
     with lock:
         with open(res_path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")

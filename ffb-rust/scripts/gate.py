@@ -94,8 +94,11 @@ for g in gates:
     ss = re.search(r"STACK: (\d+)/(\d+)", s)
     # FINISH_BACKLOG R1.2: a dialog ParityRunner left to the unseeded RandomStrategy is red.
     unhandled = sum(1 for l in lines if "UNHANDLED_DIALOG" in l)
-    green = bool(mm and mm.group(1) == mm.group(2) and (not rr or rr.group(1) == rr.group(2))
-                 and (not ee or ee.group(1) == ee.group(2)) and (not ss or ss.group(1) == ss.group(2))
+    # U0.1: a gate cannot pass on absent data. A missing REPORTS / EVENTS / STACK line is red, and
+    # so is a skipped game (a log on one side only, or a log without stack digests).
+    green = bool(mm and mm.group(1) == mm.group(2) and int(mm.group(2)) > 0
+                 and all(x and x.group(1) == x.group(2) == mm.group(2) for x in (rr, ee, ss))
+                 and all(re.search(r", 0 skipped\.", t) for t in (r, e, s))
                  and "JAVA-CRASH" not in v and unhandled == 0)
     uh = f"  unhandled={unhandled}" if unhandled else ""
     print(f"{'ok ' if green else 'RED'} {g:<34} {(time.time() - t0) / 60:4.1f}m  {v}  {r}  {e}  {s}{uh}  seeds={seeds}", flush=True)

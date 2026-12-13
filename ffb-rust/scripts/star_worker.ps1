@@ -67,7 +67,7 @@ foreach ($line in (Get-Content $jobfile)) {
   Start-Sleep -Milliseconds 300
   try { $p.ProcessorAffinity = [IntPtr]$mask } catch {}
   $p.WaitForExit()
-  $v = $null; $ff = $null; $rep = $null; $unhandled = 0
+  $v = $null; $ff = $null; $rep = $null; $evs = $null; $stk = $null; $unhandled = 0
   foreach ($g in @($out,"$out.err")) {
     if (Test-Path $g) {
       $c = Get-Content $g -ErrorAction SilentlyContinue
@@ -75,6 +75,9 @@ foreach ($line in (Get-Content $jobfile)) {
       if ($h) { if (-not $v -or $h -match 'games match') { $v = $h } }
       if (-not $ff) { $ff = ($c | Where-Object {$_ -match '^PARITY FAIL seed='} | Select-Object -First 1) }
       if (-not $rep) { $rep = ($c | Where-Object {$_ -match '^REPORTS: '} | Select-Object -Last 1) }
+      # U0.1: the EVENTS and STACK verdicts are recorded too; a judge counts a missing one as red.
+      if (-not $evs) { $evs = ($c | Where-Object {$_ -match '^EVENTS: '} | Select-Object -Last 1) }
+      if (-not $stk) { $stk = ($c | Where-Object {$_ -match '^STACK: '} | Select-Object -Last 1) }
       # FINISH_BACKLOG R1.2: a dialog ParityRunner left to the unseeded RandomStrategy.
       $unhandled += @($c | Where-Object {$_ -match 'UNHANDLED_DIALOG'}).Count
     }
@@ -82,6 +85,8 @@ foreach ($line in (Get-Content $jobfile)) {
   if (-not $v) { $v = "NO VERDICT exit=" + $p.ExitCode }
   if ($ff -and $ff -match '^PARITY FAIL seed=(\d+)[^,]*, step (\d+)') { $v = $v + "  first-fail seed=" + $matches[1] + " step=" + $matches[2] }
   if ($rep) { $v = $v + "  " + $rep }
+  if ($evs) { $v = $v + '  ' + $evs }
+  if ($stk) { $v = $v + '  ' + $stk }
   if ($unhandled -gt 0) { $v = $v + "  unhandled=" + $unhandled }
   $v = $v + "  seeds=" + $gs
   $line = ("{0,-50} {1,5}m  {2}" -f ("$cell $ed @$scale [$hs|$as] #$tag/$n"), [math]::Round(((Get-Date)-$t0).TotalMinutes,1), $v)

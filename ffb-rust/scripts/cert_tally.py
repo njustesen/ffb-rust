@@ -24,17 +24,68 @@ BC_GREEN = re.compile(r"^bc GREEN ")
 
 
 UNHANDLED = re.compile(r"unhandled=(\d+)")
+SEEDS = re.compile(r"seeds=(\d+)-(\d+)")
+GAMES = re.compile(r"(?:PARITY: |parity=)(\d+)/(\d+)")
+FULL = {k: re.compile(k + r": (\d+)/(\d+) games \w+, (\d+) differ, (\d+) skipped\.") for k in ("REPORTS", "EVENTS", "STACK")}
 
 
-def tally(label, files, marker, green_re, expect):
+def strict(line, per_cell, legacy_ok):
+    """U0.1: a gate line cannot pass on absent data. The games judged equal the seeds the line
+    names (and the suite's fixed size per cell, when it has one); REPORTS, EVENTS and STACK each
+    n/n with 0 differ and 0 skipped. A line from before U0.1 carries no EVENTS / STACK: it passes
+    only when `legacy_ok` (the suite's raw per-cell outputs were checked complete and clean)."""
+    g, s = GAMES.search(line), SEEDS.search(line)
+    if not g or not s or g.group(1) != g.group(2):
+        return False
+    n = int(g.group(2))
+    if n == 0 or n != int(s.group(2)) - int(s.group(1)) + 1 or (per_cell and n != per_cell):
+        return False
+    for k, rx in FULL.items():
+        m = rx.search(line)
+        if not m:
+            if legacy_ok:  # raw_clean checked all three lines in the per-cell outputs
+                continue
+            return False
+        if not (int(m.group(1)) == int(m.group(2)) == n and m.group(3) == "0" and m.group(4) == "0"):
+            return False
+    return True
+
+
+def raw_clean(files, expect):
+    """U0.1 for a run whose verdict lines predate the EVENTS / STACK columns: every per-cell raw
+    output exists (one per scheduled cell) and holds all three lines at n/n, 0 differ, 0 skipped."""
+    if len(files) != expect:
+        print("       raw outputs %d of %d scheduled cells" % (len(files), expect))
+        return False
+    bad = 0
+    for f in files:
+        t = open(f, encoding="utf-8", errors="replace").read()
+        for rx in FULL.values():
+            m = rx.findall(t)
+            if not m or m[-1][0] != m[-1][1] or m[-1][2] != "0" or m[-1][3] != "0" or m[-1][1] == "0":
+                bad += 1
+                if bad <= 5:
+                    print("       raw RED", f)
+                break
+    return bad == 0
+
+
+def tally(label, files, marker, green_re, expect, per_cell=None, raw=None):
     judged = green = unhandled = 0
     reds = []
+    legacy = None  # computed on the first line without EVENTS / STACK
     for f in files:
         for line in open(f, encoding="utf-8", errors="replace"):
             if marker not in line:
                 continue
             judged += 1
-            if green_re.search(line):
+            if green_re is not None:
+                ok = bool(green_re.search(line))
+            else:
+                if legacy is None and "EVENTS: " not in line:
+                    legacy = raw is not None and raw_clean(*raw)
+                ok = strict(line, per_cell, bool(legacy))
+            if ok:
                 green += 1
             else:
                 reds.append("%s: %s" % (f, line.strip()[:300]))
@@ -54,13 +105,17 @@ def tally(label, files, marker, green_re, expect):
 def main():
     name = sys.argv[1]
     ok = True
+    # U0.1: the game suites are judged strictly (fixed 2 seeds per cell, all three verdict lines);
+    # a run from before U0.1 is checked through its per-cell raw outputs instead.
     for label, d, expect in (("mirror", "mirror_" + name, 330), ("cross", "cross_" + name, 4012),
                              ("star", "starjobs_" + name, 4012)):
         files = sorted(glob.glob(os.path.join(ROOT, d, "scratch", "sweep_w*.log")))
-        ok &= tally(label, files, "PARITY:", GREEN, expect)
+        raw = [f for f in glob.glob(os.path.join(ROOT, d, "scratch", "*.log")) if "sweep_w" not in os.path.basename(f)]
+        ok &= tally(label, files, "PARITY:", None, expect, per_cell=2, raw=(raw, expect))
     skill = os.path.join("D:/ffb_sksweep", name, "results.txt")
-    # TEST_STRATEGY: 116 squads (110 _sk + 6 _st); the 5 seed-hunt extras run only on fixed seeds.
-    ok &= tally("skill", [skill] if os.path.exists(skill) else [], "parity=", SKILL_GREEN, 116)
+    # TEST_STRATEGY: 116 squads (110 _sk + 6 _st), 10 seeds each; the 5 seed-hunt extras run only on fixed seeds.
+    ok &= tally("skill", [skill] if os.path.exists(skill) else [], "parity=", None, 116, per_cell=10,
+                raw=(glob.glob(os.path.join("D:/ffb_sksweep", name, "raw_*.txt")), 116))
     # R3.8: the options suite (scripts/options_gate.py, one `<cell> <squad>: <gate verdict>` line
     # per cell). The expected count is the gate's own cell list, so adding a cell moves it.
     options = os.path.join("D:/ffb_options", name, "summary.txt")
@@ -68,7 +123,7 @@ def main():
                                                                 "options_gate.py"), "--list"],
                            capture_output=True, text=True).stdout
     m = re.search(r"^CELLS (\d+)$", cells, re.M)
-    ok &= tally("option", [options] if os.path.exists(options) else [], "PARITY:", GREEN,
+    ok &= tally("option", [options] if os.path.exists(options) else [], "PARITY:", None,
                 int(m.group(1)) if m else 0)
     # §Q1.4: the client view is part of the certification. scripts/view_suite.py writes one
     # `OK`/`BAD` line per job to <root>/summary.txt; roots D:/ffb_view_<name>_<suite>
