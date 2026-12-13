@@ -1691,7 +1691,12 @@ pub fn gui_declaration(
         // BLITZ_MOVE with a target selected (the one without returned above, :114) is no
         // forceDispatch action either: :118-140 changePlayerAction(id, BLITZ_MOVE, isJumping()).
         // The GUI re-sends it with Leap on after the target selection (FUMBBL 1965145).
-        | PA::BlitzMove);
+        | PA::BlitzMove
+        // STAND_UP / STAND_UP_BLITZ / REMOVE_CONFUSION: no forceDispatch action; :119-121 marks
+        // the stand-up, then executeStep :479-486 goes to NEXT_STEP, so the Select sequence's
+        // StepStandUp marks the turn started even for a player already standing (FUMBBL 1964598
+        // tape command 875: the folded activation left turnStarted unset).
+        | PA::StandUp | PA::StandUpBlitz | PA::RemoveConfusion);
     parks.then(|| Action::DeclarePlayer { player_id, player_action, jumping })
 }
 
@@ -2642,7 +2647,15 @@ mod tests {
         assert!(matches!(
             gui_declaration(Some(("p".to_string(), PlayerAction::BlitzMove, true)), Some(StepId::InitSelecting), false, Rules::Bb2025),
             Some(Action::DeclarePlayer { ref player_id, player_action: PlayerAction::BlitzMove, jumping: true }) if player_id == "p"));
-        assert!(gui_declaration(cmd(PlayerAction::StandUp), Some(StepId::InitSelecting), true, Rules::Bb2025).is_none());
+        // Java bb2025 StepInitSelecting :119-121 then executeStep :479-486: STAND_UP,
+        // STAND_UP_BLITZ and REMOVE_CONFUSION are no forceDispatch actions, so the declaration
+        // alone goes to NEXT_STEP and the Select sequence's StepStandUp marks the turn started,
+        // even for a player already standing (FUMBBL 1964598 tape command 875).
+        for pa in [PlayerAction::StandUp, PlayerAction::StandUpBlitz, PlayerAction::RemoveConfusion] {
+            assert!(matches!(gui_declaration(cmd(pa), Some(StepId::InitSelecting), true, Rules::Bb2025),
+                Some(Action::DeclarePlayer { ref player_id, player_action, jumping: false })
+                    if player_id == "p" && player_action == pa), "{pa:?}");
+        }
         assert!(gui_declaration(cmd(PlayerAction::Move), Some(StepId::InitMoving), true, Rules::Bb2025).is_none());
         assert!(gui_declaration(None, Some(StepId::InitSelecting), true, Rules::Bb2025).is_none());
         // Java bb2020 StepInitSelecting :113-116: GAZE_MOVE with no target selection opens the

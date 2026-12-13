@@ -3839,6 +3839,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       a Mercenary: of 931 gettingEvenRoll reports in the 791 replays, 0 name one (895 Regular,
       31 Big Guy, 5 Riotous Rookie), while 30 star / mercenary serious injuries go without.
       3 stops (1965288 Caelis Thyll, 1964353 a Gnoblar mercenary, 1965767 a star).
+    - **Rust server fix: the GUI's STAND_UP declaration.** The 791 tapes after the window change:
+      Java 791/791, Rust 790/791. 1964598 diverged at the end line only: Java's away turn data
+      had turnStarted, Rust's not, after `clientActingPlayer standUp` for a player already
+      standing. Java bb2025 StepInitSelecting :119-121 then executeStep :479-486 sends STAND_UP /
+      STAND_UP_BLITZ / REMOVE_CONFUSION (no forceDispatch actions) to NEXT_STEP, and the Select
+      sequence's StepStandUp marks the turn started for any player. `gui_declaration` decoded
+      them to the agents' folded ActivatePlayer, which never reached StepStandUp; they now decode
+      to DeclarePlayer like the other GUI declarations. Test
+      `a_gui_acting_player_parks_while_init_selecting_waits` (red without the fix).
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
