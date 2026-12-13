@@ -3067,6 +3067,28 @@ final class ReplayFollow {
                     break;
                 }
             }
+            // A gaze or a throw whose negatrait fails names no victim: bb2025 StepInitSelecting
+            // :247-253 passes the gaze victim as a step parameter, and the sequence rolls Blood
+            // Lust / Bone Head / Really Stupid first (1964002 sync 1631: gazeMove, gaze, then a
+            // failed bloodLustRoll). Each adjacent player the action can name.
+            PlayerAction declared = game.getActingPlayer().getPlayerAction();
+            Player<?> actor = game.getPlayerById(acting);
+            FieldCoordinate at = actor != null ? game.getFieldModel().getPlayerCoordinate(actor) : null;
+            if (at != null && (declared == PlayerAction.GAZE || declared == PlayerAction.THROW_TEAM_MATE
+                || declared == PlayerAction.KICK_TEAM_MATE)) {
+                Team own = actor.getTeam();
+                Team named = declared == PlayerAction.GAZE ? (own == game.getTeamHome() ? game.getTeamAway() : game.getTeamHome()) : own;
+                for (Player<?> p : com.fumbbl.ffb.util.UtilPlayer.findAdjacentPlayers(game, named, at)) {
+                    if (declared == PlayerAction.GAZE) {
+                        out.add(new Candidate("gaze", "gaze " + p.getId() + " (unnamed)",
+                            new com.fumbbl.ffb.net.commands.ClientCommandGaze(acting, p.getId()), home));
+                    } else {
+                        out.add(new Candidate("throwTeamMate", "throw " + p.getId() + " (unnamed)",
+                            new com.fumbbl.ffb.net.commands.ClientCommandThrowTeamMate(acting, p.getId(),
+                                declared == PlayerAction.KICK_TEAM_MATE), home));
+                    }
+                }
+            }
             // A pass or a throw: the coming syncs set the target (gameSetPassCoordinate).
             for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
                 FieldCoordinate target = null;

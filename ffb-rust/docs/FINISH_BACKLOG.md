@@ -3816,6 +3816,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       StepHandleDropPlayerContext :139, injury 5,6 and casualty 16,2 from sync 1734's report.
       The replay shows no report for that fall (K3), so Java's roll took the next one. All 4
       games field Ball and Chain; the classifier names them.
+    - **Gaze / Throw Team-Mate whose negatrait fails (6 INIT_SELECTING stops, all to the
+      whistle, tapes 6/6 on both engines).** The coach declares gazeMove then gaze (or the TTM
+      pair) and clicks the victim; bb2025 StepInitSelecting :247-253 passes the victim as a step
+      parameter and the sequence rolls Blood Lust / Bone Head / Really Stupid first, so a failed
+      roll names no victim (1964002 sync 1631). The follower now offers the gaze / throw at each
+      adjacent player the action can name.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
