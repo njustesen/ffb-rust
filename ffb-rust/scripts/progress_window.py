@@ -168,6 +168,12 @@ DECISIONS_HISTORY = Path("D:/ffb_scratch/decisions_history.json")
 # moves them, where the 40 above only move when a fix lands in one of those 40 (user, 12-13).
 FULL_LOG = Path("D:/ffb_scratch/stops25.log")
 FULL_SET = 791
+def FULL_SAVED_LOG():
+    """The newest saved full run (stops25_before_<tag>.log, copied before each new run)."""
+    saved = sorted(Path("D:/ffb_scratch").glob("stops25_before_*.log"), key=lambda p: p.stat().st_mtime)
+    return saved[-1] if saved else FULL_LOG
+
+
 WHISTLE_FULL_HISTORY = Path("D:/ffb_scratch/whistle791_history.json")
 DECISIONS_FULL_HISTORY = Path("D:/ffb_scratch/decisions791_history.json")
 
@@ -498,24 +504,33 @@ def main():
             t = f"{red} red lines in the log" + (f", {open_reds} still open" if open_reds is not None else "")
             screen.blit(font.render(t, True, AMBER if open_reds else TEXT), (x, y + 78))
 
-        # FUMBBL replays (R6.1): the last green run, one bar per replay, the live re-follow
+        # FUMBBL replays (R6.1): the 791 of the last finished full run as one strip, sorted by how
+        # far each got (green = final whistle, amber = the share of its syncs reached); the 40-set
+        # regression check as a line of text under it
         ry = top + (162 if suites or suites is None else 56)
-        x, y, w = panel(rx, ry, col_w, 150, "FUMBBL replays (R6.1)")
-        base, live = data.get("base", {}), data.get("follow", {})
-        b_dec = sum(v[0] for v in base.values())
-        b_end = sum(1 for v in base.values() if v[2])
-        t = f"last green: {b_dec:,} decisions, {b_end}/{len(base) or REPLAYS} to the final whistle"
+        x, y, w = panel(rx, ry, col_w, 150, f"FUMBBL replays (R6.1): the {FULL_SET} not finished on 12-12")
+        full_pts = data.get("whistle_full", [])
+        full_now = data.get("full", {})
+        shown = full_now if len(full_now) >= FULL_SET else data.get("full_last", {})
+        if len(full_now) >= FULL_SET:
+            data["full_last"] = full_now
+        if not shown:
+            # the run in progress overwrote the log: the last saved full run stands in
+            shown = data.setdefault("full_saved", read_follow(FULL_SAVED_LOG()))
+        b_end = sum(1 for v in shown.values() if v[2])
+        b_dec = sum(v[0] for v in shown.values())
+        t = f"last full run: {b_end}/{FULL_SET} to the final whistle, {b_dec:,} decisions"
         screen.blit(font.render(fit(font, t, w), True, TEXT), (x, y - 4))
-        ids = sorted(base) or sorted(live)
-        if ids:
-            cw = w / len(ids)
-            for i, rid in enumerate(ids):
-                dec, share, end = base.get(rid, (0, 0.0, False))
-                cx, ch = int(x + i * cw), 34
-                pygame.draw.rect(screen, BAR, (cx, y + 22, max(2, int(cw) - 2), ch), border_radius=2)
-                fh = max(2, int(ch * share))
-                pygame.draw.rect(screen, GREEN if end else AMBER,
-                                 (cx, y + 22 + ch - fh, max(2, int(cw) - 2), fh), border_radius=2)
+        shares = sorted((1.0 if v[2] else v[1] for v in shown.values()), reverse=True)
+        if shares:
+            ch = 34
+            pygame.draw.rect(screen, BAR, (x, y + 22, w, ch), border_radius=3)
+            cw = w / FULL_SET
+            for i, s in enumerate(shares):
+                fh = max(1, int(ch * s))
+                pygame.draw.rect(screen, GREEN if s >= 1.0 else AMBER,
+                                 (int(x + i * cw), y + 22 + ch - fh, max(1, int(cw + 0.999)), fh))
+        base, live = data.get("base", {}), data.get("follow", {})
         tapes = data.get("tapes", {"java": (0, 0), "rust": (0, 0)})
         tapes_ok = tapes["java"][0] + tapes["rust"][0]
         tapes_bad = tapes["java"][1] + tapes["rust"][1]
@@ -524,10 +539,11 @@ def main():
         up = sum(1 for r, v in live.items() if r in base and v[0] > base[r][0])
         down = sum(1 for r, v in live.items() if r in base and v[0] < base[r][0])
         l_dec = sum(v[0] for v in live.values())
+        b40 = sum(1 for v in base.values() if v[2])
         if refollowing:
-            t = f"re-follow running: {len(live)}/{REPLAYS} followed, {up} up, {down} down"
+            t = f"40-replay check running: {len(live)}/{REPLAYS} followed, {up} up, {down} down"
         else:
-            t = f"last run: {l_dec:,} decisions, {up} up, {down} down"
+            t = f"40-replay check: {b40}/{len(base) or REPLAYS} to the whistle, {up} up, {down} down"
         screen.blit(font.render(fit(font, t, w), True, RED if down else TEXT), (x, y + 62))
         # each engine replays the 40 tapes; a tape that does not match is an engine bug to fix
         parts = []
