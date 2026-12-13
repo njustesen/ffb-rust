@@ -3806,7 +3806,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       `mesmerising_dance_re_rolls_the_gaze_without_a_team_re_roll` (red without the fix).
     - **Open: 4 "hidden die rollInjury" stops** (1964844, 1965039, 1963784, 1963870): Java asks
       an injury die after the armour dice the replay's CAS/EVERYTHING_BUT_CAS pair shows; the
-      follower serves only the armour dice. Not yet localised.
+      follower serves only the armour dice. Not yet localised. A hidden-die stop now lists the
+      window's values of the method's own fields and whether each was used: in all 4 the
+      replay's injury dice are already used, though not served in the stopping attempt (e.g.
+      1964844 `own fields 1734.2=5 used 1734.3=6 used`). Lead: an earlier command's injury
+      (asked at StepDropFallingPlayers :156 / :202) took them; next, dice-trace the commands
+      before the stop (FFB_FOLLOW_DICE_TRACE) to see which.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

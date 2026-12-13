@@ -813,8 +813,21 @@ final class ReplayFollow {
                             .append(':').append(e.getLineNumber()).append(' ');
                     }
                 }
+                // The window's values of the method's own fields and why each was passed over.
+                StringBuilder passed = new StringBuilder();
+                for (int k = r; fields != null && k < Math.min(r + LOOKAHEAD, dice.size()); k++) {
+                    for (int i = 0; i < dice.get(k).size(); i++) {
+                        Object[] d = dice.get(k).get(i);
+                        if (fields.contains((String) d[0])) {
+                            passed.append(' ').append(k).append('.').append(i).append('=').append(d[1])
+                                .append(used.contains(k * 1000 + i) ? " used" : "")
+                                .append((Integer) d[1] > sides ? " >sides" : "");
+                        }
+                    }
+                }
                 stop = "hidden die d" + sides + " (" + method + ") within syncs " + r + "-" + (r + LOOKAHEAD - 1)
-                    + "; served " + log.subList(Math.max(0, log.size() - 6), log.size()) + "; asked by " + asker.toString().trim();
+                    + "; served " + log.subList(Math.max(0, log.size() - 6), log.size()) + "; asked by " + asker.toString().trim()
+                    + (passed.length() > 0 ? "; own fields" + passed : "; no own field in the window");
                 return 1;
             }
             int pick = eligible.get(Math.min(forced.getOrDefault(ordinal, 0), eligible.size() - 1));
