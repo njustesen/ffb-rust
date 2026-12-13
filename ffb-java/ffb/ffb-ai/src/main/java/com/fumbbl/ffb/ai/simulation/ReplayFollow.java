@@ -174,8 +174,12 @@ final class ReplayFollow {
     /** Per replay sync: its model changes, reports, animation and sound, one string each. */
     final List<List<String>> items = new ArrayList<>();
 
-    /** How many replay syncs one command's syncs may span. */
-    static final int SEGMENT = 30;
+    /**
+     * How many replay syncs one command's syncs may span. A fumbled bomb that hits a crowd and
+     * ends the turn spans 31 on the newer server, one sync per explosion roll and injury
+     * (1964695 follower sync 274-304).
+     */
+    static final int SEGMENT = 48;
 
     int markerSyncs;
 

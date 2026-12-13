@@ -3827,6 +3827,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       :398-410: fieldModelSetWeather back to the old weather). The replay server keeps the mage's
       weather until the next weather change (1965300: Very Sunny at file sync 446, kept to the
       Weather Change kick-off at 2542; 1963849, 1965632 the same). 3 INIT_SELECTING stops.
+    - **Follower window 30 → 48 syncs.** One command's syncs may span more than 30 replay syncs:
+      a fumbled bomb that ends the turn spans 31, one sync per explosion roll and injury (1964695
+      follower sync 274-304). 1965683 now to the whistle, 1964695 274 → 2697, 1963911 1076 →
+      1332; tapes 30/30. Full 791 re-follow (12-13 04:40): **163 to the whistle**; against the
+      saved 01:38 log (97) 104 replays further and none earlier (1964730 the same sync,
+      reported as STOP).
+    - **K17 (new known limit): Getting Even for a star or a mercenary.** Java bb2025
+      StepApothecary :357-372 pushes StepGettingEven for every seriously injured player whose
+      attacker has a keyword it can get even with. The replay server never rolls it for a Star or
+      a Mercenary: of 931 gettingEvenRoll reports in the 791 replays, 0 name one (895 Regular,
+      31 Big Guy, 5 Riotous Rookie), while 30 star / mercenary serious injuries go without.
+      3 stops (1965288 Caelis Thyll, 1964353 a Gnoblar mercenary, 1965767 a star).
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
