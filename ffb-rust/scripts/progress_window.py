@@ -111,6 +111,14 @@ def read_suite_progress(pattern):
     done = red = 0
     newest = 0.0
     for path in _glob.glob(pattern):
+        if path.endswith(".status.json"):
+            # replay check (R8.1 model level): one status file per processed replay
+            done += 1
+            try:
+                newest = max(newest, Path(path).stat().st_mtime)
+            except OSError:
+                pass
+            continue
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
                 text = f.read()
@@ -118,6 +126,11 @@ def read_suite_progress(pattern):
         except OSError:
             continue
         for line in text.splitlines():
+            # view suites (view_suite.py summary.txt: OK / BAD per job) and the BC set (bc_set.py)
+            if line.startswith(("OK ", "BAD ", "bc GREEN", "bc RED")):
+                done += 1
+                red += line.startswith(("BAD ", "bc RED"))
+                continue
             m = SKILL_RE.search(line)
             if m:
                 done += 1
@@ -474,8 +487,9 @@ def main():
         if suites is not None:
             # An empty list is "no suite running": the title says so, never the old star log.
             # the sizes the user set: one row per suite, "cells x seeds = games"
-            x, y, w = panel(rx, top, col_w, 150 if suites else 44, st.get("suites_title", "Parity suites"))
-            shown = suites[:5]
+            shown = suites[:10]
+            suites_h = 50 + 20 * len(shown) if suites else 44
+            x, y, w = panel(rx, top, col_w, suites_h, st.get("suites_title", "Parity suites"))
             for i, row in enumerate(shown):
                 yy = y + i * 20
                 screen.blit(font.render(fit(font, str(row.get("name", "")), 90), True, TEXT), (x, yy))
@@ -526,7 +540,7 @@ def main():
         # FUMBBL replays (R6.1): the 791 of the last finished full run as one strip, sorted by how
         # far each got (green = final whistle, amber = the share of its syncs reached); the 40-set
         # regression check as a line of text under it
-        ry = top + (162 if suites or suites is None else 56)
+        ry = top + (suites_h + 12 if suites else (162 if suites is None else 56))
         x, y, w = panel(rx, ry, col_w, 150, "FUMBBL replays (R6.1)")
         full_pts = data.get("whistle_full", [])
         full_now = data.get("full", {})
