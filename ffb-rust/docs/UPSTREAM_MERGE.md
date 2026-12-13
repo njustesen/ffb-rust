@@ -36,6 +36,88 @@ equals our HEAD in every engine file (`upstream_base.py --list local-hooks` prin
 No other engine file differs. The merge (U1.4) rebases 0001-0003 and 0005 onto the upstream
 head; 0004 drops out as already upstream.
 
-## U1.2 The delta
+## U1.2 The delta (2026-12-13)
 
-Not started.
+Data: `docs/upstream/upstream_delta.csv` (one row per engine commit: hash, date, pom version, date
+on master, subject, files, editions, mechanic, kind, limits, protocol, note; every row classified
+from its diff, not its subject), `docs/upstream/UPSTREAM_DELTA_TABLES.md` (counts, behaviour and
+game-option commits by mechanic in master order, every protocol change),
+`docs/upstream/replay_builds_bb2025.csv` (per replay of the 791: start, finish, build bucket,
+markers). Scripts that made them: `D:/ffb_scratch/u12/`.
+
+**Upstream since the base:** 875 commits (223 merges, 146 of them empty). 420 touch the engine
+(`ffb-server` / `ffb-common` `src/main`): behaviour 233, refactor 125, client-only 26, protocol
+16, data 9, game-option 8, debug 3. By edition: bb2025 only 289 (197 behaviour), several
+editions 34 (17), common 91 (15), bb2020 only 6 (4), bb2016 only 0. Biggest behaviour groups:
+I'll Carry You 20 (WIP rows that flip back; port the net effect), command validation 14, Squig
+Rage 13, re-roll dialogs 12, bomb 10, Dwarfen Grit / injury modification 9, optional roll
+modifiers ~10, Dwarfen Wisdom 6, Bretonnian Pastries 7.
+
+**Versions on master** (no tags after v2.2.1): 3.2.0 03-31 (base) · 3.2.1 04-03 · 3.2.2 04-04 ·
+3.2.3 04-06 · 3.3.0 06-06 · 3.3.1 08-02 · 3.4.0 08-06 · 3.5.0 11-21, set back to 3.4.1 11-23 ·
+3.5.0 12-02 · 3.6.0 12-04 · 3.6.1 12-12 (head).
+
+### Which server played a replay
+
+A `.ffbr` names no server version (`replayId`, `source`, `commandArray`: one `serverGameState`
+whose `gameOptions` give only `rulesVersion`, then the syncs). The build shows in the protocol
+vocabulary: the dialog `reRollModifierChoice` (upstream 10-23 merge `33cf474b3`) is in 85 of the
+89 games started on 2026-11-21 at 09:47 or later and in none of the 691 finished before 09:00;
+`dodgeBlockAlways` likewise (50 / 0). **FUMBBL deployed once inside the corpus window, on
+2026-11-21 between 08:36 and 09:47.**
+
+| bucket | games | played | upstream master it matches | stops |
+|---|---|---|---|---|
+| A | 3 | 2026-04-12 | 3.2.3 | (the three T4 TOUCHBACK games, upstream `e571c04ed` 04-03) |
+| B | 1 | 2026-05-06 | 3.2.3 | |
+| OLD | 691 | 11-13 to 11-21 08:36 | between 08-23 and 10-22 (best guess 09-09, `b53c68235`) | 283 (41 %) |
+| STR | 7 | straddle the deploy | resumed on NEW | |
+| NEW | 89 | 11-21 09:47 to 23:47 | 11-12 to 11-21 (3.4.0) | 58 (65 %) |
+
+**Neither oracle point of the backlog is a build FUMBBL ran:** 3.2.0 is five months before OLD,
+the head three weeks after NEW. Following the corpus to the whistle needs oracle points at about
+09-09 (691 games) and 11-21 (89 games); the head then serves the Rust server only. This is the
+U1.4 go / no-go question.
+
+### The named limits and drifts mapped to commits
+
+"matched": the diff introduces exactly that behaviour; "probable": it fits, not traced on a
+replay.
+
+| stop | upstream commit, date on master | verdict |
+|---|---|---|
+| K1 Foul Appearance in a blitz | `9519cdc3f` 08-23 (bb2025 StepEndMoving clears the defender at each move end) | probable |
+| K2 | `778143d60`, `476352626` 06-19 | matched |
+| K3 Ball & Chain | `2b9c0a9ee` 08-06: `InjuryTypeBallAndChain` rolls `new int[]{5,5}/*diceRoller.rollInjury()*/`, all editions, **still at head** (checked: head line 28) | probable; a debug leftover upstream, so a Java defect of the head oracle |
+| K4 | `e2334d816` 07-18, `85d65415b` 07-28 (advancement counting) | probable; the out-of-turn part unmatched |
+| K5 | `581341a53` 06-21, `ea244a6d7` 07-19 | matched |
+| K6, K13 | none | unmatched |
+| K7 | `02ec68aa9` 10-23 and follow-ups | matched for NEW; the 3 OLD "K7?" stops need a re-check |
+| K8 | option GRAB_CANCELS_SIDESTEP_DURING_BLITZ `53edd9e15`/`ff9c4c237` 06-19 (default false), default flipped back `e707f646b` 12-09 | matched: a game option, head behaves as 3.2.0 |
+| K10 | `5f87cd7f6`, `87b9fb036` 07-07; `5f36d8db7` 12-09 removes Team Captain saving | matched: three states (3.2.0, replay builds, head) |
+| K11 | `666d08759`, `e9f17d18a` 11-04 | matched (NEW only) |
+| K12 | none | unmatched |
+| K14 Swoop | none | **not a version difference**: 3.2.0's SwoopBehaviour already does this; look at the follower's CLIENT_SWOOP answer |
+| K15 | none | unmatched |
+| K16 | `2a460b85d` 04-06 | matched |
+| K17 | `c090a6396`, `c512d46f4` 07-18/20; option ENABLE_GETTING_EVEN | matched |
+| K18 | none | unmatched (timeout enforcement: probably FUMBBL-side) |
+| K19 | `6de4a3ebb` 06-09 and follow-ups | matched |
+| K20 | `beeff0090`, `1a9a8aba5` 10-23 | matched (NEW only) |
+| T4 TOUCHBACK (3) | `e571c04ed` 04-03 | matched: exactly the three April games |
+| T2 / T3 / T4 others | see the csv `limits` column | mostly probable; T3 Solid Defence, Dedicated Fans, T2 FIRST_MOVE_FURIOUS_OUTBURST, T4 BLOCK_CHAINSAW unmatched |
+
+Drifts: D1 `ea244a6d7`, D3 (re-roll modifier dialog) 10-23 merge, D6 `58555bf7e`, D8
+`8d971ca81`, D9 `f6129738a`, D10 `bc130db9d`, D13 `666d08759`, D16 `61df45fe6`/`89c9e67de`
+matched; D7, D11, D15 probable; D2, D4, D5, D12, D14 unmatched.
+
+### Protocol changes (for U1.7, the Swing client)
+
+New dialog `reRollModifierChoice` with `CLIENT_RE_ROLL_MODIFIER_CHOICE` (fields
+`modifierCombinations`, DialogSkillUse `messageArray`); re-roll property LEADER / DRIVE_BONUS,
+new ReRollSources, DialogId RE_ROLL_FALLBACK, `reRollForTargetsProperties`;
+`ClientCommandApothecaryChoice` reshaped (playerId + `choiceNewInjury`); `ClientCommandJoin` and
+`JoinReplay` gain `protocolVersion`, `clientName`, `clientVersion` (10-27); new turn modes
+(DWARFEN_WISDOM, PLACE_CARRIED_PLAYER, DUMP_OFF_PASS_BLOCK), inducement types, model-change ids
+and game options. Whether a 3.2.0 Swing client can still join and play on a head server (the
+join command gained fields; the new dialogs it cannot show) is to be tried in U1.7, not assumed.

@@ -104,7 +104,13 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   hooks (DiceRoller, GameState, Fortuna, ReportSink, ...) from genuine version differences.
   Done: `docs/UPSTREAM_MERGE.md` names the base commit and lists every local engine patch as a
   hook or an explained difference; the hooks exist as a patch series that applies to the base.
-- [ ] **U1.2 List the delta (read-only).** Every upstream commit since the base that touches
+- [x] **U1.2** done 2026-12-13 (`docs/UPSTREAM_MERGE.md` U1.2, data in `docs/upstream/`): 420
+  engine commits classified from their diffs (233 behaviour); 14 of 20 K mapped to commits (K6,
+  K12, K13, K15, K18 unmatched; K14 is a follower gap, not a version); **no version field in a
+  replay, but the protocol vocabulary dates the build: the 791 are two FUMBBL builds, OLD (691
+  games, ≈ master 08-23..10-22) and NEW (89, ≈ 11-12..11-21), neither 3.2.0 nor the head.**
+  Upstream head still fixes the Ball & Chain injury roll at {5,5} (K3; a Java defect at head).
+  Item as written: **List the delta (read-only).** Every upstream commit since the base that touches
   `ffb-server` or `ffb-common`, grouped by mechanic and by edition (`@RulesCollection`), marked
   behaviour / refactor / client-only / shipped as a game option. Every K of
   `docs/REPLAY_STOPS_BB2025.md` and every T2 to T4 signature is mapped to a commit or marked
@@ -116,7 +122,12 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
   `ServerRevision::at(..)`; `--server-revision` on `ffb-parity` and `tape_replay`; `revision` in
   a tape's `meta.json`. No switch yet. Done: the 3.2.0 profile runs the smoke green on the cert24
   jar, and the 791 tapes still replay to their ends.
-- [ ] **U1.4 Merge on the Java side and measure (no Rust touched).** Branch `upstream-merge`:
+- [ ] **U1.4** waits only for the user to have seen U1.2's table (shown 2026-12-13). U1.2's
+  finding: the replays were played by two FUMBBL builds, about master 09-09 (691 games) and 11-21
+  (89), neither 3.2.0 nor the head. Middle oracle points are inside the approved plan (U1.6,
+  review section 4: a jar each, no Rust code), so the measurement re-follows with three jars: the
+  head, ~09-09 and ~11-21 (each with the hook series).
+  Item as written: **Merge on the Java side and measure (no Rust touched).** Branch `upstream-merge`:
   merge, re-apply the hooks, `mvn package` to a separately named jar (never a cert jar), Java's
   own tests green. Re-follow the 791 and the bb2020 39 with it, step-overs off. Done: a table of
   whistle share and stop classes before and after; which K vanish; which replays now stop
