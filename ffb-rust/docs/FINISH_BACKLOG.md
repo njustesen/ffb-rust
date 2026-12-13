@@ -3962,6 +3962,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       replay rolls it too); the replay's die stays for Java's roll at the block, and
       blitzMoveFoulAppearance takes the success report. The 48 K1 stops (direct and carried):
       34 further, 33 to the whistle, none back, tapes 96/96 OK.
+    - **Full re-follow after the K1 failed side (12-13, 062730aa6):** 425/791 to the whistle
+      (393 before), tapes 1,582/1,582 OK.
+    - **K14 Swoop: no step-over (tried 12-13, removed).** 11 of the 16 rolls are diagonal
+      (Southwest 6, Southeast 2, Northeast 2, Northwest 1), a square Java never offers; the 5
+      orthogonal ones come with a reRollProperties dialog for "Swoop Direction" (1964717 sync
+      2484: West, roll 4), so the coach's re-roll answer decides the square. A step-over on
+      "the rolled square is one of Java's four" moved none of the 16. K14 stays a named limit.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
