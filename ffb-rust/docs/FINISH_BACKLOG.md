@@ -3900,6 +3900,23 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       modifiers only (UtilServerPlayerMove :161-166) and offers Diving Tackle at the dodge
       itself. 1966130 follower command 174: AG 3 mover at (12,6) next to a Diving Tackle
       opponent (13,7): Java 4+/4+/3+, replay 6+/6+/5+ on all three squares.
+    - **Follower: stepping over K1 when the roll passes (12-13, testing).** K1 is the largest
+      group (about 270 stops). Java's blitz move rolls Foul Appearance (FoulAppearanceBehaviour
+      :47-73) and the block rolls it again; the newer server rolls once, at the block. When the
+      move-time roll passes, the game state is the same on both sides: the move command differs
+      from the replay by exactly one successful foulAppearanceRoll report, and the follower had
+      served its die from the replay's block roll (1963622 follower sync 373: Java roll 3, the
+      replay's block roll 3). The follower now takes that command and releases the die, so Java's
+      second roll at the block takes the reported value again. Both rolls are on the tape, so the
+      Java-vs-Rust tape check is unchanged. A failed roll still stops: Java ends the blitz at the
+      move. Sample of 30 K1 replays: 27 went further, 24 to the whistle (none before), none fell
+      back; follow40 35 -> 38/40 to the whistle, tapes 80/80.
+    - **Engine fix found by it (Rust):** a MOVE whose Animal Savagery lash-out hit a
+      Foul-Appearance team-mate rolls Foul Appearance in Java (AnimalSavageryBehaviour.lashOut
+      :225 sets the defender; FoulAppearanceBehaviour :47-56 reads it whatever the action);
+      Rust's action gate skipped it (1965329 tape command 887: Java 5 dice, Rust 4). Unit test
+      `move_rolls_foul_appearance_against_a_lashed_out_team_mate`, red without the fix; smoke
+      15/15, renegades and chaos v nurgle 10/10; 1965329 tape replays to the end.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

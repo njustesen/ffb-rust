@@ -182,7 +182,15 @@ pub fn execute(game: &mut Game, rng: &mut GameRng, hs: &mut StepFoulAppearanceHo
     // TargetSelectionState is exactly Java's, whatever the action: the bb2020 gaze's
     // SelectGazeTarget sequence rolls Foul Appearance against the selected victim (star tier:
     // Count Luthor gazing a Nurgle player, vampire vs nurgle bb2020 seed 2 -- Java die 99).
-    if !from_target_selection && !action_can_block && !shadower_defender {
+    // A plain MOVE parks no target in `game.defender_id` (StepInitSelecting clears it when the
+    // declaration names none), so whatever is there is Java's defender. Besides the shadower and
+    // the gaze victim, that is the team-mate an Animal Savagery lash-out hit: bb2025
+    // AnimalSavageryBehaviour.lashOut :225 `game.setDefenderId(player.getId())`, and the Move
+    // sequence runs FOUL_APPEARANCE after the activation steps (bb2025 Move :26-29), so a
+    // Foul-Appearance victim costs the mover the d6 (FUMBBL 1965329 tape command 887: Java 5
+    // dice, Rust 4).
+    let move_defender = matches!(game.acting_player.player_action, Some(PlayerAction::Move));
+    if !from_target_selection && !action_can_block && !shadower_defender && !move_defender {
         return StepOutcome::next();
     }
     let defender_has_fa = defender_id.as_deref()

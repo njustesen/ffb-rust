@@ -181,6 +181,26 @@ mod tests {
         );
     }
 
+    /// bb2025 AnimalSavageryBehaviour.lashOut :225 makes the lashed team-mate the defender, and
+    /// FoulAppearanceBehaviour :47-56 reads `game.getDefender()` whatever the action, so a MOVE
+    /// whose lash-out hit a Foul-Appearance team-mate rolls the d6 (FUMBBL 1965329 tape command
+    /// 887: Java spent 5 dice, Rust 4).
+    #[test]
+    fn move_rolls_foul_appearance_against_a_lashed_out_team_mate() {
+        let mut game = make_game();
+        add_player(&mut game, "savage", vec![SkillId::AnimalSavagery]);
+        add_player(&mut game, "victim", vec![SkillId::FoulAppearance]);
+        game.acting_player.player_id = Some("savage".into());
+        game.acting_player.player_action = Some(ffb_model::enums::PlayerAction::Move);
+        game.defender_id = Some("victim".into());
+
+        let mut rng = GameRng::new(0);
+        let before = rng.call_count;
+        StepFoulAppearance::new("fail").start(&mut game, &mut rng);
+
+        assert_eq!(rng.call_count, before + 1, "Java rolls one d6 against the lashed team-mate");
+    }
+
     #[test]
     fn successful_roll_returns_next_step() {
         let mut game = make_game();

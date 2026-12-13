@@ -838,8 +838,49 @@ final class ReplayFollow {
             return take(method, sides, pick / 1000, pick % 1000);
         }
 
+        /**
+         * Known limit K1 (server version): this Java rolls Foul Appearance when a blitzer moves
+         * against a Foul Appearance target (bb2025 Move sequence FOUL_APPEARANCE;
+         * FoulAppearanceBehaviour :47-73 takes the defender from the target selection) and again at
+         * the block (BlitzBlock :37); the newer replay server rolls once, at the block. A passed
+         * roll changes no state: the move command then differs from the replay by exactly that
+         * successful report, and its die was the block's reported roll. The command is taken and
+         * the die released for Java's second roll at the block (1963622 follower sync 373). A
+         * failed roll still differs (Java ends the blitz at the move).
+         */
+        boolean blitzMoveFoulAppearance(Map<String, Integer> balance) {
+            if (foulAppearanceTaken.size() != 1 || gs == null || gs.getGame().getActingPlayer() == null
+                || gs.getGame().getActingPlayer().getPlayerAction() != PlayerAction.BLITZ_MOVE) {
+                return false;
+            }
+            String only = null;
+            for (Map.Entry<String, Integer> e : balance.entrySet()) {
+                if (e.getValue() == 0) {
+                    continue;
+                }
+                if (e.getValue() != 1 || only != null) {
+                    return false;
+                }
+                only = e.getKey();
+            }
+            return only != null && only.startsWith("{\"reportId\":\"foulAppearanceRoll\"")
+                && only.contains("\"successful\":true") && only.contains("\"reRolled\":false");
+        }
+
+        /** Replay dice this command's Foul Appearance rolls took (K1: see blitzMoveFoulAppearance). */
+        final List<Integer> foulAppearanceTaken = new ArrayList<>();
+
         private int take(String method, int sides, int k, int i) {
             used.add(k * 1000 + i);
+            if ("rollSkill".equals(method)) {
+                for (StackTraceElement e : new Throwable().getStackTrace()) {
+                    if (e.getClassName().endsWith(".FoulAppearanceBehaviour$1")
+                        || e.getClassName().endsWith(".FoulAppearanceBehaviour")) {
+                        foulAppearanceTaken.add(k * 1000 + i);
+                        break;
+                    }
+                }
+            }
             lastMethod = method;
             lastPos = k * 1000 + i;
             int v = (Integer) dice.get(k).get(i)[1];
@@ -964,6 +1005,15 @@ final class ReplayFollow {
                 }
                 int off = offWithNetMoveSquares(balance);
                 if (off == 0 || onlyDodgeDialogRoundTrip(balance)) {
+                    r += m;
+                    carry.clear();
+                    javaItems.clear();
+                    return;
+                }
+                if (blitzMoveFoulAppearance(balance)) {
+                    // K1: the die goes back for the block's roll, which the replay reports
+                    used.removeAll(foulAppearanceTaken);
+                    foulAppearanceTaken.clear();
                     r += m;
                     carry.clear();
                     javaItems.clear();
