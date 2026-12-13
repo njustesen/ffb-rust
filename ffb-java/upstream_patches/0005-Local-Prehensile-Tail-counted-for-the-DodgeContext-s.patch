@@ -1,0 +1,39 @@
+From 62d6d989a26892f898ca60728d67388ace04c4b7 Mon Sep 17 00:00:00 2001
+From: ffb-rust <ffb-rust@localhost>
+Date: Sun, 13 Dec 2026 21:44:11 +0100
+Subject: [PATCH 5/5] Local: Prehensile Tail counted for the DodgeContext's
+ acting player, 0 when none (engine-neutral: every engine site passes
+ game.getActingPlayer())
+
+---
+ .../com/fumbbl/ffb/factory/DodgeModifierFactory.java     | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/ffb-common/src/main/java/com/fumbbl/ffb/factory/DodgeModifierFactory.java b/ffb-common/src/main/java/com/fumbbl/ffb/factory/DodgeModifierFactory.java
+index 873ea5546..2ccad696c 100644
+--- a/ffb-common/src/main/java/com/fumbbl/ffb/factory/DodgeModifierFactory.java
++++ b/ffb-common/src/main/java/com/fumbbl/ffb/factory/DodgeModifierFactory.java
+@@ -56,15 +56,16 @@ public class DodgeModifierFactory extends GenerifiedModifierFactory<DodgeContext
+ 	public Set<DodgeModifier> findModifiers(DodgeContext context) {
+ 		Set<DodgeModifier> dodgeModifiers = super.findModifiers(context);
+ 
+-		prehensileTailModifier(findNumberOfPrehensileTails(context.getGame(), context.getSourceCoordinate()))
++		prehensileTailModifier(findNumberOfPrehensileTails(context.getGame(), context.getActingPlayer(), context.getSourceCoordinate()))
+ 			.ifPresent(dodgeModifiers::add);
+ 
+ 		return dodgeModifiers;
+ 	}
+ 
+-	private int findNumberOfPrehensileTails(Game pGame, FieldCoordinate pCoordinateFrom) {
+-		ActingPlayer actingPlayer = pGame.getActingPlayer();
+-		Team otherTeam = UtilPlayer.findOtherTeam(pGame, actingPlayer.getPlayer());
++	private int findNumberOfPrehensileTails(Game pGame, ActingPlayer actingPlayer, FieldCoordinate pCoordinateFrom) {
++		Player<?> actingPlayerRef = (actingPlayer != null) ? actingPlayer.getPlayer() : null;
++		if (actingPlayerRef == null) return 0;
++		Team otherTeam = UtilPlayer.findOtherTeam(pGame, actingPlayerRef);
+ 		int nrOfPrehensileTails = 0;
+ 		Player<?>[] opponents = UtilPlayer.findAdjacentPlayersWithTacklezones(pGame, otherTeam, pCoordinateFrom, true);
+ 		for (Player<?> opponent : opponents) {
+-- 
+2.53.0.windows.3
+

@@ -1,0 +1,106 @@
+From 0be8051d01f4b003e2c548ba60fe01caaf884d75 Mon Sep 17 00:00:00 2001
+From: ffb-rust <ffb-rust@localhost>
+Date: Sun, 13 Dec 2026 21:44:08 +0100
+Subject: [PATCH 1/5] Harness hook: seeded RNG delegate and call counter
+ (parity dice)
+
+---
+ .../com/fumbbl/ffb/server/DiceRoller.java     | 25 ++++++++++++++++++-
+ .../fumbbl/ffb/server/util/rng/Fortuna.java   | 24 ++++++++++++++++++
+ 2 files changed, 48 insertions(+), 1 deletion(-)
+
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/DiceRoller.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/DiceRoller.java
+index f7b06cf22..fb2206da1 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/DiceRoller.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/DiceRoller.java
+@@ -36,6 +36,10 @@ public class DiceRoller {
+ 		return fGameState;
+ 	}
+ 
++	public int getCallCount() {
++		return getGameState().getServer().getFortuna().getCallCount();
++	}
++
+ 	public int rollDice(int pType) {
+ 		Fortuna fortuna = getGameState().getServer().getFortuna();
+ 		List<DiceCategory> testRollList = testRolls.get("General");
+@@ -47,7 +51,23 @@ public class DiceRoller {
+ 				}
+ 			}
+ 		}
+-		return fortuna.getDieRoll(pType);
++		int roll = fortuna.getDieRoll(pType);
++		if (System.getProperty("ffb.parityDebug") != null) {
++			StackTraceElement caller = Thread.currentThread().getStackTrace()[2];
++			StringBuilder deep = new StringBuilder();
++			if (System.getProperty("ffb.parityDebugDeep") != null) {
++				StackTraceElement[] st = Thread.currentThread().getStackTrace();
++				int shown = 0;
++				for (int i = 3; i < st.length && shown < 6; i++) {
++					if (!st[i].getClassName().startsWith("com.fumbbl")) continue;
++					deep.append(" <- ").append(st[i].getClassName().substring(st[i].getClassName().lastIndexOf('.') + 1))
++						.append('.').append(st[i].getMethodName()).append(':').append(st[i].getLineNumber());
++					shown++;
++				}
++			}
++			System.err.println("JAVA_DIE rng=" + fortuna.getCallCount() + " d" + pType + "=" + roll + " from=" + caller.getClassName() + "." + caller.getMethodName() + ":" + caller.getLineNumber() + deep);
++		}
++		return roll;
+ 	}
+ 	
+ 	public int rollDice(DiceCategory category) {	
+@@ -157,6 +177,9 @@ public class DiceRoller {
+ 	}
+ 
+ 	public int[] rollBlockDice(int pNrOfDice) {
++		if (System.getProperty("ffb.parityDebug") != null) {
++			System.err.println("JAVA_BLOCKROLL nDice=" + pNrOfDice + " rng=" + getCallCount());
++		}
+ 		return rollDice(Math.abs(pNrOfDice), new BlockDiceCategory());
+ 	}
+ 
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/util/rng/Fortuna.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/util/rng/Fortuna.java
+index 4bca84481..2f0105d78 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/util/rng/Fortuna.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/util/rng/Fortuna.java
+@@ -16,6 +16,27 @@ import javax.crypto.spec.SecretKeySpec;
+  */
+ public class Fortuna {
+ 
++	/** Pluggable RNG interface for deterministic testing and parity testing. */
++	public interface IDiceRoller {
++		int getDieRoll(int sides);
++		default int getCallCount() { return -1; }
++	}
++
++	private IDiceRoller delegate;
++
++	/** Replace Fortuna's AES-based RNG with a seeded delegate (e.g. Xoshiro256**). */
++	public void setDelegate(IDiceRoller delegate) {
++		this.delegate = delegate;
++	}
++
++	public int getCallCount() {
++		if (delegate != null) {
++			return delegate.getCallCount();
++		}
++		return -1;
++	}
++
++
+ 	private static int NUMBER_OF_POOLS = 32;
+ 	private static long MAX_REKEY_DELAY_MS = 1000;
+ 
+@@ -99,6 +120,9 @@ public class Fortuna {
+ 	}
+ 
+ 	public int getDieRoll(int sides) {
++		if (delegate != null) {
++			return delegate.getDieRoll(sides);
++		}
+ 		int result;
+ 		assert sides < 256 && sides > 0;
+ 		do {
+-- 
+2.53.0.windows.3
+

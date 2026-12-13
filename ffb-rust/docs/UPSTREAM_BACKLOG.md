@@ -18,8 +18,8 @@ of R9.1 is still open then moves to U5.1. The speed backlog (`FINISH_BACKLOG.md`
 ## RESUME HERE
 
 2026-12-13 ~23:00: U0.1, U0.2 done; U0.3 waits on cert24's views (README table). §R still
-runs (cert24 views, replay lanes, R9.1 round 3). U0.4 is `[!]`. Next: U1.1 (read-only: pin the
-upstream base commit).
+runs (cert24 views, replay lanes, R9.1 round 3). U0.4 is `[!]`. U1.1 done (base 1888d612). Next:
+U1.2 (read-only: the 875 upstream commits by mechanic and edition; the user sees the table).
 
 ## Decisions (user)
 
@@ -95,7 +95,11 @@ Before any further certificate.
 
 Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 
-- [ ] **U1.1 Pin the base (read-only).** Find the exact upstream commit `ffb-java/ffb` derives
+- [x] **U1.1** done 2026-12-13: base upstream `1888d612` (2026-03-31, master, 3.2.0; 875 commits
+  behind the head `25e2eec3e`); 17 engine files differ, all classified in `docs/UPSTREAM_MERGE.md`
+  (2 hooks, 12 debug-only, the upstream fix 421834c89 taken early, 1 engine-neutral local change);
+  the series `ffb-java/upstream_patches/0001-0005` applied to the base equals our HEAD.
+  Item as written: **Pin the base (read-only).** Find the exact upstream commit `ffb-java/ffb` derives
   from. Our engine differs from `../ffb` in 66 server and 10 common files: separate the harness
   hooks (DiceRoller, GameState, Fortuna, ReportSink, ...) from genuine version differences.
   Done: `docs/UPSTREAM_MERGE.md` names the base commit and lists every local engine patch as a

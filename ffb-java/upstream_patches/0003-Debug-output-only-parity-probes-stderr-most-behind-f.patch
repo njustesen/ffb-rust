@@ -1,0 +1,253 @@
+From 5aeaa52b97ab83bedd5b506b1090c592614c407c Mon Sep 17 00:00:00 2001
+From: ffb-rust <ffb-rust@localhost>
+Date: Sun, 13 Dec 2026 21:44:10 +0100
+Subject: [PATCH 3/5] Debug output only: parity probes (stderr; most behind
+ ffb.parityDebug / FFB_TRACE / FFB_ET_TRACE)
+
+---
+ .../fumbbl/ffb/mechanics/mixed/StatsMechanic.java    | 12 +++++++++++-
+ .../inducements/mixed/prayers/PlayerSelector.java    |  3 +++
+ .../server/step/bb2016/StepApplyKickoffResult.java   |  9 +++++++++
+ .../server/step/bb2020/StepApplyKickoffResult.java   |  6 ++++++
+ .../fumbbl/ffb/server/step/bb2025/StepEndTurn.java   | 10 ++++++++++
+ .../step/bb2025/kickoff/StepApplyKickoffResult.java  |  1 +
+ .../step/bb2025/kickoff/StepKickoffScatterRoll.java  |  4 +++-
+ .../ffb/server/step/bb2025/move/StepGoForIt.java     |  3 +++
+ .../ffb/server/step/bb2025/move/StepPickUp.java      |  4 ++++
+ .../step/bb2025/shared/StepCatchScatterThrowIn.java  |  4 ++++
+ .../ffb/server/step/mixed/pass/StepPassBlock.java    |  5 +++++
+ .../ffb/server/step/mixed/start/StepSpectators.java  |  2 ++
+ 12 files changed, 61 insertions(+), 2 deletions(-)
+
+diff --git a/ffb-common/src/main/java/com/fumbbl/ffb/mechanics/mixed/StatsMechanic.java b/ffb-common/src/main/java/com/fumbbl/ffb/mechanics/mixed/StatsMechanic.java
+index 867517537..f4ac00653 100644
+--- a/ffb-common/src/main/java/com/fumbbl/ffb/mechanics/mixed/StatsMechanic.java
++++ b/ffb-common/src/main/java/com/fumbbl/ffb/mechanics/mixed/StatsMechanic.java
+@@ -22,7 +22,17 @@ public class StatsMechanic extends com.fumbbl.ffb.mechanics.StatsMechanic {
+ 
+ 	@Override
+ 	public boolean armourIsBroken(int armour, int[] roll, InjuryContext context, Game game) {
+-		return (reduceArmour(context, armour, 8) <= (roll[0] + roll[1] + context.getArmorModifierTotal(game)));
++		boolean broken = (reduceArmour(context, armour, 8) <= (roll[0] + roll[1] + context.getArmorModifierTotal(game)));
++		if (System.getProperty("ffb.parityDebug") != null) {
++			StringBuilder mods = new StringBuilder();
++			for (com.fumbbl.ffb.modifiers.ArmorModifier m : context.getArmorModifiers()) {
++				mods.append(m.getName()).append(",");
++			}
++			System.err.println("JAVA_AVBROKE def=" + context.getDefenderId() + " armour=" + armour
++				+ " reduced=" + reduceArmour(context, armour, 8) + " roll=[" + roll[0] + "," + roll[1] + "]"
++				+ " modTotal=" + context.getArmorModifierTotal(game) + " mods=" + mods + " broken=" + broken);
++		}
++		return broken;
+ 	}
+ 
+ 	@Override
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/inducements/mixed/prayers/PlayerSelector.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/inducements/mixed/prayers/PlayerSelector.java
+index 1841ea798..25b83ae70 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/inducements/mixed/prayers/PlayerSelector.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/inducements/mixed/prayers/PlayerSelector.java
+@@ -16,6 +16,9 @@ public abstract class PlayerSelector {
+ 		List<Player<?>> selected = new ArrayList<>();
+ 		List<Player<?>> available = eligiblePlayers(determineTeam(team, game), game, skills);
+ 
++		if (System.getenv("FFB_TRACE") != null) {
++			System.err.println("JAVA_PSEL n=" + available.size() + " ids=" + available.stream().map(com.fumbbl.ffb.model.Player::getId).collect(java.util.stream.Collectors.toList()));
++		}
+ 		for (int i = 0; i < Math.min(amount, available.size()); i++) {
+ 			Collections.shuffle(available);
+ 			selected.add(available.remove(0));
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2016/StepApplyKickoffResult.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2016/StepApplyKickoffResult.java
+index e0198946e..bc8db954f 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2016/StepApplyKickoffResult.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2016/StepApplyKickoffResult.java
+@@ -353,6 +353,15 @@ public final class StepApplyKickoffResult extends AbstractStep {
+ 			getResult().setAnimation(new Animation(AnimationType.KICKOFF_BRILLIANT_COACHING));
+ 		}
+ 
++		if (System.getenv("FFB_TRACE") != null) {
++			System.err.println("JAVA_XRR rollH=" + rollHome + " rollA=" + rollAway
++				+ " fameH=" + gameResult.getTeamResultHome().getFame()
++				+ " fameA=" + gameResult.getTeamResultAway().getFame()
++				+ " ffH=" + fanFavouritesHome + " ffA=" + fanFavouritesAway
++				+ " totH=" + totalHome + " totA=" + totalAway
++				+ " specH=" + gameResult.getTeamResultHome().getSpectators()
++				+ " specA=" + gameResult.getTeamResultAway().getSpectators());
++		}
+ 		boolean homeGainsReRoll = (totalHome >= totalAway);
+ 		if (homeGainsReRoll) {
+ 			game.getTurnDataHome().setReRolls(game.getTurnDataHome().getReRolls() + 1);
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2020/StepApplyKickoffResult.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2020/StepApplyKickoffResult.java
+index 5a503d4f7..d218e9876 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2020/StepApplyKickoffResult.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2020/StepApplyKickoffResult.java
+@@ -449,6 +449,9 @@ public final class StepApplyKickoffResult extends AbstractStep {
+ 			if (prayerAvailable) {
+ 				Collections.shuffle(availablePrayerRolls);
+ 				int roll = availablePrayerRolls.remove(0);
++				if (System.getenv("FFB_TRACE") != null) {
++					System.err.println("JAVA_PRAYERPICK side=home shuffled=" + availablePrayerRolls + " pick=" + roll);
++				}
+ 				sequence.add(StepId.PRAYER,
+ 					StepParameter.from(StepParameterKey.PRAYER_ROLL, roll),
+ 					StepParameter.from(StepParameterKey.TEAM_ID, teamId));
+@@ -463,6 +466,9 @@ public final class StepApplyKickoffResult extends AbstractStep {
+ 			if (prayerAvailable) {
+ 				Collections.shuffle(availablePrayerRolls);
+ 				int roll = availablePrayerRolls.remove(0);
++				if (System.getenv("FFB_TRACE") != null) {
++					System.err.println("JAVA_PRAYERPICK side=away shuffled=" + availablePrayerRolls + " pick=" + roll);
++				}
+ 				sequence.add(StepId.PRAYER,
+ 					StepParameter.from(StepParameterKey.PRAYER_ROLL, roll),
+ 					StepParameter.from(StepParameterKey.TEAM_ID, teamId));
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/StepEndTurn.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/StepEndTurn.java
+index 49847e04b..1e3239047 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/StepEndTurn.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/StepEndTurn.java
+@@ -230,6 +230,11 @@ public class StepEndTurn extends AbstractStep {
+ 	private void executeStep() {
+ 
+ 		Game game = getGameState().getGame();
++		if (System.getenv("FFB_ET_TRACE") != null) System.err.println("JAVA_ET within=" + fWithinSecretWeaponHandling
++			+ " td=" + fTouchdown + " newHalf=" + fNewHalf + " argueA=" + fArgueTheCallChoiceAway
++			+ " argueH=" + fArgueTheCallChoiceHome + " bribesA=" + fBribesChoiceAway + " bribesH=" + fBribesChoiceHome
++			+ " nextPushed=" + fNextSequencePushed + " ones=" + playerIdsNaturalOnes.size()
++			+ " mode=" + game.getTurnMode() + " sots=" + useStarOfTheShow);
+ 		game.getFieldModel().clearMultiBlockTargets();
+ 		UtilServerDialog.hideDialog(getGameState());
+ 		getGameState().getPassState().reset();
+@@ -292,6 +297,7 @@ public class StepEndTurn extends AbstractStep {
+ 
+ 			fEndGame = false;
+ 			fNewHalf = UtilServerSteps.checkEndOfHalf(getGameState());
++			if (System.getenv("FFB_ET_TRACE") != null) System.err.println("JAVA_ET2 newHalf=" + fNewHalf + " td=" + fTouchdown);
+ 
+ 			if (!fNextSequencePushed) {
+ 
+@@ -464,6 +470,9 @@ public class StepEndTurn extends AbstractStep {
+ 			}
+ 		}
+ 
++		if (System.getenv("FFB_ET_TRACE") != null) System.err.println("JAVA_ET3 gate argueH=" + fArgueTheCallChoiceHome
++			+ " argueA=" + fArgueTheCallChoiceAway + " bribesH=" + fBribesChoiceHome + " bribesA=" + fBribesChoiceAway
++			+ " endGame=" + fEndGame);
+ 		if (fEndGame || ((fArgueTheCallChoiceHome != null) && (fArgueTheCallChoiceAway != null)
+ 			&& (fBribesChoiceHome != null) && (fBribesChoiceAway != null))) {
+ 
+@@ -532,6 +541,7 @@ public class StepEndTurn extends AbstractStep {
+ 			updateFumbblGame(getGameState(), fNewHalf, fTouchdown);
+ 
+ 			getResult().setNextAction(StepAction.NEXT_STEP);
++			if (System.getenv("FFB_ET_TRACE") != null) System.err.println("JAVA_ET4 done NEXT_STEP");
+ 
+ 		}
+ 
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepApplyKickoffResult.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepApplyKickoffResult.java
+index 1e869ad4e..60a8a2fa2 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepApplyKickoffResult.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepApplyKickoffResult.java
+@@ -793,6 +793,7 @@ public final class StepApplyKickoffResult extends AbstractStep {
+ 		List<String> affectedPlayers = new ArrayList<>();
+ 
+ 		int stunned = getGameState().getDiceRoller().rollDice(3);
++		System.err.println("PI: rollHome=" + rollHome + " rollAway=" + rollAway + " fanFactorHome=" + gameResult.getTeamResultHome().getFanFactor() + " fanFactorAway=" + gameResult.getTeamResultAway().getFanFactor() + " totalHome=" + totalHome + " totalAway=" + totalAway + " stun_count=" + stunned);
+ 
+ 		if (totalHome <= totalAway) {
+ 			affectedPlayers.addAll(stunPlayers(game.getTeamHome(), game.getFieldModel(), stunned));
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepKickoffScatterRoll.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepKickoffScatterRoll.java
+index a9ae5ad1a..5d63aa306 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepKickoffScatterRoll.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/kickoff/StepKickoffScatterRoll.java
+@@ -135,8 +135,10 @@ public final class StepKickoffScatterRoll extends AbstractStep {
+ 			? getGameState().getDiceRoller().rollKickScatterDistance() // D3 when Kick is used
+ 			: getGameState().getDiceRoller().rollScatterDistance();    // D6 otherwise
+ 
+-		FieldCoordinate ballCoordinateEnd = UtilServerCatchScatterThrowIn.findScatterCoordinate(fKickoffStartCoordinate, 
++		System.err.println("JAVA_SCATTER_PRE half=" + game.getHalf() + " start=" + fKickoffStartCoordinate + " dir=" + fScatterDirection + " dist=" + fScatterDistance);
++		FieldCoordinate ballCoordinateEnd = UtilServerCatchScatterThrowIn.findScatterCoordinate(fKickoffStartCoordinate,
+ 			fScatterDirection, fScatterDistance);
++		System.err.println("JAVA_SCATTER_END half=" + game.getHalf() + " end=" + ballCoordinateEnd);
+ 		getResult().addReport(
+ 			new ReportKickoffScatter(ballCoordinateEnd, fScatterDirection, rollScatterDirection, fScatterDistance));
+ 
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/move/StepGoForIt.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/move/StepGoForIt.java
+index f7763be10..438e48cfb 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/move/StepGoForIt.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/move/StepGoForIt.java
+@@ -140,6 +140,9 @@ public class StepGoForIt extends AbstractStepWithReRoll {
+ 
+ 		boolean goForItAfterBlock = actingPlayer.getPlayer().hasSkillProperty(NamedProperties.goForItAfterBlock);
+ 		boolean runGfi = (goForItAfterBlock == fBallandChainGfi);
++		if (System.getProperty("ffb.parityDebug") != null) {
++			System.err.println("JAVA_GFI pid=" + actingPlayer.getPlayerId() + " action=" + actingPlayer.getPlayerAction() + " currentMove=" + actingPlayer.getCurrentMove() + " MA=" + actingPlayer.getPlayer().getMovementWithModifiers() + " runGfi=" + runGfi + " goingForIt=" + actingPlayer.isGoingForIt() + " ballChain=" + fBallandChainGfi + " rng=" + getGameState().getDiceRoller().getCallCount());
++		}
+ 
+ 		if (runGfi) {
+ 			if ((PlayerAction.BLITZ == actingPlayer.getPlayerAction()) && (getReRolledAction() == null)) {
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/move/StepPickUp.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/move/StepPickUp.java
+index af2ae73eb..2b46d707b 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/move/StepPickUp.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/move/StepPickUp.java
+@@ -234,8 +234,12 @@ public class StepPickUp extends AbstractStepWithReRoll {
+ 				minimumRoll = mechanic.minimumRollPickup(player, pickupModifiers);
+ 			}
+ 			int roll = getGameState().getDiceRoller().rollSkill();
++			int pickupCc = getGameState().getDiceRoller().getCallCount();
+ 			boolean successful = DiceInterpreter.getInstance().isSkillRollSuccessful(roll, minimumRoll);
+ 			boolean reRolled = ((getReRolledAction() == ReRolledActions.PICK_UP) && (getReRollSource() != null));
++			Game pickupGame = getGameState().getGame();
++			FieldCoordinate pickupCoord = pickupGame.getFieldModel().getBallCoordinate();
++			System.err.println("JPICKUP pid=" + player.getId() + " dest=(" + (pickupCoord != null ? pickupCoord.getX() + "," + pickupCoord.getY() : "?,?") + ") min_roll=" + minimumRoll + " roll=" + roll + " success=" + successful + " cc=" + pickupCc);
+ 			getResult().addReport(new ReportPickupRoll(player.getId(), successful, roll,
+ 				minimumRoll, reRolled, pickupModifiers.toArray(new PickupModifier[0]), secureTheBall));
+ 			if (successful) {
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/shared/StepCatchScatterThrowIn.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/shared/StepCatchScatterThrowIn.java
+index 48d44bc82..6dc7deb6d 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/shared/StepCatchScatterThrowIn.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/shared/StepCatchScatterThrowIn.java
+@@ -530,6 +530,10 @@ public class StepCatchScatterThrowIn extends AbstractStepWithReRoll {
+ 				roll = getGameState().getDiceRoller().rollSkill();
+ 			}
+ 			boolean successful = DiceInterpreter.getInstance().isSkillRollSuccessful(roll, minimumRoll);
++			if (System.getenv("FFB_TRACE") != null) {
++				System.err.println("JAVA_CATCH catcher=" + fCatcherId + " roll=" + roll + " min=" + minimumRoll
++					+ " ok=" + successful + " mode=" + fCatchScatterThrowInMode);
++			}
+ 			getResult().addReport(new ReportCatchRoll(state.catcher.getId(), successful, roll, minimumRoll, reRolled || evaluate,
+ 				catchModifiers.toArray(new CatchModifier[0]), fCatchScatterThrowInMode.isBomb()));
+ 			evaluate = false;
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/mixed/pass/StepPassBlock.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/mixed/pass/StepPassBlock.java
+index fa09a667b..73b013ca0 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/mixed/pass/StepPassBlock.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/mixed/pass/StepPassBlock.java
+@@ -117,6 +117,11 @@ public class StepPassBlock extends AbstractStep {
+ 	private void executeStep() {
+ 
+ 		Game game = getGameState().getGame();
++		if (Boolean.getBoolean("ffb.parityDebug")) {
++			System.err.println("JPASSBLOCK thrower=" + (game.getThrower() == null ? "null" : game.getThrower().getId())
++				+ " action=" + game.getThrowerAction() + " mode=" + game.getTurnMode()
++				+ " oldMode=" + fOldTurnMode);
++		}
+ 		if (game.getThrower() == null) {
+ 			return;
+ 		}
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/mixed/start/StepSpectators.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/mixed/start/StepSpectators.java
+index a62d0d42c..ab807e8e1 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/mixed/start/StepSpectators.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/mixed/start/StepSpectators.java
+@@ -65,9 +65,11 @@ public final class StepSpectators extends AbstractStep {
+ 
+ 		int fanRollHome = getGameState().getDiceRoller().rollFanFactor();
+ 		teamResultHome.setFanFactor(game.getTeamHome().getDedicatedFans() + fanRollHome);
++		System.err.println("SPECTATORS: fanRollHome=" + fanRollHome + " fanFactorHome=" + teamResultHome.getFanFactor());
+ 
+ 		int fanRollAway = getGameState().getDiceRoller().rollFanFactor();
+ 		teamResultAway.setFanFactor(game.getTeamAway().getDedicatedFans() + fanRollAway);
++		System.err.println("SPECTATORS: fanRollAway=" + fanRollAway + " fanFactorAway=" + teamResultAway.getFanFactor());
+ 
+ 		getResult().addReport(new ReportFanFactor(game.getTeamHome().getId(), fanRollHome, game.getTeamHome().getDedicatedFans()));
+ 		getResult().addReport(new ReportFanFactor(game.getTeamAway().getId(), fanRollAway, game.getTeamAway().getDedicatedFans()));
+-- 
+2.53.0.windows.3
+

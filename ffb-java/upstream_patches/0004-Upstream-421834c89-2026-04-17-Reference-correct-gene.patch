@@ -1,0 +1,26 @@
+From 24933e877e230732b0c25a026b2a6e5a4b36c70f Mon Sep 17 00:00:00 2001
+From: ffb-rust <ffb-rust@localhost>
+Date: Sun, 13 Dec 2026 21:44:10 +0100
+Subject: [PATCH 4/5] Upstream 421834c89 (2026-04-17) 'Reference correct
+ generator': bb2025 StepEndFouling uses the bb2025 Move
+
+---
+ .../com/fumbbl/ffb/server/step/bb2025/foul/StepEndFouling.java  | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/foul/StepEndFouling.java b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/foul/StepEndFouling.java
+index b3c3479eb..d451cc0e0 100644
+--- a/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/foul/StepEndFouling.java
++++ b/ffb-server/src/main/java/com/fumbbl/ffb/server/step/bb2025/foul/StepEndFouling.java
+@@ -23,7 +23,7 @@ import com.fumbbl.ffb.server.step.UtilServerSteps;
+ import com.fumbbl.ffb.server.step.generator.EndPlayerAction;
+ import com.fumbbl.ffb.server.step.generator.Select;
+ import com.fumbbl.ffb.server.step.generator.SequenceGenerator;
+-import com.fumbbl.ffb.server.step.generator.bb2020.Move;
++import com.fumbbl.ffb.server.step.generator.bb2025.Move;
+ import com.fumbbl.ffb.util.UtilPlayer;
+ 
+ /**
+-- 
+2.53.0.windows.3
+
