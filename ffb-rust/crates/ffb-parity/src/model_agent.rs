@@ -587,7 +587,7 @@ impl ModelAgent {
                 self.pending_punt = Some((id.to_string(), c));
                 Some(Action::Punt { coord: c })
             }
-            "PASS_TO" => Some(Action::Pass { coord: FieldCoordinate::new(reply["x"].as_i64()? as i32, reply["y"].as_i64()? as i32) }),
+            "PASS_TO" => Some(pass_in_range(game, at, FieldCoordinate::new(reply["x"].as_i64()? as i32, reply["y"].as_i64()? as i32))),
             "MOVE_TO" | "MOVE_SHORT" => {
                 let to = FieldCoordinate::new(reply["x"].as_i64()? as i32, reply["y"].as_i64()? as i32);
                 let route = if kind == "MOVE_SHORT" { routes.shortest(to) } else { routes.safest(to) };
@@ -821,6 +821,10 @@ impl ModelAgent {
         }
         match &prompt {
             AgentPrompt::TeamSetup { team_id, .. } => self.setup(gs, team_id),
+            // a declaration parked as the Java client's (the server's `gui_declaration`): the
+            // declared player goes on with its move, as after the folded declaration
+            AgentPrompt::ActivatePlayer { .. } if parked_declaration(game).is_some() =>
+                self.moving(gs, &parked_declaration(game)?),
             AgentPrompt::ActivatePlayer { eligible_players } => self.activate(gs, eligible_players),
             AgentPrompt::BlitzTarget { attacker_id, eligible_players, gain_skill } => {
                 if gain_skill.is_some() {
@@ -1720,6 +1724,33 @@ pub fn avoid_kickoff_blitz_dead_end(game: &Game, prompt: Option<&AgentPrompt>, a
     action
 }
 
+/// The player of a *_MOVE declaration parked in StepInitSelecting (Java bb2025
+/// StepInitSelecting :479-486: no forceDispatch action, so the declaration waits for the next
+/// command), when nothing has been done with it yet.
+pub fn parked_declaration(game: &Game) -> Option<String> {
+    let ap = &game.acting_player;
+    let parked = matches!(ap.player_action, Some(PlayerAction::GazeMove | PlayerAction::HandOverMove
+        | PlayerAction::FoulMove | PlayerAction::PassMove | PlayerAction::PuntMove
+        | PlayerAction::ThrowTeamMateMove | PlayerAction::KickTeamMateMove | PlayerAction::SecureTheBall));
+    (parked && !ap.has_moved && !ap.has_blocked && !ap.has_passed && !ap.has_fouled)
+        .then(|| ap.player_id.clone()).flatten()
+}
+
+/// A pass the model aims beyond the Long Bomb: Java's StepInitPassing (mixed :225-253) matches
+/// no branch and waits for the coach's next command, where the Rust step ends the turn at once
+/// (the reference agents' contract, `step_init_passing.rs`). The BC agent does not throw there
+/// (bc3 s1191810, s1192616, s1192667): it ends the player's action instead.
+pub fn pass_in_range(game: &Game, from: FieldCoordinate, to: FieldCoordinate) -> Action {
+    use ffb_mechanics::pass_mechanic::PassMechanic as _;
+    let mechanic = ffb_mechanics::bb2025::pass_mechanic::PassMechanic::new();
+    if game.acting_player.player_action == Some(PlayerAction::HailMaryPass)
+        || mechanic.find_passing_distance(game, Some(from), Some(to), false).is_some() {
+        Action::Pass { coord: to }
+    } else {
+        Action::EndPlayerAction
+    }
+}
+
 impl Drop for ModelAgent {
     fn drop(&mut self) {
         let _ = self.send(&json!({"t": "quit"}));
@@ -2444,5 +2475,16 @@ mod jd012_tests {
         let pick = Action::SelectPlayer { player_id: "a1".into() };
         assert!(matches!(avoid_kickoff_blitz_dead_end(&game, Some(&prompt), pick),
             Action::SelectPlayer { player_id } if player_id == "a1"));
+    }
+
+    /// Java mixed StepInitPassing :225-253: a pass beyond the Long Bomb matches no branch and
+    /// waits; the agent ends the action instead of throwing there (bc3 s1191810).
+    #[test]
+    fn a_pass_beyond_the_long_bomb_ends_the_action() {
+        let game = Game::new(ffb_model::model::team::Team::default(),
+            ffb_model::model::team::Team::default(), ffb_model::enums::Rules::Bb2025);
+        let from = FieldCoordinate::new(9, 0);
+        assert!(matches!(pass_in_range(&game, from, FieldCoordinate::new(12, 2)), Action::Pass { .. }));
+        assert!(matches!(pass_in_range(&game, from, FieldCoordinate::new(23, 9)), Action::EndPlayerAction));
     }
 }

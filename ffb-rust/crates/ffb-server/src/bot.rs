@@ -145,8 +145,16 @@ fn step(
     };
     log::debug!("game {game_id}: engine <- {action:?} (bot {side:?})");
     let check = !table.declared.remove(&game_id);
-    if record_on_tape(gs, side, &action, check) {
+    let mut action = action;
+    if let Some(declared) = record_on_tape(gs, side, &action, check) {
         table.declared.insert(game_id);
+        // The declaration goes to the engine as the server takes the client's command: one the
+        // Java client parks (`gui_declaration`) parks here too, so the live game and its tape's
+        // replays take the same path (bc3 s1192625: a GAZE_MOVE dispatched by the fold left the
+        // move squares that Java's parked declaration clears at CLIENT_GAZE).
+        if let Some(parked) = declared {
+            action = parked;
+        }
     }
     exit_when_tape_ended(gs);
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gs.handle_action(side, action))) {
@@ -187,11 +195,11 @@ fn step(
 /// R9.1: a recorded game's tape gets the bot's decision as the client commands a Java client
 /// sends for it (`bot_wire`), with the state the decision met; a decision no command stands for
 /// ends the tape with a line naming it.
-fn record_on_tape(gs: &mut crate::game_state::GameState, side: TeamSide, action: &Action, check: bool) -> bool {
+fn record_on_tape(gs: &mut crate::game_state::GameState, side: TeamSide, action: &Action, check: bool) -> Option<Option<Action>> {
     if gs.tape.is_none() {
-        return false;
+        return None;
     }
-    let Some(driver) = gs.driver.as_ref() else { return false };
+    let Some(driver) = gs.driver.as_ref() else { return None };
     let hash = ffb_model::util::state_hash::state_hash(&driver.game);
     let dice = driver.rng.call_count;
     let encoded = crate::bot_wire::encode(&driver.game, driver.current_prompt(), side, action);
@@ -210,8 +218,9 @@ fn record_on_tape(gs: &mut crate::game_state::GameState, side: TeamSide, action:
         match encoded {
             Ok(cmds) => {
                 let declared = declaration_alone(action, &cmds);
+                let parked = if declared { gui_parked(gs.driver.as_ref(), &cmds[0]) } else { None };
                 tape.record_group(home, &hash, dice, cmds, check);
-                return declared;
+                return declared.then_some(parked);
             }
             Err(what) => {
                 log::warn!("game {game_id}: the bot's decision has no client command: {what}");
@@ -219,7 +228,7 @@ fn record_on_tape(gs: &mut crate::game_state::GameState, side: TeamSide, action:
             }
         }
     }
-    false
+    None
 }
 
 /// A folded activation sent as the declaration alone. Except for a plain MOVE, which parks in
@@ -231,6 +240,20 @@ pub fn declaration_alone(action: &Action, cmds: &[serde_json::Value]) -> bool {
     matches!(action, Action::ActivatePlayer { player_action, .. }
         if *player_action != ffb_engine::action::PlayerActionChoice::Move)
         && cmds.len() == 1
+}
+
+/// The engine action the server makes of a bare CLIENT_ACTING_PLAYER while StepInitSelecting
+/// waits, when the Java client's declaration parks there (`gui_declaration`).
+fn gui_parked(driver: Option<&DriverGameState>, cmd: &serde_json::Value) -> Option<Action> {
+    use ffb_protocol::commands::any_client_command::AnyClientCommand;
+    use ffb_protocol::net_command_factory::{AnyNetCommand, NetCommandFactory};
+    let driver = driver?;
+    let Some(AnyNetCommand::Client(AnyClientCommand::ClientActingPlayer(a))) = NetCommandFactory::new().for_json_value(cmd) else {
+        return None;
+    };
+    crate::handler::server_command_handler_factory::gui_declaration(
+        Some((a.player_id?, a.player_action?, a.jumping)), driver.current_step_id(),
+        driver.game.field_model.target_selection_state.is_none(), driver.game.rules)
 }
 
 /// `FFB_BOT`, parsed.

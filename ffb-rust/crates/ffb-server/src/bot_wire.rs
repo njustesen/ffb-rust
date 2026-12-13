@@ -65,6 +65,10 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
         Action::Pass { coord: c } => one(json!({"netCommandId": "clientPass", "actingPlayerId": acting, "targetCoordinate": coord(*c)})),
         Action::HypnoticGaze { target_id } => one(gaze(acting.as_deref().unwrap_or_default(), target_id)),
         Action::BlockChoice { die_index, target_id: None } => one(json!({"netCommandId": "clientBlockChoice", "diceIndex": die_index})),
+        // ParityRunner RE_ROLL_BLOCK_FOR_TARGETS(_PROPERTIES): a multiple block's die is
+        // CLIENT_BLOCK_OR_RE_ROLL_CHOICE_FOR_TARGET (target, die, no Pro -1, no re-roll source).
+        Action::BlockChoice { die_index, target_id: Some(t) } => one(json!({
+            "netCommandId": "clientBlockOrReRollChoiceForTarget", "playerId": t, "diceIndex": die_index, "proIndex": -1})),
         Action::PushTo { coord: c } => match prompt {
             Some(AgentPrompt::Pushback { defender_id, .. }) => one(json!({"netCommandId": "clientPushback",
                 "pushback": {"playerId": defender_id, "coordinate": coord(*c)}})),
@@ -138,6 +142,15 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
         // Java CLIENT_KEYWORD_SELECTION (Getting Even): the player and the keyword names.
         Action::KeywordSelection { player_id, keywords } => one(json!({
             "netCommandId": "clientKeywordSelection", "playerId": player_id, "keywords": keywords})),
+        // Java CLIENT_BLOODLUST_ACTION (StepBloodLust): `changeToMove`.
+        Action::BloodlustAction { change } => one(json!({"netCommandId": "clientBloodlustAction", "changeToMove": change})),
+        // Java CLIENT_POSITION_SELECTION (raise dead / position choice): the team and the positions.
+        Action::PositionSelection { team_id, positions } => one(json!({
+            "netCommandId": "clientPositionSelection", "teamId": team_id, "positionIds": positions})),
+        // Java CLIENT_SYNCHRONOUS_MULTI_BLOCK (StepInitSelecting): the chosen block targets.
+        Action::MultiBlock { targets } => one(
+            ffb_protocol::commands::client_command_synchronous_multi_block::ClientCommandSynchronousMultiBlock::with_targets(
+                targets.clone()).to_json_value()),
         // Java CLIENT_USE_SINGLE_BLOCK_DIE_RE_ROLL: the source's name and the die.
         Action::UseSingleBlockDieReRoll { re_roll_source, die_index } => one(json!({
             "netCommandId": "clientUseSingleBlockDieReRoll", "reRollSource": re_roll_source, "blockDieIndex": die_index})),
@@ -191,7 +204,22 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
         // serious injury, playerStateOld)`, all read from the dialog (the dialog spells the
         // serious injury the way Java's command reads it back).
         Action::ApothecaryChoice { player_state, serious_injury, player_id } => {
-            let take_new = dialog["playerStateNew"].as_u64() == Some(u64::from(*player_state));
+            // When both results have the same state (two serious injuries), the injury named
+            // decides which one was taken (Java StepApothecary reads the command's seriousInjury).
+            let same_state = dialog["playerStateNew"].as_u64().is_some()
+                && dialog["playerStateNew"] == dialog["playerStateOld"];
+            let take_new = if same_state {
+                use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+                let kind_name = |k: Option<ffb_model::enums::SeriousInjuryKind>| k.and_then(|k|
+                    serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string));
+                match &game.dialog_parameter {
+                    Some(DialogParameter::ApothecaryChoice(p)) =>
+                        serious_injury.is_some() && kind_name(p.serious_injury_new) == *serious_injury,
+                    _ => true,
+                }
+            } else {
+                dialog["playerStateNew"].as_u64() == Some(u64::from(*player_state))
+            };
             let si = if take_new { &dialog["seriousInjuryNew"] } else { &dialog["seriousInjuryOld"] };
             let mut cmd = json!({"netCommandId": "clientApothecaryChoice", "playerState": player_state,
                 "playerId": player_id.as_deref().map(Value::from).unwrap_or_else(|| dialog["playerId"].clone()),
@@ -396,6 +424,11 @@ mod tests {
             Action::WizardSpell { spell: ffb_engine::action::WizardSpellChoice::Fireball, coord: FieldCoordinate::new(12, 4) },
             Action::SelectSkill { skill_id: ffb_model::enums::SkillId::Fend },
             Action::KeywordSelection { player_id: "a1".into(), keywords: vec!["Vampire".into()] },
+            Action::BloodlustAction { change: true },
+            Action::PositionSelection { team_id: "home".into(), positions: vec!["zombie".into()] },
+            Action::MultiBlock { targets: vec![
+                ffb_model::model::block_target::BlockTarget::new("a1", ffb_model::model::block_kind::BlockKind::BLOCK, None),
+                ffb_model::model::block_target::BlockTarget::new("a2", ffb_model::model::block_kind::BlockKind::BLOCK, None)] },
             Action::UseBrawler { target_id: Some("a1".into()) },
             Action::UseInducement { inducement_type: Some("wizard".into()), card_id: None, player_ids: vec![] },
             Action::ApothecaryChoice { player_state: 2, serious_injury: None, player_id: Some("h1".into()) },
@@ -527,6 +560,36 @@ mod tests {
         let new = encode(&g, None, TeamSide::Home, &Action::ApothecaryChoice { player_state: 7,
             serious_injury: None, player_id: None }).unwrap();
         assert!(new[0].get("seriousInjury").is_none());
+    }
+
+    /// ParityRunner RE_ROLL_BLOCK_FOR_TARGETS_PROPERTIES: a multiple block's die goes as
+    /// CLIENT_BLOCK_OR_RE_ROLL_CHOICE_FOR_TARGET with no Pro die and no re-roll (bc3 s1192303).
+    #[test]
+    fn a_multiple_block_die_is_the_choice_for_its_target() {
+        let g = game();
+        let cmd = encode(&g, None, TeamSide::Home, &Action::BlockChoice { die_index: 1, target_id: Some("a1".into()) }).unwrap();
+        assert_eq!(decode(&cmd[0], TeamSide::Home), Action::BlockOrReRollChoiceForTarget { target_id: "a1".into(),
+            selected_index: 1, pro_index: -1, re_roll_source: None, any_dice_indexes: vec![] });
+    }
+
+    /// bc3 s1192927: two serious injuries share the state (SERIOUS_INJURY), so the injury the
+    /// agent kept names the side, as the client's command carries it.
+    #[test]
+    fn an_apothecary_choice_between_two_injuries_follows_the_injury_kept() {
+        let mut g = game();
+        let dialog = json!({"dialogId": "apothecaryChoice", "playerId": "h1",
+            "playerStateOld": 7, "seriousInjuryOld": "Dislocated Hip (-AG)",
+            "playerStateNew": 7, "seriousInjuryNew": "Smashed Knee (-MA)"});
+        g.dialog_parameter = ffb_model::dialog::dialog_parameter_factory::DialogParameterFactory::new()
+            .for_json_value(g.rules, &dialog).unwrap();
+        let back = g.dialog_parameter.as_ref().unwrap().to_json_value(g.rules).unwrap();
+        let keep = encode(&g, None, TeamSide::Home, &Action::ApothecaryChoice { player_state: 7,
+            serious_injury: Some("DislocatedHipAg".into()), player_id: None }).unwrap();
+        assert_eq!(keep[0]["seriousInjury"], back["seriousInjuryOld"]);
+        let take = encode(&g, None, TeamSide::Home, &Action::ApothecaryChoice { player_state: 7,
+            serious_injury: Some("SmashedKneeMa".into()), player_id: None }).unwrap();
+        assert_eq!(take[0]["seriousInjury"], back["seriousInjuryNew"]);
+        assert_ne!(back["seriousInjuryOld"], back["seriousInjuryNew"]);
     }
 
     /// ParityRunner USE_INDUCEMENT: a decline is CLIENT_USE_INDUCEMENT with no inducement, not

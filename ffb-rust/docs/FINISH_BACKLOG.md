@@ -4217,11 +4217,26 @@ traced to the Java method, line by line.
       never see this.
   - *Unfinished:* s1182829 hung in the live game. A star's blitzMove was followed by EndTurn
     in turn mode selectBlitzTarget. Not investigated.
+  - *Round 3 (2026-12-13):*
+    - The fold parks a MOVE declaration in StepInitSelecting until its path or a deselect,
+      as Java's does (bb2025 + bb2020; bb2016 already parked). The round-2 turnStarted
+      bridge is gone. The other *_MOVE folds still dispatch at once. Gates on the worktree
+      exe all ok on parity, reports, events and stack: 7 negatrait/vampire mirrors x 3
+      editions x 5 seeds, the 15-game smoke, 30 cross cells x 2 seeds.
+    - s1182829 is JD-012 (Java StepSelectBlitzTarget clears the kickoff's steps on End
+      Turn in a Charge! turn). The BC agent sends END_MOVE there instead.
+    - bc3 (20 new seeds): 13 GREEN, 7 RED. All 7 are green on repro after harness fixes:
+      - apothecary choice between two serious injuries of one state: the injury kept
+        names the side (s1192927);
+      - a pass beyond the Long Bomb: Java waits, the Rust step ends the turn; the BC agent
+        ends the action instead (s1191810, s1192616, s1192667);
+      - encodings for MultiBlock, BloodlustAction, PositionSelection and a multiple
+        block's die (CLIENT_BLOCK_OR_RE_ROLL_CHOICE_FOR_TARGET);
+      - a bare *_MOVE declaration goes to the engine as the server takes the client's
+        command (`gui_declaration`, parked), so the live game takes the tape's path
+        (s1192625: the folded GAZE_MOVE kept move squares Java clears).
   *Left before the 1,000:*
-  - the negatrait-at-declaration fold timing (engine flow change, vampire + negatrait gates);
-  - the selectBlitzTarget EndTurn hang;
-  - encodings for TTM/KTM (two commands), HitAndRun and Intercept-decline;
-  - a clean re-run of 20;
+  - a clean run of 20 and of 100 on the round-3 harness;
   - reports and events in the verdict.
 
 ---
