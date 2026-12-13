@@ -111,8 +111,9 @@ def read_suite_progress(pattern):
     done = red = 0
     newest = 0.0
     for path in _glob.glob(pattern):
-        if path.endswith(".status.json"):
-            # replay check (R8.1 model level): one status file per processed replay
+        if path.endswith((".status.json", ".ffbr")):
+            # replay check (R8.1 model level): one status file per processed replay; a download
+            # (U3.1): one .ffbr per kept replay
             done += 1
             try:
                 newest = max(newest, Path(path).stat().st_mtime)
