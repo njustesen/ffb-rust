@@ -1730,8 +1730,7 @@ pub fn avoid_kickoff_blitz_dead_end(game: &Game, prompt: Option<&AgentPrompt>, a
 pub fn parked_declaration(game: &Game) -> Option<String> {
     let ap = &game.acting_player;
     let parked = matches!(ap.player_action, Some(PlayerAction::GazeMove | PlayerAction::HandOverMove
-        | PlayerAction::FoulMove | PlayerAction::PassMove | PlayerAction::PuntMove
-        | PlayerAction::ThrowTeamMateMove | PlayerAction::KickTeamMateMove | PlayerAction::SecureTheBall));
+        | PlayerAction::FoulMove | PlayerAction::PassMove | PlayerAction::PuntMove | PlayerAction::SecureTheBall));
     (parked && !ap.has_moved && !ap.has_blocked && !ap.has_passed && !ap.has_fouled)
         .then(|| ap.player_id.clone()).flatten()
 }

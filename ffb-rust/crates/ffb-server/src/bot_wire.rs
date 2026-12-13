@@ -173,7 +173,9 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
         }
         // Java StepHitAndRun :94-100: CLIENT_FIELD_COORDINATE in the coach's view (the step
         // un-mirrors the away coach's square). A decline has no command of its own here.
-        Action::HitAndRun { coord: Some(c) } => {
+        // Java bb2025 StepTrickster :128-139 likewise: CLIENT_FIELD_COORDINATE, un-mirrored for
+        // the away coach.
+        Action::TricksterMove { coord: c } | Action::HitAndRun { coord: Some(c) } => {
             let c = if side == TeamSide::Away { c.transform() } else { *c };
             one(json!({"netCommandId": "clientFieldCoordinate", "fieldCoordinate": {"x": c.x, "y": c.y}}))
         }
@@ -560,6 +562,21 @@ mod tests {
         let new = encode(&g, None, TeamSide::Home, &Action::ApothecaryChoice { player_state: 7,
             serious_injury: None, player_id: None }).unwrap();
         assert!(new[0].get("seriousInjury").is_none());
+    }
+
+    /// Java bb2025 StepTrickster :128-139: the square as CLIENT_FIELD_COORDINATE in the coach's
+    /// view, which the server's `field_coordinate_action` turns back into the move (bc5 s1194970).
+    #[test]
+    fn a_trickster_square_is_a_field_coordinate_in_the_coachs_view() {
+        let g = game();
+        let to = FieldCoordinate::new(15, 4);
+        let cmd = encode(&g, None, TeamSide::Away, &Action::TricksterMove { coord: to }).unwrap();
+        assert_eq!(cmd[0]["netCommandId"], "clientFieldCoordinate");
+        let sent = FieldCoordinate::new(cmd[0]["fieldCoordinate"]["x"].as_i64().unwrap() as i32,
+            cmd[0]["fieldCoordinate"]["y"].as_i64().unwrap() as i32);
+        let prompt = AgentPrompt::TricksterMove { player_id: "a1".into(), squares: vec![to] };
+        assert_eq!(crate::handler::server_command_handler_factory::field_coordinate_action(
+            Some(&prompt), Some(sent), TeamSide::Away), Some(Action::TricksterMove { coord: to }));
     }
 
     /// ParityRunner RE_ROLL_BLOCK_FOR_TARGETS_PROPERTIES: a multiple block's die goes as

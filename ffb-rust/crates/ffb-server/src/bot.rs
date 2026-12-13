@@ -251,6 +251,13 @@ fn gui_parked(driver: Option<&DriverGameState>, cmd: &serde_json::Value) -> Opti
     let Some(AnyNetCommand::Client(AnyClientCommand::ClientActingPlayer(a))) = NetCommandFactory::new().for_json_value(cmd) else {
         return None;
     };
+    // Throw / Kick Team-Mate keep the fold: the agents answer its move prompt with the thrown
+    // player and then the ThrowTeamMateTarget prompt, which the parked step does not show
+    // (bc5: six reds at the second CLIENT_THROW_TEAM_MATE).
+    if matches!(a.player_action, Some(ffb_model::enums::PlayerAction::ThrowTeamMateMove
+        | ffb_model::enums::PlayerAction::KickTeamMateMove)) {
+        return None;
+    }
     crate::handler::server_command_handler_factory::gui_declaration(
         Some((a.player_id?, a.player_action?, a.jumping)), driver.current_step_id(),
         driver.game.field_model.target_selection_state.is_none(), driver.game.rules)
