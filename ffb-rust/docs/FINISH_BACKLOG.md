@@ -3731,7 +3731,29 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       only as the raidingParty report's playerIdOtherPlayer. 1964685 follows to the whistle (was
       45 %, two uses); tapes OK both engines.
     - **Re-follow of all 791 (12-13 ~00:30, after Arm Bar, injury dice by player, Fumblerooskie):**
-      99 to the whistle (85), 15 further, **0 earlier**; Java tapes 791/791 OK.
+      99 to the whistle (85), 15 further, **0 earlier**; tapes 791/791 OK on both engines.
+    - **Chainsaw kickback attacker (17 stops, the BLOCK_CHAINSAW injury group).** The only
+      difference was attackerId: Java passes null for the wielder's own injury (bb2025
+      StepBlockChainsaw :179, mixed StepFoulChainsaw :138), the newer server names the wielder.
+      Compared without it when it is the defender, as D10 for Breathe Fire / Projectile Vomit.
+      9 of the 17 now reach the whistle, 0 earlier, tapes 34/34 OK. Left: 1964423 (re-roll at
+      BLOCK_CHAINSAW), 1964371 and 1965091 (hidden block die).
+    - **Runaway guard.** A candidate (often a retry with a forced die) can send Java round without
+      end: 1965382 StackOverflowError, 1964165 an 8.5 GB heap. The second is mixed
+      StepPenaltyShootout :80, rolling until one side wins, under a forced tie. An attempt
+      that passes 2,000 syncs or 5,000 dice is refused ("runaway"). Also a null-safe read of
+      skillUse reports (the Raiding Party candidate threw on a null `skillUse`, 3 replays).
+    - **Penalty shoot-out.** Both coaches confirm (mixed StepPenaltyShootout :49-59); the first
+      confirm sends nothing and is taken like the first push of a chain. 1964165 follows to the
+      whistle through the shoot-out (was 2468); tapes OK on both engines. Two more stops wait
+      there (1965997, 1965932; "no sync PENALTY_SHOOTOUT").
+    - **K14 (new known limit): Swoop direction.** Java bb2025 StepSwoop :246-248 puts up the
+      orthogonal squares (UtilServerPlayerSwoop.updateSwoopSquares) for the coach's
+      CLIENT_SWOOP; the replay server rolls a swoopDirectionRoll and offers one square, diagonal
+      too (1965382 sync 2501: roll 1, Southwest, square (6,11)). 12 stops (13 at SWOOP, one
+      counted under K2). Named now: 457 of 692.
+    - follow40 after this round: 35/40 to the whistle (unchanged; its five stops are in other
+      classes), tapes 80/80 OK; base saved.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

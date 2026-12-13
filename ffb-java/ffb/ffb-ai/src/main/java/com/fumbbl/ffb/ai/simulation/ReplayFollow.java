@@ -243,6 +243,8 @@ final class ReplayFollow {
 
     /** The MVPs nominated so far, one per StepMvp dialog answered. */
     final List<String> mvpNominated = new ArrayList<>();
+    /** The coaches (home = true) who confirmed the penalty shoot-out dialog. */
+    final java.util.Set<Boolean> shootoutConfirmed = new java.util.HashSet<>();
 
     /** Shuffle seeds tried for a shuffle-picked outcome (a 1-in-11 pick misses 64 seeds ~0.2%). */
     static final int SHUFFLE_TRIES = 64;
@@ -683,6 +685,11 @@ final class ReplayFollow {
         @Override
         public int getDieRoll(int sides) {
             served++;
+            // A forced die can send a step round without a sync, asking dice without end (1964165
+            // on 12-13 filled an 8.5 GB heap in the retry round): refused like a sync runaway.
+            if (++attemptDice > RUNAWAY_DICE) {
+                throw new Runaway();
+            }
             if (stop != null) {
                 return 1;
             }
@@ -863,7 +870,15 @@ final class ReplayFollow {
         final List<String> javaItems = new ArrayList<>();
         String replayText;
 
+        int syncCount;
+        int attemptDice;
+
         void onSync(ServerCommandModelSync sync) {
+            // A candidate that sends the step loop round without end (1964165, 1965382 on 12-13:
+            // an 8.5 GB heap or a StackOverflowError) is refused, not followed to the crash.
+            if (++syncCount > RUNAWAY_SYNCS) {
+                throw new Runaway();
+            }
             String t = text(sync);
             if (stop == null && t != null) {
                 javaItems.addAll(items(t));
@@ -1016,6 +1031,10 @@ final class ReplayFollow {
         gameState = started;
         try {
             return followSteps();
+        } catch (Error e) {
+            // The follow's own Error first: writeTape below may throw another and hide it.
+            e.printStackTrace();
+            throw e;
         } finally {
             writeTape();
         }
@@ -1087,6 +1106,14 @@ final class ReplayFollow {
                 if (probe.stop == null && probe.r == real.r && "pushback".equals(c.kind)
                         && pushedNow(copy.getGame()) != null
                         && !pushedNow(copy.getGame()).equals(pushedNow(gameState.getGame()))) {
+                    pick = c;
+                    chainPush = true;
+                    break;
+                }
+                // The first coach's shoot-out confirm: the step waits for the other's and sends
+                // nothing (mixed StepPenaltyShootout :49-59; 1964165 sync 3645).
+                if (probe.stop == null && probe.r == real.r && "confirmShootout".equals(c.kind)
+                        && copy.getGame().getDialogParameter() instanceof com.fumbbl.ffb.dialog.DialogPenaltyShootoutParameter) {
                     pick = c;
                     chainPush = true;
                     break;
@@ -1266,6 +1293,9 @@ final class ReplayFollow {
             }
             decisions++;
             chosen.merge(pick.kind, 1, Integer::sum);
+            if ("confirmShootout".equals(pick.kind)) {
+                shootoutConfirmed.add(pick.home);
+            }
             if (pick.label.startsWith("nominate MVP ")) {
                 mvpNominated.add(pick.label.substring("nominate MVP ".length()));
             }
@@ -1512,10 +1542,25 @@ final class ReplayFollow {
             if (attempt.stop == null) {
                 attempt.stop = "exception " + e;
             }
+        } catch (Runaway | StackOverflowError e) {
+            attempt.stop = "runaway: the step loop did not settle (" + e.getClass().getSimpleName() + ")";
+            attempt.javaItems.clear();
         } finally {
             HeadlessFantasyFootballServer.SYNC_LISTENER = null;
         }
         attempt.settle();
+    }
+
+    /** More syncs than any one replay command produces: the step loop runs without end. */
+    static final int RUNAWAY_SYNCS = 2000;
+    /** More dice than any one replay command asks for. */
+    static final int RUNAWAY_DICE = 5000;
+
+    /** An Error, so no step or server catch of RuntimeException swallows it. */
+    static final class Runaway extends Error {
+        Runaway() {
+            super("runaway", null, false, false);
+        }
     }
 
     GameState copy(GameState gs) {
@@ -2368,8 +2413,9 @@ final class ReplayFollow {
                 String raided = null;
                 for (int k = real.r; k < Math.min(real.r + LOOKAHEAD, syncs.size()) && raided == null; k++) {
                     JsonObject rep = reportOf(syncs.get(k), "raidingParty");
-                    if (rep != null && offered.contains(rep.getString("playerIdOtherPlayer", null))) {
-                        raided = rep.getString("playerIdOtherPlayer", null);
+                    JsonValue other = rep != null ? rep.get("playerIdOtherPlayer") : null;
+                    if (other != null && other.isString() && offered.contains(other.asString())) {
+                        raided = other.asString();
                     }
                 }
                 if (raided != null && game.getPlayerById(raided) != null) {
@@ -2496,6 +2542,16 @@ final class ReplayFollow {
                 }
             }
             return;
+        }
+        if (dialog instanceof com.fumbbl.ffb.dialog.DialogPenaltyShootoutParameter) {
+            // The shoot-out is rolled before the dialog; each coach confirms it and the step goes
+            // on once both have (mixed StepPenaltyShootout :49-59; 1964165 sync 3645).
+            for (boolean home : sides) {
+                if (!shootoutConfirmed.contains(home)) {
+                    out.add(new Candidate("confirmShootout", "confirm the shoot-out",
+                        new com.fumbbl.ffb.net.commands.ClientCommandConfirm(), home));
+                }
+            }
         }
         if (dialog instanceof com.fumbbl.ffb.dialog.DialogConfirmEndActionParameter) {
             // A deselect of a committed blitz / gaze target asks first (bb2025 StepInitSelecting
@@ -3181,8 +3237,11 @@ final class ReplayFollow {
             for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
                 JsonObject su = reportOf(syncs.get(k), "skillUse");
                 Player<?> raider = game.getPlayerById(acting);
-                if (su != null && acting.equals(su.getString("playerId", null))
-                    && "moveOpenTeamMate".equals(su.getString("skillUse", null)) && raider != null) {
+                // skillUse / playerId may be JSON null (minimal-json getString throws on null).
+                JsonValue suPlayer = su != null ? su.get("playerId") : null;
+                JsonValue suKind = su != null ? su.get("skillUse") : null;
+                if (suPlayer != null && suPlayer.isString() && acting.equals(suPlayer.asString())
+                    && suKind != null && suKind.isString() && "moveOpenTeamMate".equals(suKind.asString()) && raider != null) {
                     com.fumbbl.ffb.model.skill.Skill raid = raider.getSkillWithProperty(com.fumbbl.ffb.model.property.NamedProperties.canMoveOpenTeamMate);
                     if (raid != null) {
                         out.add(new Candidate("skillUse", "use raiding party " + acting,
@@ -3193,7 +3252,8 @@ final class ReplayFollow {
             }
             for (int k = r; k < Math.min(r + 3, syncs.size()); k++) {
                 JsonObject fr = reportOf(syncs.get(k), "fumblerooskie");
-                if (fr != null && acting.equals(fr.getString("playerId", null))) {
+                JsonValue frPlayer = fr != null ? fr.get("playerId") : null;
+                if (frPlayer != null && frPlayer.isString() && acting.equals(frPlayer.asString())) {
                     out.add(new Candidate("fumblerooskie", "use fumblerooskie " + acting,
                         new com.fumbbl.ffb.net.commands.ClientCommandUseFumblerooskie(), home));
                     break;
@@ -3518,12 +3578,14 @@ final class ReplayFollow {
      * Known drift D10: a Breathe Fire or Projectile Vomit that hits the player using it (a roll of
      * 1). This engine's injury report has no attacker; the newer FUMBBL server names that player
      * as the attacker of his own injury (1963679 sync 2767, 1965389 sync 941). Compared without the
-     * attacker on both sides when it is the defender.
+     * attacker on both sides when it is the defender. The Chainsaw kickback too: bb2025
+     * StepBlockChainsaw :179 and mixed StepFoulChainsaw :138 pass a null attacker, the newer
+     * server the wielder (17 stops on 12-13, e.g. 1964089, 1965958, 1964531).
      */
     static JsonObject selfBreatheFireWithoutAttacker(JsonObject rep) {
         String injuryType = rep.getString("injuryType", "");
         if ("injury".equals(rep.getString("reportId", ""))
-            && ("breatheFire".equals(injuryType) || "projectileVomit".equals(injuryType))
+            && ("breatheFire".equals(injuryType) || "projectileVomit".equals(injuryType) || "chainsaw".equals(injuryType))
             && rep.get("attackerId") != null && rep.get("attackerId").isString()
             && rep.getString("attackerId", "").equals(rep.getString("defenderId", null))) {
             JsonObject copy = new JsonObject(rep);
