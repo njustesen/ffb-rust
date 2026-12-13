@@ -4151,7 +4151,8 @@ traced to the Java method, line by line.
   330 x 2, cross 4,012 x 2, star 4,012 x 2, skill squads x 10, the options suite, the view
   suites (mirror x 2, cross and star x 1), the 2,224 replays at model and rules level,
   `gui_check` all scenarios, all on the R2 verdict. Census: every zero Java-proved. Tracker: 0 ○, 0 ~, 0 dead twin outside the
-  GUI. R4.1 allow-list empty. Manifest, README, HISTORY written from that run; pushed; merged to
+  GUI. R4.1 allow-list empty. The human two-window game: `docs/HUMAN_GAME.md` +
+  `scripts/play_two.py` (user plays it 2026-12-14 afternoon on another computer). Manifest, README, HISTORY written from that run; pushed; merged to
   main.
 
 ## R9 — BC-model parity matches (user, 2026-12-05)
