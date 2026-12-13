@@ -23,6 +23,27 @@ use crate::team_cache::TeamCache;
 
 static NEXT_GAME_ID: AtomicI64 = AtomicI64::new(1);
 
+/// FINISH_BACKLOG R9.1: teams given as Java Team JSON (a replay's team, its roster embedded), by
+/// team id. They are served in place of the team cache's XML teams (`FFB_BOT=<file>.json:<agent>`).
+static JSON_TEAMS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, serde_json::Value>>> = std::sync::OnceLock::new();
+
+/// Registers a Java Team JSON; its team id, or why it is no team.
+pub fn register_json_team(json: serde_json::Value) -> Result<String, String> {
+    let mut probe = Team::default();
+    probe.init_from(ffb_model::enums::Rules::Bb2025, &json)?;
+    JSON_TEAMS.get_or_init(Default::default).lock().unwrap().insert(probe.id.clone(), json);
+    Ok(probe.id)
+}
+
+/// A registered JSON team, parsed for the game's rules (Java `Team.initFrom`).
+fn json_team(team_id: &str, game: Option<&Game>) -> Option<std::io::Result<Team>> {
+    let json = JSON_TEAMS.get()?.lock().unwrap().get(team_id)?.clone();
+    let rules = game.map_or(ffb_model::enums::Rules::Bb2025, |g| g.rules);
+    let mut team = Team::default();
+    Some(team.init_from(rules, &json).map(|_| team)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)))
+}
+
 fn next_game_id() -> i64 {
     NEXT_GAME_ID.fetch_add(1, Ordering::Relaxed)
 }
@@ -478,6 +499,9 @@ impl GameCache {
         team_cache: &TeamCache,
         roster_cache: &RosterCache,
     ) -> std::io::Result<Team> {
+        if let Some(team) = json_team(team_id, game) {
+            return team;
+        }
         let mut team = team_cache
             .get_team_by_id_for_game(team_id, game)
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, format!("no team found for id {team_id}")))??;
@@ -745,6 +769,18 @@ mod tests {
     use super::*;
     use ffb_model::enums::Rules;
     use ffb_model::model::player::Player;
+
+    /// R9.1: a registered Java Team JSON (Team.initFrom) is served by its id, ahead of the XML
+    /// team cache, which knows no such team.
+    #[test]
+    fn a_registered_json_team_is_served_by_id() {
+        let json = serde_json::json!({"teamId": "bcJsonTeam1", "teamName": "Json Team", "coach": "bcCoach",
+            "race": "Human", "reRolls": 3, "apothecaries": 1, "playerArray": []});
+        assert_eq!(register_json_team(json).unwrap(), "bcJsonTeam1");
+        let team = GameCache::get_team_by_id("bcJsonTeam1", &TeamCache::new(), &RosterCache::new()).unwrap();
+        assert_eq!((team.name.as_str(), team.coach.as_str(), team.rerolls), ("Json Team", "bcCoach", 3));
+        assert!(register_json_team(serde_json::json!({"teamName": "no id"})).is_err());
+    }
 
     /// Java StepInitStartGame :93 + GameCache.removeMappingForGameId: a started game can no
     /// longer be found by its name (a join by that name then creates a new game); the Rust-only

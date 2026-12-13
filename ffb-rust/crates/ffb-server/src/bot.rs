@@ -26,11 +26,36 @@ pub fn session_id(game_id: i64, index: usize) -> u64 {
 /// The "session" that opens `FFB_BOT_GAME` (no client behind it).
 pub const HOST_SESSION: u64 = u64::MAX;
 
+/// R9.1: the seed of the `index`-th seat of a game with seed `game_seed` (splitmix64 of the pair,
+/// so the two seats and neighbouring games draw unrelated streams).
+pub fn seat_seed(game_seed: u64, index: usize) -> u64 {
+    let mut z = game_seed.wrapping_add(0x9E37_79B9_7F4A_7C15u64.wrapping_mul(index as u64 + 1));
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (z ^ (z >> 31)) & 0x7FFF_FFFF // the model server takes a 31-bit seed (torch.Generator)
+}
+
+/// The model server command with `{seed}` replaced by the seat's seed.
+pub fn model_command(cmd: &str, seed: u64) -> String {
+    cmd.replace("{seed}", &seed.to_string())
+}
+
+/// R9.1 (`FFB_BOT_EXIT_ON_END`): the server process ends once a bot game's tape has ended, so
+/// that a batch runner needs no other signal.
+fn exit_when_tape_ended(gs: &crate::game_state::GameState) {
+    if std::env::var_os("FFB_BOT_EXIT_ON_END").is_some() && gs.tape.as_ref().is_some_and(|t| t.is_ended()) {
+        log::info!("game {}: the tape has ended, the server exits (FFB_BOT_EXIT_ON_END)", gs.get_id());
+        std::process::exit(0);
+    }
+}
+
 /// The bots seated, by game id, and the games whose bots are being played by a [`play`] task.
 #[derive(Default)]
 pub struct BotTable {
     pub seats: std::collections::HashMap<i64, Vec<BotSeat>>,
     pub running: std::collections::HashSet<i64>,
+    /// R9.1: games whose last bot decision was a declaration alone (see [`record_on_tape`]).
+    pub declared: std::collections::HashSet<i64>,
 }
 
 /// `FFB_BOT_DELAY_MS`: the pause after each bot command, so a coach or a spectator can follow
@@ -119,6 +144,11 @@ fn step(
         return false;
     };
     log::debug!("game {game_id}: engine <- {action:?} (bot {side:?})");
+    let check = !table.declared.remove(&game_id);
+    if record_on_tape(gs, side, &action, check) {
+        table.declared.insert(game_id);
+    }
+    exit_when_tape_ended(gs);
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gs.handle_action(side, action))) {
         Ok(Ok(_)) => {}
         Ok(Err(e)) => {
@@ -139,10 +169,66 @@ fn step(
                 g.team_home.name, g.game_result.home.score, g.game_result.away.score, g.team_away.name
             );
         }
+        // R9.1: the tape's end line, as the command handler writes it for a coach's last command.
+        if gs.tape.is_some() {
+            let hash = gs.get_game().map(ffb_model::util::state_hash::state_hash).unwrap_or_default();
+            let dice = gs.driver.as_ref().map_or(0, |d| d.rng.call_count);
+            if let Some(tape) = gs.tape.as_mut() {
+                tape.record_end(&hash, dice);
+            }
+        }
+        exit_when_tape_ended(gs);
         table.seats.remove(&game_id);
         return false;
     }
     true
+}
+
+/// R9.1: a recorded game's tape gets the bot's decision as the client commands a Java client
+/// sends for it (`bot_wire`), with the state the decision met; a decision no command stands for
+/// ends the tape with a line naming it.
+fn record_on_tape(gs: &mut crate::game_state::GameState, side: TeamSide, action: &Action, check: bool) -> bool {
+    if gs.tape.is_none() {
+        return false;
+    }
+    let Some(driver) = gs.driver.as_ref() else { return false };
+    let hash = ffb_model::util::state_hash::state_hash(&driver.game);
+    let dice = driver.rng.call_count;
+    let encoded = crate::bot_wire::encode(&driver.game, driver.current_prompt(), side, action);
+    let home = side == TeamSide::Home;
+    let game_id = gs.get_id();
+    // FFB_TAPE_DUMP_AT=<n>: the live state string before tape line n (to diff with the replays').
+    let dump_at: Option<u64> = std::env::var("FFB_TAPE_DUMP_AT").ok().and_then(|v| v.trim().parse().ok());
+    if let (Some(n), Some(tape)) = (dump_at, gs.tape.as_ref()) {
+        if (tape.next_n()..tape.next_n() + 4).contains(&n) {
+            let text = format!("{}\nadditional assists home {} away {}\n", ffb_model::util::state_hash::state_string(&driver.game),
+                driver.game.home_additional_assists, driver.game.away_additional_assists);
+            let _ = std::fs::write(tape.dir().join(format!("live_state_{}.txt", tape.next_n())), text);
+        }
+    }
+    if let Some(tape) = gs.tape.as_mut() {
+        match encoded {
+            Ok(cmds) => {
+                let declared = declaration_alone(action, &cmds);
+                tape.record_group(home, &hash, dice, cmds, check);
+                return declared;
+            }
+            Err(what) => {
+                log::warn!("game {game_id}: the bot's decision has no client command: {what}");
+                tape.record_unencoded(home, &hash, dice, &what);
+            }
+        }
+    }
+    false
+}
+
+/// A folded activation sent as the declaration alone. The engine runs the declared action's
+/// dispatch at once (a prone mover stands up before its move prompt), the Java client's
+/// declaration only parks the player until the next command: the state between the two is not
+/// comparable, so the decision after it is recorded unchecked (its own state is compared at the
+/// decision after that, and every later one).
+pub fn declaration_alone(action: &Action, cmds: &[serde_json::Value]) -> bool {
+    matches!(action, Action::ActivatePlayer { .. }) && cmds.len() == 1
 }
 
 /// `FFB_BOT`, parsed.
@@ -154,6 +240,12 @@ pub struct BotConfig {
 
 impl BotConfig {
     pub fn parse(spec: &str) -> Option<Self> {
+        // R9.1: a team JSON file's path may hold a drive colon (`D:/teams/t.json:model`).
+        if let Some(end) = spec.find(".json").map(|i| i + ".json".len()) {
+            let agent = spec[end..].trim_start_matches(':').trim();
+            let agent = if agent.is_empty() { "heuristic" } else { agent };
+            return Some(Self { team_id: spec[..end].trim().to_string(), agent: agent.to_string() });
+        }
         let mut parts = spec.splitn(2, ':');
         let team_id = parts.next()?.trim();
         if team_id.is_empty() {
@@ -195,6 +287,8 @@ impl BotSeat {
             "model" => {
                 let cmd = std::env::var("FFB_BOT_MODEL_CMD")
                     .map_err(|_| "FFB_BOT=<team>:model needs FFB_BOT_MODEL_CMD (the model server command)".to_string())?;
+                // R9.1: `{seed}` in the command is the seat's seed (the policy's sampling stream).
+                let cmd = model_command(&cmd, seed);
                 Box::new(ffb_parity::model_agent::ModelAgent::new(&cmd, seed, 1.0)?)
             }
             other => return Err(format!("unknown bot agent {other:?} (heuristic, random, model)")),
@@ -321,6 +415,35 @@ impl Addressee {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R9.1: the seats of one game draw different seeds, the same ones every time, within the
+    /// model server's 31 bits; `{seed}` in the model command is that seed.
+    #[test]
+    fn seat_seeds_follow_from_the_game_seed() {
+        let (a, b) = (seat_seed(1_000_123, 0), seat_seed(1_000_123, 1));
+        assert_ne!(a, b);
+        assert_eq!(a, seat_seed(1_000_123, 0));
+        assert_ne!(a, seat_seed(1_000_124, 0));
+        assert!(a <= 0x7FFF_FFFF && b <= 0x7FFF_FFFF);
+        assert_eq!(model_command("python serve.py --seed {seed} --temperature 1", 42),
+            "python serve.py --seed 42 --temperature 1");
+        assert_eq!(BotConfig::parse("D:/bc/home.json:model"),
+            Some(BotConfig { team_id: "D:/bc/home.json".into(), agent: "model".into() }));
+        assert_eq!(BotConfig::parse("D:/bc/away.json"),
+            Some(BotConfig { team_id: "D:/bc/away.json".into(), agent: "heuristic".into() }));
+    }
+
+    /// R9.1: only a folded activation sent as the bare declaration leaves the next decision
+    /// unchecked; a declaration with its target command (a block) is a whole decision.
+    #[test]
+    fn a_bare_declaration_is_recognised() {
+        let decl = serde_json::json!({"netCommandId": "clientActingPlayer"});
+        let act = Action::ActivatePlayer { player_id: "p".into(),
+            player_action: ffb_engine::action::PlayerActionChoice::Move, block_defender_id: None };
+        assert!(declaration_alone(&act, std::slice::from_ref(&decl)));
+        assert!(!declaration_alone(&act, &[decl.clone(), decl.clone()]));
+        assert!(!declaration_alone(&Action::EndTurn, std::slice::from_ref(&decl)));
+    }
 
     #[test]
     fn config_parses_team_and_agent() {

@@ -111,6 +111,43 @@ public final class TapeReplay {
         System.exit(failed ? 1 : 0);
     }
 
+    /**
+     * R9.1: a tape taken at the game's start (a bot game's) holds the start sequence's steps
+     * not yet run. bb2025 StepBuyInducements keeps its teams' gold as {@code Integer}s that are
+     * null until computed, and {@code swapTeam} reads null as "this team has not been asked";
+     * {@code toJsonValue} leaves a null out, but {@code initFrom} reads it back through
+     * {@code JsonIntOption.getFrom}, which answers 0 -- after the round trip the second team is
+     * never asked (the live server never round-trips the step). The harness puts the nulls back
+     * where the tape's JSON has no value.
+     */
+    static void restoreUnsetInducementGold(GameState gameState, JsonObject init) throws Exception {
+        JsonValue stack = init.get("stepStack");
+        JsonValue steps = stack == null || !stack.isObject() ? null : stack.asObject().get("steps");
+        if (steps == null || !steps.isArray()) {
+            return;
+        }
+        com.fumbbl.ffb.server.step.IStep[] live = gameState.getStepStack().toArray();
+        for (com.fumbbl.ffb.server.step.IStep step : live) {
+            if (!(step instanceof com.fumbbl.ffb.server.step.bb2025.start.StepBuyInducements)) {
+                continue;
+            }
+            for (JsonValue json : steps.asArray().values()) {
+                if (!json.isObject() || !"buyInducements".equals(json.asObject().getString("stepId", ""))) {
+                    continue;
+                }
+                for (String[] pair : new String[][] {{"inducementGoldHome", "availableInducementGoldHome"},
+                                                     {"inducementGoldAway", "availableInducementGoldAway"}}) {
+                    JsonValue value = json.asObject().get(pair[0]);
+                    if (value == null || value.isNull()) {
+                        java.lang.reflect.Field field = step.getClass().getDeclaredField(pair[1]);
+                        field.setAccessible(true);
+                        field.set(step, null);
+                    }
+                }
+            }
+        }
+    }
+
     static String replay(HeadlessFantasyFootballServer server, File serverDir, File dir) throws Exception {
         JsonObject meta = JsonValue.readFrom(read(new File(dir, "meta.json"))).asObject();
         long seed = meta.get("seed").asLong();
@@ -122,6 +159,7 @@ public final class TapeReplay {
         gameState.initFrom(gameState.getGame().getRules(), JsonValue.readFrom(read(new File(dir, "init.json"))));
         Game game = gameState.getGame();
         UtilSkillBehaviours.registerBehaviours(game, server.getDebugLog());
+        restoreUnsetInducementGold(gameState, JsonValue.readFrom(read(new File(dir, "init.json"))).asObject());
 
         TapeDice dice = new TapeDice(new File(dir, "dice.tape"), diceAtInit);
         server.getFortuna().setDelegate(dice);
@@ -149,7 +187,9 @@ public final class TapeReplay {
             }
             String expectedHash = entry.get("hash").asString();
             long expectedDice = entry.get("dice").asLong() - diceAtInit;
-            if (!hash.equals(expectedHash) || dice.served != expectedDice) {
+            // R9.1: a bot decision's later commands carry "check": false (no state between them).
+            boolean checked = entry.get("check") == null || entry.get("check").asBoolean();
+            if (checked && (!hash.equals(expectedHash) || dice.served != expectedDice)) {
                 // The state string behind the hash, to diff with the Rust replay's
                 // (`FFB_TAPE_DUMP_AT=<n> tape_replay` writes rust_state_<n>.txt).
                 Files.write(new File(dir, "java_state_" + commands + ".txt").toPath(),
@@ -159,6 +199,10 @@ public final class TapeReplay {
             }
             if (end) {
                 return "OK " + dir + " " + commands + " commands, ended";
+            }
+            if (entry.get("unencoded") != null) {
+                return "DIVERGED " + dir + ": command " + commands + ": the bot's decision has no client command: "
+                    + entry.get("unencoded").asString();
             }
             // The follower reseeds the shuffle stream before every command (ReplayFollow
             // seedShuffle; a shuffle-picked outcome chooses its seed); older tapes carry none.
@@ -177,6 +221,14 @@ public final class TapeReplay {
                 return "DIVERGED " + dir + ": command " + commands + ": not a client command: " + entry.get("cmd");
             }
             boolean home = entry.get("home").asBoolean();
+            // FFB_TAPE_TRACE: which step takes each command and the dialog it waits on (tape_replay
+            // prints the same).
+            if (System.getenv("FFB_TAPE_TRACE") != null) {
+                com.fumbbl.ffb.server.step.IStep current = gameState.getCurrentStep();
+                System.err.println("JTAPE n=" + commands + " step=" + (current == null ? null : current.getId())
+                    + " dialog=" + (game.getDialogParameter() == null ? null : game.getDialogParameter().toJsonValue())
+                    + " cmd=" + entry.get("cmd").asObject().get("netCommandId"));
+            }
             if (command instanceof ClientCommandTeamSetupLoad) {
                 loadTeamSetup(game, serverDir, ((ClientCommandTeamSetupLoad) command).getSetupName());
             } else {

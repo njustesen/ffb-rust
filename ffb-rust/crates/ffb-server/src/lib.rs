@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod bot;
+pub mod bot_wire;
 pub mod commandline;
 pub mod debug_log;
 pub mod db;

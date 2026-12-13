@@ -20,6 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 GREEN = re.compile(r"PARITY: (\d+)/\1 games match.*REPORTS: \1/\1 games identical, 0 differ, 0 skipped\.")
 SKILL_GREEN = re.compile(r"parity=(\d+)/\1 reports=(\d+)/\2 rc=0")
 VIEW_GREEN = re.compile(r"^OK .*CLIENT VIEW: (\d+) steps, \1 identical")
+BC_GREEN = re.compile(r"^bc GREEN ")
 
 
 UNHANDLED = re.compile(r"unhandled=(\d+)")
@@ -83,6 +84,10 @@ def main():
             cov_ok = "all required items present" in text
             print("%-6s coverage %-10s %s" % (label, s, "OK" if cov_ok else ("MISSING items" if text else "not run")))
             ok &= cov_ok
+    # R9.1: the BC set (scripts/bc_set.py --name <name>, one `bc GREEN|RED ... seed=N` line per
+    # game). Shown, not yet part of ALL GREEN: R9.1 runs apart from the R8.1 certification.
+    bc = os.path.join("D:/ffb_bcset", name, "verdicts.txt")
+    tally("bc", [bc] if os.path.exists(bc) else [], " seed=", BC_GREEN, 1000)
     print("ALL SUITES GREEN (incl. client view)" if ok else "NOT ALL GREEN")
 
 
