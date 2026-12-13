@@ -3868,6 +3868,38 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       from a Monstrous Mouth chomper (1965762 follower sync 2215). `ReplayFollow.copy` now makes
       the lists ArrayLists again. 1965762 goes from 967 decisions to the whistle (1,171); Java
       and Rust tapes OK to the end. A follower exception stop now names its first 4 frames.
+    - **Follower fix: the end setup carries the client's squares.** ClientCommandEndTurn
+      holds the coach's player coordinates and bb2025 StepSetup :71-73 applies them before
+      checkSetup, so a client whose view differs moves a player in the end sync itself, also
+      when the setup is refused (1964306 file sync 70: 18102183 to [16,7] beside a "12 players"
+      setupError). The follower now also offers the end with the sync's on-pitch squares.
+      1964306 goes from sync 267 to the whistle (1,279 decisions); 6/6 tapes OK.
+    - **K19 (new known limit): the `dwarfenWisdom` inducement.** The replay server offers a
+      useInducement dialog with inducementTypeArray ["dwarfenWisdom"] between the end setup
+      and the kick-off (1966023 file sync 55-56, 1965996 file 44); this Java has no such
+      InducementType (FumbblReplayParser already drops it as unknown) and goes straight to the
+      kick-off. 2 stops.
+    - **"Carried from: decline Stand Firm" (3).** Followed without that partial: 1965900 and
+      1964875 differ on "use Stand Firm" only by Java's gettingEvenRoll for a seriously hurt
+      Star (1278834S1; 18143015), so K17. 1965185 differs only by Java's
+      actingPlayerSetStrength 0 at the deselect after the block (Java ActingPlayer.setPlayerId
+      :100 -> setStrength :322-327, value was 4); the replay emits none there yet sets 4 again
+      at the next activation (file sync 3083-3084). Unexplained; 1 stop, left in the tail.
+    - **Follower tolerance: the newest server's Dodge question.** The 4 "carried from: block
+      die" stops (1966130, 1966037, 1966073, 1966146) all start at a Stumble against a Dodge
+      defender: the newest replays ask "use Dodge?" every time (defaultValueKey
+      "dodgeBlockAlways"), while Java asks only for a chain push, a sideline push or a push
+      over the half (mixed StepBlockDodge.findDodgeChoice :103-143) and otherwise uses Dodge
+      when the defender has tackle zones (AbstractDodgingBehaviour :43-55). A command now also
+      matches when the replay holds exactly one Dodge skill-use dialog round trip more
+      (dialog, close, waiting on, waiting off); a coach who declined still differs in the
+      skillUse report. With it, each first goes wrong later, at a separate cause each
+      (stop syncs unchanged).
+    - **K20 (new known limit): Diving Tackle in the move squares.** The newest server counts a
+      possible Diving Tackle in a move square's minimumRollDodge; Java builds it from the dodge
+      modifiers only (UtilServerPlayerMove :161-166) and offers Diving Tackle at the dodge
+      itself. 1966130 follower command 174: AG 3 mover at (12,6) next to a Diving Tackle
+      opponent (13,7): Java 4+/4+/3+, replay 6+/6+/5+ on all three squares.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

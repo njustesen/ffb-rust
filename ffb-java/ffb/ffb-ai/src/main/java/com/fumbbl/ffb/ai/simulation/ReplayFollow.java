@@ -963,7 +963,7 @@ final class ReplayFollow {
                     balance.merge(item, -1, Integer::sum);
                 }
                 int off = offWithNetMoveSquares(balance);
-                if (off == 0) {
+                if (off == 0 || onlyDodgeDialogRoundTrip(balance)) {
                     r += m;
                     carry.clear();
                     javaItems.clear();
@@ -2078,6 +2078,22 @@ final class ReplayFollow {
                 }
             }
             out.add(new Candidate("endSetup", "end " + turnMode.getName(), new ClientCommandEndTurn(turnMode, at), home));
+            // The end command carries the client's squares and StepSetup applies them first
+            // (bb2025 StepSetup :71-73 setPlayerCoordinates). A client whose view differs moves a
+            // player in the end sync itself, also when the setup is then refused (1964306 file
+            // sync 70: 18102183 to [16,7] beside a setupError dialog).
+            Map<String, FieldCoordinate> client = new HashMap<>(at);
+            boolean moved = false;
+            for (Map.Entry<String, FieldCoordinate> e : after.entrySet()) {
+                FieldCoordinate c = e.getValue();
+                if (!c.isBoxCoordinate() && !c.equals(game.getFieldModel().getPlayerCoordinate(game.getPlayerById(e.getKey())))) {
+                    client.put(e.getKey(), home ? c : c.transform());
+                    moved = true;
+                }
+            }
+            if (moved) {
+                out.add(new Candidate("endSetup", "end " + turnMode.getName() + " (client squares)", new ClientCommandEndTurn(turnMode, client), home));
+            }
             if (turnMode == TurnMode.SETUP && placed > 1) {
                 com.fumbbl.ffb.TeamSetup setup = new com.fumbbl.ffb.TeamSetup();
                 setup.setTeamId(team.getId());
@@ -3530,6 +3546,33 @@ final class ReplayFollow {
      * later comparison (1966060 file 72-73, carried for hundreds of decisions). A complete round
      * trip in the carry cancels.
      */
+    /**
+     * The newest replays ask the defender about Dodge on every Stumble (a client setting,
+     * defaultValueKey "dodgeBlockAlways"); Java asks only for a chain push, a sideline push or a
+     * push over the half (mixed StepBlockDodge.findDodgeChoice :103-143) and otherwise uses Dodge
+     * when the defender has tackle zones (AbstractDodgingBehaviour :43-55). When the coach chose
+     * to use it the outcome is the same: the replay's syncs then hold exactly one Dodge dialog
+     * round trip more (1966130 file 88-90). A coach who declined still differs: the skillUse
+     * report's "used" does not match.
+     */
+    static boolean onlyDodgeDialogRoundTrip(Map<String, Integer> balance) {
+        Map<String, Integer> extra = new HashMap<>();
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            if (e.getValue() > 0) {
+                return false;
+            }
+            if (e.getValue() < 0) {
+                extra.put(e.getKey(), -e.getValue());
+            }
+        }
+        if (extra.size() != 4 || extra.values().stream().anyMatch(n -> n != 1)
+            || !extra.containsKey(DIALOG_CLOSE) || !extra.containsKey(WAITING_ON) || !extra.containsKey(WAITING_OFF)) {
+            return false;
+        }
+        return extra.keySet().stream().anyMatch(item -> item.startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")
+            && item.contains("\"dialogId\":\"skillUse\"") && item.contains("\"skill\":\"Dodge\""));
+    }
+
     static void cancelDialogRoundTrip(Map<String, Integer> carry) {
         for (String item : new ArrayList<>(carry.keySet())) {
             if (!item.startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")
