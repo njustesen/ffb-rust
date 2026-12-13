@@ -112,6 +112,10 @@ def main():
     ap.add_argument('--find-max-from', type=int, default=1966013)
     ap.add_argument('--delay', type=float, default=10.0)
     ap.add_argument('--start-id', type=int)
+    # U3.1: one ruleset only (the downloader's filter; others answer exit 2 and are skipped) and a
+    # stop after that many kept replays.
+    ap.add_argument('--rules', default='ALL')
+    ap.add_argument('--max-kept', type=int, default=0)
     a = ap.parse_args()
     if a.delay < 10:
         sys.exit('refusing: the delay between fumbbl.com contacts must be >= 10 s')
@@ -137,7 +141,10 @@ def main():
                 rid -= 1
                 continue
             path = os.path.join(a.out, '%d.ffbr' % rid)
-            code, meta = call([str(rid), path, '--rules', 'ALL'], a.delay, 600)
+            if a.max_kept and kept >= a.max_kept:
+                log('kept', kept, '= --max-kept')
+                break
+            code, meta = call([str(rid), path, '--rules', a.rules], a.delay, 600)
             if code == 0 and meta and os.path.exists(path):
                 missing = 0
                 if not is_complete(path):
@@ -155,7 +162,7 @@ def main():
             else:
                 missing += 1
                 missing_total += 1
-                why = {4: 'replay unavailable', 7: 'replay empty (game never played)'}.get(code, 'no replay')
+                why = {2: 'other ruleset', 4: 'replay unavailable', 7: 'replay empty (game never played)'}.get(code, 'no replay')
                 log('id', rid, '%s (exit %d), %d in a row' % (why, code, missing))
             rid -= 1
         log('end of window reached')
