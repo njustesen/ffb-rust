@@ -1357,7 +1357,6 @@ impl DriverGameState {
         new.jumping = old.jumping;
         new.defender_id = old.defender_id.clone();
         new.took_square = old.took_square;
-        new.turn_started_before_stand_up = old.turn_started_before_stand_up;
         new.has_acted = old.has_acted;
         new.blitz_blocked = old.blitz_blocked;
         new.temporary_claws = old.temporary_claws;

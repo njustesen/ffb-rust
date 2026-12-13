@@ -16,13 +16,6 @@ pub struct ActingPlayer {
     /// Rust-only bridge flag (no Java field): true once this activation POPPED a move square.
     /// Java gets the same fact from step ORDER — its phase-2 deselect runs before JumpUp/StandUp.
     pub took_square: bool,
-    /// Rust-only bridge field (no Java field): `TurnData.turnStarted` as it was when this
-    /// activation's StepStandUp first ran. The folded flow runs StandUp before the move prompt;
-    /// Java runs it only once the client's first concrete command dispatches, so a MOVE
-    /// deselected before any square never sets turnStarted there (see StepInitMoving's
-    /// EndPlayerAction arm).
-    #[serde(default)]
-    pub turn_started_before_stand_up: Option<bool>,
     /// Java: ActingPlayer.fOldPlayerState — the player's PlayerState captured at the moment of
     /// activation (UtilActingPlayer.changeActingPlayer), STICKY (set once per activation, reset on
     /// player change). TakeRootBehaviour reads `getOldPlayerState().getBase() == STANDING` to decide
@@ -168,7 +161,6 @@ impl ActingPlayer {
             self.has_acted = false;
             self.standing_up = false;
             self.took_square = false;
-            self.turn_started_before_stand_up = None;
             // Java UtilActingPlayer.changeActingPlayer resets oldPlayerState on a genuine player
             // change; change_player_action re-captures it (sticky) right after this.
             self.old_player_state = None;

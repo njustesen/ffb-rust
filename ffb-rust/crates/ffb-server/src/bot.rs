@@ -222,13 +222,15 @@ fn record_on_tape(gs: &mut crate::game_state::GameState, side: TeamSide, action:
     false
 }
 
-/// A folded activation sent as the declaration alone. The engine runs the declared action's
-/// dispatch at once (a prone mover stands up before its move prompt), the Java client's
-/// declaration only parks the player until the next command: the state between the two is not
-/// comparable, so the decision after it is recorded unchecked (its own state is compared at the
-/// decision after that, and every later one).
+/// A folded activation sent as the declaration alone. Except for a plain MOVE, which parks in
+/// StepInitSelecting as Java's does (StepInitSelecting :131-138, :466-485), the engine runs the
+/// declared action's dispatch at once, while the Java client's declaration only parks the player
+/// until the next command: the state between the two is not comparable, so the decision after
+/// it is recorded unchecked (its own state is compared at the decision after that).
 pub fn declaration_alone(action: &Action, cmds: &[serde_json::Value]) -> bool {
-    matches!(action, Action::ActivatePlayer { .. }) && cmds.len() == 1
+    matches!(action, Action::ActivatePlayer { player_action, .. }
+        if *player_action != ffb_engine::action::PlayerActionChoice::Move)
+        && cmds.len() == 1
 }
 
 /// `FFB_BOT`, parsed.
@@ -439,9 +441,13 @@ mod tests {
     fn a_bare_declaration_is_recognised() {
         let decl = serde_json::json!({"netCommandId": "clientActingPlayer"});
         let act = Action::ActivatePlayer { player_id: "p".into(),
-            player_action: ffb_engine::action::PlayerActionChoice::Move, block_defender_id: None };
+            player_action: ffb_engine::action::PlayerActionChoice::PassMove, block_defender_id: None };
         assert!(declaration_alone(&act, std::slice::from_ref(&decl)));
         assert!(!declaration_alone(&act, &[decl.clone(), decl.clone()]));
+        // a plain MOVE parks like Java's, so the decision after it is compared
+        let mv = Action::ActivatePlayer { player_id: "p".into(),
+            player_action: ffb_engine::action::PlayerActionChoice::Move, block_defender_id: None };
+        assert!(!declaration_alone(&mv, std::slice::from_ref(&decl)));
         assert!(!declaration_alone(&Action::EndTurn, std::slice::from_ref(&decl)));
     }
 
