@@ -3847,7 +3847,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       sequence's StepStandUp marks the turn started for any player. `gui_declaration` decoded
       them to the agents' folded ActivatePlayer, which never reached StepStandUp; they now decode
       to DeclarePlayer like the other GUI declarations. Test
-      `a_gui_acting_player_parks_while_init_selecting_waits` (red without the fix).
+      `a_gui_acting_player_parks_while_init_selecting_waits` (red without the fix). Rust over
+      all 791 tapes 791/791 (5beac752e). follow40 35/40, tapes 80/80.
+    - **Classifier: two more K1 forms.** A stop AT the FOUL_APPEARANCE step (Java rolled it on
+      the blitz move, the replay at the block, and the follower took the block as a partial:
+      1965029, 1964573, 1965670 traced) was filed as "carried from: setup". And 3 hidden
+      block-dice stops at a pushback (StepBlockRoll:92, the Frenzy second block) are all a
+      Frenzy blocker against a Foul Appearance defender (1963721, 1964385, 1965984); the replay
+      rolls Foul Appearance again before the second block (1963721 file 135, 147). Filed K1?.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
