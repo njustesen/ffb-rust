@@ -59,6 +59,14 @@ impl Step for StepHypnoticGaze {
             Action::UseReRoll { use_reroll: false } => {
                 self.re_roll_source = None;
             }
+            // Java :89-95: CLIENT_USE_SKILL (unhandled by AbstractStepWithReRoll) sets the
+            // re-rolled action and, when used, the source the skill registers for it
+            // (Mesmerising Dance; FUMBBL tape 1965016 cmd 135). Java's source is null until
+            // then (askForReRollIfAvailable sets none); Rust holds "TRR" from the ask.
+            Action::UseSkill { skill_id, use_skill } => {
+                self.re_rolled_action = Some("HYPNOTIC_GAZE".into());
+                self.re_roll_source = if *use_skill { crate::step::abstract_step_with_re_roll::skill_reroll_source(*skill_id, game.rules, "HYPNOTIC_GAZE") } else { None };
+            }
             _ => {}
         }
         self.execute_step(game, rng)
@@ -249,6 +257,40 @@ mod tests {
             assert_eq!(StepHypnoticGaze::minimum_roll_and_modifiers(&game, Some("vamp")), expected,
                 "{rules:?} with {opponents} adjacent opponents");
         }
+    }
+
+    /// Java bb2025 StepHypnoticGaze :89-95: the re-roll dialog answered with CLIENT_USE_SKILL
+    /// Mesmerising Dance re-rolls the gaze with the skill's source (MesmerisingDance registers
+    /// HYPNOTIC_GAZE -> MESMERISING_DANCE), not the team re-roll the offer raised (FUMBBL tape
+    /// 1965016 cmd 135: Rust spent a team re-roll and one die more).
+    #[test]
+    fn mesmerising_dance_re_rolls_the_gaze_without_a_team_re_roll() {
+        let mut game = make_game();
+        game.home_playing = true;
+        let mut attacker = Player::default();
+        attacker.id = "eldril".into();
+        attacker.starting_skills.push(SkillWithValue::new(SkillId::HypnoticGaze));
+        attacker.starting_skills.push(SkillWithValue::new(SkillId::MesmerisingDance));
+        game.team_home.players.push(attacker);
+        game.field_model.set_player_coordinate("eldril", FieldCoordinate::new(5, 5));
+        let mut defender = Player::default();
+        defender.id = "victim".into();
+        game.team_away.players.push(defender);
+        game.field_model.set_player_coordinate("victim", FieldCoordinate::new(6, 5));
+        game.field_model.set_player_state("victim", ffb_model::enums::PlayerState::new(ffb_model::enums::PS_STANDING));
+        game.acting_player.player_id = Some("eldril".into());
+        game.acting_player.player_action = Some(PlayerAction::Gaze);
+        game.defender_id = Some("victim".into());
+        game.turn_data_home.rerolls = 1;
+        // The failed gaze raised the re-roll offer.
+        let mut step = StepHypnoticGaze::new("end".into());
+        step.re_rolled_action = Some("HYPNOTIC_GAZE".into());
+        step.re_roll_source = Some("TRR".into());
+        let mut rng = GameRng::new(0);
+        step.handle_command(&Action::UseSkill { skill_id: SkillId::MesmerisingDance, use_skill: true }, &mut game, &mut rng);
+        assert_eq!(game.turn_data_home.rerolls, 1, "no team re-roll spent");
+        assert!(game.player("eldril").unwrap().used_skills.contains(&SkillId::MesmerisingDance)
+            || game.acting_player.used_skills.contains(&SkillId::MesmerisingDance), "the skill is used");
     }
 
     #[test]

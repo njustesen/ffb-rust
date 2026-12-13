@@ -3792,6 +3792,21 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     - **K15 (new known limit): Trickster pick-up.** Java bb2025 StepTrickster :209-212 asks the
       pick-up choice when the defender is put on the bouncing ball; the replay server rolls the
       pick-up without asking (1963825 syncs 586-588). All 4 TRICKSTER stops.
+    - **791 re-follow 12-13 03:05 (harness at e2eaf3420): 144 to the whistle (was 112), 647
+      stops; tapes 791/791 OK on Java AND Rust.** Named: K1 199 (+75 carried, +4), K3 42, K8 33,
+      K5 30, K2 33, K7 22, K14 15, K12 10, K13 5, K4 4, K15 4.
+    - **Setup onto an occupied square (5 SETUP stops, all to the whistle).** UtilServerSetup
+      .setupPlayer :135-141 moves nothing and re-sends the dropped player's position, then the
+      occupant's; the follower offers "setup <first> onto <second's square>" when the replay's
+      next sync re-sends two (1964833 sync 20). Java tapes 5/5; Rust 4/5, 1965016 below.
+    - **Engine fix, Mesmerising Dance (1965016 cmd 135).** Rust StepHypnoticGaze (bb2025 and
+      bb2020) ignored CLIENT_USE_SKILL; Java (bb2025 :89-95, bb2020 :90-96) sets the re-rolled
+      action and the skill's registered source. Rust spent the "TRR" it records at the ask
+      (one die more). New `skill_reroll_source` (Skill.getRerollSource); test
+      `mesmerising_dance_re_rolls_the_gaze_without_a_team_re_roll` (red without the fix).
+    - **Open: 4 "hidden die rollInjury" stops** (1964844, 1965039, 1963784, 1963870): Java asks
+      an injury die after the armour dice the replay's CAS/EVERYTHING_BUT_CAS pair shows; the
+      follower serves only the armour dice. Not yet localised.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

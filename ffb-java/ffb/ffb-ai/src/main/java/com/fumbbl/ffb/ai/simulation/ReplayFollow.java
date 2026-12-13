@@ -1992,12 +1992,22 @@ final class ReplayFollow {
                 out.add(new Candidate("setupPlayer", "setup " + playerId + " " + c + " (carried)",
                     new ClientCommandSetupPlayer(playerId, home ? c : c.transform()), home));
             }
+            List<ModelChange> resent = new ArrayList<>();
             for (ModelChange change : next.getModelChanges().getChanges()) {
                 if (change.getChangeId() == ModelChangeId.FIELD_MODEL_SET_PLAYER_COORDINATE) {
                     FieldCoordinate c = (FieldCoordinate) change.getValue();
                     out.add(new Candidate("setupPlayer", "setup " + change.getKey() + " " + c,
                         new ClientCommandSetupPlayer(change.getKey(), home ? c : c.transform()), home));
+                    resent.add(change);
                 }
+            }
+            // A player dropped on an occupied square: UtilServerSetup.setupPlayer :135-141 moves
+            // nothing and re-sends the dropped player's position, then the occupant's (1964833
+            // sync 20). The command named the occupant's square.
+            if (resent.size() == 2) {
+                FieldCoordinate occupied = (FieldCoordinate) resent.get(1).getValue();
+                out.add(new Candidate("setupPlayer", "setup " + resent.get(0).getKey() + " onto occupied " + occupied,
+                    new ClientCommandSetupPlayer(resent.get(0).getKey(), home ? occupied : occupied.transform()), home));
             }
             // The team's squares once the replay's next sync is applied: the saved setup a
             // CLIENT_TEAM_SETUP_LOAD loaded (all players placed in one sync).

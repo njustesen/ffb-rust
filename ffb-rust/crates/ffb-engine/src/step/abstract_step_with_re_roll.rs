@@ -144,6 +144,16 @@ fn find_skill_reroll_source_in(
         })
 }
 
+/// Java `Skill.getRerollSource(ReRolledAction)` (Skill :306-311): the source the edition's skill
+/// class registers for the action, or none. Named as [`find_skill_reroll_source`] names it (the
+/// SkillId), which `use_reroll` spends as a skill re-roll.
+pub fn skill_reroll_source(skill_id: ffb_model::enums::SkillId, rules: ffb_model::enums::Rules,
+                           rerolled_action: &str) -> Option<String> {
+    skill_id.reroll_sources_for(rules).iter()
+        .any(|(action, _)| *action == rerolled_action)
+        .then(|| format!("{:?}", skill_id))
+}
+
 /// Java: `UtilCards.getRerollSource(Player, ReRolledAction)`.
 ///
 /// The sibling of [`find_skill_reroll_source`], and deliberately NOT the same function. Java has

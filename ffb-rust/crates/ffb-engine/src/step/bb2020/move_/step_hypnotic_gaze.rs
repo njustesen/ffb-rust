@@ -62,6 +62,15 @@ impl Step for StepHypnoticGaze {
             Action::UseReRoll { use_reroll: false } => {
                 self.re_roll_source = None;
             }
+            // Java bb2020 :90-96: CLIENT_USE_SKILL sets the re-rolled action and, when used, the
+            // source the skill registers for it; Rust holds "TRR" from the ask where Java's
+            // source is still null.
+            Action::UseSkill { skill_id, use_skill } => {
+                self.re_rolled_action = Some("HYPNOTIC_GAZE".into());
+                self.re_roll_source = if *use_skill {
+                    crate::step::abstract_step_with_re_roll::skill_reroll_source(*skill_id, game.rules, "HYPNOTIC_GAZE")
+                } else { None };
+            }
             _ => {}
         }
         self.execute_step(game, rng)
