@@ -3780,6 +3780,18 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       (c) Players a pregame serverAddPlayer brings (stars, mercenaries) came with the
       end-of-game used-skill marks (file 7: The Ballista used, first used at sync 415); reset
       as the start teams are. 1965043 follows to the whistle (was 129); tapes OK on both.
+    - **Engine fix, Maximum Carnage (1965394, the one Rust tape of the 12-13 791 re-follow that
+      diverged, before command 797).** Rust StepEndBlocking (bb2025 and bb2020) offered the
+      second chainsaw attack on `has_skill_property`; Java (both StepEndBlocking :428) needs
+      `UtilCards.hasUnusedSkillWithProperty(canPerformSecondChainsawAttack)`, and
+      StepBlockChainsaw :130 marks it used on the second attack, so Rust went on to a third.
+      Test `maximum_carnage_needs_the_skill_unused` (red without the fix); workspace green;
+      smoke 15/15; the 1965394 tape replays to the end on Rust (924 commands).
+      The 12-13 791 re-follow (before this and the Ballista commit): 112 to the whistle,
+      679 stops, Java tapes all OK, Rust 714/715 (this one).
+    - **K15 (new known limit): Trickster pick-up.** Java bb2025 StepTrickster :209-212 asks the
+      pick-up choice when the defender is put on the bouncing ball; the replay server rolls the
+      pick-up without asking (1963825 syncs 586-588). All 4 TRICKSTER stops.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

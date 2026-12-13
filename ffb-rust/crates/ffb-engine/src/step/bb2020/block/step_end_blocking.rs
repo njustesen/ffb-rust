@@ -823,7 +823,7 @@ impl StepEndBlocking {
         if self.using_chainsaw
             && attacker_id.as_deref()
                 .and_then(|id| game.player(id))
-                .map(|p| p.has_skill_property(NamedProperties::CAN_PERFORM_SECOND_CHAINSAW_ATTACK))
+                .map(|p| UtilCards::has_unused_skill_with_property(p, NamedProperties::CAN_PERFORM_SECOND_CHAINSAW_ATTACK))
                 .unwrap_or(false)
             && attacker_state.has_tacklezones()
             && has_valid_other_opponent

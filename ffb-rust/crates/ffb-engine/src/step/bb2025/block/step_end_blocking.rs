@@ -817,7 +817,7 @@ impl StepEndBlocking {
         if self.using_chainsaw
             && attacker_id.as_deref()
                 .and_then(|id| game.player(id))
-                .map(|p| p.has_skill_property(NamedProperties::CAN_PERFORM_SECOND_CHAINSAW_ATTACK))
+                .map(|p| UtilCards::has_unused_skill_with_property(p, NamedProperties::CAN_PERFORM_SECOND_CHAINSAW_ATTACK))
                 .unwrap_or(false)
             && attacker_state.has_tacklezones()
             && has_valid_other_opponent
@@ -1128,6 +1128,54 @@ mod tests {
         remove_player_block_states(&mut game, None);
         let new_state = game.field_model.player_state("p_blocker").unwrap();
         assert_eq!(new_state.base(), PS_STANDING);
+    }
+
+    /// A chainsaw block with two opponents adjacent; `carnage_used` marks Maximum Carnage used.
+    fn chainsaw_block_game(carnage_used: bool) -> Game {
+        use ffb_mechanics::skills::SkillId;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.home_playing = true;
+        add_player_to_home(&mut game, "att");
+        {
+            let p = game.team_home.player_mut("att").unwrap();
+            p.extra_skills.push(SkillWithValue { skill_id: SkillId::Chainsaw, value: None });
+            p.extra_skills.push(SkillWithValue { skill_id: SkillId::MaximumCarnage, value: None });
+            if carnage_used { p.used_skills.insert(SkillId::MaximumCarnage); }
+        }
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+        for (id, y) in [("d1", 5), ("d2", 6)] {
+            add_player_to_home(&mut game, id);
+            let p = game.team_home.players.pop().unwrap();
+            game.team_away.players.push(p);
+            game.field_model.set_player_coordinate(id, FieldCoordinate::new(6, y));
+            game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+        }
+        game.acting_player.player_id = Some("att".into());
+        game.acting_player.player_action = Some(PlayerAction::Chainsaw);
+        game.defender_id = Some("d1".into());
+        game
+    }
+
+    /// Java bb2025 StepEndBlocking :428: the second chainsaw attack needs an UNUSED
+    /// canPerformSecondChainsawAttack skill (UtilCards.hasUnusedSkillWithProperty); StepBlockChainsaw
+    /// :130 marks it used on the second attack, so a third is never offered (FUMBBL 1965394).
+    #[test]
+    fn maximum_carnage_needs_the_skill_unused() {
+        let mut step = StepEndBlocking::new();
+        step.using_chainsaw = true;
+        let mut game = chainsaw_block_game(false);
+        step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::MaximumCarnage), "unused: second attack");
+
+        let mut step = StepEndBlocking::new();
+        step.using_chainsaw = true;
+        let mut game = chainsaw_block_game(true);
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Chainsaw), "used: no third attack");
+        assert_eq!(out.pushes[0].last().unwrap().step_id, StepId::EndFeeding);
     }
 
     #[test]
