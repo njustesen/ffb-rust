@@ -116,7 +116,8 @@ To refresh: `python scripts/download_rules.py`
 - **Replay parity tests** (the 2,224 FUMBBL replays, `scripts/replay_parity_check.py`) are the
   third tool; they run at the same milestones.
 - **Never** start a seed sweep, a full suite or a cert chain to look for work. The suites run
-  at milestones, and the user decides when.
+  at milestones; Claude decides when, using its judgement on what makes sense at the time
+  (user, 2026-12-13), inside the compute windows.
 - Progress is backlog items closed, not games played.
 
 Unit tests are colocated with implementations (`#[cfg(test)]` modules). After translating each file, run:

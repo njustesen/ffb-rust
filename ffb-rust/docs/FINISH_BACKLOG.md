@@ -30,6 +30,12 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Rule change 2026-12-13 (user):** suites, replay runs, cert chains, R8.1 and R9.1 no longer
+need the user's go: "Remove that rule and use your own judgement, considering what makes sense
+at the time". Still: inside the compute windows, fixed sizes, no seed sweeps, never to look for
+work. R8.1's two-window GUI game is played by the user. Older "when the user says go" lines
+below are history.
+
 **Update 2026-12-13 ~15:00 (R6.1g, follower reach):** the step-overs of today (K1 both sides,
 K2, K7, K8; R6.1g notes) and the Rust StepPushback fix took the 791 from 165 to **425 to the
 whistle** (062730aa6), tapes 1,582/1,582 OK on every full run. 362 stops left
@@ -4106,7 +4112,9 @@ traced to the Java method, line by line.
 
 ## R8 — Final certification
 
-- [ ] **R8.1** When the user says go, on one frozen exe + jar and at the user's sizes: mirror
+- [ ] **R8.1** When I judge the port ready (user, 2026-12-13: "use your own judgement, considering
+  what makes sense at the time"; the user's go is no longer needed), inside a compute window, on
+  one frozen exe + jar and at the fixed sizes: mirror
   330 x 2, cross 4,012 x 2, star 4,012 x 2, skill squads x 10, the options suite, the view
   suites (mirror x 2, cross and star x 1), the 2,224 replays at model and rules level,
   `gui_check` all scenarios, all on the R2 verdict. Census: every zero Java-proved. Tracker: 0 ○, 0 ~, 0 dead twin outside the
@@ -4116,7 +4124,8 @@ traced to the Java method, line by line.
 ## R9 — BC-model parity matches (user, 2026-12-05)
 
 - [ ] **R9.1 A new parity set driven by the BC model.** Not an option on the existing suites:
-  its own set, more expensive and run occasionally (a milestone run the user starts, like the
+  its own set, more expensive and run occasionally (a milestone run I start when it makes sense,
+  user 2026-12-13, like the
   other suites). Each game: two teams sampled from the FUMBBL replays (the home and away team need
   not come from the same replay), always BB2025 rules, both sides played by the behaviour-cloning
   model (`ffb-parity` `model_agent.rs` / the game BC network). The model plays **probabilistically**
@@ -4127,7 +4136,7 @@ traced to the Java method, line by line.
   one: parity, reports, events, stack. **Size: 1,000 games.** Parts: (a) team sampling from the
   replay corpus into team specs both engines load; (b) seeded sampling in the model agent on both
   sides; (c) a worker / `gate.py` mode and a tally line in `cert_tally.py`; (d) a first small
-  run to shake out reds, then the 1,000 when the user says go.
+  run to shake out reds, then the 1,000 when that run is clean.
 
 ---
 

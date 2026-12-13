@@ -65,7 +65,7 @@ and the sksweep call in `scripts/cert_chain.ps1`. A new suite (for example the p
 |---|---|---|---|
 | smoke | 3 match-ups, one per edition, 5 seeds each (15 games), plus the one or two match-ups that exercise the change | after each backlog item, before the push | the developer |
 | re-check | the one match-up a suite showed red, 2 to 5 seeds | after its fix | the developer |
-| suites | the four game suites at the sizes above (views only while GUI work is active) | at a milestone: a baseline, the end of a backlog group, the final certification | **the user** |
+| suites | the four game suites at the sizes above (views only while GUI work is active) | at a milestone: a baseline, the end of a backlog group, the final certification | the developer (user, 2026-12-13: "use your own judgement, considering what makes sense at the time"), inside the compute windows |
 
 ### What is not done
 
@@ -141,7 +141,8 @@ between requests) are run through both engines and compared: `scripts/replay_par
 coaches, so they reach what the agents of the match suites never play.
 
 - They are part of the test strategy, beside the unit tests and the match suites.
-- They run at the same milestones as the suites, when the user says so, and after a change to
+- They run at the same milestones as the suites, when the developer judges a milestone reached
+  (user, 2026-12-13), and after a change to
   the replay path itself. The corpus is fixed; do not add replays to look for work.
 - A replay that differs is handled like a red parity match: read the Java class, write the
   Rust unit test, fix Rust, re-check that replay.
