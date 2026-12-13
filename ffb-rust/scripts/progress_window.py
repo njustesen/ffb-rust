@@ -163,6 +163,14 @@ def read_follow(path):
 WHISTLE_HISTORY = Path("D:/ffb_scratch/whistle_history.json")
 DECISIONS_HISTORY = Path("D:/ffb_scratch/decisions_history.json")
 
+# The full BB2025 set (R6.1g): the 791 replays that had not reached the final whistle on 12-12
+# (the other 1,241 of the 2,032 followed did). The plots show this set: a fix anywhere in it
+# moves them, where the 40 above only move when a fix lands in one of those 40 (user, 12-13).
+FULL_LOG = Path("D:/ffb_scratch/stops25.log")
+FULL_SET = 791
+WHISTLE_FULL_HISTORY = Path("D:/ffb_scratch/whistle791_history.json")
+DECISIONS_FULL_HISTORY = Path("D:/ffb_scratch/decisions791_history.json")
+
 
 def read_history(path, base, base_mtime, value):
     """[(epoch seconds, value)] of every green re-follow, from a JSON list of ["Y-m-d H:M", v].
@@ -311,10 +319,21 @@ def main():
                                            lambda b: sum(1 for v in b.values() if v[2]))
             data["decisions"] = read_history(DECISIONS_HISTORY, data["base"], file_mtime(FOLLOW_BASE),
                                         lambda b: sum(v[0] for v in b.values()))
+            # the full set: a finished run (all 791 lines) adds a point; a run in progress is the
+            # hollow dot
+            full = read_follow(FULL_LOG)
+            full_done = len(full) >= FULL_SET
+            data["full"] = full
+            data["full_running"] = not full_done and now - file_mtime(FULL_LOG) < 900
+            data["whistle_full"] = read_history(WHISTLE_FULL_HISTORY, full if full_done else None,
+                                                file_mtime(FULL_LOG), lambda b: sum(1 for v in b.values() if v[2]))
+            data["decisions_full"] = read_history(DECISIONS_FULL_HISTORY, full if full_done else None,
+                                                  file_mtime(FULL_LOG), lambda b: sum(v[0] for v in b.values()))
             data["work"] = read_work_periods()
-            if data["whistle"] and now - data.get("work_at", 0) > 600 and not PNG_OUT:
+            first = min([p[0] for k in ("whistle_full", "decisions_full") for p in data[k]], default=0)
+            if first and now - data.get("work_at", 0) > 600 and not PNG_OUT:
                 data["work_at"] = now
-                refresh_work_periods(data["whistle"][0][0])
+                refresh_work_periods(first)
             data["follow"] = read_follow(FOLLOW_LOG)
             data["tapes"] = read_tapes()
             data["follow_mtime"] = max(file_mtime(FOLLOW_LOG), file_mtime(TAPES_LOG))
@@ -544,7 +563,7 @@ def main():
         ly = top + ph + 12
         lh = max(60, H - ly - 16)
         bw3 = (W - 80) // 3
-        hist = [p for k in ("whistle", "decisions") for p in data.get(k, [])]
+        hist = [p for k in ("whistle_full", "decisions_full") for p in data.get(k, [])]
         t0 = min((p[0] for p in hist), default=now - 3600)
 
         def rate(pts):
@@ -556,14 +575,12 @@ def main():
             den = sum((t - mt) ** 2 for t, _ in pts)
             return sum((t - mt) * (v - mv) for t, v in pts) / den if den else 0.0
 
-        # projection: from the last green point at the fitted rate until all 40 reach the whistle
-        # (capped at 5 days out); the decisions target is 40 x a finished replay's mean decisions
-        wpts, dpts = data.get("whistle", []), data.get("decisions", [])
-        done = [v[0] for v in data.get("base", {}).values() if v[2]]
-        d_target = int(REPLAYS * sum(done) / len(done)) if done else 0
-        t_proj = None
-        if wpts and rate(wpts) > 0 and wpts[-1][1] < REPLAYS:
-            t_proj = min(wpts[-1][0] + (REPLAYS - wpts[-1][1]) / rate(wpts), wpts[-1][0] + 5 * 86400)
+        # the plots show the full set; the decisions target is 791 x a finished replay's mean
+        # decisions in the last full run
+        wpts, dpts = data.get("whistle_full", []), data.get("decisions_full", [])
+        full = data.get("full", {})
+        done = [v[0] for v in full.values() if v[2]]
+        d_target = int(FULL_SET * sum(done) / len(done)) if done else 0
         # the axis runs 40 % past now; the projection is drawn to its edge and its label says
         # where it ends (value and time), so the history keeps its room
         t1 = max(now, max((p[0] for p in hist), default=now)) + 0.4 * max(3600, now - t0)
@@ -575,10 +592,10 @@ def main():
                 pygame.draw.line(screen, colour, (ax + (bx - ax) * i / n, ay + (by - ay) * i / n),
                                  (ax + (bx - ax) * (i + 1) / n, ay + (by - ay) * (i + 1) / n), 2)
 
-        # the run in progress (follow40.log), shown as a hollow dot at now until it is saved green
-        live = data.get("follow", {})
-        live_whistle = sum(1 for v in live.values() if v[2]) if live else None
-        live_dec = sum(v[0] for v in live.values()) if live else None
+        # the full run in progress (stops25.log), a hollow dot at now: the counts so far
+        running_full = data.get("full_running", False)
+        live_whistle = sum(1 for v in full.values() if v[2]) if running_full else None
+        live_dec = sum(v[0] for v in full.values()) if running_full else None
 
         def plot(px0, title, pts, ymax, ticks, tick_label, dot_label, target=None, pending=None):
             """One series as a step line (the value holds until the next green re-follow), the
@@ -645,25 +662,30 @@ def main():
             for t, v in pts:
                 pygame.draw.circle(screen, PANEL, (px(t), py(v)), 6)
                 pygame.draw.circle(screen, GREEN, (px(t), py(v)), 4)
-            if pending is not None and pending != pts[-1][1]:
+            if pending is not None and running_full:
+                # a run in progress counts only the replays followed so far: as text, never as a
+                # dot (a partial count drawn on the axis reads as a drop)
+                lab = small.render(f"running: {len(full)}/{FULL_SET} done, {dot_label(pending)} so far", True, TEXT)
+                screen.blit(lab, (gx + gw - lab.get_width(), gy + 34))
+            elif pending is not None and pending != pts[-1][1]:
                 # hollow: the last re-follow, not saved green -- still running, or finished with a
                 # tape diverged or a replay down (amber then)
-                colour = GREEN if refollowing else AMBER
+                colour = GREEN if running_full else AMBER
                 pygame.draw.circle(screen, PANEL, (px(now), py(pending)), 7)
                 pygame.draw.circle(screen, colour, (px(now), py(pending)), 5, width=2)
-                # under the step line at now: the line runs above it, the projection rises away
-                # finished but not green: the value alone, in amber; the note under the plots says why
-                lab = small.render(f"{dot_label(pending)} running" if refollowing else dot_label(pending),
-                                   True, TEXT if refollowing else AMBER)
+                # under the step line at now: the counts so far of the run in progress
+                n_done = len(full)
+                lab = small.render(f"{dot_label(pending)} so far ({n_done}/{FULL_SET} followed)" if running_full
+                                   else dot_label(pending), True, TEXT if running_full else AMBER)
                 yb = max(py(pending), py(pts[-1][1])) + 5
                 screen.blit(lab, (min(px(now) + 8, gx + gw - lab.get_width()), yb))
 
-        plot(20, f"Replays to the final whistle (of {REPLAYS})", data.get("whistle", []), REPLAYS,
-             (0, 10, 20, 30, 40), str, str, target=REPLAYS, pending=live_whistle)
+        plot(20, f"Replays to the final whistle (of {FULL_SET})", wpts, FULL_SET,
+             (0, 200, 400, 600, 800), str, str, target=FULL_SET, pending=live_whistle)
         top_dec = max([v for _, v in dpts] + [d_target, 1])
-        dmax = max(10000, -(-int(top_dec * 1.1) // 10000) * 10000)
-        plot(40 + bw3, "Decisions followed (green runs)", dpts, dmax, range(0, dmax + 1, 10000),
-             lambda v: f"{v // 1000}k" if v else "0", lambda v: f"{v / 1000:.1f}k", target=d_target or None,
+        dmax = max(100000, -(-int(top_dec * 1.1) // 100000) * 100000)
+        plot(40 + bw3, f"Decisions followed in the {FULL_SET}", dpts, dmax, range(0, dmax + 1, 200000),
+             lambda v: f"{v // 1000}k" if v else "0", lambda v: f"{v / 1000:.0f}k", target=d_target or None,
              pending=live_dec)
         # what "not counted" means, under the plots' row when a finished run was not saved
         if not refollowing and live and (tapes_bad or down):
