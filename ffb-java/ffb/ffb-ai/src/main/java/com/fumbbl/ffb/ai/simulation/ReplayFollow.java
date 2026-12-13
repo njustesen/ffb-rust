@@ -1557,7 +1557,13 @@ final class ReplayFollow {
             }
         } catch (RuntimeException e) {
             if (attempt.stop == null) {
-                attempt.stop = "exception " + e;
+                // the first frames name the throwing class (a debugging aid)
+                StringBuilder at = new StringBuilder();
+                StackTraceElement[] trace = e.getStackTrace();
+                for (int i = 0; i < Math.min(4, trace.length); i++) {
+                    at.append(i == 0 ? " at " : " < ").append(trace[i].getFileName()).append(':').append(trace[i].getLineNumber());
+                }
+                attempt.stop = "exception " + e + at;
             }
         } catch (Runaway | StackOverflowError e) {
             attempt.stop = "runaway: the step loop did not settle (" + e.getClass().getSimpleName() + ")";
@@ -1591,6 +1597,7 @@ final class ReplayFollow {
         copy.initFrom(gs.getGame().getRules(), json);
         copy.setStatus(GameStatus.ACTIVE);
         copySquareOrder(gs.getGame().getFieldModel(), copy.getGame().getFieldModel());
+        mutableChomps(copy.getGame().getFieldModel());
         UtilSkillBehaviours.registerBehaviours(copy.getGame(), server.getDebugLog());
         copyUnserialized(gs.getGame().getActingPlayer(), copy.getGame().getActingPlayer());
         // Steps leave fields out of their JSON too (StepGoForIt.toJsonValue :288-296 has no
@@ -1615,6 +1622,24 @@ final class ReplayFollow {
      * arrived last, and the copy counts assists, tackle zones and targets differently (1887699:
      * a 2-die block rolled 1 die on the copy). The original's per-square order is restored.
      */
+    /**
+     * JsonStringListMapOption.getFrom (:28) reads FieldModel.chomped back as Arrays.asList, a
+     * fixed-size list, so removeChomp (FieldModel :1001) on a copied game throws
+     * UnsupportedOperationException (1965762 follower sync 2215: a push away from a chomper).
+     * A live Java game never round-trips through JSON; the lists are made ArrayLists again.
+     */
+    @SuppressWarnings("unchecked")
+    private static void mutableChomps(com.fumbbl.ffb.model.FieldModel to) {
+        try {
+            java.lang.reflect.Field f = com.fumbbl.ffb.model.FieldModel.class.getDeclaredField("chomped");
+            f.setAccessible(true);
+            Map<String, List<String>> m = (Map<String, List<String>>) f.get(to);
+            m.replaceAll((k, v) -> v == null ? null : new java.util.ArrayList<>(v));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("FieldModel.chomped not reachable", e);
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static void copySquareOrder(com.fumbbl.ffb.model.FieldModel from, com.fumbbl.ffb.model.FieldModel to) {
         try {

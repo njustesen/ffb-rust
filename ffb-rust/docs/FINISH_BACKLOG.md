@@ -3862,6 +3862,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       (1965504 follower sync 142: timeoutEnforced, timeoutPossible false then true; 143 a
       deselect, 144 a new secureTheBall declaration; 1964838 sync 723-725, 1964985 171-178 the
       same). 3 stops.
+    - **Follower fix: a copied game's chomps.** The follower copies the GameState through JSON;
+      JsonStringListMapOption.getFrom (:28) reads FieldModel.chomped back as Arrays.asList, so
+      FieldModel.removeChomp (:1001) threw UnsupportedOperationException on the first push away
+      from a Monstrous Mouth chomper (1965762 follower sync 2215). `ReplayFollow.copy` now makes
+      the lists ArrayLists again. 1965762 goes from 967 decisions to the whistle (1,171); Java
+      and Rust tapes OK to the end. A follower exception stop now names its first 4 frames.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
