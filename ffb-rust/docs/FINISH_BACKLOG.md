@@ -3822,6 +3822,11 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       parameter and the sequence rolls Blood Lust / Bone Head / Really Stupid first, so a failed
       roll names no victim (1964002 sync 1631). The follower now offers the gaze / throw at each
       adjacent player the action can name.
+    - **K16 (new known limit): Weather Mage.** Java's StepWeatherMage replaces the weather
+      (GameState.replaceWeather :389-396) and the next turn end restores it (restoreWeather
+      :398-410: fieldModelSetWeather back to the old weather). The replay server keeps the mage's
+      weather until the next weather change (1965300: Very Sunny at file sync 446, kept to the
+      Weather Change kick-off at 2542; 1963849, 1965632 the same). 3 INIT_SELECTING stops.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
