@@ -3979,6 +3979,17 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       orthogonal ones come with a reRollProperties dialog for "Swoop Direction" (1964717 sync
       2484: West, roll 4), so the coach's re-roll answer decides the square. A step-over on
       "the rolled square is one of Java's four" moved none of the 16. K14 stays a named limit.
+    - **The tail by origin (12-13).** `D:/ffb_scratch/origin_follow.py` re-follows each carried
+      stop with no partial pick at its first partial decision (FFB_FOLLOW_NO_PARTIAL_AT), so it
+      stops where the carry began; classify_stops on that set names the origin. 67 carried
+      stops -> origins: K20 4, a lone carried dialog close 4, K17 (1965297: Getting Even for
+      star 1318335S2 after a foul), timeouts (gameSetTimeoutPossible) 6, the rest single.
+    - **Follower: K20 step-over and the carried dialog close (12-13).** (1) Only move squares
+      differ and they are the same squares added / removed on both sides (their roll targets
+      differ) -> taken (`onlyMoveSquareTargets`). (2) The only difference is one dialog close
+      that an earlier partial pick left in the carry -> taken (`onlyLateDialogClose`, only when
+      the close is the carry's: allowing any lone replay close set 1966087 and 1966071 back).
+      The 67: 11 further, 5 to the whistle, none back, tapes 134/134 OK.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

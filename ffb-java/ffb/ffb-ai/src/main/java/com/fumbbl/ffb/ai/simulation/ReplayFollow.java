@@ -354,8 +354,7 @@ final class ReplayFollow {
             this.used.addAll(from.used);
             this.carry.putAll(from.carry);
             this.carryFrom.putAll(from.carryFrom);
-            this.vomitMovedOn = from.vomitMovedOn;
-            this.savesSpent.addAll(from.savesSpent);
+            this.vomitMovedOn = from.vomitMovedOn;            this.savesSpent.addAll(from.savesSpent);
             this.invasionsSpent.addAll(from.invasionsSpent);
             this.mvpsSpent.addAll(from.mvpsSpent);
             this.snacksSpent.addAll(from.snacksSpent);
@@ -379,8 +378,7 @@ final class ReplayFollow {
          * on blitzMove with move squares the replay never had, so the coach's next command may
          * end the activation against the replay's own deactivation sync (onlyVomitDeactivation).
          */
-        boolean vomitMovedOn;
-        /** Replay syncs whose Pitch Invasion report has been inverted into dice. */
+        boolean vomitMovedOn;        /** Replay syncs whose Pitch Invasion report has been inverted into dice. */
         final java.util.Set<Integer> invasionsSpent = new java.util.HashSet<>();
         /** The stunned players of the Pitch Invasion being inverted, in report order. */
         final java.util.ArrayDeque<String> invasionIds = new java.util.ArrayDeque<>();
@@ -1055,7 +1053,9 @@ final class ReplayFollow {
                 int off = offWithNetMoveSquares(balance);
                 if (off == 0 || onlyDodgeDialogRoundTrip(balance) || !javaAskedSidestep && onlySidestepChoice(balance)
                     || onlyBreakTackleDodge(balance) || onlyVomitBlitzMovesOn(balance)
-                    || vomitMovedOn && onlyVomitDeactivation(balance)) {
+                    || vomitMovedOn && onlyVomitDeactivation(balance)
+                    || carry.getOrDefault(DIALOG_CLOSE, 0) > 0 && onlyLateDialogClose(balance)
+                    || onlyMoveSquareTargets(balance)) {
                     vomitMovedOn = off != 0 && onlyVomitBlitzMovesOn(balance);
                     r += m;
                     carry.clear();
@@ -3846,6 +3846,62 @@ final class ReplayFollow {
             }
         }
         return true;
+    }
+
+    /**
+     * The only difference is one dialog close an earlier partial pick left in the carry, which
+     * Java had already sent (1966055 sync 883-886: every replay dialog there closes in place).
+     * Taken only when the close is the carry's; both end with no dialog open.
+     */
+    static boolean onlyLateDialogClose(Map<String, Integer> balance) {
+        boolean close = false;
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            if (e.getValue() == 0) {
+                continue;
+            }
+            if (e.getValue() == -1 && e.getKey().equals(DIALOG_CLOSE) && !close) {
+                close = true;
+            } else {
+                return false;
+            }
+        }
+        return close;
+    }
+
+    /**
+     * K20: the newer server counts a possible Diving Tackle in a move square's minimumRollDodge;
+     * Java builds it from the dodge modifiers only (UtilServerPlayerMove :161-166) and offers
+     * Diving Tackle at the dodge (1966130 command 174: Java 4+, replay 6+). Move squares are the
+     * client's hints; taken when only their roll targets differ: the same squares added and
+     * removed on both sides.
+     */
+    static boolean onlyMoveSquareTargets(Map<String, Integer> balance) {
+        Map<String, Integer> squares = new HashMap<>();
+        boolean any = false;
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            int n = e.getValue();
+            if (n == 0) {
+                continue;
+            }
+            String kind;
+            if (item.startsWith("{\"modelChangeId\":\"fieldModelAddMoveSquare\"")) {
+                kind = "add";
+            } else if (item.startsWith("{\"modelChangeId\":\"fieldModelRemoveMoveSquare\"")) {
+                kind = "remove";
+            } else {
+                return false;
+            }
+            any = true;
+            squares.merge(kind + coordinateOf(item), n, Integer::sum);
+        }
+        return any && squares.values().stream().allMatch(v -> v == 0);
+    }
+
+    /** The "coordinate":[x,y] of an item, as text ("" when absent). */
+    private static String coordinateOf(String item) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"coordinate\":(\\[[-0-9]+,[-0-9]+\\])").matcher(item);
+        return m.find() ? m.group(1) : "";
     }
 
     /** The raw value of a top-level "name": field of a JSON item ("" when absent). */
