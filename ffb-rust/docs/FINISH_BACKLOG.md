@@ -4179,8 +4179,47 @@ traced to the Java method, line by line.
   - Harness fixes on the way: TapeReplay puts back the null bb2025 StepBuyInducements gold
     that `initFrom` reads as 0 (this skipped the second team's purchase). The block dice
     dialog's re-roll decline sends no command. An apothecary answer always names a type.
+  **Round 2 (2026-12-13): `bc2` 7/20 GREEN; the red that is left is one Rust-fold timing
+  difference.**
+  - *Prone Move-then-end:* a Rust fold bug, fixed the Java way. Java's fold
+    (ParityRunner `sendMoveAction` :5792-5803) deselects at phase 2. A MOVE declaration parks
+    in StepInitSelecting: it is not force-dispatched and not a stand-up (:131-138,
+    :466-485), so StepStandUp (:84 `setTurnStarted(true)`) never runs. Rust's fold had already
+    run StandUp. `restore_turn_started_on_phase2_deselect` (bb2025 and bb2020
+    StepInitMoving) puts `turnStarted` back. Test
+    `deselect_before_any_square_keeps_turn_started_as_before`. Gates: vampire, goblin, ogre,
+    khemri and undead mirrors in all three editions, 5 seeds each: 15/15 green
+    (D:/ffb_bcset/gate). s1177311 is now GREEN.
+  - Newly encoded:
+    - Throw/Kick Team-Mate (two commands);
+    - Hit and Run (CLIENT_FIELD_COORDINATE);
+    - Intercept yes/no;
+    - Pro / Brawler / single-die block re-rolls;
+    - UseInducement, and its decline (CLIENT_USE_INDUCEMENT with no type, not a confirm);
+    - wizard spell and its cancel;
+    - ApothecaryChoice (from the dialog);
+    - SelectSkill;
+    - KeywordSelection;
+    - Pile Driver (CLIENT_PILE_DRIVER);
+    - a player choice now sends the chosen player first (Java reads `getPlayerId()`).
+  - *bc2 (20 new seeds, 2 workers):* `7 GREEN, 13 RED: replay 5, unencoded 7, unfinished 1`.
+    - The 7 unencoded and 2 of the replay reds are encoded or fixed since; the repros of
+      s1182860, s1183851 and s1183902 now get past those points.
+    - Every replay red left has the same cause: **a negatrait roll at a bare Move
+      declaration**. The Rust fold dispatches a Move at once, so it rolls Bone Head, Really
+      Stupid or Take Root before the move prompt. Java (its fold, and the GUI) rolls it only
+      at the first CLIENT_MOVE. The model can decline the re-roll or end the action after
+      seeing that roll, and no Java client command sequence reaches that state.
+    - Seen in s1182603, s1182643, s1184952, s1182860@371, s1183851@218 and s1183902@912.
+      In each, Rust and Java agree with each other.
+    - The fix is an engine flow change: the fold has to park a MOVE until its first
+      square, as Java does. The suites' agents always move after a declaration, so they
+      never see this.
+  - *Unfinished:* s1182829 hung in the live game. A star's blitzMove was followed by EndTurn
+    in turn mode selectBlitzTarget. Not investigated.
   *Left before the 1,000:*
-  - the folded prone-Move-then-end red;
+  - the negatrait-at-declaration fold timing (engine flow change, vampire + negatrait gates);
+  - the selectBlitzTarget EndTurn hang;
   - encodings for TTM/KTM (two commands), HitAndRun and Intercept-decline;
   - a clean re-run of 20;
   - reports and events in the verdict.

@@ -387,6 +387,7 @@ impl Step for StepInitMoving {
                 {
                     game.acting_player.has_moved = false;
                 }
+                restore_turn_started_on_phase2_deselect(game);
                 // The same phase-2 deselect lands, in Java, in StepInitSelecting's
                 // CLIENT_ACTING_PLAYER(null) branch, which calls `getGameState().resetStalling()`
                 // on every path but the committed-target-selection confirm dialog. Without it a
@@ -666,6 +667,25 @@ impl StepInitMoving {
     }
 }
 
+/// The folded flow's MOVE deselected before any square: put `turnStarted` back to its value
+/// before this activation's StandUp. In Java the harness (ParityRunner `sendMoveAction`
+/// END_PLAYER_ACTION / empty path, :5792-5803) deselects at phase 2, while StepInitSelecting
+/// still waits: a MOVE declaration neither force-dispatches nor is a stand-up
+/// (bb2025 StepInitSelecting :131-138, :466-485; bb2020 the same), so StepStandUp
+/// (:84 `setTurnStarted(true)`) never runs and the deselect (:186-189, END_PLAYER_ACTION)
+/// leaves turnStarted as it was. Rust's fold has already run StandUp. Only MOVE: the other
+/// declarations reach steps that set turnStarted in Java too, or dispatch at once.
+pub fn restore_turn_started_on_phase2_deselect(game: &mut Game) {
+    let ap = &game.acting_player;
+    if ap.took_square || ap.has_blocked
+        || ap.player_action != Some(ffb_model::enums::PlayerAction::Move) {
+        return;
+    }
+    if let Some(before) = game.acting_player.turn_started_before_stand_up {
+        game.turn_data_mut().turn_started = before;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -929,6 +949,45 @@ mod tests {
         let mut step2 = StepInitMoving::new(String::new());
         let _ = step2.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
         assert!(game.acting_player.has_moved, "a stood-up player who took squares HAS acted");
+    }
+
+    /// R9.1 (bc1 s1177311, ParityRunner sendMoveAction :5792-5803 + StepInitSelecting :131-138,
+    /// :466-485): a MOVE deselected before any square never ran Java's StepStandUp (:84), so
+    /// turnStarted keeps its value; the fold's early StandUp mark is undone. A move that took
+    /// a square, or another action, keeps it.
+    #[test]
+    fn deselect_before_any_square_keeps_turn_started_as_before() {
+        use ffb_model::enums::PlayerAction;
+        let mut game = ffb_model::model::game::Game::new(
+            crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0),
+            ffb_model::enums::Rules::Bb2025,
+        );
+        game.acting_player.set_player("home_01".into(), PlayerAction::Move);
+        game.turn_data_mut().turn_started = false;
+        let mut stand_up = crate::step::bb2025::move_::step_stand_up::StepStandUp::new(String::new());
+        let _ = stand_up.start(&mut game, &mut GameRng::new(0));
+        assert!(game.turn_data().turn_started, "StandUp marks the turn started");
+        let mut step = StepInitMoving::new(String::new());
+        let _ = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert!(!game.turn_data().turn_started, "Java never ran StandUp: turnStarted stays false");
+
+        game.acting_player.set_player("home_02".into(), PlayerAction::Move);
+        game.turn_data_mut().turn_started = false;
+        let mut stand_up = crate::step::bb2025::move_::step_stand_up::StepStandUp::new(String::new());
+        let _ = stand_up.start(&mut game, &mut GameRng::new(0));
+        game.acting_player.took_square = true;
+        let mut step = StepInitMoving::new(String::new());
+        let _ = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert!(game.turn_data().turn_started, "a player who moved started the turn");
+
+        game.acting_player.set_player("home_03".into(), PlayerAction::FoulMove);
+        game.turn_data_mut().turn_started = false;
+        let mut stand_up = crate::step::bb2025::move_::step_stand_up::StepStandUp::new(String::new());
+        let _ = stand_up.start(&mut game, &mut GameRng::new(0));
+        let mut step = StepInitMoving::new(String::new());
+        let _ = step.handle_command(&Action::EndPlayerAction, &mut game, &mut GameRng::new(0));
+        assert!(game.turn_data().turn_started, "only MOVE is undone");
     }
 
     fn end_player_action_goes_to_label_with_end_player_action() {

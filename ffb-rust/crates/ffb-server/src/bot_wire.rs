@@ -118,8 +118,67 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
             }
             one(cmd)
         }
+        // ParityRunner USE_INDUCEMENT / WIZARD_SPELL: a decline is the dialog's own command with no
+        // inducement (sendUseInducement(null)) or no spell (StepWizard: null spell = cancel).
+        Action::Acknowledge if dialog["dialogId"] == "useInducement" =>
+            one(json!({"netCommandId": "clientUseInducement", "playerIds": []})),
+        Action::Acknowledge if dialog["dialogId"] == "wizardSpell" =>
+            one(json!({"netCommandId": "clientWizardSpell"})),
         Action::Acknowledge => one(json!({"netCommandId": "clientConfirm"})),
         Action::ArgueTheCall { player_ids } => one(json!({"netCommandId": "clientArgueTheCall", "playerIds": player_ids})),
+        // Java StepPrayer / StepWisdomOfTheWhiteDwarf CLIENT_SKILL_SELECTION (sent as
+        // clientPrayerSelection): the dialog's player and the skill's name.
+        Action::SelectSkill { skill_id } => {
+            let player = match prompt {
+                Some(AgentPrompt::SelectSkill { player_id, .. }) => json!(player_id),
+                _ => Value::Null,
+            };
+            one(json!({"netCommandId": "clientPrayerSelection", "playerId": player, "skill": skill_name(*skill_id)?}))
+        }
+        // Java CLIENT_KEYWORD_SELECTION (Getting Even): the player and the keyword names.
+        Action::KeywordSelection { player_id, keywords } => one(json!({
+            "netCommandId": "clientKeywordSelection", "playerId": player_id, "keywords": keywords})),
+        // Java CLIENT_USE_SINGLE_BLOCK_DIE_RE_ROLL: the source's name and the die.
+        Action::UseSingleBlockDieReRoll { re_roll_source, die_index } => one(json!({
+            "netCommandId": "clientUseSingleBlockDieReRoll", "reRollSource": re_roll_source, "blockDieIndex": die_index})),
+        // Java CLIENT_WIZARD_SPELL: the spell and the square in the coach's view (StepWizard
+        // un-mirrors it; the folded action is taken by the same arm).
+        Action::WizardSpell { spell, coord } => {
+            use ffb_engine::action::WizardSpellChoice as W;
+            let name = match spell { W::Lightning => "lightning", W::Fireball => "fireball", W::Zap => "zap" };
+            one(json!({"netCommandId": "clientWizardSpell", "wizardSpell": name, "targetCoordinate": coord.to_json_value()}))
+        }
+        // StepIntercept: the agents' yes/no takes the prompt's first candidate; the client's
+        // CLIENT_INTERCEPTOR_CHOICE names it, or null to decline.
+        Action::Intercept { attempt } => {
+            let id = match (attempt, prompt) {
+                (false, _) => Value::Null,
+                (true, Some(AgentPrompt::Interception { player_id, .. })) => json!(player_id),
+                (true, _) => return Err("Intercept without an Interception prompt".into()),
+            };
+            one(json!({"netCommandId": "clientInterceptorChoice", "interceptorId": id, "skill": null}))
+        }
+        // Java StepHitAndRun :94-100: CLIENT_FIELD_COORDINATE in the coach's view (the step
+        // un-mirrors the away coach's square). A decline has no command of its own here.
+        Action::HitAndRun { coord: Some(c) } => {
+            let c = if side == TeamSide::Away { c.transform() } else { *c };
+            one(json!({"netCommandId": "clientFieldCoordinate", "fieldCoordinate": {"x": c.x, "y": c.y}}))
+        }
+        // Java's client sends Throw / Kick Team-Mate in two CLIENT_THROW_TEAM_MATE commands
+        // (StepInitMoving :219-231 the thrown player and `kicked`, StepInitThrowTeamMate
+        // :101-113 the square). The folded action answers the move prompt with the first and
+        // the ThrowTeamMateTarget prompt with the second; the step un-mirrors the square in
+        // both forms alike (`home_playing`), so it goes as the agent gave it.
+        Action::ThrowTeamMate { player_id, coord } | Action::KickTeamMate { player_id, coord } => {
+            let kicked = matches!(action, Action::KickTeamMate { .. });
+            let actor = game.acting_player.player_id.clone();
+            match prompt {
+                Some(AgentPrompt::ThrowTeamMateTarget { .. }) => one(json!({"netCommandId": "clientThrowTeamMate",
+                    "actingPlayerId": actor, "targetCoordinate": coord.to_json_value(), "kicked": kicked})),
+                _ => one(json!({"netCommandId": "clientThrowTeamMate", "actingPlayerId": actor,
+                    "thrownPlayerId": player_id, "kicked": kicked})),
+            }
+        }
         Action::UseProReRollForBlock { die_index } => one(json!({"netCommandId": "clientUseProReRollForBlock", "proIndex": die_index})),
         Action::UseBrawler { target_id } => one(json!({"netCommandId": "clientUseBrawler", "playerId": target_id})),
         Action::UseInducement { inducement_type, card_id, player_ids } => {
@@ -128,10 +187,20 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
             if let Some(c) = card_id { cmd["card"] = json!(c); }
             one(cmd)
         }
+        // ParityRunner APOTHECARY_CHOICE: `sendApothecaryChoice(playerId, new or old state, its
+        // serious injury, playerStateOld)`, all read from the dialog (the dialog spells the
+        // serious injury the way Java's command reads it back).
         Action::ApothecaryChoice { player_state, serious_injury, player_id } => {
-            let mut cmd = json!({"netCommandId": "clientApothecaryChoice", "playerState": player_state});
-            if let Some(p) = player_id { cmd["playerId"] = json!(p); }
-            if let Some(si) = serious_injury { cmd["seriousInjury"] = json!(si); }
+            let take_new = dialog["playerStateNew"].as_u64() == Some(u64::from(*player_state));
+            let si = if take_new { &dialog["seriousInjuryNew"] } else { &dialog["seriousInjuryOld"] };
+            let mut cmd = json!({"netCommandId": "clientApothecaryChoice", "playerState": player_state,
+                "playerId": player_id.as_deref().map(Value::from).unwrap_or_else(|| dialog["playerId"].clone()),
+                "playerStateOld": dialog["playerStateOld"].clone()});
+            if !si.is_null() {
+                cmd["seriousInjury"] = si.clone();
+            } else if dialog.is_null() {
+                if let Some(si) = serious_injury { cmd["seriousInjury"] = json!(si); }
+            }
             one(cmd)
         }
         // Java ClientCommandBuyInducements: the team, the InducementSet bought (type -> count),
@@ -155,13 +224,27 @@ pub fn encode(game: &Game, prompt: Option<&AgentPrompt>, side: TeamSide, action:
                 one(json!({"netCommandId": "targetSelected", "playerId": player_id})),
             Some(AgentPrompt::Interception { .. }) => one(json!({"netCommandId": "clientInterceptorChoice",
                 "interceptorId": if player_id.is_empty() { Value::Null } else { json!(player_id) }, "skill": null})),
+            Some(AgentPrompt::PlayerChoice { reason, .. }) if reason == "pileDriver" => one(json!({"netCommandId": "clientPileDriver",
+                "playerId": if player_id.is_empty() { Value::Null } else { json!(player_id) }})),
             Some(AgentPrompt::PlayerChoice { .. }) => one(json!({"netCommandId": "clientPlayerChoice",
                 "playerChoiceMode": dialog.get("playerChoiceMode").cloned().unwrap_or(Value::Null),
                 "playerIds": if player_id.is_empty() { vec![] } else { vec![player_id.clone()] }})),
             _ => unencoded(),
         },
-        Action::PlayerChoice { player_ids, .. } => one(json!({"netCommandId": "clientPlayerChoice",
-            "playerChoiceMode": dialog.get("playerChoiceMode").cloned().unwrap_or(Value::Null), "playerIds": player_ids})),
+        // StepEndBlocking's Pile Driver dialog is answered with CLIENT_PILE_DRIVER (the
+        // knocked-down target, none to decline), not a player choice.
+        Action::PlayerChoice { player_id, player_ids, .. }
+            if matches!(prompt, Some(AgentPrompt::PlayerChoice { reason, .. }) if reason == "pileDriver") =>
+            one(json!({"netCommandId": "clientPileDriver",
+                "playerId": player_id.as_ref().or(player_ids.first())})),
+        // Single-choice steps read `getPlayerId()`, the FIRST id (StepAnimalSavagery :125-130);
+        // the engine reads the action's `player_id`: it goes first, the rest keep their order.
+        Action::PlayerChoice { player_id, player_ids, .. } => {
+            let mut ids: Vec<&String> = player_id.iter().collect();
+            ids.extend(player_ids.iter().filter(|id| Some(*id) != player_id.as_ref()));
+            one(json!({"netCommandId": "clientPlayerChoice",
+                "playerChoiceMode": dialog.get("playerChoiceMode").cloned().unwrap_or(Value::Null), "playerIds": ids}))
+        }
         Action::InterceptWithSkill { player_id, skill_id } => one(json!({"netCommandId": "clientInterceptorChoice",
             "interceptorId": player_id, "skill": skill_name(*skill_id)?})),
         _ => unencoded(),
@@ -309,6 +392,10 @@ mod tests {
             Action::Acknowledge,
             Action::ArgueTheCall { player_ids: vec!["h1".into()] },
             Action::UseProReRollForBlock { die_index: 1 },
+            Action::UseSingleBlockDieReRoll { re_roll_source: "Lord of Chaos".into(), die_index: 1 },
+            Action::WizardSpell { spell: ffb_engine::action::WizardSpellChoice::Fireball, coord: FieldCoordinate::new(12, 4) },
+            Action::SelectSkill { skill_id: ffb_model::enums::SkillId::Fend },
+            Action::KeywordSelection { player_id: "a1".into(), keywords: vec!["Vampire".into()] },
             Action::UseBrawler { target_id: Some("a1".into()) },
             Action::UseInducement { inducement_type: Some("wizard".into()), card_id: None, player_ids: vec![] },
             Action::ApothecaryChoice { player_state: 2, serious_injury: None, player_id: Some("h1".into()) },
@@ -393,6 +480,81 @@ mod tests {
                 "blockRoll": [3], "reRollProperties": ["TRR"], "reRollActionToSourceMap": {}})).unwrap();
         assert_eq!(encode(&g, None, TeamSide::Home, &Action::UseReRoll { use_reroll: false }).unwrap(), Vec::<Value>::new());
         assert_eq!(encode(&g, None, TeamSide::Home, &Action::UseReRoll { use_reroll: true }).unwrap().len(), 1);
+    }
+
+    /// StepIntercept's yes/no, StepHitAndRun's square and the two Throw Team-Mate commands
+    /// (StepInitMoving :219-231 / StepInitThrowTeamMate :101-113).
+    #[test]
+    fn interception_hit_and_run_and_team_mate_throws_are_the_clients_commands() {
+        let g = game();
+        let offer = AgentPrompt::Interception { player_id: "a1".into(), target_number: 3,
+            candidates: vec!["a1".into()], interception_skill: None };
+        let no = encode(&g, Some(&offer), TeamSide::Away, &Action::Intercept { attempt: false }).unwrap();
+        assert_eq!(decode(&no[0], TeamSide::Away), Action::SelectPlayer { player_id: String::new() });
+        let yes = encode(&g, Some(&offer), TeamSide::Away, &Action::Intercept { attempt: true }).unwrap();
+        assert_eq!(decode(&yes[0], TeamSide::Away), Action::SelectPlayer { player_id: "a1".into() });
+
+        let hr = encode(&g, None, TeamSide::Away, &Action::HitAndRun { coord: Some(FieldCoordinate::new(8, 8)) }).unwrap();
+        assert_eq!(hr[0]["fieldCoordinate"], json!({"x": FieldCoordinate::new(8, 8).transform().x, "y": 8}));
+
+        let ttm = Action::ThrowTeamMate { player_id: "h2".into(), coord: FieldCoordinate::new(12, 6) };
+        let first = encode(&g, None, TeamSide::Home, &ttm).unwrap();
+        assert_eq!((first[0]["thrownPlayerId"].as_str(), first[0]["kicked"].as_bool()), (Some("h2"), Some(false)));
+        let target = AgentPrompt::ThrowTeamMateTarget { thrower_id: "h1".into(), thrown_player_id: "h2".into() };
+        let second = encode(&g, Some(&target), TeamSide::Home, &ttm).unwrap();
+        assert_eq!(second[0]["targetCoordinate"], json!([12, 6]));
+        let ktm = encode(&g, None, TeamSide::Home, &Action::KickTeamMate { player_id: "h2".into(),
+            coord: FieldCoordinate::new(12, 6) }).unwrap();
+        assert_eq!(ktm[0]["kicked"], true);
+    }
+
+    /// ParityRunner APOTHECARY_CHOICE: the chosen side's state and serious injury as the dialog
+    /// names them, the dialog's player and old state.
+    #[test]
+    fn an_apothecary_choice_takes_the_dialogs_names() {
+        let mut g = game();
+        let si_json = |name: &str| json!(name);
+        let dialog = json!({"dialogId": "apothecaryChoice", "playerId": "h1",
+            "playerStateOld": 8, "seriousInjuryOld": si_json("Seriously Hurt (MNG)"),
+            "playerStateNew": 7, "seriousInjuryNew": null});
+        g.dialog_parameter = ffb_model::dialog::dialog_parameter_factory::DialogParameterFactory::new()
+            .for_json_value(g.rules, &dialog).unwrap();
+        let back = g.dialog_parameter.as_ref().unwrap().to_json_value(g.rules).unwrap();
+        let old = encode(&g, None, TeamSide::Home, &Action::ApothecaryChoice { player_state: 8,
+            serious_injury: Some("SeriouslyHurt".into()), player_id: None }).unwrap();
+        assert_eq!((&old[0]["playerId"], &old[0]["seriousInjury"], &old[0]["playerStateOld"]),
+            (&json!("h1"), &back["seriousInjuryOld"], &json!(8)));
+        let new = encode(&g, None, TeamSide::Home, &Action::ApothecaryChoice { player_state: 7,
+            serious_injury: None, player_id: None }).unwrap();
+        assert!(new[0].get("seriousInjury").is_none());
+    }
+
+    /// ParityRunner USE_INDUCEMENT: a decline is CLIENT_USE_INDUCEMENT with no inducement, not
+    /// a confirm (StepInitInducement ignores CLIENT_CONFIRM).
+    #[test]
+    fn a_declined_inducement_is_a_use_inducement_without_a_type() {
+        let mut g = game();
+        g.dialog_parameter = ffb_model::dialog::dialog_parameter_factory::DialogParameterFactory::new()
+            .for_json_value(g.rules, &json!({"dialogId": "useInducement", "teamId": "home",
+                "inducementTypeArray": ["wizard"], "cards": []})).unwrap();
+        let cmd = encode(&g, None, TeamSide::Home, &Action::Acknowledge).unwrap();
+        assert_eq!(decode(&cmd[0], TeamSide::Home),
+            Action::UseInducement { inducement_type: None, card_id: None, player_ids: vec![] });
+    }
+
+    /// StepAnimalSavagery :125-130 reads `getPlayerId()`, the first id: the chosen one leads;
+    /// StepEndBlocking's Pile Driver takes CLIENT_PILE_DRIVER.
+    #[test]
+    fn a_player_choice_names_the_chosen_player_first() {
+        let g = game();
+        let pile = AgentPrompt::PlayerChoice { eligible_players: vec!["a1".into()], reason: "pileDriver".into(),
+            descriptions: vec![] };
+        let cmd = encode(&g, Some(&pile), TeamSide::Home, &Action::PlayerChoice { player_id: Some("a1".into()),
+            mode: String::new(), player_ids: vec!["a1".into()] }).unwrap();
+        assert_eq!((cmd[0]["netCommandId"].as_str(), cmd[0]["playerId"].as_str()), (Some("clientPileDriver"), Some("a1")));
+        let cmd = encode(&g, None, TeamSide::Home, &Action::PlayerChoice { player_id: Some("h3".into()),
+            mode: "ANIMAL_SAVAGERY".into(), player_ids: vec!["h1".into(), "h3".into(), "h2".into()] }).unwrap();
+        assert_eq!(cmd[0]["playerIds"], json!(["h3", "h1", "h2"]));
     }
 
     /// A decision without a client command is refused, never sent as something else.

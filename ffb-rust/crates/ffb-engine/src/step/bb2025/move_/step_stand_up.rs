@@ -89,6 +89,11 @@ impl Step for StepStandUp {
 impl StepStandUp {
     fn execute_step(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
         // Java: game.getTurnData().setTurnStarted(true)
+        // R9.1 bridge: the value before this activation's first StandUp (StepInitMoving's
+        // phase-2 deselect puts it back; Java has not run StandUp there).
+        if game.acting_player.turn_started_before_stand_up.is_none() {
+            game.acting_player.turn_started_before_stand_up = Some(game.turn_data().turn_started);
+        }
         game.turn_data_mut().turn_started = true;
 
         let already_rerolled = self.re_roll_state.re_rolled_action

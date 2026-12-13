@@ -360,6 +360,7 @@ impl Step for StepInitMoving {
                 {
                     game.acting_player.has_moved = false;
                 }
+                crate::step::bb2025::move_::step_init_moving::restore_turn_started_on_phase2_deselect(game);
                 // The same phase-2 deselect lands, in Java, in StepInitSelecting's
                 // CLIENT_ACTING_PLAYER(null) branch, which calls `getGameState().resetStalling()`
                 // on every path but the committed-target-selection confirm dialog. Without it a
