@@ -3940,6 +3940,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       Rust left the pushed player in place). `pushback_reaches_step`: a Pushback reaches a
       waiting StepPushback from either side. Unit test red without it; the three tapes replay to
       the end; workspace green (ffb-parity does not use ffb-server, smoke unchanged).
+    - **Full re-follow after K7/K8 (12-13, a17df018b, 14 workers unpinned):** 376/791 to the
+      whistle (373 before), tapes 1,582/1,582 OK. Left: K3 43+6, K8 35, K5 32, K2 21+7+5,
+      K7 21, K1 18+16+7+7, K14 16, INIT_SELECTING no sync 13, K17 13, K12 10, the tail.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
