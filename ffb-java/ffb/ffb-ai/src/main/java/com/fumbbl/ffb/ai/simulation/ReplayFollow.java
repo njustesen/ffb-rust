@@ -715,6 +715,21 @@ final class ReplayFollow {
             }
             String method = rollingMethod();
             int ordinal = served - 1;
+            // K1, failed side: the blitz move's Foul Appearance roll the newer server never makes
+            // gets a passing die of its own (on the tape, so the Rust replay rolls it too); the
+            // replay's reported roll stays for Java's second roll at the block.
+            if (faPass && moveCommand && "rollSkill".equals(method) && gs != null
+                && gs.getGame().getActingPlayer() != null
+                && gs.getGame().getActingPlayer().getPlayerAction() == PlayerAction.BLITZ_MOVE
+                && askedByFoulAppearance()) {
+                faPassServed = true;
+                log.add(method + " d" + sides + "=" + sides + " (K1 pass)");
+                if (record) {
+                    tapeDice.append(sides).append(' ').append(sides).append('\n');
+                    diceServed++;
+                }
+                return sides;
+            }
             if ("randomPlayerId".equals(method)) {
                 Integer inverted = mvp(sides);
                 if (inverted != null) {
@@ -865,7 +880,8 @@ final class ReplayFollow {
          * failed roll still differs (Java ends the blitz at the move).
          */
         boolean blitzMoveFoulAppearance(Map<String, Integer> balance) {
-            if (foulAppearanceTaken.size() != 1 || gs == null || gs.getGame().getActingPlayer() == null
+            boolean one = faPassServed ? foulAppearanceTaken.isEmpty() : foulAppearanceTaken.size() == 1;
+            if (!one || gs == null || gs.getGame().getActingPlayer() == null
                 || gs.getGame().getActingPlayer().getPlayerAction() != PlayerAction.BLITZ_MOVE) {
                 return false;
             }
@@ -881,6 +897,23 @@ final class ReplayFollow {
             }
             return only != null && only.startsWith("{\"reportId\":\"foulAppearanceRoll\"")
                 && only.contains("\"successful\":true") && only.contains("\"reRolled\":false");
+        }
+
+        /** Serve the blitz move's Foul Appearance roll a passing die (K1 retry round). */
+        boolean faPass;
+        /** This attempt runs a move command (set by run). */
+        boolean moveCommand;
+        /** A K1 passing die was served. */
+        boolean faPassServed;
+
+        private boolean askedByFoulAppearance() {
+            for (StackTraceElement e : new Throwable().getStackTrace()) {
+                if (e.getClassName().endsWith(".FoulAppearanceBehaviour$1")
+                    || e.getClassName().endsWith(".FoulAppearanceBehaviour")) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** Replay dice this command's Foul Appearance rolls took (K1: see blitzMoveFoulAppearance). */
@@ -1235,6 +1268,22 @@ final class ReplayFollow {
                     failed.add(new Object[]{c, probe.alternatives});
                 }
             }
+            // K1 round: a blitz move whose Foul Appearance roll (one the newer server never makes)
+            // failed on the replay's block-time die: retried with a passing die of its own.
+            boolean pickFaPass = false;
+            for (int f = 0; pick == null && f < candidates.size(); f++) {
+                Candidate c = candidates.get(f);
+                if (!"move".equals(c.kind)) {
+                    continue;
+                }
+                Attempt probe = new Attempt(real);
+                probe.faPass = true;
+                run(copy(gameState), probe, c);
+                if (probe.stop == null && probe.r > real.r && probe.faPassServed) {
+                    pick = c;
+                    pickFaPass = true;
+                }
+            }
             // Second round: the dice may have been served from the wrong report (two injury
             // reports, each with an armour roll). Retry the candidates with one die moved to its
             // next possible value.
@@ -1321,6 +1370,7 @@ final class ReplayFollow {
             Attempt next = new Attempt(real);
             next.allowPartial = partial;
             next.forced.putAll(pickForced);
+            next.faPass = pickFaPass;
             next.shuffleSeed = pickSeed;
             next.record = true;
             real = next;
@@ -1617,6 +1667,7 @@ final class ReplayFollow {
     private void run(GameState gs, Attempt attempt, Candidate c) {
         seedShuffle(attempt.shuffleSeed());
         attempt.gs = gs;
+        attempt.moveCommand = "move".equals(c.kind);
         attempt.javaAskedSidestep = gs.getGame().getDialogParameter() instanceof com.fumbbl.ffb.dialog.DialogSkillUseParameter
             && ((com.fumbbl.ffb.dialog.DialogSkillUseParameter) gs.getGame().getDialogParameter()).getSkill() != null
             && "Sidestep".equals(((com.fumbbl.ffb.dialog.DialogSkillUseParameter) gs.getGame().getDialogParameter()).getSkill().getName());

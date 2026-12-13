@@ -3952,6 +3952,16 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       1963649 sync 397-398). Half (1) alone set 8 of the 33 back (they then stopped at the
       deselect). Both: 24 of 33 further, 16 to the whistle, none back, tapes 66/66 OK;
       follow40 39/40 (38 before).
+    - **Full re-follow after K2 (12-13, 6a71b0f9e):** 393/791 to the whistle (376 before),
+      tapes 1,582/1,582 OK.
+    - **Follower: K1 failed side (12-13).** The blitz move's Foul Appearance roll (the one the
+      newer server never makes) took the replay's block-time die and failed on it (1965062 sync
+      1877: Java roll 1, re-roll dialog; the replay rolls at the block). A K1 round retries a
+      move candidate with a passing die of its own for that roll (served only when
+      FoulAppearanceBehaviour asks during BLITZ_MOVE in a move command; on the tape, so the Rust
+      replay rolls it too); the replay's die stays for Java's roll at the block, and
+      blitzMoveFoulAppearance takes the success report. The 48 K1 stops (direct and carried):
+      34 further, 33 to the whistle, none back, tapes 96/96 OK.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
