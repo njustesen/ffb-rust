@@ -2333,6 +2333,28 @@ final class ReplayFollow {
                     out.add(new Candidate("reRoll", "re-roll skill " + p.getReRollSkill().getName(),
                         new com.fumbbl.ffb.net.commands.ClientCommandUseSkill(p.getReRollSkill(), true, p.getPlayerId(), p.getReRolledAction(), false), home));
                 }
+                // The Ballista: the dialog names no skill (drift D16); Java takes it as a
+                // CLIENT_USE_SKILL (bb2025 TheBallistaBehaviour handleCommandHook), once per game.
+                Player<?> roller = p.getPlayerId() != null ? game.getPlayerById(p.getPlayerId()) : null;
+                // Skill.rerollSources is keyed by the ReRolledActions constant; the dialog's action
+                // is read back from JSON, so it is matched by name.
+                com.fumbbl.ffb.ReRolledAction asConstant = null;
+                for (com.fumbbl.ffb.ReRolledAction a : new com.fumbbl.ffb.ReRolledAction[]{
+                    com.fumbbl.ffb.ReRolledActions.PASS, com.fumbbl.ffb.ReRolledActions.THROW_TEAM_MATE,
+                    com.fumbbl.ffb.ReRolledActions.KICK_TEAM_MATE}) {
+                    if (p.getReRolledAction() != null && a.getName().equals(p.getReRolledAction().getName())) {
+                        asConstant = a;
+                    }
+                }
+                if (p.getReRollSkill() == null && roller != null && asConstant != null) {
+                    for (com.fumbbl.ffb.model.skill.Skill s : roller.getSkillsIncludingTemporaryOnes()) {
+                        if (com.fumbbl.ffb.ReRollSources.THE_BALLISTA.equals(s.getRerollSource(asConstant))
+                            && !roller.isUsed(s)) {
+                            out.add(new Candidate("reRoll", "re-roll skill " + s.getName(),
+                                new com.fumbbl.ffb.net.commands.ClientCommandUseSkill(s, true, p.getPlayerId(), p.getReRolledAction(), false), home));
+                        }
+                    }
+                }
                 out.add(new Candidate("reRoll", "re-roll none",
                     new com.fumbbl.ffb.net.commands.ClientCommandUseReRoll(p.getReRolledAction(), null), home));
             }
@@ -3828,7 +3850,13 @@ final class ReplayFollow {
             }
         }
         java.util.Collections.sort(names);
-        if (!dropped && names.equals(original)) {
+        // Known drift D16: the newer FUMBBL server names The Ballista in a Throw Team-Mate re-roll
+        // dialog; this engine asks with no skill (bb2025 ThrowTeamMateBehaviour :113,
+        // askForReRollIfAvailable(..., null, ...)) and takes The Ballista as a CLIENT_USE_SKILL
+        // (TheBallistaBehaviour). Compared without it on both sides (1965043 sync 115).
+        JsonValue skill = value.asObject().get("skill");
+        boolean ballista = skill != null && skill.isString() && "The Ballista".equals(skill.asString());
+        if (!dropped && !ballista && names.equals(original)) {
             return mc;
         }
         JsonArray kept = new JsonArray();
@@ -3837,6 +3865,9 @@ final class ReplayFollow {
         }
         JsonObject newValue = JsonValue.readFrom(value.toString()).asObject();
         newValue.set("reRollProperties", kept);
+        if (ballista) {
+            newValue.set("skill", JsonValue.NULL);
+        }
         JsonObject copy = JsonValue.readFrom(mc.toString()).asObject();
         copy.set("modelChangeValue", newValue);
         return copy;

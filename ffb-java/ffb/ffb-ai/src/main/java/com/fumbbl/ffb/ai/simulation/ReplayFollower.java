@@ -155,10 +155,21 @@ public final class ReplayFollower {
             if (!"serverModelSync".equals(netCommandId)) {
                 // FumbblReplayParser.parseFile :874-889: the commands that change the Game.
                 switch (netCommandId) {
-                    case "serverAddPlayer":
-                        FumbblReplayParser.handleAddPlayer(game, (com.fumbbl.ffb.net.commands.ServerCommandAddPlayer)
-                            factory.forJsonValue(game.getRules(), commandArray.get(i)));
+                    case "serverAddPlayer": {
+                        com.fumbbl.ffb.net.commands.ServerCommandAddPlayer add = (com.fumbbl.ffb.net.commands.ServerCommandAddPlayer)
+                            factory.forJsonValue(game.getRules(), commandArray.get(i));
+                        FumbblReplayParser.handleAddPlayer(game, add);
+                        // The added player comes with the end-of-game used-skill marks, as the
+                        // start teams do (1965043 file 7: star 1271012S1 hired with The Ballista
+                        // used, first used at follower sync 415); the same reset as above.
+                        com.fumbbl.ffb.model.Player<?> added = game.getPlayerById(add.getPlayer().getId());
+                        if (added != null && coinChoiceSync == null) {
+                            for (com.fumbbl.ffb.model.skill.SkillUsageType type : com.fumbbl.ffb.model.skill.SkillUsageType.values()) {
+                                added.resetUsedSkills(type, game);
+                            }
+                        }
                         break;
+                    }
                     case "serverZapPlayer":
                         FumbblReplayParser.handleZapPlayer(game, (com.fumbbl.ffb.net.commands.ServerCommandZapPlayer)
                             factory.forJsonValue(game.getRules(), commandArray.get(i)));

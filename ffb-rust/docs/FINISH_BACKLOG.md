@@ -3771,6 +3771,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       player a later serverAddPlayer brings is now left out of the start. All 16 such replays
       pass their setup (stops at sync 11-86 before; now 137 to the whistle, 3 at the whistle,
       most past 1,000); tapes OK on both engines.
+    - **The Ballista (1965043, a "no sync INIT_SELECTING" carry).** Three things:
+      (a) D16, the newer server names The Ballista in the Throw Team-Mate re-roll dialog, Java
+      asks with no skill (bb2025 ThrowTeamMateBehaviour :113) and takes it as a CLIENT_USE_SKILL
+      (TheBallistaBehaviour); compared without it on both sides. (b) The follower offers that
+      use-skill (the skill's re-roll source for the action, matched by name: the dialog's
+      ReRolledAction is read back from JSON and Skill.rerollSources is keyed by the constant).
+      (c) Players a pregame serverAddPlayer brings (stars, mercenaries) came with the
+      end-of-game used-skill marks (file 7: The Ballista used, first used at sync 415); reset
+      as the start teams are. 1965043 follows to the whistle (was 129); tapes OK on both.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
