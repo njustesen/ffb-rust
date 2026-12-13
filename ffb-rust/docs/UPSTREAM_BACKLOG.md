@@ -1,0 +1,207 @@
+# Backlog §U: the upstream merge, server revisions, and parity beyond the agents
+
+Source: the parity review of 2026-12-13 (`docs/PARITY_REVIEW_2026-12-13.md`), approved by the
+user the same day. This is the work queue after §R (`docs/FINISH_BACKLOG.md`). It is named §U
+because T1 to T4 are already the follower's tail classes in `docs/REPLAY_STOPS_BB2025.md`.
+
+**Goal.** The Rust engine behaves exactly as the Java engine in all three rulesets, measured
+against the Java that FUMBBL runs today and against the versions that played our replays, on
+real games as well as on the agents' games.
+
+**Starts when §R closes** (the cert24 certificate written, the merge to main decided). Whatever
+of R9.1 is still open then moves to U5.1. The speed backlog (`FINISH_BACKLOG.md` section S,
+`docs/FAST_CORE_SPEC.md`) starts after U8.
+
+**Status legend:** `[ ]` open · `[~]` in progress (note what is left below it) · `[x]` done
+(commit hash) · `[!]` blocked (the question for the user).
+
+## RESUME HERE
+
+Nothing started. First item: U0.1.
+
+## Decisions (user)
+
+- 2026-12-12 **BB2016 is part of the target**: all three rulesets.
+- 2026-12-12 **BB2020 corpus:** one download of about 300 BB2020 replays, 10 s between requests;
+  then the corpus is fixed again.
+- 2026-12-13 **Upstream merge:** `github.com/christerk/ffb` (806 commits ahead of our
+  ~2026-04-19 snapshot) is merged into `ffb-java`; §R is finished on 3.2.0 first.
+- 2026-12-13 **Several server versions are supported**, so as many replays as possible can be
+  followed (design: review section 4).
+- 2026-12-13 **Suites, replay runs and cert chains run on Claude's judgement; the machine is free
+  24/7.** Fixed suite sizes, no seed sweeps and "never to look for work" stay.
+- Standing, from §R: Java is the truth; no exempt list; a Java defect is ported and recorded in
+  `JAVA_DEFECTS.md` with a fix flag; `ffb-ai` (MCTS, simulation, strategy) is out of scope; the
+  server hosts BB2025 only, as Java's.
+
+## Ground rules
+
+The ground rules of `FINISH_BACKLOG.md` and `docs/TEST_STRATEGY.md` hold unchanged. Added for §U:
+
+- **Oracle points.** Parity is claimed only against a Java jar we hold: 3.2.0 (the cert24 jar)
+  and the merged head, later perhaps a point between. Every verdict line and certificate names
+  its oracle point.
+- **The port keeps the old side.** An upstream behaviour change is ported as a `ServerRevision`
+  switch with the 3.2.0 branch kept. No switch without a jar that has each side and a Rust unit
+  test per side, derived from the Java at that commit.
+- **The Java engine changes through the merge only.** Our harness hooks are a patch series on
+  top. Never touch or build in `../ffb`.
+- **Both oracle points after every group:** the 3.2.0 profile on the cert24 jar stays green; the
+  head profile on the merged jar turns green for the mechanic ported.
+- No new follower step-over or drift exclusion for a difference that a switch will carry.
+
+---
+
+## U0 — Strict gates and records
+
+Before any further certificate.
+
+- [ ] **U0.1 A gate cannot pass on absent data.** A missing REPORTS, EVENTS or STACK verdict line
+  is red (`scripts/gate.py:97-98`). A game with a file on one side only is red, not skipped
+  (`crates/ffb-parity/src/main.rs:894-901`); a log without stack digests is red
+  (`comparator.rs:93-95`). `scripts/cert_tally.py` checks the games judged against the schedule
+  (cells × seeds) per suite. Done: a doctored run (a line removed, a game file removed) is red;
+  cert24's logs still tally green; `cargo test --workspace` and the smoke green.
+- [ ] **U0.2 `raiseDead` 50 / 49.** The cert21 census counts 50 in Java and 49 in Rust for bb2025
+  (`docs/COVERAGE_CENSUS.md:131`). Find the game, root-cause it, close with a unit test or with
+  the proof that the census counted wrongly.
+- [ ] **U0.3 Records.** The README certification table on cert24; the headers of
+  `docs/PARITY_STATE_HASH.md` ("not covered" predates R2.1) and `docs/HEURISTIC_AGENT.md`
+  ("nothing implemented"); the follower drift numbering (no D3, D12 twice).
+- [!] **U0.4 `ml/` under version control** (the model code, `serve.py`, the paper; not data or
+  checkpoints). R9.1 depends on it and it has no backup. Question for the user: in this
+  repository or in its own?
+
+## U1 — Upstream merge with switchable server revisions
+
+Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
+
+- [ ] **U1.1 Pin the base (read-only).** Find the exact upstream commit `ffb-java/ffb` derives
+  from. Our engine differs from `../ffb` in 66 server and 10 common files: separate the harness
+  hooks (DiceRoller, GameState, Fortuna, ReportSink, ...) from genuine version differences.
+  Done: `docs/UPSTREAM_MERGE.md` names the base commit and lists every local engine patch as a
+  hook or an explained difference; the hooks exist as a patch series that applies to the base.
+- [ ] **U1.2 List the delta (read-only).** Every upstream commit since the base that touches
+  `ffb-server` or `ffb-common`, grouped by mechanic and by edition (`@RulesCollection`), marked
+  behaviour / refactor / client-only / shipped as a game option. Every K of
+  `docs/REPLAY_STOPS_BB2025.md` and every T2 to T4 signature is mapped to a commit or marked
+  unmatched. Establish how a replay's server version is known (a field in the `.ffbr` or the
+  FUMBBL API; else the game date against commit dates) and histogram the corpus by it. Done: the
+  table in `UPSTREAM_MERGE.md`. **The user sees it before anything merges.**
+- [ ] **U1.3 `ServerRevision` scaffold.** `crates/ffb-model/src/model/server_revision.rs`
+  modelled on `java_defect_fixes.rs`; the field on `Game` (`serde(default)`, not hashed);
+  `ServerRevision::at(..)`; `--server-revision` on `ffb-parity` and `tape_replay`; `revision` in
+  a tape's `meta.json`. No switch yet. Done: the 3.2.0 profile runs the smoke green on the cert24
+  jar, and the 791 tapes still replay to their ends.
+- [ ] **U1.4 Merge on the Java side and measure (no Rust touched).** Branch `upstream-merge`:
+  merge, re-apply the hooks, `mvn package` to a separately named jar (never a cert jar), Java's
+  own tests green. Re-follow the 791 and the bb2020 39 with it, step-overs off. Done: a table of
+  whistle share and stop classes before and after; which K vanish; which replays now stop
+  earlier (played by a server older than the head: the case for a middle oracle point). Then go
+  or no-go for U1.5 with the user.
+- [ ] **U1.5 Port to Rust, mechanic by mechanic,** in U1.2's order. Each behaviour change is one
+  `ServerRevision` switch; a change upstream ships as a `GameOptionId` is ported as that option.
+  Per change: the Java class at both commits, a Rust unit test per side (the new side red
+  first), the port. Per group: the smoke at both oracle points; the four source checkers
+  (`check_generator_ports.py`, `check_step_parameters.py`, `check_skill_behaviours.py`,
+  `check_skill_properties.py`); `gen_translation_tracker.py` back to 0 `○` and 0 `~`. Protocol
+  changes: `CommandFixtureDump` fixtures regenerated, the round-trip test green. Data:
+  `check_skill_names.py`, `gen_java_parity_data.py`. Done: every behaviour row of U1.2 is ticked
+  with its commit.
+- [ ] **U1.6 Follower clean-up.** Each step-over and drift exclusion whose cause is now a switch
+  is deleted from `ReplayFollow.java`. The follower and `scripts/replay_suite.py` choose jar and
+  profile per replay. A middle oracle point is added if U1.4 showed its bucket.
+- [!] **U1.7 The GUI client.** Question for the user once U1.2 shows the protocol changes: does
+  the Swing client move to the same upstream commit? `gui_check` green on the resulting pair.
+- [ ] **U1.8 Baseline on the head oracle.** On a frozen pair: the four game suites, options and
+  the views at the fixed sizes; the 3.2.0 profile's mirror and skill suites as the regression
+  check. Reds worked as usual.
+
+## U2 — BB2025 replays on the head oracle
+
+- [ ] **U2.1** Re-follow all 2,201; every Rust tape to its end (per red: the Java class, a unit
+  test red first, the fix).
+- [ ] **U2.2 Stops by bucket.** `classify_stops.py` regenerates `docs/REPLAY_STOPS_BB2025.md`. A
+  bucket closes as a Rust fix, a follower fix, a switch (U1.5) or a named limit with its Java
+  line. No per-replay work below a bucket of 3.
+- [ ] **U2.3 Re-cut after a stop.** `ReplayFollower` resumes at the replay's next kick-off (the
+  R6.1b start: the state from the replay's syncs, the edition's Kickoff pushed) and writes a
+  further tape, so a remaining limit costs a drive, not the rest of the game. Done: the stopped
+  replays yield tapes for their later drives, equal in Java and Rust.
+- [ ] **U2.4 The `replay` suite rebuilt:** a fixed, seeded random BB2025 sample (not hand-picked)
+  that runs in under an hour, in `cert_chain.ps1`. It checks the stop signature of a known-limit
+  replay, not only the sync number, and reports commands compared.
+
+## U3 — BB2020 and BB2016 replays
+
+- [ ] **U3.1 Download about 300 BB2020 replays,** once, with the existing downloader, at least
+  10 s apart, sequential, from the last months BB2020 was live. The list is frozen in
+  `docs/replay_manifest.json`; `scripts/replay_parity_check.py` at model level. Independent of
+  the merge; may run during U1.
+- [ ] **U3.2 bb2020 tapes.** Follower and tapes as for BB2025: tape reds first, then the stop
+  buckets. Their servers are older than 3.2.0, so a backward switch is added per bucket worth it
+  (review section 4), never up front.
+- [ ] **U3.3 bb2016 tapes.** The 92 on disk (9 in the 2,224, 83 in `sample_strata`). Expect the
+  GUI-command split to be missing in bb2016 steps as it was in bb2020 (StepInitSelecting's
+  DeclarePlayer arm, `Action::Pushback`).
+- [ ] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
+
+## U4 — One census over all evidence
+
+- [ ] **U4.1** A census from the newest certification, the skill suite, the options suite and
+  the tapes, per edition: step ids with a denominator (the edition's dispatch table in
+  `driver.rs`), report kinds, dice kinds, dialogs (the per-prompt counter R1.1 left open),
+  client-command kinds, inducements, prayers, stars.
+- [ ] **U4.2** `docs/NEVER_REACHED.md` regenerated from it. Every zero is Java-proved unreachable
+  or fielded; what rests on a unit test alone is a count per edition in the certificate.
+- [ ] **U4.3** A mechanic with no cell at all (bb2025 `trapDoor`, `throwAtPlayer`,
+  `skillWasted`, `passBlock`, Look Into My Eyes; bb2020 `passBlock`, Weeping Dagger, the
+  Incorporeal dodge; whatever U4.1 still shows) gets an options-suite cell with coverage bias,
+  inside the suite's size.
+
+## U5 — Off-policy sets
+
+- [ ] **U5.1 The BC set to done** (what R9.1 leaves open): no `unencoded` decision; the
+  folded-path `turn_started` red fixed with a Java-derived test; reports, events and the stack in
+  the tape verdict (`scripts/bc_set.py`, `tape_replay`, Java `TapeReplay`); the two unchecked
+  kinds of decision checked or listed; the `bc` line inside ALL GREEN; then the 1,000 games.
+- [ ] **U5.2 The `bias` suite.** The mirror schedule (330 cells × 2 seeds, three editions) with
+  `--coverage-bias` on, the same workers (`sweep_worker.ps1` plus the flag) and verdict, in the
+  cert chain.
+
+## U6 — The comparison and the 1:1 rule
+
+- [ ] **U6.1** Events compared in order and with payload for the paired kinds
+  (`event_compare.rs`).
+- [ ] **U6.2** The legal-action set compared at each decision (`comparator.rs:221-224`; it is
+  logged already).
+- [ ] **U6.3 Rust-only state.** Every field and gate on the engine path with no Java counterpart
+  (`move_after_foul`, `blood_lust_discards_move_stack`, `folded_blitz_target`, the `acted` gate,
+  the `#[serde(skip)]` server flags) gets the Java lines it stands for in a doc comment and a
+  test, or is replaced by Java's mechanism. With it: one written list of where the folded agent
+  path and the parked GUI path may differ, and a test per difference.
+- [ ] **U6.4** JD-011 traced (`docs/JAVA_DEFECTS.md:366`); Rust's resume of the SD-002 and SD-003
+  fields checked against Java.
+
+## U7 — Reserved
+
+Findings of U1 to U6 that need an item of their own.
+
+## U8 — Certification on the head oracle
+
+- [ ] **U8.1** On one frozen exe and jar: the game suites, options and bias; the views; the
+  `replay` suite in three editions; all tapes; the BC set; `gui_check`; the replays at model
+  level. The certificate names the upstream commit and reports, per edition and per oracle
+  point: suite cells, tape commands compared, census reached / reachable, the remaining named
+  limits, and what rests on a unit test alone. Then the speed backlog.
+
+---
+
+## Log
+
+### 2026-12-13 — backlog written
+
+From the review of the same day. State at writing: cert24 game suites all green (mirror 330,
+cross 4,012, star 4,012, skill 116, options 113), views running without a red; R6.1 closed with
+every tape equal (BB2025 2,036 + the 791-set, bb2020 39) and 440 / 791 followed to the whistle;
+R9.1 built, first run 0 / 20.
