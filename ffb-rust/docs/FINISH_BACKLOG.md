@@ -3810,8 +3810,12 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       window's values of the method's own fields and whether each was used: in all 4 the
       replay's injury dice are already used, though not served in the stopping attempt (e.g.
       1964844 `own fields 1734.2=5 used 1734.3=6 used`). Lead: an earlier command's injury
-      (asked at StepDropFallingPlayers :156 / :202) took them; next, dice-trace the commands
-      before the stop (FFB_FOLLOW_DICE_TRACE) to see which.
+      (asked at StepDropFallingPlayers :156 / :202) took them. **Named: K3 carried.** The dice
+      trace (FFB_FOLLOW_DICE_TRACE) shows an earlier command take them for a Ball and Chain
+      injury: 1964844 follower sync 1706, InjuryTypeBallAndChain :28/:32 via
+      StepHandleDropPlayerContext :139, injury 5,6 and casualty 16,2 from sync 1734's report.
+      The replay shows no report for that fall (K3), so Java's roll took the next one. All 4
+      games field Ball and Chain; the classifier names them.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
