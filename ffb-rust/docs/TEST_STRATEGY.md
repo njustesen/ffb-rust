@@ -65,7 +65,7 @@ and the sksweep call in `scripts/cert_chain.ps1`. A new suite (for example the p
 |---|---|---|---|
 | smoke | 3 match-ups, one per edition, 5 seeds each (15 games), plus the one or two match-ups that exercise the change | after each backlog item, before the push | the developer |
 | re-check | the one match-up a suite showed red, 2 to 5 seeds | after its fix | the developer |
-| suites | the four game suites at the sizes above (views only while GUI work is active) | at a milestone: a baseline, the end of a backlog group, the final certification | the developer (user, 2026-12-13: "use your own judgement, considering what makes sense at the time"), inside the compute windows |
+| suites | the four game suites at the sizes above (views only while GUI work is active) | at a milestone: a baseline, the end of a backlog group, the final certification | the developer (user, 2026-12-13: "use your own judgement, considering what makes sense at the time") |
 
 ### What is not done
 
@@ -121,7 +121,7 @@ before. Proved byte-identical to the one-JVM-per-cell mode on mirror, star and s
 | a certification | freeze the pair (`D:/ffb_star/bin/ffb-parity-certN.exe` from `target-fix/release/deps`, `ffb-ai-certN.jar` from `mvn -o -q -DskipTests package`), smoke it in serve mode, then two launchers: `cert_chain.ps1 -suites star,skill,cross,mirror -name certN -maxRun 4 -startHour 16 -endHour 8` and the view chain (`view_suite.py` per view suite), each started with `start "" /AFFINITY 7FF` from a .cmd (see `D:/ffb_scratch/cert18/*.cmd`) |
 | the smoke | `python -I scripts/gate.py --exe <exe> --root D:/ffb_scratch/smoke --mask 0x1F --n 5 PARITY_CP=<jar> bb2025:human bb2020:orc:skaven bb2016:dwarf:elf` (cross pairs while a mirror suite runs) |
 | one red cell | `python -I scripts/repro_cell.py --line "<verdict line>" --exe <exe> --out D:/ffb_scratch/<name>`, then run the `run.cmd` it writes; `--seeds S-S` for one seed, `--drive-trace` / `--state-trace` (one seed, ~1 MB-1 GB) to localise; never hand-build an ffb-parity command |
-| anything while a suite runs | through `D:/ffb_scratch/pinned.cmd` (mask 7FF, the user's 70 %), builds included |
+| anything while a suite runs | no core cap since 2026-12-13 (pc 24/7); `D:/ffb_scratch/pinned.cmd` (mask 7FF) only to leave cores free when a suite and a build share the machine |
 
 Guards (so the 2026-12-07 mistakes cannot recur): `ffb-parity` refuses unknown flags, a missing
 `--seeds` and more than 1000 seeds without `FFB_ALLOW_LARGE_SEED_RANGE=1` (never set it without
@@ -151,8 +151,9 @@ coaches, so they reach what the agents of the match suites never play.
 
 ## 3. Machine and housekeeping
 
-- Machine hours: weekdays 16:00 to 09:00 only, unless the user says otherwise for a given
-  period. Every run stops by itself.
+- Machine hours: any time, the whole machine (user, 2026-12-13: "We can use the pc now 24/7";
+  the weekday 16:00-09:00 window and the 70 % cap are gone). Watch memory: one JVM per worker.
+  Every run stops by itself.
 - Freeze the exe and the jar for a suite run; never rebuild either under a running suite.
 - Delete scratch output when it is no longer needed: superseded suite roots, probe and gate
   folders, old frozen builds. Keep the published certification and the newest one.

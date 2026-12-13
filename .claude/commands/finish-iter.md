@@ -36,10 +36,10 @@ The backlog's "Ground rules" apply in full. In addition:
   are fixed (mirror 2 seeds, cross 2, star 2, skill 10). The suites, the replay runs, the final
   certification R8.1 and the BC set R9.1 run when you judge a milestone reached and the machine
   time is worth it (user, 2026-12-13: "use your own judgement, considering what makes sense at
-  the time"), inside the compute windows. Never to look for work. Progress is backlog items
+  the time"). Never to look for work. Progress is backlog items
   closed, not games played or differences fixed.
-- **Clock.** The machine is free on weekdays 16:00–09:00 only, unless the user says otherwise
-  for a period; nothing runs outside it. Unit tests and the smoke run from a second target
+- **Clock.** The machine is free 24/7, all cores (user, 2026-12-13: "We can use the pc now
+  24/7"); watch memory, one JVM per worker. Unit tests and the smoke run from a second target
   dir (`CARGO_TARGET_DIR=../target-fix`). Never rebuild the exe or the jar under a running suite.
 - **Bash:** one bare command per call, no `&&`, `;`, `|` or redirects.
 - **Git:** explicit paths in `git add`; never `git checkout --` a probed file (remove probes with
@@ -82,7 +82,8 @@ The backlog's "Ground rules" apply in full. In addition:
   user.
 - Before running ANY exe, check its timestamp against the last source change (`ls -la`).
   `cargo test` does not rebuild `target-fix/debug/ffb-parity.exe`; build it with `--bin`.
-- Everything that runs while a suite runs goes through `D:/ffb_scratch/pinned.cmd` (70 % cap).
+- No core cap since 2026-12-13. `D:/ffb_scratch/pinned.cmd` (mask 7FF) only to leave cores free
+  when a build or probe shares the machine with a suite.
 - `FFB_TRACE=1` writes about 1 GB per game: use `FFB_DRIVE_TRACE` and `scripts/report_diff.py`
   first.
 

@@ -117,7 +117,7 @@ To refresh: `python scripts/download_rules.py`
   third tool; they run at the same milestones.
 - **Never** start a seed sweep, a full suite or a cert chain to look for work. The suites run
   at milestones; Claude decides when, using its judgement on what makes sense at the time
-  (user, 2026-12-13), inside the compute windows.
+  (user, 2026-12-13). The machine is free 24/7, the whole of it (user, 2026-12-13).
 - Progress is backlog items closed, not games played.
 
 Unit tests are colocated with implementations (`#[cfg(test)]` modules). After translating each file, run:

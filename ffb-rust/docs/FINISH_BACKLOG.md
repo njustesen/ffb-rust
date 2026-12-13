@@ -32,8 +32,8 @@ class. If the audit was wrong, close the item with the evidence.
 
 **Rule change 2026-12-13 (user):** suites, replay runs, cert chains, R8.1 and R9.1 no longer
 need the user's go: "Remove that rule and use your own judgement, considering what makes sense
-at the time". Still: inside the compute windows, fixed sizes, no seed sweeps, never to look for
-work. R8.1's two-window GUI game is played by the user. Older "when the user says go" lines
+at the time". Later the same day: "remove the compute window rule. We can use the pc now 24/7":
+no time window and no 70 % cap. Still: fixed sizes, no seed sweeps, never to look for work. R8.1's two-window GUI game is played by the user. Older "when the user says go" lines
 below are history.
 
 **Update 2026-12-13 ~15:00 (R6.1g, follower reach):** the step-overs of today (K1 both sides,
@@ -859,9 +859,10 @@ always run the test and parity runs correctly and fast in the future").
 - Freeze the exe (`target/release/deps/ffb_parity.exe` → `D:/ffb_star/bin/`) and the jar for any
   suite run. Never `mvn package` the in-repo jar during a cert. Never two runs of the same
   edition + matchup at once. `--reuse-java` is for iteration only, never for a verdict.
-- Suites, replay runs and censuses only when the user says so, inside the machine hours
-  (weekdays 16:00–09:00), pinned to at most 70 % of the cores (`start /AFFINITY 7FF`), in
-  resumable chunks that stop by themselves. No seed sweeps.
+- Suites, replay runs and censuses at milestones, on my judgement, any time of day on the whole
+  machine (user, 2026-12-13: "use your own judgement" and "We can use the pc now 24/7"; the old
+  weekday 16:00–09:00 window and the 70 % / mask 7FF cap are gone). Resumable chunks that stop
+  by themselves; watch memory (one JVM per worker). No seed sweeps.
 - Stage files explicitly, never `git add -u` / `-A`. Push after every green item.
 - A new agent choice changes games: after an agent change, run the smoke and name the suites
   it affects for the next approved run.
