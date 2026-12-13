@@ -3762,6 +3762,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       as D7 Mascot (null-safe now). 8 of the 9 reach the whistle, 1964653 515 -> 1528; tapes
       18/18 OK. The two Brilliant Coaching ones (1966142, 1966042) differ in the re-roll
       changes too and stay open.
+    - **Plague Ridden rotters in the start teams (harness).** The follower's start game is the
+      end-of-game teams minus what ClientReplayer.addTeam (:468-473) drops: mercenaries and
+      RAISED_FROM_DEAD, not the bb2025 PLAGUE_RIDDEN type. A rotter raised in the game
+      (UtilServerInjury.raisePlayer :278-310, id killedId + "R" + n; the replay's
+      serverAddPlayer) sat in the box from the start, and Java's refreshBoxes at the end of the
+      first setup (bb2025 StepSetup :98) packed it (1964555: 18481391R1 -> (-1,0)). Every
+      player a later serverAddPlayer brings is now left out of the start. All 16 such replays
+      pass their setup (stops at sync 11-86 before; now 137 to the whistle, 3 at the whistle,
+      most past 1,000); tapes OK on both engines.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

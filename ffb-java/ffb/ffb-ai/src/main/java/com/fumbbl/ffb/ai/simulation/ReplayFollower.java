@@ -118,6 +118,25 @@ public final class ReplayFollower {
                 }
             }
         }
+        // startOfGame drops only mercenaries and RAISED_FROM_DEAD (ClientReplayer.addTeam :468-473);
+        // a Plague Ridden rotter (bb2025 UtilServerInjury.raisePlayer :278-310, id killedId + "R" +
+        // n) stayed in from the end-of-game teams and Java packed it into the box at the end of the
+        // first setup (1964555 file 710: serverAddPlayer 18481391R1). Every player a later
+        // serverAddPlayer brings is left out: before the cut the add below puts it back, after it
+        // the engine raises it itself.
+        for (int i = startIdx; i < commandArray.size(); i++) {
+            JsonObject cmdObj = commandArray.get(i).asObject();
+            if ("serverAddPlayer".equals(cmdObj.getString("netCommandId", ""))) {
+                JsonValue added = cmdObj.get("player");
+                JsonValue addedId = added != null && added.isObject() ? added.asObject().get("playerId") : null;
+                com.fumbbl.ffb.model.Player<?> present = addedId != null && addedId.isString()
+                    ? game.getPlayerById(addedId.asString()) : null;
+                if (present != null) {
+                    game.getFieldModel().remove(present);
+                    present.getTeam().removePlayer(present);
+                }
+            }
+        }
         NetCommandFactory factory = new NetCommandFactory(server);
 
         ServerCommandModelSync coinChoiceSync = null;
