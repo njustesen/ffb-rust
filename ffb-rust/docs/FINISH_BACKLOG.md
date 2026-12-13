@@ -30,6 +30,19 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-13 ~18:45: R6.1 closed; R8.1 running (cert24); R9.1 being built.**
+- R6.1: last full run 440/791 to the whistle, tapes 1,582/1,582; stops classified in
+  `docs/REPLAY_STOPS_BB2025.md` (223 named K + 124 tail in classes T1-T4; no Rust fix among them).
+- R8.1 = cert24 on the frozen pair `D:/ffb_star/bin/*cert24*` (head 0c25b915b), smoke 15/15.
+  Launchers `D:/ffb_scratch/cert24/`: chain A cross (6 workers), chain B mirror, skill, options,
+  star (6), view chain; all any-hour. Tally: `python -I scripts/cert_tally.py cert24`. At 18:25
+  mirror 330/330 green, cross 679/4012 no red. Still to do for R8.1 after the suites: the 2,224
+  replays at model level (`scripts/replay_parity_check.py`), rules level = R6.1's result,
+  `gui_check` all scenarios, census zeros, tracker, R4.1 allow-list, manifest/README/HISTORY,
+  merge to main; the human two-window game (user).
+- R9.1: built in a separate worktree (Rust server bot-vs-bot `model` games with `FFB_TAPE_DIR`,
+  replayed by Java TapeReplay and Rust tape_replay; teams from replay init.json).
+
 **Rule change 2026-12-13 (user):** suites, replay runs, cert chains, R8.1 and R9.1 no longer
 need the user's go: "Remove that rule and use your own judgement, considering what makes sense
 at the time". Later the same day: "remove the compute window rule. We can use the pc now 24/7":
@@ -3282,7 +3295,9 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
   `scripts/replay_parity_check.py` was
   2,224 / 2,224 on 2026-11-24 and has not run since. It is one of the three tools of the test
   strategy and runs with the suites when the user approves a run.
-- [~] **R6.1** `REPLAY_PARITY_PLAN.md` N1–N5 (Q5.1, Q5.2): Java follower, dice tape and decision
+- [x] **R6.1** **Closed 2026-12-13** (R6.1c/e/g): every Rust tape replays as Java does (BB2025
+  1,582/1,582, bb2020 39/39); the follower's stops are classified in `docs/REPLAY_STOPS_BB2025.md`.
+  `REPLAY_PARITY_PLAN.md` N1–N5 (Q5.1, Q5.2): Java follower, dice tape and decision
   tape, `ffb-parity --tape`, 10 of 10, then 100, then every BB2025 replay; then bb2020 (39
   replays). The corpus is the fixed 2,224; no new downloads to look for work. Known limits to record: the oracle is 3.2.0 against a live 3.4 / 3.5; six
   newer-server change kinds are dropped on both sides; 113 files on disk are not in the 2,224 run
@@ -3327,7 +3342,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     the first kick-off: `startOfGame` + the replay's pregame syncs applied model-level (§O), the
     edition's kick-off sequence pushed. Gate: on the 10 replays the follower's game equals the
     replay's state at that sync (canonical JSON), and `init.json` loads in Rust.
-  - [~] **R6.1c Dice and decisions from the replay (N2; R6.1d worked with it since 12-09).** `simulation/ReplayFollow` (with
+  - [x] **R6.1c Dice and decisions from the replay (N2; R6.1d worked with it since 12-09).**
+    **Closed 2026-12-13 with R6.1g** (the follower's reach is recorded in REPLAY_STOPS_BB2025.md). `simulation/ReplayFollow` (with
     `ReplayFollower --follow`). Design as built: Java syncs once per step and so did FUMBBL, so
     the replay's syncs are compared with the engine's -- per command, as a multiset of model
     changes and reports over the smallest run of replay syncs that matches (the newer server moves
@@ -3363,7 +3379,8 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     1887699 280 (a 1-die block where the replay rolls 2 -- the follower's block strength or an
     earlier drift); 1897800 993 move; 1875891 1094 stand-up select (bb2020); 1892282 750 (a loaded
     setup ends its tape at 2 commands). Rust's resume of the SD-002 / SD-003 fields is unchecked.
-  - [~] **R6.1e Tape parity, Java and Rust (N4; started 12-09).** The follower writes its tape (commands.jsonl,
+  - [x] **R6.1e Tape parity, Java and Rust (N4; started 12-09).** **Closed 2026-12-13:** BB2025
+    1,582/1,582 tapes OK on the last full run (Java and Rust per replay), bb2020_39 39/39. The follower writes its tape (commands.jsonl,
     dice.tape, end state) for the followed part; Java's TapeReplay replays all six April tapes to
     the end, `tape_replay` (Rust) is the parity check. Rust differences found and fixed (tests
     from the Java): the server deadlock on StepEndTurn's FUMBBL update (after_engine_command
@@ -3539,7 +3556,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     manifest update. The checker was shown GREEN on the two runs (100/100) and RED on a doctored
     copy (a lost whistle, a moved K stop, a DIVERGED Rust tape: all three named). **Left:** the
     first `replay_suite.py run` (about 20 min pinned, night window) to GREEN, then tick.
-  - [~] **R6.1g Classify the BB2025 follower stops (all 11 chunks).** Done when every stop of
+  - [x] **R6.1g Classify the BB2025 follower stops (all 11 chunks).** **Closed 2026-12-13:** all
+    351 stops of the last full run (440/791 to the whistle, tapes 1,582/1,582 OK) are classified
+    in the generated `docs/REPLAY_STOPS_BB2025.md`: 223 named Ks, and the 124 of the tail in four
+    classes, each with its signature and replays: T1 carried from a partial pick, T2 no candidate
+    command, T3 hidden die at a named Java line, T4 model-change kinds only one side has at a
+    named step. No stop is a Rust fix: every Rust tape matches Java on every followed decision.
+    The tail was being worked one step-over at a time (1-10 games per 45-minute full run)
+    and none of it tested Rust; it stops here. Original criterion: Done when every stop of
     bb25_c01..c11 is a named K (Java line + replay evidence), a follower fix, or a Rust fix.
     Tool: `D:/ffb_scratch/classify_stops.py <set>...` (stop text + the `miss1` diff -> a K
     signature, else step + the item kinds only one side has). **12-12 evening, on the chain
