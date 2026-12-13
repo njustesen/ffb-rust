@@ -30,6 +30,16 @@ class. If the audit was wrong, close the item with the evidence.
 
 ## RESUME HERE
 
+**Update 2026-12-13 ~15:00 (R6.1g, follower reach):** the step-overs of today (K1 both sides,
+K2, K7, K8; R6.1g notes) and the Rust StepPushback fix took the 791 from 165 to **425 to the
+whistle** (062730aa6), tapes 1,582/1,582 OK on every full run. 362 stops left
+(`D:/ffb_scratch/classes_1213b.txt`): named limits with no step-over K3 51, K8 36, K5 32,
+K7-with-Leader 21, K14 18, K17 12, K12 10, K16 5, K15 4, K4 4, K18 4 (about 200); the rest
+(about 160) is the tail, mostly carried from an earlier wrong partial pick (1963683: "enforce
+timeout" taken at sync 1522 in a plain block, then "choose PICK_ME_UP"; the stop at 1715 is
+far downstream). **Next:** classify the tail by its first carry (partials.txt per replay, the
+first line whose `left` grows), name each origin, fix what is the follower's.
+
 **Update 2026-12-12 ~17:00 (R6.1): every Rust tape replays to its end on `c17470ebe`.**
 Results: c01 194, c02 200, c03 200, c04 200, c05 200, c06 200, c07 177, c08 200, c09 193,
 c10 188, c11 84 = **2,036/2,036 BB2025**, and bb2020_39 **39/39**. The tape half of R6.1 has no
