@@ -3855,6 +3855,13 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       block-dice stops at a pushback (StepBlockRoll:92, the Frenzy second block) are all a
       Frenzy blocker against a Foul Appearance defender (1963721, 1964385, 1965984); the replay
       rolls Foul Appearance again before the second block (1963721 file 135, 147). Filed K1?.
+    - **K18 (new known limit): an enforced timeout.** Java's CLIENT_ENFORCE_TIMEOUT sets
+      timeoutEnforced and timeoutPossible=false, and bb2025 StepInitSelecting executeStep
+      :457-462 ends the turn at the timed-out coach's next declaration. The replay server sets
+      timeoutPossible back to true in the same sync and lets that coach go on declaring
+      (1965504 follower sync 142: timeoutEnforced, timeoutPossible false then true; 143 a
+      deselect, 144 a new secureTheBall declaration; 1964838 sync 723-725, 1964985 171-178 the
+      same). 3 stops.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
