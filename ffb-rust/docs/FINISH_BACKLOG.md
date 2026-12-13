@@ -3917,6 +3917,29 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       Rust's action gate skipped it (1965329 tape command 887: Java 5 dice, Rust 4). Unit test
       `move_rolls_foul_appearance_against_a_lashed_out_team_mate`, red without the fix; smoke
       15/15, renegades and chaos v nurgle 10/10; 1965329 tape replays to the end.
+    - **Full re-follow after the K1 step-over (12-13):** 373/791 to the whistle (165 before),
+      tapes 1,582/1,582 OK. Left by signature: K3 43, K8 36, K5 32, K2 33, K7 25, K1 48 (failed
+      rolls and carried), K14 16, the tail.
+    - **Follower: K8 Sidestep step-over (12-13).** When Java never asked Sidestep (a Grab
+      attacker) and the defender's square is one Java offers too, the replay's Sidestep dialog,
+      waiting flags, sidestep squares and sideStep report are the only difference. Taken only
+      when Java's own Sidestep question was not open at the command (else the coach's answer is
+      followed). Sample of the 40 K8 stops: 1 further, 1 to the whistle -- the defenders mostly
+      sidestep to a square a normal push does not offer (1963780 file 1056-1058: one normal
+      square (12,5), sidestepped to (10,7)), which stays a real difference.
+    - **Follower: K7 Break Tackle step-over (12-13).** Java applies the modifier to the dodge
+      (BreakTackle.java :28-45); the newer server rolls plain and offers it in a
+      reRollModifierChoice dialog on a failure (1966116 file 386-388). Same die, same outcome.
+      Sample of the 22 K7 stops: 7 further, 1 to the whistle, none back. The rest are mostly
+      a Leader re-roll only the replay offers (1966154 file 789: reRollProperties TRR+LEADER,
+      the coach took Leader; Java offers TRR only) = K5 the other way round.
+    - **Engine fix found by it (Rust server):** Java's StepPushback.handleCommand :91-98 takes
+      CLIENT_PUSHBACK from either coach, also while the Sidestep question to the defender's coach
+      is open (executeStep hides the dialog, :130); Rust's command_reaches_step dropped the
+      attacker's push as the other coach's (1966055 cmd 512, 1966066 cmd 760, 1966071 cmd 1206:
+      Rust left the pushed player in place). `pushback_reaches_step`: a Pushback reaches a
+      waiting StepPushback from either side. Unit test red without it; the three tapes replay to
+      the end; workspace green (ffb-parity does not use ffb-server, smoke unchanged).
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

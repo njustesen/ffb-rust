@@ -1093,7 +1093,8 @@ impl ServerCommandHandlerFactory {
         // Java: a step returns UNHANDLED_COMMAND for a command it does not wait for and nothing
         // happens. CLIENT_START_GAME is only waited for by StepInitStartGame, which raises no prompt.
         let prompt = gs.driver.as_ref().and_then(|d| d.current_prompt()).cloned();
-        if !command_reaches_step(gs.get_game(), prompt.as_ref(), side, &action) {
+        if !pushback_reaches_step(waiting_step, &action)
+            && !command_reaches_step(gs.get_game(), prompt.as_ref(), side, &action) {
             log::debug!("game {game_id}: {action:?} from {side:?} ignored: the prompt {prompt:?} is the other coach's");
             return;
         }
@@ -1813,6 +1814,15 @@ pub fn command_reaches_step(game: Option<&ffb_model::model::game::Game>, prompt:
         }
     }
     command_from_addressee(game, prompt, side)
+}
+
+/// Java bb2025 StepPushback.handleCommand (:91-98) takes CLIENT_PUSHBACK with no
+/// `checkCommandIsFrom…`: the Pushback goes on the stack (transformed for the away coach) and
+/// executeStep runs, which hides any open dialog (:130). So the attacker's push reaches the step
+/// even while the Sidestep question to the defender's coach is open (FUMBBL replay 1966055 tape
+/// command 512: Java pushes, Rust dropped the command as the other coach's).
+pub fn pushback_reaches_step(waiting_step: Option<ffb_engine::step::StepId>, action: &Action) -> bool {
+    waiting_step == Some(ffb_engine::step::StepId::Pushback) && matches!(action, Action::Pushback { .. })
 }
 
 pub fn command_from_addressee(game: Option<&ffb_model::model::game::Game>, prompt: Option<&ffb_model::prompts::AgentPrompt>, side: TeamSide) -> bool {
@@ -2581,6 +2591,19 @@ mod tests {
         }
         assert!(command_reaches_step(Some(&game), Some(&prompt), TeamSide::Home, &Action::EndTurn));
         assert!(!command_reaches_step(Some(&game), Some(&prompt), TeamSide::Away, &Action::EndTurn));
+    }
+
+    /// Java bb2025 StepPushback.handleCommand :91-98 takes CLIENT_PUSHBACK without a sender check:
+    /// while the Sidestep question to the defender's coach is open, the attacker's push still
+    /// reaches the step (FUMBBL replay 1966055 tape command 512). Only CLIENT_PUSHBACK, and only
+    /// while StepPushback waits.
+    #[test]
+    fn a_pushback_reaches_the_pushback_step_from_either_coach() {
+        use ffb_engine::step::StepId;
+        let push = Action::Pushback { player_id: "h08".into(), coord: ffb_model::types::FieldCoordinate::new(14, 12) };
+        assert!(pushback_reaches_step(Some(StepId::Pushback), &push));
+        assert!(!pushback_reaches_step(Some(StepId::BlockRoll), &push));
+        assert!(!pushback_reaches_step(Some(StepId::Pushback), &Action::EndTurn));
     }
 
     /// Java bb2025 StepIntercept :102-110 takes CLIENT_INTERCEPTOR_CHOICE without a sender check,

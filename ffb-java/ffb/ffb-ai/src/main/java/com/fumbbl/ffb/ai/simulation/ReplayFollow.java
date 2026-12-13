@@ -364,6 +364,15 @@ final class ReplayFollow {
 
         /** The game this attempt's command runs on (set by run). */
         GameState gs;
+        /**
+         * Java's Sidestep question was open when this command started (set by run). Then the
+         * replay's Sidestep round trip is Java's too and the coach's answer must be followed; the
+         * K8 step-over (onlySidestepChoice) is only for a Sidestep Java never asked (Grab).
+         * Without this the attacker's push answered the defender's question: Java takes it
+         * (StepPushback :91-98), the squares matched, but the defender's choice was not followed
+         * (1966055 tape command 512).
+         */
+        boolean javaAskedSidestep;
         /** Replay syncs whose Pitch Invasion report has been inverted into dice. */
         final java.util.Set<Integer> invasionsSpent = new java.util.HashSet<>();
         /** The stunned players of the Pitch Invasion being inverted, in report order. */
@@ -1004,7 +1013,8 @@ final class ReplayFollow {
                     balance.merge(item, -1, Integer::sum);
                 }
                 int off = offWithNetMoveSquares(balance);
-                if (off == 0 || onlyDodgeDialogRoundTrip(balance)) {
+                if (off == 0 || onlyDodgeDialogRoundTrip(balance) || !javaAskedSidestep && onlySidestepChoice(balance)
+                    || onlyBreakTackleDodge(balance)) {
                     r += m;
                     carry.clear();
                     javaItems.clear();
@@ -1597,6 +1607,9 @@ final class ReplayFollow {
     private void run(GameState gs, Attempt attempt, Candidate c) {
         seedShuffle(attempt.shuffleSeed());
         attempt.gs = gs;
+        attempt.javaAskedSidestep = gs.getGame().getDialogParameter() instanceof com.fumbbl.ffb.dialog.DialogSkillUseParameter
+            && ((com.fumbbl.ffb.dialog.DialogSkillUseParameter) gs.getGame().getDialogParameter()).getSkill() != null
+            && "Sidestep".equals(((com.fumbbl.ffb.dialog.DialogSkillUseParameter) gs.getGame().getDialogParameter()).getSkill().getName());
         server.getFortuna().setDelegate(attempt);
         HeadlessFantasyFootballServer.SYNC_LISTENER = attempt::onSync;
         try {
@@ -3621,6 +3634,102 @@ final class ReplayFollow {
         }
         return extra.keySet().stream().anyMatch(item -> item.startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")
             && item.contains("\"dialogId\":\"skillUse\"") && item.contains("\"skill\":\"Dodge\""));
+    }
+
+    /**
+     * Known limit K8 (server version): this Java cancels Sidestep when the attacker has Grab
+     * (bb2025 SidestepBehaviour :43-58, Grab's CancelSkillProperty canChooseOwnPushedBackSquare,
+     * also for a chain push in the Grab player's block), so the attacker picks the square from the
+     * normal ones; the newer server asks the defender's coach (skillUse Sidestep dialog, waiting
+     * on/off, the sidestep squares, a pushback report with pushbackMode sideStep). When the
+     * defender's square is one Java offers too, the follower's push names it and the players end
+     * on the same squares. Then the two sides differ only in that dialog traffic and the pushback
+     * squares shown (1964473 file 2140-2142). A square Java does not offer still differs: the
+     * coordinates do not match.
+     */
+    static boolean onlySidestepChoice(Map<String, Integer> balance) {
+        boolean sidestep = false;
+        Map<String, Integer> rest = new HashMap<>();
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            if (e.getValue() == 0) {
+                continue;
+            }
+            if (e.getValue() < 0 && (item.startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")
+                && item.contains("\"dialogId\":\"skillUse\"") && item.contains("\"skill\":\"Sidestep\"")
+                || item.startsWith("{\"reportId\":\"pushback\"") && item.contains("\"pushbackMode\":\"sideStep\""))) {
+                sidestep = true;
+                continue;
+            }
+            if (item.startsWith("{\"modelChangeId\":\"fieldModelAddPushbackSquare\"")
+                || item.startsWith("{\"modelChangeId\":\"fieldModelRemovePushbackSquare\"")
+                || item.startsWith("{\"reportId\":\"pushback\"")) {
+                continue;
+            }
+            if (e.getValue() < 0 && (item.equals(DIALOG_CLOSE) || item.equals(WAITING_ON) || item.equals(WAITING_OFF))) {
+                continue;
+            }
+            rest.put(item, e.getValue());
+        }
+        return sidestep && rest.isEmpty();
+    }
+
+    /**
+     * Known limit K7 (server version): this Java's bb2025 BreakTackle (ffb-common
+     * skill/bb2025/BreakTackle.java :28-45) is a dodge modifier applied whenever the skill is
+     * unused, so the dodgeRoll report carries "Break Tackle ST n" and the lower minimum and the
+     * skill is marked used. The newer server rolls the dodge plain and, on a failure, offers the
+     * modifier in a reRollModifierChoice dialog (1966116 file 386-388: dodgeRoll 2 vs 3 failed,
+     * the dialog, skillUse Break Tackle used). Same die, same outcome: the two sides then differ
+     * only in the dodge report and that dialog traffic. A plain success in the replay is taken
+     * too (Java has marked the skill used where the replay has not; a later dodge in the same
+     * action would differ and stop there).
+     */
+    static boolean onlyBreakTackleDodge(Map<String, Integer> balance) {
+        String javaDodge = null;
+        String replayDodge = null;
+        boolean replaySkillUse = false;
+        boolean replayDialog = false;
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            int n = e.getValue();
+            if (n == 0) {
+                continue;
+            }
+            if (n == 1 && javaDodge == null && item.startsWith("{\"reportId\":\"dodgeRoll\"")
+                && item.contains("\"successful\":true") && item.contains("Break Tackle")) {
+                javaDodge = item;
+            } else if (n == 1 && item.startsWith("{\"modelChangeId\":\"actingPlayerMarkSkillUsed\"")
+                && item.contains("Break Tackle")) {
+                // Java marked it; the replay did not (a plain success)
+            } else if (n == -1 && replayDodge == null && item.startsWith("{\"reportId\":\"dodgeRoll\"")
+                && !item.contains("Break Tackle")) {
+                replayDodge = item;
+            } else if (n == -1 && item.startsWith("{\"reportId\":\"skillUse\"")
+                && item.contains("\"skill\":\"Break Tackle\"") && item.contains("\"used\":true")) {
+                replaySkillUse = true;
+            } else if (n == -1 && item.startsWith("{\"modelChangeId\":\"gameSetDialogParameter\"")
+                && item.contains("\"dialogId\":\"reRollModifierChoice\"")) {
+                replayDialog = true;
+            } else if (n == -1 && item.equals(DIALOG_CLOSE)) {
+                // the choice dialog closing
+            } else {
+                return false;
+            }
+        }
+        if (javaDodge == null || replayDodge == null
+            || !field(javaDodge, "playerId").equals(field(replayDodge, "playerId"))
+            || !field(javaDodge, "roll").equals(field(replayDodge, "roll"))) {
+            return false;
+        }
+        boolean replayPassed = replayDodge.contains("\"successful\":true");
+        return replayPassed ? !replaySkillUse && !replayDialog : replaySkillUse;
+    }
+
+    /** The raw value of a top-level "name": field of a JSON item ("" when absent). */
+    private static String field(String item, String name) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"" + name + "\":(\"[^\"]*\"|[-0-9]+)").matcher(item);
+        return m.find() ? m.group(1) : "";
     }
 
     static void cancelDialogRoundTrip(Map<String, Integer> carry) {
