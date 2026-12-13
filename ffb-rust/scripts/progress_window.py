@@ -168,6 +168,24 @@ DECISIONS_HISTORY = Path("D:/ffb_scratch/decisions_history.json")
 # moves them, where the 40 above only move when a fix lands in one of those 40 (user, 12-13).
 FULL_LOG = Path("D:/ffb_scratch/stops25.log")
 FULL_SET = 791
+def read_finished_elsewhere():
+    """(replays followed on 12-12 outside the 791, of them to the final whistle), from the
+    chunk logs bb25_c01..c11 (the full BB2025 pass the 791 were cut from)."""
+    stopped = set()
+    try:
+        for l in Path("D:/ffb_scratch/stops25.txt").read_text(encoding="utf-8").splitlines():
+            if l.strip():
+                stopped.add(Path(l.strip()).stem)
+    except OSError:
+        return 0, 0
+    res = {}
+    for p in sorted(Path("D:/ffb_scratch").glob("bb25_c[0-9][0-9].log")):
+        for rid, v in read_follow(p).items():
+            res[rid] = v[2]
+    out = [w for rid, w in res.items() if rid not in stopped]
+    return len(out), sum(out)
+
+
 def FULL_SAVED_LOG():
     """The newest saved full run (stops25_before_<tag>.log, copied before each new run)."""
     saved = sorted(Path("D:/ffb_scratch").glob("stops25_before_*.log"), key=lambda p: p.stat().st_mtime)
@@ -221,12 +239,12 @@ def read_work_periods():
         return []
 
 
-def read_tapes():
+def read_tapes(path=None):
     """Tape checks of the last re-follow, per engine: {"java": (ok, bad), "rust": (ok, bad)}.
-    tapes40.log has a '=== java' section, then '=== rust'."""
+    The log has a '=== java' section, then '=== rust'."""
     out = {"java": [0, 0], "rust": [0, 0]}
     try:
-        text = TAPES_LOG.read_text(encoding="utf-8", errors="replace")
+        text = (path or TAPES_LOG).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return {k: tuple(v) for k, v in out.items()}
     side = "java"
@@ -342,6 +360,7 @@ def main():
                 refresh_work_periods(first)
             data["follow"] = read_follow(FOLLOW_LOG)
             data["tapes"] = read_tapes()
+            data["tapes_full"] = read_tapes(Path("D:/ffb_scratch/tapes_stops25.log"))
             data["follow_mtime"] = max(file_mtime(FOLLOW_LOG), file_mtime(TAPES_LOG))
             data["live"] = {row["glob"]: read_suite_progress(row["glob"])
                             for row in data["status"].get("suites", []) if row.get("glob")}
@@ -508,7 +527,7 @@ def main():
         # far each got (green = final whistle, amber = the share of its syncs reached); the 40-set
         # regression check as a line of text under it
         ry = top + (162 if suites or suites is None else 56)
-        x, y, w = panel(rx, ry, col_w, 150, f"FUMBBL replays (R6.1): the {FULL_SET} not finished on 12-12")
+        x, y, w = panel(rx, ry, col_w, 150, "FUMBBL replays (R6.1)")
         full_pts = data.get("whistle_full", [])
         full_now = data.get("full", {})
         shown = full_now if len(full_now) >= FULL_SET else data.get("full_last", {})
@@ -519,8 +538,11 @@ def main():
             shown = data.setdefault("full_saved", read_follow(FULL_SAVED_LOG()))
         b_end = sum(1 for v in shown.values() if v[2])
         b_dec = sum(v[0] for v in shown.values())
-        t = f"last full run: {b_end}/{FULL_SET} to the final whistle, {b_dec:,} decisions"
-        screen.blit(font.render(fit(font, t, w), True, TEXT), (x, y - 4))
+        if "elsewhere" not in data:
+            data["elsewhere"] = read_finished_elsewhere()
+        n_else, w_else = data["elsewhere"]
+        t = f"all BB2025: {w_else + b_end:,}/{n_else + FULL_SET:,} to the final whistle"
+        screen.blit(mid.render(fit(mid, t, w), True, TEXT), (x, y - 6))
         shares = sorted((1.0 if v[2] else v[1] for v in shown.values()), reverse=True)
         if shares:
             ch = 34
@@ -539,19 +561,18 @@ def main():
         up = sum(1 for r, v in live.items() if r in base and v[0] > base[r][0])
         down = sum(1 for r, v in live.items() if r in base and v[0] < base[r][0])
         l_dec = sum(v[0] for v in live.values())
-        b40 = sum(1 for v in base.values() if v[2])
-        if refollowing:
-            t = f"40-replay check running: {len(live)}/{REPLAYS} followed, {up} up, {down} down"
-        else:
-            t = f"40-replay check: {b40}/{len(base) or REPLAYS} to the whistle, {up} up, {down} down"
-        screen.blit(font.render(fit(font, t, w), True, RED if down else TEXT), (x, y + 62))
-        # each engine replays the 40 tapes; a tape that does not match is an engine bug to fix
+        t = f"the {FULL_SET} not finished on 12-12: {b_end} to the whistle, {b_dec:,} decisions"
+        screen.blit(font.render(fit(font, t, w), True, TEXT), (x, y + 62))
+        # each engine replays the 791 tapes of the last full run; a tape that does not match is an
+        # engine bug to fix
+        ftapes = data.get("tapes_full", {"java": (0, 0), "rust": (0, 0)})
+        fbad = ftapes["java"][1] + ftapes["rust"][1]
         parts = []
         for eng, name in (("java", "Java"), ("rust", "Rust")):
-            ok, bad = tapes[eng]
-            parts.append(f"{name} {ok}/{REPLAYS} match" + (f" ({bad} differ: bugs to fix)" if bad else ""))
+            ok, bad = ftapes[eng]
+            parts.append(f"{name} {ok}/{FULL_SET} match" + (f" ({bad} differ: bugs to fix)" if bad else ""))
         t = "tapes: " + ", ".join(parts)
-        screen.blit(font.render(fit(font, t, w), True, RED if tapes_bad else DIM), (x, y + 84))
+        screen.blit(font.render(fit(font, t, w), True, RED if fbad else DIM), (x, y + 84))
 
         # certification
         cy = ry + 162
