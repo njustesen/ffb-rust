@@ -549,6 +549,21 @@ impl ServerCommandHandlerFactory {
         }
         let mut seats = Vec::new();
         for (index, config) in self.bot_configs.iter().enumerate() {
+            // R9.1: a `.json` team is a Java Team JSON file (a replay's team), registered by id.
+            let mut config = config.clone();
+            if config.team_id.ends_with(".json") {
+                let registered = std::fs::read_to_string(&config.team_id).map_err(|e| e.to_string())
+                    .and_then(|text| serde_json::from_str(&text).map_err(|e| e.to_string()))
+                    .and_then(crate::game_cache::register_json_team);
+                match registered {
+                    Ok(id) => config.team_id = id,
+                    Err(e) => {
+                        log::error!("FFB_BOT: team file {} cannot be loaded: {e}", config.team_id);
+                        return;
+                    }
+                }
+            }
+            let config = &config;
             let team = match GameCache::get_team_by_id(&config.team_id, &self.team_cache, &self.roster_cache) {
                 Ok(team) => team,
                 Err(e) => {
@@ -579,11 +594,15 @@ impl ServerCommandHandlerFactory {
                     }
                 }
             };
-            let seed = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(1)
-                .wrapping_add(index as u64);
+            // R9.1: with FFB_GAME_SEED the bots' randomness follows from the game's seed.
+            let seed = match crate::handler::server_command_handler_join_approved::game_seed_from_env() {
+                Some(game_seed) => crate::bot::seat_seed(game_seed, index),
+                None => std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(1)
+                    .wrapping_add(index as u64),
+            };
             match crate::bot::BotSeat::new(side, &config.agent, seed) {
                 Ok(seat) => seats.push(seat),
                 Err(e) => {

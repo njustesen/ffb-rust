@@ -95,6 +95,51 @@ impl TapeRecorder {
         self.n += 1;
     }
 
+    /// R9.1: one bot decision as the client commands a Java client sends for it. The first
+    /// carries the state the decision met; the others `"check": false` (the folded engine has no
+    /// state between them to compare). `check_first` false: the first is unchecked too (see
+    /// `bot::declaration_alone`).
+    pub fn record_group(&mut self, home: bool, hash: &str, dice: u64, cmds: Vec<serde_json::Value>, check_first: bool) {
+        for (i, cmd) in cmds.into_iter().enumerate() {
+            if self.ended {
+                return;
+            }
+            let mut line = serde_json::json!({"n": self.n, "home": home, "hash": hash, "dice": dice, "cmd": cmd});
+            if i > 0 || !check_first {
+                line["check"] = serde_json::Value::Bool(false);
+            }
+            let _ = writeln!(self.commands, "{line}");
+            let _ = self.commands.flush();
+            self.n += 1;
+        }
+    }
+
+    /// R9.1: a bot decision no client command stands for; the tape ends here (a replay stops
+    /// with an error naming it).
+    pub fn record_unencoded(&mut self, home: bool, hash: &str, dice: u64, what: &str) {
+        if self.ended {
+            return;
+        }
+        let line = serde_json::json!({"n": self.n, "home": home, "hash": hash, "dice": dice, "unencoded": what});
+        let _ = writeln!(self.commands, "{line}");
+        let _ = self.commands.flush();
+        self.ended = true;
+    }
+
+    /// The number the next tape line gets.
+    pub fn next_n(&self) -> u64 {
+        self.n
+    }
+
+    /// The tape's folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn is_ended(&self) -> bool {
+        self.ended
+    }
+
     /// The game's end: the final state.
     pub fn record_end(&mut self, hash: &str, dice: u64) {
         if self.ended {
@@ -233,12 +278,18 @@ pub async fn replay(dir: &Path) -> Result<ReplayOutcome, String> {
         if let Some(d) = divergence.lock().unwrap().clone() {
             return Err(format!("before {what}: {d}"));
         }
-        if hash != expected_hash || dice != expected_dice {
+        // R9.1: a bot's decision that takes more than one client command is recorded with the
+        // state before its first command only; the others carry `"check": false`.
+        let checked = entry["check"].as_bool() != Some(false);
+        if checked && (hash != expected_hash || dice != expected_dice) {
             return Err(format!("before {what}: state {hash} after {dice} dice, the tape has {expected_hash} after {expected_dice}"));
         }
         if entry["end"].as_bool() == Some(true) {
             outcome.ended = true;
             break;
+        }
+        if let Some(what) = entry["unencoded"].as_str() {
+            return Err(format!("command {}: the bot's decision has no client command: {what}", outcome.commands));
         }
         // The Java follower reseeds Collections.shuffle's stream before every command (ReplayFollow
         // seedShuffle, as TapeReplay); older tapes carry no seed.
@@ -394,6 +445,29 @@ mod tests {
         assert!(divergence.lock().unwrap().is_none());
         tape.get_die_roll(6);
         assert!(divergence.lock().unwrap().as_deref().unwrap().contains("past the end"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R9.1: a bot decision's commands carry the state before the first; the others are marked
+    /// unchecked; an unencoded decision ends the tape.
+    #[test]
+    fn a_group_checks_its_first_command_only() {
+        let dir = std::env::temp_dir().join(format!("ffb_tape_group_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (mut recorder, _source) = TapeRecorder::start(dir.clone(), 7, None).unwrap();
+        recorder.record_group(true, "h", 3, vec![serde_json::json!({"a": 1}), serde_json::json!({"b": 2})], true);
+        recorder.record_group(true, "h1", 3, vec![serde_json::json!({"c": 3})], false);
+        recorder.record_unencoded(false, "h2", 4, "Treacherous");
+        recorder.record_command(true, "h3", 5, serde_json::json!({}));
+        assert!(recorder.is_ended());
+        drop(recorder);
+        let text = std::fs::read_to_string(dir.join("commands.jsonl")).unwrap();
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!((lines[0]["n"].as_u64(), lines[0].get("check")), (Some(0), None));
+        assert_eq!((lines[1]["n"].as_u64(), lines[1]["check"].as_bool(), lines[1]["hash"].as_str()), (Some(1), Some(false), Some("h")));
+        assert_eq!((lines[2]["n"].as_u64(), lines[2]["check"].as_bool()), (Some(2), Some(false)));
+        assert_eq!(lines[3]["unencoded"], "Treacherous");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

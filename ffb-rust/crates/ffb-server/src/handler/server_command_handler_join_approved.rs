@@ -612,11 +612,14 @@ impl ServerCommandHandlerJoinApproved {
                 // Java: `startGame` on a fresh game pushes the `StartGame` sequence and runs
                 // `startNextStep()` (the dice come from the server's own `DiceRoller`, i.e. the
                 // server's Fortuna; the clock seed only matters for a cache with no server).
-                let seed = std::time::SystemTime::now()
+                // FINISH_BACKLOG R9.1: `FFB_GAME_SEED` makes a game repeatable -- the dice come
+                // from the engine's seeded stream instead of the server's Fortuna.
+                let fixed_seed = game_seed_from_env();
+                let seed = fixed_seed.unwrap_or_else(|| std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_nanos() as u64)
-                    .unwrap_or(0);
-                let source = self.game_cache.lock().unwrap().die_source();
+                    .unwrap_or(0));
+                let source = if fixed_seed.is_some() { None } else { self.game_cache.lock().unwrap().die_source() };
                 // FINISH_BACKLOG R6.1a: with FFB_TAPE_DIR the game is recorded as a tape.
                 let tape = match crate::tape::TapeRecorder::dir_for(game_id) {
                     Some(dir) => Some(crate::tape::TapeRecorder::start(dir, seed, source)),
@@ -688,6 +691,15 @@ impl ServerCommandHandlerJoinApproved {
     }
 }
 
+/// R9.1: `FFB_GAME_SEED`, the seed of a repeatable game (none: the clock and the server's dice).
+pub fn game_seed_from_env() -> Option<u64> {
+    parse_game_seed(std::env::var("FFB_GAME_SEED").ok().as_deref())
+}
+
+fn parse_game_seed(raw: Option<&str>) -> Option<u64> {
+    raw.and_then(|v| v.trim().parse::<u64>().ok())
+}
+
 /// Java's `ClientMode` enum constant name (`"PLAYER"`, `"SPECTATOR"`,
 /// `"REPLAY"`), stored as a plain `String` on
 /// `InternalServerCommandJoinApproved` pending full enum wiring there.
@@ -705,6 +717,14 @@ mod tests {
     use super::*;
     use ffb_model::enums::Rules;
     use ffb_model::model::team::Team;
+
+    /// R9.1: a game seed is a plain number; anything else is no seed (the clock's).
+    #[test]
+    fn the_game_seed_is_a_number_or_none() {
+        assert_eq!(parse_game_seed(Some(" 1000123 ")), Some(1_000_123));
+        assert_eq!(parse_game_seed(Some("x")), None);
+        assert_eq!(parse_game_seed(None), None);
+    }
 
     fn setup() -> (
         Arc<Mutex<GameCache>>,

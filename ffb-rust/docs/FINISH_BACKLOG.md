@@ -4147,6 +4147,44 @@ traced to the Java method, line by line.
   sides; (c) a worker / `gate.py` mode and a tally line in `cert_tally.py`; (d) a first small
   run to shake out reds, then the 1,000 when that run is clean.
 
+  **2026-12-13 built (branch `r9.1-bcset`), first run 0/20, not done.**
+  *Design.* One game = one Rust `ffb-server` with both seats bots (`FFB_BOT`, model agent through
+  `ml/game_bc/serve.py --temperature 1.0 --seed {seed}`; the checkpoint is g17_seed2 epoch 117).
+  Dice come from `FFB_GAME_SEED` (the seed from `seed_alloc.py`); each seat's sampler seed is
+  `bot::seat_seed(seed, seat)`. Teams: `scripts/bc_set.py` samples two of the 1,582 sides in
+  the 791 stops25 BB2025 `init.json`s, with stars, mercenaries and riotous rookies stripped
+  and at least 11 fit players required. The sampled teams are written as Java Team JSON and
+  served by `game_cache::register_json_team`. Each live bot decision is encoded
+  (`bot_wire.rs`) into the Java client's wire commands and recorded on an R6.1a tape. The
+  tape is then replayed by Rust `tape_replay` (the GUI command path) and by Java `TapeReplay`.
+  *Verdict:* GREEN when both replays reach the tape's end. That checks the state hash and
+  dice count before every decision and at the end. Two kinds of decision are not checked:
+  the later commands inside one decision's group, and the decision right after a bare
+  declaration (the folded engine dispatches it at once, the GUI parks it). Reports, events
+  and the step stack are not compared yet. A decision with no client command writes
+  `unencoded` and the game is red. The `bc` tally line in `cert_tally.py` is printed but is
+  not part of ALL GREEN.
+  *Run `bc1` (20 games, 4 workers, `D:/ffb_bcset/bc1`): 0 GREEN, 20 RED.*
+  - 15 reds are `unencoded`: the encoder has no command yet for UseProReRollForBlock (5),
+    UseInducement wizard (2), ThrowTeamMate / KickTeamMate (3), HitAndRun, Intercept
+    {attempt:false}, ApothecaryChoice and UseBrawler. Since the run, ProReRoll, Brawler,
+    UseInducement and ApothecaryChoice are encoded; none of these four has been replayed yet.
+  - 5 reds are `replay`, and in all 5 Rust and Java agree with each other. Each comes from
+    the same pattern: the model declares Move and at once ends the action (deselect). For a
+    prone player the folded engine stands him up at the declaration, which sets
+    `turn_started`. On the deselect he is put back prone, but `turn_started` stays set. In
+    Java (and on Rust's GUI path) the MOVE declaration plus deselect changes nothing.
+    Seen on s1177311: away `td` bit `turn_started` 1 live, 0 in both replays.
+    This is a Rust engine red in the folded agent path; it is not fixed yet.
+  - Harness fixes on the way: TapeReplay puts back the null bb2025 StepBuyInducements gold
+    that `initFrom` reads as 0 (this skipped the second team's purchase). The block dice
+    dialog's re-roll decline sends no command. An apothecary answer always names a type.
+  *Left before the 1,000:*
+  - the folded prone-Move-then-end red;
+  - encodings for TTM/KTM (two commands), HitAndRun and Intercept-decline;
+  - a clean re-run of 20;
+  - reports and events in the verdict.
+
 ---
 
 ## Appendix

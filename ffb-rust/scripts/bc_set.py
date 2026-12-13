@@ -1,0 +1,235 @@
+"""FINISH_BACKLOG R9.1: the BC parity set -- the behaviour-cloned model plays both sides, Java
+replays the same game.
+
+    python scripts/bc_set.py --name bc1 --games 1000 --workers 4
+
+Per game:
+  1. a fresh seed (seed_alloc.py; never reused);
+  2. two teams sampled with that seed from the FUMBBL replays' teams (D:/ffb_scratch/stops25/*/
+     init.json, home and away from different replays), the hired stars / mercenaries / riotous
+     rookies taken out (the team as it was before the game's inducements);
+  3. the Rust server (ffb-server) plays the game BB2025, a model bot in each seat, sampling its
+     policy (serve.py --temperature, seeded from the game seed), the dice from the game seed
+     (FFB_GAME_SEED), recorded as a tape (FFB_TAPE_DIR): each bot decision as the client commands
+     a Java client sends for it (bot_wire.rs);
+  4. the tape replayed by Rust (tape_replay: the server's own command path) and by Java
+     (TapeReplay: GameState.handleCommand), each checking the state hash and dice count before
+     every bot decision and at the end.
+
+A game is GREEN when both replays reach the end line with the recorded hash and dice. What that
+covers and what not: see the R9.1 notes in docs/FINISH_BACKLOG.md.
+
+One verdict line per game in <root>/<name>/verdicts.txt (ending with the seed), a summary in
+<root>/<name>/summary.txt. Resumable: a rerun plays the games still missing (on fresh seeds).
+"""
+import argparse
+import concurrent.futures
+import glob
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)                       # ffb-rust/
+REPO = os.path.dirname(ROOT)
+sys.path.insert(0, HERE)
+from seed_alloc import allocate  # noqa: E402
+
+SERVER_DIR = os.path.join(REPO, 'ffb-java', 'ffb', 'ffb-server')
+JAR = os.path.join(REPO, 'ffb-java', 'ffb', 'ffb-ai', 'target', 'ffb-ai-jar-with-dependencies.jar')
+TARGET = os.environ.get('CARGO_TARGET_DIR', os.path.join(ROOT, 'target'))
+REPLAYS = 'D:/ffb_scratch/stops25'
+# The model lives in the main checkout only (ml/ is not tracked).
+GAME_BC = 'C:/Users/Admin/niels/ffb-rust/ffb-rust/ml/game_bc'
+CKPT = GAME_BC + '/runs/g17_seed2/epoch_117.pt'
+# players a coach hires for one game: not part of the team
+HIRED = {'Star', 'Mercenary', 'RiotousRookie'}
+RESULT = re.compile(r'^(OK|DIVERGED|ERROR|FAIL)\b.*$', re.M)
+LOCK = threading.Lock()
+
+
+def team_pool(replays):
+    """Every replay team with eleven players fit to play once the hired ones are gone."""
+    pool = []
+    for d in sorted(os.listdir(replays)):
+        p = os.path.join(replays, d, 'init.json')
+        if not os.path.exists(p):
+            continue
+        with open(p, encoding='utf-8') as f:
+            game = json.load(f)['game']
+        for side in ('teamHome', 'teamAway'):
+            team = game[side]
+            players = [pl for pl in team['playerArray'] if pl.get('playerType') not in HIRED]
+            if sum(1 for pl in players if not pl.get('recoveringInjury')) >= 11:
+                pool.append((d, side, team['teamId']))
+    return pool
+
+
+def load_team(replays, replay, side, coach):
+    with open(os.path.join(replays, replay, 'init.json'), encoding='utf-8') as f:
+        team = json.load(f)['game'][side]
+    team['playerArray'] = [pl for pl in team['playerArray'] if pl.get('playerType') not in HIRED]
+    team['coach'] = coach
+    return team
+
+
+def sample_teams(pool, seed):
+    rng = random.Random(seed)
+    home = rng.choice(pool)
+    while True:
+        away = rng.choice(pool)
+        if away[2] != home[2]:
+            return home, away
+
+
+def run(cmd, cwd, timeout):
+    try:
+        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        text = p.stdout.decode('utf-8', 'replace')
+    except subprocess.TimeoutExpired:
+        return 'FAIL timeout'
+    m = RESULT.search(text)
+    return m.group(0).strip() if m else 'FAIL ' + (text.strip().splitlines() or ['no output'])[-1][:200]
+
+
+def play(args, pool, out, k, port, seed=None):
+    # a red game is played again with its own seed (--repro); every other game takes a fresh one
+    seed = seed if seed is not None else int(allocate(1).split('-')[0])
+    home, away = sample_teams(pool, seed)
+    gdir = os.path.join(out, 'games', f's{seed}')
+    os.makedirs(gdir, exist_ok=True)
+    files = []
+    for name, (replay, side, _) in (('home', home), ('away', away)):
+        path = os.path.join(gdir, f'{name}.json').replace('\\', '/')
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(load_team(REPLAYS, replay, side, 'bc' + name.capitalize()), f)
+        files.append(path)
+    tape_root = os.path.join(gdir, 'tape')
+    serve = os.path.join(GAME_BC, 'serve.py')
+    env = dict(os.environ,
+               FFB_BOT=f'{files[0]}:model,{files[1]}:model',
+               FFB_BOT_GAME='bc',
+               FFB_BOT_MODEL_CMD=f'"{sys.executable}" "{serve}" --ckpt "{args.ckpt}" --device cpu '
+                                 f'--temperature {args.temperature} --seed {{seed}}',
+               FFB_MODEL_JOINT='1', FFB_MODEL_HIRE='1',
+               FFB_GAME_SEED=str(seed), FFB_TAPE_DIR=tape_root,
+               FFB_BOT_DELAY_MS='0', FFB_BOT_EXIT_ON_END='1', RUST_LOG='info')
+    exe = os.path.join(TARGET, 'release', 'ffb-server.exe')
+    override = os.path.join(HERE, 'server_local.override.ini')
+    start = time.time()
+    with open(os.path.join(gdir, 'server.log'), 'w') as log:
+        server = subprocess.Popen([exe, f'127.0.0.1:{port}', '-override', override], cwd=SERVER_DIR,
+                                  stdout=subprocess.DEVNULL, stderr=log, env=env)
+        try:
+            server.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
+    secs = int(time.time() - start)
+    tapes = glob.glob(os.path.join(tape_root, 'game_*'))
+    teams = f'home={home[0]}:{home[1]} away={away[0]}:{away[1]}'
+    if not tapes:
+        verdict = f'RED nogame secs={secs}'
+    else:
+        tape = tapes[0]
+        with open(os.path.join(tape, 'commands.jsonl'), encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        last = json.loads(lines[-1]) if lines else {}
+        if 'unencoded' in last:
+            verdict = f'RED unencoded n={last.get("n")} "{last["unencoded"][:120]}" secs={secs}'
+        elif not last.get('end'):
+            verdict = f'RED unfinished commands={len(lines)} secs={secs}'
+        else:
+            rust = run([os.path.join(TARGET, 'release', 'tape_replay.exe'), tape], SERVER_DIR, args.timeout)
+            java = run(['java', '--add-opens', 'java.base/java.util=ALL-UNNAMED', '-cp', args.jar,
+                        'com.fumbbl.ffb.ai.parity.TapeReplay', '.', tape], SERVER_DIR, args.timeout)
+            green = rust.startswith('OK') and rust.endswith('ended') and java.startswith('OK') and java.endswith('ended')
+            short = lambda s: s.replace(tape, '').strip()[:220]  # noqa: E731
+            verdict = (f'{"GREEN" if green else "RED replay"} commands={len(lines) - 1} secs={secs} '
+                       f'rust="{short(rust)}" java="{short(java)}"')
+    line = f'bc {verdict} {teams} seed={seed}'
+    with LOCK:
+        with open(os.path.join(out, 'verdicts.txt'), 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    print(line, flush=True)
+    return line
+
+
+def summarise(out, target):
+    path = os.path.join(out, 'verdicts.txt')
+    lines = open(path, encoding='utf-8').read().splitlines() if os.path.exists(path) else []
+    lines = [ln for ln in lines if ln.startswith('bc ')]
+    kinds = {}
+    for ln in lines:
+        kind = ' '.join(ln.split()[1:3]) if ln.split()[1] == 'RED' else 'GREEN'
+        kinds[kind] = kinds.get(kind, 0) + 1
+    green = kinds.get('GREEN', 0)
+    text = (f'bc set {os.path.basename(out)}: {len(lines)}/{target} games, {green} GREEN, '
+            f'{len(lines) - green} RED  ' + ', '.join(f'{k} {v}' for k, v in sorted(kinds.items())) + '\n')
+    with open(os.path.join(out, 'summary.txt'), 'w', encoding='utf-8') as f:
+        f.write(text)
+    print(text, end='')
+    return len(lines)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--name', default='bc1')
+    ap.add_argument('--games', type=int, default=1000, help='the set\'s size (a rerun plays the missing ones)')
+    ap.add_argument('--workers', type=int, default=4)
+    ap.add_argument('--root', default='D:/ffb_bcset')
+    ap.add_argument('--ckpt', default=CKPT)
+    ap.add_argument('--jar', default=JAR)
+    ap.add_argument('--temperature', type=float, default=1.0, help='the policy is sampled at this temperature')
+    ap.add_argument('--timeout', type=int, default=3600, help='seconds per game (and per replay)')
+    ap.add_argument('--port', type=int, default=22400, help='first server port; worker i uses port + i')
+    ap.add_argument('--repro', type=int, default=None, help='play this seed again (verdict in <name>_repro)')
+    args = ap.parse_args()
+    if args.repro is not None:
+        out = os.path.join(args.root, args.name + '_repro')
+        os.makedirs(out, exist_ok=True)
+        play(args, team_pool(REPLAYS), out, 0, args.port, seed=args.repro)
+        return 0
+    out = os.path.join(args.root, args.name)
+    os.makedirs(out, exist_ok=True)
+    done = summarise(out, args.games)
+    todo = max(0, args.games - done)
+    if not todo:
+        return 0
+    pool = team_pool(REPLAYS)
+    print(f'{len(pool)} replay teams; {todo} games to play on {args.workers} workers', flush=True)
+    ports = list(range(args.port, args.port + args.workers))
+    free = threading.Semaphore(args.workers)
+    port_lock = threading.Lock()
+
+    def job(k):
+        with port_lock:
+            port = ports.pop()
+        try:
+            return play(args, pool, out, k, port)
+        except Exception as e:  # a harness failure is a verdict too, never a silent gap
+            line = f'bc RED harness "{str(e)[:160]}" seed=none'
+            with LOCK:
+                with open(os.path.join(out, 'verdicts.txt'), 'a', encoding='utf-8') as f:
+                    f.write(line + '\n')
+            return line
+        finally:
+            with port_lock:
+                ports.append(port)
+            free.release()
+
+    with concurrent.futures.ThreadPoolExecutor(args.workers) as pool_x:
+        for k in range(todo):
+            free.acquire()
+            pool_x.submit(job, k)
+    summarise(out, args.games)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
