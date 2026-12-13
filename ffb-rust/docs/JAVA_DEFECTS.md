@@ -373,6 +373,24 @@ when every step up to the stop agrees, like JD-002's mirrored exception. The gat
 
 ---
 
+## JD-012 — ending the turn at a kickoff Blitz's blitz-target window leaves no step
+
+| | |
+|---|---|
+| **Where** | `ffb-server/.../step/bb2025/StepSelectBlitzTarget.java:206-211`: on `endTurn` it clears the WHOLE step stack and pushes an EndPlayerAction sequence. In a kickoff Blitz (Charge!) turn the stack held the rest of the kickoff (`generator/bb2025/Kickoff.java:50-56`, KICKOFF_ANIMATION … END_KICKOFF), and `bb2025/shared/StepEndFeeding.java:96-115` pushes an end only for REGULAR and KICKOFF_RETURN, not BLITZ. |
+| **Surfaces as** | No exception: after the EndPlayerAction sequence no step is left, and the game waits forever. |
+| **Effect** | The Java client offers End Turn there (`TurnDiceStatusComponent:183-187` default arm, `MoveLogicModule:207` sends it with turn mode `selectBlitzTarget`), so a coach can end a game this way. |
+| **Found on** | R9.1 BC set bc2, seed 1182829: a Charge!, a star declares a blitz, the policy's fallback ends the turn; the Rust server waited 1800 s. The Java tape replay accepts the same command (TapeReplay, command 564). |
+| **Rust flag** | none; Rust ports it (`step/bb2025/step_select_blitz_target.rs`, `with_clear_stack`). |
+
+### What the harness does
+
+The BC model agent (`ffb-parity/src/model_agent.rs`, `avoid_kickoff_blitz_dead_end`) answers an
+End Turn at that window with the window's END_MOVE (the acting player selected,
+`SelectBlitzTargetLogicModule` :118-120), which gives up the blitz and leaves the kickoff to go on.
+
+---
+
 # Server defects
 
 Defects of the stock Java **server** (outside the engine, so no `Game::defect_fixes` flag): ported

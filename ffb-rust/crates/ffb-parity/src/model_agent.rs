@@ -1700,8 +1700,24 @@ impl Agent for ModelAgent {
                 self.side_step = use_skill.then(|| player_id.clone());
             }
         }
-        action
+        avoid_kickoff_blitz_dead_end(&gs.game, gs.current_prompt(), action)
     }
+}
+
+/// JD-012: an End Turn at the blitz-target window of a kickoff Blitz (Charge!) turn ends the game
+/// in both engines. Java StepSelectBlitzTarget :206-211 clears the WHOLE step stack, which holds
+/// the rest of the kickoff (Kickoff generator :50-56), and bb2025 StepEndFeeding :96-115 pushes no
+/// end for a BLITZ turn mode, so no step is left. The Java client offers the button there
+/// (TurnDiceStatusComponent :183-187, MoveLogicModule :207), so the policy may choose it; the
+/// agent answers with the window's END_MOVE instead (the acting player selected,
+/// SelectBlitzTargetLogicModule :118-120), which gives up the blitz and leaves the turn to go on.
+pub fn avoid_kickoff_blitz_dead_end(game: &Game, prompt: Option<&AgentPrompt>, action: Action) -> Action {
+    if let (Action::EndTurn, Some(AgentPrompt::BlitzTarget { attacker_id, .. })) = (&action, prompt) {
+        if game.last_turn_mode == Some(ffb_model::enums::TurnMode::Blitz) {
+            return Action::SelectPlayer { player_id: attacker_id.clone() };
+        }
+    }
+    action
 }
 
 impl Drop for ModelAgent {
@@ -2403,5 +2419,30 @@ mod hire_tests {
         }
         assert_eq!(engine.game.team_home.players.len(), 13);
         assert_eq!(roster_ids(&engine.game), roster_ids(&work));
+    }
+}
+
+#[cfg(test)]
+mod jd012_tests {
+    use super::*;
+
+    /// JD-012 (Java StepSelectBlitzTarget :206-211, bb2025 StepEndFeeding :96-115): an End Turn
+    /// at the blitz-target window of a kickoff Blitz turn leaves no step in either engine, so the
+    /// agent sends the window's END_MOVE (the acting player selected) instead. A regular turn's
+    /// End Turn there is kept.
+    #[test]
+    fn a_kickoff_blitz_end_turn_at_the_target_window_becomes_end_move() {
+        let mut game = Game::new(ffb_model::model::team::Team::default(),
+            ffb_model::model::team::Team::default(), ffb_model::enums::Rules::Bb2025);
+        let prompt = AgentPrompt::BlitzTarget { attacker_id: "h1".into(), eligible_players: vec![], gain_skill: None };
+        game.last_turn_mode = Some(TurnMode::Blitz);
+        assert!(matches!(avoid_kickoff_blitz_dead_end(&game, Some(&prompt), Action::EndTurn),
+            Action::SelectPlayer { player_id } if player_id == "h1"));
+        game.last_turn_mode = Some(TurnMode::Regular);
+        assert!(matches!(avoid_kickoff_blitz_dead_end(&game, Some(&prompt), Action::EndTurn), Action::EndTurn));
+        game.last_turn_mode = Some(TurnMode::Blitz);
+        let pick = Action::SelectPlayer { player_id: "a1".into() };
+        assert!(matches!(avoid_kickoff_blitz_dead_end(&game, Some(&prompt), pick),
+            Action::SelectPlayer { player_id } if player_id == "a1"));
     }
 }
