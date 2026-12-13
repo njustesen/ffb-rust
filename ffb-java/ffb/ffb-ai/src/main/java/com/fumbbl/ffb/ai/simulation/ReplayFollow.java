@@ -354,6 +354,7 @@ final class ReplayFollow {
             this.used.addAll(from.used);
             this.carry.putAll(from.carry);
             this.carryFrom.putAll(from.carryFrom);
+            this.vomitMovedOn = from.vomitMovedOn;
             this.savesSpent.addAll(from.savesSpent);
             this.invasionsSpent.addAll(from.invasionsSpent);
             this.mvpsSpent.addAll(from.mvpsSpent);
@@ -373,6 +374,12 @@ final class ReplayFollow {
          * (1966055 tape command 512).
          */
         boolean javaAskedSidestep;
+        /**
+         * The last command was taken by the K2 step-over (onlyVomitBlitzMovesOn): Java's blitzer is
+         * on blitzMove with move squares the replay never had, so the coach's next command may
+         * end the activation against the replay's own deactivation sync (onlyVomitDeactivation).
+         */
+        boolean vomitMovedOn;
         /** Replay syncs whose Pitch Invasion report has been inverted into dice. */
         final java.util.Set<Integer> invasionsSpent = new java.util.HashSet<>();
         /** The stunned players of the Pitch Invasion being inverted, in report order. */
@@ -1014,7 +1021,9 @@ final class ReplayFollow {
                 }
                 int off = offWithNetMoveSquares(balance);
                 if (off == 0 || onlyDodgeDialogRoundTrip(balance) || !javaAskedSidestep && onlySidestepChoice(balance)
-                    || onlyBreakTackleDodge(balance)) {
+                    || onlyBreakTackleDodge(balance) || onlyVomitBlitzMovesOn(balance)
+                    || vomitMovedOn && onlyVomitDeactivation(balance)) {
+                    vomitMovedOn = off != 0 && onlyVomitBlitzMovesOn(balance);
                     r += m;
                     carry.clear();
                     javaItems.clear();
@@ -1022,6 +1031,7 @@ final class ReplayFollow {
                 }
                 if (blitzMoveFoulAppearance(balance)) {
                     // K1: the die goes back for the block's roll, which the replay reports
+                    vomitMovedOn = false;
                     used.removeAll(foulAppearanceTaken);
                     foulAppearanceTaken.clear();
                     r += m;
@@ -3724,6 +3734,67 @@ final class ReplayFollow {
         }
         boolean replayPassed = replayDodge.contains("\"successful\":true");
         return replayPassed ? !replaySkillUse && !replayDialog : replaySkillUse;
+    }
+
+    /**
+     * K2: a Projectile Vomit blitz. This engine's bb2025 StepEndBlocking :388 lets the blitzer
+     * move on (`canMoveOn`, :398-405: blitzMove, the target selection cleared, new move squares);
+     * the newer server ends the activation with its next sync (1965980 sync 206). The vomit and
+     * its outcome match; Java alone adds the move-on items. Taken when those are the only
+     * difference; the coach's next command (a deselect or the next player) ends the activation in
+     * Java too.
+     */
+    static boolean onlyVomitBlitzMovesOn(Map<String, Integer> balance) {
+        boolean vomit = false;
+        boolean blitzMove = false;
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            int n = e.getValue();
+            if (item.startsWith("{\"reportId\":\"projectileVomit\"")) {
+                vomit |= n == 0;
+                if (n != 0) {
+                    return false;
+                }
+                continue;
+            }
+            if (n == 0) {
+                continue;
+            }
+            if (n < 0) {
+                return false;
+            }
+            if (item.equals("{\"modelChangeId\":\"actingPlayerSetPlayerAction\",\"modelChangeKey\":null,\"modelChangeValue\":\"blitzMove\"}")) {
+                blitzMove = n == 1;
+            } else if (!item.equals("{\"modelChangeId\":\"fieldModelSetTargetSelectionState\",\"modelChangeKey\":null,\"modelChangeValue\":null}")
+                && !item.startsWith("{\"modelChangeId\":\"fieldModelAddMoveSquare\"")) {
+                return false;
+            }
+        }
+        return vomit && blitzMove;
+    }
+
+    /**
+     * K2, second half: the command after a vomit step-over ends the activation. Java takes back
+     * the move squares it added; the replay's deactivation sync carries what the newer server
+     * set when it ended the activation (actingPlayerSetHasTriggeredEffect, the target selection
+     * cleared -- Java cleared it with the vomit; 1963649 sync 397-398).
+     */
+    static boolean onlyVomitDeactivation(Map<String, Integer> balance) {
+        for (Map.Entry<String, Integer> e : balance.entrySet()) {
+            String item = e.getKey();
+            int n = e.getValue();
+            if (n == 0) {
+                continue;
+            }
+            boolean ok = n > 0
+                ? item.startsWith("{\"modelChangeId\":\"fieldModelRemoveMoveSquare\"")
+                : n == -1 && (item.equals("{\"modelChangeId\":\"actingPlayerSetHasTriggeredEffect\",\"modelChangeKey\":null,\"modelChangeValue\":true}")
+                    || item.equals("{\"modelChangeId\":\"fieldModelSetTargetSelectionState\",\"modelChangeKey\":null,\"modelChangeValue\":null}"));
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The raw value of a top-level "name": field of a JSON item ("" when absent). */

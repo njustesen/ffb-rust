@@ -3943,6 +3943,15 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
     - **Full re-follow after K7/K8 (12-13, a17df018b, 14 workers unpinned):** 376/791 to the
       whistle (373 before), tapes 1,582/1,582 OK. Left: K3 43+6, K8 35, K5 32, K2 21+7+5,
       K7 21, K1 18+16+7+7, K14 16, INIT_SELECTING no sync 13, K17 13, K12 10, the tail.
+    - **Follower: K2 Projectile Vomit step-over (12-13).** Two halves. (1) The vomit command:
+      the vomit report and its outcome match; Java alone adds the move-on items of StepEndBlocking
+      :398-405 (blitzMove, target selection cleared, move squares) -> taken
+      (`onlyVomitBlitzMovesOn`). (2) The coach's next command ends the activation in Java; Java
+      takes back its move squares, the replay's deactivation sync has actingPlayerSetHasTriggered
+      Effect + target selection cleared -> taken only right after (1) (`onlyVomitDeactivation`,
+      1963649 sync 397-398). Half (1) alone set 8 of the 33 back (they then stopped at the
+      deselect). Both: 24 of 33 further, 16 to the whistle, none back, tapes 66/66 OK;
+      follow40 39/40 (38 before).
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,
