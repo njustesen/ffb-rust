@@ -3754,6 +3754,14 @@ R2 and R3 come first on purpose: they are what makes a re-routed edition verifia
       counted under K2). Named now: 457 of 692.
     - follow40 after this round: 35/40 to the whistle (unchanged; its five stops are in other
       classes), tapes 80/80 OK; base saved.
+    - **Re-follow of all 791 (12-13 ~02:00, with the round above):** 112 to the whistle (99), 19
+      further, **0 earlier**; Java tapes 791/791 OK. Named: 460 of 679 stops.
+    - **D15: Leader as the name of a spent team re-roll.** 9 stops at GO_FOR_IT / MOVE_DODGE /
+      BONE_HEAD showed one difference: reRollSource "Leader" in the replay, "Team ReRoll" in
+      Java, with the same turnDataSetReRolls change. Compared as "Team ReRoll" on both sides,
+      as D7 Mascot (null-safe now). 8 of the 9 reach the whistle, 1964653 515 -> 1528; tapes
+      18/18 OK. The two Brilliant Coaching ones (1966142, 1966042) differ in the re-roll
+      changes too and stay open.
     - **Classifier on the fresh 692 stops:** K2 also at its own sync (the acting vomiter's
       blitzMove + move squares in any candidate's Java-only items; 22 more), K12 named from its
       hidden casualty die. Named: K1 265, K3 42, K2 34, K8 33, K5 29, K7 23, K12 10, K13 5,

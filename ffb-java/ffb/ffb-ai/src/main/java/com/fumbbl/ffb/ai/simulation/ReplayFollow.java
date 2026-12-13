@@ -3563,10 +3563,16 @@ final class ReplayFollow {
      * RollMechanic.useTeamReRoll (:445) reports the source it was given, "Mascot TRR"; the newer
      * FUMBBL server reports "Team ReRoll" (1965586 sync 452: mascotUsed reRollUsed=true, then the
      * reRoll report). Compared as "Team ReRoll" on both sides.
+     * Known drift D15: the newer FUMBBL server names a spent team re-roll "Leader" (the same
+     * turnDataSetReRolls change as this engine's "Team ReRoll"; 1964459, 1963629, 1964809 sync
+     * 533). Also compared as "Team ReRoll": a real Leader re-roll against a team re-roll still
+     * differs in the team re-roll count.
      */
     static JsonObject mascotFallbackAsTeamReRoll(JsonObject rep) {
+        JsonValue source = rep.get("reRollSource");
+        String src = source != null && source.isString() ? source.asString() : "";
         if ("reRoll".equals(rep.getString("reportId", ""))
-            && "Mascot TRR".equals(rep.getString("reRollSource", ""))) {
+            && ("Mascot TRR".equals(src) || "Leader".equals(src))) {
             JsonObject copy = new JsonObject(rep);
             copy.set("reRollSource", "Team ReRoll");
             return copy;
