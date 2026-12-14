@@ -587,3 +587,8 @@ First stops left (21):
 | single fields: turn-data flag (1963722), a number (1963966, 1964567, 1964661, 1965221), a coordinate (1964135), prone v reserve (1966002) | 7 | not identified |
 
 (1966062, an acting player Rust kept at selectBlitzTarget, runs to the end since group 4.)
+
+Checks (merged with `u15`): generator ports 77 equal / 0 differ; step parameters 107 differ
+(baseline); skill behaviours 0 differ; skill properties 0/0; tracker missing 0 / found 0.
+`cargo test --workspace` green. Base gate (`--mask 0x1F --n 3`, 10 matchups, in-repo jar): 30/30
+on parity, reports, events and stack (seeds 1209677-1209864).
