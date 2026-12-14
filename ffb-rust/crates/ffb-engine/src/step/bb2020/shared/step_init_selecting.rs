@@ -990,6 +990,8 @@ impl StepInitSelecting {
                 let from = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
                 self.dispatch_player_action = Some(PlayerAction::Move);
+                // the path is delivered here, before StepBloodLust, as Java's client does
+                game.acting_player.move_stack_at_selection = true;
                 let mut out = self.execute_step(game, rng)
                     .publish(StepParameter::MoveStack(path.clone()));
                 if let Some(c) = from {
@@ -1005,6 +1007,7 @@ impl StepInitSelecting {
                 let from = game.acting_player.player_id.clone()
                     .and_then(|pid| game.field_model.player_coordinate(&pid));
                 self.dispatch_player_action = Some(PlayerAction::BlitzMove);
+                game.acting_player.move_stack_at_selection = true;
                 let mut out = self.execute_step(game, rng)
                     .publish(StepParameter::MoveStack(path.clone()));
                 if let Some(c) = from {

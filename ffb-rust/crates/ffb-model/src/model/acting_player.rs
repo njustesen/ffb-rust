@@ -64,6 +64,14 @@ pub struct ActingPlayer {
     /// the roll fails there is no stack to discard yet; this flag defers the discard to the first
     /// path that arrives. Reset with the rest of the per-activation state in `set_player`.
     pub blood_lust_discards_move_stack: bool,
+    /// Rust-only bridge flag (no Java field): the activation's first path WAS delivered at
+    /// `StepInitSelecting` phase 2 (a GUI client's CLIENT_MOVE / CLIENT_BLITZ_MOVE, Java bb2020
+    /// :177-198), as Java's client always does. A failed Blood Lust roll then discards that
+    /// published stack itself and owes nothing (`blood_lust_discards_move_stack` stays false);
+    /// owing it ate the coach's re-sent path (FUMBBL bb2020 1875123 cmd 174, 1875379, 1875534,
+    /// 1875997). Reset with the rest of the per-activation state.
+    #[serde(default)]
+    pub move_stack_at_selection: bool,
     /// Rust-only bridge flag (no Java field) for a STEP-STACK position: bb2025
     /// `StepEndFouling.java` :97-102 (`!fEndTurn && isOnPitch && canMoveAfterFoul &&
     /// isNextMovePossible`) pushes the Select sequence, `changePlayerAction(MOVE)` and
@@ -172,6 +180,7 @@ impl ActingPlayer {
             self.was_prone = false;
             self.suffering_blood_lust = false;
             self.blood_lust_discards_move_stack = false;
+            self.move_stack_at_selection = false;
             self.move_after_foul = false;
             self.suffering_animosity = false;
             self.fumblerooskie_pending = false;

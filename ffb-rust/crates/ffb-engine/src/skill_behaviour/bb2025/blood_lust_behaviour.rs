@@ -229,7 +229,12 @@ pub fn fail_blood_lust(game: &mut Game, state: &StepBloodLustHookState) -> StepO
 /// GAZE, whose first command (CLIENT_GAZE) is already folded into the activation (vampire bb2025
 /// seed 19). Nor for a REMOVE_CONFUSION: Java's StepInitSelecting :481 goes NEXT_STEP on the bare
 /// declaration, so no path was delivered before the roll (FUMBBL 1964327).
+/// Nor when the path was delivered at `StepInitSelecting` (`move_stack_at_selection`, a GUI
+/// client's): the `MOVE_STACK` publish discards it as Java's does (FUMBBL bb2020 1875123).
 pub fn owe_move_stack_discard(game: &mut Game) {
+    if std::mem::take(&mut game.acting_player.move_stack_at_selection) {
+        return;
+    }
     if !game.acting_player.has_moved
         && !matches!(game.acting_player.player_action, Some(PlayerAction::Gaze) | Some(PlayerAction::RemoveConfusion))
     {
@@ -276,5 +281,23 @@ mod tests {
         for a in [Pass, HandOver, Foul, StandUpBlitz, Punt, BlitzMove, GazeMove] {
             assert!(!change_to_move(a), "{a:?}");
         }
+    }
+
+    /// Java BloodLustBehaviour's failure branch publishes MOVE_STACK null, throwing away the path
+    /// the client delivered at StepInitSelecting (bb2020 :177-185) and nothing more. When that
+    /// path was delivered there (a GUI client), no discard is owed to the next path: the coach's
+    /// re-sent move (FUMBBL bb2020 1875123 cmd 174) must move the vampire.
+    #[test]
+    fn a_path_delivered_at_selection_owes_no_discard() {
+        let mut game = Game::new(crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0), ffb_model::enums::Rules::Bb2020);
+        game.acting_player.player_action = Some(PlayerAction::Move);
+        game.acting_player.move_stack_at_selection = true;
+        owe_move_stack_discard(&mut game);
+        assert!(!game.acting_player.blood_lust_discards_move_stack);
+        assert!(!game.acting_player.move_stack_at_selection, "the fact is used once");
+        // the agents' path comes after the roll: the discard is owed, as before
+        owe_move_stack_discard(&mut game);
+        assert!(game.acting_player.blood_lust_discards_move_stack);
     }
 }

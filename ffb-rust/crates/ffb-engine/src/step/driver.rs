@@ -1358,6 +1358,7 @@ impl DriverGameState {
         new.jumping = old.jumping;
         new.took_square = old.took_square;
         new.blood_lust_discards_move_stack = old.blood_lust_discards_move_stack;
+        new.move_stack_at_selection = old.move_stack_at_selection;
         // Java keeps one RosterPlayer.fSkills list; a JSON-loaded Rust player holds it all as
         // `extra_skills`, while an engine-built one splits off the position's `starting_skills`
         // (read e.g. by the marker generator, Java getPosition().getSkills()). Where the loaded
