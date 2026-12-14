@@ -4274,7 +4274,12 @@ traced to the Java method, line by line.
   *Left before the 1,000:*
   - a clean run of 20 and of 100 on the round-3 harness (12-14 11:30: bc8 on the merged cert13
     head, 20 new seeds, 19 GREEN; s1198747 red: Java's TapeReplay diverges before command 268
-    after 107 dice while Rust's replay matches the live game -- agent on it. Before that, bc7, 20 new seeds, 19 GREEN; the one red, s1197958, was the kick-off PlaceBallSquare with no client command, now CLIENT_FIELD_COORDINATE + test, merged into cert13 with rounds 2-3);
+    after 107 dice while Rust's replay matches the live game. Cause: a Rust engine bug,
+    `Game::add_zapped_player` cleared the player's temporary skills (a Bad Habits Loner) and
+    `restore_original` put back the zap-time snapshot; Java's ZappedPlayer passes temporary
+    skills, modifiers and properties through to the original player (ZappedPlayer.java
+    :276-324). Fixed + test `a_zapped_player_keeps_the_temporary_skills_of_the_original`; repro
+    GREEN; gate 10 cells x 3 all ok. Before that, bc7, 20 new seeds, 19 GREEN; the one red, s1197958, was the kick-off PlaceBallSquare with no client command, now CLIENT_FIELD_COORDINATE + test, merged into cert13 with rounds 2-3);
   - reports and events in the verdict.
 
 ---
