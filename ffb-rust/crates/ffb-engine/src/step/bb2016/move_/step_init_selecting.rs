@@ -143,7 +143,9 @@ impl Step for StepInitSelecting {
                 let out = self.execute_step(game, rng);
                 return out.publish(StepParameter::MoveStack(path.clone()));
             }
-            Action::Foul { target_id } => {
+            // The GUI's CLIENT_FOUL with Chainsaw set decodes to FoulWithChainsaw; bb2016 :142-151
+            // reads no flag.
+            Action::Foul { target_id } | Action::FoulWithChainsaw { target_id } => {
                 if game.turn_data().foul_used {
                     return StepOutcome::cont();
                 }
@@ -156,6 +158,15 @@ impl Step for StepInitSelecting {
                 self.dispatch_player_action = Some(PlayerAction::Block);
                 return self.execute_step(game, rng)
                     .publish(StepParameter::BlockDefenderId(defender_id.clone()));
+            }
+            // Java bb2016 StepInitSelecting CLIENT_BLOCK (:152-160) as the GUI sends it with a flag
+            // set (decoded to BlockKind): BLOCK_DEFENDER_ID, USING_STAB (the only flag bb2016
+            // reads), dispatch BLOCK.
+            Action::BlockKind { defender_id, using_stab, .. } => {
+                self.dispatch_player_action = Some(PlayerAction::Block);
+                return self.execute_step(game, rng)
+                    .publish(StepParameter::BlockDefenderId(defender_id.clone()))
+                    .publish(StepParameter::UsingStab(*using_stab));
             }
             // Java `StepInitSelecting` CLIENT_ACTING_PLAYER, the branch where the command names
             // the player who is ALREADY acting: it falls through to
@@ -205,8 +216,12 @@ impl Step for StepInitSelecting {
                 // The random agent never throws a pass in the bb2016 gate, which is why 100/100
                 // held over this for the whole campaign.
                 let target = *coord;
-                let dispatch_action = if player_action == Some(PlayerAction::HailMaryPass) {
-                    PlayerAction::HailMaryPass
+                // Java :185-191: HAIL_MARY_PASS, THROW_BOMB and HAIL_MARY_BOMB keep the declared
+                // action; anything else becomes PASS (FUMBBL 1964257 tape command 347: a declared
+                // hailMaryBomb was thrown as a plain pass).
+                let dispatch_action = if let Some(pa @ (PlayerAction::HailMaryPass
+                    | PlayerAction::ThrowBomb | PlayerAction::HailMaryBomb)) = player_action {
+                    pa
                 } else {
                     change_player_action(game, &acting_pid, PlayerAction::Pass, false);
                     PlayerAction::Pass
@@ -240,6 +255,23 @@ impl Step for StepInitSelecting {
                     .publish(StepParameter::TargetCoordinate(target))
                     .publish(StepParameter::ThrownPlayerId(Some(thrown_id.clone())));
             }
+            // Java bb2016 StepInitSelecting CLIENT_THROW_TEAM_MATE (:208-227) as the GUI sends it
+            // (`targetCoordinate` null on the first command): refused once the pass is used; a
+            // target is published un-mirrored for the away team, then THROWN_PLAYER_ID, and the
+            // acting player becomes THROW_TEAM_MATE, dispatched.
+            Action::ThrowTeamMateCommand { thrown_player_id, target_coordinate, .. } => {
+                if game.turn_data().pass_used {
+                    return StepOutcome::cont();
+                }
+                change_player_action(game, &acting_pid, PlayerAction::ThrowTeamMate, false);
+                self.dispatch_player_action = Some(PlayerAction::ThrowTeamMate);
+                let mut out = self.execute_step(game, rng);
+                if let Some(c) = target_coordinate {
+                    let target = if game.home_playing { *c } else { c.transform() };
+                    out = out.publish(StepParameter::TargetCoordinate(target));
+                }
+                return out.publish(StepParameter::ThrownPlayerId(thrown_player_id.clone()));
+            }
             Action::KickTeamMate { player_id: kicked_id, coord: _ } => {
                 if game.turn_data().blitz_used {
                     return StepOutcome::cont();
@@ -270,6 +302,21 @@ impl Step for StepInitSelecting {
             // two editions genuinely differ here, so this is not a copy of the bb2025 arm.)
             Action::EndPlayerAction => {
                 self.end_player_action = true;
+                return self.execute_step(game, rng);
+            }
+            // Java bb2016 StepInitSelecting CLIENT_ACTING_PLAYER (:110-121) as a GUI coach sends
+            // it: the declaration alone. A player of the acting team gets
+            // `changePlayerAction(id, action, isJumping())`, anyone else `fEndPlayerAction`; then
+            // executeStep (:267-294) with no fDispatchPlayerAction: prepareStandingUp() and
+            // NEXT_STEP only for REMOVE_CONFUSION / STAND_UP / STAND_UP_BLITZ, otherwise the step
+            // waits for the concrete command (CLIENT_MOVE, CLIENT_BLOCK, ...). bb2016 has no
+            // forceDispatch action and no target selection here (unlike bb2020 :113-134).
+            Action::DeclarePlayer { player_id, player_action: pa, jumping } => {
+                if game.is_active_team_player(player_id) {
+                    change_player_action(game, player_id, *pa, *jumping);
+                } else {
+                    self.end_player_action = true;
+                }
                 return self.execute_step(game, rng);
             }
             // This path fires for STAND_UP / STAND_UP_BLITZ / REMOVE_CONFUSION → NEXT_STEP in executeStep
@@ -714,6 +761,160 @@ mod tests {
             StepAction::Continue,
             "a deselect must ADVANCE the step; a bare Continue with no prompt stops the game"
         );
+    }
+
+    fn game_with_active_home_player() -> Game {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "p1".into(), name: "p1".into(), nr: 1, position_id: "pos".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+            ..Default::default()
+        });
+        game.home_playing = true;
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(10, 7));
+        game.field_model
+            .set_player_state("p1", PlayerState::new(PS_STANDING).change_active(true));
+        game
+    }
+
+    /// Java bb2016 StepInitSelecting CLIENT_ACTING_PLAYER (:110-121) + executeStep (:286-293):
+    /// a GUI coach's MOVE declaration for a player of the acting team runs changePlayerAction and
+    /// leaves fDispatchPlayerAction null, so the step stays (no NEXT_STEP, nothing published) and
+    /// waits for the CLIENT_MOVE. FUMBBL 1964209 tape command 35: Rust left the state unchanged.
+    #[test]
+    fn a_gui_move_declaration_changes_the_acting_player_and_parks() {
+        let mut game = game_with_active_home_player();
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::DeclarePlayer {
+            player_id: "p1".into(), player_action: PlayerAction::Move, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert!(out.published.is_empty());
+        assert_eq!(step.dispatch_player_action, None);
+        assert!(!step.end_player_action);
+        assert_eq!(game.acting_player.player_id.as_deref(), Some("p1"));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Move));
+    }
+
+    /// Java bb2016 StepInitSelecting :110-121 then the CLIENT_BLOCK arm (:152-160): the BLOCK
+    /// declaration parks, and the CLIENT_BLOCK that follows publishes BLOCK_DEFENDER_ID and
+    /// dispatches BLOCK (GOTO the end label).
+    #[test]
+    fn a_gui_block_declaration_parks_and_the_block_command_dispatches() {
+        let mut game = game_with_active_home_player();
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::DeclarePlayer {
+            player_id: "p1".into(), player_action: PlayerAction::Block, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Block));
+        let out = step.handle_command(&Action::Block { defender_id: "d1".into() },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("end"));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "d1")));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Block)))));
+    }
+
+    /// Java bb2016 StepInitSelecting CLIENT_BLOCK (:152-160): a GUI block with a flag set
+    /// publishes BLOCK_DEFENDER_ID and USING_STAB and dispatches BLOCK.
+    #[test]
+    fn a_gui_block_with_a_flag_publishes_using_stab_and_dispatches() {
+        let mut game = game_with_active_home_player();
+        game.acting_player.set_player("p1".into(), PlayerAction::Block);
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::BlockKind {
+            defender_id: "d1".into(), using_stab: true, using_chainsaw: false,
+            using_vomit: false, using_breathe_fire: false, using_chomp: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::BlockDefenderId(d) if d == "d1")));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::UsingStab(true))));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::DispatchPlayerAction(Some(PlayerAction::Block)))));
+    }
+
+    /// Java bb2016 StepInitSelecting CLIENT_THROW_TEAM_MATE (:208-227): with the pass unused,
+    /// THROWN_PLAYER_ID is published (no TARGET_COORDINATE for a null target), the acting player
+    /// becomes THROW_TEAM_MATE and it is dispatched; with the pass used the command is refused.
+    #[test]
+    fn a_gui_throw_team_mate_command_dispatches_unless_the_pass_is_used() {
+        let cmd = Action::ThrowTeamMateCommand { thrown_player_id: Some("t".into()), target_coordinate: None, kicked: false };
+        let mut game = game_with_active_home_player();
+        game.acting_player.set_player("p1".into(), PlayerAction::ThrowTeamMateMove);
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&cmd, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::ThrowTeamMate));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::ThrownPlayerId(Some(t)) if t == "t")));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::TargetCoordinate(_))));
+        assert!(out.published.iter().any(|p| matches!(p,
+            StepParameter::DispatchPlayerAction(Some(PlayerAction::ThrowTeamMate)))));
+        let mut game = game_with_active_home_player();
+        game.acting_player.set_player("p1".into(), PlayerAction::ThrowTeamMateMove);
+        game.turn_data_home.pass_used = true;
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&cmd, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        assert_eq!(step.dispatch_player_action, None);
+    }
+
+    /// Java bb2016 StepInitSelecting CLIENT_PASS :170-192: a declared THROW_BOMB or
+    /// HAIL_MARY_BOMB is dispatched as itself (and passes even after the pass is used); a
+    /// plain declaration becomes PASS. FUMBBL 1964257 tape command 347.
+    #[test]
+    fn a_pass_command_throws_the_declared_bomb() {
+        use ffb_model::types::FieldCoordinate;
+        for pa in [PlayerAction::ThrowBomb, PlayerAction::HailMaryBomb] {
+            let mut game = game_with_active_home_player();
+            game.acting_player.set_player("p1".into(), pa);
+            game.turn_data_home.pass_used = true;
+            let mut step = StepInitSelecting::new("end".into());
+            let out = step.handle_command(&Action::Pass { coord: FieldCoordinate::new(16, 5) },
+                &mut game, &mut GameRng::new(0));
+            assert_eq!(game.acting_player.player_action, Some(pa));
+            assert!(out.published.iter().any(|p| matches!(p,
+                StepParameter::DispatchPlayerAction(Some(d)) if *d == pa)), "{pa:?}");
+        }
+        let mut game = game_with_active_home_player();
+        game.acting_player.set_player("p1".into(), PlayerAction::Move);
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::Pass { coord: FieldCoordinate::new(16, 5) },
+            &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::Pass));
+        assert!(out.published.iter().any(|p| matches!(p,
+            StepParameter::DispatchPlayerAction(Some(PlayerAction::Pass)))));
+    }
+
+    /// Java bb2016 StepInitSelecting :110-121 + executeStep :286-292: STAND_UP goes to
+    /// NEXT_STEP after the declaration.
+    #[test]
+    fn a_gui_stand_up_declaration_goes_to_the_next_step() {
+        let mut game = game_with_active_home_player();
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::DeclarePlayer {
+            player_id: "p1".into(), player_action: PlayerAction::StandUp, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::NextStep);
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::StandUp));
+    }
+
+    /// Java bb2016 StepInitSelecting :113-119: a player not on the acting team sets
+    /// fEndPlayerAction; executeStep (:273-275) publishes END_PLAYER_ACTION and GOTOs the end label.
+    #[test]
+    fn a_gui_declaration_for_the_other_team_ends_the_player_action() {
+        let mut game = game_with_active_home_player();
+        game.home_playing = false;
+        let mut step = StepInitSelecting::new("end".into());
+        let out = step.handle_command(&Action::DeclarePlayer {
+            player_id: "p1".into(), player_action: PlayerAction::Move, jumping: false,
+        }, &mut game, &mut GameRng::new(0));
+        assert!(step.end_player_action);
+        assert_eq!(out.action, StepAction::GotoLabel);
+        assert_eq!(out.goto_label.as_deref(), Some("end"));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(true))));
+        assert_eq!(game.acting_player.player_id, None);
     }
 
     /// Every MOVE VARIANT must open a movement phase, not just plain `Move`.

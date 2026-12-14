@@ -272,6 +272,17 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Continue, "eligible shadower must offer the PlayerChoice dialog");
         assert!(matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::PlayerChoice { .. })));
+        // Java bb2016 ShadowingBehaviour :57-77: DialogPlayerChoiceParameter(the opposing team,
+        // SHADOWING, shadowers, MA descriptions, 1).
+        match game.dialog_parameter.as_ref() {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(p)) => {
+                let expected_team = if game.home_playing { game.team_away.id.clone() } else { game.team_home.id.clone() };
+                assert_eq!(p.team_id.as_deref(), Some(expected_team.as_str()));
+                assert_eq!(p.player_ids, vec!["shadower".to_string()]);
+                assert_eq!(p.descriptions, vec!["(equal MA)".to_string()]);
+            }
+            other => panic!("expected the Shadowing player choice, got {other:?}"),
+        }
     }
 
     /// BB2016 Shadowing is the DODGER's 2d6 escape against `8 + shadowerMA - dodgerMA`, reported

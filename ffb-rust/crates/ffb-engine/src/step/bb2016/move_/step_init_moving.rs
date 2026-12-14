@@ -149,7 +149,9 @@ impl Step for StepInitMoving {
                     return self.execute_step(game, rng);
                 }
             }
-            Action::Block { .. } => {
+            // The GUI's CLIENT_BLOCK with a flag set (Chainsaw, Stab, ...) decodes to BlockKind;
+            // Java's arm reads no flag here.
+            Action::Block { .. } | Action::BlockKind { .. } => {
                 // Java bb2016 StepInitMoving.java:161-167: BLITZ_MOVE + !hasBlocked →
                 // dispatchPlayerAction(BLITZ); there is no move-stack condition.
                 if player_action == Some(PlayerAction::BlitzMove)
@@ -158,7 +160,8 @@ impl Step for StepInitMoving {
                     return self.dispatch_player_action(PlayerAction::Blitz);
                 }
             }
-            Action::Foul { .. } => {
+            // FoulWithChainsaw: the GUI's CLIENT_FOUL with Chainsaw set; bb2016 :168-174 reads no flag.
+            Action::Foul { .. } | Action::FoulWithChainsaw { .. } => {
                 if player_action == Some(PlayerAction::FoulMove)
                     && !game.acting_player.has_fouled
                     && self.move_stack.is_empty()
@@ -219,6 +222,13 @@ impl Step for StepInitMoving {
                     return self.dispatch_player_action(PlayerAction::ThrowTeamMate);
                 }
             }
+            // Java bb2016 StepInitMoving CLIENT_THROW_TEAM_MATE (:195-200) as the GUI sends it:
+            // a THROW_TEAM_MATE_MOVE player dispatches THROW_TEAM_MATE.
+            Action::ThrowTeamMateCommand { .. } => {
+                if player_action == Some(PlayerAction::ThrowTeamMateMove) {
+                    return self.dispatch_player_action(PlayerAction::ThrowTeamMate);
+                }
+            }
             Action::KickTeamMate { player_id, coord: _ } => {
                 if player_action == Some(PlayerAction::KickTeamMateMove) && self.move_stack.is_empty() {
                     self.kicked_player_id = Some(player_id.clone());
@@ -252,6 +262,12 @@ impl Step for StepInitMoving {
                         crate::step::util_server_steps::change_player_action(game, &pid, pa, true);
                     }
                 }
+                return self.execute_step(game, rng);
+            }
+            // Java bb2016 StepInitMoving CLIENT_ACTING_PLAYER (:218-227) as a GUI coach sends it:
+            // a player id → `changePlayerAction(id, action, isJumping())`, then EXECUTE_STEP.
+            Action::ChangePlayerAction { player_id, player_action: pa, jumping } => {
+                crate::step::util_server_steps::change_player_action(game, player_id, *pa, *jumping);
                 return self.execute_step(game, rng);
             }
 
@@ -488,6 +504,49 @@ mod tests {
             &Action::Move { path: vec![FieldCoordinate::new(13, 9)] },
             &mut game, &mut GameRng::new(0));
         assert!(out2.published.iter().any(|p| matches!(p, StepParameter::CoordinateTo(_))));
+    }
+
+    /// Java bb2016 StepInitMoving CLIENT_ACTING_PLAYER (:218-227) with a player id:
+    /// changePlayerAction(id, action, isJumping()) (UtilActingPlayer: same player, so the action
+    /// and the jump flag change), then EXECUTE_STEP.
+    #[test]
+    fn a_gui_acting_player_command_changes_the_action_in_place() {
+        use ffb_model::enums::{PlayerState, PS_STANDING};
+        use ffb_model::types::FieldCoordinate;
+        let mut game = make_game();
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "p1".into(), name: "p1".into(), nr: 1, position_id: "pos".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8,
+            ..Default::default()
+        });
+        game.home_playing = true;
+        game.field_model.set_player_coordinate("p1", FieldCoordinate::new(10, 7));
+        game.field_model.set_player_state("p1", PlayerState::new(PS_STANDING).change_active(true));
+        game.acting_player.set_player("p1".into(), PlayerAction::Move);
+        let mut step = StepInitMoving::new("end".into());
+        step.handle_command(&Action::ChangePlayerAction {
+            player_id: "p1".into(), player_action: PlayerAction::BlitzMove, jumping: true,
+        }, &mut game, &mut GameRng::new(0));
+        assert_eq!(game.acting_player.player_action, Some(PlayerAction::BlitzMove));
+        assert!(game.acting_player.jumping);
+    }
+
+    /// Java bb2016 StepInitMoving CLIENT_THROW_TEAM_MATE (:195-200): a THROW_TEAM_MATE_MOVE
+    /// player dispatches THROW_TEAM_MATE (GOTO_LABEL_AND_REPEAT, :309-313); any other action
+    /// leaves the command unhandled.
+    #[test]
+    fn a_gui_throw_team_mate_command_dispatches_from_a_ttm_move() {
+        let cmd = Action::ThrowTeamMateCommand { thrown_player_id: Some("t".into()), target_coordinate: None, kicked: false };
+        let mut game = make_game();
+        game.acting_player.set_player("p1".into(), PlayerAction::ThrowTeamMateMove);
+        let out = StepInitMoving::new("end".into()).handle_command(&cmd, &mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::GotoLabelAndRepeat);
+        assert!(out.published.iter().any(|p| matches!(p,
+            StepParameter::DispatchPlayerAction(Some(PlayerAction::ThrowTeamMate)))));
+        let mut game = make_game();
+        game.acting_player.set_player("p1".into(), PlayerAction::Move);
+        let out = StepInitMoving::new("end".into()).handle_command(&cmd, &mut game, &mut GameRng::new(0));
+        assert_ne!(out.action, StepAction::GotoLabelAndRepeat);
     }
 
     /// A give arriving mid-move must leave `StepInitPassing` everything it needs.

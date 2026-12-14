@@ -203,9 +203,34 @@ Source `https://github.com/christerk/ffb`. Work in `ffb-java/` on a branch.
 - [ ] **U3.2 bb2020 tapes.** Follower and tapes as for BB2025: tape reds first, then the stop
   buckets. Their servers are older than 3.2.0, so a backward switch is added per bucket worth it
   (review section 4), never up front.
-- [ ] **U3.3 bb2016 tapes.** The 92 on disk (9 in the 2,224, 83 in `sample_strata`). Expect the
+- [~] **U3.3 bb2016 tapes.** The 92 on disk (9 in the 2,224, 83 in `sample_strata`). Expect the
   GUI-command split to be missing in bb2016 steps as it was in bb2020 (StepInitSelecting's
   DeclarePlayer arm, `Action::Pushback`).
+  - Tapes done (12-14, agent worktree): the 8 red tapes are OK. All **92/92** `bb2016_92` tapes
+    and all **92/92** of the deeper `bb2016_92h` set (follower drift D17-D22; cert13 diverges on
+    40 of them) replay OK on the new `tape_replay`. Ported from the Java bb2016 classes, each with a
+    Java-cited unit test:
+    - GUI arms: StepInitSelecting gets DeclarePlayer (:110-121, the server's `gui_declaration`
+      sends it for bb2016), BlockKind (:152-160), FoulWithChainsaw and ThrowTeamMateCommand
+      (:208-227). StepInitMoving gets ChangePlayerAction, ThrowTeamMateCommand and BlockKind.
+      StepInitBlocking gets BlockKind and ChangePlayerAction. StepInitFouling gets
+      FoulWithChainsaw, ChangePlayerAction and EndPlayerAction. StepInitThrowTeamMate gets
+      ThrowTeamMateCommand and ChangePlayerAction. StepEndMoving now redirects the GUI forms
+      (BlockKind, FoulWithChainsaw, ThrowTeamMateCommand).
+    - CLIENT_PASS keeps a declared THROW_BOMB or HAIL_MARY_BOMB (:185-191).
+    - Dialogs that name the answering coach (`bot::addressee`): Side Step, Stand Firm and Grab
+      skill use; Tentacles, Shadowing and Diving Tackle player choice; Followup choice and Fend
+      (:140-141, :163); StepPushback's hideDialog (:143). The pushback squares go on the field
+      before the hooks (:150-175).
+    - Skill re-rolls (Dodge, Sure Feet, Sure Hands) are offered in any turn mode
+      (`UtilCards.getUnusedRerollSource`, no turn-mode guard), so a Blitz kick-off dodge works.
+    - StepEndBlocking sets goingForIt before the multiple-block branch (:120-125).
+    - bb2016 leap squares use 7 - AG (AgilityMechanic.minimumRollJump).
+    - The zap makes the bb2016 frog (5/1/4/0/4, GameMechanic.zappedPlayerStats), and an injured
+      frog is BADLY_HURT with no casualty roll (bb2016 RollMechanic :44-46).
+  - Left: the follower-stop part (the user's). Also seen, not ported: bb2020/bb2025
+    `interpretCasualtyRollAndAddModifiers` returns BADLY_HURT for a ZappedPlayer (bb2020
+    RollMechanic :110-112); Rust bb2020/bb2025 have no such check.
 - [ ] **U3.4** The `replay` suite gets a bb2020 and a bb2016 section.
 
 ## U4 — One census over all evidence

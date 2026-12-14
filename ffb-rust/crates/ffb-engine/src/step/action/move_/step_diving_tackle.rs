@@ -300,6 +300,16 @@ mod tests {
         assert_eq!(outcome.action, StepAction::Continue);
         assert!(outcome.prompt.is_some());
         assert_eq!(step.using_diving_tackle, None);
+        // Java bb2016 DivingTackleBehaviour :83-86: the opposing (home-playing → away) team's
+        // DialogPlayerChoiceParameter(teamId, DIVING_TACKLE, divingTacklers, null, 1).
+        match game.dialog_parameter.as_ref() {
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(p)) => {
+                let expected_team = if game.home_playing { game.team_away.id.clone() } else { game.team_home.id.clone() };
+                assert_eq!(p.team_id.as_deref(), Some(expected_team.as_str()));
+                assert_eq!(p.player_ids, vec!["away1".to_string()]);
+            }
+            other => panic!("expected the Diving Tackle player choice, got {other:?}"),
+        }
     }
 
     #[test]

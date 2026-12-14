@@ -201,6 +201,48 @@ mod tests {
         assert_eq!(step.using_tentacles, Some(false));
     }
 
+    /// Java bb2016 TentaclesBehaviour :51-70: an adjacent opposing Tentacles player makes the
+    /// opposing team choose: DialogPlayerChoiceParameter(teamId = the other team, TENTACLES,
+    /// players, ST descriptions, 1). The dialog names the choosing coach (FUMBBL 1964986 tape
+    /// command 84).
+    #[test]
+    fn the_tentacles_choice_dialog_goes_to_the_opposing_team() {
+        use ffb_model::dialog::dialog_parameter_factory::DialogParameter;
+        use ffb_model::enums::{PlayerState, PS_STANDING, SkillId};
+        let mut game = make_game();
+        game.team_away.players.push(ffb_model::model::player::Player {
+            id: "runner".into(), name: "runner".into(), nr: 1, position_id: "p".into(),
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 8, ..Default::default()
+        });
+        let mut tentacler = ffb_model::model::player::Player {
+            id: "tent".into(), name: "tent".into(), nr: 2, position_id: "p".into(),
+            movement: 6, strength: 4, agility: 3, passing: 4, armour: 8, ..Default::default()
+        };
+        tentacler.add_skill(SkillId::Tentacles);
+        game.team_home.players.push(tentacler);
+        game.home_playing = false;
+        game.field_model.set_player_coordinate("runner", FieldCoordinate::new(5, 6));
+        game.field_model.set_player_state("runner", PlayerState::new(PS_STANDING));
+        game.field_model.set_player_coordinate("tent", FieldCoordinate::new(4, 5));
+        game.field_model.set_player_state("tent", PlayerState::new(PS_STANDING));
+        game.acting_player.player_id = Some("runner".into());
+        game.acting_player.strength = 3;
+        game.acting_player.dodging = true;
+        let mut step = StepTentacles::new("label");
+        step.coordinate_from = Some(FieldCoordinate::new(5, 5));
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.action, StepAction::Continue);
+        match game.dialog_parameter.as_ref() {
+            Some(DialogParameter::PlayerChoice(p)) => {
+                assert_eq!(p.team_id.as_deref(), Some(game.team_home.id.as_str()));
+                assert_eq!(p.player_ids, vec!["tent".to_string()]);
+                assert_eq!(p.descriptions, vec!["(1 ST advantage)".to_string()]);
+                assert_eq!(p.max_selects, 1);
+            }
+            other => panic!("expected the Tentacles player choice, got {other:?}"),
+        }
+    }
+
     #[test]
     fn using_tentacles_false_returns_next_step() {
         let mut game = make_game();

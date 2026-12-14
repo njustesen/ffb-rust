@@ -146,6 +146,21 @@ impl StepFollowup {
                         let (sk_id, sk_name) = fend_skill_id
                             .map(|s| (s as u16, s.class_name().to_string()))
                             .unwrap_or((SkillId::Fend as u16, "Fend".to_string()));
+                        // Java bb2016 StepFollowup :140-141: showDialog(new
+                        // DialogSkillUseParameter(defenderId, skillPreventsFollowingUp, 0), true).
+                        let defender_id = game.defender_id.clone();
+                        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                            game,
+                            ffb_model::dialog::dialog_parameter_factory::DialogParameter::SkillUse(
+                                ffb_model::dialog::dialog_skill_use_parameter::DialogSkillUseParameter {
+                                    player_id: defender_id,
+                                    skill: fend_skill_id,
+                                    minimum_roll: 0,
+                                    ..Default::default()
+                                },
+                            ),
+                            true,
+                        );
                         let prompt = ffb_model::prompts::AgentPrompt::SkillUse {
                             player_id: game.defender_id.clone().unwrap_or_default(),
                             skill_id: sk_id,
@@ -195,6 +210,13 @@ impl StepFollowup {
             //   AgentPrompt::FollowUp so the agent can answer with Action::FollowUp (same bridge as
             //   bb2025; a bare cont() waited forever — bb2016 block-sequence stall).
             if self.followup_choice.is_none() && self.using_skill_preventing_follow_up.is_some() {
+                // Java bb2016 StepFollowup :163: showDialog(new DialogFollowupChoiceParameter(), false);
+                // its handler answers the owner of the acting player.
+                crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                    game,
+                    ffb_model::dialog::dialog_parameter_factory::DialogParameter::FollowupChoice(Default::default()),
+                    false,
+                );
                 let prompt = ffb_model::prompts::AgentPrompt::FollowUp {
                     attacker_id: acting_player_id.clone().unwrap_or_default(),
                     target_coord: self.defender_position.unwrap_or(FieldCoordinate::new(0, 0)),
@@ -407,6 +429,10 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         // Should wait for followup dialog → CONTINUE
         assert_eq!(out.action, StepAction::Continue);
+        // Java bb2016 StepFollowup :163: the DialogFollowupChoiceParameter is up, so its handler
+        // (the acting player's coach) answers (FUMBBL 1964239 tape command 166).
+        assert!(matches!(game.dialog_parameter,
+            Some(ffb_model::dialog::dialog_parameter_factory::DialogParameter::FollowupChoice(_))));
     }
 
     #[test]

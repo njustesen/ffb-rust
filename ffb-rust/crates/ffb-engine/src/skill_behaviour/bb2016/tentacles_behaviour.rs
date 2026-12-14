@@ -48,6 +48,8 @@ impl StepModifierTrait for TentaclesStepModifier {
 
 impl StepTentaclesState {
     pub(crate) fn execute_hook(&mut self, game: &mut Game, rng: &mut GameRng) -> StepOutcome {
+        // Java bb2016 TentaclesBehaviour :46 UtilServerDialog.hideDialog(gameState).
+        crate::util::util_server_dialog::UtilServerDialog::hide_dialog(game);
         // Java: if (state.usingTentacles == null) { ... find tentacles players ... }
         if self.using_tentacles.is_none() {
             if game.acting_player.dodging || game.acting_player.jumping {
@@ -63,6 +65,42 @@ impl StepTentaclesState {
                     ).into_iter().cloned().collect();
 
                     if !tentaclers.is_empty() {
+                        // Java :51-70: the opposing team chooses; each tentacler is described by
+                        // its strength against the acting player's; showDialog(new
+                        // DialogPlayerChoiceParameter(teamId, TENTACLES, players, descriptions, 1),
+                        // !actingTeam.getId().equals(teamId)). The dialog names the choosing coach
+                        // (FUMBBL 1964986 tape command 84: the home coach's choice was dropped).
+                        let (team_id, acting_team_id) = if game.home_playing {
+                            (game.team_away.id.clone(), game.team_home.id.clone())
+                        } else {
+                            (game.team_home.id.clone(), game.team_away.id.clone())
+                        };
+                        let acting_strength = game.acting_player.strength;
+                        let descriptions: Vec<String> = tentaclers.iter().map(|id| {
+                            let diff = game.player(id).map_or(0, |p| p.strength_with_modifiers()) - acting_strength;
+                            if diff > 0 {
+                                format!("({diff} ST advantage)")
+                            } else if diff == 0 {
+                                "(equal ST)".to_string()
+                            } else {
+                                format!("({} ST disadavantage)", diff.abs())
+                            }
+                        }).collect();
+                        let stop_timer = acting_team_id != team_id;
+                        crate::util::util_server_dialog::UtilServerDialog::show_dialog(
+                            game,
+                            ffb_model::dialog::dialog_parameter_factory::DialogParameter::PlayerChoice(
+                                ffb_model::dialog::dialog_player_choice_parameter::DialogPlayerChoiceParameter {
+                                    team_id: Some(team_id),
+                                    player_choice_mode: Some(ffb_model::model::player_choice_mode::PlayerChoiceMode::TENTACLES.get_name().to_string()),
+                                    player_ids: tentaclers.clone(),
+                                    descriptions,
+                                    max_selects: 1,
+                                    min_selects: 0,
+                                },
+                            ),
+                            stop_timer,
+                        );
                         let prompt = ffb_model::prompts::AgentPrompt::PlayerChoice {
                             eligible_players: tentaclers,
                             reason: "TENTACLES".into(),

@@ -28,7 +28,7 @@ use crate::action::Action;
 use crate::dice_interpreter::DiceInterpreter;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{CatchScatterThrowInMode, StepId, StepParameter};
-use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
+use crate::step::abstract_step_with_re_roll::{ReRollState, get_unused_reroll_source};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 use ffb_mechanics::modifiers::pickup_modifier_factory::PickupModifierFactory;
 use ffb_mechanics::modifiers::pickup_context::PickupContext;
@@ -212,7 +212,9 @@ impl StepPickUp {
             self.re_roll_state.re_rolled_action = Some(ReRolledAction::new("PICKUP"));
 
             // Skill re-roll (Sure Hands)
-            let skill_source = find_skill_reroll_source(game, "PICKUP");
+            // Java bb2016 StepPickUp :159 `UtilCards.getUnusedRerollSource(actingPlayer, ...)`: no
+            // turn-mode guard (a Blitz kick-off turn too).
+            let skill_source = get_unused_reroll_source(game, "PICKUP");
             if let Some(source) = skill_source {
                 use_reroll(game, &source, player_id, rng);
                 self.re_roll_state.re_roll_source = Some(source);
@@ -346,6 +348,22 @@ mod tests {
         assert_eq!(rolls.len(), 2, "{:?}", out.events);
         assert_eq!(rolls[0], (1, false));
         assert!(rolls[1].1);
+    }
+
+    /// Java bb2016 StepPickUp :159 takes the skill source from `UtilCards.getUnusedRerollSource`
+    /// (UtilCards :160-168), no turn-mode guard: Sure Hands re-rolls in a Blitz kick-off turn too.
+    #[test]
+    fn sure_hands_re_rolls_in_the_blitz_kickoff_turn() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Blitz);
+        game.home_playing = true;
+        add_player_at_ball(&mut game, "p1");
+        game.team_home.players[0].add_skill(ffb_model::enums::SkillId::SureHands);
+        let mut step = StepPickUp::new("fail".into());
+        step.roll = 1;
+        step.start(&mut game, &mut GameRng::new(0));
+        let reports = game.report_list.get_reports().iter().filter(|r| r.get_id() == ReportId::PICK_UP_ROLL).count();
+        assert_eq!(reports, 2, "Sure Hands re-rolled");
     }
 
     #[test]

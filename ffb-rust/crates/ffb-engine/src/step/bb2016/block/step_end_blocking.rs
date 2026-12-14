@@ -117,6 +117,24 @@ impl StepEndBlocking {
             .and_then(|id| game.field_model.player_state(id))
             .unwrap_or_default();
 
+        // Java: Skill unusedPlayerMustMakeSecondBlockSkill =
+        //   UtilCards.getUnusedSkillWithProperty(actingPlayer, forceSecondBlock)
+        let unused_force_second_block = attacker_id.as_deref()
+            .and_then(|id| crate::step::util_server_steps::acting_unused_skill_with_property(
+                game, id, NamedProperties::FORCE_SECOND_BLOCK));
+
+        // Java bb2016 StepEndBlocking :120-125: if (hasSkillProperty(forceSecondBlock))
+        // actingPlayer.setGoingForIt(true) -- BEFORE the Multiple Block branch (:128), so a
+        // Frenzy player's second Multiple Block starts going for it (FUMBBL 1964823 tape
+        // command 55; Rust set it after that branch had returned).
+        if attacker_id.as_deref()
+            .and_then(|id| game.player(id))
+            .map(|p| p.has_skill_property(NamedProperties::FORCE_SECOND_BLOCK))
+            .unwrap_or(false)
+        {
+            game.acting_player.goes_for_it = true;
+        }
+
         // Java: Skill canBlockMultipleTimesSkill = UtilCards.getUnusedSkillWithProperty(actingPlayer, canBlockMoreThanOnce)
         let can_block_multiple_times = attacker_id.as_deref()
             .and_then(|id| crate::step::util_server_steps::acting_unused_skill_with_property(
@@ -169,21 +187,6 @@ impl StepEndBlocking {
                 game.defender_id = None;
                 return StepOutcome::next().push_seq(seq);
             }
-        }
-
-        // Java: Skill unusedPlayerMustMakeSecondBlockSkill =
-        //   UtilCards.getUnusedSkillWithProperty(actingPlayer, forceSecondBlock)
-        let unused_force_second_block = attacker_id.as_deref()
-            .and_then(|id| crate::step::util_server_steps::acting_unused_skill_with_property(
-                game, id, NamedProperties::FORCE_SECOND_BLOCK));
-
-        // Java: if (activePlayer.hasSkillProperty(forceSecondBlock)) actingPlayer.setGoingForIt(true)
-        if attacker_id.as_deref()
-            .and_then(|id| game.player(id))
-            .map(|p| p.has_skill_property(NamedProperties::FORCE_SECOND_BLOCK))
-            .unwrap_or(false)
-        {
-            game.acting_player.goes_for_it = true;
         }
 
         // Java: UtilPlayer.isNextMovePossible(game, false) — not hasMoveLeft; this also
@@ -509,5 +512,38 @@ mod tests {
         assert_eq!(out.pushes.len(), 1);
         assert_eq!(out.pushes[0][0].step_id, StepId::InitFeeding,
             "held_in_place must block the FORCE_SECOND_BLOCK branch even though hasMoveLeft is true");
+    }
+
+    /// Java bb2016 StepEndBlocking :120-125 sets goingForIt for a forceSecondBlock (Frenzy)
+    /// player BEFORE the Multiple Block branch (:126-142) pushes the second block, so the flag is
+    /// set when that branch is taken (FUMBBL 1964823 tape command 55).
+    #[test]
+    fn a_frenzy_multiple_blocker_goes_for_it_into_the_second_block() {
+        use ffb_model::enums::{PlayerType, PlayerGender, SkillId};
+        use ffb_model::model::player::Player;
+        use ffb_model::model::skill_def::SkillWithValue;
+        use ffb_model::types::FieldCoordinate;
+
+        let mut step = StepEndBlocking::new();
+        let mut game = make_game();
+        game.team_home.players.push(Player {
+            id: "att".into(), name: "att".into(), nr: 1, position_id: "p".into(),
+            player_type: PlayerType::Regular, gender: PlayerGender::Male,
+            movement: 6, strength: 3, agility: 3, passing: 4, armour: 9,
+            starting_skills: vec![SkillWithValue { skill_id: SkillId::Frenzy, value: None },
+                                  SkillWithValue { skill_id: SkillId::MultipleBlock, value: None }],
+            ..Default::default()
+        });
+        game.field_model.set_player_coordinate("att", FieldCoordinate::new(5, 5));
+        game.field_model.set_player_state("att", PlayerState::new(PS_STANDING));
+        game.acting_player.player_id = Some("att".into());
+        game.acting_player.player_action = Some(PlayerAction::MultipleBlock);
+        game.acting_player.has_blocked = true;
+        game.defender_id = Some("def".into());
+
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert_eq!(out.pushes.len(), 1);
+        assert_eq!(out.pushes[0][0].step_id, StepId::InitBlocking, "the second Multiple Block");
+        assert!(game.acting_player.goes_for_it);
     }
 }

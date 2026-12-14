@@ -8,7 +8,7 @@ use ffb_model::report::report_id::ReportId;
 use crate::action::Action;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
+use crate::step::abstract_step_with_re_roll::{ReRollState, get_unused_reroll_source};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available, use_reroll};
 use ffb_mechanics::modifiers::go_for_it_modifier_factory::GoForItModifierFactory;
 use ffb_mechanics::modifiers::go_for_it_context::GoForItContext;
@@ -270,7 +270,9 @@ impl StepGoForIt {
             self.re_roll_state.re_rolled_action = Some(ReRolledAction::new("GFI"));
 
             // Skill re-roll (e.g. Sprint)
-            let skill_source = find_skill_reroll_source(game, "GFI");
+            // Java bb2016 StepGoForIt :173 `UtilCards.getUnusedRerollSource(actingPlayer, ...)`: no
+            // turn-mode guard (a Blitz kick-off turn too).
+            let skill_source = get_unused_reroll_source(game, "GFI");
             if let Some(source) = skill_source {
                 let pid = player_id.as_deref().unwrap_or("").to_owned();
                 use_reroll(game, &source, &pid, rng);
@@ -413,6 +415,27 @@ mod tests {
         let out = step.start(&mut game, &mut GameRng::new(0));
         assert_eq!(out.action, StepAction::Continue);
         assert!(out.prompt.is_some());
+    }
+
+    /// Java bb2016 StepGoForIt :173 takes the skill source from `UtilCards.getUnusedRerollSource`
+    /// (UtilCards :160-168), no turn-mode guard: Sure Feet re-rolls in a Blitz kick-off turn,
+    /// where a team re-roll offer would otherwise go out.
+    #[test]
+    fn sure_feet_re_rolls_in_the_blitz_kickoff_turn() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Blitz);
+        game.home_playing = true;
+        game.turn_data_home.rerolls = 1;
+        add_player(&mut game, "p1");
+        game.team_home.players[0].add_skill(ffb_model::enums::SkillId::SureFeet);
+        game.acting_player.player_id = Some("p1".into());
+        game.acting_player.goes_for_it = true;
+        game.acting_player.current_move = 5;
+        let mut step = StepGoForIt::new("fail".into());
+        step.roll = 1;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(!matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::ReRollOffer { .. })), "{:?}", out.prompt);
+        assert_eq!(game.turn_data_home.rerolls, 1, "no team re-roll spent");
     }
 
     #[test]

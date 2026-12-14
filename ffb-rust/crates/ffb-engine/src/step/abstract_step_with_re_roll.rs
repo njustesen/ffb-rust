@@ -95,7 +95,15 @@ pub fn find_skill_reroll_source(game: &Game, rerolled_action: &str) -> Option<Re
 /// Charge kick-off's free turn), where the base allows REGULAR only. A FUMBBL replay (1965906)
 /// showed the Dodge skill re-roll used during Charge; Rust offered the team re-roll instead.
 pub fn find_skill_reroll_source_regular_or_blitz(game: &Game, rerolled_action: &str) -> Option<ReRollSource> {
-    find_skill_reroll_source_in(game, rerolled_action, &[], &[TurnMode::Regular, TurnMode::Blitz])
+    find_skill_reroll_source_in(game, rerolled_action, &[], Some(&[TurnMode::Regular, TurnMode::Blitz]))
+}
+
+/// Java `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction)` (UtilCards :156-168)
+/// called directly, as bb2016 `StepMoveDodge.dodge()` (:242) does: no turn-mode guard, so the
+/// Dodge skill re-roll applies in the Blitz kick-off's free turn too (FUMBBL 1964209 tape
+/// command 60).
+pub fn get_unused_reroll_source(game: &Game, rerolled_action: &str) -> Option<ReRollSource> {
+    find_skill_reroll_source_in(game, rerolled_action, &[], None)
 }
 
 /// Java: `UtilCards.getUnusedRerollSource(actingPlayer, reRolledAction, ignoreSkills)` -- the
@@ -107,17 +115,18 @@ pub fn find_skill_reroll_source_ignoring(
     ignore: &[ffb_model::enums::SkillId],
 ) -> Option<ReRollSource> {
     // AbstractStepWithReRoll.findSkillReRollSource: `if (TurnMode.REGULAR == game.getTurnMode())`.
-    find_skill_reroll_source_in(game, rerolled_action, ignore, &[TurnMode::Regular])
+    find_skill_reroll_source_in(game, rerolled_action, ignore, Some(&[TurnMode::Regular]))
 }
 
-/// The body of `findSkillReRollSource` with the turn modes its class allows.
+/// The body of `findSkillReRollSource` with the turn modes its class allows (`None`: no guard,
+/// `UtilCards.getUnusedRerollSource` itself).
 fn find_skill_reroll_source_in(
     game: &Game,
     rerolled_action: &str,
     ignore: &[ffb_model::enums::SkillId],
-    modes: &[TurnMode],
+    modes: Option<&[TurnMode]>,
 ) -> Option<ReRollSource> {
-    if !modes.contains(&game.turn_mode) {
+    if modes.is_some_and(|m| !m.contains(&game.turn_mode)) {
         return None;
     }
     let acting_id = game.acting_player.player_id.as_deref()?;

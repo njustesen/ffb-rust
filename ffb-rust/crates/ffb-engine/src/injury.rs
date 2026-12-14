@@ -862,7 +862,12 @@ pub fn interpret_and_set_injury(rng: &mut GameRng, ctx: &mut InjuryContext, game
     let [d1, d2] = ctx.injury_roll.unwrap_or([0, 0]);
     let modifier_sum: i32 = ctx.injury_modifiers.iter().map(|m| m.value).sum();
     let total = d1 + d2 + modifier_sum;
-    let outcome = if let Some(defender) = game.player(defender_id) {
+    // Java bb2016 RollMechanic.interpretInjuryRoll :44-46: `if (defender instanceof
+    // ZappedPlayer) return BADLY_HURT` before the roll is read, so no casualty dice follow
+    // (FUMBBL 1964239 tape command 613: Java asked for the apothecary, Rust left the frog stunned).
+    let outcome = if game.rules == Rules::Bb2016 && game.is_zapped_player(defender_id) {
+        InjuryOutcome::BadlyHurt
+    } else if let Some(defender) = game.player(defender_id) {
         let is_stunty = apply_stunty && defender.has_skill(SkillId::Stunty);
         let has_thick_skull = defender.has_skill(SkillId::ThickSkull);
         // Java's RollMechanic records that Thick Skull ACTUALLY converted the result: the branch
@@ -1246,6 +1251,30 @@ mod tests {
     use ffb_model::model::player::Player;
     use ffb_model::model::team::Team;
     use ffb_model::types::{FieldCoordinate, KO_HOME_X};
+
+    /// Java InjuryTypeServer.setInjury :88-95 + bb2016 RollMechanic.interpretInjuryRoll :44-46:
+    /// a zapped bb2016 defender is BADLY_HURT whatever the injury roll, and no casualty dice are
+    /// rolled (FUMBBL 1964239 tape command 613).
+    #[test]
+    fn a_bb2016_frog_is_badly_hurt_without_a_casualty_roll() {
+        use ffb_model::model::zapped_player::ZappedPlayer;
+        use ffb_model::model::zapped_position::ZappedPosition;
+        let mut game = Game::new(
+            crate::step::framework::test_team("home", 0),
+            crate::step::framework::test_team("away", 0),
+            Rules::Bb2016,
+        );
+        let original = Player { id: "f".into(), name: "f".into(), ..Default::default() };
+        game.team_home.players.push(original.clone());
+        game.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2016("pos".into(), "frog".into())));
+        let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+        ctx.defender_id = Some("f".into());
+        ctx.injury_roll = Some([2, 3]);
+        let mut rng = GameRng::new(0);
+        interpret_and_set_injury(&mut rng, &mut ctx, &game, "f", true);
+        assert_eq!(ctx.injury.map(|s| s.base()), Some(PS_BADLY_HURT));
+        assert!(ctx.casualty_roll.is_none());
+    }
 
     /// InjuryResult.toJsonValue :219-226 + InjuryContext.toJsonValue :339-384: the injury result a
     /// bb2020 StepApothecary held in a game-state dump (KO by a block, waiting for the apothecary).

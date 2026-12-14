@@ -101,11 +101,17 @@ impl Step for StepEndMoving {
         // Java: CLIENT_BLOCK/FOUL/HAND_OVER/PASS/THROW_TEAM_MATE/KICK_TEAM_MATE
         //       → dispatchPlayerAction(fDispatchPlayerAction)
         match action {
+            // The GUI's CLIENT_BLOCK with a flag set decodes to BlockKind, its CLIENT_FOUL with
+            // Chainsaw to FoulWithChainsaw and its CLIENT_THROW_TEAM_MATE to ThrowTeamMateCommand:
+            // the same Java commands (:118-135).
             Action::Block { .. }
+            | Action::BlockKind { .. }
             | Action::Foul { .. }
+            | Action::FoulWithChainsaw { .. }
             | Action::HandOff { .. }
             | Action::Pass { .. }
             | Action::ThrowTeamMate { .. }
+            | Action::ThrowTeamMateCommand { .. }
             | Action::KickTeamMate { .. } => {
                 return self.do_dispatch_player_action(game, rng);
             }
@@ -383,6 +389,29 @@ mod tests {
         assert_eq!(out.action, StepAction::NextStepAndRepeat,
             "Java sets NEXT_STEP_AND_REPEAT so the CLIENT_BLOCK reaches StepInitBlocking");
         assert!(!out.pushes.is_empty(), "the blitz-block sequence must be pushed");
+    }
+
+    /// Java bb2016 StepEndMoving :118-135 dispatches on the command id: a GUI CLIENT_BLOCK with a
+    /// flag set (BlockKind; FUMBBL 1964214 tape command 60, a Chainsaw blitz) and a GUI
+    /// CLIENT_THROW_TEAM_MATE (ThrowTeamMateCommand) are the same commands as the plain ones.
+    #[test]
+    fn the_gui_forms_of_the_redirected_commands_dispatch_too() {
+        let cases = [
+            (PlayerAction::Blitz, PlayerAction::BlitzMove, Action::BlockKind {
+                defender_id: "away_01".into(), using_stab: false, using_chainsaw: true,
+                using_vomit: false, using_breathe_fire: false, using_chomp: false }),
+            (PlayerAction::ThrowTeamMate, PlayerAction::ThrowTeamMateMove, Action::ThrowTeamMateCommand {
+                thrown_player_id: Some("home_02".into()), target_coordinate: None, kicked: false }),
+        ];
+        for (dispatch, declared, cmd) in cases {
+            let mut game = make_game();
+            let mut step = StepEndMoving::new();
+            step.dispatch_player_action = Some(dispatch);
+            game.acting_player.set_player("home_01".into(), declared);
+            let out = step.handle_command(&cmd, &mut game, &mut GameRng::new(0));
+            assert_eq!(out.action, StepAction::NextStepAndRepeat, "{cmd:?}");
+            assert!(!out.pushes.is_empty(), "{cmd:?}");
+        }
     }
 
     #[test]

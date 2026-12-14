@@ -40,6 +40,12 @@ impl RollMechanicTrait for RollMechanic {
     fn interpret_injury_roll(&self, game: &Game, ctx: &mut InjuryContext) -> Option<PlayerState> {
         if game.is_finished() { return None; }
         let defender = ctx.defender_id.as_deref().and_then(|id| game.player(id));
+        // Java bb2016 RollMechanic :44-46: `if (defender instanceof ZappedPlayer) return
+        // BADLY_HURT` -- an injured frog is always badly hurt, before any roll is read (FUMBBL
+        // 1964239 tape command 613: Java asked for the apothecary, Rust left the frog stunned).
+        if ctx.defender_id.as_deref().is_some_and(|id| game.is_zapped_player(id)) {
+            return Some(PlayerState::new(PS_BADLY_HURT));
+        }
 
         if defender.map(|d| d.has_skill_property(NamedProperties::PREVENT_DAMAGING_INJURY_MODIFICATIONS)).unwrap_or(false) {
             ctx.injury_modifiers.clear();
@@ -214,6 +220,26 @@ mod tests {
             assert!((1..=6).contains(&d6), "d6={d6}");
             assert!((1..=8).contains(&d8), "d8={d8}");
         }
+    }
+
+    /// Java bb2016 RollMechanic.interpretInjuryRoll :44-46: a ZappedPlayer defender is
+    /// BADLY_HURT whatever the roll (FUMBBL 1964239 tape command 613).
+    #[test]
+    fn an_injured_frog_is_always_badly_hurt() {
+        use ffb_model::model::zapped_player::ZappedPlayer;
+        use ffb_model::model::zapped_position::ZappedPosition;
+        let mut game = make_game();
+        let original = Player { id: "f".into(), name: "f".into(), ..Default::default() };
+        game.team_home.players.push(original.clone());
+        game.add_zapped_player(ZappedPlayer::new(original, ZappedPosition::new_bb2016("pos".into(), "frog".into())));
+        let m = RollMechanic::new();
+        let mut ctx = InjuryContext::new(ApothecaryMode::Defender);
+        ctx.defender_id = Some("f".into());
+        ctx.injury_roll = Some([1, 1]);
+        assert_eq!(m.interpret_injury_roll(&game, &mut ctx).map(|s| s.base()), Some(PS_BADLY_HURT));
+        // Not zapped: a 2 is stunned.
+        game.remove_zapped_player("f");
+        assert_eq!(m.interpret_injury_roll(&game, &mut ctx).map(|s| s.base()), Some(PS_STUNNED));
     }
 
     #[test]

@@ -9,7 +9,7 @@ use crate::dice_interpreter::DiceInterpreter;
 use crate::drop_player_context::SteadyFootingContext;
 use crate::step::framework::{Step, StepOutcome};
 use crate::step::framework::{StepId, StepParameter};
-use crate::step::abstract_step_with_re_roll::{ReRollState, find_skill_reroll_source};
+use crate::step::abstract_step_with_re_roll::{ReRollState, get_unused_reroll_source};
 use crate::step::util_server_re_roll::{ask_for_reroll_if_available_for, ask_for_reroll_if_available, use_reroll};
 use ffb_mechanics::modifiers::dodge_modifier_factory::DodgeModifierFactory;
 use ffb_mechanics::modifiers::dodge_context::DodgeContext;
@@ -277,8 +277,10 @@ impl StepMoveDodge {
             use ffb_model::model::re_rolled_action::ReRolledAction;
             self.re_roll_state.re_rolled_action = Some(ReRolledAction::new("DODGE"));
 
-            // Skill re-roll (Dodge property canRerollDodge) — auto-used
-            let skill_source = find_skill_reroll_source(game, "DODGE");
+            // Skill re-roll (Dodge property canRerollDodge) — auto-used. Java bb2016 :242
+            // `UtilCards.getUnusedRerollSource(actingPlayer, DODGE)`: no turn-mode guard (the base
+            // findSkillReRollSource's REGULAR-only check is not called here).
+            let skill_source = get_unused_reroll_source(game, "DODGE");
             // Java bb2016 StepMoveDodge.dodge(): the skill source is CANCELLED when an adjacent
             // opposing player with tackle zones at the FROM square cancels it --
             //   opponents = UtilPlayer.findAdjacentPlayersWithTacklezones(game, otherTeam, fCoordinateFrom, false);
@@ -666,6 +668,27 @@ mod tests {
         assert_eq!(rolls[0], (1, false));
         assert!(rolls[1].1);
         assert!(!out.events.iter().any(|e| matches!(e, ffb_model::events::GameEvent::DodgeRoll { .. })));
+    }
+
+    /// Java bb2016 StepMoveDodge.dodge() :242 takes the skill source from
+    /// `UtilCards.getUnusedRerollSource` (UtilCards :160-168), which has no turn-mode guard: the
+    /// Dodge skill re-roll is used in the Blitz kick-off's turn as well (FUMBBL 1964209 tape
+    /// command 60: Java re-rolled with Dodge, Rust offered the team re-roll).
+    #[test]
+    fn the_dodge_skill_re_roll_applies_in_the_blitz_kickoff_turn() {
+        let mut game = make_game();
+        game.set_turn_mode(TurnMode::Blitz);
+        game.home_playing = true;
+        add_player(&mut game, "p1");
+        game.team_home.players[0].add_skill(ffb_model::enums::SkillId::Dodge);
+        let mut step = StepMoveDodge::new("fail".into());
+        step.dodge_roll = 1;
+        let out = step.start(&mut game, &mut GameRng::new(0));
+        assert!(!matches!(out.prompt, Some(ffb_model::prompts::AgentPrompt::ReRollOffer { .. })));
+        let rolls = game.report_list.get_reports().iter()
+            .filter_map(|r| (r.as_ref() as &dyn std::any::Any).downcast_ref::<ReportDodgeRoll>())
+            .count();
+        assert_eq!(rolls, 2, "the Dodge skill re-rolled");
     }
 
     /// Java bb2016: `if (!fReRollUsed && reRolledAction != DODGE)` — the Diving Tackle
