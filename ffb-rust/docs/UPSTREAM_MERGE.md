@@ -137,3 +137,31 @@ of the upstream clone `D:/ffb_upstream` (worktree `D:/ffb_scratch/u14_head`):
 
 Not compiled yet. Next: build the head jar under its own name (`ffb-ai-head.jar`, never the
 in-repo or cert jar), the harness (`ffb-ai`) compiled against it, then the measurement.
+
+## U1.5 groups 6-12
+
+Bomb, dwarfen grit, pass block, catch, bretonnian pastries, jump, dwarfen wisdom (agent, own
+worktree, 12-14). Switches in their own block of `server_revision.rs` (`SWITCHES` rows and `sw`
+consts marked "§U1.5 groups 6-12"). One switch per behaviour as it stands at the oracle point
+that ships it; all of these ship by 0909 (`b53c68235`), so `ServerRevision::at("0909")` and later
+turn them on, 3.2.0 (the default) keeps them off.
+
+### Bomb (10 rows)
+
+| switch (master date) | rows | 3.2.0 / 0909 Java | Rust | tests (base side / switch side) |
+|---|---|---|---|---|
+| `BOMB_RECHECK_EXPLODE_SKILL` (04-02) | n17 | 0909 `bb2025/special/StepRecheckExplodeSkill.java` (new), `generator/bb2025/Bomb.java` RECHECK_EXPLODE_SKILL after the bounce, `StepInitBomb.java` publishes SKIP=false on a bounce onto a player | new `step/bb2025/special/step_recheck_explode_skill.rs` (StepId::RecheckExplodeSkill, StepParameter::Skip), `generator/bb2025/bomb.rs`, `step_init_bomb.rs` | `bomb.rs` 5-step base / `from_the_recheck_switch_bomb_rechecks_kaboom_after_the_bounce`; `step_init_bomb.rs` `a_bomb_caught_on_the_bounce_..._no_skip` / `from_the_recheck_switch_..._publishes_skip_false`; 6 step tests |
+| `BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL` (04-07) | n28 | 3.2.0 `InjuryTypeBombWithModifier.java:36-37` always rolls; 0909 `AbstractInjuryTypeBombWithModifier.java:35-43` skips for placedProneCausesInjuryRoll | `injury_type_bomb_with_modifier{,_for_spp}.rs` | `ball_and_chain_skips_the_armour_roll_from_the_switch_on` (both sides in one test) |
+| `BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER` (07-20) | n161 | `UtilServerInjury.evaluateInjuryContext` sendToBoxTurn | `util_server_injury.rs::send_to_box_turn_data` | `a_bomb_turn_sends_to_the_box_at_the_bombardier_teams_turn` |
+| `BOMB_END_RESTORES_BOMBER_BASE` (08-02) | n160, n186 (n185 reverted by n186) | mixed `StepEndBomb` (bb2020: base + active; bb2025 copy: base only) | `step/mixed/special/step_end_bomb.rs` | `the_intercepted_bombers_base_is_restored_from_the_switch_on` |
+| `BOMB_TURNOVER_WHEN_DOWN` (08-06) | n179, n180, n181 | 0909 `DropPlayerFromBombCommand.java:47-53`, `bb2025/StepSpecialEffect.java:177,196-200,213-225`, `generator/bb2025/SpecialEffect.java:28-29`, `bb2025/StepSteadyFooting.java:81-83,223-225` | `drop_player_from_bomb_command.rs` (`causes_turnover`), bb2025 `step_special_effect.rs` (`causes_turnover`, BOMB out of the end-turn check), `generator/bb2025/special_effect.rs` (REVERT_END_TURN=false), bb2025 `step_steady_footing.rs` (`revert_end_turn`) | `from_the_switch_a_downed_acting_team_player_raises_the_turnover`, `from_the_switch_the_bomb_turnover_moves_into_the_drop_command` (base: `bomb_original_bombardier_is_same_as_player_and_option_disabled_suppresses_end_turn`, pinned to base), `from_the_switch_steady_footing_does_not_revert_the_turnover`, `from_the_switch_revert_end_turn_false_keeps_the_turnover` |
+
+n128 (bomb injuries modification-aware + bomb victims in a DropPlayerContext) is ported with the
+dwarfen grit group: it only matters through a defender-side modification (Dwarfen Grit) and
+needs the SpecialEffect sequence's HANDLE_DROP_PLAYER_CONTEXT of n127.
+
+Not ported: 0909 StepInitBomb's `outOfBounds` JSON field (Rust's `json_fields` has no game
+access; no behaviour). Checkers: `check_generator_ports.py` drops `is_on(..sw::..)` blocks (the
+other U1.5 agent's change, taken over verbatim); `check_step_parameters.py` gains
+`UPSTREAM_CLASS_KEYS` for keys a switch adds to one class only (SKIP on StepInitBomb,
+REVERT_END_TURN on StepSteadyFooting).

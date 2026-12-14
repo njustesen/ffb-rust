@@ -177,7 +177,7 @@ impl StepWizard {
                 // Push SpecialEffect sequences for each affected player
                 let mut out = StepOutcome::next().with_event(wizard_event);
                 for player_id in affected {
-                    let seq = build_spell_seq(rules, &spell_name, &player_id);
+                    let seq = build_spell_seq(rules, game.server_revision, &spell_name, &player_id);
                     out = out.push_seq(seq);
                 }
                 return out;
@@ -206,12 +206,14 @@ impl StepWizard {
 }
 
 /// Build the edition-specific SpecialEffect step sequence.
-fn build_spell_seq(rules: Rules, spell_name: &str, player_id: &str) -> Vec<SequenceStep> {
+fn build_spell_seq(rules: Rules, server_revision: ffb_model::model::server_revision::ServerRevision,
+                   spell_name: &str, player_id: &str) -> Vec<SequenceStep> {
     match rules {
         Rules::Bb2025 => SeGen2025::build_sequence(&SeParams2025 {
             special_effect_key: spell_name.to_string(),
             player_id: player_id.to_string(),
             roll_for_effect: true,
+            server_revision,
         }),
         _ => SeGen2020::build_sequence(&SeParams2020 {
             special_effect_key: spell_name.to_string(),

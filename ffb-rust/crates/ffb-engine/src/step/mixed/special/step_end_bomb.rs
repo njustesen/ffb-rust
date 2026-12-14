@@ -113,6 +113,19 @@ impl StepEndBomb {
                     // stood back up when the activation retired (goblin bb2025 seed 65 step 19).
                     let pre_state = game.field_model.player_state(&orig);
                     change_player_action(game, &orig, PlayerAction::ThrowBomb, false);
+                    // §U1.5 BOMB_END_RESTORES_BOMBER_BASE (upstream 0bceaf9d9 + 9de75bfba, 0909):
+                    // the bomber's base before he became the acting player again is restored —
+                    // bb2025 `StepEndBomb.java:108-110` keeps the current active flag; bb2020
+                    // `StepEndBomb.java:108` also sets it active. 3.2.0 has neither line.
+                    if game.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_END_RESTORES_BOMBER_BASE) {
+                        if let (Some(ps), Some(cur)) = (pre_state, game.field_model.player_state(&orig)) {
+                            let mut restored = cur.change_base(ps.base());
+                            if game.rules == ffb_model::enums::Rules::Bb2020 {
+                                restored = restored.change_active(true);
+                            }
+                            game.field_model.set_player_state(&orig, restored);
+                        }
+                    }
                     if let Some(ps) = pre_state {
                         if ps.is_prone_or_stunned() {
                             game.field_model.set_player_state(&orig, ps.change_active(false));
@@ -343,6 +356,41 @@ mod tests {
         }
         game.field_model.set_player_coordinate(id, FieldCoordinate::new(5, 5));
         game.field_model.set_player_state(id, PlayerState::new(PS_STANDING));
+    }
+
+    /// The bomb was intercepted and re-thrown by "catcher"; the original bomber ("bomber",
+    /// standing, already deactivated) gets the acting-player slot back at the end of the bomb.
+    fn intercepted_bomb_end(rules: Rules, rev: ffb_model::model::server_revision::ServerRevision) -> PlayerState {
+        let mut game = Game::new(test_team("home", 0), test_team("away", 0), rules);
+        game.server_revision = rev;
+        add_player(&mut game, "home", "bomber");
+        add_player(&mut game, "away", "catcher");
+        game.field_model.set_player_state("bomber", PlayerState::new(PS_STANDING).change_active(false));
+        game.acting_player.player_id = Some("catcher".into());
+        game.acting_player.player_action = Some(PlayerAction::ThrowBomb);
+        game.original_bombardier = Some("bomber".into());
+        let mut step = StepEndBomb::new();
+        step.bomb_exploded = true;
+        step.start(&mut game, &mut GameRng::new(0));
+        game.field_model.player_state("bomber").unwrap()
+    }
+
+    /// §U1.5 BOMB_END_RESTORES_BOMBER_BASE. 3.2.0 mixed `StepEndBomb.java:106-111`: only
+    /// changePlayerAction (which shows the new acting player MOVING). 0909 (upstream 0bceaf9d9,
+    /// 9de75bfba): bb2025 `StepEndBomb.java:106-110` restores the captured base and keeps the
+    /// active flag; bb2020 `StepEndBomb.java:106-108` restores the base and sets it active.
+    #[test]
+    fn the_intercepted_bombers_base_is_restored_from_the_switch_on() {
+        use ffb_model::enums::PS_MOVING;
+        use ffb_model::model::server_revision::ServerRevision;
+        let at_0909 = ServerRevision::at("0909").unwrap();
+        assert_eq!(intercepted_bomb_end(Rules::Bb2025, ServerRevision::base()).base(), PS_MOVING);
+        let s = intercepted_bomb_end(Rules::Bb2025, at_0909);
+        assert_eq!(s.base(), PS_STANDING);
+        assert_eq!(intercepted_bomb_end(Rules::Bb2020, ServerRevision::base()).base(), PS_MOVING);
+        let s20 = intercepted_bomb_end(Rules::Bb2020, at_0909);
+        assert_eq!(s20.base(), PS_STANDING);
+        assert!(s20.is_active());
     }
 
     /// The All You Can Eat two-bomb chain (Java StepEndBomb :114-134).

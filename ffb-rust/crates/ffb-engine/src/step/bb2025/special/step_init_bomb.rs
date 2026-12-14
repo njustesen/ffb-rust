@@ -314,6 +314,13 @@ impl StepInitBomb {
                 // (This port once also published SKIP = false for a `StepRecheckExplodeSkill`;
                 // the Java this project is measured against has neither that key nor that step.)
                 outcome = outcome.publish(StepParameter::CatchScatterThrowInMode(CatchScatterThrowInMode::CatchBomb));
+                // §U1.5 BOMB_RECHECK_EXPLODE_SKILL (upstream b7649000c, StepInitBomb.java:203-205
+                // at 0909): `if (explodeSkill != null) publishParameter(SKIP, false)` so
+                // StepRecheckExplodeSkill asks Kaboom! again. 3.2.0 publishes nothing more.
+                if has_explode_skill && game.server_revision.is_on(
+                    ffb_model::model::server_revision::sw::BOMB_RECHECK_EXPLODE_SKILL) {
+                    outcome = outcome.publish(StepParameter::Skip(false));
+                }
             }
             if let Some(ev) = out_event {
                 outcome = outcome.with_event(ev);
@@ -339,10 +346,44 @@ mod tests {
         Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
     }
 
+    /// Kaboom! thrower, bomb at (10,7) surrounded by players: the bounce always lands on one.
+    fn bounce_onto_a_player_game(revision: ffb_model::model::server_revision::ServerRevision) -> Game {
+        let mut game = make_game();
+        game.server_revision = revision;
+        let bomb_coord = ffb_model::types::FieldCoordinate::new(10, 7);
+        game.field_model.bomb_coordinate = Some(bomb_coord);
+        for (i, coord) in bomb_coord.neighbours().iter().enumerate() {
+            let id = format!("surround{i}");
+            game.team_away.players.push(ffb_model::model::player::Player {
+                id: id.clone(), name: id.clone(), nr: (i + 1) as i32, ..Default::default() });
+            game.field_model.set_player_coordinate(&id, *coord);
+        }
+        game.team_home.players.push(ffb_model::model::player::Player {
+            id: "bombardier".into(), name: "bombardier".into(), nr: 1,
+            starting_skills: vec![ffb_model::model::skill_def::SkillWithValue { skill_id: SkillId::Kaboom, value: None }],
+            ..Default::default() });
+        game.acting_player.set_player("bombardier".into(), ffb_model::enums::PlayerAction::ThrowBomb);
+        game
+    }
+
+    /// §U1.5 BOMB_RECHECK_EXPLODE_SKILL, upstream b7649000c `StepInitBomb.java:162-163, 203-205`
+    /// (0909): a bomb bouncing onto a player while the thrower holds an unused Kaboom! also
+    /// publishes SKIP = false; 3.2.0 publishes CATCHER_ID and the catch mode only.
+    #[test]
+    fn from_the_recheck_switch_a_bounce_onto_a_player_publishes_skip_false() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = bounce_onto_a_player_game(ServerRevision::at("0909").unwrap());
+        let out = StepInitBomb::new("end".into()).start(&mut game, &mut GameRng::new(0));
+        assert!(out.published.iter().any(|p| matches!(p, StepParameter::Skip(false))), "{:?}", out.published);
+        let mut game = bounce_onto_a_player_game(ServerRevision::base());
+        let out = StepInitBomb::new("end".into()).start(&mut game, &mut GameRng::new(0));
+        assert!(!out.published.iter().any(|p| matches!(p, StepParameter::Skip(_))));
+    }
+
     #[test]
     fn a_bomb_caught_on_the_bounce_publishes_the_catch_mode_and_no_skip() {
-        // `bb2025/special/StepInitBomb.java:198-201`: a bomb bouncing onto a player publishes
-        // CATCH_SCATTER_THROW_IN_MODE = CATCH_BOMB. Java has no SKIP parameter and no
+        // 3.2.0 `bb2025/special/StepInitBomb.java:198-201`: a bomb bouncing onto a player publishes
+        // CATCH_SCATTER_THROW_IN_MODE = CATCH_BOMB. The 3.2.0 Java has no SKIP parameter and no
         // StepRecheckExplodeSkill, whatever skill the bombardier holds.
         use ffb_model::model::player::Player;
         use ffb_model::enums::{SkillId, PlayerType, PlayerGender, PlayerAction};
@@ -351,6 +392,7 @@ mod tests {
         use ffb_model::option::game_option_id::BOMB_BOUNCES_ON_EMPTY_SQUARES;
 
         let mut game = make_game();
+        game.server_revision = ffb_model::model::server_revision::ServerRevision::base();
         let bomb_coord = FieldCoordinate::new(10, 7);
         game.field_model.bomb_coordinate = Some(bomb_coord);
         game.options.set(BOMB_BOUNCES_ON_EMPTY_SQUARES, "true");

@@ -12,6 +12,9 @@ pub struct DropPlayerFromBombCommand {
     pub eligible_for_safe_pair_of_hands: bool,
     pub was_active: bool,
     pub suppress_end_turn: bool,
+    /// Java `causesTurnover` (upstream 53afba75b / 1c09490d2, 0909). `None`: the 3.2.0 command
+    /// (no such field); `Some(_)`: §U1.5 BOMB_TURNOVER_WHEN_DOWN is on.
+    pub causes_turnover: Option<bool>,
 }
 
 impl DropPlayerFromBombCommand {
@@ -22,7 +25,14 @@ impl DropPlayerFromBombCommand {
         was_active: bool,
         suppress_end_turn: bool,
     ) -> Self {
-        Self { player_id, apothecary_mode, eligible_for_safe_pair_of_hands, was_active, suppress_end_turn }
+        Self { player_id, apothecary_mode, eligible_for_safe_pair_of_hands, was_active, suppress_end_turn, causes_turnover: None }
+    }
+
+    /// The 0909 constructor's last argument (`DropPlayerFromBombCommand(..., suppressEndTurn,
+    /// causesTurnover)`), §U1.5 BOMB_TURNOVER_WHEN_DOWN.
+    pub fn with_causes_turnover(mut self, causes_turnover: bool) -> Self {
+        self.causes_turnover = Some(causes_turnover);
+        self
     }
 }
 
@@ -56,9 +66,24 @@ impl DeferredCommand for DropPlayerFromBombCommand {
             }
         }
 
-        // Java: if (suppressEndTurn) → remove END_TURN from published params
-        if self.suppress_end_turn {
-            params.retain(|p| !matches!(p, StepParameter::EndTurn(_)));
+        match self.causes_turnover {
+            // 3.2.0: if (suppressEndTurn) parameterSet.remove(END_TURN)
+            None => {
+                if self.suppress_end_turn {
+                    params.retain(|p| !matches!(p, StepParameter::EndTurn(_)));
+                }
+            }
+            // §U1.5 BOMB_TURNOVER_WHEN_DOWN, 0909 DropPlayerFromBombCommand.java:47-53:
+            //   boolean droppedBall = parameterSet.remove(END_TURN);
+            //   step.publishParameters(parameterSet);
+            //   if (causesTurnover || (droppedBall && !suppressEndTurn)) publish(END_TURN, true)
+            Some(causes_turnover) => {
+                let dropped_ball = params.iter().any(|p| matches!(p, StepParameter::EndTurn(_)));
+                params.retain(|p| !matches!(p, StepParameter::EndTurn(_)));
+                if causes_turnover || (dropped_ball && !self.suppress_end_turn) {
+                    params.push(StepParameter::EndTurn(true));
+                }
+            }
         }
         params
     }
@@ -89,6 +114,26 @@ mod tests {
         let mut game = make_game();
         let cmd = DropPlayerFromBombCommand::new("p1".into(), ApothecaryMode::Defender, true, false, true);
         let params = cmd.execute(&mut game, &mut ffb_model::util::rng::GameRng::new(0));
+        assert!(!params.iter().any(|p| matches!(p, StepParameter::EndTurn(_))));
+    }
+
+    /// §U1.5 BOMB_TURNOVER_WHEN_DOWN, 0909 `DropPlayerFromBombCommand.java:47-53`: once the
+    /// player actually goes down the command itself raises END_TURN when `causesTurnover`, even
+    /// if he did not drop the ball; 3.2.0 only passes on (or suppresses) dropPlayer's END_TURN.
+    #[test]
+    fn from_the_switch_a_downed_acting_team_player_raises_the_turnover() {
+        let mut game = make_game();
+        add_stunned_player(&mut game, "p1", true);
+        let base = DropPlayerFromBombCommand::new("p1".into(), ApothecaryMode::SpecialEffect, true, true, false);
+        let params = base.execute(&mut game, &mut ffb_model::util::rng::GameRng::new(0));
+        assert!(!params.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
+        let new = DropPlayerFromBombCommand::new("p1".into(), ApothecaryMode::SpecialEffect, true, true, false)
+            .with_causes_turnover(true);
+        let params = new.execute(&mut game, &mut ffb_model::util::rng::GameRng::new(0));
+        assert!(params.iter().any(|p| matches!(p, StepParameter::EndTurn(true))));
+        let new = DropPlayerFromBombCommand::new("p1".into(), ApothecaryMode::SpecialEffect, true, true, true)
+            .with_causes_turnover(false);
+        let params = new.execute(&mut game, &mut ffb_model::util::rng::GameRng::new(0));
         assert!(!params.iter().any(|p| matches!(p, StepParameter::EndTurn(_))));
     }
 

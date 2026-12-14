@@ -45,6 +45,9 @@ pub struct StepSteadyFooting {
     pub player_id: Option<String>,
     /// Java: removeCatchMode (default true; flipped by PUSHED_ON_BALL / BALL_KNOCKED_LOOSE)
     pub remove_catch_mode: bool,
+    /// Java `revertEndTurn = true` (upstream 769f5eae1, 0909; §U1.5 BOMB_TURNOVER_WHEN_DOWN,
+    /// read only from that switch on). Not written to the step JSON (the 3.2.0 JSON stays as is).
+    pub revert_end_turn: bool,
     // AbstractStepWithReRoll stubs
     pub re_rolled_action: Option<String>,
     pub re_roll_source: Option<String>,
@@ -62,6 +65,7 @@ impl StepSteadyFooting {
             skip: false,
             player_id: None,
             remove_catch_mode: true,
+            revert_end_turn: true,
             re_rolled_action: None,
             re_roll_source: None,
         }
@@ -142,6 +146,12 @@ impl Step for StepSteadyFooting {
             }
             StepParameter::GotoLabelOnSuccess(v) => {
                 self.goto_label_on_success = v.clone();
+                true
+            }
+            // 0909 `StepSteadyFooting.java:81-83`: REVERT_END_TURN (null -> true). Stored always,
+            // used only from §U1.5 BOMB_TURNOVER_WHEN_DOWN on (see `succeed`).
+            StepParameter::RevertEndTurn(v) => {
+                self.revert_end_turn = *v;
                 true
             }
             _ => false,
@@ -391,7 +401,12 @@ impl StepSteadyFooting {
         // Java: if (game.getActingTeam().hasPlayer(player))
         //         publishParameter(END_TURN, false)
         //         publishParameter(END_PLAYER_ACTION, false)
-        if game.is_active_team_player(player_id) {
+        // §U1.5 BOMB_TURNOVER_WHEN_DOWN (upstream 769f5eae1, 0909 `StepSteadyFooting.java:223-225`):
+        // `if (revertEndTurn && game.getActingTeam().hasPlayer(player))`. The REVERT_END_TURN key
+        // is only read from that switch on; 3.2.0 has no such field.
+        let revert_end_turn = !game.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_TURNOVER_WHEN_DOWN)
+            || self.revert_end_turn;
+        if revert_end_turn && game.is_active_team_player(player_id) {
             out = out
                 .publish(StepParameter::EndTurn(false))
                 .publish(StepParameter::EndPlayerAction(false));
@@ -802,6 +817,28 @@ mod tests {
             assert_eq!(out.goto_label.as_deref(), Some("ok"));
             assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(false))), acting);
             assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndPlayerAction(false))), acting);
+        }
+    }
+
+    /// §U1.5 BOMB_TURNOVER_WHEN_DOWN: 0909 `StepSteadyFooting.java:81-83, 223-225` (upstream
+    /// 769f5eae1): with REVERT_END_TURN = false a successful roll of an acting-team player
+    /// publishes no END_TURN / END_PLAYER_ACTION = false. 3.2.0 has no such key: it publishes them.
+    #[test]
+    fn from_the_switch_revert_end_turn_false_keeps_the_turnover() {
+        use ffb_model::model::server_revision::ServerRevision;
+        let seed = (0..1000u64).find(|s| GameRng::new(*s).d6() == 6).expect("a seed that rolls 6");
+        for (rev, published) in [(ServerRevision::base(), true), (ServerRevision::at("0909").unwrap(), false)] {
+            let mut g = make_game();
+            g.server_revision = rev;
+            add_player_with_steady_footing(&mut g, "p1");
+            if !g.is_active_team_player("p1") { g.home_playing = !g.home_playing; }
+            let mut s = StepSteadyFooting::new(String::new(), "ok".into());
+            assert!(s.set_parameter(&StepParameter::RevertEndTurn(false)));
+            s.context = Some(make_context("p1"));
+            s.player_id = Some("p1".into());
+            s.use_skill = Some(true);
+            let out = s.start(&mut g, &mut GameRng::new(seed));
+            assert_eq!(out.published.iter().any(|p| matches!(p, StepParameter::EndTurn(false))), published, "{rev:?}");
         }
     }
 

@@ -169,6 +169,8 @@ impl StepIdFactory {
             "resetfumblerooskie"        => Some(StepId::ResetFumblerooskie),
             "resettomove"               => Some(StepId::ResetToMove),
             "resolvebomb"               => Some(StepId::ResolveBomb),
+            // §U1.5 g6-12: upstream b7649000c
+            "recheckexplodeskill"       => Some(StepId::RecheckExplodeSkill),
             "resolvepass"               => Some(StepId::ResolvePass),
             "rightstuff"                => Some(StepId::RightStuff),
             "riotousrookies"            => Some(StepId::RiotousRookies),
@@ -397,6 +399,7 @@ impl StepIdFactory {
             StepId::ResetFumblerooskie       => "resetFumblerooskie",
             StepId::ResetToMove              => "resetToMove",
             StepId::ResolveBomb              => "resolveBomb",
+            StepId::RecheckExplodeSkill      => "recheckExplodeSkill",
             StepId::ResolvePass              => "resolvePass",
             StepId::RightStuff               => "rightStuff",
             StepId::RiotousRookies           => "riotousRookies",

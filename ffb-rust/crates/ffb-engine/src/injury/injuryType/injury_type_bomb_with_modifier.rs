@@ -56,7 +56,16 @@ impl InjuryTypeServer for InjuryTypeBombWithModifier {
         // pre-break, so a bombed Fanatic whose armour actually HELD (goblin bb2025 seed 4 step 10:
         // 4+2+1 = 7 vs AV8) rolled a bomb INJURY instead of being placed Prone — Java leaves him
         // Prone and rolls the (discarded) dropPlayer chain injury with the same two dice.
-        do_armor_roll(game, rng, &mut self.ctx, defender_id);
+        // §U1.5 BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL (upstream f668dfbff, 0909
+        // `AbstractInjuryTypeBombWithModifier.armourRoll` :35-43): `skipArmourRoll =
+        // pDefender.hasSkillProperty(placedProneCausesInjuryRoll)`; if so `setArmorBroken(true)`
+        // and no armour dice. 3.2.0 (`InjuryTypeBombWithModifier.java:36-37`) always rolls.
+        if game.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL)
+            && game.player(defender_id).is_some_and(|d| d.has_skill_property(NamedProperties::PLACED_PRONE_CAUSES_INJURY_ROLL)) {
+            self.ctx.armor_broken = true;
+        } else {
+            do_armor_roll(game, rng, &mut self.ctx, defender_id);
+        }
 
         let mut added_special_armor_modifier = false;
         if !self.ctx.armor_broken {
@@ -178,6 +187,32 @@ mod tests {
         t.handle_injury(&game, &mut rng, None, "p1", coord(), None, None, ApothecaryMode::Defender);
         assert!(t.ctx.armor_modifiers.iter().any(|m| m.name == "Bomb"));
     }
+    /// §U1.5 BOMB_BALL_AND_CHAIN_NO_ARMOUR_ROLL. 0909 `AbstractInjuryTypeBombWithModifier.java:35-43`
+    /// (upstream f668dfbff): a Ball & Chain defender (placedProneCausesInjuryRoll) has his armour
+    /// broken with no armour dice and goes straight to the injury roll. 3.2.0
+    /// `InjuryTypeBombWithModifier.java:36-37` rolls the armour for him like anyone else (AV 13:
+    /// it holds, he is placed Prone).
+    #[test]
+    fn ball_and_chain_skips_the_armour_roll_from_the_switch_on() {
+        use ffb_model::enums::SkillId;
+        use ffb_model::model::SkillWithValue;
+        use ffb_model::model::server_revision::ServerRevision;
+        let mut game = game_with_armor(13);
+        game.team_home.players[0].starting_skills.push(SkillWithValue::new(SkillId::BallAndChain));
+        game.server_revision = ServerRevision::at("0909").unwrap();
+        let mut t = InjuryTypeBombWithModifier::new();
+        t.handle_injury(&game, &mut GameRng::new(1), None, "p1", coord(), None, None, ApothecaryMode::Defender);
+        assert!(t.ctx.armor_broken);
+        assert!(t.ctx.armor_roll.is_none(), "no armour dice");
+        assert!(t.ctx.injury_roll.is_some());
+        game.server_revision = ServerRevision::base();
+        let mut t = InjuryTypeBombWithModifier::new();
+        t.handle_injury(&game, &mut GameRng::new(1), None, "p1", coord(), None, None, ApothecaryMode::Defender);
+        assert!(t.ctx.armor_roll.is_some());
+        assert!(!t.ctx.armor_broken);
+        assert_eq!(t.ctx.injury.map(|s| s.base()), Some(PS_PRONE));
+    }
+
     // Note: Java's `AbstractInjuryTypeBombWithModifier` also skips the armor roll entirely for
     // any defender with the `placedProneCausesInjuryRoll` property (Ball-and-Chain in all three
     // editions). The `handle_injury` logic above implements that check via

@@ -260,6 +260,7 @@ impl StepEndPassing {
                 catcher_id: catcher_for_bomb,
                 pass_fumble: self.pass_fumble,
                 dont_drop_fumble: self.dont_drop_fumble,
+                server_revision: game.server_revision,
             });
             let mut outcome = StepOutcome::next().push_seq(seq);
             if self.bomb_out_of_bounds {

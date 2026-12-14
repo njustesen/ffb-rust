@@ -153,6 +153,9 @@ pub enum StepId {
     BloodLust, PlayCard,
     // pass special (BB2020)
     CloudBurster,
+    // ── §U1.5 groups 6-12: upstream steps after 3.2.0 ──
+    /// upstream b7649000c `StepId.RECHECK_EXPLODE_SKILL("recheckExplodeSkill")` (bomb).
+    RecheckExplodeSkill,
 }
 
 /// Typed step parameter (Java `StepParameter`/`StepParameterKey`). The variant is the key;
@@ -380,6 +383,10 @@ pub enum StepParameter {
     /// steps from `SequenceStep` descriptors, so the state travels as a construction param
     /// on the re-pushed PASS_BLOCK descriptor instead.
     PassBlockResume(PassBlockResumeState),
+    // ── §U1.5 groups 6-12: upstream step parameter keys after 3.2.0 ──
+    /// upstream b7649000c `StepParameterKey.SKIP` (Boolean): bb2025 StepInitBomb tells
+    /// StepRecheckExplodeSkill to re-ask Kaboom! after a bounce onto a player.
+    Skip(bool),
     // … grow per 20_steps entries as steps are ported.
 }
 

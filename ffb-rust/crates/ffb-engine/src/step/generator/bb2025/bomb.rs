@@ -8,6 +8,9 @@ pub struct BombParams {
     pub catcher_id: Option<String>,
     pub pass_fumble: bool,
     pub dont_drop_fumble: bool,
+    /// The game's upstream server revision (`game.server_revision`): from
+    /// `sw::BOMB_RECHECK_EXPLODE_SKILL` on, Java's `Bomb.java` has RECHECK_EXPLODE_SKILL.
+    pub server_revision: ffb_model::model::server_revision::ServerRevision,
 }
 
 pub struct Bomb;
@@ -29,7 +32,13 @@ impl Bomb {
         seq.add(StepId::InitBomb, init_params);
         // 2 CATCH_SCATTER_THROW_IN (handles the bomb bounce)
         seq.add(StepId::CatchScatterThrowIn, vec![]);
-        // 3 RESOLVE_BOMB (`bb2025/Bomb.java:32-35` has no step between the bounce and this)
+        // §U1.5 BOMB_RECHECK_EXPLODE_SKILL (upstream b7649000c, `bb2025/Bomb.java:33` at 0909):
+        // `sequence.add(StepId.RECHECK_EXPLODE_SKILL)` after the bounce. 3.2.0 (`bb2025/Bomb.java:
+        // 32-35`) has no step between the bounce and RESOLVE_BOMB.
+        if params.server_revision.is_on(ffb_model::model::server_revision::sw::BOMB_RECHECK_EXPLODE_SKILL) {
+            seq.add(StepId::RecheckExplodeSkill, vec![]);
+        }
+        // 3 RESOLVE_BOMB
         seq.add(StepId::ResolveBomb, vec![]);
         // 4 CATCH_SCATTER_THROW_IN
         seq.add(StepId::CatchScatterThrowIn, vec![]);
@@ -47,13 +56,26 @@ impl Default for Bomb {
 mod tests {
     use super::*;
 
+    use ffb_model::model::server_revision::ServerRevision;
+
     #[test]
     fn bomb_has_the_five_java_steps() {
-        // `bb2025/Bomb.java:28-35`
-        let steps = Bomb::build_sequence(&BombParams::default());
+        // 3.2.0 `bb2025/Bomb.java:28-35`
+        let steps = Bomb::build_sequence(&BombParams { server_revision: ServerRevision::base(), ..Default::default() });
         let ids: Vec<StepId> = steps.iter().map(|s| s.step_id).collect();
         assert_eq!(ids, vec![StepId::InitBomb, StepId::CatchScatterThrowIn, StepId::ResolveBomb,
                              StepId::CatchScatterThrowIn, StepId::EndBomb]);
+    }
+
+    /// §U1.5 BOMB_RECHECK_EXPLODE_SKILL: upstream b7649000c `bb2025/Bomb.java:32-33` (0909):
+    /// CATCH_SCATTER_THROW_IN (the bounce), RECHECK_EXPLODE_SKILL, RESOLVE_BOMB.
+    #[test]
+    fn from_the_recheck_switch_bomb_rechecks_kaboom_after_the_bounce() {
+        let steps = Bomb::build_sequence(&BombParams {
+            server_revision: ServerRevision::at("0909").unwrap(), ..Default::default() });
+        let ids: Vec<StepId> = steps.iter().map(|s| s.step_id).collect();
+        assert_eq!(ids, vec![StepId::InitBomb, StepId::CatchScatterThrowIn, StepId::RecheckExplodeSkill,
+                             StepId::ResolveBomb, StepId::CatchScatterThrowIn, StepId::EndBomb]);
     }
 
     #[test]
