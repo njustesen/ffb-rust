@@ -223,7 +223,7 @@ impl StepEndBomb {
                 end_player_action: true,
                 end_turn: self.end_turn,
                 check_forgo: false,
-                            rules: game.rules,
+                            rules: game.rules, revision: game.server_revision,
             });
             game.pass_coordinate = None;
             game.thrower_id = None;
@@ -315,7 +315,7 @@ mod tests {
     use ffb_model::types::FieldCoordinate;
 
     fn make_game() -> Game {
-        Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025)
+        { let mut g = Game::new(test_team("home", 0), test_team("away", 0), Rules::Bb2025); g.server_revision = ffb_model::model::server_revision::ServerRevision::base(); g }
     }
 
     #[test]

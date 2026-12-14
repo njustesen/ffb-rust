@@ -145,7 +145,7 @@ impl StepEndFouling {
             end_player_action: true,
             end_turn: self.end_turn,
             check_forgo: self.check_forgo,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
         };
         StepOutcome::next().push_seq(EndPlayerAction::build_sequence(&params))
     }
@@ -162,7 +162,7 @@ mod tests {
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        { let mut g = Game::new(home, away, Rules::Bb2025); g.server_revision = ffb_model::model::server_revision::ServerRevision::base(); g }
     }
 
     /// Java `initFrom` (:123-131) is the inverse of `toJsonValue` (:113-120).

@@ -146,6 +146,13 @@ pub enum AgentPrompt {
         player_id: PlayerId,
         squares: Vec<FieldCoordinate>,
     },
+    /// Upstream (after 3.2.0, §U1.5 ILL_CARRY_YOU) StepPlaceCarriedPlayer: the eligible squares
+    /// around the carrier as MoveSquares, turn mode PLACE_CARRIED_PLAYER, and a wait for a
+    /// `ClientCommandFieldCoordinate` naming one. `player_id` is the carried player.
+    PlaceCarriedPlayer {
+        player_id: PlayerId,
+        squares: Vec<FieldCoordinate>,
+    },
     RaidingParty {
         player_id: PlayerId,
         squares: Vec<FieldCoordinate>,

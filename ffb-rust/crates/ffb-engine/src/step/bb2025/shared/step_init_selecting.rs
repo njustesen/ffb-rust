@@ -371,6 +371,18 @@ impl StepInitSelecting {
                 }
             }
         }
+        // §U1.5 ILL_CARRY_YOU (0909 :153-154, :180-182 / :191-193 / :198-200): every ending branch
+        // first puts a carried partner back (`usingCarryPartner`).
+        if game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+            && game.field_model.carried_player.is_some()
+        {
+            let carry_skill = game.player(&player_id)
+                .and_then(|p| p.skill_id_with_property_in(game.rules, NamedProperties::CAN_CARRY_PARTNER));
+            if let Some(skill) = carry_skill {
+                crate::util::util_server_game::UtilServerGame::undo_pick_up_partner(game, skill);
+            }
+        }
         // Java `getGameState().resetStalling()` on every ending branch.
         game.stalling = false;
         self.end_player_action = true;
@@ -1177,6 +1189,21 @@ impl StepInitSelecting {
                 }
                 return self.execute_step(game, rng);
             }
+            // §U1.5 ILL_CARRY_YOU (0909 bb2025/shared/StepInitSelecting.java:435-443): using the
+            // canCarryPartner skill pushes a fresh Select (UPDATE_PERSISTENCE) and the IllCarryYou
+            // sequence on top of it, then NEXT_STEP. (The property sits only on I'll Carry You,
+            // the last arm of Java's chain, so no earlier arm can take it.)
+            Action::UseSkill { skill_id, use_skill: true } if Self::is_carry_partner_skill(game, *skill_id) => {
+                use crate::step::generator::bb2025::select::{Select, SelectParams};
+                let select = Select::build_sequence(&SelectParams {
+                    update_persistence: true, rules: game.rules, ..Default::default() });
+                let icy = crate::step::generator::bb2025::ill_carry_you::IllCarryYou::build_sequence();
+                return StepOutcome::next().push_seq(select).push_seq(icy);
+            }
+            // 0909 :449-452: declining it ends the player action.
+            Action::UseSkill { skill_id, use_skill: false } if Self::is_carry_partner_skill(game, *skill_id) => {
+                return StepOutcome::next().publish(StepParameter::EndPlayerAction(true));
+            }
             // Java: CLIENT_USE_SKILL — selected skills that are resolved immediately (SKIP_STEP).
             Action::UseSkill { skill_id, use_skill: true } => {
                 // Java StepInitSelecting:354-378 — the star-special dispatch chain: a
@@ -1441,7 +1468,26 @@ impl StepInitSelecting {
         }
     }
 
+    /// `skill.hasSkillProperty(canCarryPartner)`, live only in a bb2025 game whose revision has
+    /// §U1.5 ILL_CARRY_YOU (the skill does not exist before it).
+    fn is_carry_partner_skill(game: &Game, skill_id: ffb_model::enums::SkillId) -> bool {
+        game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+            && skill_id.properties_for(game.rules).contains(&NamedProperties::CAN_CARRY_PARTNER)
+    }
+
     fn check_for_staller(game: &mut Game) {
+        // §U1.5 ILL_CARRY_YOU (0909 bb2025/shared/StepInitSelecting.java:144): right before
+        // `checkForStaller()` -- the one call site Rust's folded activations all stand for --
+        // Java records the pick-up partners adjacent at selection.
+        if game.rules == ffb_model::enums::Rules::Bb2025
+            && game.server_revision.is_on(ffb_model::model::server_revision::sw::ILL_CARRY_YOU)
+        {
+            if let Some(pid) = game.acting_player.player_id.clone() {
+                let partners = ffb_model::util::util_player::UtilPlayer::find_pick_up_partners(game, &pid);
+                game.acting_player.set_initial_adjacent_partner_ids(&partners);
+            }
+        }
         // BB2025 ONLY, and the gate is a CLASS split, not a condition: Java's
         // `bb2025/shared/StepInitSelecting` is the only StepInitSelecting with a `checkForStaller`
         // at all — grep `bb2020/shared/StepInitSelecting.java` and `bb2016/move/StepInitSelecting.java`

@@ -72,6 +72,14 @@ pub const SWITCHES: &[Switch] = &[
     // defender-side armour re-roll after a broken armour roll of any modification-aware injury
     // type (end state c4f069a34, master 07-06; first shipped dd6d5323f, master 06-11).
     Switch { name: "DWARFEN_GRIT", commit: "c4f069a348c5a7e5a81e74734be1cc3f83784a0a", date: "2026-07-06" },
+    // ── §U1.5 groups 1-5 (ill carry you, command validation, squig rage, re-roll dialogs,
+    //    optional roll modifiers), at its master date inside the g6-12 rows ──────────────────
+    // "ill carry you" (delta.csv n38-n154): the bb2025 trait I'll Carry You (Grak &
+    // Crumbleberry) as it ships at the 0909 oracle point; the ICY files are unchanged from 0909
+    // to the head. The WIP flips between (ONCE_PER_TURN / ONCE_PER_HALF, the skill toggle) never
+    // reached an oracle point. Last commit of the group: 17ae749fd (master 07-19).
+    Switch { name: "ILL_CARRY_YOU", commit: "17ae749fd94f331d5f6882ef2313fd30daf31abf", date: "2026-07-19" },
+    // ── end §U1.5 groups 1-5 ──
     // g6-12 bomb n161: a bomb turn sends to the box at the bombardier team's turn number.
     Switch { name: "BOMB_SEND_TO_BOX_TURN_OF_BOMBARDIER", commit: "54217e7bbca0621578ccc91f2e3d9aa63edc3c49", date: "2026-07-20" },
     // g6-12 bomb n160 + n185/n186: StepEndBomb restores the original bomber's base (end state
@@ -124,6 +132,13 @@ pub mod sw {
     /// The skill Dwarfen Grit (bb2025) and its defender-side DwarfenGritModification.
     pub const DWARFEN_GRIT: usize = index_of("DWARFEN_GRIT");
     // ── end §U1.5 groups 6-12 ──
+    // ── §U1.5 groups 1-5 ──
+    /// I'll Carry You (bb2025): the skill, StepIllCarryYou / StepPlaceCarriedPlayer, the carried
+    /// player on the game state, the EndPlayerAction head (PLACE_CARRIED_PLAYER, APOTHECARY
+    /// CROWD_PUSH, CATCH_SCATTER_THROW_IN), IS_CARRIED_PLAYER on the scatter-player steps and the
+    /// acting player's initial adjacent partners.
+    pub const ILL_CARRY_YOU: usize = index_of("ILL_CARRY_YOU");
+    // ── end §U1.5 groups 1-5 ──
 }
 
 thread_local! {

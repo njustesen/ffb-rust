@@ -254,7 +254,10 @@ pub fn make_step(id: StepId) -> Box<dyn Step> {
         StepId::EndFuriousOutburst     => Box::new(StepEndFuriousOutburst::new()),
         StepId::LookIntoMyEyes         => Box::new(StepLookIntoMyEyes::new()),
         StepId::RaidingParty           => Box::new(StepRaidingParty::new()),
-        StepId::SelectBlitzTarget      => Box::new(StepSelectBlitzTarget::new()),
+        // §U1.5 ILL_CARRY_YOU (upstream after 3.2.0): only ever pushed with the switch on.
+        StepId::IllCarryYou            => Box::new(crate::step::bb2025::step_ill_carry_you::StepIllCarryYou::new()),
+        StepId::PlaceCarriedPlayer     => Box::new(crate::step::bb2025::step_place_carried_player::StepPlaceCarriedPlayer::new()),
+        StepId::SelectBlitzTarget     => Box::new(StepSelectBlitzTarget::new()),
         StepId::ThenIStartedBlastin    => Box::new(StepThenIStartedBlastin::new()),
         StepId::Treacherous            => Box::new(StepTreacherous::new()),
         StepId::WisdomOfTheWhiteDwarf  => Box::new(StepWisdomOfTheWhiteDwarf::new()),
@@ -2202,6 +2205,24 @@ impl DriverGameState {
             let self_consumed = entry.step.consumes_parameter(&param);
             self.stack.publish(&param, self_consumed, &mut self.game);
         }
+        // Pushes and publishes interleaved as the Java step made them (StepOutcome::ordered).
+        for effect in outcome.ordered.drain(..) {
+            match effect {
+                crate::step::framework::OrderedEffect::Push(seq) => {
+                    self.collect_step_lines();
+                    if let (Some(log), Some(line)) = (&mut self.step_log, seq.first().and_then(|s| s.push_log.clone())) {
+                        log.push((crate::i_server_log_level::IServerLogLevel::DEBUG, line));
+                    }
+                    self.stack.push_sequence(seq);
+                }
+                crate::step::framework::OrderedEffect::Publish(param) => {
+                    entry.step.set_parameter(&param);
+                    entry.step.set_parameter_in_game(&param, &mut self.game);
+                    let self_consumed = entry.step.consumes_parameter(&param);
+                    self.stack.publish(&param, self_consumed, &mut self.game);
+                }
+            }
+        }
     }
 
     /// Java `pushCurrentStepOnStack()` (StepOutcome::push_self): re-insert the CURRENT step
@@ -3284,10 +3305,12 @@ mod tests {
             DropActingPlayer, DropDivingTackler, ThenIStartedBlastin, EndThenIStartedBlastin, ThrowKeg,
             EndThrowKeg, BlockStatistics, SelectBlitzTarget, SelectBlitzTargetEnd, RemoveTargetSelectionState,
             ResetToMove, PenaltyShootout, TrapDoor, Pro, BloodLust, PlayCard, CloudBurster,
+            // §U1.5 upstream steps
+            IllCarryYou, PlaceCarriedPlayer,
             // §U1.5 groups 6-12
             RecheckExplodeSkill,
         ];
-        assert_eq!(ids.len(), 197, "StepId variant count changed - update this list and pin");
+        assert_eq!(ids.len(), 196 + 2 + 1, "StepId variant count changed - update this list and pin");
         for id in ids {
             assert_eq!(make_step(id).id(), id, "make_step({id:?}) built a step with a mismatched id");
         }

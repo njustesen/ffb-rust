@@ -32,6 +32,8 @@ pub enum PlayerChoiceMode {
     CHARGE,
     ARM_BAR,
     AUTO_GAZE_ZOAT,
+    /// Upstream after 3.2.0 (§U1.5 ILL_CARRY_YOU): bb2025 StepIllCarryYou's partner choice.
+    ILL_CARRY_YOU,
 }
 
 impl PlayerChoiceMode {
@@ -65,6 +67,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::CHARGE => "charge",
             PlayerChoiceMode::ARM_BAR => "armBar",
             PlayerChoiceMode::AUTO_GAZE_ZOAT => "autoGazeZoat",
+            PlayerChoiceMode::ILL_CARRY_YOU => "illCarryYou",
         }
     }
 
@@ -123,6 +126,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::CHARGE => "Select players to perform actions".to_string(),
             PlayerChoiceMode::ARM_BAR => "Select a player to use Arm Bar".to_string(),
             PlayerChoiceMode::AUTO_GAZE_ZOAT => "Select a player to Distract".to_string(),
+            PlayerChoiceMode::ILL_CARRY_YOU => "Select player to carry".to_string(),
         }
     }
 
@@ -156,6 +160,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::CHARGE => "Charge!",
             PlayerChoiceMode::ARM_BAR => "Arm Bar",
             PlayerChoiceMode::AUTO_GAZE_ZOAT => "Excuse Me, Are You a Zoat?",
+            PlayerChoiceMode::ILL_CARRY_YOU => "I'll Carry You",
         }
     }
 
@@ -189,6 +194,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::CHARGE => "Waiting for coach to select players to perform actions",
             PlayerChoiceMode::ARM_BAR => "Waiting for coach to choose a player to use Arm Bar.",
             PlayerChoiceMode::AUTO_GAZE_ZOAT => "Waiting for coach to choose a player to Distract.",
+            PlayerChoiceMode::ILL_CARRY_YOU => "Waiting for coach to select player to carry.",
         }
     }
 
@@ -232,6 +238,7 @@ impl PlayerChoiceMode {
             PlayerChoiceMode::CHARGE,
             PlayerChoiceMode::ARM_BAR,
             PlayerChoiceMode::AUTO_GAZE_ZOAT,
+            PlayerChoiceMode::ILL_CARRY_YOU,
         ]
     }
 }

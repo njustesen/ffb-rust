@@ -36,6 +36,8 @@ pub enum TurnMode {
     RaidingParty,
     HitAndRun,
     ThenIStartedBlastin,
+    /// Upstream after 3.2.0 (0909 TurnMode.java:24; §U1.5 ILL_CARRY_YOU): StepPlaceCarriedPlayer.
+    PlaceCarriedPlayer,
 }
 
 impl TurnMode {
@@ -73,6 +75,7 @@ impl TurnMode {
             TurnMode::RaidingParty => "raidingParty",
             TurnMode::HitAndRun => "hitAndRun",
             TurnMode::ThenIStartedBlastin => "thenIStartedBlastin",
+            TurnMode::PlaceCarriedPlayer => "placeCarriedPlayer",
         }
     }
 
@@ -115,6 +118,7 @@ impl TurnMode {
             TurnMode::RaidingParty,
             TurnMode::HitAndRun,
             TurnMode::ThenIStartedBlastin,
+            TurnMode::PlaceCarriedPlayer,
         ]
     }
 

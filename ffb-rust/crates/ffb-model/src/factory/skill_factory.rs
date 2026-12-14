@@ -226,6 +226,7 @@ const ALL_SKILL_IDS: &[SkillId] = &[
     SkillId::ViciousVines,
     SkillId::WatchOut,
     // §U1.5 upstream skills (UPSTREAM_SKILL_NAMES)
+    SkillId::IllCarryYou,
     SkillId::DwarfenGrit,
 ];
 
@@ -233,6 +234,8 @@ const ALL_SKILL_IDS: &[SkillId] = &[
 /// server_revision switch)`. Kept apart from the generated `RULESET_SKILL_NAMES` (which is the
 /// 3.2.0 registry, `scripts/gen_ruleset_skill_names.py`).
 pub const UPSTREAM_SKILL_NAMES: &[(Rules, &str, SkillId, usize)] = &[
+    // upstream bb2025/special/IllCarryYou (0909): super("I'll Carry You", TRAIT, ONCE_PER_HALF)
+    (Rules::Bb2025, "I'll Carry You", SkillId::IllCarryYou, crate::model::server_revision::sw::ILL_CARRY_YOU),
     // §U1.5 groups 6-12: upstream bb2025/special/DwarfenGrit (0909):
     // super("Dwarfen Grit", TRAIT, ONCE_PER_GAME)
     (Rules::Bb2025, "Dwarfen Grit", SkillId::DwarfenGrit, crate::model::server_revision::sw::DWARFEN_GRIT),
@@ -558,6 +561,25 @@ mod tests {
         }
         assert_eq!(SkillFactory::name_in(Rules::Bb2025, SkillId::DwarfenGrit), Some("Dwarfen Grit"));
         assert_eq!(SkillId::DwarfenGrit.usage_type(), crate::enums::SkillUsageType::OncePerGame);
+    }
+
+    /// §U1.5 ILL_CARRY_YOU: the 3.2.0 jar has no IllCarryYou class (forName -> null, the name
+    /// stays an unknown skill slot); the 0909 jar registers bb2025/special/IllCarryYou as
+    /// "I'll Carry You" (0909 IllCarryYou.java: super("I'll Carry You", ...)).
+    #[test]
+    fn ill_carry_you_resolves_only_from_its_switch_on() {
+        use crate::model::server_revision::{LoadingRevision, ServerRevision};
+        assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "I'll Carry You"), None);
+        {
+            let _at = LoadingRevision::set(ServerRevision::at("0909").unwrap());
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "I'll Carry You"), Some(SkillId::IllCarryYou));
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "i'll carry you"), Some(SkillId::IllCarryYou));
+            assert_eq!(SkillFactory::for_name_in(Rules::Bb2020, "I'll Carry You"), None);
+        }
+        assert_eq!(SkillFactory::for_name_in(Rules::Bb2025, "I'll Carry You"), None);
+        assert_eq!(SkillFactory::name_in(Rules::Bb2025, SkillId::IllCarryYou), Some("I'll Carry You"));
+        assert_eq!(SkillId::IllCarryYou.properties(), &["canCarryPartner"]);
+        assert_eq!(SkillId::IllCarryYou.enhancement_skills(), Some(&[SkillId::BreakTackle, SkillId::Dodge][..]));
     }
 
     #[test]

@@ -130,7 +130,7 @@ impl StepEndFuriousOutburst {
             end_player_action: true,
             end_turn: self.end_turn,
             check_forgo: self.check_forgo,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
         });
         StepOutcome::next().push_seq(seq)
     }
@@ -148,7 +148,7 @@ mod tests {
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        let mut game = Game::new(home, away, Rules::Bb2025);
+        let mut game = { let mut g = Game::new(home, away, Rules::Bb2025); g.server_revision = ffb_model::model::server_revision::ServerRevision::base(); g };
         game.field_model.target_selection_state = Some(ffb_model::model::TargetSelectionState::default());
         game
     }

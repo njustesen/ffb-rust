@@ -332,7 +332,7 @@ impl StepEndBlocking {
                 end_player_action: true,
                 end_turn: self.end_turn,
                 check_forgo: self.check_forgo,
-                            rules: game.rules,
+                            rules: game.rules, revision: game.server_revision,
             });
             return StepOutcome::next().push_seq(seq);
         }
@@ -857,7 +857,7 @@ impl StepEndBlocking {
             end_player_action: true,
             end_turn: false,
             check_forgo: false,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
         });
         StepOutcome::next().push_seq(seq)
     }
@@ -902,7 +902,7 @@ mod tests {
     fn make_game() -> Game {
         let home = test_team("home", 0);
         let away = test_team("away", 0);
-        Game::new(home, away, Rules::Bb2025)
+        { let mut g = Game::new(home, away, Rules::Bb2025); g.server_revision = ffb_model::model::server_revision::ServerRevision::base(); g }
     }
 
     // ── default start → pushes EndPlayerAction sequence ──────────────────────

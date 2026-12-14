@@ -102,7 +102,7 @@ impl Step for StepEndThrowTeamMate {
                     pushes: vec![seq],
                     published: vec![],
                     prompt: None,
-                    clear_stack: false, push_self: false, cleanup_to_label: None
+                    clear_stack: false, push_self: false, cleanup_to_label: None, ordered: Vec::new()
                 };
             }
             _ => {}
@@ -179,7 +179,7 @@ impl StepEndThrowTeamMate {
             end_player_action: true,
             end_turn: self.end_turn,
             check_forgo: false,
-                    rules: game.rules,
+                    rules: game.rules, revision: game.server_revision,
         });
         StepOutcome::next().push_seq(seq)
     }
